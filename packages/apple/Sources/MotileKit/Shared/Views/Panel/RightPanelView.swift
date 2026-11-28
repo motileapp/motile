@@ -208,8 +208,8 @@ struct PanelTabStrip: View {
                 HStack(spacing: 0) {
                     if !tabs.isBlank {
                         ForEach(reorder.arranged(tabs.tabs, by: \.id)) { tab in
-                            PanelTabChip(tab: tab, active: tab == tabs.active)
-                                .reorderable(tab.id, in: reorder)
+                            PanelTabChip(tab: tab, active: tab == tabs.active, reorder: reorder)
+                                .reorderable(tab.id, in: reorder, menu: PanelTabChip.menu(tab, in: store.rightPanel))
                         }
                     }
                     if store.panelUnavailable == nil, !tabs.isBlank {
@@ -221,7 +221,7 @@ struct PanelTabStrip: View {
                 }
                 // Every tab is as wide as its title needs.
                 .fixedSize(horizontal: true, vertical: false)
-                .reorderSpace(reorder, ids: ids, light: PanelTabChip.light, menus: true) { id, index in
+                .reorderSpace(reorder, ids: ids, light: PanelTabChip.light) { id, index in
                     guard let tab = tabs.tabs.first(where: { $0.id == id }) else { return }
                     store.rightPanel.moveTab(tab, to: index)
                 } copy: { id in
@@ -265,6 +265,8 @@ struct PanelTabChip: View {
     @Environment(AppStore.self) private var store
     let tab: PanelTab
     let active: Bool
+    /// The strip the tab is moved in, whose hold is no press.
+    var reorder: Reorder?
     @State private var hovering = false
     @Environment(\.surface) private var surface
 
@@ -300,7 +302,10 @@ struct PanelTabChip: View {
                 selected: active, lit: hovering,
                 inset: EdgeInsets(top: Self.reach, leading: Self.margin, bottom: Self.reach, trailing: Self.margin), faded: true,
                 small: true)
-        ) { panel.activate(tab) }
+        ) {
+            guard reorder?.isMoving != true else { return }
+            panel.activate(tab)
+        }
         .overlay(alignment: .trailing) {
             ActionButton(icon: .x, help: store.shortcuts.help("Close", "rightPanel.close"), size: .inset, symbolSize: ControlSize.inset.smallSymbol) { panel.close(tab) }
                 .environment(\.row, active ? .controlLit : .control)
@@ -310,15 +315,18 @@ struct PanelTabChip: View {
         .padding(.vertical, -Self.reach)
         .onHover { hovering = $0 }
         .tooltip(tab.path ?? tab.title)
-        .contextMenu {
-            Button("Close") { panel.close(tab) }
-            Button("Close Others") { panel.closeOthers(tab) }
-            Button("Close All") { panel.closeAll() }
-            if let path = tab.path {
-                Divider()
-                Button("Copy Path") { Platform.copy(path) }
-            }
+    }
+
+    static func menu(_ tab: PanelTab, in panel: RightPanel) -> [ReorderMenuItem] {
+        var items = [
+            ReorderMenuItem("Close") { panel.close(tab) },
+            ReorderMenuItem("Close Others") { panel.closeOthers(tab) },
+            ReorderMenuItem("Close All") { panel.closeAll() },
+        ]
+        if let path = tab.path {
+            items.append(ReorderMenuItem("Copy Path", separated: true) { Platform.copy(path) })
         }
+        return items
     }
 }
 

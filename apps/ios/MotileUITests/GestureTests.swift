@@ -193,8 +193,9 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(back.waitForNonExistence(timeout: 3))
     }
 
-    /// A hold lifts a tab of the panel and a move drags it before another. A hold that doesn't
-    /// move still brings up the tab's menu, and the tab stays once the menu goes.
+    /// A hold lifts a tab of the panel and a move drags it before another, along the strip only, so
+    /// a finger that wanders under it still moves it. A hold that doesn't move brings up the tab's
+    /// menu, and the tab stays once the menu goes.
     func testAHoldAndAMoveOnAPanelTabDragsItBeforeAnother() {
         openBlankPanel()
         panelButton("Agents")?.tap()
@@ -203,12 +204,17 @@ final class GestureTests: XCTestCase {
         drag("Files", before: "Agents", along: .horizontal)
         XCTAssertTrue(panelOrdered("Files", before: "Agents", along: .horizontal))
         panelButton("Agents")?.press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["Close Others"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.menuItems["Close Others"].waitForExistence(timeout: 3))
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.8)).tap()
-        XCTAssertTrue(app.buttons["Close Others"].waitForNonExistence(timeout: 3))
+        XCTAssertTrue(app.menuItems["Close Others"].waitForNonExistence(timeout: 3))
         XCTAssertNotNil(panelButton("Agents"))
         drag("Agents", before: "Files", along: .horizontal)
         XCTAssertTrue(panelOrdered("Agents", before: "Files", along: .horizontal))
+        guard let agents = panelButton("Agents"), let files = panelButton("Files") else { return XCTFail("no tabs") }
+        agents.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+            forDuration: 0.4, thenDragTo: files.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 8)), withVelocity: .slow,
+            thenHoldForDuration: 0.4)
+        XCTAssertTrue(panelOrdered("Files", before: "Agents", along: .horizontal))
     }
 
     /// Launches the client with no tabs kept, and opens the panel on its blank tab.
