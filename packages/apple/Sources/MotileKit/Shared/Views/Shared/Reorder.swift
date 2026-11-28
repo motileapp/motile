@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Where a dragged item lands among others along a line: in the slot whose middle is nearest its
 /// own, so a neighbour makes way once the item is halfway across it, whatever their lengths.
@@ -30,10 +29,10 @@ enum ReorderSlot {
 
 /// A row or a column of views that can be dragged into other places among them, as the sidebar's
 /// rows can. A lifted view is hidden where it lies and a copy of it, on a light of its own, goes
-/// with the pointer, while the others slide into the order it would leave. On the Mac a pull lifts
-/// it and the copy floats over the stack; on iOS a hold lifts it as the system lifts what is
-/// dragged, out of its menu when it has one. Where the views lie is worked out from their frames
-/// when one lifted, so nothing that moves is measured while it moves.
+/// with the pointer along the stack only, while the others slide into the order it would leave. On
+/// the Mac a pull lifts it; on iOS a hold does, and a hold that doesn't move brings up its menu.
+/// Where the views lie is worked out from their frames when one lifted, so nothing that moves is
+/// measured while it moves.
 @Observable
 final class Reorder {
     fileprivate let axis: Axis
@@ -81,22 +80,15 @@ final class Reorder {
 
     /// Lifts the view: hides it and keeps where all of them lie.
     fileprivate func pickUp(_ id: String, among ids: [String]) {
-        guard prepare(id, among: ids) else { return }
-        order = ids
-        dragged = id
-    }
-
-    /// Keeps where the views lie as the system lifts one, which is hidden only once the copy comes
-    /// over the stack: a hold that doesn't move brings up its menu, and the system says no more.
-    fileprivate func prepare(_ id: String, among ids: [String]) -> Bool {
-        guard dragged == nil, !settling, ids.contains(id), ids.allSatisfy({ frames[$0] != nil }) else { return false }
+        guard dragged == nil, !settling, ids.contains(id), ids.allSatisfy({ frames[$0] != nil }) else { return }
         lifted = frames.filter { ids.contains($0.key) }
         spans = ids.compactMap { lifted[$0] }.map { start($0)...(start($0) + length($0)) }
         let from = ids.firstIndex(of: id) ?? 0
         lift = (id, ids, from)
         landing = from
         travel = 0
-        return true
+        order = ids
+        dragged = id
     }
 
     /// Carries the copy `translation` from where the view lifted, and lets the others make way.
@@ -111,12 +103,6 @@ final class Reorder {
         order.remove(at: lift.from)
         order.insert(dragged, at: landing)
         withAnimation(.easeOut(duration: 0.2)) { self.order = order }
-    }
-
-    /// Carries the copy with its middle at `point`.
-    fileprivate func carry(to point: CGPoint) {
-        guard let dragged, let frame = lifted[dragged] else { return }
-        carry(by: axis == .horizontal ? point.x - frame.midX : point.y - frame.midY)
     }
 
     #if os(macOS)
@@ -174,29 +160,9 @@ final class Reorder {
         }
     }
 
-    /// Puts the views back where they were, as when the copy is carried away.
-    fileprivate func putBack() {
-        guard lift != nil else { return }
-        withAnimation(.easeOut(duration: 0.2)) {
-            order = nil
-            dragged = nil
-        }
-    }
-
-    /// The copy is over the stack: hides the view.
-    fileprivate func resume() {
-        guard let lift, dragged == nil else { return }
-        landing = lift.from
-        order = lift.ids
-        dragged = lift.id
-    }
-
-    /// A copy is carried, over the stack or away from it.
-    fileprivate var carrying: Bool { lift != nil }
-
-    /// How big the view is laid out.
-    fileprivate func size(of id: String) -> CGSize? {
-        frames[id]?.size
+    /// Where the view is laid out.
+    fileprivate func frame(of id: String) -> CGRect? {
+        frames[id]
     }
 
     /// The view laid out under `point`, among `ids`.
@@ -222,13 +188,24 @@ struct ReorderLight {
     var inset = EdgeInsets()
 }
 
-/// What the views of a stack share: the ids in their order, where one landed, and its copy.
+/// An item of a reorderable view's menu: on the Mac its context menu, on iOS what a hold that
+/// doesn't move brings up. A `separated` one starts a group of its own.
+struct ReorderMenuItem {
+    let title: String
+    var separated = false
+    let action: () -> Void
+
+    init(_ title: String, separated: Bool = false, action: @escaping () -> Void) {
+        self.title = title
+        self.separated = separated
+        self.action = action
+    }
+}
+
+/// What the views of a stack share: the ids in their order and where one landed.
 private struct ReorderStack {
     var ids: [String] = []
     var move: (String, Int) -> Void = { _, _ in }
-    var copy: (String) -> AnyView = { _ in AnyView(EmptyView()) }
-    /// The views have menus, so on iOS they lift as the system lifts what is dragged, out of them.
-    var menus = false
 }
 
 extension EnvironmentValues {
@@ -238,17 +215,17 @@ extension EnvironmentValues {
 extension View {
     /// The views `ids` of `reorder` are laid out in this one, and can be dragged into other places
     /// among them. `move` is told where one landed, in the views without it. `copy` draws the one
-    /// that is carried, which lies on `light`. Views with `menus` lift out of them on iOS.
+    /// that is carried, which lies on `light`.
     func reorderSpace<Copy: View>(
-        _ reorder: Reorder, ids: [String], light: ReorderLight = ReorderLight(), menus: Bool = false,
+        _ reorder: Reorder, ids: [String], light: ReorderLight = ReorderLight(),
         move: @escaping (String, Int) -> Void, @ViewBuilder copy: @escaping (String) -> Copy
     ) -> some View {
-        modifier(ReorderSpace(reorder: reorder, ids: ids, light: light, menus: menus, move: move, copy: copy))
+        modifier(ReorderSpace(reorder: reorder, ids: ids, light: light, move: move, copy: copy))
     }
 
-    /// The view `id` of the stack `reorder` lays out, which can be dragged.
-    func reorderable(_ id: String, in reorder: Reorder) -> some View {
-        modifier(Reorderable(id: id, reorder: reorder))
+    /// The view `id` of the stack `reorder` lays out, which can be dragged, with its `menu`.
+    func reorderable(_ id: String, in reorder: Reorder, menu: [ReorderMenuItem] = []) -> some View {
+        modifier(Reorderable(id: id, reorder: reorder, menu: menu))
     }
 }
 
@@ -256,37 +233,14 @@ private struct ReorderSpace<Copy: View>: ViewModifier {
     let reorder: Reorder
     let ids: [String]
     let light: ReorderLight
-    let menus: Bool
     let move: (String, Int) -> Void
     let copy: (String) -> Copy
     @Environment(\.surface) private var surface
-    /// What the views lie in, which the system's picture of a carried one is drawn without.
-    @Environment(\.self) private var environment
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        #if os(macOS)
-        let system = false
-        #else
-        let system = menus
-        #endif
-        let stack = ReorderStack(
-            ids: ids, move: move,
-            copy: { id in
-                let size = reorder.size(of: id)
-                return AnyView(lifted(id).frame(width: size?.width, height: size?.height).environment(\.self, environment))
-            }, menus: system)
-        let stacked = content
+        content
             .coordinateSpace(.named(reorder.space))
-            .environment(\.reorderStack, stack)
-        if system {
-            #if os(iOS)
-            stacked
-                .contentShape(Rectangle())
-                .onDrop(of: [.text], delegate: ReorderDrop(reorder: reorder, move: move))
-            #endif
-        } else {
-            stacked
+            .environment(\.reorderStack, ReorderStack(ids: ids, move: move))
             #if os(macOS)
             .modifier(ReorderPull(reorder: reorder, ids: ids, move: move))
             #endif
@@ -298,7 +252,6 @@ private struct ReorderSpace<Copy: View>: ViewModifier {
                         .allowsHitTesting(false)
                 }
             }
-        }
     }
 
     private func lifted(_ id: String) -> some View {
@@ -317,6 +270,7 @@ private struct ReorderSpace<Copy: View>: ViewModifier {
 private struct Reorderable: ViewModifier {
     let id: String
     let reorder: Reorder
+    let menu: [ReorderMenuItem]
     @Environment(\.reorderStack) private var stack
 
     func body(content: Content) -> some View {
@@ -328,13 +282,36 @@ private struct Reorderable: ViewModifier {
             #endif
             .contentShape(Rectangle())
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(reorder.space)) } action: { reorder.measured(id, $0) }
-            #if os(iOS)
-            .modifier(ReorderGesture(id: id, reorder: reorder, stack: stack))
+            #if os(macOS)
+            .modifier(ReorderContextMenu(menu: menu))
+            #else
+            .gesture(ReorderHold(id: id, reorder: reorder, stack: stack, menu: menu))
+            .sensoryFeedback(.impact(weight: .medium), trigger: reorder.dragged == id) { _, lifted in lifted }
+            .sensoryFeedback(.selection, trigger: reorder.order ?? []) { _, _ in reorder.dragged == id }
             #endif
     }
 }
 
 #if os(macOS)
+/// The view's menu, when it has one, on a right click.
+private struct ReorderContextMenu: ViewModifier {
+    let menu: [ReorderMenuItem]
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if menu.isEmpty {
+            content
+        } else {
+            content.contextMenu {
+                ForEach(menu.indices, id: \.self) { index in
+                    if menu[index].separated { Divider() }
+                    Button(menu[index].title, action: menu[index].action)
+                }
+            }
+        }
+    }
+}
+
 /// A pull on a view of the stack lifts it, as it lifts a row of the sidebar.
 private struct ReorderPull: ViewModifier {
     let reorder: Reorder
@@ -361,42 +338,23 @@ private struct ReorderPull: ViewModifier {
     }
 }
 #else
-/// A hold lifts the view and a move carries it. A view with a menu lifts as the system lifts what is
-/// dragged, so that a hold that doesn't move brings up the menu and a move drags it out of it.
-private struct ReorderGesture: ViewModifier {
-    let id: String
-    let reorder: Reorder
-    let stack: ReorderStack
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if stack.menus {
-            content
-                .onDrag {
-                    _ = reorder.prepare(id, among: stack.ids)
-                    return NSItemProvider(object: id as NSString)
-                } preview: {
-                    stack.copy(id)
-                }
-                .sensoryFeedback(.selection, trigger: reorder.order ?? []) { _, _ in reorder.dragged == id }
-        } else {
-            content
-                .gesture(ReorderHold(id: id, reorder: reorder, stack: stack))
-                .sensoryFeedback(.impact(weight: .medium), trigger: reorder.dragged == id) { _, lifted in lifted }
-                .sensoryFeedback(.selection, trigger: reorder.order ?? []) { _, _ in reorder.dragged == id }
-        }
-    }
-}
-
-/// UIKit's hold, which gives up as soon as the finger moves before it lifts, so a swipe that sets
-/// out on the view is still the drawer's.
+/// A hold lifts the view and a move carries it along the stack, wherever the finger goes. A hold
+/// that doesn't move brings up the view's menu, which a move puts away again.
 private struct ReorderHold: UIGestureRecognizerRepresentable {
+    /// How long a lifted view is held still before its menu comes up.
+    private static let menuAfter: TimeInterval = 0.5
+    /// How far the finger goes before the hold is a move.
+    private static let slop: CGFloat = 10
+
     let id: String
     let reorder: Reorder
     let stack: ReorderStack
+    let menu: [ReorderMenuItem]
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
+    /// UIKit's hold, which gives up as soon as the finger moves before it lifts, so a swipe that
+    /// sets out on the view is still the drawer's.
     func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
         let hold = UILongPressGestureRecognizer()
         hold.minimumPressDuration = 0.3
@@ -406,55 +364,95 @@ private struct ReorderHold: UIGestureRecognizerRepresentable {
 
     func handleUIGestureRecognizerAction(_ hold: UILongPressGestureRecognizer, context: Context) {
         let point = context.converter.location(in: .named(reorder.space))
-        let along = reorder.axis == .horizontal ? point.x : point.y
+        let coordinator = context.coordinator
         switch hold.state {
         case .began:
-            context.coordinator.start = along
+            coordinator.start = point
+            coordinator.moved = false
             reorder.pickUp(id, among: stack.ids)
+            guard !menu.isEmpty, let view = hold.view, let frame = reorder.frame(of: id) else { return }
+            let inView = hold.location(in: view)
+            coordinator.offer(menu, at: frame.offsetBy(dx: inView.x - point.x, dy: inView.y - point.y), in: view, after: Self.menuAfter)
         case .changed:
-            reorder.carry(by: along - context.coordinator.start)
-        case .ended, .cancelled, .failed:
+            if !coordinator.moved, hypot(point.x - coordinator.start.x, point.y - coordinator.start.y) > Self.slop {
+                coordinator.moved = true
+                coordinator.withdraw()
+            }
+            reorder.carry(by: reorder.axis == .horizontal ? point.x - coordinator.start.x : point.y - coordinator.start.y)
+        case .ended:
+            if !coordinator.moved { coordinator.present() }
+            reorder.drop(stack.move)
+        case .cancelled, .failed:
+            coordinator.withdraw()
             reorder.drop(stack.move)
         default:
             break
         }
     }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var start: CGFloat = 0
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate, UIEditMenuInteractionDelegate {
+        var start: CGPoint = .zero
+        var moved = false
+        private var items: [ReorderMenuItem] = []
+        private var target: CGRect = .zero
+        private weak var view: UIView?
+        private var pending: DispatchWorkItem?
+        private var shown: UIEditMenuInteraction?
 
         /// The view's button keeps its press beside the hold; a swipe or a scroll is one or the other.
         func gestureRecognizer(_ hold: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
             !(other is UIPanGestureRecognizer)
         }
-    }
-}
 
-/// Where the copy is carried over the stack, the others make way; let go there, the order is kept.
-/// Carried away, everything goes back to where it was.
-private struct ReorderDrop: DropDelegate {
-    let reorder: Reorder
-    let move: (String, Int) -> Void
+        /// Brings up `items` under `target` in `view` once the hold stays still for `delay`.
+        func offer(_ items: [ReorderMenuItem], at target: CGRect, in view: UIView, after delay: TimeInterval) {
+            withdraw()
+            self.items = items
+            self.target = target
+            self.view = view
+            let pending = DispatchWorkItem { [weak self] in self?.present() }
+            self.pending = pending
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: pending)
+        }
 
-    func validateDrop(info: DropInfo) -> Bool { reorder.carrying }
+        func present() {
+            pending?.cancel()
+            pending = nil
+            guard shown == nil, !items.isEmpty, let view else { return }
+            let menu = UIEditMenuInteraction(delegate: self)
+            view.addInteraction(menu)
+            shown = menu
+            let configuration = UIEditMenuConfiguration(identifier: nil, sourcePoint: CGPoint(x: target.midX, y: target.maxY))
+            configuration.preferredArrowDirection = .up
+            menu.presentEditMenu(with: configuration)
+        }
 
-    func dropEntered(info: DropInfo) {
-        reorder.resume()
-        reorder.carry(to: info.location)
-    }
+        func withdraw() {
+            pending?.cancel()
+            pending = nil
+            shown?.dismissMenu()
+        }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        reorder.carry(to: info.location)
-        return DropProposal(operation: .move)
-    }
+        func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]) -> UIMenu? {
+            var groups: [[UIMenuElement]] = []
+            for item in items {
+                if item.separated || groups.isEmpty { groups.append([]) }
+                groups[groups.count - 1].append(UIAction(title: item.title) { _ in item.action() })
+            }
+            return UIMenu(children: groups.map { UIMenu(options: .displayInline, children: $0) })
+        }
 
-    func dropExited(info: DropInfo) {
-        reorder.putBack()
-    }
+        func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
+            target
+        }
 
-    func performDrop(info: DropInfo) -> Bool {
-        reorder.keep(move)
-        return true
+        func editMenuInteraction(_ interaction: UIEditMenuInteraction, willDismissMenuFor configuration: UIEditMenuConfiguration, animator: any UIEditMenuInteractionAnimating) {
+            animator.addCompletion { [weak self, weak interaction] in
+                guard let interaction else { return }
+                interaction.view?.removeInteraction(interaction)
+                if self?.shown === interaction { self?.shown = nil }
+            }
+        }
     }
 }
 #endif
