@@ -330,7 +330,7 @@ impl Sidebar {
             shelf_lists: HashMap::from([(Shelf::Servers, RecycledList::new())]),
             plan: None,
             stale: true,
-            reorder: Reorder::new(Axis::Vertical).held().free(),
+            reorder: Reorder::new(Axis::Vertical).free(),
             pulling: None,
             shelf_room: HashMap::new(),
             peek: card::Peek::default(),

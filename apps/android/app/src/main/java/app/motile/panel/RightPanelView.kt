@@ -20,16 +20,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
@@ -40,17 +37,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import app.motile.LocalStore
 import app.motile.core.AppStore
 import app.motile.core.Integration
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.sidebar.Reorder
+import app.motile.sidebar.Lift
 import app.motile.sidebar.ReorderScrolling
+import app.motile.sidebar.placed
+import app.motile.sidebar.rememberReorder
 import app.motile.sidebar.reorders
-import app.motile.theme.Radius
-import app.motile.theme.ShadowSize
 import app.motile.theme.TextSize
 import app.motile.theme.iconSize
 import app.motile.theme.ControlSize
@@ -59,7 +56,6 @@ import app.motile.theme.LocalRow
 import app.motile.theme.Opacity
 import app.motile.theme.Surface
 import app.motile.theme.opacity
-import app.motile.theme.shadow
 import app.motile.theme.wash
 import app.motile.ui.ActionButton
 import app.motile.ui.Disabled
@@ -208,7 +204,7 @@ object PanelTabStrip {
 fun PanelTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
     val store = LocalStore.current
     val strip = rememberLazyListState()
-    val reorder = remember(strip) { Reorder(strip) }
+    val reorder = rememberReorder(strip)
     val index = tabs.tabs.indexOf(tabs.active)
     LaunchedEffect(tabs.active) { if (index >= 0 && !tabs.isBlank) strip.animateScrollToItem(index) }
     ReorderScrolling(reorder, strip)
@@ -221,15 +217,9 @@ fun PanelTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
     ) {
         if (!tabs.isBlank) {
             items(shown, key = { it.id }) { tab ->
-                val lifted = reorder.key == tab.id
-                val placed = if (lifted) {
-                    Modifier.zIndex(1f).graphicsLayer { translationX = reorder.offset }
-                } else {
-                    Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
-                }
-                Box(placed) {
+                Box(Modifier.placed(this, reorder, tab.id, fades = false)) {
                     PanelTabChip(
-                        tab, active = tab == tabs.active, lifted = lifted, movable = tabs.tabs.size > 1, reorder = reorder,
+                        tab, active = tab == tabs.active, lift = reorder.lift(tab.id), movable = tabs.tabs.size > 1, reorder = reorder,
                         keys = { shown.map { it.id } }, put = { store.rightPanel.moveTab(tab, it) },
                     )
                 }
@@ -248,7 +238,7 @@ object PanelTabChip {
 
 /** A tab of the strip, with its menu where it is held, and lifted by a hold to be moved where it moves. */
 @Composable
-fun PanelTabChip(tab: PanelTab, active: Boolean, lifted: Boolean, movable: Boolean, reorder: Reorder, keys: () -> List<String>, put: (Int) -> Unit) {
+fun PanelTabChip(tab: PanelTab, active: Boolean, lift: Lift?, movable: Boolean, reorder: Reorder, keys: () -> List<String>, put: (Int) -> Unit) {
     val store = LocalStore.current
     val panel = store.rightPanel
     val height = ControlSize.Regular.height
@@ -258,18 +248,14 @@ fun PanelTabChip(tab: PanelTab, active: Boolean, lifted: Boolean, movable: Boole
     val reach = max(0f, (Platform.minimumPress - height.value) / 2).dp
     val menu = rememberMenuState()
     Box(contentAlignment = Alignment.CenterEnd) {
-        if (lifted) {
-            Box(Modifier.matchParentSize().padding(vertical = reach, horizontal = PanelTabChip.margin).shadow(ShadowSize.Lg, RoundedCornerShape(Radius.md), Opacity.ShadowStronger))
-        }
         HighlightButton(
             onClick = { panel.activate(tab) },
             modifier = Modifier.pressPosition(menu),
             selected = active,
-            lit = lifted,
             inset = PaddingValues(vertical = reach, horizontal = PanelTabChip.margin),
             faded = true,
             small = true,
-            opaque = lifted,
+            lift = lift,
             // A hold on a tab that moves lifts it, and its menu comes up from there.
             onLongClick = if (movable) ({}) else ({ menu.openAtPress() }),
         ) {
@@ -318,7 +304,7 @@ private fun PanelLauncher(target: PanelTarget) {
     val panel = store.rightPanel
     val haptics = LocalHapticFeedback.current
     val list = rememberLazyListState()
-    val reorder = remember(list) { Reorder(list) }
+    val reorder = rememberReorder(list)
     LaunchedEffect(target.serverID) {
         store.linear.read(target.serverID)
         store.ricrac.read(target.serverID)
@@ -334,15 +320,9 @@ private fun PanelLauncher(target: PanelTarget) {
         Text("Open", size = TextSize.Sm, weight = FontWeight.SemiBold, color = LocalPalette.current.foreground)
         LazyColumn(Modifier.width(250.dp), state = list) {
             items(shown, key = { it.tab.id }) { entry ->
-                val lifted = reorder.key == entry.tab.id
-                val placed = if (lifted) {
-                    Modifier.zIndex(1f).graphicsLayer { translationY = reorder.offset }
-                } else {
-                    Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
-                }
-                Box(placed) {
+                Box(Modifier.placed(this, reorder, entry.tab.id, fades = false)) {
                     LauncherRow(
-                        entry, lifted,
+                        entry, reorder.lift(entry.tab.id),
                         Modifier.reorders(
                             entries.size > 1, entry.tab.id, reorder,
                             keys = { shown.map { it.tab.id } },
@@ -390,21 +370,17 @@ private val LAUNCHER_GAP = 2.dp
 
 /** `modifier` goes inside the press, which takes every move after a hold for itself. */
 @Composable
-private fun LauncherRow(entry: LauncherEntry, lifted: Boolean, modifier: Modifier = Modifier) {
+private fun LauncherRow(entry: LauncherEntry, lift: Lift?, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
     val foreground = palette.foreground
     val disabled = entry.reason != null
     Box {
-        if (lifted) {
-            Box(Modifier.matchParentSize().padding(vertical = LAUNCHER_GAP / 2).shadow(ShadowSize.Lg, RoundedCornerShape(Radius.md), Opacity.ShadowStronger))
-        }
         Disabled(disabled) {
             HighlightButton(
                 onClick = entry.action,
                 modifier = Modifier.fillMaxWidth(),
-                lit = lifted,
                 inset = PaddingValues(vertical = LAUNCHER_GAP / 2),
-                opaque = lifted,
+                lift = lift,
             ) {
                 Row(
                     modifier

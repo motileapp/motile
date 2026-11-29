@@ -12,6 +12,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.shadow.Shadow
@@ -171,6 +172,18 @@ fun Modifier.opacity(opacity: Opacity, on: Boolean = true): Modifier {
 fun Modifier.shadow(size: ShadowSize, shape: Shape, strength: Opacity = Opacity.Shadow): Modifier {
     val color = Theme.colors.shadow.at(strength)
     return dropShadow(shape, Shadow(radius = (size.blur / 2).dp, color = color, offset = DpOffset(0.dp, size.down.dp)))
+}
+
+/** The shadow, at an `alpha` read as it draws, for one that fades. */
+@Composable
+fun Modifier.shadow(size: ShadowSize, shape: Shape, strength: Opacity, alpha: () -> Float): Modifier {
+    val shade = Theme.colors.shadow.at(strength)
+    return dropShadow(shape) {
+        radius = (size.blur / 2).dp.toPx()
+        color = shade
+        offset = Offset(0f, size.down.dp.toPx())
+        this.alpha = alpha()
+    }
 }
 
 /** The text colours as they are in the dark, for what lies over a picture. */

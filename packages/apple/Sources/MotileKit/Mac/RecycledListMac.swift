@@ -359,15 +359,11 @@ private final class RecycledTable: NSTableView {
 }
 
 /// A row on its way: where it was picked up, where it floats, and where it would land. A picture
-/// of its cell floats in a window of its own over the table's, so that it goes wherever the
-/// pointer does, over everything the window shows. The cell itself stays in the table, hidden,
-/// and the other rows move with transforms only, so the table's layout stays as it was until it
-/// lands. The picture is scaled on a layer of its own, because AppKit resets the transform of a
-/// view's layer whenever the view's frame changes.
+/// of its cell is `Lifted` over the window, so that it goes wherever the pointer does, as every
+/// list's lifted item does. The cell itself stays in the table, hidden, and the other rows move
+/// with transforms only, so the table's layout stays as it was until it lands.
 private final class RowLift {
-    private static let scale: CGFloat = 0.92
     private let table: NSTableView
-    private let window: NSWindow
     private let from: Int
     /// How far below the row's top it was picked up.
     private let grip: CGFloat
@@ -380,15 +376,9 @@ private final class RowLift {
     private let cell: NSView
     /// The cell's frame in its row.
     private let cellFrame: CGRect
-    /// Lies over the table's window, lets the pointer through, and carries the picture.
-    private let float: NSWindow
-    private let overlay: NSView
-    /// Moves under the pointer and holds the card: the picture on its light.
-    private let holder = NSView()
-    private let card = CALayer()
-    private let light = CALayer()
-    /// Where the pointer is from the holder's origin.
-    private var offset = CGPoint.zero
+    private let copy: Lifted
+    /// Where the pointer is from the copy's origin, in the window.
+    private let offset: CGPoint
 
     init?(
         table: NSTableView, row: Int, grip: NSPoint, light shape: (inset: NSEdgeInsets, radius: CGFloat, color: NSColor), group: (Int) -> AnyHashable?
@@ -396,12 +386,12 @@ private final class RowLift {
         guard let window = table.window, let rowView = table.rowView(atRow: row, makeIfNecessary: false),
               let cell = rowView.view(atColumn: 0) as? NSView, let picture = Self.picture(of: cell)
         else { return nil }
-        float = NSWindow(contentRect: window.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        guard let overlay = float.contentView else { return nil }
+        let frame = cell.convert(cell.bounds, to: nil)
+        let inset = EdgeInsets(top: shape.inset.top, leading: shape.inset.left, bottom: shape.inset.bottom, trailing: shape.inset.right)
+        guard let copy = Lifted(picture, at: frame, in: window, light: ReorderLight(radius: shape.radius, inset: inset), color: shape.color) else { return nil }
         self.table = table
-        self.window = window
-        self.overlay = overlay
         self.cell = cell
+        self.copy = copy
         cellFrame = cell.frame
         from = row
         index = row
@@ -410,61 +400,27 @@ private final class RowLift {
         self.grip = grip.y - rects[row].minY
         let others = rects.indices.filter { $0 != row && group($0) == group(row) }.map { $0 > row ? $0 - 1 : $0 }
         landings = (others.first ?? row)...(others.last.map { $0 + 1 } ?? row)
-
-        float.isOpaque = false
-        float.backgroundColor = .clear
-        float.hasShadow = false
-        float.ignoresMouseEvents = true
-        float.isReleasedWhenClosed = false
-        float.animationBehavior = .none
-        float.appearance = window.effectiveAppearance
-        overlay.wantsLayer = true
-        window.addChildWindow(float, ordered: .above)
-        holder.layer = CALayer()
-        holder.wantsLayer = true
-        holder.frame = inOverlay(cell.convert(cell.bounds, to: nil))
-        overlay.addSubview(holder)
-        let pointer = inOverlay(table.convert(grip, to: nil))
-        offset = CGPoint(x: pointer.x - holder.frame.minX, y: pointer.y - holder.frame.minY)
-        let size = holder.bounds.size
-        let inset = shape.inset
-        card.frame = holder.bounds
-        holder.layer?.addSublayer(card)
-        light.frame = CGRect(x: inset.left, y: inset.bottom, width: size.width - inset.left - inset.right, height: size.height - inset.top - inset.bottom)
-        light.cornerRadius = shape.radius
-        holder.effectiveAppearance.performAsCurrentDrawingAppearance { light.backgroundColor = shape.color.cgColor }
-        card.addSublayer(light)
-        let image = CALayer()
-        image.frame = holder.bounds
-        image.contents = picture
-        image.contentsGravity = .resize
-        card.addSublayer(image)
+        let pointer = table.convert(grip, to: nil)
+        offset = CGPoint(x: pointer.x - frame.minX, y: pointer.y - frame.minY)
         cell.isHidden = true
-        animate(card, "transform", to: NSValue(caTransform3D: CATransform3DMakeScale(Self.scale, Self.scale, 1)), duration: 0.15)
-    }
-
-    /// A rect of the table's window in the overlay.
-    private func inOverlay(_ rect: CGRect) -> CGRect {
-        overlay.convert(float.convertFromScreen(window.convertToScreen(rect)), from: nil)
-    }
-
-    /// A point of the table's window in the overlay.
-    private func inOverlay(_ point: CGPoint) -> CGPoint {
-        overlay.convert(float.convertPoint(fromScreen: window.convertPoint(toScreen: point)), from: nil)
     }
 
     /// The cell as it is drawn right now.
-    private static func picture(of cell: NSView) -> CGImage? {
+    private static func picture(of cell: NSView) -> NSView? {
         guard let rep = cell.bitmapImageRepForCachingDisplay(in: cell.bounds) else { return nil }
         cell.cacheDisplay(in: cell.bounds, to: rep)
-        return rep.cgImage
+        let picture = NSView()
+        picture.layer = CALayer()
+        picture.wantsLayer = true
+        picture.layer?.contents = rep.cgImage
+        picture.layer?.contentsGravity = .resize
+        return picture
     }
 
     /// Floats the row under the pointer, at `location` in the window, and parts the rows where it
     /// would land.
     func follow(_ location: NSPoint) {
-        let pointer = inOverlay(location)
-        holder.setFrameOrigin(CGPoint(x: pointer.x - offset.x, y: pointer.y - offset.y))
+        copy.move(to: CGPoint(x: location.x - offset.x, y: location.y - offset.y))
         let center = table.convert(location, from: nil).y - grip + rects[from].height / 2
         let landing = index
         index = ReorderSlot.nearest(to: center, from: from, spans: spans, current: index, among: landings)
@@ -485,14 +441,8 @@ private final class RowLift {
     /// landed.
     func drop(_ landed: @escaping (_ from: Int, _ index: Int) -> Void) {
         let top = ReorderSlot.start(of: index, from: from, spans: spans)
-        let place = inOverlay(table.convert(cellFrame.offsetBy(dx: rects[from].minX, dy: top), to: nil))
-        NSAnimationContext.runAnimationGroup { [self] context in
-            context.duration = 0.25
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            holder.animator().setFrameOrigin(place.origin)
-            animate(light, "opacity", to: Float(0), duration: 0.25)
-            animate(card, "transform", to: NSValue(caTransform3D: CATransform3DIdentity), duration: 0.25)
-        } completionHandler: { [self] in
+        let place = table.convert(cellFrame.offsetBy(dx: rects[from].minX, dy: top), to: nil)
+        copy.land(at: place.origin) { [self] in
             cancel()
             landed(from, index)
         }
@@ -501,8 +451,7 @@ private final class RowLift {
     /// Shows the row in its place again and puts every row where it is laid out.
     func cancel() {
         cell.isHidden = false
-        window.removeChildWindow(float)
-        float.orderOut(nil)
+        copy.remove()
         table.enumerateAvailableRowViews { rowView, _ in
             guard let layer = rowView.layer else { return }
             layer.removeAllAnimations()

@@ -28,11 +28,12 @@ enum ReorderSlot {
 }
 
 /// A row or a column of views that can be dragged into other places among them, as the sidebar's
-/// rows can. A lifted view is hidden where it lies and a copy of it, on a light of its own, goes
+/// rows can. A lifted view is hidden where it lies and its copy is `Lifted` over the window, going
 /// with the pointer along the stack only, while the others slide into the order it would leave. On
-/// the Mac a pull lifts it; on iOS a hold does, and a hold that doesn't move brings up its menu.
-/// Where the views lie is worked out from their frames when one lifted, so nothing that moves is
-/// measured while it moves.
+/// the Mac a hold or a pull lifts it; on iOS a hold does, and a hold that doesn't move brings up its
+/// menu. Where the views lie is worked out from their frames when one lifted, so nothing that moves
+/// is measured while it moves, and SwiftUI only hears of a lift, of the others making way and of
+/// the drop, never of a move.
 @Observable
 final class Reorder {
     fileprivate let axis: Axis
@@ -41,24 +42,22 @@ final class Reorder {
     private(set) var order: [String]?
     /// The view that is hidden while its copy is carried.
     private(set) var dragged: String?
-    /// How far the copy is from where the dragged view lifted.
-    fileprivate var travel: CGFloat = 0
-    @ObservationIgnored private var settling = false
-    /// Where each view is laid out.
+    /// The views of the stack, where one landed and how its copy is drawn.
+    @ObservationIgnored fileprivate var stack = ReorderStack()
+    /// Lies under the stack, in its coordinates, and finds it in its window.
+    @ObservationIgnored fileprivate weak var anchor: PlatformView?
     @ObservationIgnored private var frames: [String: CGRect] = [:]
-    /// The frames when the view lifted, and where each lay along the axis, in their order then.
-    @ObservationIgnored private var lifted: [String: CGRect] = [:]
+    /// Where each view lay along the axis when one lifted, in their order then.
     @ObservationIgnored private var spans: [ClosedRange<CGFloat>] = []
-    @ObservationIgnored private var lift: (id: String, ids: [String], from: Int)?
+    @ObservationIgnored private var lift: (id: String, ids: [String], from: Int, frame: CGRect)?
     /// The slot the view would land in, among the others.
     @ObservationIgnored private var landing = 0
+    @ObservationIgnored private var copy: Lifted?
+    @ObservationIgnored private var settling = false
 
     init(_ axis: Axis) {
         self.axis = axis
     }
-
-    /// A view is carried or slides into its place, so a press on it is no click.
-    var isMoving: Bool { dragged != nil }
 
     /// The items in the order they lie in while one is dragged.
     func arranged<Item>(_ items: [Item], by id: (Item) -> String) -> [Item] {
@@ -68,36 +67,32 @@ final class Reorder {
         return order.compactMap { byID[$0] }
     }
 
-    /// Where the copy of the dragged view floats.
-    fileprivate var floating: CGRect? {
-        guard let dragged, let frame = lifted[dragged] else { return nil }
-        return axis == .horizontal ? frame.offsetBy(dx: travel, dy: 0) : frame.offsetBy(dx: 0, dy: travel)
-    }
-
     fileprivate func measured(_ id: String, _ frame: CGRect) {
         frames[id] = frame
     }
 
-    /// Lifts the view: hides it and keeps where all of them lie.
-    fileprivate func pickUp(_ id: String, among ids: [String]) {
-        guard dragged == nil, !settling, ids.contains(id), ids.allSatisfy({ frames[$0] != nil }) else { return }
-        lifted = frames.filter { ids.contains($0.key) }
-        spans = ids.compactMap { lifted[$0] }.map { start($0)...(start($0) + length($0)) }
+    /// Lifts the view: hides it, keeps where all of them lie and floats its copy where it lies.
+    fileprivate func pickUp(_ id: String) {
+        let ids = stack.ids
+        guard dragged == nil, !settling, ids.contains(id), ids.allSatisfy({ frames[$0] != nil }), let frame = frames[id] else { return }
+        guard let anchor, let window = anchor.window, let content = stack.copy(id) else { return }
+        copy = Lifted(content, at: anchor.convert(frame, to: nil), in: window, light: stack.light, color: stack.color)
+        guard copy != nil else { return }
+        spans = ids.compactMap { frames[$0] }.map { start($0)...(start($0) + length($0)) }
         let from = ids.firstIndex(of: id) ?? 0
-        lift = (id, ids, from)
+        lift = (id, ids, from, frame)
         landing = from
-        travel = 0
         order = ids
         dragged = id
     }
 
     /// Carries the copy `translation` from where the view lifted, and lets the others make way.
     fileprivate func carry(by translation: CGFloat) {
-        guard let dragged, !settling, let lift, let frame = lifted[dragged] else { return }
-        travel = translation
-        let middle = start(frame) + translation + length(frame) / 2
+        guard let dragged, !settling, let lift else { return }
+        place(at: start(lift.frame) + translation)
+        let middle = start(lift.frame) + translation + length(lift.frame) / 2
         let landing = ReorderSlot.nearest(to: middle, from: lift.from, spans: spans, current: landing, among: 0...(spans.count - 1))
-        guard landing != self.landing || order == nil else { return }
+        guard landing != self.landing else { return }
         self.landing = landing
         var order = lift.ids
         order.remove(at: lift.from)
@@ -105,59 +100,50 @@ final class Reorder {
         withAnimation(.easeOut(duration: 0.2)) { self.order = order }
     }
 
-    #if os(macOS)
-    @ObservationIgnored private var pointer: Any?
-
-    /// Carries the copy with the pointer until the button is let go, wherever the pointer goes. A
-    /// pull SwiftUI tells goes quiet while the view it lies on slides from under the pointer, as a
-    /// lifted view does each time the others make way. `translation` is how far it came already.
-    fileprivate func follow(from translation: CGSize, move: @escaping (String, Int) -> Void) {
-        stopFollowing()
-        let start = NSEvent.mouseLocation
-        let carried = { [weak self] in
-            guard let self else { return }
-            let now = NSEvent.mouseLocation
-            let along = axis == .horizontal ? translation.width + now.x - start.x : translation.height + start.y - now.y
-            carry(by: along)
-        }
-        carried()
-        pointer = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
-            if event.type == .leftMouseUp { self?.drop(move) } else { carried() }
-            return event
-        }
-    }
-
-    private func stopFollowing() {
-        guard let pointer else { return }
-        NSEvent.removeMonitor(pointer)
-        self.pointer = nil
-    }
-    #endif
-
     /// Lets the copy slide into the gap, then keeps the order.
-    fileprivate func drop(_ move: @escaping (String, Int) -> Void) {
-        #if os(macOS)
-        stopFollowing()
-        #endif
-        guard let dragged, !settling, let lift, let frame = lifted[dragged] else { return }
+    fileprivate func drop() {
+        guard dragged != nil, !settling, let lift, let copy else { return }
         settling = true
-        withAnimation(.easeOut(duration: 0.2)) {
-            travel = ReorderSlot.start(of: landing, from: lift.from, spans: spans) - start(frame)
-        } completion: { [weak self] in
+        let move = stack.move
+        copy.land(at: origin(at: ReorderSlot.start(of: landing, from: lift.from, spans: spans))) { [weak self] in
             self?.keep(move)
         }
     }
 
-    /// Keeps the order the views lie in, without moving them.
-    fileprivate func keep(_ move: (String, Int) -> Void) {
+    /// Keeps the order the views lie in, without moving them, and lets go of the copy once the view
+    /// shows again under it.
+    private func keep(_ move: (String, Int) -> Void) {
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {
             if let lift, order != nil, landing != lift.from {
                 move(lift.id, landing)
             }
-            reset()
+            dragged = nil
+            order = nil
         }
+        let copy = copy
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { copy?.remove() }
+        self.copy = nil
+        lift = nil
+        settling = false
+        #if os(macOS)
+        pulled = false
+        #endif
+    }
+
+    /// Floats the copy with its start along the axis at `start`, in the stack.
+    private func place(at start: CGFloat) {
+        copy?.move(to: origin(at: start))
+    }
+
+    /// Where the copy's origin is in the window when it starts at `start` along the axis.
+    private func origin(at start: CGFloat) -> CGPoint {
+        guard let lift, let anchor else { return .zero }
+        let frame = lift.frame
+        let moved = axis == .horizontal ? CGRect(x: start, y: frame.minY, width: frame.width, height: frame.height)
+            : CGRect(x: frame.minX, y: start, width: frame.width, height: frame.height)
+        return anchor.convert(moved, to: nil).origin
     }
 
     /// Where the view is laid out.
@@ -165,21 +151,69 @@ final class Reorder {
         frames[id]
     }
 
-    /// The view laid out under `point`, among `ids`.
-    fileprivate func item(at point: CGPoint, among ids: [String]) -> String? {
-        ids.first { frames[$0]?.contains(point) == true }
-    }
-
-    private func reset() {
-        dragged = nil
-        order = nil
-        travel = 0
-        settling = false
-        lift = nil
-    }
-
     private func start(_ frame: CGRect) -> CGFloat { axis == .horizontal ? frame.minX : frame.minY }
     private func length(_ frame: CGRect) -> CGFloat { axis == .horizontal ? frame.width : frame.height }
+
+    #if os(macOS)
+    /// How long a press is held before it lifts, and how far it is pulled.
+    private static let hold: TimeInterval = 0.2
+    private static let pull: CGFloat = 3
+    @ObservationIgnored private var press: (id: String, start: CGPoint, hold: Timer)?
+    @ObservationIgnored private var pulled = false
+    @ObservationIgnored fileprivate var monitor: Any?
+
+    /// A view was carried, so the press that carried it is no click. A hold let go where it lifted
+    /// still is one, as in the sidebar.
+    var isMoving: Bool { dragged != nil && pulled }
+
+    /// Follows the pointer itself, as the sidebar's table does: a hold or a pull on a view lifts it,
+    /// and the copy goes with every move until the button is let go, wherever the pointer goes.
+    fileprivate func handle(_ event: NSEvent) {
+        guard let anchor, event.window === anchor.window else { return }
+        let point = anchor.convert(event.locationInWindow, from: nil)
+        switch event.type {
+        case .leftMouseDown: pressed(at: point, event)
+        case .leftMouseDragged: moved(to: point)
+        case .leftMouseUp: released()
+        default: break
+        }
+    }
+
+    private func pressed(at point: CGPoint, _ event: NSEvent) {
+        guard dragged == nil, press == nil, !event.modifierFlags.contains(.control), let anchor else { return }
+        guard anchor.visibleRect.contains(point), !DropdownBackdrop.covers(anchor, at: event) else { return }
+        guard let id = stack.ids.first(where: { frames[$0]?.contains(point) == true }) else { return }
+        let hold = Timer(timeInterval: Self.hold, repeats: false) { [weak self] _ in
+            guard let self, let press else { return }
+            pickUp(press.id)
+        }
+        RunLoop.main.add(hold, forMode: .common)
+        pulled = false
+        press = (id, point, hold)
+    }
+
+    private func moved(to point: CGPoint) {
+        guard let press else { return }
+        let along = axis == .horizontal ? point.x - press.start.x : point.y - press.start.y
+        if !pulled {
+            guard hypot(point.x - press.start.x, point.y - press.start.y) >= Self.pull else { return }
+            pulled = true
+            press.hold.invalidate()
+            pickUp(press.id)
+        }
+        carry(by: along)
+    }
+
+    private func released() {
+        guard let press else { return }
+        press.hold.invalidate()
+        self.press = nil
+        drop()
+    }
+    #else
+    /// A view is carried or slides into its place, so a press on it is no click.
+    var isMoving: Bool { dragged != nil }
+    #endif
 }
 
 /// The light a lifted view lies on: its shape, inset from its edges.
@@ -202,14 +236,14 @@ struct ReorderMenuItem {
     }
 }
 
-/// What the views of a stack share: the ids in their order and where one landed.
+/// What the views of a stack share: the ids in their order, where one landed, and its copy, drawn
+/// lit on its light in the stack's environment.
 private struct ReorderStack {
     var ids: [String] = []
+    var light = ReorderLight()
+    var color = PlatformColor.clear
     var move: (String, Int) -> Void = { _, _ in }
-}
-
-extension EnvironmentValues {
-    @Entry fileprivate var reorderStack = ReorderStack()
+    var copy: (String) -> PlatformView? = { _ in nil }
 }
 
 extension View {
@@ -220,7 +254,8 @@ extension View {
         _ reorder: Reorder, ids: [String], light: ReorderLight = ReorderLight(),
         move: @escaping (String, Int) -> Void, @ViewBuilder copy: @escaping (String) -> Copy
     ) -> some View {
-        modifier(ReorderSpace(reorder: reorder, ids: ids, light: light, move: move, copy: copy))
+        coordinateSpace(.named(reorder.space))
+            .background(ReorderAnchor(reorder: reorder, ids: ids, light: light, move: move, copy: copy))
     }
 
     /// The view `id` of the stack `reorder` lays out, which can be dragged, with its `menu`.
@@ -229,49 +264,102 @@ extension View {
     }
 }
 
-private struct ReorderSpace<Copy: View>: ViewModifier {
+/// Lies under the stack, in its coordinates: tells the stack's views to `reorder`, and on the Mac
+/// follows the pointer for it.
+private struct ReorderAnchor<Copy: View> {
     let reorder: Reorder
     let ids: [String]
     let light: ReorderLight
     let move: (String, Int) -> Void
     let copy: (String) -> Copy
-    @Environment(\.surface) private var surface
 
-    func body(content: Content) -> some View {
-        content
-            .coordinateSpace(.named(reorder.space))
-            .environment(\.reorderStack, ReorderStack(ids: ids, move: move))
-            #if os(macOS)
-            .modifier(ReorderPull(reorder: reorder, ids: ids, move: move))
-            #endif
-            .overlay(alignment: .topLeading) {
-                if let id = reorder.dragged, let frame = reorder.floating {
-                    lifted(id)
-                        .frame(width: frame.width, height: frame.height)
-                        .offset(x: frame.minX, y: frame.minY)
-                        .allowsHitTesting(false)
-                }
-            }
+    func makeView() -> AnchorView {
+        let view = AnchorView()
+        view.reorder = reorder
+        reorder.anchor = view
+        return view
     }
 
-    private func lifted(_ id: String) -> some View {
-        let shape = RoundedRectangle(cornerRadius: light.radius, style: .continuous)
-        return copy(id)
-            .environment(\.row, .controlLit)
-            .background {
-                shape.fill(surface.color)
-                    .overlay(shape.fill(surface.color(.controlLit)))
-                    .shadow(.md)
-                    .padding(light.inset)
+    func update(in environment: EnvironmentValues) {
+        let copy = copy
+        reorder.stack = ReorderStack(ids: ids, light: light, color: environment.surface.platform(.controlLit), move: move) { id in
+            let lit = copy(id).environment(\.row, .controlLit).environment(\.self, environment)
+            #if os(macOS)
+            let host = NSHostingView(rootView: AnyView(lit))
+            host.sizingOptions = []
+            return host
+            #else
+            return HostedCopy(AnyView(lit))
+            #endif
+        }
+    }
+
+    final class AnchorView: PlatformView {
+        weak var reorder: Reorder?
+
+        #if os(macOS)
+        override var isFlipped: Bool { true }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let reorder else { return }
+            if let monitor = reorder.monitor {
+                NSEvent.removeMonitor(monitor)
+                reorder.monitor = nil
             }
+            guard window != nil else { return }
+            reorder.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak reorder] event in
+                reorder?.handle(event)
+                return event
+            }
+        }
+        #else
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
+        #endif
     }
 }
+
+#if os(iOS)
+/// A copy's SwiftUI view, with the controller that hosts it.
+private final class HostedCopy: UIView {
+    private let host: UIHostingController<AnyView>
+
+    init(_ view: AnyView) {
+        host = UIHostingController(rootView: view)
+        super.init(frame: .zero)
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .clear
+        host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(host.view)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        host.view.frame = bounds
+    }
+}
+#endif
+
+#if os(macOS)
+extension ReorderAnchor: NSViewRepresentable {
+    func makeNSView(context: Context) -> AnchorView { makeView() }
+    func updateNSView(_ view: AnchorView, context: Context) { update(in: context.environment) }
+}
+#else
+extension ReorderAnchor: UIViewRepresentable {
+    func makeUIView(context: Context) -> AnchorView { makeView() }
+    func updateUIView(_ view: AnchorView, context: Context) { update(in: context.environment) }
+}
+#endif
 
 private struct Reorderable: ViewModifier {
     let id: String
     let reorder: Reorder
     let menu: [ReorderMenuItem]
-    @Environment(\.reorderStack) private var stack
 
     func body(content: Content) -> some View {
         content
@@ -285,7 +373,7 @@ private struct Reorderable: ViewModifier {
             #if os(macOS)
             .modifier(ReorderContextMenu(menu: menu))
             #else
-            .gesture(ReorderHold(id: id, reorder: reorder, stack: stack, menu: menu))
+            .gesture(ReorderHold(id: id, reorder: reorder, menu: menu))
             .sensoryFeedback(.impact(weight: .medium), trigger: reorder.dragged == id) { _, lifted in lifted }
             .sensoryFeedback(.selection, trigger: reorder.order ?? []) { _, _ in reorder.dragged == id }
             #endif
@@ -312,31 +400,6 @@ private struct ReorderContextMenu: ViewModifier {
     }
 }
 
-/// A pull on a view of the stack lifts it, as it lifts a row of the sidebar.
-private struct ReorderPull: ViewModifier {
-    let reorder: Reorder
-    let ids: [String]
-    let move: (String, Int) -> Void
-    /// Ends with the gesture however it ends, also when something takes it.
-    @GestureState private var pulling = false
-
-    func body(content: Content) -> some View {
-        content
-            .highPriorityGesture(
-                DragGesture(minimumDistance: 3)
-                    .updating($pulling) { _, pulling, _ in pulling = true }
-                    .onChanged { value in
-                        guard reorder.dragged == nil, let id = reorder.item(at: value.startLocation, among: ids) else { return }
-                        reorder.pickUp(id, among: ids)
-                        reorder.follow(from: value.translation, move: move)
-                    }
-                    .onEnded { _ in reorder.drop(move) }
-            )
-            .onChange(of: pulling) { _, pulling in
-                if !pulling { reorder.drop(move) }
-            }
-    }
-}
 #else
 /// A hold lifts the view and a move carries it along the stack, wherever the finger goes. A hold
 /// that doesn't move brings up the view's menu, which a move puts away again.
@@ -348,7 +411,6 @@ private struct ReorderHold: UIGestureRecognizerRepresentable {
 
     let id: String
     let reorder: Reorder
-    let stack: ReorderStack
     let menu: [ReorderMenuItem]
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
@@ -369,7 +431,7 @@ private struct ReorderHold: UIGestureRecognizerRepresentable {
         case .began:
             coordinator.start = point
             coordinator.moved = false
-            reorder.pickUp(id, among: stack.ids)
+            reorder.pickUp(id)
             guard !menu.isEmpty, let view = hold.view, let frame = reorder.frame(of: id) else { return }
             let inView = hold.location(in: view)
             coordinator.offer(menu, at: frame.offsetBy(dx: inView.x - point.x, dy: inView.y - point.y), in: view, after: Self.menuAfter)
@@ -381,10 +443,10 @@ private struct ReorderHold: UIGestureRecognizerRepresentable {
             reorder.carry(by: reorder.axis == .horizontal ? point.x - coordinator.start.x : point.y - coordinator.start.y)
         case .ended:
             if !coordinator.moved { coordinator.present() }
-            reorder.drop(stack.move)
+            reorder.drop()
         case .cancelled, .failed:
             coordinator.withdraw()
-            reorder.drop(stack.move)
+            reorder.drop()
         default:
             break
         }

@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.derivedStateOf
@@ -48,13 +47,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.zIndex
 import app.motile.DemoHooks
 import app.motile.LocalStore
 import app.motile.core.AppStore
@@ -79,11 +76,9 @@ import app.motile.thread.ThreadPrompts
 import app.motile.theme.IconSize
 import app.motile.theme.Opacity
 import app.motile.theme.Radius
-import app.motile.theme.ShadowSize
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.theme.opacity
-import app.motile.theme.shadow
 import app.motile.ui.AccountMenu
 import app.motile.ui.MenuBuilder
 import app.motile.ui.Appearing
@@ -197,7 +192,7 @@ fun SidebarScreen(underThread: Boolean) {
     var searchFocused by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
     val gap by remember(list) { derivedStateOf { gapHeight(list.layoutInfo) } }
-    val reorder = remember(list) { Reorder(list) }
+    val reorder = rememberReorder(list)
     val peek = remember { ThreadPeek() }
 
     val searching = store.isSearchingThreads
@@ -378,13 +373,8 @@ fun SidebarScreen(underThread: Boolean) {
         Header(store)
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
             items(shown, key = { it.id }, contentType = { it::class }) { item ->
-                val lifted = reorder.key == item.id
-                val placed = if (lifted) {
-                    Modifier.zIndex(1f).graphicsLayer { translationY = reorder.offset }
-                } else {
-                    Modifier.animateItem()
-                }
-                Box(placed) {
+                val lift = reorder.lift(item.id)
+                Box(Modifier.placed(this, reorder, item.id)) {
                     when (item) {
                         SidebarItem.Drafts -> DraftRows(swipe = { swipe("draft:$it") }, open = ::open)
                         is SidebarItem.Active -> {
@@ -394,7 +384,7 @@ fun SidebarScreen(underThread: Boolean) {
                                     ThreadRow(
                                         thread, store.projectsByID[thread.projectID]?.seen(thread), selected = store.selection == Selection.Thread(thread.id),
                                         modifier = modifier.peeks(thread.id, peek), contentModifier = content, jump = places[thread.id]?.let(store::jumpHint),
-                                        lit = lifted, onLongClick = onLongClick, open = ::open,
+                                        lift = lift, onLongClick = onLongClick, open = ::open,
                                     )
                                 }
                             }
@@ -441,7 +431,7 @@ fun SidebarScreen(underThread: Boolean) {
                                     SlimThreadRow(
                                         thread, store.projectsByID[thread.projectID], selected = store.selection == Selection.Thread(thread.id),
                                         modifier = modifier.fillMaxWidth().height(lineHeight).peeks(thread.id, peek), contentModifier = content,
-                                        lit = lifted, onLongClick = onLongClick, open = ::open,
+                                        lift = lift, onLongClick = onLongClick, open = ::open,
                                     )
                                 }
                             }
@@ -581,10 +571,6 @@ private fun MovableRow(
     val menu = rememberMenuState()
     val menuless = store.onRemovedServer(thread) || thread.deleting
     Box {
-        if (reorder.key == key) {
-            val shape = RoundedCornerShape(Radius.md)
-            Box(Modifier.matchParentSize().padding(rowMargin).shadow(ShadowSize.Lg, shape, Opacity.ShadowStronger))
-        }
         row(
             Modifier.pressPosition(menu),
             // Inside the press, which takes every move after a hold for itself.
