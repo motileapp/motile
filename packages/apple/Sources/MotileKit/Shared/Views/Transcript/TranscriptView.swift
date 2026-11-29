@@ -41,6 +41,8 @@ final class TranscriptView: FlippedView, RowOwner {
     /// What the agent did that the item's tool call started is to be shown.
     var onOpenAgent: ((String) -> Void)?
     var onOpenThread: ((String) -> Void)?
+    /// A row asked for was brought into sight.
+    var onRevealed: ((String) -> Void)?
     var makeSenderCard: ((MessageAvatar, MessageSender) -> AnyView)?
     /// Whether a file that couldn't be fetched can be asked for again.
     var canFetchAgain: (() -> Bool)?
@@ -75,7 +77,7 @@ final class TranscriptView: FlippedView, RowOwner {
         }
     }
 
-    private static let jumpButtonGap: CGFloat = 10
+    static let jumpButtonGap: CGFloat = 10
 
     /// The room between the last row and the composer.
     static let composerGap: CGFloat = 80
@@ -88,7 +90,7 @@ final class TranscriptView: FlippedView, RowOwner {
         bounds.height - shownBottomInset + Self.composerGap - Self.jumpButtonGap - Self.jumpButtonSide
     }
 
-    private static let jumpButtonSide: CGFloat = Platform.scale > 1 ? 38 : 32
+    static let jumpButtonSide: CGFloat = Platform.scale > 1 ? 38 : 32
 
     /// Under the top bar, as far from it as the jump to the end is from the composer.
     private var topButtonY: CGFloat { topInset + Self.jumpButtonGap }
@@ -1052,6 +1054,7 @@ final class TranscriptView: FlippedView, RowOwner {
         stopGlide()
         pinned = false
         placed = nil
+        defer { onRevealed?(rowID) }
         let covered = topInset + findCover
         let visible = viewportHeight - covered - bottomInset
         if views[rowID] == nil {

@@ -235,6 +235,8 @@ class AppStore(private val context: Context) {
         private set
     var toast by mutableStateOf<Toast?>(null)
         private set
+    /** The row Show in Chat looks for, which the thread shows it looks for once that takes a moment. */
+    var finding by mutableStateOf<Finding?>(null)
     /** The servers whose toast the user closed while they can't be reached, until they are back. */
     private val dismissedOutages = mutableSetOf<String>()
     /** What a new worktree starts at, like `origin/main`, by `draftWorktreeKey`. */

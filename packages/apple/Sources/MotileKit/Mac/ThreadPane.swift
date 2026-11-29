@@ -60,6 +60,7 @@ struct ThreadPane: View {
         .modal(item: $store.committingProject) { project in
             CommitSheet(project: project)
         }
+        .overlay(alignment: .top) { FindingInChat() }
         .overlay(alignment: .topTrailing) { ThreadCorner() }
         .threadPrompts(renaming: $renaming, deleting: $deleting)
     }

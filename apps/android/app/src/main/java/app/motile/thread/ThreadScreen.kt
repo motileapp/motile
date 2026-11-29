@@ -76,6 +76,7 @@ import app.motile.core.PanelPage
 import app.motile.core.Project
 import app.motile.core.Selection
 import app.motile.core.Server
+import app.motile.core.showsFinding
 import app.motile.core.ThreadInfo
 import app.motile.layout.LocalDrawer
 import app.motile.platform.Platform
@@ -132,7 +133,7 @@ fun ThreadScreen(overSidebar: Boolean = true) {
                     val findCover = if (agent == null && store.find.shown && store.selectedThread != null) FindBar.cover else 0.dp
                     TranscriptView(
                         model, Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top, bottom = bottom), findCover = findCover,
-                        topTaken = findCover > 0.dp || store.openToast != null,
+                        topTaken = findCover > 0.dp || store.openToast != null || store.showsFinding,
                     )
                 }
             }
@@ -154,6 +155,7 @@ fun ThreadScreen(overSidebar: Boolean = true) {
                     }
                 }
             }
+            FindingInChat(Modifier.align(Alignment.TopCenter).padding(top = top + TranscriptView.jumpButtonGap))
             ThreadCorner(Modifier.align(Alignment.TopEnd).padding(top = top + FindBar.gap, start = 14.dp, end = 14.dp))
         }
     }

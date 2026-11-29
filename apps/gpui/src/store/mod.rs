@@ -367,6 +367,8 @@ pub struct Store {
     pub agents: Vec<AgentView>,
     /// The open thread's images and videos, while its Media tab shows them.
     pub gallery: Option<gallery::Gallery>,
+    /// The row Show in Chat looks for, which the thread shows it looks for once that takes a moment.
+    pub finding: Option<gallery::Finding>,
     /// The drafts whose first message is on its way, until the client has the thread it started.
     pub sending_drafts: HashMap<String, SendingDraft>,
     /// The messages on their way to their servers, as the core's outbox has them.
@@ -534,6 +536,7 @@ impl Store {
             transcript_is_empty: true,
             agents: Vec::new(),
             gallery: None,
+            finding: None,
             sending_drafts: HashMap::new(),
             outbox: Vec::new(),
             told_outbox_errors: HashMap::new(),

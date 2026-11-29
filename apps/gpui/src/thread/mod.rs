@@ -2,6 +2,7 @@
 //! of a new one.
 
 pub mod find_bar;
+mod finding_in_chat;
 pub mod prompts;
 mod toast;
 
@@ -469,6 +470,7 @@ impl Render for ThreadPane {
             store.selected_draft().is_some_and(|draft| store.transcript_is_empty && !store.is_sending(&draft.id));
         let pending_git = store.pending_git.clone();
         let toast = store.open_toast();
+        let shows_finding = store.shows_finding(cx);
         let finding = store.find.shown && store.selected_thread().is_some() && !is_start;
         let removing = store.removing_project.clone();
         let title = store.selected_thread().map(|thread| thread.title.clone()).unwrap_or("New thread".into());
@@ -504,6 +506,14 @@ impl Render for ThreadPane {
             "toast-shown",
             0.,
             if toast.as_ref().is_some_and(|(_, going)| !going) { 1. } else { 0. },
+            TOAST_FADE,
+            window,
+            cx,
+        );
+        let finding_shown = crate::ui::motion::eased_from(
+            "finding-in-chat",
+            0.,
+            if shows_finding { 1. } else { 0. },
             TOAST_FADE,
             window,
             cx,
@@ -551,6 +561,7 @@ impl Render for ThreadPane {
                     .into_any_element()
             })
             .child(self.top_bar(cx))
+            .when(finding_shown > 0., |pane| pane.child(finding_in_chat::finding_in_chat(finding_shown, cx)))
             .when(finding || toast.is_some(), |pane| {
                 let toast = toast.map(|(toast, _)| toast);
                 pane.child(self.corner(finding, toast.as_ref(), toast_shown, cx))

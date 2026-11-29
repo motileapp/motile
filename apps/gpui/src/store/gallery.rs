@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -17,6 +18,21 @@ use crate::models::{MediaSource, ShownIn, ViewedMedia};
 pub struct Gallery {
     pub thread_id: String,
     pub media: Rc<Vec<Shown>>,
+}
+
+/// The row Show in Chat is looking for.
+#[derive(Clone, PartialEq)]
+pub struct Finding {
+    pub thread_id: String,
+    pub row_id: String,
+    pub shown_at: Option<Instant>,
+}
+
+impl Finding {
+    const SHOW_AFTER: Duration = Duration::from_millis(150);
+    /// So that it doesn't flash when the row comes just after it shows.
+    const SHOWN_AT_LEAST: Duration = Duration::from_millis(150);
+    const GIVE_UP_AFTER: Duration = Duration::from_secs(15);
 }
 
 /// The image a square shows: the image itself, or a video's poster.
@@ -69,10 +85,55 @@ impl Store {
 
     /// Scrolls the open thread to where it shows the image or the video, out from behind the
     /// viewer and the panel.
-    pub fn show_in_chat(&mut self, shown_in: &ShownIn, cx: &App) {
+    pub fn show_in_chat(&mut self, shown_in: &ShownIn, cx: &mut Context<Self>) {
         let Some(thread_id) = self.transcript.read(cx).thread_id.clone() else { return };
         self.uncover_thread();
+        let looking = Finding { thread_id: thread_id.clone(), row_id: shown_in.row.clone(), shown_at: None };
+        self.finding = Some(looking.clone());
+        let shown = looking.clone();
+        self.after(Finding::SHOW_AFTER, cx, move |store| {
+            let Some(finding) = store.finding.as_mut().filter(|finding| **finding == shown) else { return };
+            finding.shown_at = Some(Instant::now());
+        });
+        self.after(Finding::GIVE_UP_AFTER, cx, move |store| {
+            if store.finding.as_ref().is_some_and(|finding| finding.row_id == looking.row_id) {
+                store.finding = None;
+            }
+        });
         self.send(Command::RevealRow { thread_id, item_id: shown_in.item.clone(), row_id: shown_in.row.clone() });
+    }
+
+    /// The transcript brought the row into sight.
+    pub fn revealed(&mut self, row_id: &str, cx: &mut Context<Self>) {
+        let Some(looking) = self.finding.clone().filter(|finding| finding.row_id == row_id) else { return };
+        let left = looking.shown_at.map_or(Duration::ZERO, |at| Finding::SHOWN_AT_LEAST.saturating_sub(at.elapsed()));
+        if left.is_zero() {
+            self.finding = None;
+            cx.notify();
+            return;
+        }
+        self.after(left, cx, move |store| {
+            if store.finding.as_ref() == Some(&looking) {
+                store.finding = None;
+            }
+        });
+    }
+
+    /// Whether the open thread shows that Show in Chat is still looking.
+    pub fn shows_finding(&self, cx: &App) -> bool {
+        let Some(finding) = self.finding.as_ref().filter(|finding| finding.shown_at.is_some()) else { return false };
+        self.transcript.read(cx).thread_id.as_deref() == Some(&finding.thread_id)
+    }
+
+    fn after(&self, delay: Duration, cx: &mut Context<Self>, then: impl FnOnce(&mut Self) + 'static) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = this.update(cx, |store, cx| {
+                then(store);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Takes the viewer and the maximized panel away from over the thread.
