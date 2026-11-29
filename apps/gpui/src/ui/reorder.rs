@@ -19,7 +19,7 @@ use crate::theme::{Layer, Opacity, Radius, ShadowSize, Surface, colors};
 const HOLD: Duration = Duration::from_millis(200);
 const PULL: f32 = 3.;
 /// How small the lifted thing's copy shrinks around its middle, and how fast.
-const LIFTED_SCALE: f32 = 0.92;
+const LIFTED_SCALE: f32 = 0.95;
 const SHRINK: Duration = Duration::from_millis(150);
 const SLIDE: Duration = Duration::from_millis(200);
 /// How long the copy takes to slide into its slot, grow back and put out its light.

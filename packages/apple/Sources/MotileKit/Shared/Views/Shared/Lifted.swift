@@ -5,7 +5,7 @@ import SwiftUI
 /// from the pointer's or the finger's events, never through SwiftUI, so it keeps up with them.
 /// Every list that reorders lifts its items with it.
 final class Lifted {
-    static let scale: CGFloat = 0.92
+    static let scale: CGFloat = 0.95
     static let liftDuration: CFTimeInterval = 0.15
     static let landDuration: CFTimeInterval = 0.25
 
