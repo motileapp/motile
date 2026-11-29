@@ -900,11 +900,19 @@ async fn the_thread_list_follows_new_retitled_and_deleted_threads() {
     assert_eq!(update(&connection, &thread_id, moved).await, Message::Ok);
     assert_eq!(next_thread(&mut list).await.position, 1234.5);
 
-    // Where the user moved it lasts until it finishes again.
+    // Among the working ones it stays where it was created, however often it finishes.
+    assert_eq!(ended.working_position, ended.created_at);
+    let moved = ThreadChange { working_position: Some(4321.5), ..Default::default() };
+    assert_eq!(update(&connection, &thread_id, moved).await, Message::Ok);
+    assert_eq!(next_thread(&mut list).await.working_position, 4321.5);
+
+    // Where the user moved it among the active ones lasts until it finishes again; among the
+    // working ones it lasts.
     send(&connection, Some(thread_id.clone()), None, "And once more").await;
     thread_where(&mut list, |thread| thread.running).await;
     let again = thread_where(&mut list, |thread| !thread.running).await;
     assert!(again.position > ended.position);
+    assert_eq!(again.working_position, 4321.5);
 
     connection.request(&Request::Delete { thread_id: thread_id.clone() }).await.unwrap();
     let mut deleted = next(&mut list).await;

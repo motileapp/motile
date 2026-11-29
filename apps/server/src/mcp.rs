@@ -852,6 +852,7 @@ mod tests {
             snoozed_until: None,
             woke_at: None,
             position: 0.0,
+            working_position: 0.0,
             running: false,
             monitoring: false,
             needs_approval: false,

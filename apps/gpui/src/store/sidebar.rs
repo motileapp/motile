@@ -265,8 +265,13 @@ impl Store {
             self.threads.get(id)
         };
         let (above, below) = (neighbour(index.checked_sub(1)), neighbour(Some(index)));
-        let Some(position) = moved_position(thread.position(), above, below, now()) else { return };
+        let Some(position) = moved_position(thread.listed_at(), above, below, now()) else { return };
         if !self.moves(thread) {
+            return;
+        }
+        if thread.section == Section::Working {
+            let change = ThreadChange { working_position: Some(position), ..Default::default() };
+            self.update_thread(thread, change, |thread| thread.thread.working_position = position);
             return;
         }
         let change = ThreadChange { position: Some(position), ..Default::default() };
@@ -324,9 +329,9 @@ impl Store {
 fn moved_position(current: f64, above: Option<&ThreadInfo>, below: Option<&ThreadInfo>, at: f64) -> Option<f64> {
     let position = match (above, below) {
         (None, None) => return None,
-        (None, Some(below)) => at.max(below.position() + 1.),
-        (Some(above), None) => above.position() - 1.,
-        (Some(above), Some(below)) => (above.position() + below.position()) / 2.,
+        (None, Some(below)) => at.max(below.listed_at() + 1.),
+        (Some(above), None) => above.listed_at() - 1.,
+        (Some(above), Some(below)) => (above.listed_at() + below.listed_at()) / 2.,
     };
     (position != current).then_some(position)
 }
@@ -361,5 +366,18 @@ mod tests {
         assert_eq!(moved_position(5., Some(&low), None, 100.), Some(9.));
         assert_eq!(moved_position(20., Some(&high), Some(&low), 100.), None);
         assert_eq!(moved_position(5., None, None, 100.), None);
+    }
+
+    #[test]
+    fn working_threads_stay_in_their_own_order_when_they_finish() {
+        let working = |position, working_position| {
+            let mut thread = thread(position);
+            thread.thread.working_position = working_position;
+            thread.section = Section::Working;
+            thread
+        };
+        let (finished_last, created_last) = (working(50., 2.), working(10., 5.));
+        assert_eq!(ThreadInfo::listed_order(&created_last, &finished_last), std::cmp::Ordering::Less);
+        assert_eq!(moved_position(2., None, Some(&created_last), 3.), Some(6.));
     }
 }

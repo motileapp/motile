@@ -834,8 +834,10 @@ data class ThreadInfo(
     val woke: Boolean = false,
     /** The part of the sidebar it is listed in. */
     val section: ThreadSection = ThreadSection.Active,
-    /** Where the sidebar lists it among the active or the working threads, the highest first: when it was created, last finished, or came back from the archive or a snooze, until the user moves it. */
+    /** Where the sidebar lists it among the active threads, the highest first: when it was created, last finished, or came back from the archive or a snooze, until the user moves it. */
     val position: Double,
+    /** Where the sidebar lists it among the working threads, the highest first: when it was created, until the user moves it. */
+    val workingPosition: Double,
     val running: Boolean,
     /** The turn is over, but the agent still watches something it left running. */
     val monitoring: Boolean,
@@ -888,7 +890,8 @@ data class ThreadInfo(
         get() = when (section) {
             ThreadSection.Archived -> archivedAt ?: 0.0
             ThreadSection.Snoozed -> -(snoozedUntil ?: 0.0)
-            ThreadSection.Active, ThreadSection.Working -> position
+            ThreadSection.Active -> position
+            ThreadSection.Working -> workingPosition
         }
 
     companion object {
@@ -896,7 +899,8 @@ data class ThreadInfo(
             val agent = Agent.of(json.string("agent")) ?: Agent.Claude
             val createdAt = json.double("created_at")
             // A server from before positions lists its threads by when they were created.
-            val position = json.double("position")
+            val position = json.double("position").takeIf { it > 0 } ?: createdAt
+            val workingPosition = json.double("working_position")
             val needsApproval = json.bool("needs_approval")
             return ThreadInfo(
                 id = json.string("id"),
@@ -915,7 +919,8 @@ data class ThreadInfo(
                 snoozedUntil = json.optionalDouble("snoozed_until"),
                 woke = json.bool("woke"),
                 section = ThreadSection.of(json.string("section")),
-                position = if (position > 0) position else createdAt,
+                position = position,
+                workingPosition = if (workingPosition > 0) workingPosition else createdAt,
                 running = json.bool("running"),
                 monitoring = json.bool("monitoring"),
                 needsApproval = needsApproval,

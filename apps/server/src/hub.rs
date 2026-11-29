@@ -1745,6 +1745,7 @@ impl Hub {
             snoozed_until: None,
             woke_at: None,
             position: created_at,
+            working_position: created_at,
             running: false,
             monitoring: false,
             needs_approval: false,
@@ -2146,6 +2147,12 @@ impl Hub {
                 bail!("A thread's position must be a number.");
             }
             thread.position = position;
+        }
+        if let Some(position) = change.working_position {
+            if !position.is_finite() {
+                bail!("A thread's position must be a number.");
+            }
+            thread.working_position = position;
         }
         // Codex takes its settings with its next turn.
         if thread.agent == Agent::Claude {
@@ -5651,7 +5658,8 @@ fn at_work(thread: &Thread) -> bool {
 }
 
 /// Puts a thread whose agent was at work and no longer is at the top of the active ones, as the
-/// last to finish. Where the user moved it lasts until then.
+/// last to finish. Where the user moved it among them lasts until then; where it is among the
+/// working ones stays.
 fn finish(thread: &mut Thread, worked: bool) {
     if worked && !at_work(thread) {
         thread.position = now();

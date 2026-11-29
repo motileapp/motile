@@ -3214,12 +3214,16 @@ final class AppStore {
         let position: Double
         switch (above, below) {
         case (nil, nil): return
-        case (nil, let below?): position = max(Date().timeIntervalSince1970, below.position + 1)
-        case (let above?, nil): position = above.position - 1
-        case (let above?, let below?): position = (above.position + below.position) / 2
+        case (nil, let below?): position = max(Date().timeIntervalSince1970, below.listedAt + 1)
+        case (let above?, nil): position = above.listedAt - 1
+        case (let above?, let below?): position = (above.listedAt + below.listedAt) / 2
         }
-        guard position != thread.position else { return }
-        update(thread, ["position": position]) { $0.position = position }
+        guard position != thread.listedAt else { return }
+        guard thread.section == .working else {
+            update(thread, ["position": position]) { $0.position = position }
+            return
+        }
+        update(thread, ["working_position": position]) { $0.workingPosition = position }
     }
 
     private func showUndo(_ notice: UndoNotice) {

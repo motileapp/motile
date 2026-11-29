@@ -5507,6 +5507,7 @@ mod tests {
             snoozed_until: None,
             woke_at: None,
             position: 1.0,
+            working_position: 1.0,
             running,
             monitoring,
             needs_approval,

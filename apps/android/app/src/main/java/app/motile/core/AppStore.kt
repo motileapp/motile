@@ -3086,11 +3086,15 @@ class AppStore(private val context: Context) {
         if (!moves(thread)) return
         val position = when {
             above == null && below == null -> return
-            above == null -> maxOf(Time.now(), below!!.position + 1)
-            below == null -> above.position - 1
-            else -> (above.position + below.position) / 2
+            above == null -> maxOf(Time.now(), below!!.listedAt + 1)
+            below == null -> above.listedAt - 1
+            else -> (above.listedAt + below.listedAt) / 2
         }
-        if (position == thread.position) return
+        if (position == thread.listedAt) return
+        if (thread.section == ThreadSection.Working) {
+            update(thread, mapOf("working_position" to position)) { it.copy(workingPosition = position) }
+            return
+        }
         update(thread, mapOf("position" to position)) { it.copy(position = position) }
     }
 

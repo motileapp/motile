@@ -54,11 +54,15 @@ pub struct Thread {
     /// When the thread last woke from a snooze by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub woke_at: Option<f64>,
-    /// Where the sidebar lists the thread among the active or the working ones, the highest first:
-    /// when it was created, last finished, or came back from the archive or a snooze, until the
-    /// user moves it between two others.
+    /// Where the sidebar lists the thread among the active ones, the highest first: when it was
+    /// created, last finished, or came back from the archive or a snooze, until the user moves it
+    /// between two others.
     #[serde(default)]
     pub position: f64,
+    /// Where the sidebar lists the thread among the working ones, the highest first: when it was
+    /// created, until the user moves it.
+    #[serde(default)]
+    pub working_position: f64,
     pub running: bool,
     /// The turn is over, but the agent still watches something it left running.
     #[serde(default)]
@@ -610,10 +614,13 @@ pub struct ThreadChange {
     /// Snoozes the thread until then; a time that has passed wakes it.
     #[serde(default)]
     pub snoozed_until: Option<f64>,
-    /// Where the sidebar lists the thread among the active or the working ones, as the user moved
-    /// it. It goes to the top again once the thread's agent finishes.
+    /// Where the sidebar lists the thread among the active ones, as the user moved it. It goes to
+    /// the top again once the thread's agent finishes.
     #[serde(default)]
     pub position: Option<f64>,
+    /// Where the sidebar lists the thread among the working ones, as the user moved it.
+    #[serde(default)]
+    pub working_position: Option<f64>,
     /// Whether a thread that waits for its usage limit continues once the limit resets.
     #[serde(default)]
     pub continues: Option<bool>,
