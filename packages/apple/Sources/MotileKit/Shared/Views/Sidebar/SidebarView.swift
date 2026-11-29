@@ -1016,9 +1016,15 @@ struct SlimThreadRow: View, Equatable {
             }
         }
         .padding(rowMargin)
+        #if os(macOS)
+        // The table the row is in takes the click, so that it can drag the row as well.
+        .contentShape(Rectangle())
+        .hoverHighlight(radius: Radius.md, selected: selected, inset: rowMargin, hovered: hovering, opaque: true)
+        #else
         .button(.highlight(radius: Radius.md, selected: selected, inset: rowMargin, hovered: hovering, opaque: true)) {
             open(.thread(thread.id))
         }
+        #endif
         .onHover { hovering = $0 }
         #if os(macOS)
         .contextMenu { ThreadMenu(thread: thread, rename: rename, delete: delete) }
