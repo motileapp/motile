@@ -1,8 +1,16 @@
 package app.motile.sidebar
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseOut
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListItemInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
@@ -11,14 +19,29 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import app.motile.theme.Opacity
+import app.motile.theme.ShadowSize
+import app.motile.theme.shadow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
@@ -28,10 +51,15 @@ import kotlin.math.abs
  * can make way.
  */
 @Stable
-class Reorder(private val list: LazyListState) {
-    /** The id of the row that is lifted. */
+class Reorder(private val list: LazyListState, private val scope: CoroutineScope) {
+    /** The id of the row the finger carries. */
     var key by mutableStateOf<String?>(null)
         private set
+    /** The id of the row drawn lifted: the one carried, and the one landing after it. */
+    var lifted by mutableStateOf<String?>(null)
+        private set
+    private val look = Lift()
+    private var landing: Job? = null
     /** The ids of the rows as they lie while one is moved. */
     private var order by mutableStateOf<List<String>?>(null)
     private var movable: Set<String> = emptySet()
@@ -40,16 +68,22 @@ class Reorder(private val list: LazyListState) {
     /** Where the lifted row was laid out when it last made way, until the list lays it out again. */
     private var movedFrom: Int? = null
 
-    private val item: LazyListItemInfo? get() = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+    private val item: LazyListItemInfo? get() = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == lifted }
 
     val horizontal: Boolean get() = list.layoutInfo.orientation == Orientation.Horizontal
 
-    /** How far the lifted row is drawn from its place in the list. */
+    /** How far the lifted row is drawn from its place in the list: under the finger, then on its way back. */
     val offset: Float
         get() {
             val item = item ?: return 0f
-            return startOffset + dragged - item.offset
+            return (startOffset + dragged - item.offset) * look.carried.value
         }
+
+    /** How large the lifted row is drawn. */
+    val scale: Float get() = look.scale.value
+
+    /** How the row looks while it is lifted, or null when it isn't. */
+    fun lift(key: String): Lift? = look.takeIf { lifted == key }
 
     /** The rows in the order they lie in while one is moved. */
     fun <T> arranged(items: List<T>, id: (T) -> String): List<T> {
@@ -60,12 +94,15 @@ class Reorder(private val list: LazyListState) {
     }
 
     fun start(key: String, keys: List<String>, movable: Set<String>) {
+        landing?.cancel()
         this.key = key
+        lifted = key
         this.movable = movable
         order = keys
         startOffset = item?.offset ?: 0
         dragged = 0f
         movedFrom = null
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { look.up() }
     }
 
     fun drag(by: Float) {
@@ -121,11 +158,15 @@ class Reorder(private val list: LazyListState) {
         return index?.takeIf { it >= 0 }
     }
 
+    /** Lets the row go, to land where it is laid out. */
     fun cancel() {
         key = null
         order = null
-        dragged = 0f
         movedFrom = null
+        landing = scope.launch {
+            look.down()
+            lifted = null
+        }
     }
 
     private companion object {
@@ -133,6 +174,69 @@ class Reorder(private val list: LazyListState) {
         const val HYSTERESIS = 8f
     }
 }
+
+@Composable
+fun rememberReorder(list: LazyListState): Reorder {
+    val scope = rememberCoroutineScope()
+    return remember(list) { Reorder(list, scope) }
+}
+
+/**
+ * How a lifted row looks, alike in every list: on its light with a shadow, and shrunk about its
+ * middle while it is carried. As it lands it slides into its place and grows back, and its light
+ * goes out.
+ */
+@Stable
+class Lift internal constructor() {
+    internal val scale = Animatable(1f)
+    /** How much its light and its shadow show. */
+    internal val light = Animatable(0f)
+    /** How much of the way from its place to the finger it is drawn. */
+    internal val carried = Animatable(1f)
+
+    internal suspend fun up() {
+        light.snapTo(1f)
+        carried.snapTo(1f)
+        scale.snapTo(1f)
+        scale.animateTo(SCALE, tween(UP, easing = EaseOut))
+    }
+
+    internal suspend fun down() = coroutineScope {
+        val spec = tween<Float>(DOWN, easing = EaseOut)
+        listOf(carried to 0f, scale to 1f, light to 0f).map { (value, to) -> launch { value.animateTo(to, spec) } }.joinAll()
+    }
+
+    private companion object {
+        const val SCALE = 0.92f
+        /** How long, in milliseconds, it takes to lift, and to land. */
+        const val UP = 150
+        const val DOWN = 250
+    }
+}
+
+/** What a lifted row lies on, in `shape`: the surface's colour lit in `light`, over a shadow. The light and the shadow go out as it lands. */
+@Composable
+fun Modifier.lifted(lift: Lift, shape: Shape, surface: Color, light: Color): Modifier =
+    shadow(ShadowSize.Lg, shape, Opacity.ShadowStronger) { lift.light.value }
+        .background(surface, shape)
+        .drawBehind { drawOutline(shape.createOutline(size, layoutDirection, this), light, alpha = lift.light.value) }
+
+/** Where the list draws its row `key`, `item`: lifted, over the others, or sliding to make way for the one that is. `fades` fades a row in and out as it comes and goes. */
+fun Modifier.placed(item: LazyItemScope, reorder: Reorder, key: String, fades: Boolean = true): Modifier {
+    if (reorder.lifted == key) {
+        return zIndex(1f).graphicsLayer {
+            val offset = reorder.offset
+            if (reorder.horizontal) translationX = offset else translationY = offset
+            scaleX = reorder.scale
+            scaleY = reorder.scale
+        }
+    }
+    val slide = if (reorder.key != null) tween(MAKE_WAY, easing = EaseOut) else spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow, IntOffset.VisibilityThreshold)
+    return with(item) { if (fades) animateItem(placementSpec = slide) else animateItem(fadeInSpec = null, placementSpec = slide, fadeOutSpec = null) }
+}
+
+/** How long, in milliseconds, the rows take to make way for the lifted one. */
+private const val MAKE_WAY = 200
 
 /** Scrolls the list while the lifted row is held past one of its ends. */
 @Composable

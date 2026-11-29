@@ -1,8 +1,8 @@
-//! Moving one of a row or a column of things to another place among them: pulled, or held when it
-//! lifts by holding too, it leaves its gap and a copy of it floats where the pointer has it. It
-//! lands in the slot whose middle is nearest its own, the others sliding out of that slot's way,
-//! and let go it slides into it. A press that never pulled is a click: `RecycledListMac.swift`'s
-//! `RecycledTable` and `RowLift`.
+//! Moving one of a row or a column of things to another place among them: held or pulled, it leaves
+//! its gap and a copy of it, a little smaller, floats where the pointer has it. It lands in the
+//! slot whose middle is nearest its own, the others sliding out of that slot's way, and let go it
+//! slides into it and grows back. A press that never pulled is a click: `RecycledListMac.swift`'s
+//! `RecycledTable` and `RowLift`. Every list that reorders lifts by these rules and looks like this.
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -15,10 +15,14 @@ use super::ease_out;
 use super::motion::Tween;
 use crate::theme::{Layer, Opacity, Radius, ShadowSize, Surface, colors};
 
-/// How long a press is held before what lifts by holding lifts, and how far it is pulled.
+/// How long a press is held before it lifts, and how far it is pulled.
 const HOLD: Duration = Duration::from_millis(200);
 const PULL: f32 = 3.;
+/// How small the lifted thing's copy shrinks around its middle, and how fast.
+const LIFTED_SCALE: f32 = 0.92;
+const SHRINK: Duration = Duration::from_millis(150);
 const SLIDE: Duration = Duration::from_millis(200);
+/// How long the copy takes to slide into its slot, grow back and put out its light.
 const DROP: Duration = Duration::from_millis(250);
 /// How much nearer another slot has to be than the one it would land in to be taken instead.
 const NEARER: f32 = 4.;
@@ -63,19 +67,18 @@ impl<V, K> Clone for Handlers<V, K> {
 
 impl<V, K> Copy for Handlers<V, K> {}
 
-/// The lifted thing's copy as it is drawn now: where, how big, and how far it has settled into
-/// its slot, from 0 to 1.
-pub struct Floating {
-    pub origin: Point<Pixels>,
-    pub size: Size<Pixels>,
-    pub settled: f32,
+/// The lifted thing's copy as it is drawn now: where, how big as laid out, how much it is shrunk,
+/// and how far it has settled into its slot, from 0 to 1.
+struct Floating {
+    origin: Point<Pixels>,
+    size: Size<Pixels>,
+    scale: f32,
+    settled: f32,
 }
 
 /// The things that can be moved, of keys `K`, laid out along `axis`.
 pub struct Reorder<K> {
     axis: Axis,
-    /// It lifts when held, too.
-    held: bool,
     /// Its copy follows the pointer every way and anywhere, not only along the things.
     free: bool,
     /// Where each thing was last laid out, and where that is measured from in the window.
@@ -92,7 +95,7 @@ struct Press<K> {
     /// Where it was pressed in the window.
     start: Point<Pixels>,
     pulled: bool,
-    _hold: Option<Task<()>>,
+    _hold: Task<()>,
 }
 
 struct Lift<K> {
@@ -109,6 +112,7 @@ struct Lift<K> {
     start: Point<Pixels>,
     pointer: Point<Pixels>,
     shifts: Vec<Tween>,
+    scale: Tween,
     /// Where its copy slides from and to in the window as it lands, and since when.
     dropping: Option<(Point<Pixels>, Point<Pixels>, Instant)>,
 }
@@ -179,19 +183,13 @@ impl<K> Lift<K> {
     }
 
     fn moving(&self) -> bool {
-        self.dropping.is_some() || self.shifts.iter().any(Tween::moving)
+        self.dropping.is_some() || self.scale.moving() || self.shifts.iter().any(Tween::moving)
     }
 }
 
 impl<K: Clone + 'static> Reorder<K> {
     pub fn new(axis: Axis) -> Self {
-        Self { axis, held: false, free: false, bounds: Rc::default(), frame: Rc::default(), press: None, lift: None }
-    }
-
-    /// It lifts when held, too, not only when pulled.
-    pub fn held(mut self) -> Self {
-        self.held = true;
-        self
+        Self { axis, free: false, bounds: Rc::default(), frame: Rc::default(), press: None, lift: None }
     }
 
     /// Its copy follows the pointer every way and anywhere, not only along the things.
@@ -227,8 +225,8 @@ impl<K: Clone + 'static> Reorder<K> {
         self.frame.set(frame);
     }
 
-    /// The thing at `index` was pressed at `start`. It lifts once it is pulled, or held when it
-    /// lifts by holding, and can land among the others at `landings`, the things that move.
+    /// The thing at `index` was pressed at `start`. It lifts once it is held or pulled, and can land
+    /// among the others at `landings`, the things that move.
     pub fn press<V: 'static>(
         &mut self,
         key: K,
@@ -241,14 +239,12 @@ impl<K: Clone + 'static> Reorder<K> {
         if self.lift.is_some() {
             return;
         }
-        let hold = self.held.then(|| {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(HOLD).await;
-                let _ = this.update(cx, |this, cx| {
-                    (handlers.reorder)(this).pick_up();
-                    cx.notify();
-                });
-            })
+        let hold = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOLD).await;
+            let _ = this.update(cx, |this, cx| {
+                (handlers.reorder)(this).pick_up();
+                cx.notify();
+            });
         });
         self.press = Some(Press { key, index, landings, start, pulled: false, _hold: hold });
         cx.notify();
@@ -310,6 +306,7 @@ impl<K: Clone + 'static> Reorder<K> {
             start,
             pointer: start,
             shifts,
+            scale: Tween::new(1., LIFTED_SCALE, SHRINK),
             dropping: None,
         });
     }
@@ -336,6 +333,7 @@ impl<K: Clone + 'static> Reorder<K> {
         let free = self.free;
         let Some(lift) = self.lift.as_mut().filter(|lift| lift.dropping.is_none()) else { return false };
         lift.dropping = Some((lift.origin(free, frame), lift.landing(frame), Instant::now()));
+        lift.scale = Tween::new(lift.scale.value(), 1., DROP);
         true
     }
 
@@ -393,27 +391,29 @@ impl<K: Clone + 'static> Reorder<K> {
     }
 
     /// Where the lifted thing's copy is drawn now, asking for the next frame while anything moves.
-    pub fn floating(&self, window: &mut Window) -> Option<Floating> {
+    fn floating(&self, window: &mut Window) -> Option<Floating> {
         let lift = self.lift.as_ref()?;
         if lift.moving() {
             window.request_animation_frame();
         }
         let size = lift.bounds.size;
+        let scale = lift.scale.value();
         let Some((from, to, started)) = lift.dropping else {
-            return Some(Floating { origin: lift.origin(self.free, self.frame.get()), size, settled: 0. });
+            return Some(Floating { origin: lift.origin(self.free, self.frame.get()), size, scale, settled: 0. });
         };
         let settled = ease_out((started.elapsed().as_secs_f32() / DROP.as_secs_f32()).min(1.));
         let origin = point(from.x + (to.x - from.x) * settled, from.y + (to.y - from.y) * settled);
-        Some(Floating { origin, size, settled })
+        Some(Floating { origin, size, scale, settled })
     }
 
     /// `copy` floating over everything in the window at `origin`.
-    pub fn float(origin: Point<Pixels>, copy: impl IntoElement) -> AnyElement {
+    fn float(origin: Point<Pixels>, copy: impl IntoElement) -> AnyElement {
         deferred(anchored().position(origin).child(copy)).with_priority(PRIORITY).into_any_element()
     }
 
     /// The lifted thing's copy: `copy` on a lit, shadowed light, `inset` as the thing's own light
-    /// is. It takes the pointer, so what it passes over neither lights up nor shows its tooltip.
+    /// is, shrunk while it is carried, its light going out as it lands. It takes the pointer, so
+    /// what it passes over neither lights up nor shows its tooltip.
     pub fn layer(
         &self,
         copy: impl IntoElement,
@@ -432,6 +432,7 @@ impl<K: Clone + 'static> Reorder<K> {
             .rounded(px(Radius::MD))
             .bg(Surface::Background.color(c))
             .shadow(c.shadow(ShadowSize::Md, Opacity::Shadow))
+            .opacity(1. - floating.settled)
             .child(div().size_full().rounded(px(Radius::MD)).bg(Surface::Background.layer(Layer::ControlLit, c)));
         let lifted = div()
             .id("reorder-lifted")
@@ -441,7 +442,7 @@ impl<K: Clone + 'static> Reorder<K> {
             .h(floating.size.height)
             .child(light)
             .child(copy);
-        Some(Self::float(floating.origin, lifted))
+        Some(Self::float(floating.origin, Scaled { factor: floating.scale, child: lifted.into_any_element() }))
     }
 
     /// While a thing is pressed, the window's every move and release goes to it, wherever the
@@ -483,8 +484,76 @@ impl<K: Clone + 'static> Reorder<K> {
     }
 }
 
+/// `child` painted scaled by `factor` around its middle, as a picture of it would be. It is laid out
+/// and takes the pointer at its own size.
+struct Scaled {
+    factor: f32,
+    child: AnyElement,
+}
+
+impl IntoElement for Scaled {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Scaled {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_paint_scale(bounds.center(), self.factor, |window| self.child.paint(window, cx));
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use core::prelude::v1::test;
+    use std::sync::Arc;
+
+    use gpui_kit::*;
+
     use super::nearest_landing;
 
     /// Lands the thing lifted from `from` with its middle at each of `middles` in turn.
@@ -528,5 +597,73 @@ mod tests {
         assert_eq!(nearest_landing(&spans, 2, 1..4, 2, -100.), 1);
         assert_eq!(nearest_landing(&spans, 2, 1..4, 2, 500.), 3);
         assert_eq!(nearest_landing(&spans, 2, 1..3, 5, 75.), 2);
+    }
+
+    /// Where `content`, painted scaled by `factor`, shows white on black in a headless window, in
+    /// points, or `None` without a renderer.
+    fn painted(factor: f32, content: fn() -> AnyElement) -> Option<Bounds<f32>> {
+        struct Shown {
+            factor: f32,
+            content: fn() -> AnyElement,
+        }
+        impl Render for Shown {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let child = div().absolute().left(px(50.)).top(px(50.)).child((self.content)());
+                div()
+                    .size_full()
+                    .bg(gpui_kit::black())
+                    .child(super::Scaled { factor: self.factor, child: child.into_any_element() })
+            }
+        }
+        let text = crate::transcript::canvas::tests::platform_text()?;
+        if !matches!(gpui_kit::platform::current_headless_renderer(), Ok(Some(_))) {
+            return None;
+        }
+        let mut cx =
+            HeadlessAppContext::with_platform(text, Arc::new(()), gpui_kit::platform::current_headless_renderer);
+        let fonts = crate::assets::FONTS.iter().map(|bytes| std::borrow::Cow::Borrowed(*bytes)).collect();
+        cx.update(|cx| cx.text_system().add_fonts(fonts)).expect("the fonts");
+        let window =
+            cx.open_window(size(px(400.), px(200.)), |_, cx| cx.new(|_| Shown { factor, content })).expect("a window");
+        let scale = cx
+            .update_window(window.into(), |_, window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+                window.scale_factor()
+            })
+            .expect("a frame");
+        let shot = cx.capture_screenshot(window.into()).expect("a picture");
+        let lit =
+            shot.enumerate_pixels().filter(|(_, _, pixel)| pixel.0[0] > 127).map(|(x, y, _)| (x as f32, y as f32));
+        let (left, top, right, bottom) = lit.fold((f32::MAX, f32::MAX, 0f32, 0f32), |(l, t, r, b), (x, y)| {
+            (l.min(x), t.min(y), r.max(x + 1.), b.max(y + 1.))
+        });
+        Some(Bounds {
+            origin: point(left / scale, top / scale),
+            size: size((right - left) / scale, (bottom - top) / scale),
+        })
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() <= 1.
+    }
+
+    #[test]
+    fn a_scaled_copy_is_painted_smaller_around_its_middle() {
+        let block = || div().w(px(200.)).h(px(80.)).rounded(px(8.)).bg(gpui_kit::white()).into_any_element();
+        let Some(whole) = painted(1., block) else { return eprintln!("skipped: GPUI has no headless renderer here") };
+        let Some(shrunk) = painted(0.5, block) else { return };
+        assert!(near(whole.size.width, 200.) && near(whole.size.height, 80.), "{whole:?}");
+        assert!(near(shrunk.size.width, 100.) && near(shrunk.size.height, 40.), "{shrunk:?}");
+        assert!(near(shrunk.center().x, whole.center().x) && near(shrunk.center().y, whole.center().y), "{shrunk:?}");
+    }
+
+    #[test]
+    fn a_scaled_copys_text_shrinks_with_it() {
+        let words = || div().text_size(px(20.)).text_color(gpui_kit::white()).child("Lifted thread").into_any_element();
+        let Some(whole) = painted(1., words) else { return eprintln!("skipped: GPUI has no headless renderer here") };
+        let Some(shrunk) = painted(0.5, words) else { return };
+        assert!((shrunk.size.width / whole.size.width - 0.5).abs() < 0.05, "{whole:?} {shrunk:?}");
+        assert!(whole.contains(&shrunk.origin) && whole.contains(&shrunk.bottom_right()), "{whole:?} {shrunk:?}");
     }
 }

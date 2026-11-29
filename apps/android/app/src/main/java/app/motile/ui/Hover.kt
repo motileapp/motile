@@ -31,6 +31,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.platform.Platform
 import app.motile.platform.scaled
+import app.motile.sidebar.Lift
+import app.motile.sidebar.lifted
 import app.motile.theme.LocalForeground
 import app.motile.theme.LocalPalette
 import app.motile.theme.LocalRow
@@ -79,7 +81,7 @@ fun rowText(unlit: Color = LocalPalette.current.mutedForeground): Color =
 /**
  * A button that looks as `HoverHighlight` lights: the same light under a finger and a pointer. One
  * that is selected, or `lit` as the one the arrow keys are on, has it without either. All of it
- * takes the press, so wherever it lights it can be pressed.
+ * takes the press, so wherever it lights it can be pressed. One being moved has its `lift`'s look.
  */
 @Composable
 fun HighlightButton(
@@ -95,6 +97,7 @@ fun HighlightButton(
     small: Boolean = false,
     fill: Color? = null,
     opaque: Boolean = false,
+    lift: Lift? = null,
     onLongClick: (() -> Unit)? = null,
     contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable BoxScope.() -> Unit,
@@ -112,7 +115,7 @@ fun HighlightButton(
         onClick = onClick,
     )
     CompositionLocalProvider(LocalEnabled provides usable) {
-        Lighted(pressing, radius, selected, lit || pressed, inset, faded, hovered ?: tracked, small, fill, opaque, contentAlignment, content)
+        Lighted(pressing, radius, selected, lit || pressed, inset, faded, hovered ?: tracked, small, fill, opaque, contentAlignment, content, lift)
     }
 }
 
@@ -130,29 +133,34 @@ private fun Lighted(
     opaque: Boolean,
     contentAlignment: Alignment,
     content: @Composable BoxScope.() -> Unit,
+    lift: Lift? = null,
 ) {
     val enabled = LocalEnabled.current
     val palette = LocalPalette.current
     val surface = LocalSurface.current
+    val unselected = if (small) Surface.Layer.Control else Surface.Layer.Row
     val light: Surface.Layer? = when {
         selected -> if (small) Surface.Layer.ControlLit else Surface.Layer.RowSelected
-        enabled && (hovering || lit) -> if (small) Surface.Layer.Control else Surface.Layer.Row
+        enabled && (hovering || lit) -> unselected
         else -> null
     }
     val text = when {
         !enabled -> palette.mutedStrongerForeground
-        selected || hovering || lit -> palette.foreground
+        selected || hovering || lit || lift != null -> palette.foreground
         else -> palette.mutedForeground
     }
+    val shape = RoundedCornerShape(radius)
     Box(modifier, contentAlignment = contentAlignment) {
-        if (opaque) {
-            Box(Modifier.matchParentSize().padding(inset).background(surface.color(palette), RoundedCornerShape(radius)))
+        if (lift != null) {
+            Box(Modifier.matchParentSize().padding(inset).lifted(lift, shape, surface.color(palette), fill ?: surface.color(unselected, palette)))
+        } else if (opaque) {
+            Box(Modifier.matchParentSize().padding(inset).background(surface.color(palette), shape))
         }
         if (light != null) {
-            Box(Modifier.matchParentSize().padding(inset).background(fill ?: surface.color(light, palette), RoundedCornerShape(radius)))
+            Box(Modifier.matchParentSize().padding(inset).background(fill ?: surface.color(light, palette), shape))
         }
         val foreground = if (faded) text else LocalForeground.current
-        CompositionLocalProvider(LocalRow provides light, LocalForeground provides foreground) { content() }
+        CompositionLocalProvider(LocalRow provides (light ?: unselected.takeIf { lift != null }), LocalForeground provides foreground) { content() }
     }
 }
 

@@ -85,7 +85,8 @@ gpui-pre-wgpu = "=0.3.9"
 strip = true
 lto = "thin"
 
-# Partial redraws on Linux, presented with damage. Applied by scripts/patch-crates.sh.
+# Partial redraws on Linux, presented with damage, and painting scaled, for a lifted copy. Applied
+# by scripts/patch-crates.sh.
 [patch.crates-io]
 gpui-pre = { path = "patched/gpui-pre" }
 gpui-pre-linux = { path = "patched/gpui-pre-linux" }

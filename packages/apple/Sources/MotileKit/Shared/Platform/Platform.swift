@@ -7,6 +7,7 @@ typealias PlatformColor = NSColor
 typealias PlatformFont = NSFont
 typealias PlatformImage = NSImage
 typealias PlatformView = NSView
+typealias PlatformWindow = NSWindow
 typealias PlatformEdgeInsets = NSEdgeInsets
 #else
 import UIKit
@@ -15,6 +16,7 @@ typealias PlatformColor = UIColor
 typealias PlatformFont = UIFont
 typealias PlatformImage = UIImage
 typealias PlatformView = UIView
+typealias PlatformWindow = UIWindow
 typealias PlatformEdgeInsets = UIEdgeInsets
 #endif
 

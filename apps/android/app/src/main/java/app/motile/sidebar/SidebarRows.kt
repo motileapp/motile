@@ -223,7 +223,7 @@ fun ThreadRow(
     modifier: Modifier = Modifier,
     /** The keys that open it, while they are held. */
     jump: String? = null,
-    lit: Boolean = false,
+    lift: Lift? = null,
     onLongClick: (() -> Unit)? = null,
     /** On what the row shows, inside its press: it sees a touch before the press does. */
     contentModifier: Modifier = Modifier,
@@ -239,7 +239,7 @@ fun ThreadRow(
         modifier = modifier.hoverable(hover),
         radius = Radius.md,
         selected = selected,
-        lit = lit,
+        lift = lift,
         inset = rowMargin,
         hovered = hovering,
         opaque = true,
@@ -479,7 +479,7 @@ fun SlimThreadRow(
     project: Project?,
     selected: Boolean,
     modifier: Modifier = Modifier,
-    lit: Boolean = false,
+    lift: Lift? = null,
     onLongClick: (() -> Unit)? = null,
     /** On what the row shows, inside its press: it sees a touch before the press does. */
     contentModifier: Modifier = Modifier,
@@ -494,7 +494,7 @@ fun SlimThreadRow(
         modifier = modifier.hoverable(hover),
         radius = Radius.md,
         selected = selected,
-        lit = lit,
+        lift = lift,
         inset = rowMargin,
         hovered = hovering,
         opaque = true,

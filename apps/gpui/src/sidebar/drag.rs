@@ -9,8 +9,7 @@ use super::rows::row_light;
 use super::{Sidebar, row_margin};
 use crate::models::ThreadInfo;
 use crate::store::Selection;
-use crate::theme::{Layer, Radius, Surface, colors};
-use crate::ui::reorder::{Handlers, Reorder};
+use crate::ui::reorder::Handlers;
 use motile_core::api::Section;
 
 /// The thread a row moves, and whether the pointer was on the row as it was pressed, which its
@@ -76,50 +75,26 @@ impl Sidebar {
     }
 
     /// The row that is lifted, floating where the pointer has it, over everything in the window,
-    /// on its light, as it looked when it was pressed.
+    /// on the light every lifted copy lies on, as it looked when it was pressed.
     pub(super) fn lift_layer(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (thread, hovered) = self.reorder.lifted_key()?.clone();
-        let floating = self.reorder.floating(window)?;
         let selected = self.store.read(cx).selection == Selection::Thread(thread.id.clone());
         let key = format!("lifted-{}", thread.id);
         let margin = row_margin();
-        let c = colors(cx);
         let content = if thread.section == Section::Active {
             self.thread_row_content(&thread, selected, hovered, None, cx).into_any_element()
         } else {
             self.slim_row_content(&thread, selected, hovered, cx)
         };
-        // It lies on the list's own colour and takes the pointer, so the rows it passes over
-        // neither show through nor light up.
         let row = div()
-            .id("lifted-row")
-            .occlude()
-            .w(floating.size.width)
-            .h(floating.size.height)
+            .size_full()
             .relative()
             .pt(px(margin.top))
             .pb(px(margin.bottom))
             .px(px(margin.left))
-            .child(
-                div()
-                    .absolute()
-                    .top(px(margin.top))
-                    .bottom(px(margin.bottom))
-                    .left(px(margin.left))
-                    .right(px(margin.right))
-                    .rounded(px(Radius::MD))
-                    .bg(Surface::Background.color(c))
-                    .child(
-                        div()
-                            .size_full()
-                            .rounded(px(Radius::MD))
-                            .bg(Surface::Background.layer(Layer::Row, c))
-                            .opacity(1. - floating.settled),
-                    ),
-            )
             .child(row_light(&key, selected, hovered, cx))
             .child(content);
-        Some(Reorder::<Moving>::float(floating.origin, row))
+        self.reorder.layer(row, margin, window, cx)
     }
 
     /// While a shelf's line is pulled, the window's every move and release goes to the sidebar,

@@ -93,9 +93,9 @@ pub struct RightPanelView {
     /// The tab the strip was last scrolled to.
     scrolled_to: Option<String>,
     hovered_tab: Option<String>,
-    /// The tabs and a blank tab's rows, which move when pulled.
+    /// The tabs and a blank tab's rows, which move when held or pulled.
     tab_order: Reorder<PanelTab>,
-    launcher_order: Reorder<PanelTab>,
+    launcher_order: Reorder<(PanelTab, bool)>,
     /// The file tab whose path was just copied.
     copied: Option<PanelTab>,
     /// The change tab whose one file is closed, until another tab is shown.
@@ -128,7 +128,7 @@ struct MarksMadeOf {
     pending: Vec<u64>,
 }
 
-/// The tabs move to where they are pulled; a click on one shows it.
+/// The tabs move to where they are held or pulled; one let go where it was pressed is shown.
 const TAB_ORDER: Handlers<RightPanelView, PanelTab> = Handlers {
     reorder: |this| &mut this.tab_order,
     moved: |this, tab, index, cx| {
@@ -137,19 +137,36 @@ const TAB_ORDER: Handlers<RightPanelView, PanelTab> = Handlers {
             cx.notify();
         })
     },
-    clicked: None,
+    clicked: Some(|this, tab, cx| {
+        this.store.update(cx, |store, cx| {
+            store.activate_tab(tab);
+            cx.notify();
+        })
+    }),
 };
 
-/// A blank tab's rows move to where they are pulled; a click on one opens it.
-const LAUNCHER_ORDER: Handlers<RightPanelView, PanelTab> = Handlers {
+/// A blank tab's rows, and whether each can be opened, move to where they are held or pulled; one
+/// let go where it was pressed is opened.
+const LAUNCHER_ORDER: Handlers<RightPanelView, (PanelTab, bool)> = Handlers {
     reorder: |this| &mut this.launcher_order,
-    moved: |this, tab, index, cx| {
+    moved: |this, (tab, _), index, cx| {
         this.store.update(cx, |store, cx| {
             store.move_launcher_row(&tab, index);
             cx.notify();
         })
     },
-    clicked: None,
+    clicked: Some(|this, (tab, enabled), cx| {
+        if !enabled {
+            return;
+        }
+        this.store.update(cx, |store, cx| {
+            match tab {
+                PanelTab::Diff => store.show_diff(None, None),
+                tab => store.open_tab(tab),
+            }
+            cx.notify();
+        })
+    }),
 };
 
 /// A row of a blank tab's launcher: what it opens, how it is shown, and why it can't be opened
@@ -411,7 +428,14 @@ impl RightPanelView {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(tint)
                 .into_any_element(),
-            div().relative().size(px(ControlSize::Inset.height())).flex_shrink_0().child(close).into_any_element(),
+            // A press on the close button is its own, never the tab's.
+            div()
+                .relative()
+                .size(px(ControlSize::Inset.height()))
+                .flex_shrink_0()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .child(close)
+                .into_any_element(),
         ]
     }
 
@@ -430,8 +454,7 @@ impl RightPanelView {
         let lit = hovering || active;
         let group: SharedString = format!("tab-{key}").into();
         let path = tab.path().map(str::to_string);
-        let (hover_key, menu_tab, close_tab, activate_tab, pressed_tab) =
-            (key.clone(), tab.clone(), tab.clone(), tab.clone(), tab.clone());
+        let (hover_key, menu_tab, close_tab, pressed_tab) = (key.clone(), tab.clone(), tab.clone(), tab.clone());
         let menu_store = self.store.clone();
         let close_help = self.store.read(cx).shortcuts.help("Close", "rightPanel.close");
         let light = Highlight::new().selected(active).small(true).inset(edges(0., TAB_MARGIN, 0., TAB_MARGIN));
@@ -486,15 +509,7 @@ impl RightPanelView {
                     cx.notify();
                 }),
             )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if this.tab_order.is_lifted() {
-                    return;
-                }
-                this.store.update(cx, |store, cx| {
-                    store.activate_tab(activate_tab.clone());
-                    cx.notify();
-                });
-            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| Reorder::release(this, TAB_ORDER, cx)))
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 let (close_tab, other_tab) = (menu_tab.clone(), menu_tab.clone());
                 let copy = path.clone();
@@ -664,7 +679,7 @@ impl RightPanelView {
             .map(|(index, spec)| {
                 let enabled = spec.reason.is_none();
                 let group: SharedString = format!("launch-{}", spec.tab.id()).into();
-                let (pressed, opened) = (spec.tab.clone(), spec.tab.clone());
+                let pressed = (spec.tab.clone(), enabled);
                 let row = spec
                     .frame(div().id(group.clone()).group(group.clone()).w_full(), cx)
                     .when(enabled && !dragging, |row| row.child(light(group, Radius::MD, inset, false, cx)))
@@ -684,20 +699,10 @@ impl RightPanelView {
                             cx.notify();
                         }),
                     )
-                    .when(enabled, |row| {
-                        row.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            if this.launcher_order.is_lifted() {
-                                return;
-                            }
-                            this.store.update(cx, |store, cx| {
-                                match opened {
-                                    PanelTab::Diff => store.show_diff(None, None),
-                                    _ => store.open_tab(opened.clone()),
-                                }
-                                cx.notify();
-                            });
-                        }))
-                    });
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| Reorder::release(this, LAUNCHER_ORDER, cx)),
+                    );
                 self.launcher_order.place(index, row)
             })
             .collect();
