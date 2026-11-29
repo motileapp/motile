@@ -78,6 +78,7 @@ import app.motile.core.AppStore
 import app.motile.core.FindFrom
 import app.motile.core.TranscriptModel
 import app.motile.core.TranscriptPlace
+import app.motile.core.revealed
 import app.motile.panel.DiffScope
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
@@ -405,6 +406,7 @@ fun TranscriptView(
         reveal(state, shownEntries, request, actions, listTop[0], with(density) { (top + findCover).toPx() })
         actions.revealing = null
         model.revealed(request.serial)
+        if (!ofAgent) store.revealed(request.rowID)
     }
     LaunchedEffect(state) {
         snapshotFlow { Triple(state.firstVisibleItemIndex, model.earlier, model.version) }.collect { loadEarlierIfNear() }

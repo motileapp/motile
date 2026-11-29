@@ -20,7 +20,7 @@ struct TranscriptRepresentable {
         view.startedBy = ofAgent ? nil : store.parentThread?.id
         view.topInset = topInset
         view.findCover = findCover
-        view.topTaken = findCover > 0 || store.openToast != nil
+        view.topTaken = findCover > 0 || store.openToast != nil || store.showsFinding
         view.bottomInset = bottomInset
         view.bottomFade = bottomFade
         view.measuresAhead = !ofAgent
@@ -41,6 +41,7 @@ struct TranscriptRepresentable {
         view.onCancelQueued = { messageID in store.takeBack(queued: messageID) }
         view.onOpenAgent = { itemID in store.rightPanel.showAgent(itemID) }
         view.onOpenThread = { threadID in store.openStartedThread(threadID) }
+        view.onRevealed = { rowID in store.revealed(rowID: rowID) }
         view.makeSenderCard = { avatar, sender in
             AnyView(SenderCard(avatar: avatar, sender: sender, threadID: model.threadID ?? "").environment(store))
         }
@@ -94,7 +95,7 @@ struct TranscriptRepresentable {
         view.startedBy = ofAgent ? nil : store.parentThread?.id
         view.topInset = topInset
         view.findCover = findCover
-        view.topTaken = findCover > 0 || store.openToast != nil
+        view.topTaken = findCover > 0 || store.openToast != nil || store.showsFinding
         view.bottomInset = bottomInset
         view.bottomFade = bottomFade
     }

@@ -27,8 +27,8 @@ pub const TOP_PADDING: f32 = 20.;
 const COMPOSER_BOTTOM_GAP: f32 = 16.;
 /// The jump button floats this far above the composer, or above the transcript's end without one,
 /// and the one to the top as far under the top bar.
-const JUMP_BUTTON_GAP: f32 = 10.;
-const JUMP_BUTTON_SIDE: f32 = 32.;
+pub const JUMP_BUTTON_GAP: f32 = 10.;
+pub const JUMP_BUTTON_SIDE: f32 = 32.;
 /// How close to the end the viewport has to be to go to the end when the room under the rows grows.
 const NEAR_END: f32 = 80.;
 /// How long the rows still glide after the user's scroll last moved them: its events come every
@@ -504,7 +504,8 @@ impl TranscriptView {
         // The list counts the rows above it hasn't measured as no height, so only its first rows are the top.
         let at_top =
             !model.earlier && self.list(cx).logical_scroll_top().item_ix <= 1 && self.scroll_offsets(cx).0 < viewport;
-        let top_taken = self.find_cover_now(cx) > 0. || self.store.read(cx).open_toast().is_some();
+        let store = self.store.read(cx);
+        let top_taken = self.find_cover_now(cx) > 0. || store.open_toast().is_some() || store.shows_finding(cx);
         !model.rows.is_empty() && !at_top && !top_taken && self.distance_to_end(cx) >= viewport * 5.
     }
 
@@ -527,6 +528,10 @@ impl TranscriptView {
             }
             return;
         };
+        if !reveal.placed {
+            let row_id = reveal.row_id.clone();
+            self.store.update(cx, |store, cx| store.revealed(&row_id, cx));
+        }
         let list = self.list(cx);
         let area = list.viewport_bounds();
         // The find bar floats over the top of the rows; a match is scrolled clear of it.

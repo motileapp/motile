@@ -2,6 +2,7 @@ package app.motile.core
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import app.motile.composer.PickedFile
 import app.motile.platform.Platform
 import kotlin.concurrent.thread
@@ -44,6 +45,18 @@ data class GalleryMedia(
     }
 }
 
+/** The row Show in Chat is looking for. */
+data class Finding(val threadID: String, val rowID: String, val shownAt: Long? = null) {
+    val shown: Boolean get() = shownAt != null
+
+    companion object {
+        const val SHOW_AFTER = 150L
+        /** So that it doesn't flash when the row comes just after it shows. */
+        const val SHOWN_AT_LEAST = 150L
+        const val GIVE_UP_AFTER = 15_000L
+    }
+}
+
 /** The images and videos of one thread. */
 data class Gallery(val threadID: String, val media: List<GalleryMedia>) {
     /** "3 images · 1 video", leaving out what there is none of. */
@@ -77,8 +90,31 @@ fun AppStore.watchGallery(threadID: String, watch: Boolean) {
 fun AppStore.showInChat(shownIn: ShownIn) {
     val threadID = transcript.threadID ?: return
     uncoverThread()
+    val looking = Finding(threadID, shownIn.row)
+    finding = looking
+    val main = Handler(Looper.getMainLooper())
+    main.postDelayed({ if (finding == looking) finding = looking.copy(shownAt = SystemClock.uptimeMillis()) }, Finding.SHOW_AFTER)
+    main.postDelayed({ if (finding?.rowID == looking.rowID) finding = null }, Finding.GIVE_UP_AFTER)
     core.send("reveal_row", json("thread_id" to threadID, "item_id" to shownIn.item, "row_id" to shownIn.row))
 }
+
+/** The transcript brought the row into sight. */
+fun AppStore.revealed(rowID: String) {
+    val looking = finding?.takeIf { it.rowID == rowID } ?: return
+    val left = looking.shownAt?.let { Finding.SHOWN_AT_LEAST - (SystemClock.uptimeMillis() - it) } ?: 0
+    if (left <= 0) {
+        finding = null
+        return
+    }
+    Handler(Looper.getMainLooper()).postDelayed({ if (finding == looking) finding = null }, left)
+}
+
+/** Whether the open thread shows that Show in Chat is still looking. */
+val AppStore.showsFinding: Boolean
+    get() {
+        val finding = finding?.takeIf { it.shown } ?: return false
+        return selection == Selection.Thread(finding.threadID)
+    }
 
 /** Puts the image or the video in the composer, under its name. */
 fun AppStore.addToMessage(media: String, name: String) {

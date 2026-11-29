@@ -286,6 +286,8 @@ final class AppStore {
     /// The `draftWorktreeKey`s whose base is being pulled.
     private(set) var pullingBases: Set<String> = []
     private(set) var toast: Toast?
+    /// The row Show in Chat looks for, which the thread shows it looks for once that takes a moment.
+    var finding: Finding?
     /// The accounts a limit reset is being used of, by their resets' target.
     private(set) var usingResets: Set<String> = []
     /// The servers whose toast was closed while they still can't be reached.

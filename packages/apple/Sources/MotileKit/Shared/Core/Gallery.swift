@@ -33,6 +33,18 @@ struct GalleryMedia: Equatable, Identifiable {
     }
 }
 
+/// The row Show in Chat is looking for.
+struct Finding: Equatable {
+    static let showAfter: TimeInterval = 0.15
+    /// So that it doesn't flash when the row comes just after it shows.
+    static let shownAtLeast: TimeInterval = 0.15
+    static let giveUpAfter: TimeInterval = 15
+    let threadID: String
+    let rowID: String
+    var shownAt: Date?
+    var shown: Bool { shownAt != nil }
+}
+
 /// The images and videos of one thread.
 struct Gallery: Equatable {
     let threadID: String
@@ -59,7 +71,37 @@ extension AppStore {
     func showInChat(_ shownIn: ShownIn) {
         guard let threadID = transcript.threadID else { return }
         uncoverThread()
+        let looking = Finding(threadID: threadID, rowID: shownIn.row)
+        finding = looking
+        DispatchQueue.main.asyncAfter(deadline: .now() + Finding.showAfter) { [weak self] in
+            guard let self, self.finding == looking else { return }
+            self.finding?.shownAt = Date()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Finding.giveUpAfter) { [weak self] in
+            guard let self, self.finding?.rowID == looking.rowID else { return }
+            self.finding = nil
+        }
         core.send("reveal_row", ["thread_id": threadID, "item_id": shownIn.item, "row_id": shownIn.row])
+    }
+
+    /// The transcript brought the row into sight.
+    func revealed(rowID: String) {
+        guard let looking = finding, looking.rowID == rowID else { return }
+        let left = looking.shownAt.map { Finding.shownAtLeast + $0.timeIntervalSinceNow } ?? 0
+        guard left > 0 else {
+            finding = nil
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + left) { [weak self] in
+            guard let self, self.finding == looking else { return }
+            self.finding = nil
+        }
+    }
+
+    /// Whether the open thread shows that Show in Chat is still looking.
+    var showsFinding: Bool {
+        guard let finding, finding.shown else { return false }
+        return finding.threadID == transcript.threadID
     }
 
     /// Takes the viewer and the panel away from over the thread.

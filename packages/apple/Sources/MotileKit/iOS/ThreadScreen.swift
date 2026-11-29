@@ -53,6 +53,7 @@ struct ThreadScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .toolbar { bar }
+        .overlay(alignment: .top) { FindingInChat() }
         .overlay(alignment: .topTrailing) { ThreadCorner() }
         .threadPrompts(renaming: $renaming, deleting: $deleting)
     }
