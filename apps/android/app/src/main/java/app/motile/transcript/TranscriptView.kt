@@ -89,6 +89,7 @@ import app.motile.theme.ShadowSize
 import app.motile.theme.Theme
 import app.motile.theme.symbolSide
 import app.motile.ui.Icon
+import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.pressesAtOnce
 import kotlin.math.floor
@@ -187,6 +188,8 @@ private class Follower {
     /** The view has come to rest on the end once since the rows were replaced, and is shown. */
     var settled by mutableStateOf(false)
     var loadingEarlier = false
+    /** Whether the way to the top waits for every earlier turn before it goes there. */
+    var loadingStart by mutableStateOf(false)
     var trimming = false
     val highlighted = mutableSetOf<String>()
 }
@@ -333,6 +336,7 @@ fun TranscriptView(
 
     /** Goes to the thread's first row, with the turns before what is here loaded first. */
     fun scrollToStart() {
+        if (follower.loadingStart) return
         follower.pinned = false
         follower.userScrolling = false
         follower.hold = null
@@ -342,8 +346,11 @@ fun TranscriptView(
             return
         }
         follower.loadingEarlier = true
+        follower.loadingStart = true
         store.core.send("load_earlier", mapOf("thread_id" to threadID, "all" to true)) {
             follower.loadingEarlier = false
+            follower.loadingStart = false
+            if (model.threadID != threadID) return@send
             scope.launch {
                 withFrameNanos {}
                 state.scrollToItem(0)
@@ -566,7 +573,10 @@ fun TranscriptView(
             }
         }
         if (topJumps && !topTaken) {
-            JumpButton(Symbol.ArrowUp, "Scroll to top", Modifier.align(Alignment.TopCenter).padding(top = top + TranscriptView.jumpButtonGap)) {
+            JumpButton(
+                Symbol.ArrowUp, "Scroll to top", Modifier.align(Alignment.TopCenter).padding(top = top + TranscriptView.jumpButtonGap),
+                pending = follower.loadingStart,
+            ) {
                 scrollToStart()
             }
         }
@@ -681,9 +691,12 @@ private fun Modifier.fades(top: Dp, bottomFade: Dp): Modifier =
             )
         }
 
-/** A round button with an arrow over the rows, which brings the view to the end over the composer, or to the top under the top bar. */
+/**
+ * A round button with an arrow over the rows, which brings the view to the end over the composer, or to the top under the top bar.
+ * It shows the spinner while it waits for the rows it goes to.
+ */
 @Composable
-private fun JumpButton(symbol: Symbol, label: String, modifier: Modifier, onClick: () -> Unit) {
+private fun JumpButton(symbol: Symbol, label: String, modifier: Modifier, pending: Boolean = false, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -697,7 +710,7 @@ private fun JumpButton(symbol: Symbol, label: String, modifier: Modifier, onClic
             .clickable(interaction, null, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(symbol, IconSize.Lg, color = palette.foreground)
+        if (pending) Spinner(IconSize.Lg, color = palette.foreground) else Icon(symbol, IconSize.Lg, color = palette.foreground)
     }
 }
 

@@ -169,6 +169,13 @@ final class TranscriptView: FlippedView, RowOwner {
     private let lineageEnd = LineageView()
     private let jumpButton = SurfaceView()
     private let topButton = SurfaceView()
+    private var topArrow: SymbolView?
+    /// In the way to the top while it waits for the turns before what is here.
+    #if os(iOS)
+    private let topSpinner = SpinnerView(size: .lg)
+    #else
+    private let topSpinner = SpinnerView(size: ControlSize.regular.symbol)
+    #endif
     /// Fades the rows out under the top bar, unless the system blurs them there, and from the
     /// composer's middle down. The jump buttons are not under it, and neither is the scroll bar,
     /// which `edge` keeps whole.
@@ -217,6 +224,13 @@ final class TranscriptView: FlippedView, RowOwner {
     /// with more than `trimDistance` above it.
     private var hasEarlier = false
     private var loadingEarlier = false
+    /// Whether the way to the top waits for every earlier turn before it goes there.
+    private var loadingStart = false {
+        didSet {
+            topArrow?.isHidden = loadingStart
+            topSpinner.isHidden = !loadingStart
+        }
+    }
     private var trimming = false
     /// Where the viewport was when rows came in front of it while it bounced at the top.
     private var heldAnchor: Anchor?
@@ -261,7 +275,11 @@ final class TranscriptView: FlippedView, RowOwner {
         }
 
         dress(jumpButton, symbol: .arrowDown, tip: "Scroll to end") { [weak self] in self?.scrollToEnd() }
-        dress(topButton, symbol: .arrowUp, tip: "Scroll to top") { [weak self] in self?.scrollToStart() }
+        topArrow = dress(topButton, symbol: .arrowUp, tip: "Scroll to top") { [weak self] in self?.scrollToStart() }
+        topSpinner.tint = Theme.foreground
+        topSpinner.frame = topArrow?.frame ?? .zero
+        topSpinner.isHidden = true
+        topArrow?.superview?.addSubview(topSpinner)
 
         if Platform.hoverReveals {
             onHover = { [weak self] point in
@@ -504,6 +522,7 @@ final class TranscriptView: FlippedView, RowOwner {
         stale.removeAll()
         endOfRunningTurn = nil
         loadingEarlier = false
+        loadingStart = false
         trimming = false
         heldAnchor = nil
         stopGlide()
@@ -659,15 +678,19 @@ final class TranscriptView: FlippedView, RowOwner {
 
     /// Goes to the thread's first row, with the turns before what is here loaded first.
     func scrollToStart() {
+        guard !loadingStart else { return }
         stopGlide()
         pinned = false
         userScrolling = false
         placed = nil
         guard hasEarlier, let onNeedAll else { return showStart() }
         loadingEarlier = true
+        loadingStart = true
         onNeedAll { [weak self] in
-            self?.loadingEarlier = false
-            self?.showStart()
+            guard let self, self.loadingStart else { return }
+            self.loadingEarlier = false
+            self.loadingStart = false
+            self.showStart()
         }
     }
 
@@ -951,7 +974,8 @@ final class TranscriptView: FlippedView, RowOwner {
     }
 
     /// A round button over the rows with an arrow, in glass on iOS.
-    private func dress(_ button: SurfaceView, symbol: Symbol, tip: String, action: @escaping () -> Void) {
+    @discardableResult
+    private func dress(_ button: SurfaceView, symbol: Symbol, tip: String, action: @escaping () -> Void) -> SymbolView {
         let side = Self.jumpButtonSide
         button.radius = side / 2
         button.frame = CGRect(x: 0, y: 0, width: side, height: side)
@@ -977,6 +1001,7 @@ final class TranscriptView: FlippedView, RowOwner {
         arrowParent.addSubview(arrow)
         button.onClick = action
         addSubview(button)
+        return arrow
     }
 
     /// The way to the end shows once the end is out of sight, and the way to the top once the
