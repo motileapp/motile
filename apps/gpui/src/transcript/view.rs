@@ -19,7 +19,7 @@ use super::model::{FADE, Item, RowModel, Transcript};
 use super::rows::{self, META_FADE, RowContext};
 use crate::store::Store;
 use crate::theme::{self, ControlSize, colors};
-use crate::ui::icons;
+use crate::ui::{Spinner, icons};
 
 /// Room above the first row, which the transcript fades out in.
 pub const TOP_PADDING: f32 = 20.;
@@ -54,6 +54,8 @@ pub struct TranscriptView {
     meta_fades: HashMap<String, (bool, Instant)>,
     /// Whether earlier turns are asked for, or turns far above let go of, until the core answers.
     loading_earlier: bool,
+    /// Whether the way to the top waits for every earlier turn before it goes there.
+    loading_start: bool,
     /// The way back at the top of the list is in sight, so the one at the end leaves its room empty.
     top_in_sight: bool,
     trimming: bool,
@@ -85,6 +87,7 @@ impl TranscriptView {
                 this.meta_fades.clear();
                 this.requested_highlight.clear();
                 this.loading_earlier = false;
+                this.loading_start = false;
                 this.trimming = false;
                 this.set_glide(None, cx);
             }
@@ -114,6 +117,7 @@ impl TranscriptView {
             hovered: None,
             meta_fades: HashMap::new(),
             loading_earlier: false,
+            loading_start: false,
             top_in_sight: false,
             trimming: false,
             bottom_inset: 0.,
@@ -467,18 +471,25 @@ impl TranscriptView {
 
     /// Goes to the thread's first row, with the turns before what is here loaded first.
     fn scroll_to_start(&mut self, cx: &mut Context<Self>) {
+        if self.loading_start {
+            return;
+        }
         self.hold_still(cx);
         let model = self.model.read(cx);
         let Some(thread_id) = model.thread_id.clone().filter(|_| model.earlier && !self.agent) else {
             return self.show_start(cx);
         };
         self.loading_earlier = true;
+        self.loading_start = true;
+        cx.notify();
         let (view, asked) = (cx.entity().downgrade(), thread_id.clone());
         self.store.update(cx, |store, _| {
             store.ask(Command::LoadEarlier { thread_id, all: true }, move |_, _, cx| {
                 cx.defer(move |cx| {
                     let _ = view.update(cx, |view, cx| {
                         view.loading_earlier = false;
+                        view.loading_start = false;
+                        cx.notify();
                         if view.model.read(cx).thread_id.as_deref() == Some(&asked) {
                             view.show_start(cx);
                         }
@@ -782,7 +793,7 @@ impl Render for TranscriptView {
             .when(show_top, |transcript| {
                 transcript.child(
                     div().absolute().left_0().right_0().top(px(JUMP_BUTTON_GAP)).flex().justify_center().child(
-                        jump_button("jump-to-top", "arrow-up", "Scroll to top", cx)
+                        jump_button("jump-to-top", "arrow-up", "Scroll to top", self.loading_start, cx)
                             .on_click(cx.listener(|this, _, _, cx| this.scroll_to_start(cx))),
                     ),
                 )
@@ -790,7 +801,7 @@ impl Render for TranscriptView {
             .when(show_jump, |transcript| {
                 transcript.child(
                     div().absolute().left_0().right_0().bottom(px(jump_bottom)).flex().justify_center().child(
-                        jump_button("jump-to-end", "arrow-down", "Scroll to end", cx)
+                        jump_button("jump-to-end", "arrow-down", "Scroll to end", false, cx)
                             .on_click(cx.listener(|this, _, _, cx| this.scroll_to_end(cx))),
                     ),
                 )
@@ -798,8 +809,9 @@ impl Render for TranscriptView {
     }
 }
 
-/// A round button over the rows with an arrow, which goes to their top or their end.
-fn jump_button(id: &'static str, symbol: &'static str, tip: &'static str, cx: &App) -> Stateful<Div> {
+/// A round button over the rows with an arrow, which goes to their top or their end. It shows the
+/// spinner while it waits for the rows it goes to.
+fn jump_button(id: &'static str, symbol: &'static str, tip: &'static str, pending: bool, cx: &App) -> Stateful<Div> {
     let c = colors(cx);
     div()
         .id(id)
@@ -814,7 +826,11 @@ fn jump_button(id: &'static str, symbol: &'static str, tip: &'static str, cx: &A
         .flex()
         .items_center()
         .justify_center()
-        .child(icons::symbol(symbol, ControlSize::Regular.symbol()).text_color(c.foreground))
+        .text_color(c.foreground)
+        .map(|button| match pending {
+            true => button.child(Spinner::regular().render(cx)),
+            false => button.child(icons::symbol(symbol, ControlSize::Regular.symbol())),
+        })
         .tooltip(crate::ui::tooltip(tip))
 }
 
