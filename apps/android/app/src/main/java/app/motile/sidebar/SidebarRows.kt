@@ -479,7 +479,10 @@ fun SlimThreadRow(
     project: Project?,
     selected: Boolean,
     modifier: Modifier = Modifier,
+    lit: Boolean = false,
     onLongClick: (() -> Unit)? = null,
+    /** On what the row shows, inside its press: it sees a touch before the press does. */
+    contentModifier: Modifier = Modifier,
     open: (Selection) -> Unit,
 ) {
     val store = LocalStore.current
@@ -491,6 +494,7 @@ fun SlimThreadRow(
         modifier = modifier.hoverable(hover),
         radius = Radius.md,
         selected = selected,
+        lit = lit,
         inset = rowMargin,
         hovered = hovering,
         opaque = true,
@@ -498,7 +502,7 @@ fun SlimThreadRow(
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(
-            Modifier.fillMaxWidth().padding(rowMargin).padding(horizontal = 8.dp),
+            contentModifier.fillMaxWidth().padding(rowMargin).padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ProjectIcon(project, size = iconSize(text = TextSize.Sm))

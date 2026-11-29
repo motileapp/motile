@@ -3182,20 +3182,30 @@ final class AppStore {
         setArchived([thread.id], archived: !thread.isArchived)
     }
 
-    /// Whether the user can move the thread among the active ones.
+    /// Whether the user can move the thread among the others of its list: the active or the
+    /// working ones.
     func moves(_ thread: ThreadInfo) -> Bool {
-        thread.section == .active && !onRemovedServer(thread) && server(thread.serverID)?.movesThreads == true
+        guard let list = movableList(thread.section), list.count > 1 else { return false }
+        return !onRemovedServer(thread) && server(thread.serverID)?.movesThreads == true
+    }
+
+    private func movableList(_ section: ThreadSection) -> [ThreadInfo]? {
+        switch section {
+        case .active: activeThreads
+        case .working: workingThreads
+        case .snoozed, .archived: nil
+        }
     }
 
     /// Puts the thread where `index` is among the sidebar's rows without it: `rows` is the
-    /// active thread of each, or `nil` for a row that isn't one.
+    /// thread of each that is in its list, or `nil` for a row that isn't one.
     func move(_ thread: ThreadInfo, to index: Int, among rows: [ThreadInfo?]) {
         let others = rows.filter { $0?.id != thread.id }
         let neighbour = { (at: Int) -> ThreadInfo? in others.indices.contains(at) ? others[at] : nil }
         move(thread, under: neighbour(index - 1), over: neighbour(index))
     }
 
-    /// Puts the thread between two active ones in the sidebar, or at the top or the bottom when
+    /// Puts the thread between two of its list in the sidebar, or at the top or the bottom when
     /// one of them is missing. Its position is kept on its server.
     private func move(_ thread: ThreadInfo, under above: ThreadInfo?, over below: ThreadInfo?) {
         guard moves(thread) else { return }

@@ -3763,9 +3763,11 @@ impl Hub {
         // No agent ran, so nothing changed.
         live.ended = None;
         let thread = &mut live.stored.thread;
+        let worked = at_work(thread);
         thread.running = false;
         thread.updated_at = now();
         thread.turn_ended_at = Some(now());
+        finish(thread, worked);
         live.activity = Activity::default();
         live.server_asks.clear();
         live.open.clear();
@@ -4002,11 +4004,13 @@ impl Hub {
         }
         let resting = rests.then(Instant::now);
         run.resting = resting;
+        let worked = at_work(thread);
         if std::mem::replace(&mut thread.running, false) {
             thread.turn_ended_at = Some(now());
         }
         thread.monitoring = monitoring;
         thread.updated_at = now();
+        finish(thread, worked);
         live.activity = Activity { monitoring, agents: thread.agents, ..Activity::default() };
         live.flush(&self.store)?;
         self.store.save_thread(&live.stored)?;
@@ -4518,6 +4522,7 @@ impl Hub {
         live.turn = None;
         self.read_changes(live);
         let thread = &mut live.stored.thread;
+        let worked = at_work(thread);
         // A thread that was monitoring has told of its turn's end already.
         if !thread.monitoring {
             thread.turn_ended_at = Some(now());
@@ -4528,6 +4533,7 @@ impl Hub {
         thread.asking = None;
         thread.agents = 0;
         thread.updated_at = now();
+        finish(thread, worked);
         if interrupted {
             thread.interruption = None;
         }
@@ -4878,6 +4884,7 @@ impl Live {
         if running {
             thread.turn_ended_at = Some(now());
         }
+        finish(thread, true);
         store.save_thread(&self.stored)?;
         Ok(true)
     }
@@ -5635,6 +5642,19 @@ impl NewMessage {
 
     pub fn from_client(text: impl Into<String>, sender: Sender) -> Self {
         Self { by: Actor::device(&sender.device), sender: Some(sender), ..Self::text(text, Actor::Unknown) }
+    }
+}
+
+/// Whether the thread's agent is at work: in a turn or watching what it left running.
+fn at_work(thread: &Thread) -> bool {
+    thread.running || thread.monitoring
+}
+
+/// Puts a thread whose agent was at work and no longer is at the top of the active ones, as the
+/// last to finish. Where the user moved it lasts until then.
+fn finish(thread: &mut Thread, worked: bool) {
+    if worked && !at_work(thread) {
+        thread.position = now();
     }
 }
 

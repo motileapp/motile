@@ -85,7 +85,6 @@ struct SidebarView: View {
     ) -> some View {
         let searching = store.isSearchingThreads
         let drafts = searching ? [] : store.listedDrafts
-        let active = lists.active
         let jumps = store.jumpThreads
         let places = store.showsJumpHints ? Dictionary(jumps.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first }) : [:]
         return VStack(spacing: 0) {
@@ -111,12 +110,12 @@ struct SidebarView: View {
                 rowInset: NSEdgeInsets(top: rowMargin.top, left: rowMargin.leading, bottom: rowMargin.bottom, right: rowMargin.trailing),
                 rowRadius: 8,
                 movable: { item in
-                    guard !searching, active.count > 1, case .active(let thread) = item else { return false }
-                    return store.moves(thread)
+                    guard !searching, let thread = item.thread, store.moves(thread) else { return nil }
+                    return thread.section
                 },
                 moved: { item, index in
-                    guard case .active(let thread) = item else { return }
-                    store.move(thread, to: index, among: items.map(\.activeThread))
+                    guard let thread = item.thread else { return }
+                    store.move(thread, to: index, among: items.map { $0.thread?.section == thread.section ? $0.thread : nil })
                 },
                 pointed: { item, row, view in
                     if case .result(let result) = item, let index = results.firstIndex(where: { $0.id == result.id }) { highlighted.point(index) }
@@ -337,10 +336,6 @@ private enum SidebarItem: Identifiable {
         return true
     }
 
-    var activeThread: ThreadInfo? {
-        guard case .active(let thread) = self else { return nil }
-        return thread
-    }
 }
 #endif
 

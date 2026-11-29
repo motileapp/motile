@@ -19,8 +19,9 @@ struct RecycledList<Item: Identifiable, Row: View>: UIViewRepresentable {
     /// The shape a row lifts in when it is held: its light, inset from the row's edges.
     var rowInset = UIEdgeInsets.zero
     var rowRadius: CGFloat = 0
-    /// Whether the row can be held and dragged into another place among the rows that can.
-    var movable: (Item) -> Bool = { _ in false }
+    /// What the row can be held and dragged among: the rows of the same group. `nil` keeps it in
+    /// its place.
+    var movable: (Item) -> AnyHashable? = { _ in nil }
     /// The row was dropped where `index` is in `items` without it.
     var moved: (Item, Int) -> Void = { _, _ in }
     /// What a hold on the row offers, in groups a line divides.
@@ -96,7 +97,7 @@ struct RecycledList<Item: Identifiable, Row: View>: UIViewRepresentable {
             let source = UICollectionViewDiffableDataSource<Int, Item.ID>(collectionView: view) { view, indexPath, id in
                 view.dequeueConfiguredReusableCell(using: registration, for: indexPath, item: id)
             }
-            source.reorderingHandlers.canReorderItem = { [weak self] id in self?.movable(id) == true }
+            source.reorderingHandlers.canReorderItem = { [weak self] id in self?.movable(id) != nil }
             source.reorderingHandlers.didReorder = { [weak self] transaction in self?.reordered(to: transaction.finalSnapshot.itemIdentifiers) }
             self.source = source
             (view as? FadingCollectionView)?.laidOut = { [weak self, weak view] in
@@ -237,16 +238,16 @@ struct RecycledList<Item: Identifiable, Row: View>: UIViewRepresentable {
             list?.items.first { $0.id == id }
         }
 
-        private func movable(_ id: Item.ID) -> Bool {
-            guard let list, let item = item(id) else { return false }
+        private func movable(_ id: Item.ID) -> AnyHashable? {
+            guard let list, let item = item(id) else { return nil }
             return list.movable(item)
         }
 
         // MARK: Moving a row
 
         func collectionView(_ view: UICollectionView, itemsForBeginning session: UIDragSession, at indexPath: IndexPath) -> [UIDragItem] {
-            guard let list, let item = list.items[safe: indexPath.item], list.movable(item) else { return [] }
-            let movable = list.items.indices.filter { list.movable(list.items[$0]) }
+            guard let list, let item = list.items[safe: indexPath.item], let group = list.movable(item) else { return [] }
+            let movable = list.items.indices.filter { list.movable(list.items[$0]) == group }
             guard let first = movable.first, let last = movable.last else { return [] }
             dragged = item.id
             landing = first...last
@@ -277,7 +278,7 @@ struct RecycledList<Item: Identifiable, Row: View>: UIViewRepresentable {
             session.localDragSession != nil && dragged != nil
         }
 
-        /// The other rows part where the dragged one can land: among the rows that move. Past
+        /// The other rows part where the dragged one can land: among the rows of its group. Past
         /// them, it lands at the nearest end.
         func collectionView(
             _ view: UICollectionView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath destination: IndexPath?
@@ -296,7 +297,7 @@ struct RecycledList<Item: Identifiable, Row: View>: UIViewRepresentable {
             coordinator.drop(drop.dragItem, toItemAt: IndexPath(item: index, section: 0))
         }
 
-        /// Where a drop lands: where the finger is among the rows that move, or at the end it is past.
+        /// Where a drop lands: where the finger is among the rows of its group, or at the end it is past.
         private func lands(_ view: UICollectionView, at destination: IndexPath?, point: CGPoint) -> Int? {
             guard let landing else { return nil }
             if let destination { return min(max(destination.item, landing.lowerBound), landing.upperBound) }

@@ -888,8 +888,9 @@ struct ThreadInfo: Equatable, Identifiable {
     let woke: Bool
     /// The part of the sidebar it is listed in.
     var section: ThreadSection
-    /// Where the sidebar lists it among the active threads, the highest first: when it was
-    /// created or last came back from the archive or a snooze, until the user moves it.
+    /// Where the sidebar lists it among the active or the working threads, the highest first: when
+    /// it was created, last finished, or came back from the archive or a snooze, until the user
+    /// moves it.
     var position: Double
     let running: Bool
     /// The turn is over, but the agent still watches something it left running.

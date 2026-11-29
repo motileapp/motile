@@ -834,7 +834,7 @@ data class ThreadInfo(
     val woke: Boolean = false,
     /** The part of the sidebar it is listed in. */
     val section: ThreadSection = ThreadSection.Active,
-    /** Where the sidebar lists it among the active threads, the highest first: when it was created or last came back from the archive or a snooze, until the user moves it. */
+    /** Where the sidebar lists it among the active or the working threads, the highest first: when it was created, last finished, or came back from the archive or a snooze, until the user moves it. */
     val position: Double,
     val running: Boolean,
     /** The turn is over, but the agent still watches something it left running. */

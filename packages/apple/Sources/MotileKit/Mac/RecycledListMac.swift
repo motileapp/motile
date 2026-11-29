@@ -21,8 +21,8 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
     /// The shape a row lifts in when it is dragged: its light, inset from the row's edges.
     var rowInset = NSEdgeInsetsZero
     var rowRadius: CGFloat = 0
-    /// Whether the row can be dragged into another place among the rows that can.
-    var movable: (Item) -> Bool = { _ in false }
+    /// What the row can be dragged among: the rows of the same group. `nil` keeps it in its place.
+    var movable: (Item) -> AnyHashable? = { _ in nil }
     /// The row was dropped where `index` is in `items` without it.
     var moved: (Item, Int) -> Void = { _, _ in }
     /// The pointer came to rest on a row, its rect in the view given, or left the rows.
@@ -48,7 +48,7 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
         table.delegate = context.coordinator
         table.target = context.coordinator
         table.action = #selector(Coordinator.clicked(_:))
-        table.canDrag = { [weak coordinator = context.coordinator] in coordinator?.movable($0) ?? false }
+        table.dragGroup = { [weak coordinator = context.coordinator] in coordinator?.movable($0) }
         table.clicked = { [weak coordinator = context.coordinator] in coordinator?.clicked(row: $0) }
         table.dropped = { [weak coordinator = context.coordinator, weak table] from, index in
             guard let table else { return }
@@ -213,8 +213,8 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
 
         // MARK: Moving a row
 
-        func movable(_ row: Int) -> Bool {
-            guard let list, let item = list.items[safe: row] else { return false }
+        func movable(_ row: Int) -> AnyHashable? {
+            guard let list, let item = list.items[safe: row] else { return nil }
             return list.movable(item)
         }
 
@@ -246,7 +246,8 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
 /// its way, and let go it slides into its place and grows back. Let go where it was held, it is
 /// clicked.
 private final class RecycledTable: NSTableView {
-    var canDrag: (Int) -> Bool = { _ in false }
+    /// The rows of one group are dragged among each other.
+    var dragGroup: (Int) -> AnyHashable? = { _ in nil }
     var clicked: (Int) -> Void = { _ in }
     /// The row at `from` was let go where `index` is in the list without it.
     var dropped: (_ from: Int, _ index: Int) -> Void = { _, _ in }
@@ -299,7 +300,7 @@ private final class RecycledTable: NSTableView {
         guard lift == nil else { return }
         let start = convert(event.locationInWindow, from: nil)
         let row = row(at: start)
-        guard row >= 0, canDrag(row), let window else {
+        guard row >= 0, dragGroup(row) != nil, let window else {
             super.mouseDown(with: event)
             return
         }
@@ -328,7 +329,7 @@ private final class RecycledTable: NSTableView {
         guard pressed, lift == nil else { return }
         hold?.invalidate()
         hold = nil
-        lift = RowLift(table: self, row: row, grip: start, light: light, movable: canDrag)
+        lift = RowLift(table: self, row: row, grip: start, light: light, group: dragGroup)
     }
 
     private func release(_ row: Int) {
@@ -390,7 +391,7 @@ private final class RowLift {
     private var offset = CGPoint.zero
 
     init?(
-        table: NSTableView, row: Int, grip: NSPoint, light shape: (inset: NSEdgeInsets, radius: CGFloat, color: NSColor), movable: (Int) -> Bool
+        table: NSTableView, row: Int, grip: NSPoint, light shape: (inset: NSEdgeInsets, radius: CGFloat, color: NSColor), group: (Int) -> AnyHashable?
     ) {
         guard let window = table.window, let rowView = table.rowView(atRow: row, makeIfNecessary: false),
               let cell = rowView.view(atColumn: 0) as? NSView, let picture = Self.picture(of: cell)
@@ -407,7 +408,7 @@ private final class RowLift {
         rects = (0..<table.numberOfRows).map(table.rect(ofRow:))
         spans = rects.map { $0.minY...$0.maxY }
         self.grip = grip.y - rects[row].minY
-        let others = rects.indices.filter(movable).filter { $0 != row }.map { $0 > row ? $0 - 1 : $0 }
+        let others = rects.indices.filter { $0 != row && group($0) == group(row) }.map { $0 > row ? $0 - 1 : $0 }
         landings = (others.first ?? row)...(others.last.map { $0 + 1 } ?? row)
 
         float.isOpaque = false
