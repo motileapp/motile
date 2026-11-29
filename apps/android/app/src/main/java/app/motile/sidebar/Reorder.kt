@@ -207,7 +207,7 @@ class Lift internal constructor() {
     }
 
     private companion object {
-        const val SCALE = 0.92f
+        const val SCALE = 0.95f
         /** How long, in milliseconds, it takes to lift, and to land. */
         const val UP = 150
         const val DOWN = 250
