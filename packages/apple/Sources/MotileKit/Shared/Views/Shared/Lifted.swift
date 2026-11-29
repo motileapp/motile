@@ -75,6 +75,10 @@ final class Lifted {
         #endif
     }
 
+    deinit {
+        remove()
+    }
+
     func remove() {
         #if os(macOS)
         window.removeChildWindow(float)

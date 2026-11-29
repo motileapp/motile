@@ -888,10 +888,12 @@ struct ThreadInfo: Equatable, Identifiable {
     let woke: Bool
     /// The part of the sidebar it is listed in.
     var section: ThreadSection
-    /// Where the sidebar lists it among the active or the working threads, the highest first: when
-    /// it was created, last finished, or came back from the archive or a snooze, until the user
-    /// moves it.
+    /// Where the sidebar lists it among the active threads, the highest first: when it was
+    /// created, last finished, or came back from the archive or a snooze, until the user moves it.
     var position: Double
+    /// Where the sidebar lists it among the working threads, the highest first: when it was
+    /// created, until the user moves it.
+    var workingPosition: Double
     let running: Bool
     /// The turn is over, but the agent still watches something it left running.
     let monitoring: Bool
@@ -937,6 +939,8 @@ struct ThreadInfo: Equatable, Identifiable {
         // A server from before positions lists its threads by when they were created.
         let position = json.double("position")
         self.position = position > 0 ? position : createdAt
+        let workingPosition = json.double("working_position")
+        self.workingPosition = workingPosition > 0 ? workingPosition : createdAt
         running = json.bool("running")
         monitoring = json.bool("monitoring")
         needsApproval = json.bool("needs_approval")
@@ -982,7 +986,8 @@ struct ThreadInfo: Equatable, Identifiable {
         switch section {
         case .archived: archivedAt ?? 0
         case .snoozed: -(snoozedUntil ?? 0)
-        case .active, .working: position
+        case .active: position
+        case .working: workingPosition
         }
     }
 

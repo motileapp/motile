@@ -40,6 +40,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0028_engaged.sql"),
     include_str!("../migrations/0029_turns_updated.sql"),
     include_str!("../migrations/0030_usage_by_thread.sql"),
+    include_str!("../migrations/0031_working_positions.sql"),
 ];
 
 pub struct Store {
@@ -216,9 +217,9 @@ impl Store {
                                   created_at, updated_at, done_at, needs_approval, turn_ended_at, position,
                                   worktree_branch, worktree_base, pull_request, watching, running, monitoring,
                                   interruption, agent_account, parent_thread, parent_tool, reports, snoozed_until,
-                                  woke_at, started_by)
+                                  woke_at, started_by, working_position)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24, ?25, ?26, ?27, ?28, ?29)
+                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)
              ON CONFLICT(id) DO UPDATE SET
                  title = excluded.title,
                  title_source = excluded.title_source,
@@ -232,6 +233,7 @@ impl Store {
                  needs_approval = excluded.needs_approval,
                  turn_ended_at = excluded.turn_ended_at,
                  position = excluded.position,
+                 working_position = excluded.working_position,
                  worktree_branch = excluded.worktree_branch,
                  pull_request = excluded.pull_request,
                  watching = excluded.watching,
@@ -272,6 +274,7 @@ impl Store {
                 thread.snoozed_until,
                 thread.woke_at,
                 stored.started_by,
+                thread.working_position,
             ],
         )?;
         Ok(())
@@ -853,7 +856,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 COALESCE(MAX(i.rev), 0), COALESCE(MAX(i.seq) + 1, 0), t.worktree_branch, t.worktree_base,
                 t.pull_request, t.watching, t.running, t.monitoring, t.interruption, t.agent_account, t.change,
                 t.parent_thread, t.parent_tool, t.reports, t.snoozed_until, t.woke_at,
-                t.started_by
+                t.started_by, COALESCE(NULLIF(t.working_position, 0), t.created_at)
          FROM threads t LEFT JOIN items i ON i.thread_id = t.id
          {filter}
          GROUP BY t.id {tail}"
@@ -883,6 +886,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 snoozed_until: row.get(30)?,
                 woke_at: row.get(31)?,
                 position: row.get(15)?,
+                working_position: row.get(33)?,
                 running: row.get(22)?,
                 monitoring: row.get(23)?,
                 needs_approval: row.get(13)?,

@@ -643,11 +643,17 @@ impl ThreadInfo {
         self.asking().or_else(|| self.children.as_ref()?.waiting.first().map(|child| child.ask))
     }
 
-    /// Where it is listed among the active or the working threads, the highest first: when it was
-    /// created, last finished, or came back from the archive or a snooze, until the user moves it.
-    /// A server from before positions lists its threads by when they were created.
+    /// Where it is listed among the active threads, the highest first: when it was created, last
+    /// finished, or came back from the archive or a snooze, until the user moves it. A server from
+    /// before positions lists its threads by when they were created.
     pub fn position(&self) -> f64 {
         if self.position > 0. { self.position } else { self.created_at }
+    }
+
+    /// Where it is listed among the working threads, the highest first: when it was created, until
+    /// the user moves it.
+    pub fn working_position(&self) -> f64 {
+        if self.working_position > 0. { self.working_position } else { self.created_at }
     }
 
     /// The section it is listed in once it is neither archived nor snoozed.
@@ -661,7 +667,8 @@ impl ThreadInfo {
         match self.section {
             Section::Archived => self.archived_at.unwrap_or(0.),
             Section::Snoozed => -self.snoozed_until.unwrap_or(0.),
-            Section::Active | Section::Working => self.position(),
+            Section::Active => self.position(),
+            Section::Working => self.working_position(),
         }
     }
 
