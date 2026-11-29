@@ -325,7 +325,7 @@ struct MediaViewer: View {
     /// The room between the round buttons' lights, which their presses share.
     private static let buttonGap: CGFloat = 8
     /// The room between the corner's buttons and the window's top and trailing edges.
-    private static let cornerInset: CGFloat = 16
+    fileprivate static let cornerInset: CGFloat = 16
     /// How far past its top and bottom a zoomed-in picture scrolls: clear of the buttons over it,
     /// and as far again from them.
     private static let edgeRoom = 2 * cornerInset + ControlSize.large.height
@@ -578,7 +578,8 @@ struct ZoomableImage: NSViewRepresentable {
 /// keybindings' zoom keys. Zoomed, it is moved by scrolling or dragging, or
 /// only by scrolling while it is marked up, when dragging draws.
 final class ZoomingScrollView: NSScrollView {
-    static let viewerMargin = CGSize(width: 64, height: 52)
+    /// The room around a picture that fits: clear of the corner's buttons by a gap.
+    static let viewerMargin = CGSize(width: 64, height: MediaViewer.cornerInset + ControlSize.large.height + 8)
     /// A small image is enlarged to fit the viewer, up to twice its size.
     static let viewerLargestFit: CGFloat = 2
     /// How much smaller than fitting, or than its real size if that is smaller, an image zooms out.

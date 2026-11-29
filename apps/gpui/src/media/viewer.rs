@@ -24,8 +24,9 @@ use crate::ui::{
     ActionButton, ActionMenu, InputField, InputVariant, Spinner, Swatch, Variant, beside, tabular_numbers,
 };
 
-/// The room the picture leaves around it when it fits the window.
-pub const MARGIN: (f32, f32) = (64., 52.);
+/// The room the picture leaves around it when it fits the window: clear of the corner's buttons
+/// by a gap.
+pub const MARGIN: (f32, f32) = (64., CORNER_INSET + ControlSize::Large.height() + 8.);
 /// The room between the corner's buttons' lights, which their clicks share.
 const CORNER_GAP: f32 = 8.;
 /// The room between the corner's buttons and the window's top and trailing edges.
@@ -1110,7 +1111,7 @@ mod tests {
 
     #[test]
     fn a_video_fits_the_room_inside_the_margin() {
-        let viewport = size(px(1128.), px(704.));
+        let viewport = size(px(1128.), px(720.));
         assert_eq!(fitted(size(900., 1600.), viewport), size(px(337.5), px(600.)));
         assert_eq!(fitted(size(1600., 900.), viewport), size(px(1000.), px(562.5)));
     }
