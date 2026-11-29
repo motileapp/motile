@@ -48,13 +48,15 @@ struct ServerStatsHeader: View {
     private static let pill = false
     #endif
 
+    private static let lineGap: CGFloat = 6
+
     @Environment(AppStore.self) private var store
     let server: Server
     let named: Bool
 
     var body: some View {
         let step = store.updateStep(of: server)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: Self.lineGap) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     if named {
@@ -101,6 +103,18 @@ struct ServerStatsHeader: View {
             EmptyView()
         }
     }
+
+    #if os(iOS)
+    /// How tall it is unnamed when the uptime's line is `line` tall, with the update's line under
+    /// it while the update goes.
+    static func height(_ step: ServerUpdateStep, line: CGFloat) -> CGFloat {
+        let top = max(ControlSize.regular.height, line)
+        switch step {
+        case .downloading, .waiting, .restarting: return top + lineGap + UIFont.ui(.xs).lineHeight
+        case .current, .offered: return top
+        }
+    }
+    #endif
 
     @ViewBuilder private func updateLine(_ step: ServerUpdateStep) -> some View {
         switch step {
@@ -215,6 +229,15 @@ struct ServerStatsRow: View {
         }
     }
 
+    #if os(iOS)
+    /// How tall it is when its line is `line` tall.
+    static func height(of row: ServerStats.Row, line: CGFloat) -> CGFloat {
+        let text = max(line, scaled(symbolSize.rawValue))
+        guard row.fill != nil else { return text + chartGap + StatsBars.height }
+        return text + meterGap + LimitPill.height
+    }
+    #endif
+
     private var label: Text {
         guard let detail = row.detail else { return muted(row.label) }
         return Text("\(muted(row.label))\(separator(" · "))\(muted(detail))")
@@ -239,7 +262,7 @@ struct ServerStatsRow: View {
 
 /// A bar for each sample, standing on a line of dots: one under every place a bar can stand.
 private struct StatsBars: View {
-    private static let height: CGFloat = 12
+    static let height: CGFloat = 12
     private static let gap: CGFloat = 1
 
     let bars: [ServerStats.Bar]

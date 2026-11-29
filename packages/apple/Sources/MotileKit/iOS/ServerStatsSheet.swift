@@ -5,16 +5,19 @@ import SwiftUI
 /// sheet named after the server and as tall as the list: its uptime and update, then a row for
 /// each of its parts.
 struct ServerStatsSheet: View {
-    private static let rowPadding: CGFloat = 6
     private static let sectionGap: CGFloat = 24
+    /// Above the first group and below the last.
+    private static let listMargin: CGFloat = 24
     /// The update's button stands as far from the group's top, bottom and side; the uptime keeps
     /// the list's own room before it.
     private static let headerInsets = EdgeInsets(top: 10, leading: 20, bottom: 10, trailing: 10)
+    private static let rowInsets = EdgeInsets(top: 21, leading: 20, bottom: 21, trailing: 20)
+    /// The sheet's bar, with its title and close button.
+    private static let barHeight: CGFloat = 70
 
     @Environment(AppStore.self) private var store
+    @Environment(\.displayScale) private var displayScale
     let server: Server
-    /// What the list takes with its bars, so that the sheet is only as tall.
-    @State private var height: CGFloat?
 
     var body: some View {
         NavigationStack {
@@ -24,27 +27,35 @@ struct ServerStatsSheet: View {
                         .listRowInsets(Self.headerInsets)
                 }
                 Section {
-                    ForEach(store.stats(of: server.id)?.rows ?? []) { row in
+                    ForEach(rows) { row in
                         ServerStatsRow(row: row)
-                            .padding(.vertical, Self.rowPadding)
+                            .listRowInsets(Self.rowInsets)
                             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                     }
                 }
             }
             .listSectionSpacing(Self.sectionGap)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentSize.height + geometry.contentInsets.top + geometry.contentInsets.bottom
-            } action: { _, taken in
-                height = taken
-            }
+            .environment(\.defaultMinListRowHeight, 0)
+            .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
             .navigationTitle(server.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
-        .presentationDetents(height.map { [.height($0)] } ?? [.medium])
+        .presentationDetents([.height(height)])
         .presentationDragIndicator(.visible)
         .onAppear { store.watchStats(of: server.id, true) }
         .onDisappear { store.watchStats(of: server.id, false) }
+    }
+
+    private var rows: [ServerStats.Row] { store.stats(of: server.id)?.rows ?? [] }
+
+    /// As tall as its list, known before it opens, so that it opens at its height instead of
+    /// measuring the list and resizing to it.
+    private var height: CGFloat {
+        let line = (UIFont.preferredFont(forTextStyle: .body).lineHeight * displayScale).rounded(.up) / displayScale
+        let header = ServerStatsHeader.height(store.updateStep(of: server), line: line) + Self.headerInsets.top + Self.headerInsets.bottom
+        let parts = rows.reduce(0) { $0 + ServerStatsRow.height(of: $1, line: line) + Self.rowInsets.top + Self.rowInsets.bottom }
+        return Self.barHeight + 2 * Self.listMargin + header + Self.sectionGap + parts
     }
 }
 #endif
