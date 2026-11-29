@@ -243,15 +243,21 @@ impl Store {
         GatewayMark::of(server.runs_through_gateway(account, agent), server.runs_pinned(account, agent))
     }
 
-    /// Whether the user can move the thread among the active ones.
+    /// Whether the user can move the thread among the others of its list: the active or the
+    /// working ones.
     pub fn moves(&self, thread: &ThreadInfo) -> bool {
-        thread.section == Section::Active
+        let list = match thread.section {
+            Section::Active => self.active_threads(),
+            Section::Working => self.working_threads(),
+            Section::Snoozed | Section::Archived => return false,
+        };
+        list.len() > 1
             && !self.on_removed_server(thread)
             && self.server(Some(&thread.server_id)).is_some_and(Server::moves_threads)
     }
 
     /// Puts the thread where `index` is among the sidebar's rows without it: `rows` has the id
-    /// of each row's active thread, or `None` for a row that isn't one.
+    /// of each row's thread that is in its list, or `None` for a row that isn't one.
     pub fn move_thread(&mut self, thread: &ThreadInfo, index: usize, rows: &[Option<String>]) {
         let others: Vec<&Option<String>> = rows.iter().filter(|row| row.as_deref() != Some(&thread.id)).collect();
         let neighbour = |at: Option<usize>| {

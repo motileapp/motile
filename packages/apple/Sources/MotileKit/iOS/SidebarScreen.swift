@@ -52,12 +52,12 @@ struct SidebarScreen: View {
                 rowInset: UIEdgeInsets(top: rowMargin.top, left: rowMargin.leading, bottom: rowMargin.bottom, right: rowMargin.trailing),
                 rowRadius: 8,
                 movable: { item in
-                    guard !searching, active.count > 1, let thread = item.activeThread else { return false }
-                    return store.moves(thread)
+                    guard !searching, let thread = item.listedThread, store.moves(thread) else { return nil }
+                    return thread.section
                 },
                 moved: { item, index in
-                    guard let thread = item.activeThread else { return }
-                    store.move(thread, to: index, among: items.map(\.activeThread))
+                    guard let thread = item.listedThread else { return }
+                    store.move(thread, to: index, among: items.map { $0.listedThread?.section == thread.section ? $0.listedThread : nil })
                 },
                 menu: { item in
                     guard let thread = item.thread else { return [] }
@@ -469,9 +469,12 @@ private enum SidebarItem: Identifiable {
         return true
     }
 
-    var activeThread: ThreadInfo? {
-        guard case .active(let thread) = self else { return nil }
-        return thread
+    /// The thread of an active row or a shelf's, which can be moved among the others of its list.
+    var listedThread: ThreadInfo? {
+        switch self {
+        case .active(let thread), .slim(let thread): thread
+        default: nil
+        }
     }
 
     var startingDraft: ListedDraft? {

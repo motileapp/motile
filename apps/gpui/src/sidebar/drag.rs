@@ -1,5 +1,5 @@
-//! Moving an active thread to another place in the list with `Reorder`: held or pulled, a copy of
-//! its row floats under the pointer over everything in the window, and let go where it was held,
+//! Moving a thread to another place among those of its list with `Reorder`: held or pulled, a copy
+//! of its row floats under the pointer over everything in the window, and let go where it was held,
 //! it is clicked. And pulling a shelf's line.
 
 use gpui_kit::prelude::*;
@@ -11,6 +11,7 @@ use crate::models::ThreadInfo;
 use crate::store::Selection;
 use crate::theme::{Layer, Radius, Surface, colors};
 use crate::ui::reorder::{Handlers, Reorder};
+use motile_core::api::Section;
 
 /// The thread a row moves, and whether the pointer was on the row as it was pressed, which its
 /// floating copy keeps the look of.
@@ -19,7 +20,16 @@ pub(super) type Moving = (ThreadInfo, bool);
 pub(super) const THREAD_ORDER: Handlers<Sidebar, Moving> = Handlers {
     reorder: |this| &mut this.reorder,
     moved: |this, (thread, _), index, cx| {
-        let rows = this.plan.as_ref().map(|plan| plan.row_threads.clone()).unwrap_or_default();
+        let rows: Vec<Option<String>> = this
+            .plan
+            .as_ref()
+            .map(|plan| {
+                plan.row_threads
+                    .iter()
+                    .map(|row| row.clone().filter(|(section, _)| *section == thread.section).map(|(_, id)| id))
+                    .collect()
+            })
+            .unwrap_or_default();
         this.store.update(cx, |store, cx| {
             store.move_thread(&thread, index, &rows);
             cx.notify();
@@ -33,8 +43,13 @@ pub(super) const THREAD_ORDER: Handlers<Sidebar, Moving> = Handlers {
     }),
 };
 
+/// The key of the row a thread is listed in: an active thread's or a shelf's slim one.
+fn row_key(thread: &ThreadInfo) -> String {
+    if thread.section == Section::Active { format!("thread-{}", thread.id) } else { format!("slim-{}", thread.id) }
+}
+
 impl Sidebar {
-    /// A row that moves was pressed: it lifts once it is held, or pulled, among the rows that move.
+    /// A row that moves was pressed: it lifts once it is held, or pulled, among the rows of its list.
     pub(super) fn press(&mut self, index: usize, thread: ThreadInfo, start: Point<Pixels>, cx: &mut Context<Self>) {
         self.peek.hide();
         let Some(plan) = self.plan.clone() else { return };
@@ -47,9 +62,10 @@ impl Sidebar {
             .map(|(top, height)| Bounds { origin: point(px(0.), px(*top)), size: size(width, px(*height)) })
             .collect();
         self.reorder.measure_content(bounds);
-        let first = plan.movable.iter().position(|movable| *movable).unwrap_or(index);
-        let last = plan.movable.iter().rposition(|movable| *movable).unwrap_or(index);
-        let hovered = self.hovering(&format!("thread-{}", thread.id));
+        let list = Some(thread.section);
+        let first = plan.movable.iter().position(|movable| *movable == list).unwrap_or(index);
+        let last = plan.movable.iter().rposition(|movable| *movable == list).unwrap_or(index);
+        let hovered = self.hovering(&row_key(&thread));
         self.reorder.press((thread, hovered), index, first..last + 1, start, THREAD_ORDER, cx);
     }
 
@@ -68,7 +84,11 @@ impl Sidebar {
         let key = format!("lifted-{}", thread.id);
         let margin = row_margin();
         let c = colors(cx);
-        let content = self.thread_row_content(&thread, selected, hovered, None, cx);
+        let content = if thread.section == Section::Active {
+            self.thread_row_content(&thread, selected, hovered, None, cx).into_any_element()
+        } else {
+            self.slim_row_content(&thread, selected, hovered, cx)
+        };
         // It lies on the list's own colour and takes the pointer, so the rows it passes over
         // neither show through nor light up.
         let row = div()

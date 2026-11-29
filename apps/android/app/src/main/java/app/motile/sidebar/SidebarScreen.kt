@@ -152,7 +152,13 @@ private sealed interface SidebarItem {
         override val id: String get() = "end:${section.raw}"
     }
 
-    val activeThread: ThreadInfo? get() = (this as? Active)?.thread
+    /** The thread of an active row or a shelf's, which can be moved among the others of its list. */
+    val listedThread: ThreadInfo?
+        get() = when (this) {
+            is Active -> thread
+            is Slim -> thread
+            else -> null
+        }
 
     val startingDraft: ListedDraft? get() = (this as? Starting)?.listed
 
@@ -210,6 +216,16 @@ fun SidebarScreen(underThread: Boolean) {
     val items = if (searching) searchItems(results, store.messageSearch.searching) else items(store, active, starting, sections, ::expanded)
     val shown = reorder.arranged(items) { it.id }
     val places = if (store.showsJumpHints) jumpPlaces(store.jumpThreads) else emptyMap()
+
+    /** The rows the thread's row moves among: those of its list. */
+    fun moving(thread: ThreadInfo): Moving {
+        fun inList(item: SidebarItem) = item.listedThread?.takeIf { it.section == thread.section }
+        return Moving(
+            keys = { shown.map { it.id } },
+            movable = { items.filter { item -> inList(item)?.let(store::moves) == true }.map { it.id }.toSet() },
+            put = { index -> store.move(thread, index, items.map(::inList)) },
+        )
+    }
 
     fun setExpanded(section: ThreadSection, expanded: Boolean) {
         when (section) {
@@ -373,15 +389,14 @@ fun SidebarScreen(underThread: Boolean) {
                         SidebarItem.Drafts -> DraftRows(swipe = { swipe("draft:$it") }, open = ::open)
                         is SidebarItem.Active -> {
                             val thread = item.thread
-                            val movable = !searching && active.size > 1 && store.moves(thread)
                             val row = @Composable {
-                                ThreadRowWithMenu(
-                                    store, thread, places[thread.id], lifted, movable, peek, reorder,
-                                    keys = { shown.map { it.id } },
-                                    movableKeys = { items.mapNotNull { row -> row.activeThread?.takeIf { store.moves(it) }?.id }.toSet() },
-                                    put = { index -> store.move(thread, index, items.map { it.activeThread }) },
-                                    rename = ::beginRename, delete = { deleting = it }, open = ::open,
-                                )
+                                MovableRow(store, thread, item.id, !searching && store.moves(thread), reorder, moving(thread), ::beginRename, { deleting = it }) { modifier, content, onLongClick ->
+                                    ThreadRow(
+                                        thread, store.projectsByID[thread.projectID]?.seen(thread), selected = store.selection == Selection.Thread(thread.id),
+                                        modifier = modifier.peeks(thread.id, peek), contentModifier = content, jump = places[thread.id]?.let(store::jumpHint),
+                                        lit = lifted, onLongClick = onLongClick, open = ::open,
+                                    )
+                                }
                             }
                             if (store.onRemovedServer(thread)) {
                                 row()
@@ -422,10 +437,11 @@ fun SidebarScreen(underThread: Boolean) {
                             val thread = item.thread
                             val menuless = store.onRemovedServer(thread) || thread.deleting
                             val row = @Composable {
-                                WithMenu(if (menuless) null else ({ threadMenu(store, thread, ::beginRename) { deleting = it } })) { modifier, openMenu ->
+                                MovableRow(store, thread, item.id, !searching && store.moves(thread), reorder, moving(thread), ::beginRename, { deleting = it }) { modifier, content, onLongClick ->
                                     SlimThreadRow(
                                         thread, store.projectsByID[thread.projectID], selected = store.selection == Selection.Thread(thread.id),
-                                        modifier = modifier.fillMaxWidth().height(lineHeight).peeks(thread.id, peek), onLongClick = openMenu, open = ::open,
+                                        modifier = modifier.fillMaxWidth().height(lineHeight).peeks(thread.id, peek), contentModifier = content,
+                                        lit = lifted, onLongClick = onLongClick, open = ::open,
                                     )
                                 }
                             }
@@ -546,48 +562,41 @@ private fun Header(store: AppStore) {
     }
 }
 
-/** An active thread's row, with its menu where it is held, and lifted by a hold to be moved where it moves. */
+/** Where a thread's row moves: among the rows of its list, of which `keys` are in the list's order. */
+private class Moving(val keys: () -> List<String>, val movable: () -> Set<String>, val put: (Int) -> Unit)
+
+/** A thread's row, with its menu where it is held, and lifted by a hold to be moved among the others of its list. */
 @Composable
-private fun ThreadRowWithMenu(
+private fun MovableRow(
     store: AppStore,
     thread: ThreadInfo,
-    place: Int?,
-    lifted: Boolean,
+    key: String,
     movable: Boolean,
-    peek: ThreadPeek,
     reorder: Reorder,
-    keys: () -> List<String>,
-    movableKeys: () -> Set<String>,
-    put: (Int) -> Unit,
+    moving: Moving,
     rename: (ThreadInfo) -> Unit,
     delete: (ThreadInfo) -> Unit,
-    open: (Selection) -> Unit,
+    row: @Composable (modifier: Modifier, content: Modifier, onLongClick: (() -> Unit)?) -> Unit,
 ) {
     val menu = rememberMenuState()
     val menuless = store.onRemovedServer(thread) || thread.deleting
     Box {
-        if (lifted) {
+        if (reorder.key == key) {
             val shape = RoundedCornerShape(Radius.md)
             Box(Modifier.matchParentSize().padding(rowMargin).shadow(ShadowSize.Lg, shape, Opacity.ShadowStronger))
         }
-        ThreadRow(
-            thread,
-            store.projectsByID[thread.projectID]?.seen(thread),
-            selected = store.selection == Selection.Thread(thread.id),
-            modifier = Modifier.pressPosition(menu).peeks(thread.id, peek),
+        row(
+            Modifier.pressPosition(menu),
             // Inside the press, which takes every move after a hold for itself.
-            contentModifier = Modifier.reorders(
-                movable, thread.id, reorder, keys, movableKeys, openMenu = { menu.openAtPress() }, closeMenu = { menu.close() }, put = put,
+            Modifier.reorders(
+                movable, key, reorder, moving.keys, moving.movable, openMenu = { menu.openAtPress() }, closeMenu = { menu.close() }, put = moving.put,
             ),
-            jump = place?.let(store::jumpHint),
-            lit = lifted,
             // A hold on a row that moves lifts it, and its menu comes up from there.
-            onLongClick = when {
+            when {
                 movable -> ({})
                 menuless -> null
                 else -> ({ menu.openAtPress() })
             },
-            open = open,
         )
         if (!menuless) MenuPopup(menu) { threadMenu(store, thread, rename, delete) }
     }

@@ -894,11 +894,17 @@ async fn the_thread_list_follows_new_retitled_and_deleted_threads() {
     assert_eq!(update(&connection, &thread_id, renamed).await, Message::Ok);
     assert_eq!(next_thread(&mut list).await.title, "Readme");
 
-    // A thread starts out listed by when it was created, until the user moves it.
-    assert_eq!(ended.position, ended.created_at);
+    // A thread that finishes goes to the top of the active ones, until the user moves it.
+    assert!(ended.position > ended.created_at);
     let moved = ThreadChange { position: Some(1234.5), ..Default::default() };
     assert_eq!(update(&connection, &thread_id, moved).await, Message::Ok);
     assert_eq!(next_thread(&mut list).await.position, 1234.5);
+
+    // Where the user moved it lasts until it finishes again.
+    send(&connection, Some(thread_id.clone()), None, "And once more").await;
+    thread_where(&mut list, |thread| thread.running).await;
+    let again = thread_where(&mut list, |thread| !thread.running).await;
+    assert!(again.position > ended.position);
 
     connection.request(&Request::Delete { thread_id: thread_id.clone() }).await.unwrap();
     let mut deleted = next(&mut list).await;
@@ -2131,13 +2137,12 @@ async fn a_thread_is_archived_and_comes_back_with_new_activity() {
     finished_transcript(&connection, &thread_id).await;
     assert_eq!(update(&connection, &thread_id, done).await, Message::Ok);
     let marked = thread_where(&mut list, |thread| thread.archived_at.is_some()).await;
-    assert_eq!(marked.position, marked.created_at);
 
     // Coming back from the archive puts the thread at the top of the active ones.
     let undone = ThreadChange { archived: Some(false), ..Default::default() };
     assert_eq!(update(&connection, &thread_id, undone).await, Message::Ok);
     let back = thread_where(&mut list, |thread| thread.archived_at.is_none()).await;
-    assert!(back.position > back.created_at);
+    assert!(back.position > marked.position);
 
     let done = ThreadChange { archived: Some(true), ..Default::default() };
     assert_eq!(update(&connection, &thread_id, done).await, Message::Ok);

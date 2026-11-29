@@ -266,19 +266,7 @@ impl Sidebar {
                 }),
             );
         if movable {
-            let pressed = thread.clone();
-            return row
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        this.press(index, pressed.clone(), event.position, cx);
-                    }),
-                )
-                .on_mouse_up(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _, cx| crate::ui::Reorder::release(this, super::drag::THREAD_ORDER, cx)),
-                )
-                .into_any_element();
+            return self.pressed_to_move(row, index, thread, cx);
         }
         let store = self.store.clone();
         row.on_click(move |_, _, cx| {
@@ -287,6 +275,28 @@ impl Sidebar {
                 cx.notify();
             })
         })
+        .into_any_element()
+    }
+
+    /// A row that a press picks up to move, and that is let go where it was held is clicked.
+    fn pressed_to_move(
+        &self,
+        row: Stateful<Div>,
+        index: usize,
+        thread: &ThreadInfo,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let pressed = thread.clone();
+        row.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.press(index, pressed.clone(), event.position, cx);
+            }),
+        )
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| crate::ui::Reorder::release(this, super::drag::THREAD_ORDER, cx)),
+        )
         .into_any_element()
     }
 
@@ -438,20 +448,68 @@ impl Sidebar {
             .into_any_element()
     }
 
-    /// A thread that is working, snoozed or archived: one quiet line, with its pull request and
-    /// what it does, how soon it wakes or when it was archived. Under the pointer a snoozed or
-    /// archived one's time gives way to the button that brings it back, which lies on the row's light.
-    pub(super) fn slim_row(&self, thread: &ThreadInfo, cx: &mut Context<Self>) -> AnyElement {
-        let c = colors(cx);
-        let store = self.store.read(cx);
-        let selected = store.selection == Selection::Thread(thread.id.clone());
-        let project = store.project(Some(&thread.project_id)).cloned();
-        let pull_request = project.as_ref().and_then(|project| project.pull_request(thread));
+    /// A thread that is working, snoozed or archived: one quiet line. `movable` rows are picked up
+    /// by a press the list follows; the others take a click.
+    pub(super) fn slim_row(
+        &self,
+        thread: &ThreadInfo,
+        index: usize,
+        movable: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let selected = self.store.read(cx).selection == Selection::Thread(thread.id.clone());
         let key = format!("slim-{}", thread.id);
         let hovering = self.hovering(&key);
-        let removed = store.on_removed_server(thread);
-        let (select, menu_id, id) = (self.store.clone(), thread.id.clone(), thread.id.clone());
+        let content = self.slim_row_content(thread, selected, hovering, cx);
+        let (menu_id, id) = (thread.id.clone(), thread.id.clone());
         let margin = row_margin();
+        let row = div()
+            .id(SharedString::from(key.clone()))
+            .group(SharedString::from(key.clone()))
+            .relative()
+            .size_full()
+            .pt(px(margin.top))
+            .pb(px(margin.bottom))
+            .px(px(margin.left))
+            .child(self.track_bounds(&key))
+            .child(row_light(&key, selected, false, cx))
+            .child(content)
+            .on_hover(self.row_hover(key, Some(thread.id.clone()), cx))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let Some(menu) = this.thread_menu(menu_id.clone(), cx) else { return };
+                    menu.show(event.position, window, cx);
+                }),
+            );
+        if movable {
+            return self.pressed_to_move(row, index, thread, cx);
+        }
+        let select = self.store.clone();
+        row.on_click(move |_, _, cx| {
+            select.update(cx, |store, cx| {
+                store.select(Selection::Thread(id.clone()), cx);
+                cx.notify();
+            })
+        })
+        .into_any_element()
+    }
+
+    /// A slim row's line: its project, its title, its pull request and what it does, how soon it
+    /// wakes or when it was archived. Under the pointer a snoozed or archived one's time gives way
+    /// to the button that brings it back, which lies on the row's light.
+    pub(super) fn slim_row_content(
+        &self,
+        thread: &ThreadInfo,
+        selected: bool,
+        hovering: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let c = colors(cx);
+        let store = self.store.read(cx);
+        let project = store.project(Some(&thread.project_id)).cloned();
+        let pull_request = project.as_ref().and_then(|project| project.pull_request(thread));
+        let removed = store.on_removed_server(thread);
         let layer = row_layer(selected).unwrap_or(crate::theme::Layer::Row);
         let back = self.bring_back_button(thread, layer).filter(|_| !thread.deleting);
         let trailing = match (thread.section, thread.snoozed_until) {
@@ -469,73 +527,47 @@ impl Sidebar {
             _ => div().child(ago(thread.archived_at.unwrap_or(thread.updated_at))).into_any_element(),
         };
         div()
-            .id(SharedString::from(key.clone()))
-            .group(SharedString::from(key.clone()))
             .relative()
             .size_full()
-            .pt(px(margin.top))
-            .pb(px(margin.bottom))
-            .px(px(margin.left))
-            .child(self.track_bounds(&key))
-            .child(row_light(&key, selected, false, cx))
+            .px(px(ROW_PADDING))
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .child(logos::project_icon(project.as_ref(), IconSize::Md, cx))
             .child(
                 div()
-                    .relative()
-                    .size_full()
-                    .px(px(ROW_PADDING))
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .child(logos::project_icon(project.as_ref(), IconSize::Md, cx))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .text_size(TextSize::Sm)
-                            .text_color(if selected || hovering { c.foreground } else { c.muted_foreground })
-                            .truncate()
-                            .child(thread.title.clone()),
-                    )
-                    .child(div().flex_1().min_w(px(6.)))
-                    .when_some(pull_request, |line, pull_request| {
-                        line.child(self.pull_request_label(&thread.id, &pull_request, false))
-                    })
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_size(TextSize::Xs)
-                            .text_color(c.muted_stronger_foreground)
-                            .when(hovering && back.is_some(), |time| time.opacity(0.))
-                            .child(trailing),
-                    )
-                    .when_some(back.filter(|_| hovering && !removed), |line, back| {
-                        line.child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .right(px(ControlSize::INSET_MARGIN))
-                                .flex()
-                                .items_center()
-                                .pl(px(6.))
-                                .bg(Surface::Background.layer(layer, c))
-                                .child(stop_press(back)),
-                        )
-                    }),
+                    .min_w_0()
+                    .text_size(TextSize::Sm)
+                    .text_color(if selected || hovering { c.foreground } else { c.muted_foreground })
+                    .truncate()
+                    .child(thread.title.clone()),
             )
-            .on_hover(self.row_hover(key, Some(thread.id.clone()), cx))
-            .on_click(move |_, _, cx| {
-                select.update(cx, |store, cx| {
-                    store.select(Selection::Thread(id.clone()), cx);
-                    cx.notify();
-                })
+            .child(div().flex_1().min_w(px(6.)))
+            .when_some(pull_request, |line, pull_request| {
+                line.child(self.pull_request_label(&thread.id, &pull_request, false))
             })
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    let Some(menu) = this.thread_menu(menu_id.clone(), cx) else { return };
-                    menu.show(event.position, window, cx);
-                }),
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(TextSize::Xs)
+                    .text_color(c.muted_stronger_foreground)
+                    .when(hovering && back.is_some(), |time| time.opacity(0.))
+                    .child(trailing),
             )
+            .when_some(back.filter(|_| hovering && !removed), |line, back| {
+                line.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right(px(ControlSize::INSET_MARGIN))
+                        .flex()
+                        .items_center()
+                        .pl(px(6.))
+                        .bg(Surface::Background.layer(layer, c))
+                        .child(stop_press(back)),
+                )
+            })
             .into_any_element()
     }
 

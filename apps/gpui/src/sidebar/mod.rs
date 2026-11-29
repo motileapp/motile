@@ -195,13 +195,13 @@ struct Plan {
     /// The drafts being sent, which the working shelf lists above its threads.
     starting: Vec<ListedDraft>,
     items: Vec<Item>,
-    /// Where the rows of the list are, with the gap at its least, which of them can move, and the
+    /// Where the rows of the list are, with the gap at its least, the list each moves in, and the
     /// thread of each, for a row being moved.
     layout: Layout,
     /// The gap's row, while the list has sections under the active threads.
     gap: Option<usize>,
-    movable: Vec<bool>,
-    row_threads: Vec<Option<String>>,
+    movable: Vec<Option<Section>>,
+    row_threads: Vec<Option<(Section, String)>>,
     /// Where each thread the jump keys go through is among them, while their keys show.
     jumps: HashMap<String, usize>,
     /// Some thread works, so the times in the rows go on every second.
@@ -600,20 +600,17 @@ impl Sidebar {
         });
         items.extend(sections);
         let heights = items.iter().map(|item| Self::item_height(*item, drafts.len())).collect();
+        let row_thread = |item: &Item| match *item {
+            Item::Active(index) => active.get(index),
+            Item::Shelved(shelf, index) => shelf.threads(store).get(index),
+            _ => None,
+        };
         let movable = items
             .iter()
-            .map(|item| match item {
-                Item::Active(index) => active.len() > 1 && store.moves(&active[*index]),
-                _ => false,
-            })
+            .map(|item| row_thread(item).filter(|thread| store.moves(thread)).map(|thread| thread.section))
             .collect();
-        let row_threads = items
-            .iter()
-            .map(|item| match item {
-                Item::Active(index) => Some(active[*index].id.clone()),
-                _ => None,
-            })
-            .collect();
+        let row_threads =
+            items.iter().map(|item| row_thread(item).map(|thread| (thread.section, thread.id.clone()))).collect();
         let mut jumps = HashMap::new();
         if store.shows_jump_hints {
             let threads: Vec<&ThreadInfo> = if searching {
@@ -725,7 +722,7 @@ impl Sidebar {
                 Item::Active(at) => {
                     let Some(thread) = self.store.read(cx).active_threads().get(at).cloned() else { continue };
                     let jump = jump_hint(&thread.id, self.store.read(cx));
-                    self.thread_row(&thread, index, plan.movable[index], jump, cx)
+                    self.thread_row(&thread, index, plan.movable[index].is_some(), jump, cx)
                 }
                 Item::Result(at) => {
                     let result = &plan.results[at];
@@ -742,7 +739,7 @@ impl Sidebar {
                 Item::Section(shelf) => self.section_row(shelf, cx),
                 Item::Shelved(shelf, at) => {
                     let Some(thread) = shelf.threads(self.store.read(cx)).get(at).cloned() else { continue };
-                    self.slim_row(&thread, cx)
+                    self.slim_row(&thread, index, plan.movable[index].is_some(), cx)
                 }
                 Item::Starting(at) => self.starting_row(&plan.starting[at], cx),
             };

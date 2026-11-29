@@ -3063,17 +3063,23 @@ class AppStore(private val context: Context) {
         setArchived(listOf(thread.id), !thread.isArchived)
     }
 
-    /** Whether the user can move the thread among the active ones. */
-    fun moves(thread: ThreadInfo): Boolean =
-        thread.section == ThreadSection.Active && !onRemovedServer(thread) && server(thread.serverID)?.movesThreads == true
+    /** Whether the user can move the thread among the others of its list: the active or the working ones. */
+    fun moves(thread: ThreadInfo): Boolean {
+        val list = when (thread.section) {
+            ThreadSection.Active -> activeThreads
+            ThreadSection.Working -> workingThreads
+            ThreadSection.Snoozed, ThreadSection.Archived -> return false
+        }
+        return list.size > 1 && !onRemovedServer(thread) && server(thread.serverID)?.movesThreads == true
+    }
 
-    /** Puts the thread where `index` is among the sidebar's rows without it: `rows` is the active thread of each, or null for a row that isn't one. */
+    /** Puts the thread where `index` is among the sidebar's rows without it: `rows` is the thread of each that is in its list, or null for a row that isn't one. */
     fun move(thread: ThreadInfo, index: Int, rows: List<ThreadInfo?>) {
         val others = rows.filter { it?.id != thread.id }
         move(thread, others.getOrNull(index - 1), others.getOrNull(index))
     }
 
-    /** Puts the thread between two active ones in the sidebar, or at the top or the bottom when one of them is missing. Its position is kept on its server. */
+    /** Puts the thread between two of its list in the sidebar, or at the top or the bottom when one of them is missing. Its position is kept on its server. */
     private fun move(thread: ThreadInfo, above: ThreadInfo?, below: ThreadInfo?) {
         if (!moves(thread)) return
         val position = when {
