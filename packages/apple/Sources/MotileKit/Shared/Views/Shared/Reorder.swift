@@ -161,6 +161,13 @@ final class Reorder {
     @ObservationIgnored private var press: (id: String, start: CGPoint, hold: Timer)?
     @ObservationIgnored private var pulled = false
     @ObservationIgnored fileprivate var monitor: Any?
+    /// The stack is put away, as the closed panel is: still laid out, under what the user sees.
+    @ObservationIgnored fileprivate var putAway = false {
+        didSet {
+            guard putAway, !oldValue else { return }
+            abandon()
+        }
+    }
 
     /// A view was carried, so the press that carried it is no click. A hold let go where it lifted
     /// still is one, as in the sidebar.
@@ -180,7 +187,7 @@ final class Reorder {
     }
 
     private func pressed(at point: CGPoint, _ event: NSEvent) {
-        guard dragged == nil, press == nil, !event.modifierFlags.contains(.control), let anchor else { return }
+        guard !putAway, dragged == nil, press == nil, !event.modifierFlags.contains(.control), let anchor else { return }
         guard anchor.visibleRect.contains(point), !DropdownBackdrop.covers(anchor, at: event) else { return }
         guard let id = stack.ids.first(where: { frames[$0]?.contains(point) == true }) else { return }
         let hold = Timer(timeInterval: Self.hold, repeats: false) { [weak self] _ in
@@ -209,6 +216,24 @@ final class Reorder {
         press.hold.invalidate()
         self.press = nil
         drop()
+    }
+
+    /// Lets go of a press and of the copy at once, as the stack left its window or was put away.
+    fileprivate func abandon() {
+        press?.hold.invalidate()
+        press = nil
+        copy?.remove()
+        copy = nil
+        lift = nil
+        dragged = nil
+        order = nil
+        settling = false
+        pulled = false
+    }
+
+    deinit {
+        guard let monitor else { return }
+        NSEvent.removeMonitor(monitor)
     }
     #else
     /// A view is carried or slides into its place, so a press on it is no click.
@@ -292,6 +317,9 @@ private struct ReorderAnchor<Copy: View> {
             return HostedCopy(AnyView(lit))
             #endif
         }
+        #if os(macOS)
+        reorder.putAway = environment.putAway
+        #endif
     }
 
     final class AnchorView: PlatformView {
@@ -304,12 +332,15 @@ private struct ReorderAnchor<Copy: View> {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let reorder else { return }
+            guard let reorder, reorder.anchor === self else { return }
             if let monitor = reorder.monitor {
                 NSEvent.removeMonitor(monitor)
                 reorder.monitor = nil
             }
-            guard window != nil else { return }
+            guard window != nil else {
+                reorder.abandon()
+                return
+            }
             reorder.monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak reorder] event in
                 reorder?.handle(event)
                 return event
