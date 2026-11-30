@@ -24,6 +24,9 @@ enum ButtonVariant {
     case accent
     /// A round, solid button over a picture, a video or a map.
     case overlay
+    /// Nothing until the pointer is over it, then lit as an overlay button is: the buttons inside a
+    /// `ButtonPill`.
+    case overlayGhost
 }
 
 /// What a button shows before its words: a symbol, a picture of its own like a logo, or
@@ -64,7 +67,7 @@ struct ControlLook {
         case .waiting: return .themePendingForeground
         case .ghost: return selected || lit ? .themeForeground : .themeMutedForeground
         case .link, .accent: return .themePrimary
-        case .overlay: return .themeForeground
+        case .overlay, .overlayGhost: return .themeForeground
         }
     }
 
@@ -82,6 +85,7 @@ struct ControlLook {
         case .link: lit ? AnyShapeStyle(Color.themePrimary.wash()) : AnyShapeStyle(Color.clear)
         case .accent: AnyShapeStyle(Color.themePrimary.wash(lit: lit))
         case .overlay: AnyShapeStyle(lit ? Color.themeOverlayButtonAccent : Color.themeOverlayButton)
+        case .overlayGhost: AnyShapeStyle(lit ? Color.themeOverlayButtonAccent : Color.clear)
         }
     }
 
@@ -99,7 +103,10 @@ struct ControlLook {
         }
     }
 
-    var radius: CGFloat { round ? size.height / 2 : size.radius }
+    var radius: CGFloat { round ? size.height / 2 - lightInset : size.radius }
+
+    /// How far inside its label its light stands: a pill's buttons light a little smaller than they are.
+    var lightInset: CGFloat { variant == .overlayGhost ? PillButton.lightInset : 0 }
 
     fileprivate var shape: UnevenRoundedRectangle {
         let leading = joined.contains(.leading) ? 0 : radius
@@ -135,6 +142,7 @@ struct ControlLook {
                     shape.strokeBorder(Color.themeBorderOverlayButton, lineWidth: 1)
                 }
             }
+            .padding(lightInset)
     }
 }
 
@@ -153,7 +161,7 @@ extension ControlLook {
 
     /// Whether it has a colour before the pointer is over it. A button that has none fades the
     /// old one out, where another grows its own over it.
-    var fillsAtRest: Bool { !(variant == .ghost && !selected) && variant != .link }
+    var fillsAtRest: Bool { !(variant == .ghost && !selected) && variant != .link && variant != .overlayGhost }
 
     /// Whether a tint colours its words and symbol.
     var takesTint: Bool { variant == .ghost || variant == .secondary || variant == .outline }
@@ -169,7 +177,7 @@ extension ControlLook {
         case .waiting: return Theme.pendingForeground
         case .ghost: return selected || lit ? Theme.foreground : Theme.mutedForeground
         case .link, .accent: return Theme.primary
-        case .overlay: return Theme.foreground
+        case .overlay, .overlayGhost: return Theme.foreground
         }
     }
 
@@ -187,6 +195,7 @@ extension ControlLook {
         case .link: return lit ? Theme.primaryTint : .clear
         case .accent: return lit ? Theme.primaryTintStronger : Theme.primaryTint
         case .overlay: return lit ? Theme.overlayButtonAccent : Theme.overlayButton
+        case .overlayGhost: return lit ? Theme.overlayButtonAccent : .clear
         }
     }
 

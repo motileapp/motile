@@ -49,7 +49,6 @@ struct MediaViewer: View {
     /// `bar` is the height of the window's top bar, which the name and the buttons are drawn in.
     private func viewer(bar: CGFloat) -> some View {
         let item = viewing.item
-        let count = (file == nil ? 1 : markable ? 4 : 3) + (item.shownIn == nil ? 0 : 1)
         return ZStack {
             ViewerCoverView()
                 .ignoresSafeArea()
@@ -93,24 +92,12 @@ struct MediaViewer: View {
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 } else {
                     HStack(spacing: 0) {
-                        if let file {
-                            if markable {
-                                roundButton(.pencilLine, help: help("Mark Up", "viewer.markUp"), margin: .sharing(Self.buttonGap, at: 0, of: count)) { startMarkup() }
-                            }
-                            let first = markable ? 1 : 0
-                            CopyButton(
-                                help: help(Self.copyTitle(item), "viewer.copy"), variant: .overlay, size: .large,
-                                symbolSize: ControlSize.large.smallSymbol, round: true, copies: copies,
-                                margin: .sharing(Self.buttonGap, at: first, of: count)
-                            ) { MediaFiles.copy(file, video: item.video, named: item.name) }
-                            roundButton(.download, help: help("Save As", "viewer.save"), margin: .sharing(Self.buttonGap, at: first + 1, of: count)) {
-                                MediaFiles.save(file, named: item.name)
-                            }
+                        if file != nil || item.shownIn != nil {
+                            ButtonPill { pillButtons(item) }
                         }
-                        if let shownIn = item.shownIn {
-                            moreMenu(item, shownIn: shownIn, margin: .sharing(Self.buttonGap, at: count - 2, of: count))
+                        roundButton(.x, help: help("Close", "viewer.close"), margin: .beside(leading: file != nil || item.shownIn != nil ? Self.buttonGap : 0)) {
+                            store.closeViewer()
                         }
-                        roundButton(.x, help: help("Close", "viewer.close"), margin: .sharing(Self.buttonGap, at: count - 1, of: count)) { store.closeViewer() }
                     }
                     .padding(.trailing, Self.cornerInset)
                     .frame(maxWidth: .infinity, alignment: .trailing)
@@ -160,6 +147,23 @@ struct MediaViewer: View {
             pause()
             markup?.close()
             MarkupSession.read(nil)
+        }
+    }
+
+    /// What can be done with what is shown, in the pill beside Close.
+    @ViewBuilder private func pillButtons(_ item: ViewedMedia) -> some View {
+        if let file {
+            if markable {
+                pillButton(.pencilLine, help: help("Mark Up", "viewer.markUp")) { startMarkup() }
+            }
+            CopyButton(
+                help: help(Self.copyTitle(item), "viewer.copy"), variant: .overlayGhost, size: PillButton.size,
+                symbolSize: ControlSize.large.smallSymbol, round: true, copies: copies, margin: PillButton.margin
+            ) { MediaFiles.copy(file, video: item.video, named: item.name) }
+            pillButton(.download, help: help("Save As", "viewer.save")) { MediaFiles.save(file, named: item.name) }
+        }
+        if let shownIn = item.shownIn {
+            moreMenu(item, shownIn: shownIn)
         }
     }
 
@@ -322,17 +326,17 @@ struct MediaViewer: View {
         }
     }
 
-    /// The room between the round buttons' lights, which their presses share.
+    /// The room between the pill and Close, which Close takes presses in.
     private static let buttonGap: CGFloat = 8
     /// The room between the corner's buttons and the window's top and trailing edges.
     fileprivate static let cornerInset: CGFloat = 16
     /// How far past its top and bottom a zoomed-in picture scrolls: clear of the buttons over it,
     /// and as far again from them.
     private static let edgeRoom = 2 * cornerInset + ControlSize.large.height
-    /// The room on each side of the name: what all five corner buttons take and a gap, the same
+    /// The room on each side of the name: what the pill of four and Close take and a gap, the same
     /// on both sides so the name stays centered and doesn't move when the buttons come in.
     private static var nameInset: CGFloat {
-        cornerInset + 5 * ControlSize.large.height + 4 * buttonGap + cornerInset
+        cornerInset + 5 * ControlSize.large.height + buttonGap + cornerInset
     }
 
     /// The room around a picture being marked up, which keeps it clear of the bar under it.
@@ -375,20 +379,27 @@ struct MediaViewer: View {
     }
 
     /// What else can be done with an image or a video of the open thread.
-    private func moreMenu(_ item: ViewedMedia, shownIn: ShownIn, margin: EdgeInsets) -> some View {
+    private func moreMenu(_ item: ViewedMedia, shownIn: ShownIn) -> some View {
         var items = [MenuItem("Show in Chat", symbol: .messageSquareText) { store.showInChat(shownIn) }]
         if case .media(let id) = item.source {
             items.append(MenuItem("Add to Message", symbol: .paperclip) { store.addToMessage(id, name: item.name) })
         }
         return EndMenu(
-            icon: .ellipsis, help: "More", variant: .overlay, size: .large, symbolSize: ControlSize.large.smallSymbol, round: true,
-            margin: margin, items: items)
+            icon: .ellipsis, help: "More", variant: .overlayGhost, size: PillButton.size,
+            symbolSize: ControlSize.large.smallSymbol, round: true, margin: PillButton.margin, items: items)
     }
 
     private func roundButton(_ symbol: Symbol, help: String, margin: EdgeInsets = EdgeInsets(), action: @escaping () -> Void) -> some View {
         ActionButton(
             icon: symbol, help: help, variant: .overlay, size: .large, symbolSize: ControlSize.large.smallSymbol, round: true,
             margin: margin, action: action
+        )
+    }
+
+    private func pillButton(_ symbol: Symbol, help: String, action: @escaping () -> Void) -> some View {
+        ActionButton(
+            icon: symbol, help: help, variant: .overlayGhost, size: PillButton.size,
+            symbolSize: ControlSize.large.smallSymbol, round: true, margin: PillButton.margin, action: action
         )
     }
 
