@@ -158,7 +158,6 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
         data_dir.computer_use(),
         environment,
     )?;
-    hub.refresh_icons().await;
     if hub.models().is_empty() {
         hub.refresh_models().await;
     }

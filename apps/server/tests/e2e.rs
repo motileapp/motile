@@ -236,7 +236,6 @@ async fn serve(
         environment,
     )
     .unwrap();
-    hub.refresh_icons().await;
     hub.serve_mcp().await.unwrap();
     hub.refresh_models().await;
     hub.keep_pull_requests_current(Duration::from_millis(200));
@@ -3851,17 +3850,24 @@ async fn a_project_shows_the_icon_in_its_folder_until_another_is_chosen() {
 
 #[tokio::test]
 async fn a_project_without_an_icon_has_none_until_one_appears_in_its_folder() {
-    let mut harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;
     let project = harness.project(&connection).await;
     assert_eq!(project.icon, None);
     let request = Request::ProjectIcon { project_id: project.id.clone() };
     assert!(matches!(connection.request(&request).await.unwrap(), Message::Error { .. }));
 
+    // It is looked for again when a client opens one of the project's threads.
     std::fs::write(format!("{}/icon.png", project.path), "png").unwrap();
-    harness.restart().await;
-    let connection = harness.connect().await;
-    assert!(projects_now(&connection).await.remove(0).icon.is_some());
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let request = Request::GitStatus { project_id: project.id.clone(), thread_id: None, fetch: false };
+    connection.request(&request).await.unwrap();
+    loop {
+        let Message::Projects { projects } = next(&mut list).await else { continue };
+        if own(projects).remove(0).icon.is_some() {
+            break;
+        }
+    }
 }
 
 #[tokio::test]

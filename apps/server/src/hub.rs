@@ -3466,16 +3466,14 @@ impl Hub {
         Ok(project.context("That project is no longer on your server.")?.path.clone())
     }
 
-    /// Looks for every project's icon in its folder again.
-    pub async fn refresh_icons(&self) {
-        let ids: Vec<String> = self.projects.lock().await.iter().map(|project| project.id.clone()).collect();
-        let mut changed = false;
-        for id in ids {
-            changed |= self.refresh_icon(&id).await;
-        }
-        if changed {
-            self.announce_projects(&self.projects.lock().await);
-        }
+    /// Looks for the project's icon in its folder again, without holding up the caller.
+    pub fn refresh_icon_soon(self: &Arc<Self>, project_id: &str) {
+        let (hub, project_id) = (self.clone(), project_id.to_string());
+        tokio::spawn(async move {
+            if hub.refresh_icon(&project_id).await {
+                hub.announce_projects(&hub.projects.lock().await);
+            }
+        });
     }
 
     /// Looks for the project's icon in its folder again, unless the user picked one that is still
@@ -4682,12 +4680,7 @@ impl Hub {
         self.announce_projects(&projects);
         let (hub, path) = (self.clone(), live.stored.thread.cwd.clone());
         tokio::spawn(async move { hub.read_git(&path, false).await });
-        let (hub, project_id) = (self.clone(), live.stored.thread.project_id.clone());
-        tokio::spawn(async move {
-            if hub.refresh_icon(&project_id).await {
-                hub.announce_projects(&hub.projects.lock().await);
-            }
-        });
+        self.refresh_icon_soon(&live.stored.thread.project_id);
     }
 
     /// Asks the agent to fix the programs of the turn that just ended that the clients can't draw

@@ -258,6 +258,7 @@ impl Server {
             Request::UpdateBase { project_id, base } => hub.update_base(&project_id, &base).await,
             Request::Skills { project_id } => hub.skills(&project_id).await,
             Request::GitStatus { project_id, thread_id, fetch } => {
+                hub.refresh_icon_soon(&project_id);
                 hub.git_status(&project_id, thread_id.as_deref(), fetch).await
             }
             Request::Diff { project_id, thread_id, scope } => hub.diff(&project_id, thread_id.as_deref(), scope).await,
