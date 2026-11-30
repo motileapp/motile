@@ -28,10 +28,8 @@ import app.motile.theme.TextSize
 import app.motile.theme.symbolSide
 import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
-import app.motile.theme.LocalSurface
 import app.motile.theme.Opacity
 import app.motile.theme.Radius
-import app.motile.theme.Surface
 import app.motile.theme.Theme
 import app.motile.theme.opacity
 import app.motile.theme.wash
@@ -139,7 +137,7 @@ private fun PlaceholderLines(item: PanelItem) {
 
 @Composable
 private fun Bar(width: Dp, height: Dp) {
-    Box(Modifier.size(width, height).background(LocalSurface.current.color(Surface.Layer.Control), CircleShape))
+    Box(Modifier.size(width, height).background(LocalPalette.current.mutedStrongestPlusForeground, CircleShape))
 }
 
 @Composable
@@ -167,7 +165,7 @@ private fun RowIcon(item: PanelItem) {
     val palette = LocalPalette.current
     when (val icon = item.icon) {
         is PanelIcon.Glyph -> if (item.placeholderLines > 0) {
-            Box(Modifier.size(symbolSide(PanelRow.iconSize)).background(LocalSurface.current.color(Surface.Layer.Control), RoundedCornerShape(Radius.xs)))
+            Box(Modifier.size(symbolSide(PanelRow.iconSize)).background(LocalPalette.current.mutedStrongestPlusForeground, RoundedCornerShape(Radius.xs)))
         } else {
             Icon(icon.symbol, PanelRow.iconSize, color = palette.mutedForeground)
         }

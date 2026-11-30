@@ -941,7 +941,6 @@ private struct PanelItem: Identifiable {
 }
 
 private struct PanelRow: View {
-    @Environment(\.surface) private var surface
     static let height: CGFloat = scaled(52)
     static let oneLineHeight: CGFloat = scaled(40)
     static let sideMargin: CGFloat = 8
@@ -1046,7 +1045,7 @@ private struct PanelRow: View {
 
     private func bar(width: CGFloat, height: CGFloat) -> some View {
         RoundedRectangle(cornerRadius: height / 2, style: .continuous)
-            .fill(surface.color(.control))
+            .fill(Color.themeMutedStrongestPlusForeground)
             .frame(width: width, height: height)
     }
 
@@ -1073,7 +1072,7 @@ private struct PanelRow: View {
         switch item.icon {
         case .symbol where item.placeholderLines > 0:
             RoundedRectangle(cornerRadius: Radius.xs, style: .continuous)
-                .fill(surface.color(.control))
+                .fill(Color.themeMutedStrongestPlusForeground)
                 .frame(width: PlatformImage.symbolSide(Self.iconSize), height: PlatformImage.symbolSide(Self.iconSize))
         case .symbol(let name):
             Image(name, size: Self.iconSize)
