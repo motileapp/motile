@@ -118,7 +118,8 @@ fn workspace_members(project: &Path) -> Vec<PathBuf> {
 /// The project's icon: the file named most like one in the places projects usually keep it, or
 /// else anywhere in its folder, the least deep first.
 pub async fn find(project: &str, environment: &Environment) -> Option<String> {
-    if let Some(found) = in_usual_places(Path::new(project)) {
+    let folder = PathBuf::from(project);
+    if let Some(found) = tokio::task::spawn_blocking(move || in_usual_places(&folder)).await.ok().flatten() {
         return Some(found);
     }
     let paths = files(project, environment).await;
