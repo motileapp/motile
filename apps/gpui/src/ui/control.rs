@@ -41,6 +41,9 @@ pub enum Variant {
     Accent,
     /// A secondary button as it is in the dark, over a picture or a video.
     Overlay,
+    /// Nothing until the pointer is over it, then lit as an overlay button is: the buttons inside
+    /// a `button_pill`.
+    OverlayGhost,
     /// The surface's colour, a little see-through, edged and lifted by a shadow: a control that
     /// floats over a map or a picture in either appearance.
     Glass,
@@ -112,7 +115,7 @@ impl Look {
                 }
             }
             Variant::Link | Variant::Accent => c.primary,
-            Variant::Overlay => c.foreground,
+            Variant::Overlay | Variant::OverlayGhost => c.foreground,
             Variant::Glass => c.foreground,
         }
     }
@@ -157,6 +160,13 @@ impl Look {
                     c.overlay_button_accent
                 } else {
                     c.overlay_button
+                }
+            }
+            Variant::OverlayGhost => {
+                if lit {
+                    c.overlay_button_accent
+                } else {
+                    transparent_black()
                 }
             }
             Variant::Glass => {
@@ -207,7 +217,12 @@ impl Look {
     }
 
     pub fn radius(&self) -> f32 {
-        if self.round { self.size.height() / 2. } else { self.size.radius() }
+        if self.round { self.size.height() / 2. - self.light_inset() } else { self.size.radius() }
+    }
+
+    /// How far inside its label its light stands: a pill's buttons light a little smaller than they are.
+    pub fn light_inset(&self) -> f32 {
+        if self.variant == Variant::OverlayGhost { crate::ui::parts::PILL_LIGHT_INSET } else { 0. }
     }
 
     /// The corners: the joined sides stay square.
@@ -1057,11 +1072,19 @@ impl RenderOnce for ActionButton {
             self.label.chevron_color =
                 Some(if words == c.foreground { c.muted_foreground } else { c.muted_stronger_foreground });
         }
-        let label =
-            self.label.render(cx).when(truncates, |label| label.min_w_0()).mx(px(-inset)).my(px(-light_inset - inset));
+        let pill = look.light_inset();
+        let label = self
+            .label
+            .render(cx)
+            .when(truncates, |label| label.min_w_0())
+            .mx(px(-inset - pill))
+            .my(px(-light_inset - inset - pill));
         let face = div()
             .id("face")
-            .my(px(light_inset))
+            .mx(px(pill))
+            .my(px(light_inset + pill))
+            // A block would collapse the label's margins into its own.
+            .when(pill > 0., |face| face.flex())
             .when(fills, |inner| inner.w_full())
             .when(truncates, |inner| inner.min_w_0())
             .rounded_tl(corners.top_left)

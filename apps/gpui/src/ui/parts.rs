@@ -705,6 +705,34 @@ pub fn limit_pill(used_percent: f64, tone: Tone, cx: &App) -> Div {
     )
 }
 
+/// The size of a button inside a `button_pill`.
+pub const PILL_BUTTON: ControlSize = ControlSize::Regular;
+/// How far inside a pill's button its light stands, which with `pill_button_margin` leaves 3 points
+/// around it.
+pub const PILL_LIGHT_INSET: f32 = 1.;
+
+/// The room of a button inside a `button_pill` around its light: out to the pill's edges and
+/// halfway to its neighbours.
+pub fn pill_button_margin() -> Edges<f32> {
+    crate::ui::even((ControlSize::Large.height() - PILL_BUTTON.height()) / 2.)
+}
+
+/// Buttons over a picture held in one overlay pill, as tall as a large overlay button: the Mac's
+/// `ButtonPill`. Each is an `OverlayGhost` button of `PILL_BUTTON` with `pill_button_margin` as its
+/// own room, so that it lights inside the pill and its neighbours leave no gap to miss.
+pub fn button_pill(cx: &App) -> Div {
+    let c = colors(cx);
+    let edge = div().absolute().inset_0().rounded_full().border_1().border_color(c.border_overlay_button);
+    div()
+        .relative()
+        .flex()
+        .items_center()
+        .h(px(ControlSize::Large.height()))
+        .rounded_full()
+        .bg(c.overlay_button)
+        .child(edge)
+}
+
 /// The look of what drops from a button or lies over the window: the popover's colour, a line
 /// around it and a faint shadow under it. What is inside lies on `Surface::Popover`.
 pub fn dropdown_card(element: Div, cx: &App) -> Div {

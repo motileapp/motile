@@ -34,9 +34,9 @@ pub use control::{
 pub use date_field::DateField;
 pub use dropdown::{ChoiceDropdown, DropdownChoice};
 pub use parts::{
-    CommandBox, CopyButton, FadingScroll, GatewayMark, GlassButton, KeyCaps, PickMark, anchored_popover, dropdown_card,
-    gateway_mark_width, gateway_mark_width_as, limit_pill, popover_card, popover_panel, proxied, proxied_as,
-    proxied_dotted, proxied_line, tone_color, tracks_bounds,
+    CommandBox, CopyButton, FadingScroll, GatewayMark, GlassButton, KeyCaps, PILL_BUTTON, PickMark, anchored_popover,
+    button_pill, dropdown_card, gateway_mark_width, gateway_mark_width_as, limit_pill, pill_button_margin,
+    popover_card, popover_panel, proxied, proxied_as, proxied_dotted, proxied_line, tone_color, tracks_bounds,
 };
 pub use pick::{OptionCard, PickRow};
 pub use reorder::Reorder;

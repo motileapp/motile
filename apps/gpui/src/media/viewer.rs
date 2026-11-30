@@ -21,13 +21,14 @@ use crate::ui::menu::Menu;
 use crate::ui::modal::{Answer, Confirmation, confirmation, presented};
 use crate::ui::parts::CopyButton;
 use crate::ui::{
-    ActionButton, ActionMenu, InputField, InputVariant, Spinner, Swatch, Variant, beside, tabular_numbers,
+    ActionButton, ActionMenu, InputField, InputVariant, PILL_BUTTON, Spinner, Swatch, Variant, beside, button_pill,
+    pill_button_margin, tabular_numbers,
 };
 
 /// The room the picture leaves around it when it fits the window: clear of the corner's buttons
 /// by a gap.
 pub const MARGIN: (f32, f32) = (64., CORNER_INSET + ControlSize::Large.height() + 8.);
-/// The room between the corner's buttons' lights, which their clicks share.
+/// The room between the pill and Close, which Close takes clicks in.
 const CORNER_GAP: f32 = 8.;
 /// The room between the corner's buttons and the window's top and trailing edges.
 const CORNER_INSET: f32 = 16.;
@@ -577,8 +578,66 @@ impl MediaViewer {
         )
     }
 
+    /// A button in the pill beside Close.
+    fn pill_button(
+        id: &'static str,
+        symbol: &'static str,
+        help: impl Into<SharedString>,
+        on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Div {
+        div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+            ActionButton::icon(id, symbol, help)
+                .variant(Variant::OverlayGhost)
+                .size(PILL_BUTTON)
+                .round(true)
+                .symbol_size(ControlSize::Large.small_symbol())
+                .margin(pill_button_margin())
+                .on_click(on_click),
+        )
+    }
+
+    /// What can be done with what is shown, in one pill beside Close.
+    fn pill(&self, item: &ViewedMedia, markable: bool, cx: &mut Context<Self>) -> Div {
+        let copy = cx.entity().downgrade();
+        button_pill(cx)
+            .when(markable, |pill| {
+                pill.child(Self::pill_button(
+                    "mark-up",
+                    "pencil.line",
+                    self.help("Mark Up", "viewer.markUp", cx),
+                    cx.listener(|this, _, window, cx| this.start_markup(window, cx)),
+                ))
+            })
+            .when(self.file.is_some(), |pill| {
+                pill.child(
+                    div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
+                        CopyButton::new(
+                            "copy-viewed",
+                            self.help(copy_title(item.video), "viewer.copy", cx),
+                            move |_, cx| {
+                                let _ = copy.update(cx, |viewer, cx| viewer.copy(cx));
+                            },
+                        )
+                        .variant(Variant::OverlayGhost)
+                        .size(PILL_BUTTON)
+                        .symbol_size(ControlSize::Large.small_symbol())
+                        .round(true)
+                        .copies(self.copies)
+                        .margin(pill_button_margin()),
+                    ),
+                )
+                .child(Self::pill_button(
+                    "save-viewed",
+                    "download",
+                    self.help(SAVE_TITLE, "viewer.save", cx),
+                    cx.listener(|this, _, _, cx| this.save(cx)),
+                ))
+            })
+            .when_some(item.shown_in.clone(), |pill, shown_in| pill.child(self.more_menu(item, shown_in)))
+    }
+
     /// What else can be done with an image or a video of the open thread.
-    fn more_menu(&self, item: &ViewedMedia, shown_in: ShownIn, margin: Edges<f32>) -> Div {
+    fn more_menu(&self, item: &ViewedMedia, shown_in: ShownIn) -> Div {
         let (show_store, add_store) = (self.store.clone(), self.store.clone());
         let added = match &item.source {
             MediaSource::Media(id) => Some((id.clone(), item.name.clone())),
@@ -598,8 +657,14 @@ impl MediaViewer {
                 add_store.update(cx, |store, cx| store.add_to_message(&media, &name, cx))
             })
         })
-        .button(|button| button.overlay().large().round(true).symbol_size(ControlSize::Large.small_symbol()))
-        .margin(margin)
+        .button(|button| {
+            button
+                .variant(Variant::OverlayGhost)
+                .size(PILL_BUTTON)
+                .round(true)
+                .symbol_size(ControlSize::Large.small_symbol())
+        })
+        .margin(pill_button_margin())
         .end();
         div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(menu)
     }
@@ -681,7 +746,7 @@ impl Render for MediaViewer {
             });
 
         let trailing = CORNER_INSET + crate::window_frame::trailing_room(window, cx);
-        let buttons = 5. * ControlSize::Large.height() + 4. * CORNER_GAP;
+        let buttons = 5. * ControlSize::Large.height() + CORNER_GAP;
         let name_inset = match marking {
             true => MARKUP_NAME_INSET,
             false => (trailing + buttons).max(crate::window_frame::leading_room(window, cx)) + CORNER_INSET,
@@ -693,54 +758,16 @@ impl Render for MediaViewer {
             .flex()
             .items_center()
             .children(markup.as_ref().map(|markup| self.markup_buttons(markup, cx)))
-            .when(!marking && markable, |corner| {
-                corner.child(Self::round_button(
-                    "mark-up",
-                    "pencil.line",
-                    self.help("Mark Up", "viewer.markUp", cx),
-                    beside(0., CORNER_GAP / 2.),
-                    cx.listener(|this, _, window, cx| this.start_markup(window, cx)),
-                ))
-            })
-            .when(!marking && self.file.is_some(), |corner| {
-                let copy = cx.entity().downgrade();
-                corner
-                    .child(
-                        div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
-                            CopyButton::new(
-                                "copy-viewed",
-                                self.help(copy_title(item.video), "viewer.copy", cx),
-                                move |_, cx| {
-                                    let _ = copy.update(cx, |viewer, cx| viewer.copy(cx));
-                                },
-                            )
-                            .variant(Variant::Overlay)
-                            .size(ControlSize::Large)
-                            .symbol_size(ControlSize::Large.small_symbol())
-                            .round(true)
-                            .copies(self.copies)
-                            .margin(beside(if markable { CORNER_GAP / 2. } else { 0. }, CORNER_GAP / 2.)),
-                        ),
-                    )
-                    .child(Self::round_button(
-                        "save-viewed",
-                        "download",
-                        self.help(SAVE_TITLE, "viewer.save", cx),
-                        beside(CORNER_GAP / 2., CORNER_GAP / 2.),
-                        cx.listener(|this, _, _, cx| this.save(cx)),
-                    ))
-            })
-            .when_some(item.shown_in.clone().filter(|_| !marking), |corner, shown_in| {
-                let before = if self.file.is_some() { CORNER_GAP / 2. } else { 0. };
-                corner.child(self.more_menu(&item, shown_in, beside(before, CORNER_GAP / 2.)))
+            .when(!marking && (self.file.is_some() || item.shown_in.is_some()), |corner| {
+                corner.child(self.pill(&item, markable, cx))
             })
             .when(!marking, |corner| {
-                let after_another = self.file.is_some() || item.shown_in.is_some();
+                let after_pill = self.file.is_some() || item.shown_in.is_some();
                 corner.child(Self::round_button(
                     "close-viewer",
                     "x",
                     self.help("Close", "viewer.close", cx),
-                    beside(if after_another { CORNER_GAP / 2. } else { 0. }, 0.),
+                    beside(if after_pill { CORNER_GAP } else { 0. }, 0.),
                     cx.listener(|this, _, _, cx| this.close(cx)),
                 ))
             });
