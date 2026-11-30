@@ -1334,18 +1334,18 @@ impl CommandPanel {
 
     fn row(&self, item: &Item, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
-        let light = SURFACE.layer(Layer::Control, c);
+        let placeholder_fill = c.muted_strongest_plus_foreground;
         let lit = item.selectable() && item.index == Some(self.highlighted);
         let placeholder = item.placeholder_lines > 0;
         let icon: AnyElement = match &item.icon {
             ItemIcon::Symbol(_) if placeholder => {
-                div().size(px(ROW_ICON.side())).rounded(px(Radius::XS)).bg(light).into_any_element()
+                div().size(px(ROW_ICON.side())).rounded(px(Radius::XS)).bg(placeholder_fill).into_any_element()
             }
             ItemIcon::Symbol(name) => icons::symbol(name, ROW_ICON).text_color(c.muted_foreground).into_any_element(),
             ItemIcon::GitHub => logos::github_mark(ROW_ICON, cx).text_color(c.muted_foreground).into_any_element(),
             ItemIcon::Project(project) => logos::project_icon(project.as_ref().as_ref(), ROW_ICON, cx),
         };
-        let text = if placeholder { placeholder_lines(item, light) } else { lines(item, c) };
+        let text = if placeholder { placeholder_lines(item, placeholder_fill) } else { lines(item, c) };
         let trailing: Option<AnyElement> = if item.busy {
             Some(div().text_color(c.muted_foreground).child(Spinner::regular().render(cx)).into_any_element())
         } else if let Some(note) = &item.note {
@@ -1525,7 +1525,7 @@ fn detail_parts(parts: &[(&'static str, String)], c: &Colors) -> Div {
 }
 
 /// Bars where the text will be, each in the room its line takes.
-fn placeholder_lines(item: &Item, light: Hsla) -> Div {
+fn placeholder_lines(item: &Item, fill: Hsla) -> Div {
     const TITLES: [f32; 8] = [150., 210., 120., 180., 240., 140., 200., 160.];
     const DETAILS: [f32; 8] = [280., 190., 320., 230., 150., 300., 210., 260.];
     let position = item.index.unwrap_or(0) % 8;
@@ -1534,7 +1534,7 @@ fn placeholder_lines(item: &Item, light: Hsla) -> Div {
             .h(px(room))
             .flex()
             .items_center()
-            .child(div().w(px(width)).h(px(height)).rounded(px(height / 2.)).bg(light))
+            .child(div().w(px(width)).h(px(height)).rounded(px(height / 2.)).bg(fill))
     };
     div()
         .flex()
