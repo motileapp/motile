@@ -409,7 +409,7 @@ private struct PanelLauncher: View {
             row(.images, "Media", command: "rightPanel.media", reason: nil) { panel.open(.media) }
         case .newSideChat:
             row(.messageSquareText, "Side Chat", count: store.selectedThread.map { store.sideChats(of: $0.id).count(where: \.busy) } ?? 0,
-                command: nil, reason: nil) { store.startSideChat() }
+                command: "rightPanel.sideChat", reason: nil) { store.startSideChat() }
         default:
             EmptyView()
         }

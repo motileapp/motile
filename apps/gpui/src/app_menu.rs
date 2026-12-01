@@ -145,7 +145,7 @@ fn on_window<A: Action + Clone>(cx: &mut App, run: impl Fn(&A, &mut Window, &mut
 }
 
 /// The commands the menus run, whose keys they show.
-const COMMANDS: [&str; 28] = [
+const COMMANDS: [&str; 29] = [
     "settings.open",
     "usage.open",
     "chat.new",
@@ -160,6 +160,7 @@ const COMMANDS: [&str; 28] = [
     "rightPanel.diff",
     "rightPanel.files",
     "rightPanel.agents",
+    "rightPanel.sideChat",
     "rightPanel.pullRequest",
     "rightPanel.pullRequests",
     "rightPanel.linear",
@@ -186,6 +187,7 @@ struct State {
     can_maximize: bool,
     shows_changes: bool,
     panel_available: bool,
+    starts_side_chats: bool,
     shows_pull_request: bool,
     shows_pull_requests: bool,
     /// Whether Linear's and Ricrac's tabs can be shown, while their integrations are on.
@@ -224,6 +226,7 @@ fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
         can_maximize: store.can_maximize_panel(),
         shows_changes: available && store.panel_target().is_some_and(|target| target.repository),
         panel_available: available,
+        starts_side_chats: store.starts_side_chats(),
         shows_pull_request: available && store.pull_requests_unavailable().is_none(),
         shows_pull_requests: available && store.pull_requests_unavailable().is_none() && store.pull_requests_extended(),
         shows_linear: store.is_on(Integration::Linear).then(|| available && store.linear_unavailable().is_none()),
@@ -377,6 +380,7 @@ fn menus(state: &State) -> Vec<Menu> {
             .chain(state.shows_ricrac.map(|shows| item("Show Ricrac", "rightPanel.ricrac").disabled(!shows)))
             .chain([
                 item("Show Media", "rightPanel.media").disabled(!state.panel_available),
+                item("New Side Chat", "rightPanel.sideChat").disabled(!state.starts_side_chats),
                 item("New Tab", "rightPanel.new").disabled(!state.panel_available),
                 item("Show Next Tab", "rightPanel.nextTab").disabled(!state.switchable_tabs),
                 item("Show Previous Tab", "rightPanel.previousTab").disabled(!state.switchable_tabs),

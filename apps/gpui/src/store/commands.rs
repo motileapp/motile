@@ -300,6 +300,12 @@ impl Store {
                     _ => PanelTab::Media,
                 });
             }
+            "rightPanel.sideChat" => {
+                if !self.starts_side_chats() {
+                    return false;
+                }
+                self.start_side_chat(cx);
+            }
             "rightPanel.pullRequest" | "rightPanel.pullRequests" => {
                 let all = command == "rightPanel.pullRequests";
                 if self.panel_unavailable().is_some()

@@ -140,6 +140,9 @@ struct MotileCommands: Commands {
             Button("Show Media") { store.rightPanel.open(.media) }
                 .shortcut("rightPanel.media", in: keys)
                 .disabled(store.panelUnavailable != nil)
+            Button("New Side Chat") { store.startSideChat() }
+                .shortcut("rightPanel.sideChat", in: keys)
+                .disabled(!store.startsSideChats)
             PanelTabCommands(store: store)
         }
         CommandMenu("Thread") {

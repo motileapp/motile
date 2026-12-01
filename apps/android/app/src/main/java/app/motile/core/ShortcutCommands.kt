@@ -159,6 +159,10 @@ fun AppStore.perform(command: String): Boolean {
                 },
             )
         }
+        "rightPanel.sideChat" -> {
+            if (selectedThread?.let(::canHaveSideChats) != true) return false
+            sideChats.start()
+        }
         "rightPanel.pullRequest", "rightPanel.pullRequests" -> {
             val all = command == "rightPanel.pullRequests"
             if (panelUnavailable != null || pullRequestsUnavailable != null || (all && !pullRequestsExtended)) return false
