@@ -16,34 +16,47 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 /// The image a client made to stand for a video it attached, in the video's folder.
 pub const POSTER: &str = ".poster.jpg";
 /// The longest side a tool's image is kept at, which the transcript shows it within.
-const SHOWN_SIDE: u32 = 1280;
-const SHOWN_QUALITY: u8 = 70;
+const SHOWN_SIDE: u32 = 1920;
+/// The largest a tool's image is kept as a lossless PNG: a screenshot's sharp text fits, a photo doesn't.
+const SHOWN_LOSSLESS_BYTES: usize = 256 * 1024;
+const SHOWN_QUALITY: u8 = 85;
 
 /// A tool's image as the thread keeps it: the agent saw it whole, the transcript only shows it. No
-/// longer on a side than `SHOWN_SIDE`, and a JPEG unless it can be seen through. As it was when that
-/// isn't smaller, when it is a GIF, which may move, or when it isn't an image.
+/// longer on a side than `SHOWN_SIDE`, a PNG unless that is over `SHOWN_LOSSLESS_BYTES` and it can't
+/// be seen through, and a JPEG then. As it was when it fits and re-encoding it wouldn't make it
+/// smaller, when it is a GIF, which may move, or when it isn't an image.
 pub fn compact_shown(bytes: Vec<u8>) -> Vec<u8> {
-    if matches!(imagesize::image_type(&bytes), Ok(imagesize::ImageType::Gif)) {
+    let format = imagesize::image_type(&bytes);
+    if matches!(format, Ok(imagesize::ImageType::Gif)) {
         return bytes;
     }
     let Ok(image) = image::load_from_memory(&bytes) else { return bytes };
-    let image = if image.width().max(image.height()) > SHOWN_SIDE {
-        image.resize(SHOWN_SIDE, SHOWN_SIDE, image::imageops::FilterType::Triangle)
-    } else {
-        image
+    let fits = image.width().max(image.height()) <= SHOWN_SIDE;
+    if fits && (bytes.len() <= SHOWN_LOSSLESS_BYTES || matches!(format, Ok(imagesize::ImageType::Jpeg))) {
+        return bytes;
+    }
+    let image = match fits {
+        true => image,
+        false => image.resize(SHOWN_SIDE, SHOWN_SIDE, image::imageops::FilterType::Lanczos3),
     };
-    let see_through = image.color().has_alpha() && image.to_rgba8().pixels().any(|pixel| pixel[3] < u8::MAX);
-    let mut compacted = Vec::new();
-    let written = if see_through {
-        image.write_to(&mut std::io::Cursor::new(&mut compacted), image::ImageFormat::Png)
-    } else {
-        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut compacted, SHOWN_QUALITY);
-        image.to_rgb8().write_with_encoder(encoder)
-    };
-    if written.is_err() || compacted.len() >= bytes.len() {
+    let Some(compacted) = encode_shown(&image) else { return bytes };
+    if fits && compacted.len() >= bytes.len() {
         return bytes;
     }
     compacted
+}
+
+fn encode_shown(image: &image::DynamicImage) -> Option<Vec<u8>> {
+    let mut png = Vec::new();
+    image.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    let see_through = image.color().has_alpha() && image.to_rgba8().pixels().any(|pixel| pixel[3] < u8::MAX);
+    if png.len() <= SHOWN_LOSSLESS_BYTES || see_through {
+        return Some(png);
+    }
+    let mut jpeg = Vec::new();
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, SHOWN_QUALITY);
+    image.to_rgb8().write_with_encoder(encoder).ok()?;
+    Some(jpeg)
 }
 
 /// An image's width and height in pixels; an SVG's as it asks to be drawn.
@@ -345,21 +358,50 @@ mod tests {
         bytes
     }
 
+    fn screenshot_png(width: u32, height: u32) -> Vec<u8> {
+        let pixels = image::RgbImage::from_fn(width, height, |x, y| match (x / 320 + y / 180) % 3 {
+            0 => image::Rgb([20, 20, 24]),
+            1 => image::Rgb([230, 230, 230]),
+            _ => image::Rgb([90, 120, 250]),
+        });
+        let mut bytes = Vec::new();
+        pixels.write_to(&mut std::io::Cursor::new(&mut bytes), image::ImageFormat::Png).unwrap();
+        bytes
+    }
+
+    fn kept_as(bytes: &[u8]) -> (imagesize::ImageType, u32, u32) {
+        let size = imagesize::blob_size(bytes).unwrap();
+        (imagesize::image_type(bytes).unwrap(), size.width as u32, size.height as u32)
+    }
+
     #[test]
-    fn a_tools_screenshot_is_kept_as_a_small_jpeg() {
-        let screenshot = rgba_png(2560, 1440, u8::MAX);
-        let kept = compact_shown(screenshot.clone());
-        assert!(matches!(imagesize::image_type(&kept), Ok(imagesize::ImageType::Jpeg)));
-        let size = imagesize::blob_size(&kept).unwrap();
-        assert_eq!((size.width, size.height), (1280, 720));
-        assert!(kept.len() * 4 < screenshot.len(), "{} of {}", kept.len(), screenshot.len());
+    fn a_tools_screenshot_is_kept_as_a_png_1920_wide() {
+        let kept = compact_shown(screenshot_png(3840, 2160));
+        assert_eq!(kept_as(&kept), (imagesize::ImageType::Png, 1920, 1080));
+    }
+
+    #[test]
+    fn a_tools_photo_is_kept_as_a_jpeg_1920_wide() {
+        let photo = rgba_png(2560, 1440, u8::MAX);
+        let kept = compact_shown(photo.clone());
+        assert_eq!(kept_as(&kept), (imagesize::ImageType::Jpeg, 1920, 1080));
+        assert!(kept.len() * 2 < photo.len(), "{} of {}", kept.len(), photo.len());
     }
 
     #[test]
     fn a_tools_image_that_can_be_seen_through_stays_a_png() {
-        let kept = compact_shown(rgba_png(1600, 400, 128));
-        assert!(matches!(imagesize::image_type(&kept), Ok(imagesize::ImageType::Png)));
-        assert_eq!(imagesize::blob_size(&kept).unwrap().width, 1280);
+        let kept = compact_shown(rgba_png(2400, 600, 128));
+        assert_eq!(kept_as(&kept), (imagesize::ImageType::Png, 1920, 480));
+    }
+
+    #[test]
+    fn a_tools_image_that_fits_is_kept_as_it_was() {
+        let screenshot = screenshot_png(1400, 925);
+        assert_eq!(compact_shown(screenshot.clone()), screenshot);
+        let mut jpeg = Vec::new();
+        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 100);
+        image::load_from_memory(&rgba_png(1600, 900, u8::MAX)).unwrap().to_rgb8().write_with_encoder(encoder).unwrap();
+        assert_eq!(compact_shown(jpeg.clone()), jpeg);
     }
 
     #[test]
