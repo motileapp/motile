@@ -65,7 +65,7 @@ private struct AgentsList: View {
     var body: some View {
         let agents = store.agents(of: threadID)
         let parent = store.anyThread(threadID)?.parentID.flatMap { store.anyThread($0) }
-        if agents.isEmpty && parent == nil {
+        if agents.isEmpty && parent == nil && store.sideChats(of: threadID).isEmpty {
             PanelMessage(text: "The agents this thread starts show up here.")
         } else {
             let working = agents.filter { !$0.previous }
@@ -81,6 +81,7 @@ private struct AgentsList: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if let parent { ParentRow(thread: parent) }
+                        SideChatsSection(threadID: threadID)
                         ForEach(working) { AgentRow(agent: $0) }
                         if !ended.isEmpty {
                             EndedHeader(agents: ended, shown: shown) { showsEnded = !shown }

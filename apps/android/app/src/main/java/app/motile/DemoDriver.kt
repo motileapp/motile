@@ -6,6 +6,7 @@ import androidx.compose.ui.layout.boundsInWindow
 import app.motile.core.Access
 import app.motile.core.AgentAccount
 import app.motile.core.Agent
+import app.motile.core.ComposerScope
 import app.motile.core.AppStore
 import app.motile.core.Appearance
 import app.motile.core.PanelPage
@@ -128,6 +129,30 @@ object DemoDriver {
         touch(android.view.MotionEvent.ACTION_UP, steps + 1)
     }
 
+    /** What is done in the side chat the panel shows: `type <text>`, `send`, `add` to the thread's
+     *  next message, or `open <title>` of one of the thread's side chats. */
+    private fun sideChatStep(step: String, store: AppStore) {
+        val verb = step.substringBefore(' ')
+        val rest = step.substringAfter(' ', "")
+        if (verb == "open") {
+            val thread = store.selectedThread ?: return
+            val sideChat = store.sideChatsOf(thread.id).firstOrNull { it.title.contains(rest, ignoreCase = true) } ?: return
+            return store.openSideChat(sideChat.id)
+        }
+        val id = store.sideChats.transcript.threadID ?: return
+        val scope = ComposerScope.SideChat(id)
+        when (verb) {
+            "type" -> store.setDraft(rest, scope)
+            "send" -> store.send(scope)
+            "add" -> {
+                val parent = store.anyThread(id)?.parentID ?: return
+                store.sideChats.addToChat(id, parent)
+                store.rightPanel.isOpen = false
+                store.focusComposer()
+            }
+        }
+    }
+
     private fun run(step: String, store: AppStore) {
         val verb = step.substringBefore(' ')
         val rest = step.substringAfter(' ', "")
@@ -148,6 +173,7 @@ object DemoDriver {
                 val thread = agent.threadID
                 if (thread != null) store.openStartedThread(thread) else store.rightPanel.showAgent(agent.id)
             }
+            "side" -> sideChatStep(rest, store)
             "child" -> {
                 val waiting = store.selectedThread?.children?.waiting?.firstOrNull() ?: return
                 store.openStartedThread(waiting.threadID)
@@ -171,6 +197,7 @@ object DemoDriver {
                 "pull requests" -> store.rightPanel.open(PanelTab.PullRequests)
                 "linear" -> store.rightPanel.open(PanelTab.Linear)
                 "ricrac" -> store.rightPanel.open(PanelTab.Ricrac)
+                "side chat" -> store.sideChats.start()
                 "max" -> store.rightPanel.toggleMaximized()
                 "open" -> store.rightPanel.isOpen = true
                 else -> store.rightPanel.isOpen = false
@@ -204,7 +231,7 @@ object DemoDriver {
                     val project = store.projects.firstOrNull { !it.noProject } ?: return
                     store.openPanel(PanelPage.Icon(project.id))
                 }
-                "thread" -> store.showsThreadSettings = true
+                "thread" -> store.openThreadSettings()
                 "commit" -> {
                     val project = store.gitProject ?: return
                     val item = project.gitControl?.menu?.firstOrNull { it.action == "commit" } ?: return
@@ -260,7 +287,7 @@ object DemoDriver {
             }
             "tmpeffort" -> store.setEffort(if (rest == "default") "" else rest)
             "tmpwork" -> {
-                val choice = store.composerChoices.firstOrNull { it.account.name == "Work" } ?: return
+                val choice = store.composerChoices(ComposerScope.Main).firstOrNull { it.account.name == "Work" } ?: return
                 val model = choice.models.firstOrNull { it.id == store.composerModel?.id } ?: choice.models.firstOrNull() ?: return
                 store.setModel(model, choice.account)
             }
@@ -293,7 +320,7 @@ object DemoDriver {
             "markup" -> DemoHooks.markup?.invoke(rest)
             "branches" -> {
                 val project = store.composerProject ?: return
-                store.showsThreadSettings = true
+                store.openThreadSettings()
                 store.showBranches(project)
             }
             "slide" -> {

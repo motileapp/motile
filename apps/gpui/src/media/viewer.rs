@@ -14,8 +14,8 @@ use super::pictures::{Picture, Pictures, Shown};
 use super::zoom::ZoomableImage;
 use super::{MediaFiles, SAVE_TITLE};
 use crate::models::{MediaSource, SavedMarkup, ShownIn, ViewedMedia};
-use crate::store::Store;
 use crate::store::shortcuts::ShortcutContext;
+use crate::store::{ComposerScope, Store};
 use crate::theme::{ControlSize, Opacity, ShadowSize, Surface, TextSize, colors};
 use crate::ui::menu::Menu;
 use crate::ui::modal::{Answer, Confirmation, confirmation, presented};
@@ -235,7 +235,12 @@ impl MediaViewer {
             return;
         };
         let saved = item.attachment.as_ref().and_then(|id| {
-            self.store.read(cx).attachments().into_iter().find(|attachment| &attachment.id == id)?.markup
+            self.store
+                .read(cx)
+                .attachments(&ComposerScope::Main)
+                .into_iter()
+                .find(|attachment| &attachment.id == id)?
+                .markup
         });
         let Some(saved) = saved else {
             let Some(pixels) = ZoomableImage::picture_size(&image, cx) else { return };

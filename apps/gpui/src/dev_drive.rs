@@ -23,7 +23,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use gpui_kit::*;
 
-use crate::store::Store;
+use crate::store::{ComposerScope, Store};
 
 /// The time each line leaves the window to draw what it did before the next one.
 const PAUSE: Duration = Duration::from_millis(150);
@@ -229,7 +229,7 @@ fn act(verb: &str, rest: &str, store: &Entity<Store>, window: &mut Window, cx: &
         "attach" => {
             let file = std::path::PathBuf::from(rest.trim());
             store.update(cx, |store, cx| {
-                store.attach(vec![file]);
+                store.attach(&ComposerScope::Main, vec![file]);
                 cx.notify();
             });
         }

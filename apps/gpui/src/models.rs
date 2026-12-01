@@ -856,7 +856,8 @@ impl AgentViewExt for AgentView {
 
 /// A file attached to a message, as the transcript shows it. An image or a video names the file
 /// the core has it under, and a video the image that stands for it until it plays. Any other
-/// `file` the core has is one to download.
+/// `file` the core has is one to download. A side chat the message points at shows among them,
+/// as a card that opens it.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct AttachedFile {
     pub name: String,
@@ -867,9 +868,21 @@ pub struct AttachedFile {
     pub file: bool,
     #[serde(default)]
     pub size: u64,
+    /// The side chat it is, by its thread, named by its title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_chat: Option<String>,
 }
 
 impl AttachedFile {
+    /// The side chats a message points at, as the cards among its files.
+    pub fn side_chats(side_chats: &[motile_protocol::wire::SideChatMention]) -> impl Iterator<Item = Self> + '_ {
+        side_chats.iter().map(|side_chat| Self {
+            name: side_chat.title.clone(),
+            side_chat: Some(side_chat.thread_id.clone()),
+            ..Self::default()
+        })
+    }
+
     /// Shown as a tile with its picture, not by its name.
     pub fn pictured(&self) -> bool {
         self.media.is_some() && !self.file
@@ -890,6 +903,7 @@ impl From<&motile_core::render::rows::Attached> for AttachedFile {
             poster: attached.poster.clone(),
             file: attached.file,
             size: attached.size,
+            side_chat: None,
         }
     }
 }
@@ -989,6 +1003,7 @@ impl Attachment {
             poster: self.poster.clone(),
             file: !self.pictured,
             size: self.bytes.unwrap_or(0),
+            side_chat: None,
         }
     }
 

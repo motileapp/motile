@@ -182,6 +182,7 @@ enum class Symbol(val character: String?) {
             "user-round" -> UserRound
             "blocks" -> Blocks
             "box" -> Box
+            "message-square-text" -> MessageSquareText
             else -> null
         }
     }

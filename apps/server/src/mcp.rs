@@ -789,7 +789,9 @@ fn entry(item: &Item, offset: usize, max_chars: usize) -> Value {
 
 fn described(item: &Item) -> (&'static str, &'static str, String) {
     match &item.kind {
-        ItemKind::User { text, context, programs, .. } => ("user", "done", ui::told(text, context.as_ref(), programs)),
+        ItemKind::User { text, context, programs, side_chats, .. } => {
+            ("user", "done", crate::side_chats::told(ui::told(text, context.as_ref(), programs), side_chats))
+        }
         ItemKind::Assistant { text } => ("assistant", "done", text.clone()),
         ItemKind::Thinking { text } => ("thinking", "done", text.clone()),
         ItemKind::Tool { call } => {
@@ -893,6 +895,7 @@ mod tests {
                 context: None,
                 programs: Vec::new(),
                 by: Actor::Unknown,
+                side_chats: Vec::new(),
             },
             ItemKind::Thinking { text: "hmm".into() },
             ItemKind::Tool { call: call("Bash", r#"{"command":"cargo test"}"#) },

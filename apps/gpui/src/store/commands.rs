@@ -9,7 +9,7 @@ use gpui_kit::*;
 use super::integrations::Integration;
 use super::shortcuts::ShortcutContext;
 use super::usage::{UsageMeasure, UsagePeriod, UsageTab};
-use super::{PanelPage, Selection, Store};
+use super::{ComposerScope, PanelPage, Selection, Store};
 use crate::models::{Project, ThreadInfo};
 use crate::panel::state::PanelTab;
 use crate::theme::Appearance;
@@ -179,7 +179,9 @@ impl Store {
                 self.new_thread(cx);
             }
             "chat.newLocal" => {
-                let Some(key) = self.composer_project().map(|project| project.key) else { return false };
+                let Some(key) = self.composer_project(&ComposerScope::Main).map(|project| project.key) else {
+                    return false;
+                };
                 let Some(project) = self.project_to_open(&key).map(|project| project.id.clone()) else { return false };
                 self.start_new_thread(Some(project), cx);
             }
@@ -219,14 +221,14 @@ impl Store {
                 self.stop_thread(cx);
             }
             "thread.steerQueuedMessage" => {
-                let queued = self.changeable_thread().and(self.activity.queued.first());
-                let Some(queued) = queued.map(|queued| queued.id.clone()) else { return false };
-                self.send_now(&queued);
+                let Some(thread) = self.changeable_thread().map(|thread| thread.id.clone()) else { return false };
+                let Some(queued) = self.activity.queued.first().map(|queued| queued.id.clone()) else { return false };
+                self.send_now(&thread, &queued);
             }
             "thread.editQueuedMessage" => {
-                let queued = self.changeable_thread().and(self.activity.queued.last());
-                let Some(queued) = queued.map(|queued| queued.id.clone()) else { return false };
-                self.take_back(&queued);
+                let Some(thread) = self.changeable_thread().map(|thread| thread.id.clone()) else { return false };
+                let Some(queued) = self.activity.queued.last().map(|queued| queued.id.clone()) else { return false };
+                self.take_back(&thread, &queued);
             }
             "pullRequest.copyLink" => {
                 let Some(url) = self.shown_pull_request().map(|page| page.url.clone()) else { return false };
@@ -237,10 +239,11 @@ impl Store {
                 cx.write_to_clipboard(ClipboardItem::new_string(format!("#{number}")));
             }
             "composer.sendAlternate" => {
-                if self.changeable_thread().is_none() || !self.activity.running || !self.can_send() {
+                let scope = self.typing_in.clone();
+                if !self.composer_runs(&scope) || !self.can_send(&scope) {
                     return false;
                 }
-                self.send_message(true, cx);
+                self.send_message(&scope, true, cx);
             }
             "composer.server" => {
                 let copies = self.draft_project_copies();
@@ -252,7 +255,9 @@ impl Store {
                 self.set_new_thread_project(Some(next), cx);
             }
             "composer.branch" => {
-                let Some(project) = self.composer_project().filter(|project| self.can_switch_branches(project)) else {
+                let Some(project) =
+                    self.composer_project(&ComposerScope::Main).filter(|project| self.can_switch_branches(project))
+                else {
                     return false;
                 };
                 self.show_branches(&project);

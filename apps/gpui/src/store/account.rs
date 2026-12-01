@@ -5,7 +5,7 @@ use motile_core::api::{AccountView, Command};
 
 use motile_protocol::wire::RestartWhen;
 
-use super::Store;
+use super::{ComposerScope, Store};
 use crate::media::pictures::download;
 use crate::models::{EnrollToken, Server, ServerUpdate, is_older, now};
 
@@ -50,7 +50,7 @@ impl Store {
     }
 
     pub(super) fn apply_servers(&mut self, servers: Vec<Server>, cx: &mut Context<Self>) {
-        let composer_was_connected = self.composer_server().is_some_and(Server::connected);
+        let composer_was_connected = self.composer_server(&ComposerScope::Main).is_some_and(Server::connected);
         let were_connected: std::collections::HashSet<String> =
             self.servers.iter().filter(|server| server.connected()).map(|server| server.id.clone()).collect();
         self.servers = servers;
@@ -65,7 +65,7 @@ impl Store {
             self.linear_read(&server_id);
             self.ricrac_read(&server_id);
         }
-        if !composer_was_connected && self.composer_server().is_some_and(Server::connected) {
+        if !composer_was_connected && self.composer_server(&ComposerScope::Main).is_some_and(Server::connected) {
             self.read_git(
                 true,
                 None::<fn(&mut Store, Vec<motile_protocol::wire::ChangedFile>, &mut Context<Store>)>,

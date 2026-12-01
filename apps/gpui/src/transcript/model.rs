@@ -56,7 +56,7 @@ impl RowModel {
             })
             .collect();
         let kind = if queued {
-            RowKind::Queued { text, skills: Vec::new(), attachments, status: "Queued" }
+            RowKind::Queued { text, skills: Vec::new(), attachments, side_chats: Vec::new(), status: "Queued" }
         } else {
             RowKind::User {
                 collapsible: motile_core::render::rows::collapses(&text, &[]),
@@ -64,6 +64,7 @@ impl RowModel {
                 links: Vec::new(),
                 skills: Vec::new(),
                 attachments,
+                side_chats: Vec::new(),
                 at: crate::models::now(),
                 avatar: MessageAvatar::None,
                 sender: Default::default(),

@@ -858,8 +858,10 @@ data class ThreadInfo(
     /** Why the agent stopped before it finished, until it works again. */
     val interruption: Interruption?,
     val unread: Boolean,
-    /** The thread whose agent started this one. The sidebar lists only threads without one. */
+    /** The thread whose agent started this one, or that the user asked about in it. The sidebar lists only threads without one. */
     val parentID: String? = null,
+    /** It is a side chat of its parent: the user asks about the parent in it, beside it. */
+    val side: Boolean = false,
     /** How the agents its agent started are doing, theirs too. */
     val children: ThreadChildren? = null,
 ) {
@@ -882,8 +884,12 @@ data class ThreadInfo(
 
     val monitoringSince: Double get() = turnEndedAt ?: updatedAt
 
-    /** The section it is listed in once it is neither archived nor snoozed. */
-    val awakeSection: ThreadSection get() = if ((busy || waitsOnAgents) && waitsFor == null) ThreadSection.Working else ThreadSection.Active
+    /** The thread it is a side chat of. */
+    val sideChatOf: String? get() = parentID.takeIf { side }
+
+    /** The section it is listed in once it is neither archived nor snoozed. A side chat that works keeps it working. */
+    val awakeSection: ThreadSection
+        get() = if ((busy || waitsOnAgents || children?.sideChatsWork == true) && waitsFor == null) ThreadSection.Working else ThreadSection.Active
 
     /** What its list is in order of, the highest first: when it was archived, how soon it wakes, or else its position. Active threads keep their place when something happens in them. */
     val listedAt: Double
@@ -935,6 +941,7 @@ data class ThreadInfo(
                 interruption = json.obj("interruption")?.let(Interruption::of),
                 unread = json.bool("unread"),
                 parentID = json.obj("parent")?.optionalString("thread_id"),
+                side = json.obj("parent")?.bool("side") == true,
                 children = json.obj("children")?.let(::ThreadChildren),
             )
         }
@@ -1162,6 +1169,8 @@ data class ThreadChildren(
     val runningText: String?,
     /** "Stop 1 agent?", "Stop 3 agents?", while they work. */
     val stopQuestion: String?,
+    /** A side chat of the thread works. Its agents aren't the thread's. */
+    val sideChatsWork: Boolean = false,
 ) {
     data class Waiting(val threadID: String, val title: String, val ask: Ask)
 
@@ -1175,6 +1184,7 @@ data class ThreadChildren(
         runningCount = json.optionalString("running_count"),
         runningText = json.optionalString("running_text"),
         stopQuestion = json.optionalString("stop_question"),
+        sideChatsWork = json.bool("side_chats_work"),
     )
 }
 
@@ -1303,6 +1313,8 @@ data class OutgoingMessage(
     /** The attachments as the client showed them when it was sent. */
     val attachments: List<AttachedFile>,
     val draft: ThreadDraft?,
+    /** The thread whose side chat it starts. */
+    val sideChatOf: String?,
     val sentAt: Double,
     /** Why it hasn't reached its server yet. */
     val error: String?,
@@ -1316,6 +1328,7 @@ data class OutgoingMessage(
         paths = json.strings("attachments"),
         attachments = json.obj("shown")?.objects("attachments")?.map(::AttachedFile).orEmpty(),
         draft = json.obj("shown")?.obj("draft")?.let(ThreadDraft::of),
+        sideChatOf = json.obj("new_thread")?.optionalString("side_chat_of"),
         sentAt = json.double("sent_at"),
         error = json.optionalString("error"),
     )
@@ -1327,11 +1340,20 @@ data class OutgoingMessage(
     }
 }
 
-/** A file attached to a message, as the transcript shows it. An image or a video names the file the core has it under, and a video the image that stands for it until it plays. Any other `file` the core has is one to download. */
-data class AttachedFile(val name: String, val media: String?, val video: Boolean, val poster: String?, val file: Boolean = false, val size: Long = 0) {
+/** A file attached to a message, as the transcript shows it. An image or a video names the file the core has it under, and a video the image that stands for it until it plays. Any other `file` the core has is one to download. A `sideChat` the message points the agent at shows as a file's card, named with its title. */
+data class AttachedFile(
+    val name: String, val media: String?, val video: Boolean, val poster: String?, val file: Boolean = false, val size: Long = 0,
+    val sideChat: String? = null,
+) {
     constructor(json: JSON) : this(
         json.string("name"), json.optionalString("media"), json.bool("video"), json.optionalString("poster"), json.bool("file"), json.long("size"),
     )
+
+    companion object {
+        /** The side chats a message points the agent at, as its cards. */
+        fun sideChats(json: JSON): List<AttachedFile> =
+            json.objects("side_chats").map { AttachedFile(it.string("title"), null, false, null, sideChat = it.string("thread_id")) }
+    }
 
     val json: Map<String, Any?> get() = mapOf("name" to name, "media" to media, "video" to video, "poster" to poster, "file" to file, "size" to size)
 

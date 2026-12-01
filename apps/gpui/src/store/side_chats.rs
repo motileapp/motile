@@ -1,0 +1,479 @@
+//! Side chats: threads the user starts beside a thread, their parent, to ask about it without
+//! adding to its context. The right panel shows one at a time, as a tab of the parent with its own
+//! transcript and composer. One that waits for its first message is only a draft.
+
+use gpui_kit::prelude::*;
+use motile_core::api::Command;
+use motile_core::limits::ContextFill;
+use motile_core::outbox::Outgoing;
+use motile_protocol::wire::{NewThread, SideChatMention, Thread, ThreadParent};
+use serde_json::Value;
+
+use super::{ComposerScope, SendingDraft, Store};
+use crate::models::{Activity, AttachedFile, Attachment, ThreadInfo};
+use crate::panel::state::PanelTab;
+use crate::transcript::model::RowModel;
+
+/// The first protocol whose servers know side chats.
+const SIDE_CHAT_PROTOCOL: u32 = 44;
+
+/// The side chat the right panel shows, beside its parent.
+pub struct SideChat {
+    pub thread_id: String,
+    pub parent_id: String,
+    pub server_id: String,
+    /// What it starts with until its server has it: its parent's project, model, effort, account
+    /// and access, or what its composer changed them to.
+    pub settings: ThreadInfo,
+    pub activity: Activity,
+    /// How much of its context window its session takes, once it is known.
+    pub context: Option<ContextFill>,
+    /// Its server has it, and the core has its transcript open.
+    pub opened: bool,
+    /// Counts up when its composer should take the keyboard.
+    pub focus: u64,
+    /// Counts up when its text changed outside its composer.
+    pub version: u64,
+    /// The end of the turn it was last marked seen at.
+    seen_turn: Option<f64>,
+}
+
+impl SideChat {
+    pub fn scope(&self) -> ComposerScope {
+        ComposerScope::SideChat(self.thread_id.clone())
+    }
+
+    /// Its first message is on its way, before its server has it.
+    pub fn starting(&self) -> bool {
+        !self.opened && self.activity.running
+    }
+}
+
+impl Store {
+    /// Whether the open thread can have side chats: one no agent started, on a server that knows them.
+    pub fn starts_side_chats(&self) -> bool {
+        let Some(thread) = self.changeable_thread().filter(|thread| thread.parent.is_none()) else { return false };
+        self.server(Some(&thread.server_id)).is_some_and(|server| server.protocol_version >= SIDE_CHAT_PROTOCOL)
+    }
+
+    /// Why the open thread can't have a side chat, when it can't.
+    pub fn side_chat_unavailable(&self) -> Option<String> {
+        if self.starts_side_chats() {
+            return None;
+        }
+        let Some(thread) = self.selected_thread() else { return Some("Available once the thread starts.".into()) };
+        if let Some(note) = self.removed_note(&thread.server_id) {
+            return Some(note);
+        }
+        if thread.deleting {
+            return Some("This thread is being deleted.".into());
+        }
+        if thread.parent.is_some() {
+            return Some("Available in threads you started.".into());
+        }
+        let server = self.server(Some(&thread.server_id))?;
+        Some(format!("Update {} to start side chats.", server.short_name))
+    }
+
+    /// The thread's side chats its server has, the newest first.
+    pub fn side_chats_of(&self, thread_id: &str) -> Vec<&ThreadInfo> {
+        let mut side_chats: Vec<&ThreadInfo> =
+            self.threads.values().filter(|thread| thread.side_chat_of() == Some(thread_id)).collect();
+        side_chats.sort_by(|one, other| other.created_at.total_cmp(&one.created_at));
+        side_chats
+    }
+
+    /// Opens an empty side chat of the open thread in the right panel.
+    pub fn start_side_chat(&mut self, cx: &mut Context<Self>) {
+        if !self.starts_side_chats() {
+            return;
+        }
+        self.open_side_chat(uuid::Uuid::new_v4().to_string(), cx);
+    }
+
+    /// Shows the side chat as a tab of the right panel, its composer taking the keys.
+    pub fn open_side_chat(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        self.open_tab(PanelTab::SideChat(thread_id));
+        self.follow_side_chat(cx);
+        if let Some(side_chat) = self.side_chat.as_mut() {
+            side_chat.focus += 1;
+        }
+    }
+
+    /// Opens what a strip or a list of the thread points at: its side chat beside it, or else the
+    /// thread an agent started.
+    pub fn open_child(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        let beside = self.threads.get(thread_id).and_then(|thread| thread.side_chat_of());
+        if beside.is_some() && beside == self.selected_thread().map(|thread| thread.id.as_str()) {
+            return self.open_side_chat(thread_id.to_string(), cx);
+        }
+        self.open_started_thread(thread_id, cx);
+    }
+
+    /// The side chat the panel shows: its active tab's, of the open thread.
+    fn shown_side_chat(&self) -> Option<String> {
+        if !self.right_panel.is_open {
+            return None;
+        }
+        self.selected_thread()?;
+        Some(self.panel_tabs().active?.side_chat()?.to_string())
+    }
+
+    /// Joins the side chat the panel shows to its transcript, lets go of the one it showed before,
+    /// and opens it once its server has it.
+    pub(super) fn follow_side_chat(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.shown_side_chat();
+        if self.side_chat.as_ref().map(|side_chat| &side_chat.thread_id) != wanted.as_ref() {
+            self.leave_side_chat(cx);
+            if let Some(thread_id) = wanted {
+                self.join_side_chat(thread_id, cx);
+            }
+        }
+        self.open_side_chat_thread(cx);
+        self.mark_side_chat_seen();
+    }
+
+    fn join_side_chat(&mut self, thread_id: String, cx: &mut Context<Self>) {
+        let Some(parent) = self.selected_thread() else { return };
+        self.side_chat = Some(SideChat {
+            thread_id: thread_id.clone(),
+            parent_id: parent.id.clone(),
+            server_id: parent.server_id.clone(),
+            settings: settings_of(parent, &thread_id),
+            activity: Activity::default(),
+            context: None,
+            opened: false,
+            focus: 0,
+            version: 0,
+            seen_turn: None,
+        });
+        self.side_transcript.update(cx, |transcript, cx| {
+            transcript.begin(Some(thread_id), false, false);
+            cx.notify();
+        });
+    }
+
+    /// Has the core open the side chat's transcript once its server has it.
+    fn open_side_chat_thread(&mut self, cx: &mut Context<Self>) {
+        let Some(side_chat) = self.side_chat.as_ref().filter(|side_chat| !side_chat.opened) else { return };
+        let Some(thread) = self.threads.get(&side_chat.thread_id) else { return };
+        let (thread_id, server_id) = (thread.id.clone(), thread.server_id.clone());
+        let resting = Activity { running: thread.running, monitoring: thread.monitoring, ..Activity::default() };
+        let sending = self.side_transcript.read(cx).pending.is_some();
+        let Some(side_chat) = self.side_chat.as_mut() else { return };
+        side_chat.opened = true;
+        if !sending {
+            side_chat.activity = resting.clone();
+            self.side_transcript.update(cx, |transcript, cx| {
+                transcript.set_activity(resting);
+                cx.notify();
+            });
+        }
+        self.send(Command::OpenThread { server_id, thread_id: thread_id.clone() });
+        self.send(Command::MarkSeen { thread_id });
+    }
+
+    /// The panel no longer shows the side chat.
+    pub(super) fn leave_side_chat(&mut self, cx: &mut Context<Self>) {
+        let Some(side_chat) = self.side_chat.take() else { return };
+        if side_chat.opened {
+            self.send(Command::CloseThread { thread_id: side_chat.thread_id });
+        }
+        self.side_transcript.update(cx, |transcript, cx| {
+            transcript.begin(None, false, false);
+            cx.notify();
+        });
+    }
+
+    /// What the side chat's agent does, and what waits for the user.
+    pub(super) fn apply_side_chat_activity(
+        &mut self,
+        activity: Activity,
+        context: Option<ContextFill>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(side_chat) = self.side_chat.as_mut() else { return };
+        side_chat.context = context;
+        if side_chat.activity != activity {
+            side_chat.activity = activity.clone();
+        }
+        self.side_transcript.update(cx, |transcript, cx| {
+            transcript.set_activity(activity);
+            cx.notify();
+        });
+    }
+
+    /// A turn of the side chat shown ended: it has been seen once Motile is in front.
+    fn mark_side_chat_seen(&mut self) {
+        if !self.app_active {
+            return;
+        }
+        let Some(side_chat) = self.side_chat.as_ref().filter(|side_chat| side_chat.opened) else { return };
+        let Some(thread) = self.threads.get(&side_chat.thread_id).filter(|thread| thread.unread) else { return };
+        let (thread_id, turn) = (thread.id.clone(), thread.turn_ended_at);
+        if side_chat.seen_turn == turn {
+            return;
+        }
+        if let Some(side_chat) = self.side_chat.as_mut() {
+            side_chat.seen_turn = turn;
+        }
+        self.send(Command::MarkSeen { thread_id });
+    }
+
+    /// Sends what is written in the side chat, with the files attached. Its first message starts
+    /// it beside its parent, with the settings its composer shows. While its agent works,
+    /// `alternate` sends it the other way than the settings say.
+    pub(super) fn send_in_side_chat(&mut self, alternate: bool, cx: &mut Context<Self>) {
+        let Some(scope) = self.side_chat.as_ref().map(SideChat::scope) else { return };
+        if let Some(asking) = self.asking(&scope).cloned() {
+            return self.go_on(&asking);
+        }
+        if !self.can_send(&scope) {
+            return;
+        }
+        let text = self.draft(&scope).trim().to_string();
+        let attached = self.attachments(&scope);
+        let steers = self.steers() != alternate;
+        let Some(side_chat) = self.side_chat.as_mut() else { return };
+        let (thread_id, starts) = (side_chat.thread_id.clone(), !side_chat.opened);
+        let steers = steers && !starts;
+        let new_thread = starts.then(|| {
+            let settings = &side_chat.settings;
+            NewThread {
+                id: Some(thread_id.clone()),
+                project_id: settings.project_id.clone(),
+                agent: settings.agent,
+                agent_account: Some(settings.agent_account.clone()).filter(|account| !account.is_empty()),
+                model: settings.model.clone(),
+                effort: settings.effort.clone(),
+                access: settings.access,
+                worktree: None,
+                from: None,
+                side_chat_of: Some(side_chat.parent_id.clone()),
+            }
+        });
+        let command = Command::Send {
+            server_id: side_chat.server_id.clone(),
+            thread_id: Some(thread_id.clone()),
+            new_thread,
+            text: text.clone(),
+            attachments: attached.iter().filter_map(|attachment| attachment.path.clone()).collect(),
+            now: steers,
+            shown: serde_json::to_value(attached.iter().map(Attachment::attached).collect::<Vec<_>>())
+                .unwrap_or_default(),
+            side_chat_of: starts.then(|| side_chat.parent_id.clone()),
+            side_chats: Vec::new(),
+        };
+        side_chat.version += 1;
+        let queued = side_chat.activity.running && !steers && !starts;
+        if starts {
+            side_chat.activity = Activity::starting();
+        }
+        let activity = side_chat.activity.clone();
+        self.set_text(String::new(), &thread_id);
+        self.attachments_by_key.remove(&thread_id);
+        let files = attached.iter().map(Attachment::attached).collect();
+        self.show_side_chat_message(&text, files, queued, activity, cx);
+        self.ask(command, move |store, result, cx| {
+            let Err(error) = result else { return };
+            store.set_text(text, &thread_id);
+            if !attached.is_empty() {
+                store.attachments_by_key.insert(thread_id.clone(), attached);
+            }
+            store.fail(error);
+            store.take_back_side_chat_message(&thread_id, cx);
+        });
+    }
+
+    /// Shows the side chat's message on its way, as it will show once its server has it.
+    fn show_side_chat_message(
+        &mut self,
+        text: &str,
+        files: Vec<AttachedFile>,
+        queued: bool,
+        activity: Activity,
+        cx: &mut Context<Self>,
+    ) {
+        let pending = RowModel::pending(text.to_string(), files, queued);
+        self.side_transcript.update(cx, |transcript, cx| {
+            transcript.set_activity(activity);
+            transcript.set_pending(Some(pending));
+            cx.notify();
+        });
+    }
+
+    /// The side chat's message didn't go: its transcript no longer shows it, and its composer has
+    /// it again.
+    fn take_back_side_chat_message(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        let Some(side_chat) = self.side_chat.as_mut().filter(|side_chat| side_chat.thread_id == thread_id) else {
+            return;
+        };
+        side_chat.version += 1;
+        if !side_chat.opened {
+            side_chat.activity = Activity::default();
+        }
+        let activity = side_chat.activity.clone();
+        self.side_transcript.update(cx, |transcript, cx| {
+            transcript.set_pending(None);
+            transcript.set_activity(activity);
+            cx.notify();
+        });
+    }
+
+    /// Whether the message starts a side chat of the open thread: `/side` or `/btw`, then the question.
+    pub(super) fn asks_on_the_side(&self, text: &str) -> bool {
+        self.starts_side_chats() && motile_core::skills::side_question(text).is_some()
+    }
+
+    /// Opens the side chat a message of the thread started with `/side` or `/btw`, which shows its
+    /// question on its way.
+    pub(super) fn open_started_side_chat(&mut self, answer: &Value, text: &str, cx: &mut Context<Self>) {
+        let Some(thread_id) = answer["thread_id"].as_str().filter(|_| answer["side_chat_of"].is_string()) else {
+            return;
+        };
+        self.open_side_chat(thread_id.to_string(), cx);
+        let question = motile_core::skills::side_question(text).unwrap_or_default();
+        if answer["message_id"].is_null() || question.is_empty() {
+            return;
+        }
+        let Some(side_chat) = self.side_chat.as_mut().filter(|side_chat| !side_chat.opened) else { return };
+        side_chat.activity = Activity::starting();
+        let activity = side_chat.activity.clone();
+        self.show_side_chat_message(question, Vec::new(), false, activity, cx);
+    }
+
+    /// A side chat's message the core won't send goes back to its composer.
+    pub(super) fn unsent_side_chat(&mut self, message: &Outgoing, cx: &mut Context<Self>) {
+        self.put_back(&message.thread_id, &SendingDraft::of(message));
+        self.take_back_side_chat_message(&message.thread_id, cx);
+    }
+
+    /// Points the parent composer's next message at the side chat.
+    pub fn add_to_chat(&mut self, thread_id: &str) {
+        let Some(thread) = self.threads.get(thread_id) else { return };
+        let Some(parent) = thread.side_chat_of().map(str::to_string) else { return };
+        let mention = SideChatMention { thread_id: thread.id.clone(), title: thread.title.clone() };
+        self.add_mention(parent, mention);
+        if self.panel_maximized() {
+            self.toggle_panel_maximized();
+        }
+        self.composer_focus += 1;
+    }
+
+    /// Points the composer's message at the side chat that `@` found.
+    pub fn mention_side_chat(&mut self, thread_id: &str) {
+        let Some(thread) = self.threads.get(thread_id) else { return };
+        let mention = SideChatMention { thread_id: thread.id.clone(), title: thread.title.clone() };
+        let key = self.draft_key();
+        self.add_mention(key, mention);
+    }
+
+    fn add_mention(&mut self, key: String, mention: SideChatMention) {
+        let mentions = self.side_chat_mentions.entry(key).or_default();
+        if !mentions.iter().any(|kept| kept.thread_id == mention.thread_id) {
+            mentions.push(mention);
+        }
+    }
+
+    pub fn drop_mention(&mut self, thread_id: &str) {
+        let key = self.draft_key();
+        let Some(mentions) = self.side_chat_mentions.get_mut(&key) else { return };
+        mentions.retain(|mention| mention.thread_id != thread_id);
+        if mentions.is_empty() {
+            self.side_chat_mentions.remove(&key);
+        }
+    }
+
+    /// The side chats the composer's message points at.
+    pub fn composer_mentions(&self) -> Vec<SideChatMention> {
+        self.side_chat_mentions.get(&self.draft_key()).cloned().unwrap_or_default()
+    }
+
+    /// Deletes the side chat, or drops the draft of one, and closes its tab.
+    pub fn delete_side_chat(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        self.close_tab(&PanelTab::SideChat(thread_id.to_string()));
+        self.follow_side_chat(cx);
+        self.set_text(String::new(), thread_id);
+        self.attachments_by_key.remove(thread_id);
+        if self.threads.contains_key(thread_id) {
+            self.delete(thread_id);
+        }
+    }
+
+    /// Opens the side chat in the thread's place, as a thread of its own.
+    pub fn open_side_chat_as_thread(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        if !self.threads.contains_key(thread_id) {
+            return;
+        }
+        self.close_tab(&PanelTab::SideChat(thread_id.to_string()));
+        self.leave_side_chat(cx);
+        self.open_started_thread(thread_id, cx);
+    }
+
+    /// A side chat that never started is dropped with its tab.
+    pub(crate) fn drop_side_chat_draft(&mut self, tab: &PanelTab) {
+        let Some(thread_id) = tab.side_chat().filter(|thread_id| !self.threads.contains_key(*thread_id)) else {
+            return;
+        };
+        let thread_id = thread_id.to_string();
+        self.set_text(String::new(), &thread_id);
+        self.attachments_by_key.remove(&thread_id);
+    }
+
+    /// The tabs of a side chat that is gone close.
+    pub(super) fn forget_side_chat_tab(&mut self, thread_id: &str) {
+        let tab = PanelTab::SideChat(thread_id.to_string());
+        let mut changed = false;
+        for tabs in self.right_panel.tabs_by_key.values_mut() {
+            let Some(index) = tabs.tabs.iter().position(|open| *open == tab) else { continue };
+            tabs.tabs.remove(index);
+            if tabs.active.as_ref() == Some(&tab) {
+                tabs.active = tabs.tabs.get(index.min(tabs.tabs.len().saturating_sub(1))).cloned();
+            }
+            changed = true;
+        }
+        if changed {
+            let saved = self.right_panel.tabs_by_key.clone();
+            self.prefs.set("panel.tabs", saved);
+        }
+    }
+
+    /// The open thread's side chat that waits for the user, or else one that works, unless the
+    /// panel shows it: the strip over the composer opens it.
+    pub fn side_chat_to_show(&self) -> Option<&ThreadInfo> {
+        let thread = self.selected_thread().filter(|thread| thread.parent.is_none())?;
+        let shown = self.side_chat.as_ref().map(|side_chat| side_chat.thread_id.as_str());
+        let side_chats: Vec<&ThreadInfo> = self
+            .side_chats_of(&thread.id)
+            .into_iter()
+            .filter(|side_chat| Some(side_chat.id.as_str()) != shown)
+            .collect();
+        side_chats
+            .iter()
+            .find(|side_chat| side_chat.needs_approval)
+            .or_else(|| side_chats.iter().find(|side_chat| side_chat.busy()))
+            .copied()
+    }
+}
+
+/// What a side chat starts with until its server has it: its parent's settings, under its own id.
+fn settings_of(parent: &ThreadInfo, thread_id: &str) -> ThreadInfo {
+    let parent_link = ThreadParent { thread_id: parent.id.clone(), tool_id: None, side: true };
+    let thread = Thread {
+        id: thread_id.to_string(),
+        title: "Side chat".into(),
+        parent: Some(parent_link),
+        running: false,
+        monitoring: false,
+        needs_approval: false,
+        asking: None,
+        agents: 0,
+        interruption: None,
+        archived_at: None,
+        snoozed_until: None,
+        pull_request: None,
+        git_stage: None,
+        ..parent.thread.clone()
+    };
+    ThreadInfo { thread, unread: false, woke: false, deleting: false, children: None, ..parent.clone() }
+}

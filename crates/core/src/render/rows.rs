@@ -10,7 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 use motile_protocol::wire::{
     Actor, Agent, Approval, Ask, CONTINUE_PROMPT, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, PLAN_TOOL,
-    QUESTION_TOOL, Queued, ServerReason, SkillMention, ToolCall, ToolStatus, TurnChanges, is_pull_request_news,
+    QUESTION_TOOL, Queued, ServerReason, SideChatMention, SkillMention, ToolCall, ToolStatus, TurnChanges,
+    is_pull_request_news,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -146,6 +147,9 @@ pub enum RowKind {
         /// The skills the message starts, each drawn as a chip in place of its `$name`.
         skills: Vec<SkillChip>,
         attachments: Vec<Attached>,
+        /// The side chats it points the agent at, each a chip under the message that opens it.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        side_chats: Vec<SideChatMention>,
         at: f64,
         /// The message is long enough to be shown cut, with a button that shows the rest.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -290,6 +294,8 @@ pub enum RowKind {
         text: String,
         skills: Vec<SkillChip>,
         attachments: Vec<Attached>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        side_chats: Vec<SideChatMention>,
         /// How it waits: queued or held.
         status: &'static str,
     },
@@ -999,6 +1005,7 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
             text: message.text.clone(),
             skills: skill_chips(&message.text, &message.skills),
             attachments: attached(&message.attachments, &message.media),
+            side_chats: message.side_chats.clone(),
             status: status(message),
         },
         after: None,
@@ -1448,7 +1455,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         after: None,
     };
     match &item.kind {
-        ItemKind::User { text, attachments, skills, by, .. } => {
+        ItemKind::User { text, attachments, skills, by, side_chats, .. } => {
             let attachments = attached(attachments, &item.media);
             let links = markdown::links_in(text);
             let skills = skill_chips(text, skills);
@@ -1456,8 +1463,9 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             let at = item.created_at;
             let avatar = MessageAvatar::of(by);
             let sender = MessageSender::of(by, text, item.seq == 0);
-            let kind =
-                RowKind::User { text: text.clone(), links, skills, attachments, at, collapsible, avatar, sender };
+            let side_chats = side_chats.clone();
+            let text = text.clone();
+            let kind = RowKind::User { text, links, skills, attachments, side_chats, at, collapsible, avatar, sender };
             vec![row(0, kind)]
         }
         ItemKind::Assistant { text } => render_markdown(item, text, streaming),
@@ -1871,6 +1879,7 @@ mod tests {
             context: None,
             programs: Vec::new(),
             by: Actor::Unknown,
+            side_chats: Vec::new(),
         }
     }
 
@@ -1969,6 +1978,7 @@ mod tests {
                 context: None,
                 programs: Vec::new(),
                 by: Actor::Unknown,
+                side_chats: Vec::new(),
             },
         );
         message.media = vec![
@@ -2178,6 +2188,7 @@ mod tests {
                 context: None,
                 programs: Vec::new(),
                 by: Actor::Unknown,
+                side_chats: Vec::new(),
             };
             transcript.load(vec![item("u", 0, message)]);
             matches!(transcript.rows()[0].kind, RowKind::User { collapsible: true, .. })
@@ -2207,6 +2218,7 @@ mod tests {
                 context: None,
                 programs: Vec::new(),
                 by: Actor::Unknown,
+                side_chats: Vec::new(),
             },
         );
         apply(&mut shown, transcript.upsert(user, true).unwrap());
@@ -2963,6 +2975,7 @@ mod tests {
             by: Actor::Unknown,
             context: None,
             programs: Vec::new(),
+            side_chats: Vec::new(),
         };
         let statuses = |transcript: &Transcript| {
             let rows = transcript.rows().iter().filter_map(|row| match &row.kind {
@@ -3007,6 +3020,7 @@ mod tests {
             by: Actor::Unknown,
             context: None,
             programs: Vec::new(),
+            side_chats: Vec::new(),
         };
         let mut transcript = Transcript::new("");
         transcript.load(vec![assistant("a", 0, "Working on it.")]);

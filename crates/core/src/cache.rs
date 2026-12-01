@@ -699,6 +699,7 @@ mod tests {
                     context: None,
                     programs: Vec::new(),
                     by: Actor::Unknown,
+                    side_chats: Vec::new(),
                 },
             ),
             item("a", 1, None, ItemKind::Tool { call: call("a", Some(agent)) }),
@@ -742,6 +743,7 @@ mod tests {
             context,
             programs: vec![state],
             by: Actor::Unknown,
+            side_chats: Vec::new(),
         };
         let message = item("u", 1, message);
 
@@ -766,6 +768,7 @@ mod tests {
                     context: None,
                     programs: Vec::new(),
                     by: Actor::Unknown,
+                    side_chats: Vec::new(),
                 },
                 100 => ItemKind::TurnEnd { summary: TurnSummary::default() },
                 _ => ItemKind::Assistant { text: "Done".into() },

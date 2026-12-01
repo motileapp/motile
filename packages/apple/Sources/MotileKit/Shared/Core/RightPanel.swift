@@ -53,8 +53,14 @@ enum PanelTab: Hashable, Codable, Identifiable {
     case ricrac
     /// One issue of a workspace, by its id there, titled with its identifier.
     case ricracIssue(workspace: String, id: String, identifier: String)
+    /// A side chat of the thread, by its thread: one that started, or one that waits for its first
+    /// message. Empty, it is what the launcher offers to start one.
+    case sideChat(String)
     /// A tab that offers what there is to open. A thread can have several, told apart by number.
     case blank(Int)
+
+    /// What the launcher offers to start a side chat with.
+    static let newSideChat = PanelTab.sideChat("")
 
     var id: String {
         switch self {
@@ -72,7 +78,14 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .ricracIssue(_, let id, _): "ricrac:\(id)"
         case .file(let path): "file:\(path)"
         case .change(_, let path): "change:\(path)"
+        case .sideChat(let threadID): threadID.isEmpty ? "side_chat" : "side_chat:\(threadID)"
         }
+    }
+
+    /// The side chat the tab shows.
+    var sideChat: String? {
+        guard case .sideChat(let threadID) = self, !threadID.isEmpty else { return nil }
+        return threadID
     }
 
     var blankNumber: Int? {
@@ -84,7 +97,8 @@ enum PanelTab: Hashable, Codable, Identifiable {
     var path: String? {
         switch self {
         case .file(let path), .change(_, let path): path
-        case .diff, .files, .agents, .media, .pullRequest, .pullRequestNumber, .pullRequests, .linear, .linearIssue, .ricrac, .ricracIssue, .blank: nil
+        case .diff, .files, .agents, .media, .pullRequest, .pullRequestNumber, .pullRequests, .linear, .linearIssue, .ricrac, .ricracIssue, .sideChat, .blank:
+            nil
         }
     }
 
@@ -100,6 +114,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .linear: "Linear"
         case .linearIssue(_, _, let identifier), .ricracIssue(_, _, let identifier): identifier
         case .ricrac: "Ricrac"
+        case .sideChat: "Side Chat"
         case .blank: "New Tab"
         case .file(let path), .change(_, let path): URL(fileURLWithPath: path).lastPathComponent
         }
@@ -114,6 +129,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .pullRequest, .pullRequestNumber, .pullRequests: .gitPullRequest
         case .linear, .linearIssue: .linear
         case .ricrac, .ricracIssue: .ricrac
+        case .sideChat: .messageSquareText
         case .blank: .plus
         case .file(let path): FileSymbol.symbol(for: path)
         }
@@ -137,7 +153,7 @@ struct PanelTabs: Equatable, Codable {
 
 /// The order of what a blank tab offers to open, as it was dragged into on this device.
 enum PanelLauncherOrder {
-    static let defaults: [PanelTab] = [.agents, .files, .diff, .pullRequest, .pullRequests, .linear, .ricrac, .media]
+    static let defaults: [PanelTab] = [.agents, .newSideChat, .files, .diff, .pullRequest, .pullRequests, .linear, .ricrac, .media]
 
     /// The saved order without what isn't offered, and with what is new in its place.
     static func loaded(_ ids: [String]) -> [PanelTab] {

@@ -92,6 +92,7 @@ impl Hub {
             access,
             worktree,
             from: None,
+            side_chat_of: None,
         };
         let message = NewMessage::text(text, self.agent_actor(caller).await);
         let thread_id = self.send_started_by(None, Some(new_thread), message, Some(caller.to_string())).await?;
@@ -126,7 +127,7 @@ impl Hub {
         }
         threads.retain(|thread| project_id.as_ref().is_none_or(|id| *id == thread.project_id));
         threads.retain(|thread| list.archived || thread.archived_at.is_none());
-        threads.retain(|thread| list.agents || thread.parent.is_none());
+        threads.retain(|thread| thread.side_chat_of().is_none() && (list.agents || thread.parent.is_none()));
         let total = threads.len();
         let offset = list.offset.unwrap_or(0);
         let limit = list.limit.unwrap_or(LISTED).clamp(1, MOST_LISTED);
@@ -337,8 +338,11 @@ impl Hub {
                                          "url": pull_request.url, "merged": pull_request.merged,
                                          "closed": pull_request.closed, "watching": thread.watching});
         }
-        if let Some(parent) = &thread.parent {
-            read["started_by"] = json!(parent.thread_id);
+        if let Some(parent) = thread.started_from() {
+            read["started_by"] = json!(parent);
+        }
+        if let Some(parent) = thread.side_chat_of() {
+            read["side_chat_of"] = json!(parent);
         }
         read
     }

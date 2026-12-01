@@ -90,8 +90,10 @@ private struct SkillMenuRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(SkillChip.symbol, size: .md)
-                .foregroundStyle(Color.themeSkill)
+            // Motile's own commands and the side chats aren't skills, and say what they are.
+            let skill = row.source != "Motile" && row.sideChat == nil
+            Image(skill ? SkillChip.symbol : row.symbol, size: .md)
+                .foregroundStyle(skill ? Color.themeSkill : Color.themeForeground)
             #if os(iOS)
             VStack(alignment: .leading, spacing: 2) {
                 label

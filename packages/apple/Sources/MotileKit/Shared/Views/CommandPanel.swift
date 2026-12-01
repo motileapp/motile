@@ -612,9 +612,10 @@ struct CommandPanel: View {
         return items
     }
 
-    /// The threads, then the ones agents started, each saying which thread started it.
+    /// The threads, then the ones agents started, each saying which thread started it. Side chats
+    /// stay with their threads.
     private var threadItems: [PanelItem] {
-        let started = store.startedThreads.values.sorted { $0.updatedAt > $1.updatedAt }
+        let started = store.startedThreads.values.filter { !$0.isSideChat }.sorted { $0.updatedAt > $1.updatedAt }
         return (store.allThreads + started).map { thread in
             let project = store.project(thread.projectID)
             let name = project?.name ?? URL(fileURLWithPath: thread.cwd).lastPathComponent
@@ -638,6 +639,11 @@ struct CommandPanel: View {
     private var threadCommands: [PanelItem] {
         guard let thread = store.selectedThread, !store.onRemovedServer(thread), !thread.deleting else { return [] }
         var items = findItem.map { [$0] } ?? []
+        if store.startsSideChats {
+            items.append(PanelItem(id: "side-chat", title: "New side chat", detail: thread.title, icon: .symbol(.messageSquareText)) {
+                store.startSideChat()
+            })
+        }
         if thread.busy {
             var stop = PanelItem(id: "stop", title: "Stop the agent", detail: thread.title, icon: .symbol(.circleStop)) { store.stop() }
             stop.keys = store.shortcuts.label("thread.stop")

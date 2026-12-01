@@ -16,13 +16,14 @@ use super::state::{
     CodeDocument, CodeMarks, CodeMedia, FileContent, FileNode, Loaded, PanelTab, PanelTarget, REMOVED, file_symbol,
 };
 use crate::media::zoom::ZoomableImage;
-use crate::models::{AgentViewExt, duration, elapsed};
+use crate::models::{AgentViewExt, ThreadInfo, ago, ask_label, duration, elapsed};
 use crate::panel::line_comment::{self, LineCommentSheet};
 use crate::panel::linear::LinearView;
 use crate::panel::media::{self, MediaView};
 use crate::panel::pull_request::PullRequestView;
 use crate::panel::pull_request_list::PullRequestListView;
 use crate::panel::ricrac::RicracView;
+use crate::panel::side_chat::SideChatView;
 use crate::store::Store;
 use crate::theme::{self, Colors, ControlSize, IconSize, Layer, Radius, Surface, TextSize, colors};
 use crate::transcript::kit::dashed_outline;
@@ -68,6 +69,8 @@ pub struct RightPanelView {
     ricrac: Option<(TabOf, Entity<RicracView>)>,
     /// The media tab's grid, by the thread it shows.
     media: Option<(String, Entity<MediaView>)>,
+    /// The side chat tab that shows.
+    side_chat: Option<Entity<SideChatView>>,
     /// The thread the core sends the images and videos of, while its media tab shows.
     gallery_watched: Option<String>,
     line_comment: Option<Entity<LineCommentSheet>>,
@@ -162,6 +165,7 @@ const LAUNCHER_ORDER: Handlers<RightPanelView, (PanelTab, bool)> = Handlers {
         this.store.update(cx, |store, cx| {
             match tab {
                 PanelTab::Diff => store.show_diff(None, None),
+                PanelTab::SideChat(_) => store.start_side_chat(cx),
                 tab => store.open_tab(tab),
             }
             cx.notify();
@@ -287,6 +291,7 @@ impl RightPanelView {
             linear: None,
             ricrac: None,
             media: None,
+            side_chat: None,
             gallery_watched: None,
             line_comment: None,
             tab_inset: None,
@@ -410,10 +415,22 @@ impl RightPanelView {
             .into_any_element()
     }
 
+    /// A tab's title: a side chat's once its server named it.
+    fn tab_title(&self, tab: &PanelTab, cx: &App) -> String {
+        let thread = tab.side_chat().and_then(|thread_id| self.store.read(cx).threads.get(thread_id));
+        thread.map_or_else(|| tab.title(), |thread| thread.title.clone())
+    }
+
     /// What a tab shows on its light: its symbol, its title and its close button.
     fn tab_face(&self, tab: &PanelTab, lit: bool, close: AnyElement, cx: &App) -> Vec<AnyElement> {
         let c = colors(cx);
         let tint = if lit { c.foreground } else { c.muted_foreground };
+        let store = self.store.read(cx);
+        let side_chat = tab.side_chat().and_then(|thread_id| store.threads.get(thread_id));
+        let title = self.tab_title(tab, cx);
+        // A side chat whose turn ended out of sight says so until it is shown.
+        let shown = store.side_chat.as_ref().map(|shown| shown.thread_id.as_str());
+        let unread = side_chat.is_some_and(|thread| thread.unread && Some(thread.id.as_str()) != shown);
         vec![
             div()
                 .relative()
@@ -421,8 +438,11 @@ impl RightPanelView {
                 .flex()
                 .justify_center()
                 .child(icons::symbol(tab.symbol(), IconSize::Sm).text_color(tint))
+                .when(unread, |symbol| {
+                    symbol.child(div().absolute().top(px(-1.)).right(px(-2.)).size(px(7.)).rounded_full().bg(c.success))
+                })
                 .into_any_element(),
-            crate::ui::middle_truncated(tab.title())
+            crate::ui::middle_truncated(title)
                 .relative()
                 .text_size(TextSize::Xs)
                 .font_weight(FontWeight::MEDIUM)
@@ -491,7 +511,7 @@ impl RightPanelView {
             .gap(px(6.))
             .child(light.render(group, cx))
             .children(self.tab_face(tab, lit, close, cx))
-            .tooltip(crate::ui::tooltip(path.clone().unwrap_or_else(|| tab.title())))
+            .tooltip(crate::ui::tooltip(path.clone().unwrap_or_else(|| self.tab_title(tab, cx))))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.hovered_tab = Some(hover_key.clone());
@@ -640,11 +660,23 @@ impl RightPanelView {
         let ricrac_unavailable = store.ricrac_unavailable();
         let ricrac_title = if store.ricrac_connected() { "Ricrac" } else { "Connect Ricrac" };
         let working = store.agents.iter().filter(|agent| agent.working()).count();
+        let side_chats_working = target
+            .thread_id
+            .as_ref()
+            .map_or(0, |thread_id| store.side_chats_of(thread_id).iter().filter(|side_chat| side_chat.busy()).count());
+        let side_chat_unavailable = store.side_chat_unavailable();
         let specs: Vec<LaunchRow> = shown
             .iter()
             .filter_map(|tab| {
                 let (symbol, title, count, command, reason) = match tab {
                     PanelTab::Agents => ("bot", "Agents", working, "rightPanel.agents", None),
+                    PanelTab::SideChat(_) => (
+                        "message-square-text",
+                        "Side Chat",
+                        side_chats_working,
+                        "rightPanel.sideChat",
+                        side_chat_unavailable.clone(),
+                    ),
                     PanelTab::Files => ("folder", "Files", 0, "rightPanel.files", None),
                     PanelTab::Diff => {
                         let reason = (!target.repository).then(|| "Available in git repositories.".to_string());
@@ -1358,6 +1390,10 @@ impl RightPanelView {
         let store = self.store.read(cx);
         let agents = store.agents.clone();
         let parent = store.parent_thread().map(|thread| thread.id.clone());
+        let side_chats: Vec<ThreadInfo> = store
+            .selected_thread()
+            .map(|thread| store.side_chats_of(&thread.id).into_iter().cloned().collect())
+            .unwrap_or_default();
         let shown_agent = store.right_panel.shown_agent.clone();
         let visited_agent = store.panel_tabs().visited_agent;
         let key = store.panel_target().map(|target| target.key);
@@ -1368,8 +1404,8 @@ impl RightPanelView {
             self.agents_of = key;
             self.agents_restored = false;
         }
-        let ready = !agents.is_empty();
-        if agents.is_empty() && parent.is_none() {
+        let ready = !agents.is_empty() || !side_chats.is_empty();
+        if agents.is_empty() && parent.is_none() && side_chats.is_empty() {
             return Self::message("The agents this thread starts show up here.", false, cx);
         }
         let said = if agents.is_empty() { StyledText::new("No agents") } else { summary(&agents, c) };
@@ -1394,6 +1430,10 @@ impl RightPanelView {
                 entries.extend(ended.into_iter().map(|agent| AgentEntry::Agent(Box::new(agent))));
             }
         }
+        if !side_chats.is_empty() {
+            entries.push(AgentEntry::SideChats(side_chats.len()));
+            entries.extend(side_chats.into_iter().map(|side_chat| AgentEntry::SideChat(Box::new(side_chat))));
+        }
         crate::ui::relist(&self.agents, &mut self.listed_agents, entries.iter().map(AgentEntry::key).collect());
         self.agent_rows = entries.iter().map(|entry| entry.id().to_string()).collect();
         if ready && !self.agents_restored {
@@ -1416,6 +1456,8 @@ impl RightPanelView {
                         })
                         .into_any_element()
                 }
+                AgentEntry::SideChats(count) => side_chats_header(*count, cx).into_any_element(),
+                AgentEntry::SideChat(side_chat) => side_chat_row(side_chat, &store, cx).into_any_element(),
                 AgentEntry::Agent(agent) => {
                     let selected = shown_agent.as_ref() == Some(&agent.id);
                     let hovered = hovered.as_ref() == Some(&agent.id);
@@ -1563,6 +1605,20 @@ impl RightPanelView {
         });
     }
 
+    /// The side chat the tab shows, with its transcript and its composer.
+    fn side_chat_tab(&mut self, thread_id: String, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let view = match &self.side_chat {
+            Some(view) if view.read(cx).thread_id() == thread_id => view.clone(),
+            _ => {
+                let store = self.store.clone();
+                let view = cx.new(|cx| SideChatView::new(store, thread_id, window, cx));
+                self.side_chat = Some(view.clone());
+                view
+            }
+        };
+        div().size_full().child(view).into_any_element()
+    }
+
     fn pull_request_list_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.clone();
         let view = self
@@ -1593,6 +1649,10 @@ impl RightPanelView {
         }
         if active != Some(PanelTab::Media) {
             self.media = None;
+        }
+        let side_chat = active.as_ref().and_then(PanelTab::side_chat);
+        if self.side_chat.as_ref().is_some_and(|view| Some(view.read(cx).thread_id()) != side_chat) {
+            self.side_chat = None;
         }
         if self.change_closed.is_some() && self.change_closed != active {
             self.change_closed = None;
@@ -1838,6 +1898,9 @@ enum AgentEntry {
         failed: usize,
         shown: bool,
     },
+    /// Over the thread's side chats, with how many there are.
+    SideChats(usize),
+    SideChat(Box<ThreadInfo>),
 }
 
 impl AgentEntry {
@@ -1846,6 +1909,8 @@ impl AgentEntry {
         match self {
             Self::Parent(_) => "parent",
             Self::Ended { .. } => "ended",
+            Self::SideChats(_) => "side-chats",
+            Self::SideChat(side_chat) => &side_chat.id,
             Self::Agent(agent) => &agent.id,
         }
     }
@@ -1854,6 +1919,16 @@ impl AgentEntry {
         match self {
             Self::Parent(id) => format!("parent:{id}"),
             Self::Ended { count, failed, shown } => format!("ended:{count}:{failed}:{shown}"),
+            Self::SideChats(count) => format!("side-chats:{count}"),
+            Self::SideChat(side_chat) => format!(
+                "side-chat:{}:{}:{}:{}:{}:{}",
+                side_chat.id,
+                side_chat.title,
+                side_chat.busy(),
+                side_chat.needs_approval,
+                side_chat.unread,
+                ago(side_chat.updated_at)
+            ),
             Self::Agent(agent) => format!(
                 "agent:{}:{}:{:?}:{:?}:{:?}:{}:{:?}:{}:{}:{}:{}:{}",
                 agent.id,
@@ -1943,6 +2018,72 @@ fn ended_header(count: usize, failed: usize, shown: bool, cx: &App) -> Stateful<
                         .text_color(c.muted_stronger_foreground),
                 ),
         )
+}
+
+/// Over the thread's side chats: how many there are.
+fn side_chats_header(count: usize, cx: &App) -> Div {
+    let c = colors(cx);
+    div()
+        .mt(px(6.))
+        .px(px(10.))
+        .py(px(super::ROW_MARGIN))
+        .h(px(ControlSize::Regular.height() + 2. * super::ROW_MARGIN))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_size(TextSize::Xs)
+        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(c.foreground).child("Side chats"))
+        .child(div().text_color(c.muted_stronger_foreground).child(count.to_string()))
+}
+
+/// A side chat of the thread: how it is doing, or when it last changed. A click opens it beside
+/// the thread.
+fn side_chat_row(side_chat: &ThreadInfo, store: &Entity<Store>, cx: &App) -> Stateful<Div> {
+    let c = colors(cx);
+    let group: SharedString = format!("side-chat-{}", side_chat.id).into();
+    let (state, said) = match side_chat.asking() {
+        Some(ask) => (AgentState::Waiting, Some(ask_label(ask).0)),
+        None if side_chat.busy() => (AgentState::Working, Some("Working")),
+        None => (AgentState::Done, None),
+    };
+    let id = side_chat.id.clone();
+    div()
+        .id(group.clone())
+        .group(group.clone())
+        .relative()
+        .px(px(10.))
+        .py(px(8. + super::ROW_MARGIN))
+        .child(light(group, Radius::MD, edges(super::ROW_MARGIN, 0., super::ROW_MARGIN, 0.), false, cx))
+        .child(
+            div()
+                .relative()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(AgentAvatar::new(Some(side_chat.agent)).state(state))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(TextSize::Sm)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c.foreground)
+                        .truncate()
+                        .child(side_chat.title.clone()),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(TextSize::Xs)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(match said {
+                            Some(_) => state_color(state, c),
+                            None => c.muted_stronger_foreground,
+                        })
+                        .child(said.map_or_else(|| ago(side_chat.updated_at), str::to_string)),
+                ),
+        )
+        .on_click(act(store, move |store, cx| store.open_side_chat(id.clone(), cx)))
 }
 
 /// Around the agent opened last, inset as the row's light is.
@@ -2182,12 +2323,15 @@ impl Render for RightPanelView {
         let unavailable = store.panel_unavailable();
         let target = store.panel_target();
         let active = store.panel_tabs().active;
-        // The agents and the media are the thread's own, kept with it, so they show while the
-        // server is away too.
+        // The agents, the side chats and the media are the thread's own, kept with it, so they show
+        // while the server is away too.
+        let side_chat = active.as_ref().and_then(PanelTab::side_chat).map(str::to_string);
         let content: AnyElement = if active == Some(PanelTab::Agents) && target.is_some() {
             self.agents_surface(cx)
         } else if active == Some(PanelTab::Media) && target.is_some() {
             self.media_tab(cx)
+        } else if let Some(thread_id) = side_chat.filter(|_| target.is_some()) {
+            self.side_chat_tab(thread_id, window, cx)
         } else if let Some(reason) = unavailable {
             Self::message(reason, false, cx)
         } else if let Some(target) = target {
@@ -2211,7 +2355,7 @@ impl Render for RightPanelView {
                     let PanelTab::RicracIssue { workspace, id, .. } = tab.clone() else { unreachable!() };
                     self.ricrac_tab(tab, workspace, Some(id), window, cx)
                 }
-                Some(PanelTab::Blank(_)) | None => self.launcher(&target, window, cx),
+                Some(PanelTab::Blank(_) | PanelTab::SideChat(_)) | None => self.launcher(&target, window, cx),
             }
         } else {
             div().into_any_element()

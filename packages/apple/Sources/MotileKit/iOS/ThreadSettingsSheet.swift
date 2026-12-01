@@ -5,6 +5,7 @@ import SwiftUI
 /// the agent may do without asking, how full its context is and where the thread works.
 struct ThreadSettingsSheet: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.composerScope) private var scope
     @Environment(\.surface) private var surface
     /// The accounts whose models are listed. The others are only their names until they are tapped.
     @State private var listed: Set<String> = []
@@ -20,8 +21,8 @@ struct ThreadSettingsSheet: View {
             List {
                 models
                 options
-                context(store.composerContextFill)
-                if let project = store.composerProject {
+                context(store.composerContextFill(scope))
+                if let project = store.composerProject(scope) {
                     workspace(project)
                 }
             }
@@ -33,17 +34,17 @@ struct ThreadSettingsSheet: View {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
             }
             .navigationDestination(isPresented: $tmpReasoning) {
-                if let model = store.composerModel {
+                if let model = store.composerModel(scope) {
                     ChoiceList(
-                        title: "Reasoning", options: model.effortChoices, chosen: store.composerEffort ?? "", label: ComposerView.effortLabel,
+                        title: "Reasoning", options: model.effortChoices, chosen: store.composerEffort(scope) ?? "", label: ComposerView.effortLabel,
                         symbol: ComposerView.effortSymbol
-                    ) { store.setEffort($0) }
+                    ) { store.setEffort($0, in: scope) }
                     .glassBackButton()
                 }
             }
             .onAppear { tmpReasoning = UserDefaults.standard.bool(forKey: "tmpReasoning") }
             .navigationDestination(isPresented: $store.showsBranches) {
-                if let project = store.composerProject {
+                if let project = store.composerProject(scope) {
                     BranchPicker(project: project, base: store.draftUsesWorktree ? store.draftBase : nil)
                         .glassBackButton()
                 }
@@ -51,21 +52,21 @@ struct ThreadSettingsSheet: View {
         }
         .presentationDragIndicator(.visible)
         .onAppear {
-            listed = Set([store.composerAccount?.id].compactMap { $0 })
-            agent = store.composerModel?.agent
+            listed = Set([store.composerAccount(scope)?.id].compactMap { $0 })
+            agent = store.composerModel(scope)?.agent
         }
         .onChange(of: store.composerPickerJump) { _, jump in
             guard let jump else { return }
             store.composerPickerJump = nil
-            let rows = store.composerChoices.filter { listed.contains($0.account.id) }
+            let rows = store.composerChoices(scope).filter { listed.contains($0.account.id) }
                 .flatMap { choice in choice.models.map { (choice.account, $0) } }
             guard rows.indices.contains(jump) else { return }
-            store.setModel(rows[jump].1, account: rows[jump].0)
+            store.setModel(rows[jump].1, account: rows[jump].0, in: scope)
         }
         .onChange(of: store.composerPickerProviderStep) { _, step in
             guard let step else { return }
             store.composerPickerProviderStep = nil
-            let choices = store.composerChoices.filter { !$0.models.isEmpty }
+            let choices = store.composerChoices(scope).filter { !$0.models.isEmpty }
             let agents = Agent.allCases.filter { agent in choices.contains { $0.account.agent == agent } }
             guard !agents.isEmpty else { return }
             let index = agent.flatMap { agents.firstIndex(of: $0) }
@@ -78,15 +79,15 @@ struct ThreadSettingsSheet: View {
     }
 
     @ViewBuilder private var models: some View {
-        let current = store.composerModel
-        let account = store.composerAccount
-        ForEach(store.composerChoices, id: \.account.id) { choices in
+        let current = store.composerModel(scope)
+        let account = store.composerAccount(scope)
+        ForEach(store.composerChoices(scope), id: \.account.id) { choices in
             let id = choices.account.id
             if !choices.models.isEmpty {
                 Section {
                     ForEach(listed.contains(id) ? choices.models : []) { model in
                         Button {
-                            store.setModel(model, account: choices.account)
+                            store.setModel(model, account: choices.account, in: scope)
                         } label: {
                             HStack {
                                 Text(model.shortName)
@@ -118,7 +119,7 @@ struct ThreadSettingsSheet: View {
                                         Text(verbatim: name)
                                             .truncationMode(.middle)
                                     }
-                                    if let next = store.composerServer?.nextAccounts[id] {
+                                    if let next = store.composerServer(scope)?.nextAccounts[id] {
                                         Text(verbatim: " · ")
                                             .foregroundStyle(Color.themeMutedStrongerForeground)
                                         Text(verbatim: next)
@@ -131,7 +132,7 @@ struct ThreadSettingsSheet: View {
                                 Image(.chevronDown, size: .sm)
                                     .rotationEffect(.degrees(listed.contains(id) ? 180 : 0))
                             }
-                            if let windows = store.composerServer?.accountLimits[id], !windows.isEmpty {
+                            if let windows = store.composerServer(scope)?.accountLimits[id], !windows.isEmpty {
                                 LimitPills(windows: windows)
                                     .padding(.bottom, 8)
                             }
@@ -148,34 +149,34 @@ struct ThreadSettingsSheet: View {
 
     private var options: some View {
         Section {
-            if let model = store.composerModel, !model.efforts.isEmpty {
-                let effort = store.composerEffort ?? ""
+            if let model = store.composerModel(scope), !model.efforts.isEmpty {
+                let effort = store.composerEffort(scope) ?? ""
                 NavigationLink {
                     ChoiceList(
                         title: "Reasoning", options: model.effortChoices, chosen: effort, label: ComposerView.effortLabel,
                         symbol: ComposerView.effortSymbol
-                    ) { store.setEffort($0) }
+                    ) { store.setEffort($0, in: scope) }
                     .glassBackButton()
                 } label: {
                     LabeledContent("Reasoning") { SymbolValue(ComposerView.effortLabel(effort), symbol: ComposerView.effortSymbol(effort)) }
                 }
             }
-            if let model = store.composerModel, model.contexts.count > 1, let context = store.composerContext {
+            if let model = store.composerModel(scope), model.contexts.count > 1, let context = store.composerContext(scope) {
                 Picker(
                     "Context window",
-                    selection: Binding(get: { context.model }, set: { id in model.contexts.first { $0.model == id }.map(store.setContext) })
+                    selection: Binding(get: { context.model }, set: { id in model.contexts.first { $0.model == id }.map { store.setContext($0, in: scope) } })
                 ) {
                     ForEach(model.contexts) { Text($0.label).tag($0.model) }
                 }
                 .tint(Color.themePrimary)
             }
             NavigationLink {
-                ChoiceList(title: "Access", options: Access.allCases, chosen: store.composerAccess, label: \.label, symbol: \.symbol) {
-                    store.setAccess($0)
+                ChoiceList(title: "Access", options: Access.allCases, chosen: store.composerAccess(scope), label: \.label, symbol: \.symbol) {
+                    store.setAccess($0, in: scope)
                 }
                 .glassBackButton()
             } label: {
-                LabeledContent("Access") { SymbolValue(store.composerAccess.label, symbol: store.composerAccess.symbol) }
+                LabeledContent("Access") { SymbolValue(store.composerAccess(scope).label, symbol: store.composerAccess(scope).symbol) }
             }
         } header: {
             Text("Options")

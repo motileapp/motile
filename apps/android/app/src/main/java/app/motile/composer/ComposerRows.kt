@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import app.motile.LocalStore
+import app.motile.core.LocalComposerScope
 import app.motile.theme.ControlSize
 import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
@@ -88,10 +89,12 @@ fun ComposerTouchControls(collapsed: Boolean) {
 @Composable
 private fun Settings() {
     val store = LocalStore.current
-    val short = store.composerModel?.shortName ?: store.composerModelLabel
+    val scope = LocalComposerScope.current
+    val label = store.composerModelLabel(scope)
+    val short = store.composerModel(scope)?.shortName ?: label
     FirstThatFits(
         Modifier,
-        { SettingsButton(store.composerModelLabel, effortShown = true, server = true) },
+        { SettingsButton(label, effortShown = true, server = true) },
         { SettingsButton(short, effortShown = true, server = true) },
         { SettingsButton(short, effortShown = true, server = false) },
         { SettingsButton(short, effortShown = false, server = false) },
@@ -101,16 +104,17 @@ private fun Settings() {
 @Composable
 private fun SettingsButton(title: String, effortShown: Boolean, server: Boolean) {
     val store = LocalStore.current
-    val model = store.composerModel
-    val effort = store.composerEffort?.takeIf { effortShown && it.isNotEmpty() }?.let(::effortSymbol)
+    val scope = LocalComposerScope.current
+    val model = store.composerModel(scope)
+    val effort = store.composerEffort(scope)?.takeIf { effortShown && it.isNotEmpty() }?.let(::effortSymbol)
     val logo: (@Composable () -> Unit)? = model?.let { { AgentIcon(it.agent) } }
-    val fill = store.composerContextFill
+    val fill = store.composerContextFill(scope)
     val ring: (@Composable () -> Unit)? = fill.usedPercent?.let { { ContextRing(it, fill.tone.color, ControlSize.Regular.smallSymbol) } }
     Box(Modifier.semantics { contentDescription = "Thread settings" }) {
         ActionButton(
-            title, picture = logo, detail = effort, detailMark = ring, place = store.composerServer?.shortName?.takeIf { server }, proxied = store.composerProxied,
-            pinned = store.composerPinned, variant = ButtonVariant.Ghost, gap = 5.dp,
-        ) { store.showsThreadSettings = true }
+            title, picture = logo, detail = effort, detailMark = ring, place = store.composerServer(scope)?.shortName?.takeIf { server },
+            proxied = store.composerProxied(scope), pinned = store.composerPinned(scope), variant = ButtonVariant.Ghost, gap = 5.dp,
+        ) { store.openThreadSettings(scope) }
     }
 }
 

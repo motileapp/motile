@@ -25,6 +25,9 @@ pub struct Outgoing {
     pub text: String,
     pub attachments: Vec<String>,
     pub now: bool,
+    /// The side chats of the thread it points the agent at.
+    #[serde(default)]
+    pub side_chats: Vec<String>,
     /// What the client shows of it, as the client gave it.
     pub shown: Value,
     pub sent_at: f64,
@@ -45,6 +48,7 @@ impl Outgoing {
             now: self.now,
             context: None,
             message_id: Some(self.id.clone()),
+            side_chats: self.side_chats.clone(),
         }
     }
 
@@ -141,6 +145,7 @@ mod tests {
             text: "Hello".to_string(),
             attachments: Vec::new(),
             now: false,
+            side_chats: Vec::new(),
             shown: Value::Null,
             sent_at: 0.0,
             tries: 0,

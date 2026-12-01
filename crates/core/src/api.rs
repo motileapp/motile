@@ -222,6 +222,10 @@ pub enum Command {
         project_id: String,
         account: String,
         before_cursor: String,
+        /// The thread the composer writes in. `/side` and `/btw` are offered in a thread that can
+        /// have side chats, and a word that starts with `@` lists its side chats.
+        #[serde(default)]
+        thread_id: Option<String>,
     },
     /// Has the skills of the project's agents listed ahead of the composer's menu, which then
     /// opens with them at once. Answers once they are.
@@ -244,7 +248,12 @@ pub enum Command {
     },
     /// Sends the message with `attachments`, the paths `upload` answered with. Answers with
     /// `thread_id`. With `now`, a turn that runs takes the message at once instead of the next
-    /// turn starting with it.
+    /// turn starting with it. With `side_chat_of`, the message starts a side chat of that thread,
+    /// as `/side <question>` or `/btw <question>` sent in the thread does; the answer then says
+    /// `side_chat_of`, and without a question has no `message_id`: the side chat waits for one.
+    /// A side chat's first message may give `new_thread`, the settings it starts with; without it,
+    /// it starts with its parent's. `side_chats` are side chats of the thread the message points
+    /// its agent at.
     /// Keeps the message in the outbox and answers with its `message_id` at once; the core sends
     /// it as soon as its server is connected, and again after a lost connection or a restart, until
     /// its server has it. `sent` and `unsent` say how it went, `outbox` what still waits.
@@ -260,6 +269,10 @@ pub enum Command {
         /// What the client shows of the message while it travels, kept with it as given.
         #[serde(default)]
         shown: Value,
+        #[serde(default)]
+        side_chat_of: Option<String>,
+        #[serde(default)]
+        side_chats: Vec<String>,
     },
     /// Sends a file of this device to the server, for a message to be sent with. Answers with
     /// its `path` there, and for an image or a video with `media`, the name the `media` command
@@ -1190,6 +1203,9 @@ pub struct Children {
     /// What stopping the thread asks first while they work: "Stop 1 agent?", "Stop 3 agents?".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_question: Option<String>,
+    /// A side chat of the thread works. Its agents aren't the thread's, and stopping it leaves them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub side_chats_work: bool,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]

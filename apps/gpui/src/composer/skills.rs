@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::{Composer, strips};
-use crate::store::skills::{SkillPick, SkillRow, SkillSpan, skill_word};
+use crate::store::skills::{PickKind, SkillPick, SkillRow, SkillSpan, skill_word};
 use crate::theme::{self, IconSize, Layer, Radius, Surface, colors};
 use crate::ui::parts::{hidden_edges, with_edge_fades};
 use crate::ui::{Chip, Spinner, icons, skill_chip};
@@ -61,7 +61,8 @@ impl Composer {
             return;
         }
         self.skills.reported = Some(before.clone());
-        self.store.update(cx, |store, cx| store.read_skill_menu(&before, cx));
+        let scope = self.scope.clone();
+        self.store.update(cx, |store, cx| store.read_skill_menu(&scope, &before, cx));
     }
 
     /// The text before the cursor, while it is typed in.
@@ -77,7 +78,12 @@ impl Composer {
     /// Another text was put in the composer: its menu closes, and its `$name`s become chips.
     pub(super) fn loaded_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.skills.reported = Some(self.typed(window, cx));
-        self.store.update(cx, |store, cx| store.close_skill_menu(cx));
+        let scope = self.scope.clone();
+        self.store.update(cx, |store, cx| {
+            if store.skills.scope == scope {
+                store.close_skill_menu(cx);
+            }
+        });
         self.chipify(true, window, cx);
     }
 
@@ -98,9 +104,9 @@ impl Composer {
     /// `at_end` the one that ends the text too.
     fn chipify(&mut self, at_end: bool, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.text.read(cx).value().to_string();
-        let (text, handle) = (self.text.downgrade(), window.window_handle());
+        let (text, handle, scope) = (self.text.downgrade(), window.window_handle(), self.scope.clone());
         self.store.update(cx, |store, _| {
-            store.read_skill_spans(asked.clone(), move |spans, cx| {
+            store.read_skill_spans(&scope, asked.clone(), move |spans, cx| {
                 let Some(text) = text.upgrade() else { return };
                 let _ = handle.update(cx, |_, window, cx| put_chips(&text, &asked, spans, at_end, window, cx));
             })
@@ -110,22 +116,39 @@ impl Composer {
     /// Puts what the store says in the text: the skill picked, and keeps the lit row in sight.
     pub(super) fn follow_skills(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let skills = &self.store.read(cx).skills;
+        if skills.scope != self.scope {
+            return;
+        }
         let (pick, highlight) = (skills.pick.clone(), skills.highlight);
         if highlight != self.skills.lit {
             self.skills.lit = highlight;
             self.skills.scroll.scroll_to_item(highlight, ScrollStrategy::Nearest);
         }
-        let Some(pick) = pick.filter(|pick| pick.id != self.skills.picked) else { return };
+        let Some(pick) = pick.filter(|pick| pick.id != self.skills.picked && pick.scope == self.scope) else { return };
         self.skills.picked = pick.id;
         self.put(pick, window, cx);
     }
 
-    /// Puts the picked skill in place of the word typed before the cursor, with a space after.
+    /// Puts the picked skill in place of the word typed before the cursor, with a space after: a
+    /// skill as its chip, a command as its words, and a side chat as nothing, which the message
+    /// points at instead.
     fn put(&mut self, pick: SkillPick, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| {
             let Some(typed) = skill_word(&text.value(), text.cursor()) else { return };
-            if text.replace_range_with_token(typed, token(&pick.name, pick.label), window, cx).is_ok() {
-                text.insert(" ", window, cx);
+            match pick.kind {
+                PickKind::Skill => {
+                    if text.replace_range_with_token(typed, token(&pick.name, pick.label), window, cx).is_ok() {
+                        text.insert(" ", window, cx);
+                    }
+                }
+                PickKind::Command => {
+                    text.set_selected_range(typed, cx);
+                    text.replace(format!("/{} ", pick.name), window, cx);
+                }
+                PickKind::SideChat => {
+                    text.set_selected_range(typed, cx);
+                    text.replace("", window, cx);
+                }
             }
         });
     }
@@ -136,9 +159,10 @@ impl Composer {
     pub(super) fn skill_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let skills = &self.store.read(cx).skills;
-        let content = match &skills.menu {
+        let ours = skills.scope == self.scope;
+        let content = match skills.menu.as_ref().filter(|_| ours) {
             Some(menu) => Some(self.skill_list(Rc::new(menu.rows.clone()), skills.highlight, cx)),
-            None if skills.loading => Some(loading_row(cx)),
+            None if ours && skills.loading => Some(loading_row(cx)),
             None => None,
         };
         let strip = content.map(|content| {

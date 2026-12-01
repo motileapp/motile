@@ -116,13 +116,16 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 ### apps/server
 
 - `hub.rs`, `hub/`: the live state of every thread. `hub/children.rs` is the agents an agent
-  starts, `hub/threads.rs` the motile tools that find and change threads.
+  starts, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
+  side chats the user starts beside a thread, and `side_chats.rs` what a message pointing at one
+  tells its agent.
 - `mcp.rs`: the `motile` MCP server the agents call.
 - `alerts.rs`: which changes of a thread alert the user, sent to the connected clients and pushed
   to the phones, and what its agents do, for the Live Activities.
 - `agents/`: running Claude Code and Codex and parsing what they say.
 - `agent_accounts.rs`, `sign_in.rs`: the agents' accounts and signing them in.
-- `handoff.rs`: what an agent is told of a thread that went on without it.
+- `handoff.rs`: what an agent is told of a thread that went on without it, and what a side chat
+  is told of its thread when it doesn't go on from the thread's session.
 - `actors.rs`: who took each action in a thread, and labelling the ones from before.
 - `store.rs`: SQLite. `sync.rs`: the change log and the copies of other servers' logs.
 - `activity.rs`, `search.rs`, `pricing.rs`, `limits.rs`: the activity, message search, prices and
@@ -391,6 +394,8 @@ clients. It replays the recorded output in `fixtures/` or makes up a turn, depen
 | "ask an agent to change the settings" | Starts an agent that asks before it edits `.claude/settings.json` under any access; told it waits, allows it through `approve_agent` (Claude Code) |
 | "ask a background agent" | Starts an agent in the background and ends its turn while it works; once the agent reports, wakes by itself and says what it found (Claude Code) |
 | "look over" | Reads greet.py and runs the tests, a step every `FAKE_AGENT_CHILD_STEP` seconds, and says what it would change |
+| A side chat's first turn (`/side <question>`) | Reads its main thread with `read_thread` and answers about it without going on with its task (Claude Code) |
+| A message that points at a side chat (Add to chat) | Reads the side chat with `read_thread` and says what it will do (Claude Code) |
 | "run the workflow" | Runs a workflow of two phases, whose last agent fails (Claude Code) |
 | "wait for more" | Sent now while it writes, waits for the next message sent now, which stops it before its answer, so it is never repeated (Claude Code) |
 | "too late" | Sent while it works, is refused once the turn ends, as a steer that comes as the turn ends is (Codex) |

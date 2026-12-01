@@ -6,8 +6,12 @@ import UniformTypeIdentifiers
 /// and how much the agent may do without asking are under the text, and a strip below says where
 /// the thread works: the server, the folder and the branch. On iOS all of that is in the thread's
 /// settings, which the model's name opens, and the composer is one line until it is written in.
+///
+/// A side chat in the right panel has the same composer, writing in the side chat, without the
+/// strip of where it works, which is its thread's.
 struct ComposerView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.composerScope) private var scope
     @State private var textHeight: CGFloat = ComposerTextView.minimumHeight
     /// Counts up when the composer is pressed beside its text, which then takes the keyboard.
     @State private var pressed = 0
@@ -35,7 +39,7 @@ struct ComposerView: View {
             box
                 .zIndex(1)
             #if os(macOS)
-            if let project = store.composerProject {
+            if scope == .main, let project = store.composerProject {
                 ContextStrip(project: project, server: store.server(project.serverID))
             }
             #endif
@@ -57,15 +61,18 @@ struct ComposerView: View {
         }
         .composerOutlineShadow()
         .frame(maxWidth: Theme.composerWidth)
-        .task(id: store.draftWorktreeKey) { store.readWorktreeStart(fetch: true) }
+        .task(id: store.draftWorktreeKey) { if scope == .main { store.readWorktreeStart(fetch: true) } }
         .task(id: store.composerSkillsKey) { store.prefetchSkills() }
-        .onChange(of: store.draftKey) { store.closeSkillMenu() }
-        .onChange(of: store.composerProject?.git) { store.readWorktreeStart(fetch: false) }
+        .onChange(of: store.composerKey(scope)) { store.closeSkillMenu() }
+        .onChange(of: store.composerProject?.git) { if scope == .main { store.readWorktreeStart(fetch: false) } }
     }
 
     @ViewBuilder private var topStrip: some View {
-        if store.selectedThread != nil, let approval = store.activity.approvals.first {
-            WaitingStrip(approval: approval, count: store.activity.approvals.count)
+        let activity = store.composerActivity(scope)
+        if store.composerThread(scope) != nil, let approval = activity.approvals.first {
+            WaitingStrip(approval: approval, count: activity.approvals.count)
+        } else if scope != .main {
+            EmptyView()
         } else if let children = store.selectedThread?.children, let first = children.waiting.first,
                   let text = children.waitingText {
             ChildrenStrip(text: text, first: first, count: children.waiting.count)
@@ -75,24 +82,27 @@ struct ComposerView: View {
             monitoringStrip
         } else if let thread = store.selectedThread, let children = thread.children, let text = children.runningText {
             agentsStrip(text, children: children, stops: thread.waitsOnAgents && !store.activity.running)
+        } else if let sideChat = store.sideChatToShow {
+            SideChatStrip(sideChat: sideChat)
         }
     }
 
     private var skillMenuOpen: Bool {
-        store.skillMenu != nil || store.skillMenuLoading
+        store.skillMenuScope == scope && (store.skillMenu != nil || store.skillMenuLoading)
     }
 
     private var box: some View {
         @Bindable var store = store
+        let scope = scope
         let text = ComposerTextView(
-            text: $store.draft,
+            text: Binding { store.draft(scope) } set: { store.setDraft($0, in: scope) },
             height: $textHeight,
             placeholder: placeholder,
-            focusKey: "\(store.draftKey)#\(store.composerFocus)#\(pressed + store.composerPress)",
-            onSubmit: { store.send() },
-            onFiles: { store.attach($0) },
-            onFileDrag: { store.composerDropTargeted = $0 },
-            skills: store.skillTyping
+            focusKey: store.composerFocusKey(scope, pressed: pressed),
+            onSubmit: { store.send(in: scope) },
+            onFiles: { store.attach($0, in: scope) },
+            onFileDrag: { if scope == .main { store.composerDropTargeted = $0 } },
+            skills: store.skillTyping(scope)
         )
         return VStack(alignment: .leading, spacing: 0) {
             #if os(macOS)
@@ -106,13 +116,15 @@ struct ComposerView: View {
             .background { typingArea }
 
             ViewThatFits(in: .horizontal) {
-                controls(settingsLabels: true, modelLabel: true)
-                controls(settingsLabels: false, modelLabel: true)
-                controls(settingsLabels: false, modelLabel: false)
+                controls(.all)
+                controls(.noAccess)
+                controls(.noEffort)
+                controls(.shortModel)
+                controls(.symbols)
             }
             #else
             aboveText
-            let collapsed = !(ownsKeyboard && keyboardShown || keyless) && store.draft.isEmpty && store.attachments.isEmpty
+            let collapsed = !(ownsKeyboard && keyboardShown || keyless) && store.draft(scope).isEmpty && store.attachments(scope).isEmpty
             ComposerRows(collapsed: collapsed) {
                 text
                     .reporting(focus: $focused)
@@ -152,18 +164,29 @@ struct ComposerView: View {
     #endif
 
     @ViewBuilder private var aboveText: some View {
-        if let thread = store.selectedThread, thread.isArchived {
+        if scope != .main {
+            if !store.attachments(scope).isEmpty { attachments }
+        } else if let thread = store.selectedThread, thread.isArchived {
             putAwayBanner(.archived, title: "Archived", action: "Unarchive") { store.setArchived([thread.id], archived: false) }
         } else if let thread = store.selectedThread, let until = thread.snoozedUntil, thread.section == .snoozed {
             putAwayBanner(.snoozed, title: "Snoozed until \(Time.stamp(until))", action: "Wake") { store.wake([thread.id]) }
         }
-        if let from = store.selectedDraft?.from {
+        if scope == .main, let from = store.selectedDraft?.from {
             ContinuedThreadChip(from: from)
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
         }
-        if !store.attachments.isEmpty {
+        if scope == .main, !store.attachments.isEmpty {
             attachments
+        }
+        if scope == .main, !store.composerMentions.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(store.composerMentions) { SideChatMentionChip(mention: $0) }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+            }
         }
     }
 
@@ -247,14 +270,15 @@ struct ComposerView: View {
     private static let agentsButtonLead = ControlSize.regular.padding - ControlSize.regular.symbolOutset
 
     private var placeholder: String {
-        guard let server = store.composerServer else { return "Ask anything" }
-        if store.selectedThread?.isArchived == true { return "Message to bring it back" }
-        if store.selectedThread?.section == .snoozed { return "Message to wake it" }
+        guard let server = store.composerServer(scope) else { return "Ask anything" }
+        let thread = store.composerThread(scope)
+        if thread?.isArchived == true { return "Message to bring it back" }
+        if thread?.section == .snoozed { return "Message to wake it" }
         if server.state != .connected { return "Waiting for \(server.shortName)" }
         if server.models.isEmpty && server.known { return "Install Claude Code or Codex" }
-        if store.asking != nil { return "Type your own answer" }
-        if store.activity.running { return "Send a follow-up" }
-        return "Ask anything"
+        if store.asking(scope) != nil { return "Type your own answer" }
+        if store.composerActivity(scope).running { return "Send a follow-up" }
+        return scope == .main ? "Ask anything" : "Ask on the side"
     }
 
     /// How far the archived or snoozed banner's round button stands from the composer's top and side.
@@ -284,7 +308,7 @@ struct ComposerView: View {
     private var attachments: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .bottom, spacing: 8) {
-                let pictured = store.attachments.filter(\.pictured)
+                let pictured = store.attachments(scope).filter(\.pictured)
                 ForEach(pictured) { attachment in
                     AttachmentTile(attachment: attachment) {
                         let viewable = pictured.filter { $0.viewed != nil }
@@ -292,7 +316,7 @@ struct ComposerView: View {
                         store.view(viewable.compactMap(\.viewed), at: index)
                     }
                 }
-                ForEach(store.attachments.filter { !$0.pictured }) { attachment in
+                ForEach(store.attachments(scope).filter { !$0.pictured }) { attachment in
                     AttachmentFileTile(attachment: attachment)
                 }
             }
@@ -334,12 +358,12 @@ struct ComposerView: View {
     /// other. When it is too narrow for all of it, the effort and the access are only their
     /// icons, then the model too. The space between its controls and around them
     /// is their margins, so each takes clicks up to the next one and to the composer's edges.
-    private func controls(settingsLabels: Bool, modelLabel: Bool) -> some View {
+    private func controls(_ fit: ComposerSettingsFit) -> some View {
         HStack(spacing: 0) {
             ActionButton(icon: .plus, help: "Attach files", symbolSize: .lg, round: true, tint: .themeForeground, margin: Self.margin(leading: Self.edge)) { chooseFiles() }
             typingArea
                 .frame(minWidth: 10, maxWidth: .infinity, maxHeight: .infinity)
-            ComposerSettings(labeled: settingsLabels, modelLabeled: modelLabel)
+            ComposerSettings(fit: fit)
             ComposerSendButtons()
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -350,7 +374,7 @@ struct ComposerView: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK else { return }
-        store.attach(panel.urls)
+        store.attach(panel.urls, in: scope)
     }
     #endif
 }
@@ -361,12 +385,13 @@ struct ComposerView: View {
 /// sending signals.
 struct ComposerSendButtons: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.composerScope) private var scope
     @AppStorage(AppStore.steersKey) private var steers = AppStore.steersByDefault
 
     var body: some View {
-        let running = store.activity.running && store.selectedThread != nil
-        let sends = !running || store.hasMessage
-        let state = store.composerServer?.state
+        let running = store.composerActivity(scope).running && store.composerThread(scope) != nil
+        let sends = !running || store.hasMessage(scope)
+        let state = store.composerServer(scope)?.state
         let connecting = state == .connecting || state == .disconnected
         HStack(spacing: 0) {
             if running {
@@ -376,20 +401,20 @@ struct ComposerSendButtons: View {
                     help: store.shortcuts.help("Stop", "thread.stop"), variant: waits ? .waiting : .danger, round: true,
                     signals: waits, glass: true, margin: ComposerView.margin(leading: 4, trailing: sends ? 4 : ComposerView.edge)
                 ) {
-                    store.stop()
+                    store.stop(scope)
                 }
                 .disabled(state != .connected)
                 .accessibilityLabel("Stop")
             }
             if sends {
                 ActionButton(
-                    icon: .arrowUp, help: store.attachmentsHold ?? (running ? whileRunning : "Send"), variant: connecting ? .waiting : .primary,
+                    icon: .arrowUp, help: store.attachmentsHold(scope) ?? (running ? whileRunning : "Send"), variant: connecting ? .waiting : .primary,
                     symbolSize: .md, round: true, signals: connecting, glass: true, margin: ComposerView.margin(leading: 4, trailing: ComposerView.edge)
                 ) {
-                    store.send()
+                    store.send(in: scope)
                 }
                 .menu(running ? [alternate] : [])
-                .disabled(!store.canSend)
+                .disabled(!store.canSend(scope))
                 .accessibilityLabel("Send")
             }
         }
@@ -397,7 +422,7 @@ struct ComposerSendButtons: View {
 
     /// Sends this once the other way, as the keys in `whileRunning` do.
     private var alternate: MenuItem {
-        MenuItem(steers ? "Queue" : "Steer", symbol: steers ? .clock : .zap) { store.send(alternate: true) }
+        MenuItem(steers ? "Queue" : "Steer", symbol: steers ? .clock : .zap) { store.send(alternate: true, in: scope) }
     }
 
     /// What sending does while the agent works, and the keys that do the other.

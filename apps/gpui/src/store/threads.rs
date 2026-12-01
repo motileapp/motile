@@ -11,8 +11,8 @@ use motile_protocol::wire::{
 };
 
 use super::{
-    Continuation, CustomSnooze, PanelPage, Selection, SendingDraft, StopQuestion, Store, ThreadDraft, UndoKind,
-    UndoNotice, shown_files,
+    ComposerScope, Continuation, CustomSnooze, PanelPage, Selection, SendingDraft, StopQuestion, Store, ThreadDraft,
+    UndoKind, UndoNotice, shown_files,
 };
 use crate::models::*;
 use crate::panel::state::PanelTab;
@@ -77,6 +77,7 @@ impl Store {
     pub(super) fn remove_thread(&mut self, id: &str, cx: &mut Context<Self>) {
         self.set_thread(None, id);
         self.forget_tabs(id);
+        self.forget_side_chat_tab(id);
         if self.selection == Selection::Thread(id.to_string()) {
             self.open_empty_draft(cx);
         }
@@ -89,6 +90,7 @@ impl Store {
         if new == self.selection && !reopens {
             return;
         }
+        self.leave_side_chat(cx);
         self.close_find(cx);
         if let Some(open) = self.open_thread_id.take() {
             self.keep_place(open.clone(), None, cx);
@@ -277,62 +279,27 @@ impl Store {
         self.open_empty_draft(cx);
     }
 
-    pub fn can_send(&self) -> bool {
-        if let Some(asking) = self.asking() {
-            return self.composer_server().is_some_and(|server| server.connected()) && self.can_go_on(asking);
+    /// Sends what the open thread's or draft's composer holds.
+    pub(super) fn send_in_thread(&mut self, alternate: bool, cx: &mut Context<Self>) {
+        let main = ComposerScope::Main;
+        if let Some(asking) = self.asking(&main).cloned() {
+            return self.go_on(&asking);
         }
-        if self.is_sending(&self.draft_key()) {
-            return false;
-        }
-        let Some(server) = self.composer_server().filter(|server| server.connected()) else { return false };
-        if self.selected_thread().is_none()
-            && self.project(self.selected_draft().and_then(|draft| draft.project_id.as_deref())).is_none()
-        {
-            return false;
-        }
-        let attachments = self.attachments();
-        if !attachments
-            .iter()
-            .all(|attachment| attachment.state == UploadState::Ready && attachment.server_id == server.id)
-        {
-            return false;
-        }
-        self.has_message()
-    }
-
-    /// Whether the composer holds something to send, whether or not it can be sent now.
-    pub fn has_message(&self) -> bool {
-        !self.draft().trim().is_empty() || !self.attachments().is_empty()
-    }
-
-    /// Why a message with these attachments can't be sent yet.
-    pub fn attachments_hold(&self) -> Option<&'static str> {
-        let attachments = self.attachments();
-        if attachments.iter().any(|attachment| matches!(attachment.state, UploadState::Failed(_))) {
-            return Some("Try the attachment that failed again, or remove it");
-        }
-        attachments
-            .iter()
-            .any(|attachment| attachment.state != UploadState::Ready)
-            .then_some("Waiting for the attachments to upload")
-    }
-
-    /// Sends what is written. While the agent works, `alternate` sends it the other way than the
-    /// settings say: queued instead of steering, or the other way round.
-    pub fn send_message(&mut self, alternate: bool, cx: &mut Context<Self>) {
-        if self.asking().is_some() {
-            return self.go_on();
-        }
-        if !self.can_send() {
+        if !self.can_send(&main) {
             return;
         }
-        let text = self.draft().trim().to_string();
-        let attached = self.attachments();
+        let text = self.draft(&main).trim().to_string();
+        let attached = self.attachments(&main);
         let key = self.draft_key();
         let paths: Vec<String> = attached.iter().filter_map(|attachment| attachment.path.clone()).collect();
         let existing = self.selected_thread().cloned();
         let steers = existing.is_some() && self.steers() != alternate;
+        let asks_on_the_side = self.asks_on_the_side(&text);
         let command = if let Some(thread) = &existing {
+            let side_chats = match asks_on_the_side {
+                true => Vec::new(),
+                false => self.side_chat_mentions.remove(&key).unwrap_or_default(),
+            };
             Command::Send {
                 server_id: thread.server_id.clone(),
                 thread_id: Some(thread.id.clone()),
@@ -341,11 +308,13 @@ impl Store {
                 attachments: paths,
                 now: steers,
                 shown: shown_value(&attached),
+                side_chat_of: None,
+                side_chats: side_chats.into_iter().map(|mention| mention.thread_id).collect(),
             }
         } else {
             let draft = self.selected_draft().cloned();
             let project = draft.as_ref().and_then(|draft| self.project(draft.project_id.as_deref()).cloned());
-            let (Some(draft), Some(project), Some(model)) = (draft, project, self.composer_model()) else {
+            let (Some(draft), Some(project), Some(model)) = (draft, project, self.composer_model(&main)) else {
                 self.fail("No agent is installed. Install Claude Code or Codex on your server and try again.");
                 return;
             };
@@ -354,20 +323,21 @@ impl Store {
             } else {
                 None
             };
-            let account = self.composer_account().map(|account| account.id);
+            let account = self.composer_account(&main).map(|account| account.id);
             let new_thread = NewThread {
                 id: Some(draft.id.clone()),
                 project_id: project.id.clone(),
                 agent: model.agent,
                 agent_account: account,
-                model: Some(self.composer_context().map_or(model.id.clone(), |context| context.model)),
-                effort: self.composer_effort(),
+                model: Some(self.composer_context(&main).map_or(model.id.clone(), |context| context.model)),
+                effort: self.composer_effort(&main),
                 access: draft.access,
                 worktree,
                 from: draft
                     .from
                     .as_ref()
                     .map(|from| CopiedThread { origin: from.origin.clone(), thread_id: from.thread_id.clone() }),
+                side_chat_of: None,
             };
             let command = Command::Send {
                 server_id: project.server_id.clone(),
@@ -377,6 +347,8 @@ impl Store {
                 attachments: paths.clone(),
                 now: false,
                 shown: shown_value(&attached),
+                side_chat_of: None,
+                side_chats: Vec::new(),
             };
             let sending = SendingDraft {
                 text: text.clone(),
@@ -397,9 +369,12 @@ impl Store {
             });
             command
         };
-        self.set_draft(String::new());
+        self.set_draft(&main, String::new());
         self.draft_version += 1;
         self.attachments_by_key.remove(&key);
+        if asks_on_the_side {
+            return self.ask_on_the_side(command, key, text, attached);
+        }
         // The server queues what is sent while the agent works, unless the message steers it.
         let queued = existing.is_some() && self.activity.running && !steers;
         let pending = RowModel::pending(text.clone(), attached.iter().map(Attachment::attached).collect(), queued);
@@ -442,6 +417,23 @@ impl Store {
         });
     }
 
+    /// Starts a side chat of the open thread with what is written after `/side` or `/btw`, and the
+    /// files attached, and shows it beside the thread.
+    fn ask_on_the_side(&mut self, command: Command, key: String, text: String, attached: Vec<Attachment>) {
+        self.ask(command, move |store, result, cx| {
+            let error = match result {
+                Ok(answer) => return store.open_started_side_chat(&answer, &text, cx),
+                Err(error) => error,
+            };
+            store.set_text(text, &key);
+            store.draft_version += 1;
+            if !attached.is_empty() {
+                store.attachments_by_key.insert(key, attached);
+            }
+            store.fail(error);
+        });
+    }
+
     /// Takes in the core's outbox: the drafts whose first message is on its way, the drafts kept
     /// for them after a restart, and the errors of the messages that haven't reached their servers.
     pub(super) fn apply_outbox(&mut self, messages: Vec<Outgoing>, cx: &mut Context<Self>) {
@@ -452,7 +444,10 @@ impl Store {
                 self.told_outbox_errors.insert(message.id.clone(), error.clone());
                 self.error_message = Some(error.clone());
             }
-            let Some(new_thread) = &message.new_thread else { continue };
+            let Some(new_thread) = message.new_thread.as_ref().filter(|new_thread| new_thread.side_chat_of.is_none())
+            else {
+                continue;
+            };
             if !self.thread_drafts.iter().any(|draft| draft.id == message.thread_id) {
                 self.thread_drafts.push(ThreadDraft::of(&message.thread_id, new_thread));
                 self.save_thread_drafts();
@@ -490,6 +485,10 @@ impl Store {
     /// A message the core won't send goes back to where it was written, and says why.
     pub(super) fn unsent(&mut self, message: Outgoing, error: String, cx: &mut Context<Self>) {
         self.error_message = Some(error);
+        let side_chat = message.new_thread.as_ref().is_some_and(|new_thread| new_thread.side_chat_of.is_some());
+        if side_chat || self.side_chat.as_ref().is_some_and(|side_chat| side_chat.thread_id == message.thread_id) {
+            return self.unsent_side_chat(&message, cx);
+        }
         if message.new_thread.is_some() {
             self.sending_drafts.entry(message.thread_id.clone()).or_insert_with(|| SendingDraft::of(&message));
             return self.unsend(&message.thread_id, cx);
@@ -510,7 +509,7 @@ impl Store {
     }
 
     /// Puts a message back in the composer of `key`, before what was written there since.
-    fn put_back(&mut self, key: &str, message: &SendingDraft) {
+    pub(super) fn put_back(&mut self, key: &str, message: &SendingDraft) {
         let written = self.drafts.get(key).map(|text| text.trim().to_string()).unwrap_or_default();
         let text = if written.is_empty() { message.text.clone() } else { format!("{}\n\n{written}", message.text) };
         self.set_text(text, key);
@@ -635,23 +634,35 @@ impl Store {
     /// Allows or refuses a tool call the agent waits with. `answers` is what was chosen, by
     /// question, when the call asks questions.
     pub fn answer(&mut self, approval_id: &str, allow: bool, answers: HashMap<String, String>) {
-        let Some(thread) = self.changeable_thread() else { return };
+        let of_side_chat = self
+            .side_chat
+            .as_ref()
+            .filter(|side_chat| side_chat.activity.approvals.iter().any(|approval| approval.id == approval_id))
+            .and_then(|side_chat| self.threads.get(&side_chat.thread_id))
+            .filter(|thread| !self.on_removed_server(thread));
+        let Some(thread) = of_side_chat.or(self.changeable_thread()) else { return };
         let (server_id, thread_id) = (thread.server_id.clone(), thread.id.clone());
         self.request(&server_id, Request::Answer { thread_id, approval_id: approval_id.to_string(), allow, answers });
         self.question_answers.remove(approval_id);
     }
 
-    /// Gives the agent a queued message now, in the turn that runs.
-    pub fn send_now(&mut self, message_id: &str) {
-        let Some(thread) = self.changeable_thread() else { return };
+    /// Gives the agent of the thread a queued message now, in the turn that runs.
+    pub fn send_now(&mut self, thread_id: &str, message_id: &str) {
+        let Some(thread) = self.threads.get(thread_id).filter(|thread| !self.on_removed_server(thread)) else {
+            return;
+        };
         let (server_id, thread_id) = (thread.server_id.clone(), thread.id.clone());
         self.request(&server_id, Request::SendQueued { thread_id, message_id: message_id.to_string() });
     }
 
     /// Takes a queued message back into the composer of its thread, after what is written there.
-    pub fn take_back(&mut self, message_id: &str) {
-        let Some(thread) = self.changeable_thread().cloned() else { return };
-        let Some(message) = self.activity.queued.iter().find(|queued| queued.id == message_id).cloned() else { return };
+    pub fn take_back(&mut self, thread_id: &str, message_id: &str) {
+        let Some(thread) = self.threads.get(thread_id).filter(|thread| !self.on_removed_server(thread)).cloned() else {
+            return;
+        };
+        let side_chat = self.side_chat.as_ref().filter(|side_chat| side_chat.thread_id == thread_id);
+        let queued = side_chat.map_or(&self.activity.queued, |side_chat| &side_chat.activity.queued);
+        let Some(message) = queued.iter().find(|queued| queued.id == message_id).cloned() else { return };
         let key = thread.id.clone();
         let request = Request::CancelQueued { thread_id: thread.id.clone(), message_id: message_id.to_string() };
         let server_id = thread.server_id.clone();
@@ -688,6 +699,11 @@ impl Store {
             } else {
                 store.attachments_by_key.insert(key.clone(), attached);
             }
+            if let Some(side_chat) = store.side_chat.as_mut().filter(|side_chat| side_chat.thread_id == key) {
+                side_chat.version += 1;
+                side_chat.focus += 1;
+                return;
+            }
             store.draft_version += 1;
             store.composer_focus += 1;
         });
@@ -712,11 +728,11 @@ impl Store {
     /// Has the thread or the draft work with `model` under `account`. A thread that moves to an
     /// account without its session goes on in a new one, which is told what was said.
     /// The model's context window stays the one the composer had where the model offers it.
-    pub fn set_model(&mut self, model: &ModelInfo, account: &AgentAccount) {
-        let label = self.composer_context().map(|context| context.label);
+    pub fn set_model(&mut self, scope: &ComposerScope, model: &ModelInfo, account: &AgentAccount) {
+        let label = self.composer_context(scope).map(|context| context.label);
         let same = model.contexts.iter().find(|context| Some(&context.label) == label.as_ref());
         let id = same.or_else(|| model.context(None)).map_or(model.id.clone(), |context| context.model.clone());
-        let Some(thread) = self.selected_thread().cloned() else {
+        let Some(thread) = self.composer_thread(scope).cloned() else {
             let account = account.id.clone();
             self.update_draft(|draft| {
                 draft.model = Some(id);
@@ -732,7 +748,7 @@ impl Store {
             ..Default::default()
         };
         let (agent, account) = (model.agent, account.id.clone());
-        self.update_thread(&thread, change, |thread| {
+        self.update_composer_thread(scope, &thread, change, |thread| {
             thread.thread.model = Some(id);
             thread.thread.effort = effort;
             thread.thread.agent = agent;
@@ -741,33 +757,50 @@ impl Store {
     }
 
     /// Has the thread or the draft run its model with the context window.
-    pub fn set_context(&mut self, context: &ModelContext) {
+    pub fn set_context(&mut self, scope: &ComposerScope, context: &ModelContext) {
         let id = context.model.clone();
-        let Some(thread) = self.selected_thread().cloned() else {
+        let Some(thread) = self.composer_thread(scope).cloned() else {
             self.update_draft(|draft| draft.model = Some(id));
             return;
         };
         let change = ThreadChange { model: Some(id.clone()), ..Default::default() };
-        self.update_thread(&thread, change, |thread| thread.thread.model = Some(id));
+        self.update_composer_thread(scope, &thread, change, |thread| thread.thread.model = Some(id));
     }
 
-    pub fn set_effort(&mut self, effort: &str) {
+    pub fn set_effort(&mut self, scope: &ComposerScope, effort: &str) {
         let effort = effort.to_string();
-        let Some(thread) = self.selected_thread().cloned() else {
+        let Some(thread) = self.composer_thread(scope).cloned() else {
             self.update_draft(|draft| draft.effort = Some(effort));
             return;
         };
         let change = ThreadChange { effort: Some(effort.clone()), ..Default::default() };
-        self.update_thread(&thread, change, |thread| thread.thread.effort = Some(effort));
+        self.update_composer_thread(scope, &thread, change, |thread| thread.thread.effort = Some(effort));
     }
 
-    pub fn set_access(&mut self, access: Access) {
-        let Some(thread) = self.selected_thread().cloned() else {
+    pub fn set_access(&mut self, scope: &ComposerScope, access: Access) {
+        let Some(thread) = self.composer_thread(scope).cloned() else {
             self.update_draft(|draft| draft.access = access);
             return;
         };
         let change = ThreadChange { access: Some(access), ..Default::default() };
-        self.update_thread(&thread, change, |thread| thread.thread.access = access);
+        self.update_composer_thread(scope, &thread, change, |thread| thread.thread.access = access);
+    }
+
+    /// Changes the composer's thread. A side chat that hasn't started keeps the change until its
+    /// first message.
+    fn update_composer_thread(
+        &mut self,
+        scope: &ComposerScope,
+        thread: &ThreadInfo,
+        change: ThreadChange,
+        locally: impl FnOnce(&mut ThreadInfo),
+    ) {
+        if self.threads.contains_key(&thread.id) {
+            return self.update_thread(thread, change, locally);
+        }
+        if let Some(side_chat) = self.side_chat.as_mut().filter(|side_chat| side_chat.scope() == *scope) {
+            locally(&mut side_chat.settings);
+        }
     }
 
     /// Has the agent of the open thread go on with what it was doing when it was interrupted.

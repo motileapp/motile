@@ -40,6 +40,8 @@ pub struct TranscriptView {
     model: Entity<Transcript>,
     /// This transcript is the one of an agent the thread started, shown in the thread's place.
     agent: bool,
+    /// This transcript is the one of a side chat, shown in the right panel beside its parent.
+    side_chat: bool,
     /// The tool calls opened here, to show their input and output.
     expanded: HashSet<String>,
     requested_highlight: HashSet<String>,
@@ -109,6 +111,7 @@ impl TranscriptView {
             store,
             model,
             agent,
+            side_chat: false,
             expanded: HashSet::new(),
             requested_highlight: HashSet::new(),
             needs_highlight: Rc::default(),
@@ -158,6 +161,12 @@ impl TranscriptView {
                 });
             });
         });
+    }
+
+    /// The transcript of a side chat, which no find bar covers and no way back leads from.
+    pub fn of_side_chat(mut self) -> Self {
+        self.side_chat = true;
+        self
     }
 
     /// Whether the user's scroll still moves the rows, so that a press on them catches it.
@@ -257,7 +266,8 @@ impl TranscriptView {
     }
 
     fn find_cover_now(&self, cx: &App) -> f32 {
-        if !self.agent && self.store.read(cx).find.shown { crate::thread::find_bar::COVER } else { 0. }
+        let covered = !self.agent && !self.side_chat && self.store.read(cx).find.shown;
+        if covered { crate::thread::find_bar::COVER } else { 0. }
     }
 
     /// While a reply streams in, the viewport glides after the end instead of jumping to it.
@@ -655,7 +665,7 @@ impl Render for TranscriptView {
             && !self.model.read(cx).rows.is_empty()
             && self.distance_to_end(cx) >= (viewport / 2.).max(200.);
         let show_top = self.shows_top_button(cx);
-        let started_by = match self.agent {
+        let started_by = match self.agent || self.side_chat {
             true => None,
             false => self.store.read(cx).parent_thread().map(|thread| thread.id.clone()),
         };
@@ -690,6 +700,7 @@ impl Render for TranscriptView {
             agent: self.agent,
             removed,
             thread_id: model.thread_id.clone(),
+            side_chat: model.thread_id.clone().filter(|_| self.side_chat),
             found: model.found.clone(),
         };
         let needs_highlight = self.needs_highlight.clone();

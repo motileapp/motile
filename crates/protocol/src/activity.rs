@@ -48,6 +48,8 @@ pub const AGENT_TOOL: &str = "agent.";
 pub const FEATURES: &[Feature] = &[
     feature(MESSAGE, "Messages sent", Group::Threads),
     feature("thread.new", "Threads started", Group::Threads),
+    feature("thread.side_chat", "Side chats started", Group::Threads),
+    feature("message.side_chats", "Side chats added to a message", Group::Threads),
     feature("thread.archive", "Threads archived", Group::Threads),
     feature("thread.unarchive", "Threads brought back", Group::Threads),
     feature("thread.snooze", "Threads snoozed", Group::Threads),
@@ -164,7 +166,7 @@ impl Use {
 pub fn uses(request: &Request) -> Vec<Use> {
     let one = |used: Use| vec![used];
     match request {
-        Request::Send { thread_id, new_thread, now, context, .. } => {
+        Request::Send { thread_id, new_thread, now, context, side_chats, .. } => {
             let variant = match (new_thread, now, context) {
                 (Some(_), _, _) => "new",
                 (None, _, Some(_)) => "program",
@@ -175,8 +177,16 @@ pub fn uses(request: &Request) -> Vec<Use> {
             if context.is_some() {
                 used.push(Use::of("program.message").thread(thread_id.as_ref()));
             }
-            if let Some(new_thread) = new_thread {
-                used.push(Use::of("thread.new").variant(new_thread_kind(new_thread)).project(&new_thread.project_id));
+            if !side_chats.is_empty() {
+                used.push(Use::of("message.side_chats").thread(thread_id.as_ref()));
+            }
+            match new_thread {
+                Some(new_thread) if new_thread.side_chat_of.is_some() => {
+                    used.push(Use::of("thread.side_chat").thread(new_thread.side_chat_of.as_ref()))
+                }
+                Some(new_thread) => used
+                    .push(Use::of("thread.new").variant(new_thread_kind(new_thread)).project(&new_thread.project_id)),
+                None => {}
             }
             used
         }
@@ -312,6 +322,7 @@ mod tests {
             now,
             context: None,
             message_id: None,
+            side_chats: vec![],
         };
         let new = uses(&send(true, false));
         assert_eq!(

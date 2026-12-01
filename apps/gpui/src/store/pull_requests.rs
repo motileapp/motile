@@ -18,7 +18,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::panel::state::{Loaded, PanelTab, PanelTarget};
-use crate::store::Store;
+use crate::store::{ComposerScope, Store};
 use crate::theme::Colors;
 use crate::transcript::prose::{self, PreparedProse};
 
@@ -951,9 +951,9 @@ impl Store {
     /// Puts a prompt that a pull request's tab wrote in the composer, under what is there, for
     /// the user to read and send.
     pub fn hand_off(&mut self, prompt: String) {
-        let written = self.draft().trim().to_string();
+        let written = self.draft(&ComposerScope::Main).trim().to_string();
         let text = if written.is_empty() { prompt } else { format!("{written}\n\n{prompt}") };
-        self.set_draft(text);
+        self.set_draft(&ComposerScope::Main, text);
         if self.panel_maximized() {
             self.toggle_panel_maximized();
         }

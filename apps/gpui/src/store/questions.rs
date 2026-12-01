@@ -19,13 +19,6 @@ pub struct QuestionAnswers {
 }
 
 impl Store {
-    /// The tool call with questions the open thread's agent waits on. While it shows, the composer
-    /// writes the answer to its question in place of a message.
-    pub fn asking(&self) -> Option<&Waiting> {
-        self.selected_thread()?;
-        self.activity.approvals.first().filter(|approval| !approval.questions.is_empty())
-    }
-
     pub fn question_index(&self, approval: &Waiting) -> usize {
         let index = self.question_answers.get(&approval.id).map_or(0, |answers| answers.index);
         index.min(approval.questions.len().saturating_sub(1))
@@ -47,8 +40,7 @@ impl Store {
     }
 
     /// Writing chooses what is written as the answer.
-    pub(super) fn write_answer(&mut self, text: String) {
-        let Some(approval) = self.asking() else { return };
+    pub(super) fn write_answer(&mut self, approval: &Waiting, text: String) {
         if text == self.typed_answer(approval) {
             return;
         }
@@ -73,8 +65,7 @@ impl Store {
         question.multiple || answers.is_some_and(|answers| answers.written_chosen.contains(&question.text))
     }
 
-    pub fn choose_written(&mut self) {
-        let Some(approval) = self.asking() else { return };
+    pub fn choose_written(&mut self, approval: &Waiting) {
         let (id, question) = (approval.id.clone(), self.question(approval).text.clone());
         self.question_answers.entry(id).or_default().written_chosen.insert(question);
     }
@@ -90,8 +81,7 @@ impl Store {
 
     /// Chooses an option, in place of what was written when it is the only answer, which goes on to
     /// the next question once it has been seen.
-    pub fn choose(&mut self, label: String, cx: &mut Context<Self>) {
-        let Some(approval) = self.asking() else { return };
+    pub fn choose(&mut self, approval: &Waiting, label: String, cx: &mut Context<Self>) {
         let (id, question, index) =
             (approval.id.clone(), self.question(approval).clone(), self.question_index(approval));
         let advances = !question.multiple && !self.is_last_question(approval);
@@ -161,8 +151,10 @@ impl Store {
     }
 
     /// Goes on to the next question, or answers them all after the last.
-    pub fn go_on(&mut self) {
-        let Some(approval) = self.asking().filter(|approval| self.can_go_on(approval)) else { return };
+    pub fn go_on(&mut self, approval: &Waiting) {
+        if !self.can_go_on(approval) {
+            return;
+        }
         if !self.is_last_question(approval) {
             let (id, index) = (approval.id.clone(), self.question_index(approval));
             self.question_answers.entry(id).or_default().index = index + 1;
@@ -172,12 +164,20 @@ impl Store {
         self.answer(&id, true, answers);
     }
 
-    pub fn go_back(&mut self) {
-        let Some(approval) = self.asking() else { return };
+    pub fn go_back(&mut self, approval: &Waiting) {
         let (id, index) = (approval.id.clone(), self.question_index(approval));
         if index == 0 {
             return;
         }
         self.question_answers.entry(id).or_default().index = index - 1;
+    }
+
+    /// Has the composer that answers the call take the keys: the side chat's, or the thread's.
+    pub fn focus_answer(&mut self, approval: &Waiting) {
+        let side_chat = self.side_chat.as_mut().filter(|side_chat| side_chat.activity.approvals.contains(approval));
+        match side_chat {
+            Some(side_chat) => side_chat.focus += 1,
+            None => self.composer_focus += 1,
+        }
     }
 }

@@ -72,6 +72,10 @@ final class AttachedFilesView: FlippedView {
             addSubview(card)
         }
         for (card, file) in zip(cards, named) {
+            if let sideChat = file.sideChat {
+                card.show(sideChat: sideChat, title: file.name, owner: owner)
+                continue
+            }
             let download = file.download
             card.show(download ?? SentFile(id: "", bytes: file.size, alt: "", name: file.name), owner: owner, kept: download != nil)
         }

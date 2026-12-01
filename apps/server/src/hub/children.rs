@@ -108,11 +108,12 @@ impl Status {
     }
 }
 
-fn descendants_in(threads: &HashMap<String, Slot>, thread_id: &str) -> Vec<String> {
+/// The threads under `thread_id`, deepest first; with `side_chats`, its side chats and theirs too.
+fn descendants_in(threads: &HashMap<String, Slot>, thread_id: &str, side_chats: bool) -> Vec<String> {
     let mut found = Vec::new();
     for (id, slot) in threads {
-        if slot.parent.as_ref().is_some_and(|parent| parent.thread_id == thread_id) {
-            found.extend(descendants_in(threads, id));
+        if slot.parent.as_ref().is_some_and(|parent| parent.thread_id == thread_id && (side_chats || !parent.side)) {
+            found.extend(descendants_in(threads, id, side_chats));
             found.push(id.clone());
         }
     }
@@ -180,9 +181,15 @@ impl Hub {
         Some(doing(&call, &live.stored.thread.cwd))
     }
 
-    /// The threads the thread's agent started, theirs before them, deepest first.
+    /// The threads the thread's agent started and its side chats, theirs before them, deepest first.
     pub(super) fn descendants(&self, thread_id: &str) -> Vec<String> {
-        descendants_in(&self.lock_threads(), thread_id)
+        descendants_in(&self.lock_threads(), thread_id, true)
+    }
+
+    /// The threads the thread's agent started, theirs before them, deepest first: not its side
+    /// chats, which the user keeps going beside it.
+    pub(super) fn started_descendants(&self, thread_id: &str) -> Vec<String> {
+        descendants_in(&self.lock_threads(), thread_id, false)
     }
 
     /// Whether the caller's agent may drive the thread: one it started, or another of your server's
@@ -401,6 +408,7 @@ impl Hub {
             access,
             worktree,
             from: None,
+            side_chat_of: None,
         };
         let folder = (!start.worktree).then(|| own.cwd.clone());
         let mut stored = self.new_thread(new_thread, &prompt, &[], folder).await?;
@@ -408,7 +416,7 @@ impl Hub {
         let model = stored.thread.model.clone().map(|model| self.model_name(account.agent, &model).unwrap_or(model));
         let runs_on = RunsOn { model, thread_id: Some(child_id.clone()), ..self.shown_account(&child_id, &account) };
         let tool_id = self.show_started(caller, &text, role, runs_on).await?;
-        stored.thread.parent = Some(ThreadParent { thread_id: caller.to_string(), tool_id });
+        stored.thread.parent = Some(ThreadParent { thread_id: caller.to_string(), tool_id, side: false });
         stored.started_by = Some(caller.to_string());
         stored.reports = true;
         let title = start.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty());
@@ -1026,6 +1034,7 @@ impl Hub {
             by: Actor::Server { reason: ServerReason::Unknown },
             context: None,
             programs: Vec::new(),
+            side_chats: Vec::new(),
         };
         let waits = live.preparing.is_some() || live.limited();
         let Some(run) = live.run.as_ref().filter(|run| run.resting.is_none()).filter(|_| !waits) else {

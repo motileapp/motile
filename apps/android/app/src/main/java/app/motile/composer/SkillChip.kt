@@ -101,13 +101,13 @@ data class ChipRange(val start: Int, val written: String, val name: String, val 
 }
 
 /**
- * The word that ends at `cursor` when it starts with `$` or `/`, which a skill picked from the menu
- * replaces: what is typed now, which the menu may not have caught up with.
+ * The word that ends at `cursor` when it starts with `$`, `/` or `@`, which a skill or a side chat
+ * picked from the menu replaces: what is typed now, which the menu may not have caught up with.
  */
 fun skillWord(text: String, cursor: Int): IntRange? {
     if (cursor <= 0 || cursor > text.length) return null
     val space = text.substring(0, cursor).indexOfLast { it.isWhitespace() }
     val start = space + 1
-    if (start >= cursor || text[start] !in "$/") return null
+    if (start >= cursor || text[start] !in "$/@") return null
     return start until cursor
 }

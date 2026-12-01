@@ -455,7 +455,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         return items
     }
 
-    /** The threads, then the ones agents started, each saying which thread started it. */
+    /** The threads, then the ones agents started, each saying which thread started it, and the side chats, each saying whose it is. */
     private val threadItems: List<PanelItem>
         get() {
             val started = store.startedThreads.values.sortedByDescending { it.updatedAt }
@@ -465,7 +465,8 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     private fun threadItem(thread: ThreadInfo): PanelItem {
         val project = store.project(thread.projectID)
         val name = project?.name ?: thread.cwd.trimEnd('/').substringAfterLast('/')
-        val from = thread.parentID?.let { store.anyThread(it)?.title }?.let { " · from $it" } ?: ""
+        val parent = thread.parentID?.let { store.anyThread(it)?.title }
+        val from = parent?.let { if (thread.side) " · side chat of $it" else " · from $it" } ?: ""
         val waitsFor = thread.waitsFor
         val state = when {
             thread.isArchived -> "archived"
@@ -476,7 +477,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             else -> thread.interruption?.word ?: Time.ago(thread.updatedAt)
         }
         return PanelItem("thread-${thread.id}", thread.title, "$name$from · $state", PanelIcon.Project(project)) {
-            store.reveal(thread.id)
+            if (thread.side) store.openSideChat(thread.id) else store.reveal(thread.id)
         }
     }
 

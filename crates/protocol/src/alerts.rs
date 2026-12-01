@@ -197,8 +197,8 @@ impl<'a> Started<'a> {
     pub fn of(threads: impl Iterator<Item = &'a Thread>) -> Self {
         let mut started: HashMap<&str, Vec<&Thread>> = HashMap::new();
         for thread in threads {
-            let Some(parent) = &thread.parent else { continue };
-            started.entry(parent.thread_id.as_str()).or_default().push(thread);
+            let Some(parent) = thread.started_from() else { continue };
+            started.entry(parent).or_default().push(thread);
         }
         Self(started)
     }
@@ -329,7 +329,7 @@ mod tests {
             "running": running, "needs_approval": false, "turn_ended_at": 10.0, "rev": 0
         }))
         .unwrap();
-        thread.parent = parent.map(|parent| ThreadParent { thread_id: parent.into(), tool_id: None });
+        thread.parent = parent.map(|parent| ThreadParent { thread_id: parent.into(), tool_id: None, side: false });
         thread
     }
 

@@ -116,6 +116,12 @@ class FlippedView: NSView, CursorOwner {
         onPress(CGPoint(x: bounds.midX, y: bounds.midY))
     }
 
+    override func accessibilityPerformPress() -> Bool {
+        guard let onPress else { return super.accessibilityPerformPress() }
+        onPress(CGPoint(x: bounds.midX, y: bounds.midY))
+        return true
+    }
+
     override func accessibilityPerformIncrement() -> Bool {
         guard let onAdjust else { return super.accessibilityPerformIncrement() }
         onAdjust(1)

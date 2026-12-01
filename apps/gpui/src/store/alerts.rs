@@ -54,14 +54,21 @@ impl Store {
         self.show_toast_for(Toast::alert(&alert, server_name), TOAST_LASTS, cx);
     }
 
-    /// Opens the thread an alert is of, over the settings or the usage, or once it is known.
+    /// Opens the thread an alert is of, over the settings or the usage, or once it is known. A
+    /// side chat opens beside its parent.
     pub fn open_alerted_thread(&mut self, thread_id: &str, cx: &mut Context<Self>) {
         self.close_route();
-        if !self.threads.contains_key(thread_id) {
+        let Some(thread) = self.threads.get(thread_id) else {
             self.last_selection = Some(thread_id.to_string());
             return;
+        };
+        match thread.side_chat_of().map(str::to_string) {
+            Some(parent) => {
+                self.reveal_thread(parent, cx);
+                self.open_side_chat(thread_id.to_string(), cx);
+            }
+            None => self.reveal_thread(thread_id.to_string(), cx),
         }
-        self.reveal_thread(thread_id.to_string(), cx);
         self.forget_alerts_of(thread_id, cx);
     }
 

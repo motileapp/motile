@@ -195,12 +195,13 @@ impl Server {
                 Ok(subscription) => return follow_thread(send, subscription).await,
                 Err(error) => Err(error),
             },
-            Request::Send { thread_id, new_thread, text, attachments, now, context, message_id } => {
+            Request::Send { thread_id, new_thread, text, attachments, now, context, message_id, side_chats } => {
                 let message = NewMessage {
                     attachments,
                     now,
                     context,
                     message_id,
+                    side_chats,
                     ..NewMessage::from_client(text, caller.sender())
                 };
                 if let Some(thread_id) = &thread_id {

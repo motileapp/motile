@@ -39,6 +39,8 @@ protocol RowOwner: AnyObject {
     func openAgent(itemID: String)
     /// Opens the thread an agent the thread's agent started works in.
     func openThread(id: String)
+    /// Opens a side chat of the thread beside it.
+    func openSideChat(id: String)
     /// What the avatar beside a message the user didn't write opens.
     func senderCard(avatar: MessageAvatar, sender: MessageSender) -> AnyView?
     /// Whether a file that couldn't be fetched can be asked for again: not from a removed server.

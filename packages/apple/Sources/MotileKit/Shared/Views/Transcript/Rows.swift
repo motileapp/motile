@@ -144,7 +144,7 @@ final class RowModel {
         above = Typesetter.spaceAbove(json)
         switch json.string("kind") {
         case "user":
-            let attachments = json.objects("attachments").map(AttachedFile.init(json:))
+            let attachments = json.objects("attachments").map(AttachedFile.init(json:)) + AttachedFile.sideChats(of: json)
             let avatar = MessageAvatar(rawValue: json.string("avatar")) ?? .none
             let sender = MessageSender(json: json.object("sender") ?? [:])
             kind = .user(text: Typesetter.message(json), attachments: attachments, at: json.double("at"), collapsible: json.bool("collapsible"), avatar: avatar, sender: sender)
@@ -513,7 +513,7 @@ struct QueuedContent {
 
     init(json: JSON) {
         text = Typesetter.message(json, color: Theme.mutedForeground)
-        attachments = json.objects("attachments").map(AttachedFile.init(json:))
+        attachments = json.objects("attachments").map(AttachedFile.init(json:)) + AttachedFile.sideChats(of: json)
         status = json.string("status")
     }
 }

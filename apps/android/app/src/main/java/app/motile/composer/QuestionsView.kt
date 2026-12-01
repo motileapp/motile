@@ -134,7 +134,7 @@ private fun OwnAnswerRow(approval: Approval, multiple: Boolean) {
     val picked = store.isWrittenChosen(approval)
     val choose = {
         if (!multiple) store.chooseWritten(approval)
-        store.focusComposer()
+        store.focusComposer(approval)
     }
     HighlightButton(choose, Modifier.fillMaxWidth(), radius = Radius.md, fill = palette.borderComposer) {
         Row(Modifier.fillMaxWidth().picked(picked, pickedLook()).padding(horizontal = optionReach, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(markGap)) {

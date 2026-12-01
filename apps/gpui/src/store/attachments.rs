@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Command;
 
-use super::{MediaStorage, Store};
+use super::{ComposerScope, MediaStorage, Store};
 use crate::media::markup::MarkupResult;
 use crate::models::*;
 
@@ -22,7 +22,7 @@ impl Store {
         let server_id = self
             .selected_thread()
             .map(|thread| thread.server_id.clone())
-            .or_else(|| self.composer_server().map(|server| server.id.clone()));
+            .or_else(|| self.composer_server(&ComposerScope::Main).map(|server| server.id.clone()));
         let Some(server_id) = server_id else {
             cx.spawn(async move |this, cx| {
                 let error = "That server isn't connected. Try again when it is back.".to_string();
@@ -59,13 +59,13 @@ impl Store {
         self.ask(Command::ClearMedia, |store, _, _| store.refresh_media_storage());
     }
 
-    /// Adds the files to what is being written and starts sending them to its server, so they
+    /// Adds the files to what the composer holds and starts sending them to its server, so they
     /// are there when the message is sent.
-    pub fn attach(&mut self, files: Vec<PathBuf>) {
-        let Some(server_id) = self.composer_server().map(|server| server.id.clone()) else { return };
-        let key = self.draft_key();
+    pub fn attach(&mut self, scope: &ComposerScope, files: Vec<PathBuf>) {
+        let Some(server_id) = self.composer_server(scope).map(|server| server.id.clone()) else { return };
+        let key = self.composer_key(scope);
         for file in files {
-            if self.attachments().iter().any(|attachment| attachment.file.as_ref() == Some(&file)) {
+            if self.attachments(scope).iter().any(|attachment| attachment.file.as_ref() == Some(&file)) {
                 continue;
             }
             let attachment = Attachment::from_file(file, &server_id);
@@ -73,11 +73,12 @@ impl Store {
             self.attachments_by_key.entry(key.clone()).or_default().push(attachment);
             self.upload(&id);
         }
-        self.composer_focus += 1;
+        self.focus_composer(scope);
     }
 
     /// Attaches an image that was pasted, written to a file as a PNG first, off the main thread.
-    pub fn attach_image(&mut self, image: Image, cx: &mut Context<Self>) {
+    pub fn attach_image(&mut self, scope: &ComposerScope, image: Image, cx: &mut Context<Self>) {
+        let scope = scope.clone();
         let saving = cx.background_executor().spawn(async move {
             let png = match image.format {
                 ImageFormat::Png => image.bytes,
@@ -88,7 +89,7 @@ impl Store {
         cx.spawn(async move |this, cx| {
             let Some(file) = saving.await else { return };
             let _ = this.update(cx, |store, cx| {
-                store.attach(vec![file]);
+                store.attach(&scope, vec![file]);
                 cx.notify();
             });
         })
@@ -98,14 +99,16 @@ impl Store {
     /// Puts an image marked up in the viewer in the composer, in the place of the attachment it was
     /// or after the others, and its pins' notes in the message, in the place of those it had.
     pub fn attach_markup(&mut self, result: MarkupResult, replacing: Option<&str>) {
-        let Some(server_id) = self.composer_server().filter(|server| !server.removed).map(|server| server.id.clone())
+        let main = ComposerScope::Main;
+        let Some(server_id) =
+            self.composer_server(&main).filter(|server| !server.removed).map(|server| server.id.clone())
         else {
             return;
         };
         let key = self.draft_key();
         let mut attachment = Attachment::from_file(result.file, &server_id);
         attachment.markup = Some(result.saved);
-        let attached = self.attachments();
+        let attached = self.attachments(&main);
         let replaced = replacing.and_then(|id| attached.iter().position(|attachment| attachment.id == id));
         let earlier = replaced.and_then(|index| attached[index].markup.as_ref()?.notes.clone());
         let id = attachment.id.clone();
@@ -118,27 +121,22 @@ impl Store {
             _ => self.attachments_by_key.entry(key).or_default().push(attachment),
         }
         self.upload(&id);
-        let draft = motile_core::markup::place_notes(result.notes.as_deref(), earlier.as_deref(), &self.draft());
-        self.set_draft(draft);
+        let draft = motile_core::markup::place_notes(result.notes.as_deref(), earlier.as_deref(), &self.draft(&main));
+        self.set_draft(&main, draft);
         self.draft_version += 1;
         self.composer_focus += 1;
     }
 
+    /// Takes the attachment out of the composer it is in.
     pub fn remove_attachment(&mut self, id: &str) {
-        let uploading = self
-            .attachments()
-            .iter()
-            .any(|attachment| attachment.id == id && matches!(attachment.state, UploadState::Uploading(_)));
-        if uploading {
+        let Some(attachment) = self.find_attachment(id) else { return };
+        if matches!(attachment.state, UploadState::Uploading(_)) {
             self.send(Command::CancelUpload { key: id.to_string() });
         }
-        let key = self.draft_key();
-        if let Some(attached) = self.attachments_by_key.get_mut(&key) {
+        for attached in self.attachments_by_key.values_mut() {
             attached.retain(|attachment| attachment.id != id);
-            if attached.is_empty() {
-                self.attachments_by_key.remove(&key);
-            }
         }
+        self.attachments_by_key.retain(|_, attached| !attached.is_empty());
     }
 
     pub fn retry_attachment(&mut self, id: &str) {
@@ -230,9 +228,10 @@ impl Store {
 
     /// Sends the open draft's files again when its project is on another server than they are.
     pub(super) fn upload_to_composer_server(&mut self) {
-        let Some(server_id) = self.composer_server().map(|server| server.id.clone()) else { return };
+        let main = ComposerScope::Main;
+        let Some(server_id) = self.composer_server(&main).map(|server| server.id.clone()) else { return };
         let moving: Vec<String> = self
-            .attachments()
+            .attachments(&main)
             .iter()
             .filter(|attachment| attachment.server_id != server_id && attachment.file.is_some())
             .map(|attachment| attachment.id.clone())

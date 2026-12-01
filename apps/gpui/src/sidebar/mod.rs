@@ -31,7 +31,7 @@ use self::search::RESULT_ROW_HEIGHT;
 pub use self::stats::show_stats;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};
 use crate::models::ThreadInfo;
-use crate::store::{ListedDraft, SearchResult, Store, UndoNotice, snooze_presets};
+use crate::store::{ComposerScope, ListedDraft, SearchResult, Store, UndoNotice, snooze_presets};
 use crate::theme::{self, ControlSize, Layer, colors};
 use crate::thread::prompts::ThreadPrompts;
 use crate::ui::menu::Menu;
@@ -501,7 +501,7 @@ impl Sidebar {
                         let shift = event.modifiers().shift;
                         new_thread.update(cx, |store, cx| {
                             if shift {
-                                let project = store.composer_project().map(|project| project.id);
+                                let project = store.composer_project(&ComposerScope::Main).map(|project| project.id);
                                 store.start_new_thread(project, cx);
                             } else {
                                 store.new_thread(cx);

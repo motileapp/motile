@@ -14,12 +14,17 @@ data class SkillRow(
     /** Where it comes from, and the symbol that says so. */
     val source: String,
     val symbol: Symbol,
+    /** The side chat it is: picking it points the message at that side chat instead of writing its name. */
+    val sideChat: String? = null,
 ) {
     val id: String get() = name
 
+    /** One of Motile's own commands, like `/side`, which is written as it is typed. */
+    val command: Boolean get() = source == "Motile"
+
     constructor(json: JSON) : this(
         json.string("name"), json.string("label"), json.string("description"), json.string("source"),
-        Symbol.lucide(json.string("symbol")) ?: Symbol.Box,
+        Symbol.lucide(json.string("symbol")) ?: Symbol.Box, json.optionalString("side_chat"),
     )
 }
 
@@ -30,25 +35,29 @@ data class SkillSpan(val start: Int, val length: Int, val name: String, val labe
     val end: Int get() = start + length
 }
 
-/** The skill the composer's text puts in place of the word typed before its cursor. */
-data class SkillPick(val id: Int, val name: String, val label: String)
+/** The skill the composer's text puts in place of the word typed before its cursor, or the command it writes, or the side chat it points the message at. */
+data class SkillPick(val id: Int, val name: String, val label: String, val command: Boolean = false, val sideChat: String? = null)
 
 enum class SkillMenuKey { Up, Down, Pick, Dismiss }
 
-/** Asks the core which skills fit the word that ends `beforeCursor`, the composer's text up to its cursor. Only the last answer counts. */
-fun AppStore.readSkillMenu(beforeCursor: String) {
-    if (!beforeCursor.contains('$') && !beforeCursor.contains('/')) {
+/** Asks the core which skills fit the word that ends `beforeCursor`, the composer's text up to its cursor. Only the last answer counts, for the composer last typed in. */
+fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = ComposerScope.Main) {
+    if (skillMenuScope != scope && beforeCursor.isEmpty()) return
+    skillMenuScope = scope
+    val thread = selectedThread?.takeIf { scope == ComposerScope.Main }
+    val mentions = thread != null && canHaveSideChats(thread) && beforeCursor.contains('@')
+    if (!beforeCursor.contains('$') && !beforeCursor.contains('/') && !mentions) {
         skillMenuDismissed = null
         return closeSkillMenu()
     }
-    val project = composerProject ?: return closeSkillMenu()
-    val account = composerAccount ?: return closeSkillMenu()
+    val project = composerProject(scope) ?: return closeSkillMenu()
+    val account = composerAccount(scope) ?: return closeSkillMenu()
     skillMenusAsked += 1
     skillMenuAsking = true
     val asked = skillMenusAsked
     val fields = mapOf(
         "server_id" to project.serverID, "project_id" to project.id, "account" to account.id,
-        "before_cursor" to beforeCursor.takeLast(200),
+        "before_cursor" to beforeCursor.takeLast(200), "thread_id" to thread?.id,
     )
     core.send("skill_menu", fields) { result ->
         if (asked != skillMenusAsked) return@send
@@ -78,6 +87,9 @@ fun AppStore.closeSkillMenu() {
 /** The menu is open, or asked for and on its way. */
 val AppStore.skillMenuTakesKeys: Boolean get() = skillMenu != null || skillMenuAsking
 
+/** The composer's menu is open, or asked for and on its way. */
+fun AppStore.skillMenuTakesKeys(scope: ComposerScope): Boolean = skillMenuScope == scope && skillMenuTakesKeys
+
 /** Leaves the menu closed until something else is typed. */
 fun AppStore.dismissSkillMenu() {
     skillMenuDismissed = skillMenu?.typed
@@ -101,7 +113,7 @@ fun AppStore.pickLitSkill(orElse: (() -> Unit)?) {
 fun AppStore.pickSkill(row: SkillRow? = null) {
     val menu = skillMenu ?: return
     val picked = row ?: menu.rows.getOrNull(skillHighlight) ?: return
-    skillPick = SkillPick((skillPick?.id ?: 0) + 1, picked.name, picked.label)
+    skillPick = SkillPick((skillPick?.id ?: 0) + 1, picked.name, picked.label, picked.command, picked.sideChat)
     closeSkillMenu()
 }
 
@@ -114,10 +126,10 @@ fun AppStore.skillKey(key: SkillMenuKey, orElse: (() -> Unit)? = null) = when (k
 }
 
 /** The skills of the composer's agent that `text` names by their `$name`s. */
-fun AppStore.readSkillSpans(text: String, then: (List<SkillSpan>) -> Unit) {
+fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.Main, then: (List<SkillSpan>) -> Unit) {
     if (!text.contains('$')) return
-    val project = composerProject ?: return
-    val account = composerAccount ?: return
+    val project = composerProject(scope) ?: return
+    val account = composerAccount(scope) ?: return
     val fields = mapOf("server_id" to project.serverID, "project_id" to project.id, "account" to account.id, "text" to text)
     core.send("skill_chips", fields) { result ->
         val answer = result.getOrNull() ?: return@send

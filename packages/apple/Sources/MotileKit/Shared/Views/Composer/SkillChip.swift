@@ -118,7 +118,7 @@ extension NSString {
         let before = NSRange(location: 0, length: cursor)
         let space = rangeOfCharacter(from: .whitespacesAndNewlines, options: .backwards, range: before)
         let start = space.location == NSNotFound ? 0 : NSMaxRange(space)
-        guard start < cursor, ["$", "/"].contains(substring(with: NSRange(location: start, length: 1))) else { return nil }
+        guard start < cursor, ["$", "/", "@"].contains(substring(with: NSRange(location: start, length: 1))) else { return nil }
         return NSRange(location: start, length: cursor - start)
     }
 }

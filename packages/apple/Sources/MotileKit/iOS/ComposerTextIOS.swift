@@ -170,7 +170,18 @@ struct ComposerTextView: UIViewRepresentable {
         func put(_ pick: SkillPick) {
             guard let view = textView else { return }
             guard let typed = (view.text as NSString).skillWord(endingAt: view.selectedRange.location) else { return }
-            replace(typed, with: SkillChipAttachment(name: pick.name, label: pick.label, beside: parent.font), space: true)
+            switch pick.kind {
+            case .skill: replace(typed, with: SkillChipAttachment(name: pick.name, label: pick.label, beside: parent.font), space: true)
+            case .command: replace(typed, with: "/\(pick.name) ")
+            case .sideChat: replace(typed, with: "")
+            }
+        }
+
+        private func replace(_ range: NSRange, with text: String) {
+            guard let view = textView else { return }
+            view.textStorage.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: view.typingAttributes))
+            view.selectedRange = NSRange(location: range.location + (text as NSString).length, length: 0)
+            textViewDidChange(view)
         }
 
         private func replace(_ range: NSRange, with chip: SkillChipAttachment, space: Bool) {

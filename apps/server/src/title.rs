@@ -346,6 +346,7 @@ mod tests {
                 context: None,
                 programs: Vec::new(),
                 by: Actor::Unknown,
+                side_chats: Vec::new(),
             },
         )
     }

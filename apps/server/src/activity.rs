@@ -626,7 +626,7 @@ pub fn from_transcript(stored: &StoredThread, items: &[Item]) -> (Vec<TurnRecord
     let (mut turns, mut messages) = (Vec::new(), Vec::new());
     let mut open: Option<Derived> = None;
     let mut first_message = true;
-    let agent_thread = stored.started_by.is_some() || thread.parent.is_some();
+    let agent_thread = stored.started_by.is_some() || thread.started_from().is_some();
     let action = |item: &Item, device: &Option<String>, feature: &str, variant: &str| ActionRecord {
         at: item.created_at,
         actor: ActorKind::User,

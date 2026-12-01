@@ -119,6 +119,7 @@ async fn main() -> anyhow::Result<()> {
             access: Access::Full,
             worktree: None,
             from: None,
+            side_chat_of: None,
         };
         let sent = seed
             .command(Command::Send {
@@ -129,6 +130,8 @@ async fn main() -> anyhow::Result<()> {
                 attachments: Vec::new(),
                 now: false,
                 shown: serde_json::Value::Null,
+                side_chat_of: None,
+                side_chats: Vec::new(),
             })
             .await?;
         let thread_id = sent["thread_id"].as_str().unwrap_or_default().to_string();

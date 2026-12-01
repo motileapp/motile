@@ -15,7 +15,7 @@ use crate::models::{
     FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, ask_phrase, interruption_label, last_component,
 };
 use crate::store::settings::SettingsSection;
-use crate::store::{AddingProject, PanelPage, Store};
+use crate::store::{AddingProject, ComposerScope, PanelPage, Store};
 use crate::theme::{Colors, ControlSize, IconSize, Layer, Opacity, Radius, ShadowSize, Surface, TextSize, colors};
 use crate::ui::parts::with_edge_fades;
 use crate::ui::{ActionButton, InputField, InputVariant, KeyCaps, Spinner, icons, logos};
@@ -368,7 +368,7 @@ impl CommandPanel {
         let store = self.store.read(cx);
         let mut projects: Vec<Project> =
             store.pickable_projects().into_iter().filter(|project| !project.no_project).cloned().collect();
-        let current = store.composer_project().map(|project| project.key);
+        let current = store.composer_project(&ComposerScope::Main).map(|project| project.key);
         if let Some(index) = projects.iter().position(|project| Some(&project.key) == current.as_ref()) {
             let current = projects.remove(index);
             projects.insert(0, current);
@@ -459,7 +459,7 @@ impl CommandPanel {
     /// The servers a project can be added on: the open thread's first, the offline ones last.
     fn server_items(&self, cx: &App) -> Vec<Item> {
         let store = self.store.read(cx);
-        let current = store.composer_server().map(|server| server.id.clone());
+        let current = store.composer_server(&ComposerScope::Main).map(|server| server.id.clone());
         let rank = |server: &Server| {
             if !server.connected() {
                 2
@@ -742,7 +742,7 @@ impl CommandPanel {
     fn thread_items(&self, cx: &App) -> Vec<Item> {
         let store = self.store.read(cx);
         let mut started: Vec<&ThreadInfo> =
-            store.threads.values().filter(|thread| thread.parent_id().is_some()).collect();
+            store.threads.values().filter(|thread| thread.started_from().is_some()).collect();
         started.sort_by(|one, other| other.updated_at.total_cmp(&one.updated_at));
         store
             .all_threads()
@@ -751,7 +751,7 @@ impl CommandPanel {
                 let project = store.project(Some(&thread.project_id)).cloned();
                 let name = project.as_ref().map_or_else(|| last_component(&thread.cwd), |project| project.name.clone());
                 let from = thread
-                    .parent_id()
+                    .started_from()
                     .and_then(|id| store.threads.get(id))
                     .map(|parent| format!(" · from {}", parent.title))
                     .unwrap_or_default();
@@ -799,6 +799,20 @@ impl CommandPanel {
                 |this, _, cx| this.store.update(cx, |store, cx| store.open_find(None, None, cx)),
             );
             items.push(find.keys(store.shortcuts.label("find.open")));
+        }
+        if store.starts_side_chats() {
+            items.push(Item::new(
+                "new-side-chat",
+                "New side chat",
+                thread.title.clone(),
+                ItemIcon::Symbol("message-square-text"),
+                |this, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        store.start_side_chat(cx);
+                        cx.notify();
+                    })
+                },
+            ));
         }
         if thread.busy() {
             let stop = Item::new(

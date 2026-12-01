@@ -388,6 +388,9 @@ struct Server: Equatable, Identifiable {
     /// Whether the server keeps where the user moves its threads in the sidebar.
     var movesThreads: Bool { protocolVersion >= 21 }
 
+    /// Whether its threads can have side chats.
+    var sideChats: Bool { protocolVersion >= 44 }
+
     /// Whether its threads can be snoozed.
     var snoozes: Bool { protocolVersion >= 38 }
 
@@ -914,8 +917,11 @@ struct ThreadInfo: Equatable, Identifiable {
     /// Why the agent stopped before it finished, until it works again.
     var interruption: Interruption?
     let unread: Bool
-    /// The thread whose agent started this one. The sidebar lists only threads without one.
+    /// The thread whose agent started this one, or whose side chat it is. The sidebar lists only
+    /// threads without one.
     let parentID: String?
+    /// The user started it beside its parent, to ask about the parent without adding to it.
+    let isSideChat: Bool
     /// How the agents its agent started are doing, theirs too.
     let children: ThreadChildren?
 
@@ -955,6 +961,7 @@ struct ThreadInfo: Equatable, Identifiable {
         interruption = json.object("interruption").flatMap { Interruption(json: $0) }
         unread = json.bool("unread")
         parentID = json.object("parent")?.optionalString("thread_id")
+        isSideChat = json.object("parent")?.bool("side") ?? false
         children = json.object("children").map(ThreadChildren.init(json:))
     }
 
@@ -1233,6 +1240,8 @@ struct ThreadChildren: Equatable {
     let runningText: String?
     /// "Stop 1 agent?", "Stop 3 agents?", while they work.
     let stopQuestion: String?
+    /// A side chat of the thread works.
+    let sideChatsWork: Bool
 
     init(json: JSON) {
         running = json.int("running")
@@ -1244,6 +1253,7 @@ struct ThreadChildren: Equatable {
         runningCount = json.optionalString("running_count")
         runningText = json.optionalString("running_text")
         stopQuestion = json.optionalString("stop_question")
+        sideChatsWork = json.bool("side_chats_work")
     }
 }
 
@@ -1362,6 +1372,8 @@ struct AttachedFile: Equatable, Codable {
     let poster: String?
     var file = false
     var size: Int64 = 0
+    /// The side chat the message points at, by its thread, shown as a card that opens it.
+    var sideChat: String?
 
     /// Shown as a tile with its picture, not by its name.
     var pictured: Bool { media != nil && !file }
@@ -1377,6 +1389,13 @@ struct AttachedFile: Equatable, Codable {
 }
 
 extension AttachedFile {
+    /// The side chats a row's message points at, as the cards under it.
+    static func sideChats(of json: JSON) -> [AttachedFile] {
+        json.objects("side_chats").map {
+            AttachedFile(name: $0.string("title"), media: nil, video: false, poster: nil, sideChat: $0.string("thread_id"))
+        }
+    }
+
     init(json: JSON) {
         self.init(
             name: json.string("name"), media: json.optionalString("media"), video: json.bool("video"), poster: json.optionalString("poster"),

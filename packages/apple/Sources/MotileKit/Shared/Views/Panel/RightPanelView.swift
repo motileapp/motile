@@ -39,7 +39,9 @@ struct PanelContent: View {
     var body: some View {
         // The agents and the media are the thread's own, kept with it, so they show while the
         // server is away too.
-        if active == .agents, store.panelTarget != nil {
+        if let threadID = active?.sideChat, store.panelTarget != nil {
+            SideChatSurface(threadID: threadID).id(threadID)
+        } else if active == .agents, store.panelTarget != nil {
             AgentsSurface()
         } else if active == .media, let target = store.panelTarget {
             MediaSurface(threadID: target.threadID)
@@ -60,6 +62,7 @@ struct PanelContent: View {
             case .linearIssue(let workspace, let id, _): LinearIssueSurface(target: target, workspace: workspace, id: id).id(id)
             case .ricrac: RicracSurface(target: target)
             case .ricracIssue(let workspace, let id, _): RicracIssueSurface(target: target, workspace: workspace, id: id).id(id)
+            case .sideChat(let threadID): SideChatSurface(threadID: threadID).id(threadID)
             case .blank, nil: PanelLauncher(target: target)
             }
         }
@@ -283,8 +286,10 @@ struct PanelTabChip: View {
     var body: some View {
         let panel = store.rightPanel
         HStack(spacing: 6) {
+            // A side chat whose turn ended since it was shown says so, as its thread would.
             Image(tab.symbol, size: .sm)
-            Text(tab.title)
+                .foregroundStyle(store.isUnread(tab) ? AnyShapeStyle(Color.themeSuccess) : AnyShapeStyle(.foreground))
+            Text(store.title(of: tab))
                 .font(.ui(.xs, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -314,7 +319,7 @@ struct PanelTabChip: View {
         }
         .padding(.vertical, -Self.reach)
         .onHover { hovering = $0 }
-        .tooltip(tab.path ?? tab.title)
+        .tooltip(tab.path ?? store.title(of: tab))
     }
 
     static func menu(_ tab: PanelTab, in panel: RightPanel) -> [ReorderMenuItem] {
@@ -373,6 +378,7 @@ private struct PanelLauncher: View {
     private func offered(_ tab: PanelTab) -> Bool {
         switch tab {
         case .pullRequests: store.pullRequestsExtended
+        case .newSideChat: store.startsSideChats
         default: tab.integration.map { store.isOn($0) } ?? true
         }
     }
@@ -401,6 +407,9 @@ private struct PanelLauncher: View {
             }
         case .media:
             row(.images, "Media", command: "rightPanel.media", reason: nil) { panel.open(.media) }
+        case .newSideChat:
+            row(.messageSquareText, "Side Chat", count: store.selectedThread.map { store.sideChats(of: $0.id).count(where: \.busy) } ?? 0,
+                command: nil, reason: nil) { store.startSideChat() }
         default:
             EmptyView()
         }

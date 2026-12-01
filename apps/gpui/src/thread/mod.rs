@@ -16,7 +16,7 @@ use gpui_kit::*;
 use crate::composer::Composer;
 use crate::composer::children::agent_bar;
 use crate::models::{AgentViewExt, Project};
-use crate::store::Store;
+use crate::store::{ComposerScope, Store};
 use crate::theme::{self, ControlSize, IconSize, Radius, TextSize, colors};
 use crate::ui::menu::{Anchor, Menu, MenuIcon, Opened};
 use crate::ui::modal::{Answer, Confirmation, Modal, confirmation, present_sheet, presented};
@@ -77,7 +77,7 @@ impl ThreadPane {
             cx.notify();
         })
         .detach();
-        let composer = cx.new(|cx| Composer::new(store.clone(), window, cx));
+        let composer = cx.new(|cx| Composer::new(store.clone(), ComposerScope::Main, window, cx));
         let find_bar = cx.new(|cx| find_bar::FindBar::new(store.clone(), window, cx));
         let model = store.read(cx).transcript.clone();
         let transcript = cx.new(|cx| crate::transcript::view::TranscriptView::new(store.clone(), model, false, cx));
@@ -147,7 +147,7 @@ impl ThreadPane {
     fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let store = self.store.read(cx);
-        let project = store.composer_project();
+        let project = store.composer_project(&ComposerScope::Main);
         let parts = store.composer_project_line();
         let title = self.title(cx);
         let git_project = store.git_project();
@@ -475,7 +475,7 @@ impl Render for ThreadPane {
         let removing = store.removing_project.clone();
         let title = store.selected_thread().map(|thread| thread.title.clone()).unwrap_or("New thread".into());
         let shown_agent = store.shown_agent().cloned().filter(|_| !is_start);
-        let takes_drops = store.composer_server().is_some() && !store.open_thread_removed();
+        let takes_drops = store.composer_server(&ComposerScope::Main).is_some() && !store.open_thread_removed();
         if self.window_title != title {
             window.set_window_title(&title);
             self.window_title = title;
@@ -582,7 +582,7 @@ impl Render for ThreadPane {
                 }
                 let files = paths.paths().to_vec();
                 this.store.update(cx, |store, cx| {
-                    store.attach(files);
+                    store.attach(&ComposerScope::Main, files);
                     cx.notify();
                 });
             }))

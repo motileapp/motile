@@ -143,9 +143,12 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** Opens or closes a folder among a turn's changed files. */
     fun toggleFolder(id: String, rowID: String) = toggleRow(id)
 
+    /** The transcript is the open thread's, not an agent's or a side chat's. */
+    val ofThread: Boolean get() = model === store.transcript
+
     /** Shows what the turn that ended with the item changed, with the file at `path` in view. */
     fun openDiff(itemID: String, path: String?) {
-        if (ofAgent) return
+        if (!ofThread) return
         if (path == null) store.rightPanel.showDiff(DiffScope.Turn(itemID)) else store.rightPanel.showChange(itemID, path)
     }
 
@@ -155,11 +158,25 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
         store.signInAgain(accountID, threadID)
     }
 
-    /** Shows what the agent did that the item's tool call started. */
-    fun openAgent(itemID: String) = store.rightPanel.showAgent(itemID)
+    /** Shows what the agent did that the item's tool call started. A side chat's agent shows in its place, with the side chat opened as a thread first. */
+    fun openAgent(itemID: String) {
+        if (model === store.sideChats.transcript) model.threadID?.let(store::openSideChatAsThread)
+        store.rightPanel.showAgent(itemID)
+    }
 
     /** Opens the thread an agent the thread's agent started works in. */
     fun openThread(id: String) = store.openStartedThread(id)
+
+    fun openSideChat(id: String) = store.openSideChat(id)
+
+    /** Gives the agent the queued message now, in the turn that runs. */
+    fun sendNow(itemID: String) {
+        val threadID = model.threadID ?: return
+        store.sendNow(itemID, threadID)
+    }
+
+    /** Takes the queued message back into the composer it was written in. */
+    fun takeBack(itemID: String) = store.takeBack(itemID, model)
 
     /** Copies the reply that ends at the row: every stretch of prose and code back to the user's message. */
     fun copyReply(rowID: String) {
@@ -241,12 +258,13 @@ fun TranscriptView(
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val ofAgent = model === store.agentTranscript
+    val ofThread = model === store.transcript
     val resets = model.resets
     val rows = model.rows
     val pending = model.pending
     val shown = remember(model.version, pending) { if (pending == null) rows.toList() else rows + pending }
     // The way back to a parent and the room under the rows stay the kept rows' until the next thread's replace them.
-    val parentNow = if (ofAgent) null else store.parentThread?.id
+    val parentNow = if (ofThread) store.parentThread?.id else null
     val kept = remember(model) { Kept(parentNow, contentPadding.calculateBottomPadding()) }
     if (!model.keepsRows) {
         kept.parent = parentNow
@@ -413,7 +431,7 @@ fun TranscriptView(
         reveal(state, shownEntries, request, actions, listTop[0], with(density) { (top + findCover).toPx() })
         actions.revealing = null
         model.revealed(request.serial)
-        if (!ofAgent) store.revealed(request.rowID)
+        if (ofThread) store.revealed(request.rowID)
     }
     LaunchedEffect(state) {
         snapshotFlow { Triple(state.firstVisibleItemIndex, model.earlier, model.version) }.collect { loadEarlierIfNear() }
@@ -440,7 +458,7 @@ fun TranscriptView(
         val remaining = state.remaining() ?: return@LaunchedEffect
         if (remaining - grown < with(density) { TranscriptView.nearEnd.toPx() }) follower.pinned = true
     }
-    DisposableEffect(state, ofAgent) {
+    DisposableEffect(state, ofThread) {
         val hook = {
             scope.launch {
                 follower.pinned = false
@@ -448,7 +466,7 @@ fun TranscriptView(
             }
             Unit
         }
-        if (!ofAgent) DemoHooks.scrollTranscriptToTop = hook
+        if (ofThread) DemoHooks.scrollTranscriptToTop = hook
         onDispose { if (DemoHooks.scrollTranscriptToTop === hook) DemoHooks.scrollTranscriptToTop = null }
     }
 

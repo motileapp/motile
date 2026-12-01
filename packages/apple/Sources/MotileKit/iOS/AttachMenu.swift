@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// is where the core reads it from.
 struct AttachMenu: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.composerScope) private var scope
     @State private var picksPhotos = false
     @State private var picksFiles = false
     @State private var takesPhoto = false
@@ -48,7 +49,7 @@ struct AttachMenu: View {
                 guard let image else { return }
                 DispatchQueue.global(qos: .userInitiated).async {
                     guard let jpeg = image.jpegData(compressionQuality: 0.9), let file = ImageFiles.saveForAttaching(jpeg, type: .jpeg) else { return }
-                    DispatchQueue.main.async { store.attach([file]) }
+                    DispatchQueue.main.async { store.attach([file], in: scope) }
                 }
             }
             .ignoresSafeArea()
@@ -61,7 +62,7 @@ struct AttachMenu: View {
         photos = []
         for item in picked {
             let video = item.supportedContentTypes.contains { $0.conforms(to: .movie) }
-            guard let id = store.prepareAttachment(video: video) else { return }
+            guard let id = store.prepareAttachment(in: scope, video: video) else { return }
             item.loadTransferable(type: PickedFile.self) { result in
                 let file = try? result.get()?.url
                 DispatchQueue.main.async { store.prepared(id, file: file) }
@@ -77,7 +78,7 @@ struct AttachMenu: View {
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 return PickedFile.copy(url)
             }
-            DispatchQueue.main.async { store.attach(copies) }
+            DispatchQueue.main.async { store.attach(copies, in: scope) }
         }
     }
 }
