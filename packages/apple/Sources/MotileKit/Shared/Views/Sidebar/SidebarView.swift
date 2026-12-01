@@ -1299,7 +1299,7 @@ struct SidebarChevron: View {
     var body: some View {
         ZStack(alignment: .trailing) {
             Image(.chevronDown, size: .xs, trimmed: true).hidden()
-            Image(expanded ? .chevronDown : .chevronRight, size: .xs, trimmed: true)
+            Chevron(open: expanded, size: .xs, trimmed: true)
         }
         .foregroundStyle(lit || row != nil ? Color.themeMutedForeground : Color.themeMutedStrongerForeground)
     }

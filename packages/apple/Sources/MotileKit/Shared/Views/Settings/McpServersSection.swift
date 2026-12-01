@@ -84,7 +84,7 @@ struct McpToolGroupRow: View {
     private func title(open: Bool?) -> some View {
         HStack(spacing: 8) {
             if let open {
-                Image(open ? .chevronDown : .chevronRight, size: .sm)
+                Chevron(open: open)
                     .foregroundStyle(Color.themeMutedForeground)
             }
             Text(group.title)

@@ -788,7 +788,7 @@ private struct FileRow: View {
     var body: some View {
         let panel = store.rightPanel
         HStack(spacing: 6) {
-            Image(node.open ? .chevronDown : .chevronRight, size: .xs)
+            Chevron(open: node.open, size: .xs)
                 .foregroundStyle(Color.themeMutedStrongerForeground)
                 .opacity(node.folder ? 1 : 0)
             Image(node.folder ? .folder : FileSymbol.symbol(for: node.path), size: .sm)
