@@ -6,6 +6,23 @@ extension EnvironmentValues {
     @Entry var keyboardShown = false
 }
 
+extension View {
+    /// Tells the view whether the keyboard is up under it. Read while the view is laid out, so that
+    /// what changes with it changes in the keyboard's own animation.
+    func readingKeyboard() -> some View {
+        GeometryReader { proxy in
+            environment(\.keyboardShown, keyboardShown(under: proxy.frame(in: .global)))
+        }
+    }
+}
+
+/// Whether the keyboard takes the bottom of the window under `frame`.
+private func keyboardShown(under frame: CGRect) -> Bool {
+    let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    guard let window else { return false }
+    return window.bounds.maxY - frame.maxY > window.safeAreaInsets.bottom + 1
+}
+
 /// The open thread with the composer over its end, or the start of a new one, under a top bar
 /// with the thread's name, its git button and the way to its files and changes.
 struct ThreadScreen: View {
@@ -26,14 +43,6 @@ struct ThreadScreen: View {
     /// The room between the title and the bar's buttons.
     private static let titleGap: CGFloat = 12
 
-    /// Whether the keyboard takes the bottom of the window under `frame`. Read while the view is
-    /// laid out, so that what changes with it changes in the keyboard's own animation.
-    private static func keyboardShown(under frame: CGRect) -> Bool {
-        let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        guard let window else { return false }
-        return window.bounds.maxY - frame.maxY > window.safeAreaInsets.bottom + 1
-    }
-
     private var isStart: Bool {
         guard let draft = store.selectedDraft else { return false }
         return store.transcriptIsEmpty && !store.isSending(draft)
@@ -41,10 +50,8 @@ struct ThreadScreen: View {
 
     var body: some View {
         let agent = store.shownAgent
-        GeometryReader { proxy in
-            bottom(agent: agent)
-                .environment(\.keyboardShown, Self.keyboardShown(under: proxy.frame(in: .global)))
-        }
+        bottom(agent: agent)
+            .readingKeyboard()
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { screenFrame = $0 }
         .coordinateSpace(.named(ComposerView.roomSpace))
         .transcriptBehind(of: store, ofAgent: agent != nil, shown: !isStart, under: .vertical)

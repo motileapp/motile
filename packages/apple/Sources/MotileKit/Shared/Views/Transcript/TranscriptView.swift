@@ -143,11 +143,20 @@ final class TranscriptView: FlippedView, RowOwner {
     }
     private var shownStartedBy: String?
 
+    /// The title of the thread a side chat asks about, which a line above the first row names.
+    var contextFrom: String? {
+        didSet {
+            guard contextFrom != oldValue else { return }
+            contextTop.title = contextFrom ?? ""
+            updateVisible()
+        }
+    }
+
     /// The rows of the thread that was open before stay, with the room under them and the way
     /// back to its parent, until the next thread's rows replace them all in one pass.
     private var keepsRows = false
 
-    private var topLineage: CGFloat { shownStartedBy != nil && !hasEarlier ? LineageView.height : 0 }
+    private var topLineage: CGFloat { (shownStartedBy != nil || contextFrom != nil) && !hasEarlier ? LineageView.height : 0 }
     private var endLineage: CGFloat { shownStartedBy == nil ? 0 : LineageView.height }
     private static let overscan: CGFloat = 400
     private static let pooledPerKind = 10
@@ -168,6 +177,7 @@ final class TranscriptView: FlippedView, RowOwner {
     private let working = WorkingView()
     private let lineageTop = LineageView()
     private let lineageEnd = LineageView()
+    private let contextTop = ContextFromView()
     private let jumpButton = SurfaceView()
     private let topButton = SurfaceView()
     private var topArrow: SymbolView?
@@ -274,6 +284,8 @@ final class TranscriptView: FlippedView, RowOwner {
             }
             document.addSubview(lineage)
         }
+        contextTop.isHidden = true
+        document.addSubview(contextTop)
 
         dress(jumpButton, symbol: .arrowDown, tip: "Scroll to end") { [weak self] in self?.scrollToEnd() }
         topArrow = dress(topButton, symbol: .arrowUp, tip: "Scroll to top") { [weak self] in self?.scrollToStart() }
@@ -899,7 +911,9 @@ final class TranscriptView: FlippedView, RowOwner {
         working.frame = CGRect(x: x, y: topPadding + workingY + 2, width: width, height: Self.workingHeight)
         working.isHidden = !showsWorking
         lineageTop.frame = CGRect(x: x, y: topPadding - topLineage, width: width, height: LineageView.height)
-        lineageTop.isHidden = topLineage == 0
+        lineageTop.isHidden = topLineage == 0 || shownStartedBy == nil
+        contextTop.frame = lineageTop.frame
+        contextTop.isHidden = topLineage == 0 || contextFrom == nil
         lineageEnd.frame = CGRect(x: x, y: topPadding + (offsets.last ?? 0) + workingRoom, width: width, height: LineageView.height)
         // The one at the end only shows while the one at the top is out of sight; its room stays,
         // so that nothing moves when it does.

@@ -26,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.composer.ComposerView
@@ -36,7 +35,6 @@ import app.motile.core.ThreadInfo
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
-import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.TextSize
 import app.motile.theme.iconSize
@@ -71,11 +69,7 @@ fun SideChatSurface(id: String) {
         SideChatBar(id, parent, thread)
         Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
             val bottom = composerHeight + TranscriptView.composerGap - TranscriptView.overlayGap
-            if (thread == null && sideChats.transcript.isEmpty) {
-                Intro(parent, Modifier.padding(bottom = composerHeight))
-            } else {
-                TranscriptView(sideChats.transcript, Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom))
-            }
+            TranscriptView(sideChats.transcript, Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom), contextFrom = parent.title)
             CompositionLocalProvider(LocalComposerScope provides ComposerScope.SideChat(id)) {
                 ComposerView(
                     Modifier
@@ -86,23 +80,6 @@ fun SideChatSurface(id: String) {
                 )
             }
         }
-    }
-}
-
-/** What a side chat that waits for its first message says over its composer. */
-@Composable
-private fun Intro(parent: ThreadInfo, modifier: Modifier) {
-    val palette = LocalPalette.current
-    Column(
-        modifier.fillMaxSize().padding(panelEmptyPadding),
-        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(Symbol.MessageSquareText, IconSize.Lg, color = palette.mutedForeground)
-        Text(
-            "Ask about “${parent.title}” without adding to it. It goes on while you do.", size = TextSize.Xs, color = palette.mutedForeground,
-            align = TextAlign.Center,
-        )
     }
 }
 
