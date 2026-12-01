@@ -92,6 +92,17 @@ impl Look {
         }
     }
 
+    /// Its chevron's colour: its words' on a fill of a colour of its own, a step quieter otherwise,
+    /// and quieter still on a menu.
+    pub fn chevron_color(&self, menu: bool, c: &Colors) -> Hsla {
+        let words = self.foreground(false, c);
+        match self.variant {
+            Variant::Primary | Variant::Danger | Variant::Success | Variant::Warning | Variant::Waiting => words,
+            _ if !menu && words == c.foreground => c.muted_foreground,
+            _ => c.muted_stronger_foreground,
+        }
+    }
+
     pub fn foreground(&self, lit: bool, c: &Colors) -> Hsla {
         if let Some(tint) = self.tint
             && matches!(self.variant, Variant::Ghost | Variant::Secondary | Variant::Outline)
@@ -650,7 +661,7 @@ pub struct ActionButton {
     stretches: bool,
     /// What it opens is open, which turns its chevron over.
     open: bool,
-    /// It is a menu's, whose chevron keeps the quieter colour.
+    /// It is a menu's, whose chevron is quieter still.
     menu: bool,
     /// Rings move out from it, while what it does waits for something else.
     signals: bool,
@@ -1065,12 +1076,12 @@ impl RenderOnce for ActionButton {
         let border = look.border(c);
         // An outline button's line lies inside its size, as the other buttons' fill does.
         let inset = if border.is_some() { 1. } else { 0. };
+        if self.label.chevron {
+            self.label.chevron_color = Some(look.chevron_color(self.menu, c));
+        }
         if self.label.chevron && !self.menu {
             let turn = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "chevron".into());
             self.label.chevron_turn = motion::eased(turn, if self.open { 1. } else { 0. }, CHEVRON_TURN, window, cx);
-            let words = look.foreground(false, c);
-            self.label.chevron_color =
-                Some(if words == c.foreground { c.muted_foreground } else { c.muted_stronger_foreground });
         }
         let pill = look.light_inset();
         let label = self

@@ -180,6 +180,12 @@ data class ControlLook(
         }
     }
 
+    /** Its chevron's colour: its words' on a fill of a colour of its own, a step quieter otherwise. */
+    fun chevronColor(palette: Palette): Color = when (variant) {
+        ButtonVariant.Primary, ButtonVariant.Danger, ButtonVariant.Success, ButtonVariant.Warning, ButtonVariant.Waiting -> foreground(palette)
+        else -> palette.mutedStrongerForeground
+    }
+
     /** A button filled with a colour of its own lights by that colour at opacity lit. */
     /** Whether it has a colour before the pointer is over it. */
     val fillsAtRest: Boolean get() = !(variant == ButtonVariant.Ghost && !selected) && variant != ButtonVariant.Link
@@ -334,6 +340,8 @@ fun ControlLabel(
     size: ControlSize,
     modifier: Modifier = Modifier,
     chevron: Boolean = false,
+    /** The chevron's colour where it isn't a step quieter than the words. */
+    chevronColor: Color? = null,
     pending: Boolean = false,
     pendingTitle: String? = null,
     fills: Boolean = false,
@@ -389,7 +397,7 @@ fun ControlLabel(
             }
             if (chevron) Icon(
                 if (chevronUp) Symbol.ChevronUp else Symbol.ChevronDown, size.chevron, Modifier.offset(y = chevronShift),
-                color = LocalPalette.current.mutedStrongerForeground, trimmed = true,
+                color = chevronColor ?: LocalPalette.current.mutedStrongerForeground, trimmed = true,
             )
         }
         if (pending && icon == null && waitingTitle == null) Spinner(markSize)
@@ -692,7 +700,8 @@ fun ActionButton(
     val look = ControlLook(variant, size, selected = selected, round = round, joined = joined, tint = tint, quiet = quiet)
     val label = @Composable {
         ControlLabel(
-            words, ControlIcon.of(icon, picture, pictures), size, chevron = opens || expanded != null, pending = pending, pendingTitle = pendingTitle, fills = fills,
+            words, ControlIcon.of(icon, picture, pictures), size, chevron = opens || expanded != null,
+            chevronColor = look.chevronColor(LocalPalette.current), pending = pending, pendingTitle = pendingTitle, fills = fills,
             alignment = alignment, symbolSize = symbolSize, gap = gap, padding = padding, detail = detail, detailMark = detailMark, place = place,
             tinted = tinted?.let { tail -> tint?.let { tail to it } }, proxied = proxied, pinned = pinned, chevronUp = expanded == true, prose = prose,
             centered = round,
