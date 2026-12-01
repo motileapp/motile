@@ -246,6 +246,7 @@ class ModelsTest {
         assertTrue(SideChats.asks("/side why clamp?"))
         assertTrue(SideChats.asks("  /btw what is next"))
         assertTrue(SideChats.asks("/side"))
+        assertTrue(SideChats.asks("\$btw are we done?"))
         assertFalse(SideChats.asks("/sidebar is broken"))
         assertFalse(SideChats.asks("see /side"))
     }

@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.platform.Symbol
@@ -39,6 +40,8 @@ import app.motile.theme.wash
 object Chip {
     val height = scaled(20f).dp
     val compactHeight = scaled(18f).dp
+    /** The room Lucide leaves before what a symbol draws, taken back so it lines up with the padding. */
+    val symbolRoom = 2.dp
 }
 
 @Composable
@@ -46,6 +49,8 @@ fun Chip(
     title: String,
     modifier: Modifier = Modifier,
     icon: Symbol? = null,
+    /** Drawn in place of an icon, as large as one: a mark that isn't one of Lucide's. */
+    picture: (@Composable () -> Unit)? = null,
     glyph: String? = null,
     dot: Color? = null,
     tone: Color? = null,
@@ -71,10 +76,17 @@ fun Chip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (dot != null) Box(Modifier.size(7.dp).background(dot, CircleShape))
-            if (icon != null) Icon(icon, IconSize.Xs)
+            if (picture != null) Box(Modifier.symbolRoomTaken()) { picture() } else if (icon != null) Icon(icon, IconSize.Xs, Modifier.symbolRoomTaken())
             if (glyph != null) Glyph(glyph, symbolSide(IconSize.Xs))
             val size = if (small) TextSize.Xxs else TextSize.Xs
             Text(title, style = if (monospaced) Theme.uiMono(size, FontWeight.Medium) else Theme.ui(size, FontWeight.Medium), maxLines = 1)
         }
     }
+}
+
+/** Lays out what it modifies [Chip.symbolRoom] further to the start, as a negative margin would. */
+private fun Modifier.symbolRoomTaken(): Modifier = layout { measurable, constraints ->
+    val room = Chip.symbolRoom.roundToPx()
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width - room, placeable.height) { placeable.place(-room, 0) }
 }

@@ -6,9 +6,13 @@ import SwiftUI
 struct Chip: View {
     static let height = scaled(20)
     static let compactHeight = scaled(18)
+    /// The room Lucide leaves before what a symbol draws, taken back so it lines up with the padding.
+    static let symbolRoom: CGFloat = 2
 
     let title: String
     var icon: Symbol?
+    /// Drawn in place of an icon, as large as one: a mark that isn't one of Lucide's.
+    var picture: AnyView?
     var dot: Color?
     var tone: Color?
     var monospaced = false
@@ -21,9 +25,10 @@ struct Chip: View {
     @Environment(\.surface) private var surface
     @Environment(\.row) private var row
 
-    init(_ title: String, icon: Symbol? = nil, dot: Color? = nil, tone: Color? = nil, monospaced: Bool = false, muted: Bool = false, compact: Bool = false, small: Bool = false) {
+    init(_ title: String, icon: Symbol? = nil, picture: AnyView? = nil, dot: Color? = nil, tone: Color? = nil, monospaced: Bool = false, muted: Bool = false, compact: Bool = false, small: Bool = false) {
         self.title = title
         self.icon = icon
+        self.picture = picture
         self.dot = dot
         self.tone = tone
         self.monospaced = monospaced
@@ -39,8 +44,10 @@ struct Chip: View {
                     .fill(dot)
                     .frame(width: 7, height: 7)
             }
-            if let icon {
-                Image(icon, size: .xs)
+            if let picture {
+                picture.padding(.leading, -Self.symbolRoom)
+            } else if let icon {
+                Image(icon, size: .xs).padding(.leading, -Self.symbolRoom)
             }
             Text(title)
                 .font(.ui(small ? .xxs : .xs, weight: .medium, design: monospaced ? .monospaced : .default))

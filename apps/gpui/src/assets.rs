@@ -9,6 +9,7 @@ const OWN: &[(&str, &[u8])] = &[
     ("icons/openai.svg", include_bytes!("../assets/icons/openai.svg")),
     ("icons/github-mark.svg", include_bytes!("../assets/icons/github-mark.svg")),
     ("icons/motile-mark.svg", include_bytes!("../assets/icons/motile-mark.svg")),
+    ("icons/motile-symbol.svg", include_bytes!("../assets/icons/motile-symbol.svg")),
     ("icons/google-blue.svg", include_bytes!("../assets/icons/google-blue.svg")),
     ("icons/google-green.svg", include_bytes!("../assets/icons/google-green.svg")),
     ("icons/google-yellow.svg", include_bytes!("../assets/icons/google-yellow.svg")),

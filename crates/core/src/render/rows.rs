@@ -1560,13 +1560,16 @@ pub fn searched_text(row: &Row) -> Option<Cow<'_, str>> {
     }
 }
 
-/// A skill a message starts, where its `$name` is, in UTF-16 units.
+/// A skill a message starts, where its `$name` is, in UTF-16 units, or the side chat command it
+/// starts with.
 #[derive(Serialize, Clone, PartialEq, Debug)]
 pub struct SkillChip {
     pub start: u32,
     pub len: u32,
     pub name: String,
     pub label: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub command: bool,
 }
 
 pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
@@ -1578,6 +1581,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
             len: markdown::utf16_len(&text[range]),
             name: skill.name.clone(),
             label: skill.label.clone(),
+            command: false,
         })
         .collect()
 }

@@ -1,5 +1,7 @@
 //! A skill a message names, drawn as a chip in the composer and in the transcript: the skill's
 //! symbol and its name in the skill colour, on its wash, as the Mac app's `SkillChip` draws it.
+//! The side chat command a message starts with is one in the primary colour, with the side chat's
+//! symbol.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -8,6 +10,7 @@ use crate::theme::{IconSize, Opacity, Radius, TextSize, colors};
 use crate::ui::icons;
 
 pub const SYMBOL: &str = "box";
+const COMMAND_SYMBOL: &str = "message-square-text";
 const SYMBOL_SIZE: IconSize = IconSize::Sm;
 pub const PADDING: f32 = 5.;
 /// The room before the symbol, less than the padding: the symbol's drawing leaves room of its own.
@@ -29,9 +32,10 @@ pub fn room() -> (f32, f32) {
     (MARGIN + lead(), PADDING + MARGIN)
 }
 
-/// The chip in the composer's text, `height` tall.
-pub fn chip(label: SharedString, selected: bool, height: Pixels, cx: &App) -> Div {
+/// The chip in the composer's text, `height` tall: a skill's, or with `command` the command's.
+pub fn chip(label: SharedString, command: bool, selected: bool, height: Pixels, cx: &App) -> Div {
     let c = colors(cx);
+    let (symbol, color) = if command { (COMMAND_SYMBOL, c.primary) } else { (SYMBOL, c.skill) };
     div()
         .mx(px(MARGIN))
         .h(height)
@@ -42,14 +46,14 @@ pub fn chip(label: SharedString, selected: bool, height: Pixels, cx: &App) -> Di
         .pr(px(PADDING))
         .rounded(px(Radius::XS))
         .border_1()
-        .border_color(c.at(c.skill, Opacity::ColorTintChart))
-        .bg(c.wash(c.skill, selected))
-        .child(icons::symbol(SYMBOL, SYMBOL_SIZE).text_color(c.skill))
+        .border_color(c.at(color, Opacity::ColorTintChart))
+        .bg(c.wash(color, selected))
+        .child(icons::symbol(symbol, SYMBOL_SIZE).text_color(color))
         .child(
             div()
                 .text_size(TEXT_SIZE)
                 .font_weight(FontWeight::NORMAL)
-                .text_color(c.skill)
+                .text_color(color)
                 .whitespace_nowrap()
                 .child(label),
         )

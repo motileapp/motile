@@ -147,10 +147,10 @@ struct ComposerTextView: UIViewRepresentable {
             skills.typing(typing ? (textView.text as NSString).substring(to: selection.location) : "")
         }
 
-        /// Makes the text's `$name`s of skills chips: those a space or a line follows, and with
-        /// `atEnd` the one that ends the text too.
+        /// Makes the text's `$name`s of skills chips, and the side chat command it starts with:
+        /// those a space or a line follows, and with `atEnd` the one that ends the text too.
         func chipify(atEnd: Bool) {
-            guard let view = textView, let skills = parent.skills, view.text.contains("$") else { return }
+            guard let view = textView, let skills = parent.skills, SkillSpan.mayBeIn(view.text ?? "") else { return }
             let asked = view.text ?? ""
             skills.spans(asked) { [weak self, weak view] spans in
                 guard let self, let view, view.text == asked else { return }
@@ -161,7 +161,7 @@ struct ComposerTextView: UIViewRepresentable {
                     return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
                 }
                 for span in ended.reversed() {
-                    self.replace(span.range, with: SkillChipAttachment(name: span.name, label: span.label, beside: self.parent.font), space: false)
+                    self.replace(span.range, with: SkillChipAttachment(name: span.name, label: span.label, kind: span.kind, beside: self.parent.font), space: false)
                 }
             }
         }
@@ -171,8 +171,8 @@ struct ComposerTextView: UIViewRepresentable {
             guard let view = textView else { return }
             guard let typed = (view.text as NSString).skillWord(endingAt: view.selectedRange.location) else { return }
             switch pick.kind {
-            case .skill: replace(typed, with: SkillChipAttachment(name: pick.name, label: pick.label, beside: parent.font), space: true)
-            case .command: replace(typed, with: "/\(pick.name) ")
+            case .skill: replace(typed, with: SkillChipAttachment(name: pick.name, label: pick.label, kind: .skill, beside: parent.font), space: true)
+            case .command: replace(typed, with: SkillChipAttachment(name: pick.name, label: pick.label, kind: .command, beside: parent.font), space: true)
             case .sideChat: replace(typed, with: "")
             }
         }

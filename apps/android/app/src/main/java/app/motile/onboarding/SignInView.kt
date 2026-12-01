@@ -1,11 +1,13 @@
 package app.motile.onboarding
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
@@ -23,9 +25,11 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.platform.Platform
 import app.motile.theme.ControlSize
+import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.Palette
 import app.motile.theme.TextSize
+import app.motile.theme.symbolSide
 import app.motile.ui.ActionButton
 import app.motile.ui.LogoMark
 import app.motile.ui.Text
@@ -86,6 +90,13 @@ object MotileMark {
 @Composable
 fun MotileMark(color: Color, modifier: Modifier = Modifier, side: Float = 48f) {
     LogoMark(MotileMark.path, side, color, modifier)
+}
+
+/** Motile's mark as large as Lucide's symbols of `size` look: they leave room around what they draw. */
+@Composable
+fun MarkSymbol(size: IconSize, color: Color) {
+    val side = symbolSide(size)
+    Box(Modifier.size(side), contentAlignment = Alignment.Center) { MotileMark(color, side = side.value * 20f / 24f) }
 }
 
 /** Google's "G" in its four colours, from Google's own mark on its 48-point grid. */

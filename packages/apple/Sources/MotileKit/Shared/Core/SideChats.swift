@@ -49,9 +49,9 @@ extension AppStore {
         startedThreads.values.filter { $0.isSideChat && $0.parentID == threadID }.sorted { $0.createdAt > $1.createdAt }
     }
 
-    /// Whether the text asks a side question: `/side` or `/btw`, then the question.
+    /// Whether the text asks a side question: `/side` or `/btw`, or with `$`, then the question.
     static func asksOnTheSide(_ text: String) -> Bool {
-        text.range(of: #"^\s*/(side|btw)(\s|$)"#, options: .regularExpression) != nil
+        text.range(of: #"^\s*[/$](side|btw)(\s|$)"#, options: .regularExpression) != nil
     }
 
     /// Opens an empty side chat of the open thread in the right panel.
