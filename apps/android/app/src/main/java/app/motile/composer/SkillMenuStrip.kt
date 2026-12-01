@@ -22,7 +22,11 @@ import app.motile.LocalStore
 import app.motile.core.SkillMenu
 import app.motile.core.SkillRow
 import app.motile.core.pickSkill
+import app.motile.onboarding.MarkSymbol
+import app.motile.platform.Symbol
 import app.motile.platform.scaled
+import app.motile.theme.IconSize
+import app.motile.theme.LocalForeground
 import app.motile.theme.TextSize
 import app.motile.theme.iconSize
 import app.motile.theme.Radius
@@ -92,11 +96,20 @@ private fun SkillMenuRow(row: SkillRow) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val skill = row.sideChat == null && !row.command
-        Icon(if (skill) SkillChip.symbol else row.symbol, iconSize(text = TextSize.Sm), color = if (skill) palette.skill else palette.foreground)
+        val color = when {
+            skill -> palette.skill
+            row.command -> palette.primary
+            else -> palette.foreground
+        }
+        Icon(if (skill) SkillChip.symbol else row.symbol, iconSize(text = TextSize.Sm), color = color)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(row.label, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
             Text(row.description, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
         }
-        Chip(row.source, icon = row.symbol)
+        Chip(
+            row.source,
+            icon = Symbol.lucide(row.sourceSymbol),
+            picture = if (row.sourceSymbol == "motile") ({ MarkSymbol(IconSize.Xs, LocalForeground.current) }) else null,
+        )
     }
 }

@@ -233,13 +233,16 @@ pub enum Command {
         server_id: String,
         project_id: String,
     },
-    /// The `$name`s of `text` that are skills of the agent's `account` in the project. Answers
-    /// with them as `chips`, each a `SkillChip`.
+    /// The `$name`s of `text` that are skills of the agent's `account` in the project, and in a
+    /// `thread_id` that can have side chats the `/side` or `/btw` it starts with. Answers with them
+    /// as `chips`, each a `SkillChip`.
     SkillChips {
         server_id: String,
         project_id: String,
         account: String,
         text: String,
+        #[serde(default)]
+        thread_id: Option<String>,
     },
     /// Whether a message of `text` is shown cut, for the copy shown while it travels. Answers with
     /// `collapsible`.

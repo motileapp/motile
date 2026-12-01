@@ -25,21 +25,28 @@ pub struct SkillRow {
     pub name: String,
     pub label: String,
     pub description: String,
-    /// Where it comes from, and Lucide's name for the symbol that says so.
+    /// Where it comes from, and Lucide's name for the symbol that says so on its chip, or `motile`
+    /// for Motile's mark.
     pub source: String,
+    #[serde(default)]
+    pub source_symbol: String,
+    /// Lucide's name for the row's own symbol.
     pub symbol: String,
     /// The side chat it is, which the message points at instead of naming it.
     #[serde(default)]
     pub side_chat: Option<String>,
 }
 
-/// A skill a text names by its `$name`, in UTF-16 units of the text.
+/// A skill a text names by its `$name`, or the side chat command it starts with, in UTF-16 units
+/// of the text.
 #[derive(Deserialize, Clone, Debug)]
 pub struct SkillSpan {
     pub start: usize,
     pub len: usize,
     pub name: String,
     pub label: String,
+    #[serde(default)]
+    pub command: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -48,7 +55,7 @@ struct Chips {
 }
 
 /// What the composer puts in place of the word typed before its cursor, once: a skill's chip,
-/// Motile's own command as text, or nothing, for a side chat the message then points at.
+/// Motile's own command's, or nothing, for a side chat the message then points at.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillPick {
     pub id: u64,
@@ -267,15 +274,16 @@ impl Store {
         cx.notify();
     }
 
-    /// The skills of the composer's agent that `text` names by their `$name`s, as byte ranges of
-    /// it with their names and labels.
+    /// The skills of the composer's agent that `text` names by their `$name`s, and in the open
+    /// thread's composer the side chat command it starts with, as byte ranges of it with their
+    /// names and labels.
     pub fn read_skill_spans(
         &mut self,
         scope: &ComposerScope,
         text: String,
         then: impl FnOnce(Vec<(Range<usize>, SkillSpan)>, &mut Context<Store>) + 'static,
     ) {
-        if !text.contains('$') {
+        if !text.contains('$') && !text.trim_start().starts_with('/') {
             return;
         }
         let (Some(project), Some(account)) = (self.composer_project(scope), self.composer_account(scope)) else {
@@ -286,6 +294,7 @@ impl Store {
             project_id: project.id,
             account: account.id,
             text: text.clone(),
+            thread_id: self.selected_thread().filter(|_| *scope == ComposerScope::Main).map(|thread| thread.id.clone()),
         };
         self.ask(command, move |_, result, cx| {
             let Ok(answer) = result else { return };

@@ -1,6 +1,6 @@
 //! What the composer's text does with skills, as the Mac app's `ComposerTextMac.swift` does: it
 //! says what is typed before its cursor, puts in the skill picked from the menu, and makes the
-//! `$name`s of skills chips. The menu hangs over the transcript from the composer's top, as one
+//! `$name`s of skills chips, and the side chat command it starts with. The menu hangs over the transcript from the composer's top, as one
 //! of its strips.
 
 use std::cell::Cell;
@@ -130,20 +130,17 @@ impl Composer {
     }
 
     /// Puts the picked skill in place of the word typed before the cursor, with a space after: a
-    /// skill as its chip, a command as its words, and a side chat as nothing, which the message
-    /// points at instead.
+    /// skill or a command as its chip, and a side chat as nothing, which the message points at
+    /// instead.
     fn put(&mut self, pick: SkillPick, window: &mut Window, cx: &mut Context<Self>) {
         self.text.update(cx, |text, cx| {
             let Some(typed) = skill_word(&text.value(), text.cursor()) else { return };
             match pick.kind {
-                PickKind::Skill => {
-                    if text.replace_range_with_token(typed, token(&pick.name, pick.label), window, cx).is_ok() {
+                PickKind::Skill | PickKind::Command => {
+                    let chip = token(&pick.name, pick.label, pick.kind == PickKind::Command);
+                    if text.replace_range_with_token(typed, chip, window, cx).is_ok() {
                         text.insert(" ", window, cx);
                     }
-                }
-                PickKind::Command => {
-                    text.set_selected_range(typed, cx);
-                    text.replace(format!("/{} ", pick.name), window, cx);
                 }
                 PickKind::SideChat => {
                     text.set_selected_range(typed, cx);
@@ -211,6 +208,12 @@ impl Composer {
     fn skill_row(&self, index: usize, row: &SkillRow, lit: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = colors(cx);
         let click = self.store.clone();
+        // Motile's own commands and the side chats aren't skills, and say what they are.
+        let (symbol, color) = match (&row.side_chat, row.source.as_str()) {
+            (Some(_), _) => (row.symbol.as_str(), c.foreground),
+            (None, "Motile") => (row.symbol.as_str(), c.primary),
+            (None, _) => (skill_chip::SYMBOL, c.skill),
+        };
         div()
             .id(("skill", index))
             .w_full()
@@ -242,7 +245,7 @@ impl Composer {
                     .rounded(px(Radius::MD))
                     .when(lit, |row| row.bg(Surface::Composer.layer(Layer::Row, c)))
                     .text_size(skill_chip::TEXT_SIZE)
-                    .child(icons::symbol(skill_chip::SYMBOL, IconSize::text(skill_chip::TEXT_SIZE)).text_color(c.skill))
+                    .child(icons::symbol(symbol, IconSize::text(skill_chip::TEXT_SIZE)).text_color(color))
                     .child(
                         div()
                             .flex_none()
@@ -262,7 +265,10 @@ impl Composer {
                     .child(div().w(px(8.)).flex_none())
                     .child(
                         Chip::new(row.source.clone())
-                            .icon(row.symbol.clone())
+                            .icon(match row.source_symbol.as_str() {
+                                "motile" => "icons/motile-symbol.svg".to_string(),
+                                symbol => symbol.to_string(),
+                            })
                             .surface(Surface::Composer)
                             .row(lit.then_some(Layer::Row)),
                     ),
@@ -287,12 +293,19 @@ fn loading_row(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn token(name: &str, label: impl Into<SharedString>) -> InlineToken {
-    InlineToken::new(name.to_string(), format!("${name}")).with_label(label)
+/// A skill's chip, which stands for its `$name`, or a command's, which stands for its `/name`.
+fn token(name: &str, label: impl Into<SharedString>, command: bool) -> InlineToken {
+    let written = format!("{}{name}", if command { '/' } else { '$' });
+    InlineToken::new(written.clone(), written).with_label(label)
 }
 
-/// Makes chips of the `$name`s of `spans` that a space or a line follows, and with `at_end` the
-/// one that ends the text, while the text is still what they were found in.
+/// Whether the chip is a command's.
+pub(super) fn is_command(token: &InlineToken) -> bool {
+    token.text().starts_with('/')
+}
+
+/// Makes chips of the `$name`s of `spans` and of the command, that a space or a line follows, and
+/// with `at_end` the one that ends the text, while the text is still what they were found in.
 fn put_chips(
     text: &Entity<TextareaState>,
     asked: &str,
@@ -311,7 +324,7 @@ fn put_chips(
         });
         let mut changed = false;
         for (range, span) in ended.rev() {
-            let chip = token(&span.name, span.label);
+            let chip = token(&span.name, span.label, span.command);
             if text.tokens().iter().any(|kept| kept.range() == range && kept.token() == &chip) {
                 continue;
             }

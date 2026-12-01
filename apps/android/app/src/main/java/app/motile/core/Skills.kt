@@ -11,26 +11,27 @@ data class SkillRow(
     val name: String,
     val label: String,
     val description: String,
-    /** Where it comes from, and the symbol that says so. */
+    /** Where it comes from, and the symbol that says so on its chip: Lucide's name, or `motile` for Motile's mark. */
     val source: String,
+    val sourceSymbol: String,
     val symbol: Symbol,
     /** The side chat it is: picking it points the message at that side chat instead of writing its name. */
     val sideChat: String? = null,
 ) {
     val id: String get() = name
 
-    /** One of Motile's own commands, like `/side`, which is written as it is typed. */
+    /** One of Motile's own commands, like `/side`, whose chip is the primary colour's. */
     val command: Boolean get() = source == "Motile"
 
     constructor(json: JSON) : this(
-        json.string("name"), json.string("label"), json.string("description"), json.string("source"),
+        json.string("name"), json.string("label"), json.string("description"), json.string("source"), json.string("source_symbol"),
         Symbol.lucide(json.string("symbol")) ?: Symbol.Box, json.optionalString("side_chat"),
     )
 }
 
-/** A skill a text starts, where its `$name` is, in UTF-16 units as Kotlin's strings count. */
-data class SkillSpan(val start: Int, val length: Int, val name: String, val label: String) {
-    constructor(json: JSON) : this(json.int("start"), json.int("len"), json.string("name"), json.string("label"))
+/** A skill a text starts, where its `$name` is, or the side chat command it starts with, in UTF-16 units as Kotlin's strings count. */
+data class SkillSpan(val start: Int, val length: Int, val name: String, val label: String, val command: Boolean = false) {
+    constructor(json: JSON) : this(json.int("start"), json.int("len"), json.string("name"), json.string("label"), json.bool("command"))
 
     val end: Int get() = start + length
 }
@@ -125,12 +126,15 @@ fun AppStore.skillKey(key: SkillMenuKey, orElse: (() -> Unit)? = null) = when (k
     SkillMenuKey.Dismiss -> dismissSkillMenu()
 }
 
-/** The skills of the composer's agent that `text` names by their `$name`s. */
+/** The skills of the composer's agent that `text` names by their `$name`s, and in the open thread's composer the side chat command it starts with. */
 fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.Main, then: (List<SkillSpan>) -> Unit) {
-    if (!text.contains('$')) return
+    if (!text.contains('$') && !text.trimStart().startsWith('/')) return
     val project = composerProject(scope) ?: return
     val account = composerAccount(scope) ?: return
-    val fields = mapOf("server_id" to project.serverID, "project_id" to project.id, "account" to account.id, "text" to text)
+    val thread = selectedThread?.takeIf { scope == ComposerScope.Main }
+    val fields = mapOf(
+        "server_id" to project.serverID, "project_id" to project.id, "account" to account.id, "text" to text, "thread_id" to thread?.id,
+    )
     core.send("skill_chips", fields) { result ->
         val answer = result.getOrNull() ?: return@send
         then(answer.objects("chips").map(::SkillSpan))

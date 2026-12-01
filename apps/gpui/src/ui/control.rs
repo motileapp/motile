@@ -1510,6 +1510,8 @@ impl Chip {
     pub const COMPACT_HEIGHT: f32 = 18.;
     pub const SYMBOL: IconSize = IconSize::Xs;
     pub const TEXT_SIZE: TextSize = TextSize::Xs;
+    /// The room Lucide leaves before what a symbol draws, taken back so it lines up with the padding.
+    const SYMBOL_ROOM: f32 = 2.;
 
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
@@ -1628,7 +1630,9 @@ impl RenderOnce for Chip {
             .gap(px(5.))
             .text_color(foreground)
             .when_some(self.dot, |chip, dot| chip.child(div().size(px(7.)).rounded_full().bg(dot).flex_shrink_0()))
-            .when_some(self.icon, |chip, icon| chip.child(icons::symbol(icon, Self::SYMBOL)))
+            .when_some(self.icon, |chip, icon| {
+                chip.child(div().ml(px(-Self::SYMBOL_ROOM)).child(icons::symbol(icon, Self::SYMBOL)))
+            })
             .child(
                 div()
                     .text_size(if self.small { TextSize::Xxs } else { Self::TEXT_SIZE })

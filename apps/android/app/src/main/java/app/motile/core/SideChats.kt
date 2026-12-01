@@ -177,10 +177,10 @@ class SideChats {
         /** The first protocol whose servers know side chats. */
         const val PROTOCOL = 44
 
-        /** Whether the message asks its question in a new side chat: `/side <question>` or `/btw <question>`, the question maybe empty. */
+        /** Whether the message asks its question in a new side chat: `/side <question>` or `/btw <question>`, or with `$`, the question maybe empty. */
         fun asks(text: String): Boolean {
             val trimmed = text.trimStart()
-            return listOf("/side", "/btw").any { command ->
+            return listOf("/side", "/btw", "\$side", "\$btw").any { command ->
                 trimmed.startsWith(command) && trimmed.getOrNull(command.length)?.isWhitespace() != false
             }
         }

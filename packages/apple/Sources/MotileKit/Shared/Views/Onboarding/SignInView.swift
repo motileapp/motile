@@ -60,6 +60,18 @@ struct Mark: Shape {
     }
 }
 
+/// Motile's mark as large as Lucide's symbols of `size` look: they leave room around what they draw.
+struct MarkSymbol: View {
+    let size: IconSize
+
+    var body: some View {
+        let side = PlatformImage.symbolSide(size)
+        Mark()
+            .frame(width: side * 20 / 24, height: side * 20 / 24)
+            .frame(width: side, height: side)
+    }
+}
+
 /// Google's "G" in its four colours, from Google's own mark on its 48-point grid.
 private struct GoogleMark: View {
     private static let pieces: [(Color, CGPath)] = [

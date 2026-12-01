@@ -765,7 +765,14 @@ impl Composer {
             .pb(px(TEXT_BOTTOM))
             .max_h(px(MAX_TEXT_HEIGHT))
             .token(|token, _, cx| {
-                crate::ui::skill_chip::chip(token.token().label().clone(), token.is_selected(), token.line_height(), cx)
+                let command = skills::is_command(token.token());
+                crate::ui::skill_chip::chip(
+                    token.token().label().clone(),
+                    command,
+                    token.is_selected(),
+                    token.line_height(),
+                    cx,
+                )
             })
             .on_paste(move |clipboard, _, cx| {
                 let mut files = Vec::new();

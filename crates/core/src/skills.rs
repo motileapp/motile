@@ -2,10 +2,13 @@
 //! agent's account in its project, best match first, and the chips a message's `$name`s become.
 //! Every client shows the same.
 
+use std::ops::Range;
+
 use motile_protocol::skills::is_name_character;
 use motile_protocol::wire::{Skill, SkillMention, SkillSource};
 use serde::Serialize;
 
+use crate::render::markdown::utf16_len;
 use crate::render::rows::{SkillChip, skill_chips};
 
 /// What the composer shows while a skill is typed: the word typed so far, which the chosen
@@ -21,8 +24,11 @@ pub struct MenuRow {
     pub name: String,
     pub label: String,
     pub description: String,
-    /// Where it comes from, and the symbol that says so.
+    /// Where it comes from, and the symbol that says so on its chip: Lucide's name, or `motile`
+    /// for Motile's mark.
     pub source: &'static str,
+    pub source_symbol: &'static str,
+    /// The row's own symbol.
     pub symbol: &'static str,
     /// The side chat the row is: choosing it points the message at it instead of writing its name.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -35,11 +41,19 @@ const SIDE_CHAT_COMMANDS: [(&str, &str); 2] =
 const SIDE_CHAT_SYMBOL: &str = "message-square-text";
 
 /// The question of a message that starts a side chat, `/side <question>` or `/btw <question>`,
-/// which may be empty.
+/// `$` in place of `/` too, which may be empty.
 pub fn side_question(text: &str) -> Option<&str> {
-    let text = text.trim_start();
-    let rest = ["/side", "/btw"].iter().find_map(|command| text.strip_prefix(command))?;
-    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
+    side_command(text).map(|(range, _)| text[range.end..].trim())
+}
+
+/// The side chat command a message starts with: where it is, and its name.
+fn side_command(text: &str) -> Option<(Range<usize>, &'static str)> {
+    let start = text.len() - text.trim_start().len();
+    let rest = text[start..].strip_prefix(['/', '$'])?;
+    let (name, _) = SIDE_CHAT_COMMANDS.iter().find(|(name, _)| {
+        rest.strip_prefix(name).is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
+    })?;
+    Some((start..start + 1 + name.len(), name))
 }
 
 /// The word that ends `before_cursor` when it starts with `$` or `/` and could go on to be a
@@ -58,13 +72,14 @@ pub fn menu(before_cursor: &str, skills: &[Skill], side_chats: bool) -> Option<M
     let query = typed[1..].to_lowercase();
     // A side chat starts from a message that starts with its command.
     let at_start = before_cursor.trim_start().len() == typed.len();
-    let commands = SIDE_CHAT_COMMANDS.iter().filter(|_| side_chats && at_start && typed.starts_with('/'));
+    let commands = SIDE_CHAT_COMMANDS.iter().filter(|_| side_chats && at_start);
     let commands =
         commands.filter(|(name, _)| query.is_empty() || fit(name, &query).is_some()).map(|(name, about)| MenuRow {
             name: name.to_string(),
             label: name.to_string(),
             description: about.to_string(),
             source: "Motile",
+            source_symbol: "motile",
             symbol: SIDE_CHAT_SYMBOL,
             side_chat: None,
         });
@@ -76,6 +91,7 @@ pub fn menu(before_cursor: &str, skills: &[Skill], side_chats: bool) -> Option<M
         label: skill.label.clone(),
         description: skill.description.clone(),
         source: source_label(skill.source),
+        source_symbol: source_symbol(skill.source),
         symbol: source_symbol(skill.source),
         side_chat: None,
     });
@@ -102,6 +118,7 @@ pub fn side_chat_menu(before_cursor: &str, side_chats: &[(String, String)]) -> O
         label: title.clone(),
         description: "Side chat".to_string(),
         source: "Side chat",
+        source_symbol: SIDE_CHAT_SYMBOL,
         symbol: SIDE_CHAT_SYMBOL,
         side_chat: Some(id.clone()),
     });
@@ -165,11 +182,18 @@ fn source_symbol(source: SkillSource) -> &'static str {
     }
 }
 
-/// The `$name`s of `text` that are skills of `skills`, as chips.
-pub fn chips(text: &str, skills: &[Skill]) -> Vec<SkillChip> {
+/// The `$name`s of `text` that are skills of `skills`, as chips. With `side_chats`, the side chat
+/// command the text starts with is one too.
+pub fn chips(text: &str, skills: &[Skill], side_chats: bool) -> Vec<SkillChip> {
     let mentions: Vec<SkillMention> =
         skills.iter().map(|skill| SkillMention { name: skill.name.clone(), label: skill.label.clone() }).collect();
-    skill_chips(text, &mentions)
+    let mut chips = skill_chips(text, &mentions);
+    let Some((range, name)) = side_command(text).filter(|_| side_chats) else { return chips };
+    let start = utf16_len(&text[..range.start]);
+    chips.retain(|chip| chip.start != start);
+    let len = utf16_len(&text[range]);
+    chips.insert(0, SkillChip { start, len, name: name.to_string(), label: name.to_string(), command: true });
+    chips
 }
 
 #[cfg(test)]
@@ -230,6 +254,7 @@ mod tests {
         assert_eq!(side_question("/side why clamp?"), Some("why clamp?"));
         assert_eq!(side_question("  /btw  what is next \n"), Some("what is next"));
         assert_eq!(side_question("/side"), Some(""));
+        assert_eq!(side_question("$btw are we done?"), Some("are we done?"));
         assert_eq!(side_question("/sidebar is broken"), None);
         assert_eq!(side_question("see /side"), None);
     }
@@ -244,7 +269,22 @@ mod tests {
         assert_eq!(names("/si", true), ["side", "ship-it"]);
         assert_eq!(names("/", false)[0], "ship-it");
         assert_eq!(names("ask /si", true), ["ship-it"], "only a message that starts with it");
-        assert_eq!(names("$si", true), ["ship-it"], "a skill, not a command");
+        assert_eq!(names("$si", true), ["side", "ship-it"], "under a dollar too");
+        let side = &menu("/", &skills(), true).unwrap().rows[0];
+        assert_eq!((side.source, side.source_symbol, side.symbol), ("Motile", "motile", "message-square-text"));
+    }
+
+    #[test]
+    fn the_side_chat_command_a_message_starts_with_is_a_chip_where_the_thread_can_have_side_chats() {
+        let chips = |text: &str, side_chats: bool| -> Vec<(u32, u32, String, bool)> {
+            let chips = chips(text, &skills(), side_chats);
+            chips.into_iter().map(|chip| (chip.start, chip.len, chip.name, chip.command)).collect()
+        };
+        assert_eq!(chips(" /btw are we done", true), [(1, 4, "btw".to_string(), true)]);
+        assert_eq!(chips("$side then $review", true), [(0, 5, "side".into(), true), (11, 7, "review".into(), false)]);
+        assert_eq!(chips("/btw are we done", false), []);
+        assert_eq!(chips("/btwx", true), []);
+        assert_eq!(chips("ask /btw", true), []);
     }
 
     #[test]

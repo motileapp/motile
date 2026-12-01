@@ -53,7 +53,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -72,6 +71,7 @@ import app.motile.composer.SkillChip.drawBox
 import app.motile.platform.Platform
 import app.motile.platform.scaled
 import app.motile.theme.LocalDark
+import app.motile.theme.Palette
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.ui.ImageFiles
@@ -167,7 +167,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         replace(selection.min, selection.max, typed)
     }
 
-    /** Puts the picked skill in place of the word typed before the cursor. A command is written as it is, and a side chat goes to the composer's chips instead. */
+    /** Puts the picked skill or command in place of the word typed before the cursor, as its chip. A side chat goes to the composer's chips instead. */
     fun put(pick: SkillPick?) {
         if (pick == null || pick.id == picked) return
         picked = pick.id
@@ -179,10 +179,9 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
             store.selectedThread?.let { store.sideChats.addToChat(sideChat, it.id) }
             return
         }
-        if (pick.command) return replace(word.first, word.last + 1, "/${pick.name} ")
-        val written = "$" + pick.name
+        val written = (if (pick.command) "/" else "$") + pick.name
         replace(word.first, word.last + 1, "$written ")
-        chips = chips + ChipRange(word.first, written, pick.name, pick.label)
+        chips = chips + ChipRange(word.first, written, pick.name, pick.label, pick.command)
     }
 
     private fun replace(start: Int, end: Int, with: String) {
@@ -193,10 +192,10 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         chips = shifted(chips, listOf(TextRange(start, end) to with.length))
     }
 
-    /** Makes the text's `$name`s of skills chips: those a space or a line follows, and with `atEnd` the one that ends the text too. */
+    /** Makes the text's `$name`s of skills chips, and the side chat command it starts with: those a space or a line follows, and with `atEnd` the one that ends the text too. */
     private fun chipify(atEnd: Boolean) {
         val asked = state.text.toString()
-        if (!asked.contains('$')) return
+        if (!asked.contains('$') && !asked.trimStart().startsWith('/')) return
         store.readSkillSpans(asked, scope) { spans ->
             if (state.text.toString() != asked) return@readSkillSpans
             val made = chips(asked)
@@ -206,7 +205,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
                 if (span.end == asked.length) atEnd else asked[span.end].isWhitespace()
             }
             if (ended.isEmpty()) return@readSkillSpans
-            chips = made + ended.map { ChipRange(it.start, asked.substring(it.start, it.end), it.name, it.label) }
+            chips = made + ended.map { ChipRange(it.start, asked.substring(it.start, it.end), it.name, it.label, it.command) }
         }
     }
 
@@ -242,10 +241,11 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
     }
 
     /** Shows each chip's `$name` as its chip. */
-    fun output(styles: Pair<SpanStyle, SpanStyle>) = OutputTransformation {
+    fun output(palette: Palette) = OutputTransformation {
         val written = asCharSequence().toString()
         for (chip in chips(written).asReversed()) {
-            val shown = SkillChip.shown(chip.label)
+            val styles = SkillChip.styles(palette, chip.command)
+            val shown = SkillChip.shown(chip.label, chip.command)
             replace(chip.start, chip.end, shown)
             addStyle(styles.first, chip.start, chip.start + shown.length)
             addStyle(styles.second, chip.start + 1, chip.start + 2)
@@ -253,14 +253,14 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         }
     }
 
-    /** Where each chip is in the text as shown. */
-    fun shownChips(): List<IntRange> {
+    /** Where each chip is in the text as shown, and whether it is the command's. */
+    fun shownChips(): List<Pair<IntRange, Boolean>> {
         var shift = 0
         return chips(state.text).map { chip ->
-            val length = SkillChip.shown(chip.label).length
+            val length = SkillChip.shown(chip.label, chip.command).length
             val start = chip.start + shift
             shift += length - chip.written.length
-            start until start + length
+            (start until start + length) to chip.command
         }
     }
 
@@ -292,7 +292,7 @@ fun ComposerTextField(model: ComposerTextModel, placeholder: String, focusReques
     val palette = Theme.colors
     val dark = LocalDark.current
     val style = ComposerText.style.copy(color = palette.foreground)
-    val output = remember(model, palette) { model.output(SkillChip.styles(palette)) }
+    val output = remember(model, palette) { model.output(palette) }
     val scroll = rememberScrollState()
     val layout = remember { arrayOfNulls<() -> TextLayoutResult?>(1) }
 
@@ -337,11 +337,11 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChips(
     model: ComposerTextModel,
     layout: TextLayoutResult?,
     scroll: ScrollState,
-    palette: app.motile.theme.Palette,
+    palette: Palette,
     dark: Boolean,
 ) {
     if (layout == null) return
-    for (range in model.shownChips()) drawBox(layout, range.first, range.last + 1, scroll.value.toFloat(), palette, dark)
+    for ((range, command) in model.shownChips()) drawBox(layout, range.first, range.last + 1, scroll.value.toFloat(), palette, dark, command)
 }
 
 private val menuKeys = setOf(Key.Enter, Key.NumPadEnter, Key.Tab, Key.DirectionUp, Key.DirectionDown, Key.Escape)

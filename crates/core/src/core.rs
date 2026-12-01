@@ -3929,16 +3929,17 @@ impl Core {
             Command::PrefetchSkills { server_id, project_id } => {
                 self.answer_with_skills(id, server_id, project_id, String::new(), |_| Value::Null);
             }
-            Command::SkillChips { server_id, project_id, account, text } => {
+            Command::SkillChips { server_id, project_id, account, text, thread_id } => {
+                let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
                 if motile_protocol::skills::mentions(&text).is_empty() {
-                    return self.reply(id, Ok(json!({ "chips": [] })));
+                    return self.reply(id, Ok(json!({ "chips": skills::chips(&text, &[], side_chats) })));
                 }
                 self.answer_with_skills(
                     id,
                     server_id,
                     project_id,
                     account,
-                    move |skills| json!({ "chips": skills::chips(&text, skills) }),
+                    move |skills| json!({ "chips": skills::chips(&text, skills, side_chats) }),
                 );
             }
             Command::Collapses { text } => {

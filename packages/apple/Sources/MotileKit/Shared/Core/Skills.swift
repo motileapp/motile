@@ -16,8 +16,10 @@ struct SkillRow: Equatable, Identifiable {
     let name: String
     let label: String
     let description: String
-    /// Where it comes from, and the symbol that says so.
+    /// Where it comes from, and the symbol that says so on its chip: Lucide's name, or `motile`
+    /// for Motile's mark.
     let source: String
+    let sourceSymbol: String
     let symbol: Symbol
     /// The side chat it is, which the message points at instead of naming it.
     let sideChat: String?
@@ -29,26 +31,34 @@ struct SkillRow: Equatable, Identifiable {
         label = json.string("label")
         description = json.string("description")
         source = json.string("source")
+        sourceSymbol = json.string("source_symbol")
         symbol = Symbol(lucide: json.string("symbol")) ?? .box
         sideChat = json.optionalString("side_chat")
     }
 }
 
-/// A skill a text starts, where its `$name` is.
+/// A skill a text starts, where its `$name` is, or the side chat command it starts with.
 struct SkillSpan {
     let range: NSRange
     let name: String
     let label: String
+    let kind: SkillChip.Kind
 
     init(json: JSON) {
         range = NSRange(location: json.int("start"), length: json.int("len"))
         name = json.string("name")
         label = json.string("label")
+        kind = json.bool("command") ? .command : .skill
+    }
+
+    /// Whether `text` may have chips: a `$name`, or a command it starts with.
+    static func mayBeIn(_ text: String) -> Bool {
+        text.contains("$") || text.drop { $0.isWhitespace }.hasPrefix("/")
     }
 }
 
 /// What the composer's text puts in place of the word typed before its cursor: a skill's chip,
-/// Motile's own command as text, or nothing, for a side chat the message then points at.
+/// Motile's own command's, or nothing, for a side chat the message then points at.
 struct SkillPick: Equatable {
     enum Kind: Equatable {
         case skill, command, sideChat
@@ -106,7 +116,9 @@ extension AppStore {
                 case .dismiss: self?.dismissSkillMenu()
                 }
             },
-            spans: { [weak self] text, then in self?.readSkillSpans(in: text, then: then) }
+            spans: { [weak self] text, then in
+                self?.readSkillSpans(in: text, thread: scope == .main ? self?.selectedThread?.id : nil, then: then)
+            }
         )
     }
 
@@ -206,10 +218,12 @@ extension AppStore {
         closeSkillMenu()
     }
 
-    /// The skills of the composer's agent that `text` names by their `$name`s.
-    func readSkillSpans(in text: String, then: @escaping ([SkillSpan]) -> Void) {
-        guard text.contains("$"), let project = composerProject, let account = composerAccount else { return }
-        let fields: JSON = ["server_id": project.serverID, "project_id": project.id, "account": account.id, "text": text]
+    /// The skills of the composer's agent that `text` names by their `$name`s, and in a `thread`
+    /// that can have side chats the side chat command it starts with.
+    func readSkillSpans(in text: String, thread: String? = nil, then: @escaping ([SkillSpan]) -> Void) {
+        guard SkillSpan.mayBeIn(text), let project = composerProject, let account = composerAccount else { return }
+        var fields: JSON = ["server_id": project.serverID, "project_id": project.id, "account": account.id, "text": text]
+        if let thread { fields["thread_id"] = thread }
         core.send("skill_chips", fields) { result in
             guard case .success(let answer) = result else { return }
             then(answer.objects("chips").map(SkillSpan.init(json:)))
