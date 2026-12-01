@@ -110,8 +110,18 @@ struct MediaViewer: View {
         }
     }
 
-    /// What a video keeps clear of, inside the safe area: the buttons.
+    /// What the buttons take inside the safe area, which a zoomed-in picture is brought clear of.
     private var room: CGFloat { GlassButtonStyle.side + Self.barGap }
+
+    /// What a video keeps clear of above and below, inside the safe area: the buttons, and a gap.
+    static let videoRoom: CGFloat = GlassButtonStyle.side + barGap + 8
+
+    /// Where a video of `size` shows on a screen of `bounds`: fitted between the buttons.
+    static func videoFrame(_ size: CGSize, in bounds: CGRect, safeArea: UIEdgeInsets) -> CGRect {
+        let box = bounds.inset(by: UIEdgeInsets(
+            top: safeArea.top + videoRoom, left: safeArea.left, bottom: safeArea.bottom + videoRoom, right: safeArea.right))
+        return MediaSources.fitted(size, in: box)
+    }
 
     /// The system's player draws its own controls, so a video keeps the buttons.
     private func buttonsShown(_ item: ViewedMedia) -> Bool { chrome || item.video }
@@ -419,7 +429,7 @@ private struct MediaPage: View {
     @Binding var picture: CGImage?
     /// Its checkerboard, for the viewer's chrome to stand out from.
     @Binding var shownChecker: Pictures.Checker?
-    /// What the viewer's buttons take above and below, for a video to stay clear of.
+    /// What the viewer's buttons take above and below, for a zoomed-in picture to be brought clear of.
     let room: CGFloat
     let markup: MarkupSession?
     /// Shown in place of the image while it is marked up again.
@@ -501,7 +511,7 @@ private struct MediaPage: View {
             .ignoresSafeArea()
         case .video(let player):
             PlayerView(player: player)
-                .padding(.vertical, room)
+                .padding(.vertical, MediaViewer.videoRoom)
         case .other(let url):
             VStack(spacing: 14) {
                 Text("This video can't be played here.")
