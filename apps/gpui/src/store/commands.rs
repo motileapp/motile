@@ -316,6 +316,12 @@ impl Store {
                 }
                 self.open_tab(if all { PanelTab::PullRequests } else { PanelTab::PullRequest });
             }
+            "rightPanel.actions" => {
+                if self.panel_unavailable().is_some() || self.actions_unavailable().is_some() {
+                    return false;
+                }
+                self.open_tab(PanelTab::Actions);
+            }
             "rightPanel.linear" => {
                 if self.panel_unavailable().is_some()
                     || !self.is_on(Integration::Linear)

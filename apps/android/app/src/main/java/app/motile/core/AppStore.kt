@@ -1322,6 +1322,15 @@ class AppStore(private val context: Context) {
             return pullRequestsUnavailable ?: if (target.pullRequest == null) "This branch has no pull request yet." else null
         }
 
+    /** Why the Actions tabs have nothing to show here, when they haven't. */
+    val actionsUnavailable: String?
+        get() {
+            val target = panelTarget ?: return null
+            val server = server(target.serverID) ?: return null
+            pullRequestsUnavailable?.let { return it }
+            return if (server.protocolVersion >= 45) null else "Update ${server.shortName} to see its GitHub Actions here."
+        }
+
     /** The server lists, links, edits and watches pull requests, and reviews their lines. */
     val pullRequestsExtended: Boolean
         get() {

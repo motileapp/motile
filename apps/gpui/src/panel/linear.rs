@@ -14,7 +14,7 @@ use motile_protocol::wire::{LinearChange, LinearState, LinearStateKind, LinearTe
 
 use super::pull_request::text_blocks;
 use super::state::{Loaded, PanelTarget};
-use super::view::{BAR_BUTTON_INSET, BAR_GAP, BAR_HEIGHT};
+use super::view::{BAR_BUTTON_INSET, BAR_GAP, BAR_HEIGHT, BAR_TEXT_INSET};
 use crate::models::ago;
 use crate::sidebar::{DONE_ROW_HEIGHT, ROW_INSET, ROW_PADDING};
 use crate::store::Store;
@@ -192,9 +192,9 @@ impl LinearView {
                 .child(list_bar_row().children(pickers).child(div().flex_1()))
                 .child(
                     div()
-                        .px(px(ROW_INSET))
+                        .px(px(BAR_BUTTON_INSET))
                         .pt(px(BAR_GAP / 2.))
-                        .pb(px(ROW_INSET))
+                        .pb(px(BAR_BUTTON_INSET))
                         .flex()
                         .items_center()
                         .gap(px(BAR_GAP))
@@ -1553,12 +1553,13 @@ const PROPERTY_GAP: f32 = 6.;
 
 /// A row of the strip under the tabs with what the open tab is about and its buttons.
 fn bar_row(_: &App) -> Div {
-    div().h(px(BAR_HEIGHT)).pl(px(12.)).pr(px(BAR_BUTTON_INSET)).flex().items_center().gap(px(BAR_GAP))
+    div().h(px(BAR_HEIGHT)).pl(px(BAR_TEXT_INSET)).pr(px(BAR_BUTTON_INSET)).flex().items_center().gap(px(BAR_GAP))
 }
 
-/// A row of the bar over the list, which keeps its controls as far from the sides as the rows.
+/// A row of the bar over the list, whose buttons at either end are as far from the sides as from
+/// the top and bottom.
 fn list_bar_row() -> Div {
-    div().h(px(36.)).px(px(ROW_INSET)).flex().items_center().gap(px(BAR_GAP))
+    div().h(px(BAR_HEIGHT)).px(px(BAR_BUTTON_INSET)).flex().items_center().gap(px(BAR_GAP))
 }
 
 fn message(text: impl Into<SharedString>, failed: bool, cx: &App) -> AnyElement {

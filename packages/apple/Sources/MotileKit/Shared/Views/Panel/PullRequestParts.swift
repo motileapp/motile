@@ -79,6 +79,8 @@ struct ReactionPicker: View {
 struct PullRequestNoticeBar: View {
     @Environment(AppStore.self) private var store
     let notice: PullRequestNotice
+    /// Closes it; the pull request tabs' own notice without it.
+    var dismiss: (() -> Void)?
 
     private static let lineHeight = scaled(17)
 
@@ -99,7 +101,7 @@ struct PullRequestNoticeBar: View {
                     if let url = notice.url {
                         ActionButton("Open", variant: .link, size: .small, margin: .beside(trailing: 2)) { Platform.open(url) }
                     }
-                    ActionButton(icon: .x, help: "Close", size: .small) { store.rightPanel.dismissPullRequestNotice() }
+                    ActionButton(icon: .x, help: "Close", size: .small) { (dismiss ?? store.rightPanel.dismissPullRequestNotice)() }
                 }
                 .frame(height: Self.lineHeight)
             }

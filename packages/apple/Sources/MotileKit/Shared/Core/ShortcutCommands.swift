@@ -147,6 +147,9 @@ extension AppStore {
             let all = command == "rightPanel.pullRequests"
             guard panelUnavailable == nil, pullRequestsUnavailable == nil, !all || pullRequestsExtended else { return false }
             rightPanel.open(all ? .pullRequests : .pullRequest)
+        case "rightPanel.actions":
+            guard panelUnavailable == nil, actionsUnavailable == nil else { return false }
+            rightPanel.open(.actions)
         case "rightPanel.linear":
             guard panelUnavailable == nil, isOn(.linear), linearUnavailable == nil else { return false }
             rightPanel.open(.linear)

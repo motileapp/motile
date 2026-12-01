@@ -44,21 +44,21 @@ class SideChats {
 
     /** Shows the side chat's tab in the open thread's panel, with its composer ready to write in. */
     fun open(id: String) {
-        store.rightPanel.open(PanelTab.SideChat(id))
         focus(id)
+        store.rightPanel.open(PanelTab.SideChat(id))
     }
 
     /** Shows a new side chat, over the list of the others, in the side chat's tab. */
     fun showAll(from: String) {
         val id = UUID.randomUUID().toString()
-        store.rightPanel.replace(PanelTab.SideChat(from), PanelTab.SideChat(id))
         focus(id)
+        store.rightPanel.replace(PanelTab.SideChat(from), PanelTab.SideChat(id))
     }
 
     /** Shows an earlier side chat in the tab of the one that waits for its first message. */
     fun switch(from: String, to: String) {
-        store.rightPanel.replace(PanelTab.SideChat(from), PanelTab.SideChat(to))
         focus(to)
+        store.rightPanel.replace(PanelTab.SideChat(from), PanelTab.SideChat(to))
     }
 
     /** Shows the side chat whose tab the panel shows: its rows as the core has them, or for one not sent yet, its first message on its way. */

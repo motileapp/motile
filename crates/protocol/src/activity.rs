@@ -76,6 +76,8 @@ pub const FEATURES: &[Feature] = &[
     feature("git.branch", "Branches switched", Group::Git),
     feature("git.worktree", "Worktrees started", Group::Git),
     feature("git.init", "Repositories made", Group::Git),
+    feature("actions.cancel", "Workflow runs cancelled", Group::Git),
+    feature("actions.rerun", "Workflow runs run again", Group::Git),
     feature("pull_request.merge", "Pull requests merged", Group::PullRequests),
     feature("pull_request.enable_auto_merge", "Auto-merges turned on", Group::PullRequests),
     feature("pull_request.disable_auto_merge", "Auto-merges turned off", Group::PullRequests),
@@ -241,6 +243,13 @@ pub fn uses(request: &Request) -> Vec<Use> {
                 crate::wire::PullRequestAction::RequestChanges => "pull_request.request_changes",
             };
             one(Use::of(feature).thread(thread_id.as_ref()).project(project_id))
+        }
+        Request::WorkflowRunAction { project_id, action, .. } => {
+            let feature = match action {
+                crate::wire::WorkflowRunAction::Cancel => "actions.cancel",
+                _ => "actions.rerun",
+            };
+            one(Use::of(feature).project(project_id))
         }
         Request::PullRequestEdit { project_id, .. } => one(Use::of("pull_request.edit").project(project_id)),
         Request::LinkPullRequest { thread_id, .. } => one(Use::of("pull_request.link").thread(Some(thread_id))),

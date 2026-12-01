@@ -155,7 +155,7 @@ impl PullRequestListView {
                     }
                     menu
                 })
-                .button(|button| button.help("Which pull requests to show").margin(edges(0., -8., 0., 0.))),
+                .button(|button| button.help("Which pull requests to show")),
             )
             .child(div().max_w(px(220.)).flex_1().child(InputField::new(&self.search).icon("search").clearable(true)))
             .child(div().flex_1().min_w(px(4.)))
@@ -375,7 +375,7 @@ impl Render for PullRequestListView {
         if let (Some(target), true) = (&target, listable) {
             self.follow(Trigger { target: target.clone(), state: self.state, version, asked: self.asked }, cx);
         }
-        let bar = panel_bar(self.bar(cx), cx);
+        let bar = panel_bar(self.bar(cx), true, cx);
         let body: AnyElement = match (&unavailable, extended, &target) {
             (Some(reason), _, _) => panel_message(reason.clone(), false, cx),
             (None, false, _) => panel_message("Update your server to see its pull requests here.", false, cx),
@@ -398,7 +398,9 @@ impl Render for PullRequestListView {
             .flex()
             .flex_col()
             .child(bar)
-            .when_some(notice, |column, notice| column.child(notice_bar(&notice, &self.store, cx)))
+            .when_some(notice, |column, notice| {
+                column.child(notice_bar(&notice, &self.store, Store::dismiss_pull_request_notice, cx))
+            })
             .child(div().flex_1().min_h_0().child(body))
     }
 }

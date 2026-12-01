@@ -1,5 +1,6 @@
 package app.motile.panel
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -18,10 +19,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
@@ -46,9 +51,13 @@ fun PanelScreen(beside: Boolean) {
     val panel = store.rightPanel
     val tabs = panel.tabs
     val palette = LocalPalette.current
+    val keyboardWithKeys = LocalConfiguration.current.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+    SideEffect { panel.keyboardWithKeys = keyboardWithKeys }
+    DisposableEffect(Unit) { onDispose { panel.focusInside = false } }
     Column(
         Modifier
             .fillMaxSize()
+            .onFocusChanged { panel.focusInside = it.hasFocus }
             .background(palette.background)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .keyboardTap(),

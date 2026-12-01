@@ -11,6 +11,7 @@ use gpui_kit::*;
 use motile_core::render::agents::{AgentState, AgentView};
 use motile_protocol::wire::{DiffScope, Side, ToolStatus};
 
+use super::actions::{ActionRunView, ActionsListView};
 use super::code_view::{CodeActions, CodeSnapshot, CodeView, counts_text};
 use super::state::{
     CodeDocument, CodeMarks, CodeMedia, FileContent, FileNode, Loaded, PanelTab, PanelTarget, REMOVED, file_symbol,
@@ -24,7 +25,7 @@ use crate::panel::pull_request::PullRequestView;
 use crate::panel::pull_request_list::PullRequestListView;
 use crate::panel::ricrac::RicracView;
 use crate::panel::side_chat::SideChatView;
-use crate::store::Store;
+use crate::store::{ComposerScope, Store};
 use crate::theme::{self, Colors, ControlSize, IconSize, Layer, Radius, Surface, TextSize, colors};
 use crate::transcript::kit::dashed_outline;
 use crate::ui::agent_avatar::{AgentAvatar, state_color};
@@ -40,9 +41,13 @@ const TAB_EDGE: f32 = (theme::TOP_BAR - ControlSize::Regular.height()) / 2.;
 /// The room on each side of a tab that looks empty but is the tab's, so no click falls between
 /// tabs.
 const TAB_MARGIN: f32 = 1.;
-pub(super) const BAR_HEIGHT: f32 = 36.;
+pub(super) const BAR_HEIGHT: f32 = 40.;
 /// How far a button at either end of a bar is from the side: as far as from the top and bottom.
 pub(super) const BAR_BUTTON_INSET: f32 = (BAR_HEIGHT - ControlSize::Regular.height()) / 2.;
+/// How far a bar's words are from its side.
+pub(super) const BAR_TEXT_INSET: f32 = 14.;
+/// What the panel's elements are within, so that the window knows the keyboard is in the panel.
+const KEY_CONTEXT: &str = "RightPanel";
 /// The space between two launcher rows' lights, which is the rows' own, so that it takes a click.
 const LAUNCHER_GAP: f32 = 2.;
 /// The room between what a bar holds. Buttons side by side share it, so that it only looks empty.
@@ -68,6 +73,8 @@ pub struct RightPanelView {
     /// tab or another thread's is shown, as the Mac's does.
     pull_request: Option<(TabOf, Entity<PullRequestView>)>,
     pull_request_list: Option<Entity<PullRequestListView>>,
+    actions_list: Option<Entity<ActionsListView>>,
+    action_run: Option<(TabOf, Entity<ActionRunView>)>,
     linear: Option<(TabOf, Entity<LinearView>)>,
     ricrac: Option<(TabOf, Entity<RicracView>)>,
     /// The media tab's grid, by the thread it shows.
@@ -102,6 +109,10 @@ pub struct RightPanelView {
     /// The tabs and a blank tab's rows, which move when held or pulled.
     tab_order: Reorder<PanelTab>,
     launcher_order: Reorder<(PanelTab, bool)>,
+    /// The launcher's keyboard, which a row's letter opens the row with, and the store's count it
+    /// was last given at.
+    launcher_focus: FocusHandle,
+    launcher_focused: u64,
     /// The file tab whose path was just copied.
     copied: Option<PanelTab>,
     /// The change tab whose one file is closed, until another tab is shown.
@@ -166,15 +177,20 @@ const LAUNCHER_ORDER: Handlers<RightPanelView, (PanelTab, bool)> = Handlers {
             return;
         }
         this.store.update(cx, |store, cx| {
-            match tab {
-                PanelTab::Diff => store.show_diff(None, None),
-                PanelTab::SideChat(_) => store.start_side_chat(cx),
-                tab => store.open_tab(tab),
-            }
+            launch(store, tab, cx);
             cx.notify();
         })
     }),
 };
+
+/// Opens the launcher's row, as a click or its letter does.
+fn launch(store: &mut Store, tab: PanelTab, cx: &mut Context<Store>) {
+    match tab {
+        PanelTab::Diff => store.show_diff(None, None),
+        PanelTab::SideChat(_) => store.start_side_chat(cx),
+        tab => store.open_tab(tab),
+    }
+}
 
 /// A row of a blank tab's launcher: what it opens, how it is shown, and why it can't be opened
 /// when it can't.
@@ -183,7 +199,6 @@ struct LaunchRow {
     symbol: &'static str,
     title: &'static str,
     count: usize,
-    keys: Option<Vec<String>>,
     reason: Option<String>,
 }
 
@@ -195,7 +210,7 @@ impl LaunchRow {
         if self.reason.is_some() { row.opacity(c.opacity(theme::Opacity::Disabled)) } else { row }
     }
 
-    /// Its symbol, its title with how many of its things work, and its keys.
+    /// Its symbol, its title with how many of its things work, and the letter that opens it.
     fn face(&self, cx: &App) -> Div {
         let c = colors(cx);
         let (title, count) = (self.title, self.count);
@@ -226,10 +241,51 @@ impl LaunchRow {
                             .child(div().text_color(c.process).child(format!("\u{a0}{count}")))
                     }),
             )
-            .when_some(self.keys.clone(), |row, keys| {
-                row.child(div().text_color(c.muted_foreground).child(KeyCaps::new(keys).joined(true)))
+            .when_some(self.tab.launcher_key(), |row, key| {
+                row.child(div().text_color(c.muted_foreground).child(KeyCaps::new([key.to_uppercase().to_string()])))
             })
     }
+}
+
+/// The rows a blank tab's launcher shows for the folder, in the order the user put them.
+fn launch_rows(store: &Store, target: &PanelTarget) -> Vec<LaunchRow> {
+    let pull_requests_unavailable = store.pull_requests_unavailable();
+    let actions_unavailable = store.actions_unavailable();
+    let linear_unavailable = store.linear_unavailable();
+    let linear_title = if store.linear_connected() { "Linear" } else { "Connect Linear" };
+    let ricrac_unavailable = store.ricrac_unavailable();
+    let ricrac_title = if store.ricrac_connected() { "Ricrac" } else { "Connect Ricrac" };
+    let working = store.agents.iter().filter(|agent| agent.working()).count();
+    let side_chats_working = target
+        .thread_id
+        .as_ref()
+        .map_or(0, |thread_id| store.side_chats_of(thread_id).iter().filter(|side_chat| side_chat.busy()).count());
+    let side_chat_unavailable = store.side_chat_unavailable();
+    store
+        .launcher_rows()
+        .into_iter()
+        .filter_map(|tab| {
+            let (symbol, title, count, reason) = match &tab {
+                PanelTab::Agents => ("bot", "Agents", working, None),
+                PanelTab::SideChat(_) => {
+                    ("message-square-text", "Side Chat", side_chats_working, side_chat_unavailable.clone())
+                }
+                PanelTab::Files => ("folder", "Files", 0, None),
+                PanelTab::Diff => {
+                    let reason = (!target.repository).then(|| "Available in git repositories.".to_string());
+                    ("diff", "Diff", 0, reason)
+                }
+                PanelTab::PullRequest => ("git-pull-request", "Pull Request", 0, pull_requests_unavailable.clone()),
+                PanelTab::PullRequests => ("list", "All Pull Requests", 0, pull_requests_unavailable.clone()),
+                PanelTab::Actions => ("circle-play", "Actions", 0, actions_unavailable.clone()),
+                PanelTab::Linear => ("linear", linear_title, 0, linear_unavailable.clone()),
+                PanelTab::Ricrac => ("ricrac", ricrac_title, 0, ricrac_unavailable.clone()),
+                PanelTab::Media => ("images", "Media", 0, None),
+                _ => return None,
+            };
+            Some(LaunchRow { tab, symbol, title, count, reason })
+        })
+        .collect()
 }
 
 /// Runs something on the store from a click.
@@ -291,6 +347,8 @@ impl RightPanelView {
             store,
             pull_request: None,
             pull_request_list: None,
+            actions_list: None,
+            action_run: None,
             linear: None,
             ricrac: None,
             media: None,
@@ -313,6 +371,8 @@ impl RightPanelView {
             hovered_tab: None,
             tab_order: Reorder::new(Axis::Horizontal),
             launcher_order: Reorder::new(Axis::Vertical),
+            launcher_focus: cx.focus_handle(),
+            launcher_focused: 0,
             copied: None,
             change_closed: None,
             marks: None,
@@ -601,7 +661,7 @@ impl RightPanelView {
 
     /// The strip under the tabs with what the open tab is about and its buttons.
     pub(super) fn bar(content: impl IntoElement, cx: &App) -> Div {
-        Self::bar_from(content, 12., cx)
+        Self::bar_from(content, BAR_TEXT_INSET, cx)
     }
 
     /// A bar whose first control is a button, kept as far from the side as from the top and bottom.
@@ -665,6 +725,11 @@ impl RightPanelView {
         div().size_full().flex().flex_col().child(bar).child(div().flex_1().min_h_0().child(body)).into_any_element()
     }
 
+    /// Something in the panel had the keyboard when the window was last drawn.
+    pub fn had_keyboard(window: &Window) -> bool {
+        window.context_stack().iter().any(|context| context.contains(KEY_CONTEXT))
+    }
+
     /// What a blank tab shows: the tabs there are to open.
     fn launcher(&mut self, target: &PanelTarget, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
@@ -674,54 +739,12 @@ impl RightPanelView {
         let server_id = target.server_id.clone();
         self.follow("ricrac", trigger, move |store| store.ricrac_read(&server_id), cx);
         let store = self.store.read(cx);
-        let shown = store.launcher_rows();
-        let pull_requests_unavailable = store.pull_requests_unavailable();
-        let linear_unavailable = store.linear_unavailable();
-        let linear_title = if store.linear_connected() { "Linear" } else { "Connect Linear" };
-        let ricrac_unavailable = store.ricrac_unavailable();
-        let ricrac_title = if store.ricrac_connected() { "Ricrac" } else { "Connect Ricrac" };
-        let working = store.agents.iter().filter(|agent| agent.working()).count();
-        let side_chats_working = target
-            .thread_id
-            .as_ref()
-            .map_or(0, |thread_id| store.side_chats_of(thread_id).iter().filter(|side_chat| side_chat.busy()).count());
-        let side_chat_unavailable = store.side_chat_unavailable();
-        let specs: Vec<LaunchRow> = shown
-            .iter()
-            .filter_map(|tab| {
-                let (symbol, title, count, command, reason) = match tab {
-                    PanelTab::Agents => ("bot", "Agents", working, "rightPanel.agents", None),
-                    PanelTab::SideChat(_) => (
-                        "message-square-text",
-                        "Side Chat",
-                        side_chats_working,
-                        "rightPanel.sideChat",
-                        side_chat_unavailable.clone(),
-                    ),
-                    PanelTab::Files => ("folder", "Files", 0, "rightPanel.files", None),
-                    PanelTab::Diff => {
-                        let reason = (!target.repository).then(|| "Available in git repositories.".to_string());
-                        ("diff", "Diff", 0, "rightPanel.diff", reason)
-                    }
-                    PanelTab::PullRequest => (
-                        "git-pull-request",
-                        "Pull Request",
-                        0,
-                        "rightPanel.pullRequest",
-                        pull_requests_unavailable.clone(),
-                    ),
-                    PanelTab::PullRequests => {
-                        ("list", "All Pull Requests", 0, "rightPanel.pullRequests", pull_requests_unavailable.clone())
-                    }
-                    PanelTab::Linear => ("linear", linear_title, 0, "rightPanel.linear", linear_unavailable.clone()),
-                    PanelTab::Ricrac => ("ricrac", ricrac_title, 0, "rightPanel.ricrac", ricrac_unavailable.clone()),
-                    PanelTab::Media => ("images", "Media", 0, "rightPanel.media", None),
-                    _ => return None,
-                };
-                let keys = store.shortcuts.caps(command);
-                Some(LaunchRow { tab: tab.clone(), symbol, title, count, keys, reason })
-            })
-            .collect();
+        let asked = store.right_panel.launcher_focus;
+        let specs = launch_rows(store, target);
+        if asked != self.launcher_focused {
+            self.launcher_focused = asked;
+            window.focus(&self.launcher_focus, cx);
+        }
         let inset = edges(LAUNCHER_GAP / 2., 0., LAUNCHER_GAP / 2., 0.);
         // While a row is lifted, the others don't light up under the pointer.
         let dragging = self.launcher_order.is_lifted();
@@ -773,6 +796,8 @@ impl RightPanelView {
             .items_center()
             .justify_center()
             .gap(px(12.))
+            .track_focus(&self.launcher_focus)
+            .on_key_down(cx.listener(Self::launcher_key))
             .children(follow)
             .children(layer)
             .child(
@@ -787,6 +812,38 @@ impl RightPanelView {
                     .children(rows),
             )
             .into_any_element()
+    }
+
+    /// While the launcher has the keyboard, a row's letter opens the row and Esc opens nothing;
+    /// either gives the composer the keyboard back, but a side chat takes it for its own.
+    fn launcher_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        if keystroke.modifiers.modified() {
+            return;
+        }
+        let tab = if keystroke.key == "escape" {
+            None
+        } else {
+            let store = self.store.read(cx);
+            let Some(target) = store.panel_target() else { return };
+            let opens = |row: &LaunchRow| {
+                row.reason.is_none() && row.tab.launcher_key().is_some_and(|key| keystroke.key == key.to_string())
+            };
+            let Some(row) = launch_rows(store, &target).into_iter().find(opens) else { return };
+            Some(row.tab)
+        };
+        cx.stop_propagation();
+        self.store.update(cx, |store, cx| {
+            match tab {
+                Some(tab @ PanelTab::SideChat(_)) => launch(store, tab, cx),
+                Some(tab) => {
+                    launch(store, tab, cx);
+                    store.focus_composer(&ComposerScope::Main);
+                }
+                None => store.focus_composer(&ComposerScope::Main),
+            }
+            cx.notify();
+        });
     }
 
     /// What the diff shows of the pull request besides its lines: which files were viewed and
@@ -886,13 +943,13 @@ impl RightPanelView {
             _ => None,
         };
         let several = document.as_ref().is_some_and(|document| document.files.len() > 1);
-        let bar = Self::bar(
+        let bar = Self::bar_leading_button(
             div()
                 .flex()
                 .items_center()
                 .w_full()
                 .gap(px(4.))
-                .child(div().ml(px(-8.)).child(self.scope_menu(target, &scope, cx)))
+                .child(self.scope_menu(target, &scope, cx))
                 .children(counts)
                 .when_some(viewed, |bar, (viewed, comments)| {
                     bar.child(
@@ -1639,6 +1696,30 @@ impl RightPanelView {
         div().size_full().child(view).into_any_element()
     }
 
+    fn actions_list_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.clone();
+        let view =
+            self.actions_list.get_or_insert_with(|| cx.new(|cx| ActionsListView::new(store, window, cx))).clone();
+        div().size_full().child(view).into_any_element()
+    }
+
+    fn action_run_tab(&mut self, tab: PanelTab, id: u64, cx: &mut Context<Self>) -> AnyElement {
+        let Some(key) = self.store.read(cx).panel_target().map(|target| target.key) else {
+            return div().into_any_element();
+        };
+        let wanted = (key, tab);
+        let view = match &self.action_run {
+            Some((shown, view)) if *shown == wanted => view.clone(),
+            _ => {
+                let store = self.store.clone();
+                let view = cx.new(|cx| ActionRunView::new(store, id, cx));
+                self.action_run = Some((wanted, view.clone()));
+                view
+            }
+        };
+        div().size_full().child(view).into_any_element()
+    }
+
     /// Lets go of what the tabs that aren't shown kept, as the Mac's views go once another tab
     /// is shown: their drafts, their editors and what was closed in them.
     fn prune_tabs(&mut self, cx: &App) {
@@ -1654,9 +1735,15 @@ impl RightPanelView {
         if !self.ricrac.as_ref().is_some_and(|(tab, _)| shown(tab)) {
             self.ricrac = None;
         }
+        if !self.action_run.as_ref().is_some_and(|(tab, _)| shown(tab)) {
+            self.action_run = None;
+        }
         let active = active.map(|(_, tab)| tab);
         if active != Some(PanelTab::PullRequests) {
             self.pull_request_list = None;
+        }
+        if active != Some(PanelTab::Actions) {
+            self.actions_list = None;
         }
         if active != Some(PanelTab::Media) {
             self.media = None;
@@ -2275,6 +2362,8 @@ impl Render for RightPanelView {
                 Some(tab @ PanelTab::PullRequest) => self.pull_request_tab(tab, None, window, cx),
                 Some(tab @ PanelTab::PullRequestNumber(number)) => self.pull_request_tab(tab, Some(number), window, cx),
                 Some(PanelTab::PullRequests) => self.pull_request_list_tab(window, cx),
+                Some(PanelTab::Actions) => self.actions_list_tab(window, cx),
+                Some(tab @ PanelTab::ActionRun { id, .. }) => self.action_run_tab(tab, id, cx),
                 Some(PanelTab::Linear) => self.linear_surface(&target, window, cx),
                 Some(tab @ PanelTab::LinearIssue { .. }) => {
                     let PanelTab::LinearIssue { workspace, id, .. } = tab.clone() else { unreachable!() };
@@ -2291,6 +2380,7 @@ impl Render for RightPanelView {
             div().into_any_element()
         };
         div()
+            .key_context(KEY_CONTEXT)
             .size_full()
             .relative()
             .bg(c.background)

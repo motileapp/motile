@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
+use crate::actions;
 use crate::alerts;
 use crate::all_servers;
 use crate::api::{
@@ -4298,6 +4299,79 @@ impl Core {
                     let answer = match answer {
                         Ok(Message::PullRequests { pull_requests }) => {
                             Ok(json!({ "rows": pull_request::rows(&pull_requests) }))
+                        }
+                        Ok(other) => Err(unexpected(&other)),
+                        Err(error) => Err(error_text(error)),
+                    };
+                    reply(&sink, id, answer);
+                });
+            }
+            Command::WorkflowRuns { server_id, project_id, thread_id, workflow, this_branch, state } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let request = Request::WorkflowRuns { project_id, thread_id, workflow, this_branch, state };
+                    let answer = match link.request(&request).await {
+                        Ok(Message::WorkflowRuns { total, branch, workflows, runs }) => {
+                            serde_json::to_value(actions::list(total, branch, &workflows, &runs))
+                                .map_err(|error| error.to_string())
+                        }
+                        Ok(other) => Err(unexpected(&other)),
+                        Err(error) => Err(error_text(error)),
+                    };
+                    reply(&sink, id, answer);
+                });
+            }
+            Command::WorkflowRun { server_id, project_id, thread_id, run_id } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let answer = match link.request(&Request::WorkflowRun { project_id, thread_id, id: run_id }).await {
+                        Ok(Message::WorkflowRunDetail { run }) => {
+                            Ok(json!({ "page": actions::page(&run, motile_protocol::now()) }))
+                        }
+                        Ok(other) => Err(unexpected(&other)),
+                        Err(error) => Err(error_text(error)),
+                    };
+                    reply(&sink, id, answer);
+                });
+            }
+            Command::JobLog { server_id, project_id, thread_id, job_id } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let (steps, log, truncated) =
+                        match link.request(&Request::JobLog { project_id, thread_id, job_id }).await {
+                            Ok(Message::JobLog { steps, log, truncated }) => (steps, log, truncated),
+                            Ok(other) => return reply(&sink, id, Err(unexpected(&other))),
+                            Err(error) => return reply(&sink, id, Err(error_text(error))),
+                        };
+                    let steps = tokio::task::spawn_blocking(move || actions::log(&steps, &log)).await;
+                    let answer = steps.map(|steps| json!({ "steps": steps, "truncated": truncated }));
+                    reply(&sink, id, answer.map_err(|error| error.to_string()));
+                });
+            }
+            Command::WorkflowRunAction { server_id, project_id, thread_id, run_id, action } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let request = Request::WorkflowRunAction { project_id, thread_id, id: run_id, action };
+                    let answer = match link.request(&request).await {
+                        Ok(Message::WorkflowRunDetail { run }) => {
+                            let page = actions::page(&run, motile_protocol::now());
+                            Ok(json!({ "title": actions::done(page.number, action, &page), "page": page }))
                         }
                         Ok(other) => Err(unexpected(&other)),
                         Err(error) => Err(error_text(error)),

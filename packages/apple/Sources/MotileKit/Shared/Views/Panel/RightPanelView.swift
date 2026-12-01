@@ -37,6 +37,12 @@ struct PanelContent: View {
     let active: PanelTab?
 
     var body: some View {
+        surface
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { store.rightPanel.frame = $0 }
+    }
+
+    @ViewBuilder
+    private var surface: some View {
         // The agents and the media are the thread's own, kept with it, so they show while the
         // server is away too.
         if let threadID = active?.sideChat, store.panelTarget != nil {
@@ -58,6 +64,8 @@ struct PanelContent: View {
             case .pullRequest: PullRequestSurface(target: target)
             case .pullRequestNumber(let number): PullRequestSurface(target: target, number: number).id(number)
             case .pullRequests: PullRequestListSurface(target: target)
+            case .actions: ActionsListSurface(target: target)
+            case .actionRun(let id, _): ActionRunSurface(target: target, id: id).id(id)
             case .linear: LinearSurface(target: target)
             case .linearIssue(let workspace, let id, _): LinearIssueSurface(target: target, workspace: workspace, id: id).id(id)
             case .ricrac: RicracSurface(target: target)
@@ -132,43 +140,38 @@ struct PanelLoading: View {
 let panelBarGap: CGFloat = 2
 
 /// The strip under the tabs with what the open tab is about and its buttons, on one row or two.
+/// A button at either end is as far from the side as from the top and bottom.
 struct PanelBar<Content: View, Second: View>: View {
     private let content: Content
     private let second: Second?
-    /// How far a bar of controls over a list keeps them from the sides, and its second row from
-    /// the line under it: as far as the list keeps its rows.
-    private let edge: CGFloat?
     /// Its first control is a button, kept as far from the side as from the top and bottom.
     private let leadsWithButton: Bool
-    private static var height: CGFloat { pressable(36) }
-    /// How far a button at either end is from the side: as far as from the top and bottom.
+    private static var height: CGFloat { pressable(40) }
     private static var buttonInset: CGFloat { (height - ControlSize.regular.height) / 2 }
 
-    init(edge: CGFloat? = nil, leadsWithButton: Bool = false, @ViewBuilder content: () -> Content) where Second == EmptyView {
+    init(leadsWithButton: Bool = false, @ViewBuilder content: () -> Content) where Second == EmptyView {
         self.content = content()
         second = nil
-        self.edge = edge
         self.leadsWithButton = leadsWithButton
     }
 
-    init(edge: CGFloat, @ViewBuilder content: () -> Content, @ViewBuilder second: () -> Second) {
+    init(leadsWithButton: Bool = false, @ViewBuilder content: () -> Content, @ViewBuilder second: () -> Second) {
         self.content = content()
         self.second = second()
-        self.edge = edge
-        leadsWithButton = false
+        self.leadsWithButton = leadsWithButton
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: panelBarGap) { content }
-                .padding(.leading, edge ?? (leadsWithButton ? Self.buttonInset : 12))
-                .padding(.trailing, edge ?? Self.buttonInset)
+                .padding(.leading, leadsWithButton ? Self.buttonInset : 14)
+                .padding(.trailing, Self.buttonInset)
                 .frame(height: Self.height)
-            if let second, let edge {
+            if let second {
                 HStack(spacing: panelBarGap) { second }
-                    .padding(.horizontal, edge)
+                    .padding(.horizontal, Self.buttonInset)
                     .padding(.top, panelBarGap / 2)
-                    .padding(.bottom, edge)
+                    .padding(.bottom, Self.buttonInset)
             }
             PanelLine()
         }
@@ -293,9 +296,14 @@ struct PanelTabChip: View {
     var body: some View {
         let panel = store.rightPanel
         HStack(spacing: 6) {
-            // A side chat whose turn ended since it was shown says so, as its thread would.
-            Image(tab.symbol, size: .sm)
-                .foregroundStyle(store.isUnread(tab) ? AnyShapeStyle(Color.themeSuccess) : AnyShapeStyle(.foreground))
+            // A side chat whose turn ended since it was shown says so, as its thread would. Any
+            // other icon is in the tab's colour, muted while the tab isn't shown.
+            if store.isUnread(tab) {
+                Image(tab.symbol, size: .sm)
+                    .foregroundStyle(Color.themeSuccess)
+            } else {
+                Image(tab.symbol, size: .sm)
+            }
             Text(store.title(of: tab))
                 .font(.ui(.xs, weight: .medium))
                 .lineLimit(1)
@@ -351,6 +359,18 @@ private struct PanelLauncher: View {
     @Environment(AppStore.self) private var store
     let target: PanelTarget
     @State private var reorder = Reorder(.vertical)
+    /// It has the keyboard, as ⌘T gives it, so a row's letter opens the row.
+    @FocusState private var focused: Bool
+    @Environment(\.panelInView) private var inView
+
+    /// A row: what it opens, and why it can't when it can't.
+    private struct Entry {
+        let symbol: Symbol
+        let title: String
+        var count = 0
+        let reason: String?
+        let open: () -> Void
+    }
 
     var body: some View {
         let shown = store.rightPanel.launcher.filter(offered)
@@ -376,6 +396,37 @@ private struct PanelLauncher: View {
             .frame(width: 250)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(phases: .down) { press in
+            guard focused else { return .ignored }
+            if press.key == .escape {
+                store.focusComposer()
+                return .handled
+            }
+            guard press.modifiers.isEmpty, let letter = press.characters.lowercased().first,
+                let tab = shown.first(where: { $0.launcherKey == letter }), let entry = entry(tab), entry.reason == nil
+            else { return .ignored }
+            entry.open()
+            // A side chat takes the keyboard for its own composer.
+            if tab != .newSideChat { store.focusComposer() }
+            return .handled
+        }
+        .onChange(of: store.rightPanel.launcherFocus, initial: true) {
+            guard store.rightPanel.takeLauncherFocus() else { return }
+            focused = true
+        }
+        // A launcher that goes out of sight with the keyboard, as the panel hides or its tab
+        // closes, gives it back to the composer.
+        .onChange(of: inView) {
+            guard !inView, focused else { return }
+            store.focusComposer()
+        }
+        .onDisappear {
+            guard focused else { return }
+            store.focusComposer()
+        }
         .task(id: target.serverID) {
             store.linear.read(target.serverID)
             store.ricrac.read(target.serverID)
@@ -390,71 +441,74 @@ private struct PanelLauncher: View {
         }
     }
 
-    @ViewBuilder
-    private func row(_ tab: PanelTab) -> some View {
+    private func entry(_ tab: PanelTab) -> Entry? {
         let panel = store.rightPanel
         switch tab {
         case .agents:
-            row(.bot, "Agents", count: store.agents.filter(\.working).count, command: "rightPanel.agents", reason: nil) { panel.open(.agents) }
+            return Entry(symbol: .bot, title: "Agents", count: store.agents.filter(\.working).count, reason: nil) { panel.open(.agents) }
         case .files:
-            row(.folder, "Files", command: "rightPanel.files", reason: nil) { panel.open(.files) }
+            return Entry(symbol: .folder, title: "Files", reason: nil) { panel.open(.files) }
         case .diff:
-            row(.diff, "Diff", command: "rightPanel.diff", reason: target.repository ? nil : "Available in git repositories.") { panel.showDiff() }
+            return Entry(symbol: .diff, title: "Diff", reason: target.repository ? nil : "Available in git repositories.") { panel.showDiff() }
         case .pullRequest:
-            row(.gitPullRequest, "Pull Request", command: "rightPanel.pullRequest", reason: store.pullRequestsUnavailable) { panel.open(.pullRequest) }
+            return Entry(symbol: .gitPullRequest, title: "Pull Request", reason: store.pullRequestsUnavailable) { panel.open(.pullRequest) }
         case .pullRequests:
-            row(.list, "All Pull Requests", command: "rightPanel.pullRequests", reason: store.pullRequestsUnavailable) { panel.open(.pullRequests) }
+            return Entry(symbol: .list, title: "All Pull Requests", reason: store.pullRequestsUnavailable) { panel.open(.pullRequests) }
+        case .actions:
+            return Entry(symbol: .circlePlay, title: "Actions", reason: store.actionsUnavailable) { panel.open(.actions) }
         case .linear:
-            row(.linear, store.linearConnected ? "Linear" : "Connect Linear", command: Integration.linear.command, reason: store.linearUnavailable) {
+            return Entry(symbol: .linear, title: store.linearConnected ? "Linear" : "Connect Linear", reason: store.linearUnavailable) {
                 panel.open(.linear)
             }
         case .ricrac:
-            row(.ricrac, store.ricracConnected ? "Ricrac" : "Connect Ricrac", command: Integration.ricrac.command, reason: store.ricracUnavailable) {
+            return Entry(symbol: .ricrac, title: store.ricracConnected ? "Ricrac" : "Connect Ricrac", reason: store.ricracUnavailable) {
                 panel.open(.ricrac)
             }
         case .media:
-            row(.images, "Media", command: "rightPanel.media", reason: nil) { panel.open(.media) }
+            return Entry(symbol: .images, title: "Media", reason: nil) { panel.open(.media) }
         case .newSideChat:
-            row(.messageSquareText, "Side Chat", count: store.selectedThread.map { store.sideChats(of: $0.id).count(where: \.busy) } ?? 0,
-                command: "rightPanel.sideChat", reason: nil) { store.startSideChat() }
+            let busy = store.selectedThread.map { store.sideChats(of: $0.id).count(where: \.busy) } ?? 0
+            return Entry(symbol: .messageSquareText, title: "Side Chat", count: busy, reason: nil) { store.startSideChat() }
         default:
-            EmptyView()
+            return nil
         }
     }
 
-    /// A tab to open, with how many of its things work, in the working colour, when any do.
-    private func row(_ symbol: Symbol, _ title: String, count: Int = 0, command: String?, reason: String?, action: @escaping () -> Void) -> some View {
-        Button {
-            guard !reorder.isMoving else { return }
-            action()
-        } label: {
-            HStack(spacing: 10) {
-                Image(symbol, size: .md)
-                Group {
-                    if count > 0 {
-                        Text("\(title) ") + Text("·").foregroundStyle(Color.themeMutedForeground)
-                            + Text(" \(count)").foregroundStyle(Color.themeProcess)
-                    } else {
-                        Text(title)
+    /// A tab to open, with how many of its things work, in the working colour, when any do, and
+    /// the letter that opens it.
+    @ViewBuilder
+    private func row(_ tab: PanelTab) -> some View {
+        if let entry = entry(tab) {
+            Button {
+                guard !reorder.isMoving else { return }
+                entry.open()
+            } label: {
+                HStack(spacing: 10) {
+                    Image(entry.symbol, size: .md)
+                    Group {
+                        if entry.count > 0 {
+                            Text("\(entry.title) ") + Text("·").foregroundStyle(Color.themeMutedForeground)
+                                + Text(" \(entry.count)").foregroundStyle(Color.themeProcess)
+                        } else {
+                            Text(entry.title)
+                        }
+                    }
+                    .font(.ui(.sm))
+                    Spacer()
+                    if let key = tab.launcherKey {
+                        KeyCaps([String(key).uppercased()])
+                            .foregroundStyle(Color.themeMutedForeground)
                     }
                 }
-                .font(.ui(.sm))
-                Spacer()
-                #if os(macOS)
-                if let command, let caps = store.shortcuts.effective(command).first?.caps {
-                    KeyCaps(caps, joined: true)
-                        .foregroundStyle(Color.themeMutedForeground)
-                }
-                #endif
+                .foregroundStyle(Color.themeForeground)
+                .padding(.horizontal, 10)
+                .frame(height: max(ControlSize.regular.height, Platform.minimumPress) + Self.gap)
             }
-            .foregroundStyle(Color.themeForeground)
-            .padding(.horizontal, 10)
-            .frame(height: max(ControlSize.regular.height, Platform.minimumPress) + Self.gap)
+            .buttonStyle(.highlight(inset: EdgeInsets(top: Self.gap / 2, leading: 0, bottom: Self.gap / 2, trailing: 0)))
+            .disabled(entry.reason != nil)
+            .opacity(.disabled, when: entry.reason != nil)
+            .tooltip(entry.reason ?? "")
         }
-        .buttonStyle(.highlight(inset: EdgeInsets(top: Self.gap / 2, leading: 0, bottom: Self.gap / 2, trailing: 0)))
-        .disabled(reason != nil)
-        .opacity(.disabled, when: reason != nil)
-        .tooltip(reason ?? "")
     }
 }
 
@@ -522,7 +576,7 @@ struct DiffSurface: View {
         let panel = store.rightPanel
         let scope = panel.scope(for: target)
         VStack(spacing: 0) {
-            PanelBar {
+            PanelBar(leadsWithButton: true) {
                 scopeMenu(scope)
                 if let document = panel.diff.value, document.added + document.removed > 0 {
                     Text(AttributedString(LineCountText.text(added: document.added, removed: document.removed)))
@@ -653,7 +707,6 @@ struct DiffSurface: View {
                 }
             }
         }
-        .padding(.leading, -8)
     }
 
     private func chosen(_ option: DiffScope, _ scope: DiffScope) -> Binding<Bool> {

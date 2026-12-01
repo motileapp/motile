@@ -145,7 +145,7 @@ fn on_window<A: Action + Clone>(cx: &mut App, run: impl Fn(&A, &mut Window, &mut
 }
 
 /// The commands the menus run, whose keys they show.
-const COMMANDS: [&str; 29] = [
+const COMMANDS: [&str; 30] = [
     "settings.open",
     "usage.open",
     "chat.new",
@@ -163,6 +163,7 @@ const COMMANDS: [&str; 29] = [
     "rightPanel.sideChat",
     "rightPanel.pullRequest",
     "rightPanel.pullRequests",
+    "rightPanel.actions",
     "rightPanel.linear",
     "rightPanel.ricrac",
     "rightPanel.media",
@@ -190,6 +191,7 @@ struct State {
     starts_side_chats: bool,
     shows_pull_request: bool,
     shows_pull_requests: bool,
+    shows_actions: bool,
     /// Whether Linear's and Ricrac's tabs can be shown, while their integrations are on.
     shows_linear: Option<bool>,
     shows_ricrac: Option<bool>,
@@ -229,6 +231,7 @@ fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
         starts_side_chats: store.starts_side_chats(),
         shows_pull_request: available && store.pull_requests_unavailable().is_none(),
         shows_pull_requests: available && store.pull_requests_unavailable().is_none() && store.pull_requests_extended(),
+        shows_actions: available && store.actions_unavailable().is_none(),
         shows_linear: store.is_on(Integration::Linear).then(|| available && store.linear_unavailable().is_none()),
         shows_ricrac: store.is_on(Integration::Ricrac).then(|| available && store.ricrac_unavailable().is_none()),
         switchable_tabs: store.right_panel.is_open && store.panel_tabs().tabs.len() > 1,
@@ -374,6 +377,7 @@ fn menus(state: &State) -> Vec<Menu> {
                 item("Show Agents", "rightPanel.agents").disabled(!state.panel_available),
                 item("Show Pull Request", "rightPanel.pullRequest").disabled(!state.shows_pull_request),
                 item("Show All Pull Requests", "rightPanel.pullRequests").disabled(!state.shows_pull_requests),
+                item("Show GitHub Actions", "rightPanel.actions").disabled(!state.shows_actions),
             ]
             .into_iter()
             .chain(state.shows_linear.map(|shows| item("Show Linear", "rightPanel.linear").disabled(!shows)))

@@ -49,7 +49,6 @@ import app.motile.core.RicracUser
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.platform.scaled
-import app.motile.sidebar.sidebarRowInset
 import app.motile.theme.IconSize
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
@@ -123,12 +122,12 @@ private fun RicracIssues(target: PanelTarget) {
         val narrow = !Platform.isTablet || maxWidth < wraps
         Column(Modifier.fillMaxSize()) {
             if (narrow) {
-                PanelBar(sidebarRowInset, second = { Tools(target, choice, narrow, asked = { asked += 1 }) { filing = true } }) {
+                PanelBar(leadsWithButton = true, second = { Tools(target, choice, narrow, asked = { asked += 1 }) { filing = true } }) {
                     Pickers(target, choice)
                     Spacer(Modifier.weight(1f))
                 }
             } else {
-                PanelBar(sidebarRowInset) {
+                PanelBar(leadsWithButton = true) {
                     Pickers(target, choice)
                     Spacer(Modifier.weight(1f).widthIn(min = 4.dp))
                     Tools(target, choice, narrow, asked = { asked += 1 }) { filing = true }

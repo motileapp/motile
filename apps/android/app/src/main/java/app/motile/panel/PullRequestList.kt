@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -70,8 +69,8 @@ fun PullRequestListSurface(target: PanelTarget) {
     var asked by remember { mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
     Column(Modifier.fillMaxSize()) {
-        PanelBar {
-            ActionMenu(listStates.firstOrNull { it.first == listed }?.second ?: "Open", modifier = Modifier.offset(x = (-8).dp), help = "Which pull requests to show") {
+        PanelBar(leadsWithButton = true) {
+            ActionMenu(listStates.firstOrNull { it.first == listed }?.second ?: "Open", help = "Which pull requests to show") {
                 for ((value, name) in listStates) {
                     toggle(name, listed == value) {
                         listed = value

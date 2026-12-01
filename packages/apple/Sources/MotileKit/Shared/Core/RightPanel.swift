@@ -45,6 +45,10 @@ enum PanelTab: Hashable, Codable, Identifiable {
     case pullRequestNumber(Int)
     /// The repository's pull requests.
     case pullRequests
+    /// The repository's runs of GitHub Actions.
+    case actions
+    /// One run, by its id, titled with its workflow and number.
+    case actionRun(id: Int, title: String)
     /// The issues of the Linear workspace the server is connected to, or how to connect it.
     case linear
     /// One issue of a workspace, by its id there, titled with its identifier.
@@ -72,6 +76,8 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .pullRequest: "pull_request"
         case .pullRequestNumber(let number): "pull_request:\(number)"
         case .pullRequests: "pull_requests"
+        case .actions: "actions"
+        case .actionRun(let id, _): "action_run:\(id)"
         case .linear: "linear"
         case .linearIssue(_, let id, _): "linear:\(id)"
         case .ricrac: "ricrac"
@@ -97,7 +103,8 @@ enum PanelTab: Hashable, Codable, Identifiable {
     var path: String? {
         switch self {
         case .file(let path), .change(_, let path): path
-        case .diff, .files, .agents, .media, .pullRequest, .pullRequestNumber, .pullRequests, .linear, .linearIssue, .ricrac, .ricracIssue, .sideChat, .blank:
+        case .diff, .files, .agents, .media, .pullRequest, .pullRequestNumber, .pullRequests, .actions, .actionRun, .linear, .linearIssue, .ricrac,
+            .ricracIssue, .sideChat, .blank:
             nil
         }
     }
@@ -111,12 +118,31 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .pullRequest: "Pull Request"
         case .pullRequestNumber(let number): "PR #\(number)"
         case .pullRequests: "Pull Requests"
+        case .actions: "Actions"
+        case .actionRun(_, let title): title
         case .linear: "Linear"
         case .linearIssue(_, _, let identifier), .ricracIssue(_, _, let identifier): identifier
         case .ricrac: "Ricrac"
         case .sideChat: "Side Chat"
         case .blank: "New Tab"
         case .file(let path), .change(_, let path): URL(fileURLWithPath: path).lastPathComponent
+        }
+    }
+
+    /// The letter that opens it from a blank tab that has the keyboard.
+    var launcherKey: Character? {
+        switch self {
+        case .agents: "a"
+        case .newSideChat: "s"
+        case .files: "f"
+        case .diff: "d"
+        case .pullRequest: "p"
+        case .pullRequests: "l"
+        case .actions: "w"
+        case .linear: "i"
+        case .ricrac: "r"
+        case .media: "m"
+        default: nil
         }
     }
 
@@ -127,6 +153,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .agents: .bot
         case .media: .images
         case .pullRequest, .pullRequestNumber, .pullRequests: .gitPullRequest
+        case .actions, .actionRun: .circlePlay
         case .linear, .linearIssue: .linear
         case .ricrac, .ricracIssue: .ricrac
         case .sideChat: .messageSquareText
@@ -153,7 +180,7 @@ struct PanelTabs: Equatable, Codable {
 
 /// The order of what a blank tab offers to open, as it was dragged into on this device.
 enum PanelLauncherOrder {
-    static let defaults: [PanelTab] = [.agents, .newSideChat, .files, .diff, .pullRequest, .pullRequests, .linear, .ricrac, .media]
+    static let defaults: [PanelTab] = [.agents, .newSideChat, .files, .diff, .pullRequest, .pullRequests, .actions, .linear, .ricrac, .media]
 
     /// The saved order without what isn't offered, and with what is new in its place.
     static func loaded(_ ids: [String]) -> [PanelTab] {
@@ -266,15 +293,36 @@ extension Notification.Name {
 final class RightPanel {
     static let widths: ClosedRange<Double> = 340...900
 
-    @ObservationIgnored weak var store: AppStore?
+    @ObservationIgnored weak var store: AppStore? {
+        didSet { actions.store = store }
+    }
     @ObservationIgnored private let defaults = UserDefaults.standard
+    /// What the Actions tabs show.
+    let actions = ActionsPanel()
 
     var isOpen: Bool {
+        willSet {
+            if isOpen, !newValue { keyboardWasHere = holdsKeyboard }
+        }
         didSet {
             defaults.set(isOpen, forKey: "panel.open")
             if !isOpen { change { $0.maximized = nil } }
             if isOpen, !oldValue { showPullRequestIfBlank() }
+            if !isOpen, keyboardWasHere { store?.focusComposer() }
+            keyboardWasHere = false
         }
+    }
+    /// Where the panel is in the window, with the origin at its top left.
+    @ObservationIgnored var frame: CGRect = .zero
+    @ObservationIgnored private var keyboardWasHere = false
+
+    /// Something in the panel has the keyboard. On iOS only a keyboard's keys count: the composer
+    /// taking the keyboard back there would show the one on the screen.
+    private var holdsKeyboard: Bool {
+        #if os(iOS)
+        guard store?.shortcuts.shown == true else { return false }
+        #endif
+        return Platform.keyboardFocus(in: frame)
     }
     /// An open panel lies over the thread, even unmaximized, as on a phone. The layout says.
     @ObservationIgnored var coversThread = false
@@ -283,6 +331,9 @@ final class RightPanel {
     private(set) var launcher: [PanelTab] {
         didSet { defaults.set(launcher.map(\.id), forKey: "panel.launcher") }
     }
+    /// Counts up when a blank tab should take the keyboard.
+    private(set) var launcherFocus = 0
+    @ObservationIgnored private var launcherFocusAsked = false
     /// The turns of the open thread that changed files, the first one first.
     var turns: [TurnChange] = []
     /// The agent whose transcript shows in the thread's place, read only.
@@ -353,7 +404,14 @@ final class RightPanel {
     private func change(_ change: (inout PanelTabs) -> Void) {
         guard let key else { return }
         var tabs = self.tabs
+        let shown = tabs.active
+        let heldKeyboard = isOpen && holdsKeyboard
         change(&tabs)
+        // What had the keyboard went away with the tab, so the composer takes it back.
+        defer {
+            let launching = launcherFocusAsked && tabs.active?.blankNumber != nil
+            if heldKeyboard, tabs.active != shown, !launching { store?.focusComposer() }
+        }
         if !tabs.tabs.contains(.agents) { tabs.visitedAgent = nil }
         let untouched = tabs.isBlank && tabs.scope == nil && tabs.maximized == nil
         tabsByKey[key] = untouched ? nil : tabs
@@ -384,8 +442,11 @@ final class RightPanel {
         open(.pullRequest)
     }
 
-    /// Adds a blank tab. A hidden panel that only has its blank tab just opens.
+    /// Adds a blank tab, which takes the keyboard so that a row's letter opens the row. A hidden
+    /// panel that only has its blank tab just opens.
     func openBlank() {
+        launcherFocus += 1
+        launcherFocusAsked = true
         guard isOpen || !tabs.isBlank else {
             isOpen = true
             return
@@ -396,6 +457,12 @@ final class RightPanel {
             tabs.active = tab
         }
         isOpen = true
+    }
+
+    /// Whether the blank tab shown now was asked to take the keyboard, once.
+    func takeLauncherFocus() -> Bool {
+        defer { launcherFocusAsked = false }
+        return launcherFocusAsked
     }
 
     func activate(_ tab: PanelTab) {

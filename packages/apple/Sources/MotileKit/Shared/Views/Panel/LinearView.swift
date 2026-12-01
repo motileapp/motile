@@ -100,14 +100,14 @@ private struct LinearIssues: View {
         let search = self.search.wrappedValue
         VStack(spacing: 0) {
             if narrow {
-                PanelBar(edge: sidebarRowInset) {
+                PanelBar(leadsWithButton: true) {
                     pickers(choice)
                     Spacer(minLength: 0)
                 } second: {
                     tools(choice)
                 }
             } else {
-                PanelBar(edge: sidebarRowInset) {
+                PanelBar(leadsWithButton: true) {
                     pickers(choice)
                     Spacer(minLength: 4)
                     tools(choice)

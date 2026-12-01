@@ -14,10 +14,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.Loaded
@@ -42,7 +40,7 @@ fun DiffSurface(target: PanelTarget) {
     val page = shownPage(panel.pullRequests.page.value, scope)
     val document = content.diff.value
     Column(Modifier.fillMaxSize()) {
-        PanelBar {
+        PanelBar(leadsWithButton = true) {
             ScopeMenu(target, scope)
             if (document != null && document.added + document.removed > 0) {
                 Text(LineCountText.text(document.added, document.removed), Modifier.padding(start = 4.dp), style = LineCountText.style, maxLines = 1)
@@ -154,7 +152,7 @@ private fun marks(document: CodeDocument, scope: DiffScope, page: PullRequestPag
 private fun ScopeMenu(target: PanelTarget, scope: DiffScope) {
     val store = LocalStore.current
     val panel = store.rightPanel
-    ActionMenu(title(scope, panel), modifier = Modifier.outdent(8.dp)) {
+    ActionMenu(title(scope, panel)) {
         toggle("Uncommitted changes", scope == DiffScope.Uncommitted) { panel.choose(DiffScope.Uncommitted) }
         toggle("Branch changes", scope == DiffScope.Branch) { panel.choose(DiffScope.Branch) }
         // The pull request the menu offers: the thread's, or the one the panel shows.
@@ -190,11 +188,4 @@ private fun title(scope: DiffScope, panel: RightPanel): String = when (scope) {
     is DiffScope.PullRequest -> "PR #${scope.number}"
     is DiffScope.Commit -> "Commit ${scope.sha.take(7)}"
     is DiffScope.Turn -> panel.nameOfTurn(scope.itemID)
-}
-
-/** Stands `by` further out at its start than the room it is laid out in, as a ghost control at the start of a bar does. */
-fun Modifier.outdent(by: Dp): Modifier = layout { measurable, constraints ->
-    val shift = by.roundToPx()
-    val placeable = measurable.measure(constraints)
-    layout(maxOf(0, placeable.width - shift), placeable.height) { placeable.place(-shift, 0) }
 }

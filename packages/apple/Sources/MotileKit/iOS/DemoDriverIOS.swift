@@ -151,6 +151,7 @@ enum DemoDriver {
             case "media": store.rightPanel.open(.media)
             case "pull request": store.rightPanel.open(.pullRequest)
             case "pull requests": store.rightPanel.open(.pullRequests)
+            case "actions": store.rightPanel.open(.actions)
             case "linear": store.rightPanel.open(.linear)
             case "ricrac": store.rightPanel.open(.ricrac)
             case "side chat": store.startSideChat()

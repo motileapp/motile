@@ -143,6 +143,27 @@ enum Platform {
         #endif
     }
 
+    /// The view that has the keyboard lies in `rect`, in the key window's coordinates with the
+    /// origin at its top left.
+    static func keyboardFocus(in rect: CGRect) -> Bool {
+        guard !rect.isEmpty else { return false }
+        #if os(macOS)
+        guard let window = NSApp.keyWindow, let content = window.contentView else { return false }
+        var responder = window.firstResponder
+        if let editor = responder as? NSTextView, editor.isFieldEditor, let field = editor.delegate as? NSView { responder = field }
+        guard let view = responder as? NSView, view.window === window else { return false }
+        let frame = view.convert(view.bounds, to: nil)
+        let center = CGPoint(x: frame.midX, y: content.bounds.height - frame.midY)
+        #else
+        KeyboardResponder.found = nil
+        UIApplication.shared.sendAction(#selector(UIResponder.motileReportFirstResponder), to: nil, from: nil, for: nil)
+        guard let view = KeyboardResponder.found as? UIView, let window = view.window else { return false }
+        let frame = view.convert(view.bounds, to: window)
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        #endif
+        return rect.contains(center)
+    }
+
     /// The context that is being drawn into.
     static var drawing: CGContext? {
         #if os(macOS)
@@ -305,3 +326,16 @@ enum RoundedBox {
         context.strokePath()
     }
 }
+
+#if os(iOS)
+/// The responder that has the keyboard, which answers the action sent to whoever has it.
+enum KeyboardResponder {
+    static weak var found: UIResponder?
+}
+
+extension UIResponder {
+    @objc func motileReportFirstResponder() {
+        KeyboardResponder.found = self
+    }
+}
+#endif

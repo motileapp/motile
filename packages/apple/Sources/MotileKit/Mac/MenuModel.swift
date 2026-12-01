@@ -14,6 +14,7 @@ struct MenuState: Equatable {
     var panelSwitchable = false
     var pullRequestsUnavailable = true
     var pullRequestsExtended = false
+    var actionsUnavailable = true
     var linear = false
     var linearUnavailable = true
     var ricrac = false
@@ -48,6 +49,7 @@ struct MenuState: Equatable {
         panelSwitchable = panel.isOpen && panel.tabs.tabs.count > 1
         pullRequestsUnavailable = store.pullRequestsUnavailable != nil
         pullRequestsExtended = store.pullRequestsExtended
+        actionsUnavailable = store.actionsUnavailable != nil
         linear = store.isOn(.linear)
         linearUnavailable = store.linearUnavailable != nil
         ricrac = store.isOn(.ricrac)

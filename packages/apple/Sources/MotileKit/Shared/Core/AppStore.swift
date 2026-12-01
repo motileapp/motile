@@ -1338,6 +1338,13 @@ final class AppStore {
         return pullRequestsUnavailable ?? (target.pullRequest == nil ? "This branch has no pull request yet." : nil)
     }
 
+    /// Why the Actions tabs have nothing to show here, when they haven't.
+    var actionsUnavailable: String? {
+        guard let target = panelTarget, let server = server(target.serverID) else { return nil }
+        if let reason = pullRequestsUnavailable { return reason }
+        return server.protocolVersion >= 45 ? nil : "Update \(server.shortName) to see its GitHub Actions here."
+    }
+
     /// The server lists, links, edits and watches pull requests, and reviews their lines.
     var pullRequestsExtended: Bool {
         guard let target = panelTarget, let server = server(target.serverID) else { return false }

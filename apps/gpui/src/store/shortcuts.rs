@@ -435,11 +435,6 @@ impl Shortcuts {
         self.effective(command, context).first().map(|rule| join_caps(&rule.caps, self.platform))
     }
 
-    /// The keys of the command, one cap each.
-    pub fn caps(&self, command: &str) -> Option<Vec<String>> {
-        self.effective(command, &[]).first().map(|rule| rule.caps.clone())
-    }
-
     /// The text with the command's keys after it in parentheses: "Hide the sidebar (⌘B)".
     pub fn help(&self, text: &str, command: &str) -> String {
         self.help_in(text, command, &[])

@@ -23,8 +23,9 @@ use motile_protocol::wire::{
     EngagedRecord, EventKind, FileKind, GitAction, GitHubState, GitStage, GitStatus, Interruption, Item, ItemKind,
     LimitWindow, LineComment, MergeMethod, Mergeable, Message, NewThread, NewWorktree, Project, PullRequestAction,
     PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind, Request, RestartWhen, ReviewVerdict,
-    ServerInfo, ServerReason, ServerUpdate, Side, Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens,
-    ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable,
+    RunFilter, RunState, ServerInfo, ServerReason, ServerUpdate, Side, Skill, SkillMention, SkillSource, Thread,
+    ThreadChange, Tokens, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket,
+    Variable, WorkflowRunAction,
 };
 use motile_server::access::Access;
 use motile_server::agents::environment::Environment;
@@ -3066,6 +3067,66 @@ async fn told(connection: &Connection, thread_id: &str, wanted: &str) -> String 
             }
         }
     }
+}
+
+#[tokio::test]
+async fn workflow_runs_are_listed_read_cancelled_and_run_again() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let (project, _) = project_with_a_branch(&harness, &connection).await;
+    let list = |this_branch, state| Request::WorkflowRuns {
+        project_id: project.id.clone(),
+        thread_id: None,
+        workflow: None,
+        this_branch,
+        state,
+    };
+    let Message::WorkflowRuns { total, branch, workflows, runs } =
+        connection.request(&list(false, None)).await.unwrap()
+    else {
+        panic!("expected the runs")
+    };
+    assert_eq!((total, branch, workflows.len()), (5, None, 3));
+    assert_eq!((runs[0].id, runs[0].state), (9012, RunState::Running));
+    let Message::WorkflowRuns { branch, runs, .. } = connection.request(&list(true, None)).await.unwrap() else {
+        panic!("expected the branch's runs")
+    };
+    assert_eq!((branch.as_deref(), runs.iter().map(|run| run.id).collect::<Vec<_>>()), (Some("greet"), vec![9041]));
+    let Message::WorkflowRuns { runs, .. } = connection.request(&list(false, Some(RunFilter::Failure))).await.unwrap()
+    else {
+        panic!("expected the failed runs")
+    };
+    assert_eq!(runs.iter().map(|run| run.id).collect::<Vec<_>>(), vec![9041]);
+
+    let read = Request::WorkflowRun { project_id: project.id.clone(), thread_id: None, id: 9041 };
+    let Message::WorkflowRunDetail { run } = connection.request(&read).await.unwrap() else {
+        panic!("expected the run")
+    };
+    let jobs: Vec<(&str, RunState)> = run.jobs.iter().map(|job| (job.name.as_str(), job.state)).collect();
+    assert_eq!(jobs, [("test", RunState::Failure), ("lint", RunState::Success)]);
+    let log = Request::JobLog { project_id: project.id.clone(), thread_id: None, job_id: run.jobs[0].id };
+    let Message::JobLog { steps, log, truncated } = connection.request(&log).await.unwrap() else {
+        panic!("expected the log")
+    };
+    assert_eq!((steps.len(), truncated), (4, false));
+    assert!(log.contains("##[error]Process completed with exit code 1."));
+
+    let act = |id, action| Request::WorkflowRunAction { project_id: project.id.clone(), thread_id: None, id, action };
+    let Message::WorkflowRunDetail { run } =
+        connection.request(&act(9041, WorkflowRunAction::RerunFailed)).await.unwrap()
+    else {
+        panic!("expected the run again")
+    };
+    assert_eq!((run.run.state, run.run.attempt), (RunState::Running, 2));
+    let Message::WorkflowRunDetail { run } = connection.request(&act(9012, WorkflowRunAction::Cancel)).await.unwrap()
+    else {
+        panic!("expected the cancelled run")
+    };
+    assert_eq!(run.run.state, RunState::Cancelled);
+    let Message::Error { message } = connection.request(&act(9012, WorkflowRunAction::Cancel)).await.unwrap() else {
+        panic!("expected a refusal")
+    };
+    assert!(message.contains("completed"), "{message}");
 }
 
 #[tokio::test]

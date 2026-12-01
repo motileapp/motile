@@ -1,5 +1,6 @@
 package app.motile.panel
 
+import app.motile.panel.PanelTab.Actions
 import app.motile.panel.PanelTab.Agents
 import app.motile.panel.PanelTab.Diff
 import app.motile.panel.PanelTab.Files
@@ -33,13 +34,20 @@ class RightPanelTest {
     fun theLauncherOrderDropsUnknownIdsAndPutsMissingOnesAfterTheOnesTheyFollow() {
         assertEquals(LauncherOrder.default, LauncherOrder.of(emptyList()))
         assertEquals(
-            listOf(Ricrac, Media, Diff, Agents, side, Files, PullRequest, PullRequests, Linear),
+            listOf(Ricrac, Media, Diff, Agents, side, Files, PullRequest, PullRequests, Actions, Linear),
             LauncherOrder.of(listOf("ricrac", "gone", "diff", "agents", "pull_request", "diff")),
         )
         assertEquals(
-            listOf(Agents, side, Ricrac, Media, Linear, Files, Diff, PullRequest, PullRequests),
+            listOf(Agents, side, Ricrac, Media, Linear, Files, Diff, PullRequest, PullRequests, Actions),
             LauncherOrder.of(listOf("ricrac", "linear", "files", "diff", "pull_request", "pull_requests")),
         )
+    }
+
+    @Test
+    fun eachLauncherRowHasItsOwnLetterAndOtherTabsHaveNone() {
+        assertEquals("asfdplwirm", LauncherOrder.default.mapNotNull { it.launcherKey }.joinToString(""))
+        assertEquals(null, PanelTab.SideChat("thread").launcherKey)
+        assertEquals(null, PanelTab.Blank(0).launcherKey)
     }
 
     @Test
@@ -47,12 +55,12 @@ class RightPanelTest {
         val order = LauncherOrder.default
         val shown = listOf(Agents, Files, Diff, PullRequest, Ricrac)
         // Before the shown row it lands before.
-        assertEquals(listOf(side, Files, Diff, Agents, PullRequest, PullRequests, Linear, Ricrac, Media), LauncherOrder.moving(order, Agents, 2, shown))
-        assertEquals(listOf(Agents, side, Files, Diff, Ricrac, PullRequest, PullRequests, Linear, Media), LauncherOrder.moving(order, Ricrac, 3, shown))
+        assertEquals(listOf(side, Files, Diff, Agents, PullRequest, PullRequests, Actions, Linear, Ricrac, Media), LauncherOrder.moving(order, Agents, 2, shown))
+        assertEquals(listOf(Agents, side, Files, Diff, Ricrac, PullRequest, PullRequests, Actions, Linear, Media), LauncherOrder.moving(order, Ricrac, 3, shown))
         // After the last shown row: past the hidden rows before it, ahead of the ones after it.
-        assertEquals(listOf(Agents, side, Files, PullRequest, PullRequests, Linear, Ricrac, Diff, Media), LauncherOrder.moving(order, Diff, 4, shown))
+        assertEquals(listOf(Agents, side, Files, PullRequest, PullRequests, Actions, Linear, Ricrac, Diff, Media), LauncherOrder.moving(order, Diff, 4, shown))
         assertEquals(
-            listOf(side, Files, Diff, PullRequest, Agents, PullRequests, Linear, Ricrac, Media),
+            listOf(side, Files, Diff, PullRequest, Agents, PullRequests, Actions, Linear, Ricrac, Media),
             LauncherOrder.moving(order, Agents, 3, listOf(Agents, Files, Diff, PullRequest)),
         )
         assertEquals(order, LauncherOrder.moving(order, Files, 1, shown))
@@ -75,5 +83,14 @@ class RightPanelTest {
         val kept = jsonOf(tabs.json) as JsonObject
         assertEquals(tabs, PanelTabs.of(kept))
         assertEquals("side_chat:s1", tab.id)
+    }
+
+    @Test
+    fun anActionRunTabIsKeptByItsRunAndComesBackWithItsTitle() {
+        val run = PanelTab.ActionRun(951, "Release #951")
+        val tabs = PanelTabs(tabs = listOf(Actions, run), active = run)
+        assertEquals(tabs, PanelTabs.of(jsonOf(tabs.json) as JsonObject))
+        assertEquals("action_run:951", run.id)
+        assertEquals("Release #951", run.title)
     }
 }

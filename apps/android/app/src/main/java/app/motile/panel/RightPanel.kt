@@ -2,6 +2,7 @@ package app.motile.panel
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.motile.core.Activity
@@ -14,6 +15,7 @@ import app.motile.core.integration
 import app.motile.core.int
 import app.motile.core.json
 import app.motile.core.jsonOf
+import app.motile.core.long
 import app.motile.core.obj
 import app.motile.core.objects
 import app.motile.core.optionalBool
@@ -79,6 +81,10 @@ sealed interface PanelTab {
     data class PullRequestNumber(val number: Int) : PanelTab
     /** The repository's pull requests. */
     data object PullRequests : PanelTab
+    /** The repository's GitHub Actions runs. */
+    data object Actions : PanelTab
+    /** One run of the repository's GitHub Actions, by its id, titled with its workflow and number. */
+    data class ActionRun(val runID: Long, val name: String) : PanelTab
     /** The issues of the Linear workspace the server is connected to, or how to connect it. */
     data object Linear : PanelTab
     /** One issue of a workspace, by its id there, titled with its identifier. */
@@ -106,6 +112,8 @@ sealed interface PanelTab {
             PullRequest -> "pull_request"
             is PullRequestNumber -> "pull_request:$number"
             PullRequests -> "pull_requests"
+            Actions -> "actions"
+            is ActionRun -> "action_run:$runID"
             Linear -> "linear"
             is LinearIssue -> "linear:$issueID"
             Ricrac -> "ricrac"
@@ -129,6 +137,8 @@ sealed interface PanelTab {
             PullRequest -> "Pull Request"
             is PullRequestNumber -> "PR #$number"
             PullRequests -> "Pull Requests"
+            Actions -> "Actions"
+            is ActionRun -> name
             Linear -> "Linear"
             is LinearIssue -> identifier
             Ricrac -> "Ricrac"
@@ -139,6 +149,22 @@ sealed interface PanelTab {
             is SideChat -> "Side Chat"
         }
 
+    /** The letter that opens it from a blank tab that has the keyboard. */
+    val launcherKey: Char?
+        get() = when (this) {
+            Agents -> 'a'
+            SideChat.launcher -> 's'
+            Files -> 'f'
+            Diff -> 'd'
+            PullRequest -> 'p'
+            PullRequests -> 'l'
+            Actions -> 'w'
+            Linear -> 'i'
+            Ricrac -> 'r'
+            Media -> 'm'
+            else -> null
+        }
+
     val symbol: Symbol
         get() = when (this) {
             Diff, is Change -> Symbol.Diff
@@ -146,6 +172,7 @@ sealed interface PanelTab {
             Agents -> Symbol.Bot
             Media -> Symbol.Images
             PullRequest, is PullRequestNumber, PullRequests -> Symbol.GitPullRequest
+            Actions, is ActionRun -> Symbol.CirclePlay
             Linear, is LinearIssue -> Symbol.Linear
             Ricrac, is RicracIssue -> Symbol.Ricrac
             is Blank -> Symbol.Plus
@@ -161,6 +188,8 @@ sealed interface PanelTab {
             Media -> mapOf("tab" to "media")
             PullRequest -> mapOf("tab" to "pull_request")
             PullRequests -> mapOf("tab" to "pull_requests")
+            Actions -> mapOf("tab" to "actions")
+            is ActionRun -> mapOf("tab" to "action_run", "id" to runID, "name" to name)
             Linear -> mapOf("tab" to "linear")
             Ricrac -> mapOf("tab" to "ricrac")
             is File -> mapOf("tab" to "file", "path" to path)
@@ -180,6 +209,8 @@ sealed interface PanelTab {
             "media" -> Media
             "pull_request" -> PullRequest
             "pull_requests" -> PullRequests
+            "actions" -> Actions
+            "action_run" -> ActionRun(json.long("id"), json.string("name"))
             "linear" -> Linear
             "ricrac" -> Ricrac
             "file" -> File(json.string("path"))
@@ -244,8 +275,8 @@ data class PanelTabs(
 /** The order of a blank tab's rows, kept on each device. */
 object LauncherOrder {
     val default: List<PanelTab> = listOf(
-        PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Files, PanelTab.Diff, PanelTab.PullRequest, PanelTab.PullRequests, PanelTab.Linear,
-        PanelTab.Ricrac, PanelTab.Media,
+        PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Files, PanelTab.Diff, PanelTab.PullRequest, PanelTab.PullRequests, PanelTab.Actions,
+        PanelTab.Linear, PanelTab.Ricrac, PanelTab.Media,
     )
 
     /** The saved order without the ids it doesn't know, and with the rows it lacks after the ones they follow by default. */
@@ -328,16 +359,27 @@ class RightPanel {
     /** What the pull request tabs show. */
     val pullRequests = PullRequestState(this)
 
+    /** What the GitHub Actions tabs show. */
+    val actions = ActionsState(this)
+
     private var openState by mutableStateOf(Preferences.bool("panel.open"))
     var isOpen: Boolean
         get() = openState
         set(value) {
             val old = openState
+            val heldKeyboard = holdsKeyboard
             openState = value
             Preferences.set("panel.open", value)
             if (!value) change { it.copy(maximized = null) }
             if (value && !old) showPullRequestIfBlank()
+            if (old && !value && heldKeyboard) store?.focusComposer()
         }
+
+    /** Something in the panel has the focus. The panel's screen says. */
+    var focusInside = false
+    /** A keyboard with keys is attached. Without one, the composer taking the keyboard back would bring up the screen's. */
+    var keyboardWithKeys = false
+    private val holdsKeyboard: Boolean get() = isOpen && focusInside && keyboardWithKeys
 
     var tabsByKey by mutableStateOf(loadTabs())
         private set
@@ -357,6 +399,18 @@ class RightPanel {
     /** The order of a blank tab's rows on this device, the hidden ones too. */
     var launcherOrder by mutableStateOf(LauncherOrder.of(Preferences.stringList("panel.launcher")))
         private set
+
+    /** Counts up when a blank tab should take the keyboard. */
+    var launcherFocus by mutableIntStateOf(0)
+        private set
+    private var launcherFocusAsked = false
+
+    /** Whether the blank tab shown now was asked to take the keyboard, once. */
+    fun takeLauncherFocus(): Boolean {
+        val asked = launcherFocusAsked
+        launcherFocusAsked = false
+        return asked
+    }
 
     /** Moves the row to `index` among the `shown` rows without it, and the hidden ones keep their places. */
     fun moveLauncherRow(tab: PanelTab, index: Int, shown: List<PanelTab>) {
@@ -386,11 +440,20 @@ class RightPanel {
 
     private fun change(change: (PanelTabs) -> PanelTabs) {
         val key = key ?: return
+        val shown = this.tabs.active
+        val heldKeyboard = holdsKeyboard
         val tabs = change(this.tabs).let { if (PanelTab.Agents in it.tabs) it else it.copy(visitedAgent = null) }
         val untouched = tabs.isBlank && tabs.scope == null && tabs.maximized == null
         tabsByKey = if (untouched) tabsByKey - key else tabsByKey + (key to tabs)
         Preferences.set("panel.tabs", jsonOf(tabsByKey.mapValues { it.value.json }).toString())
+        val active = this.tabs.active
+        if (!heldKeyboard || active == shown || launcherFocusAsked || takesKeyboard(active)) return
+        // What had the keyboard went away with its tab.
+        store?.focusComposer()
     }
+
+    /** A side chat shown to be written in takes the keyboard for its own composer. */
+    private fun takesKeyboard(tab: PanelTab?): Boolean = tab is PanelTab.SideChat && tab.threadID == store?.sideChats?.focusing
 
     /** Shows the tab, opening it and the panel when they aren't. It takes the place of the blank tab it is opened from. */
     fun open(tab: PanelTab) {
@@ -414,8 +477,10 @@ class RightPanel {
         open(PanelTab.PullRequest)
     }
 
-    /** Adds a blank tab. A hidden panel that only has its blank tab just opens. */
+    /** Adds a blank tab, which takes the keyboard so that a row's letter opens the row. A hidden panel that only has its blank tab just opens. */
     fun openBlank() {
+        launcherFocus += 1
+        launcherFocusAsked = true
         if (!isOpen && tabs.isBlank) {
             isOpen = true
             return

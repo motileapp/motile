@@ -1,5 +1,6 @@
 package app.motile.panel
 
+import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,11 +24,30 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -51,6 +71,7 @@ import app.motile.sidebar.reorders
 import app.motile.theme.TextSize
 import app.motile.theme.iconSize
 import app.motile.theme.ControlSize
+import app.motile.theme.LocalForeground
 import app.motile.theme.LocalPalette
 import app.motile.theme.LocalRow
 import app.motile.theme.Opacity
@@ -61,10 +82,12 @@ import app.motile.ui.ActionButton
 import app.motile.ui.Disabled
 import app.motile.ui.HighlightButton
 import app.motile.ui.Icon
+import app.motile.ui.KeyCaps
 import app.motile.ui.MenuPopup
 import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.beside
+import app.motile.ui.onEscape
 import app.motile.ui.pressPosition
 import app.motile.ui.pressable
 import app.motile.ui.rememberMenuState
@@ -90,12 +113,14 @@ fun PanelTabContent(active: PanelTab?) {
         PanelTab.PullRequest -> PullRequestSurface(target)
         is PanelTab.PullRequestNumber -> key(active.number) { PullRequestSurface(target, active.number) }
         PanelTab.PullRequests -> PullRequestListSurface(target)
+        PanelTab.Actions -> ActionsListSurface(target)
+        is PanelTab.ActionRun -> key(active.runID) { ActionRunSurface(target, active.runID) }
         PanelTab.Linear -> LinearSurface(target)
         is PanelTab.LinearIssue -> key(active.issueID) { LinearIssueSurface(target, active.workspace, active.issueID) }
         PanelTab.Ricrac -> RicracSurface(target)
         is PanelTab.RicracIssue -> key(active.issueID) { RicracIssueSurface(target, active.workspace, active.issueID) }
         is PanelTab.SideChat -> SideChatSurface(active.threadID)
-        is PanelTab.Blank, null -> PanelLauncher(target)
+        is PanelTab.Blank, null -> key(target.key) { PanelLauncher(target) }
     }
 }
 
@@ -151,20 +176,20 @@ val panelBarGap = 2.dp
  * keeps that button as far from the side as from the top and bottom.
  */
 @Composable
-fun PanelBar(edge: Dp? = null, leadsWithButton: Boolean = false, content: @Composable RowScope.() -> Unit) {
+fun PanelBar(leadsWithButton: Boolean = false, content: @Composable RowScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        PanelBarRow(edge, content, leadsWithButton)
+        PanelBarRow(content, leadsWithButton)
         PanelLine()
     }
 }
 
-/** A bar of controls over a list on two rows, the second `edge` from the line under it. */
+/** A bar of controls over a list on two rows, whose buttons at either end are as far from the sides as from the top and bottom. */
 @Composable
-fun PanelBar(edge: Dp, second: @Composable RowScope.() -> Unit, content: @Composable RowScope.() -> Unit) {
+fun PanelBar(leadsWithButton: Boolean = false, second: @Composable RowScope.() -> Unit, content: @Composable RowScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        PanelBarRow(edge, content)
+        PanelBarRow(content, leadsWithButton)
         Row(
-            Modifier.fillMaxWidth().padding(start = edge, end = edge, top = panelBarGap / 2, bottom = edge),
+            Modifier.fillMaxWidth().padding(start = panelBarButtonInset, end = panelBarButtonInset, top = panelBarGap / 2, bottom = panelBarButtonInset),
             horizontalArrangement = Arrangement.spacedBy(panelBarGap),
             verticalAlignment = Alignment.CenterVertically,
             content = second,
@@ -174,13 +199,13 @@ fun PanelBar(edge: Dp, second: @Composable RowScope.() -> Unit, content: @Compos
 }
 
 /** How far a button at either end of a panel bar is from the side: as far as from the top and bottom. */
-private val panelBarButtonInset: Dp get() = (pressable(36f) - ControlSize.Regular.height) / 2
+private val panelBarButtonInset: Dp get() = (pressable(40f) - ControlSize.Regular.height) / 2
 
 @Composable
-private fun PanelBarRow(edge: Dp?, content: @Composable RowScope.() -> Unit, leadsWithButton: Boolean = false) {
+private fun PanelBarRow(content: @Composable RowScope.() -> Unit, leadsWithButton: Boolean) {
     Row(
-        Modifier.fillMaxWidth().height(pressable(36f))
-            .padding(start = edge ?: if (leadsWithButton) panelBarButtonInset else 12.dp, end = edge ?: panelBarButtonInset),
+        Modifier.fillMaxWidth().height(pressable(40f))
+            .padding(start = if (leadsWithButton) panelBarButtonInset else 14.dp, end = panelBarButtonInset),
         horizontalArrangement = Arrangement.spacedBy(panelBarGap),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
@@ -318,15 +343,38 @@ private fun PanelLauncher(target: PanelTarget) {
     val haptics = LocalHapticFeedback.current
     val list = rememberLazyListState()
     val reorder = rememberReorder(list)
+    val keys = remember { LauncherKeys() }
     LaunchedEffect(target.serverID) {
         store.linear.read(target.serverID)
         store.ricrac.read(target.serverID)
     }
+    // Only a keyboard with keys has a use for it; on a screen's keyboard a row's tap would bring the composer's up behind the panel.
+    val keyboard = LocalConfiguration.current.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+    LaunchedEffect(panel.launcherFocus) {
+        if (!panel.takeLauncherFocus() || !keyboard) return@LaunchedEffect
+        runCatching { keys.requester.requestFocus() }
+    }
+    LaunchedEffect(keys.focused) { if (!keys.focused) keys.holds = false }
+    DisposableEffect(Unit) { onDispose { keys.giveBack(store) } }
     ReorderScrolling(reorder, list)
     val entries = launcherEntries(store, target)
     val shown = reorder.arranged(entries) { it.tab.id }
+    // The panel gives the composer the keyboard back once the tab is shown, and a side chat takes it for its own.
+    val open = { entry: LauncherEntry ->
+        keys.holds = false
+        entry.action()
+    }
     Column(
-        Modifier.fillMaxSize(),
+        Modifier
+            .fillMaxSize()
+            .onEscape { keys.giveBack(store) }
+            .onKeyEvent { openByLetter(it, entries, open) }
+            .onFocusChanged {
+                keys.focused = it.hasFocus
+                if (it.hasFocus) keys.holds = true
+            }
+            .focusRequester(keys.requester)
+            .focusTarget(),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -335,7 +383,7 @@ private fun PanelLauncher(target: PanelTarget) {
             items(shown, key = { it.tab.id }) { entry ->
                 Box(Modifier.placed(this, reorder, entry.tab.id, fades = false)) {
                     LauncherRow(
-                        entry, reorder.lift(entry.tab.id),
+                        entry, { open(entry) }, reorder.lift(entry.tab.id),
                         Modifier.reorders(
                             entries.size > 1, entry.tab.id, reorder,
                             keys = { shown.map { it.tab.id } },
@@ -366,6 +414,7 @@ private fun launcherEntries(store: AppStore, target: PanelTarget): List<Launcher
             PanelTab.PullRequests -> if (!store.pullRequestsExtended) null else {
                 LauncherEntry(tab, Symbol.List, "All Pull Requests", store.pullRequestsUnavailable) { panel.open(tab) }
             }
+            PanelTab.Actions -> LauncherEntry(tab, Symbol.CirclePlay, "Actions", store.actionsUnavailable) { panel.open(tab) }
             PanelTab.Linear -> if (!store.isOn(Integration.Linear)) null else {
                 LauncherEntry(tab, Symbol.Linear, if (store.linearConnected) "Linear" else "Connect Linear", store.linearUnavailable) { panel.open(tab) }
             }
@@ -383,19 +432,45 @@ private fun launcherEntries(store: AppStore, target: PanelTarget): List<Launcher
     }
 }
 
+/**
+ * Whether the launcher has the keyboard. A loss only counts once the launcher still shows after it,
+ * so a launcher that goes out of sight with the keyboard, as the thread changes, gives it back to the composer.
+ */
+private class LauncherKeys {
+    val requester = FocusRequester()
+    var focused by mutableStateOf(false)
+    var holds = false
+
+    fun giveBack(store: AppStore) {
+        if (!holds) return
+        holds = false
+        store.focusComposer()
+    }
+}
+
+/** Opens the row of a letter pressed with no modifier, when it is shown and enabled. Other letters are dropped. */
+private fun openByLetter(event: KeyEvent, entries: List<LauncherEntry>, open: (LauncherEntry) -> Unit): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    if (event.isCtrlPressed || event.isMetaPressed || event.isAltPressed || event.isShiftPressed) return false
+    val letter = event.utf16CodePoint.toChar().lowercaseChar()
+    if (!letter.isLetter()) return false
+    entries.firstOrNull { it.tab.launcherKey == letter && it.reason == null }?.let(open)
+    return true
+}
+
 /** The space between two launcher rows' lights, which is the rows' own, so that it takes a tap. */
 private val LAUNCHER_GAP = 2.dp
 
 /** `modifier` goes inside the press, which takes every move after a hold for itself. */
 @Composable
-private fun LauncherRow(entry: LauncherEntry, lift: Lift?, modifier: Modifier = Modifier) {
+private fun LauncherRow(entry: LauncherEntry, open: () -> Unit, lift: Lift?, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
     val foreground = palette.foreground
     val disabled = entry.reason != null
     Box {
         Disabled(disabled) {
             HighlightButton(
-                onClick = entry.action,
+                onClick = open,
                 modifier = Modifier.fillMaxWidth(),
                 inset = PaddingValues(vertical = LAUNCHER_GAP / 2),
                 lift = lift,
@@ -419,7 +494,10 @@ private fun LauncherRow(entry: LauncherEntry, lift: Lift?, modifier: Modifier = 
                             withStyle(SpanStyle(color = palette.process)) { append(" ${entry.count}") }
                         }
                     }
-                    Text(words, size = TextSize.Sm, color = foreground, maxLines = 1)
+                    Text(words, Modifier.weight(1f), size = TextSize.Sm, color = foreground, maxLines = 1)
+                    entry.tab.launcherKey?.let { key ->
+                        CompositionLocalProvider(LocalForeground provides palette.mutedForeground) { KeyCaps(listOf(key.uppercase())) }
+                    }
                 }
             }
         }

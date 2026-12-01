@@ -90,6 +90,9 @@ struct MotileApp: App {
                 Button("Show All Pull Requests") { store.rightPanel.open(.pullRequests) }
                     .shortcut("rightPanel.pullRequests", in: keys)
                     .disabled(menu.panelUnavailable || menu.pullRequestsUnavailable || !menu.pullRequestsExtended)
+                Button("Show GitHub Actions") { store.rightPanel.open(.actions) }
+                    .shortcut("rightPanel.actions", in: keys)
+                    .disabled(menu.panelUnavailable || menu.actionsUnavailable)
                 if menu.linear {
                     Button("Show Linear") { store.rightPanel.open(.linear) }
                         .shortcut("rightPanel.linear", in: keys)
