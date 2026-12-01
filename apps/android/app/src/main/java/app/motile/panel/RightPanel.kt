@@ -215,6 +215,15 @@ data class PanelTabs(
         return copy(tabs = others.toMutableList().apply { add(index.coerceIn(0, size), tab) })
     }
 
+    /** The tabs with `new` shown in the place of `old`, or only shown where it already is. */
+    fun replacing(old: PanelTab, new: PanelTab): PanelTabs {
+        val index = tabs.indexOf(old)
+        if (index < 0) return this
+        val list = tabs.toMutableList()
+        if (new in list) list.removeAt(index) else list[index] = new
+        return copy(tabs = list, active = new)
+    }
+
     val json: Map<String, Any?>
         get() = mapOf(
             "tabs" to tabs.map { it.json }, "active" to active?.json, "scope" to scope?.request, "maximized" to maximized,
@@ -445,6 +454,12 @@ class RightPanel {
         content.forget(tab)
         onClosed?.invoke(tab)
         closedSideChats(listOf(tab))
+    }
+
+    /** Shows `new` in the place of `old`, or only shows it where it is already open. */
+    fun replace(old: PanelTab, new: PanelTab) {
+        change { it.replacing(old, new) }
+        content.forget(old)
     }
 
     /** What else a closed tab lets go of, as the tabs' contents. */

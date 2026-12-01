@@ -262,6 +262,8 @@ fun TranscriptView(
     topTaken: Boolean = false,
     /** The title of the thread a side chat asks about, which a line above the first row names. */
     contextFrom: String? = null,
+    /** It shows in the panel, closer to the sides and the top, as the panel's composer is. */
+    inPanel: Boolean = false,
 ) {
     val store = LocalStore.current
     val palette = LocalPalette.current
@@ -526,21 +528,23 @@ fun TranscriptView(
             }
         },
     ) {
-        val side = max(Theme.contentPadding.value, ((maxWidth - Theme.contentWidth) / 2).value).dp
+        val padding = if (inPanel) Theme.panelComposerPadding + Theme.composerReach else Theme.contentPadding
+        val side = max(padding.value, ((maxWidth - Theme.contentWidth) / 2).value).dp
+        val topFade = if (inPanel) Theme.panelComposerPadding else TranscriptView.topFade
         val bottomFade = max(0f, ((bottom - TranscriptView.composerGap) / 2).value).dp
         CompositionLocalProvider(LocalTranscript provides actions, LocalTranscriptMoves provides moves) {
             LazyColumn(
                 Modifier
                     .fillMaxSize()
                     .alpha(if (follower.settled || entries.isEmpty()) 1f else 0f)
-                    .fades(top, bottomFade)
+                    .fades(top, topFade, bottomFade)
                     .onGloballyPositioned { listTop[0] = it.positionInWindow().y }
                     .nestedScroll(userScroll),
                 state = state,
                 contentPadding = PaddingValues(
                     start = side + contentPadding.calculateStartPadding(direction),
                     end = side + contentPadding.calculateEndPadding(direction),
-                    top = top + TranscriptView.topFade + findCover,
+                    top = top + topFade + findCover,
                     bottom = bottom,
                 ),
             ) {
@@ -697,13 +701,13 @@ private suspend fun LazyListState.scrollToEnd() {
     remaining()?.takeIf { it > 0 }?.let { scrollBy(it.toFloat()) }
 }
 
-/** Fades the rows out under the top bar, `top` tall, and from `bottomFade` above the bottom down to it, where the composer is. */
-private fun Modifier.fades(top: Dp, bottomFade: Dp): Modifier =
+/** Fades the rows out under the top bar, `top` tall, over `topFade`, and from `bottomFade` above the bottom down to it, where the composer is. */
+private fun Modifier.fades(top: Dp, topFade: Dp, bottomFade: Dp): Modifier =
     graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
             val start = top.toPx()
-            val end = start + TranscriptView.topFade.toPx()
+            val end = start + topFade.toPx()
             drawRect(Color.Transparent, size = Size(size.width, start), blendMode = BlendMode.Clear)
             drawRect(
                 Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = start, endY = end),

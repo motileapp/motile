@@ -400,14 +400,28 @@ impl Store {
         }
     }
 
-    /// Opens the side chat in the thread's place, as a thread of its own.
+    /// Opens the side chat in the thread's place, as a thread of its own. Its tab stays, to be
+    /// there again on the way back to the thread.
     pub fn open_side_chat_as_thread(&mut self, thread_id: &str, cx: &mut Context<Self>) {
         if !self.threads.contains_key(thread_id) {
             return;
         }
-        self.close_tab(&PanelTab::SideChat(thread_id.to_string()));
         self.leave_side_chat(cx);
         self.open_started_thread(thread_id, cx);
+    }
+
+    /// Shows a new side chat, over the list of the others, in the side chat's tab.
+    pub fn show_side_chats(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        self.switch_side_chat(thread_id, uuid::Uuid::new_v4().to_string(), cx);
+    }
+
+    /// Shows another side chat in the tab of this one.
+    pub fn switch_side_chat(&mut self, from: &str, to: String, cx: &mut Context<Self>) {
+        self.replace_tab(&PanelTab::SideChat(from.to_string()), PanelTab::SideChat(to));
+        self.follow_side_chat(cx);
+        if let Some(side_chat) = self.side_chat.as_mut() {
+            side_chat.focus += 1;
+        }
     }
 
     /// A side chat that never started is dropped with its tab.

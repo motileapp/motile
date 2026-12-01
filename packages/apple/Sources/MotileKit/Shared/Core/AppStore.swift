@@ -993,10 +993,14 @@ final class AppStore {
         if before.turnEndedAt != thread.turnEndedAt || (before.running && !thread.running) { workspaceVersion += 1 }
     }
 
-    /// A reply in the open thread has been seen once Motile is in front.
+    /// A reply in the open thread, or in the side chat the panel shows, has been seen once Motile
+    /// is in front.
     private func markOpenThreadSeen() {
-        guard Platform.isActive, let thread = selectedThread, thread.unread || thread.woke else { return }
-        core.send("mark_seen", ["thread_id": thread.id])
+        guard Platform.isActive else { return }
+        let shownSideChat = sideChat.flatMap { $0.opened && rightPanel.isOpen ? anyThread($0.threadID) : nil }
+        for thread in [selectedThread, shownSideChat].compactMap(\.self) where thread.unread || thread.woke {
+            core.send("mark_seen", ["thread_id": thread.id])
+        }
     }
 
     private func removeThread(_ id: String) {

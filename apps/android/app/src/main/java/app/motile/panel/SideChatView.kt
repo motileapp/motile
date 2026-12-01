@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -26,17 +28,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.composer.ComposerView
 import app.motile.core.ComposerScope
 import app.motile.core.LocalComposerScope
 import app.motile.core.ThreadInfo
+import app.motile.core.Time
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.TextSize
+import app.motile.theme.Theme
 import app.motile.theme.iconSize
 import app.motile.transcript.TranscriptView
 import app.motile.ui.ActionButton
@@ -45,9 +50,6 @@ import app.motile.ui.HighlightButton
 import app.motile.ui.Icon
 import app.motile.ui.Text
 import app.motile.ui.beside
-
-/** How far the side chat's composer keeps from the panel's sides and bottom. */
-private val composerInset = 8.dp
 
 /**
  * A side chat of the open thread: its title and what can be done with it, its transcript, and its
@@ -65,18 +67,23 @@ fun SideChatSurface(id: String) {
         sideChats.show(id)
         onDispose { sideChats.hide(id) }
     }
+    val previous = if (thread == null && sideChats.transcript.pending == null) store.sideChatsOf(parent.id) else emptyList()
     Column(Modifier.fillMaxSize()) {
         SideChatBar(id, parent, thread)
         Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
             val bottom = composerHeight + TranscriptView.composerGap - TranscriptView.overlayGap
-            TranscriptView(sideChats.transcript, Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom), contextFrom = parent.title)
+            if (previous.isEmpty()) {
+                TranscriptView(sideChats.transcript, Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom), contextFrom = parent.title, inPanel = true)
+            } else {
+                PreviousSideChats(previous, id, bottom)
+            }
             CompositionLocalProvider(LocalComposerScope provides ComposerScope.SideChat(id)) {
                 ComposerView(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .onSizeChanged { composerHeight = with(density) { it.height.toDp() } }
-                        .padding(start = composerInset, end = composerInset, top = TranscriptView.overlayGap, bottom = composerInset),
+                        .padding(start = Theme.panelComposerPadding, end = Theme.panelComposerPadding, top = TranscriptView.overlayGap, bottom = Theme.panelComposerPadding),
                 )
             }
         }
@@ -88,8 +95,10 @@ fun SideChatSurface(id: String) {
 private fun SideChatBar(id: String, parent: ThreadInfo, thread: ThreadInfo?) {
     val store = LocalStore.current
     val panel = store.rightPanel
-    PanelBar {
-        Text(store.sideChats.title(id), Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = LocalPalette.current.foreground, maxLines = 1)
+    PanelBar(leadsWithButton = thread != null) {
+        if (thread != null) ActionButton(icon = Symbol.ArrowLeft, help = "All side chats") { store.sideChats.showAll(id) }
+        val title = if (thread == null) "New side chat" else store.sideChats.title(id)
+        Text(title, Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = LocalPalette.current.foreground, maxLines = 1)
         if (thread == null) return@PanelBar
         Row(verticalAlignment = Alignment.CenterVertically) {
             ActionButton(
@@ -107,24 +116,33 @@ private fun SideChatBar(id: String, parent: ThreadInfo, thread: ThreadInfo?) {
     }
 }
 
-/** Over the thread's side chats in the agents tab. */
+/** The thread's side chats, the newest first, over the composer of a new one, `draft`. A tap shows one in the tab in its place. */
 @Composable
-internal fun SideChatsHeader() {
-    Text(
-        "Side chats", Modifier.fillMaxWidth().padding(panelRowMargin).height(ControlSize.Regular.height).padding(horizontal = 10.dp).wrapContentHeight(),
-        size = TextSize.Xs, weight = FontWeight.SemiBold, color = LocalPalette.current.foreground, maxLines = 1,
-    )
+private fun PreviousSideChats(sideChats: List<ThreadInfo>, draft: String, bottom: Dp) {
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 8.dp, end = 8.dp,
+            top = 8.dp - panelRowMargin.calculateTopPadding(),
+            bottom = bottom,
+        ),
+    ) {
+        item(key = "header") {
+            Text(
+                "Previous side chats", Modifier.fillMaxWidth().padding(panelRowMargin).height(ControlSize.Regular.height).padding(horizontal = 10.dp).wrapContentHeight(),
+                size = TextSize.Xs, weight = FontWeight.SemiBold, color = LocalPalette.current.mutedForeground, maxLines = 1,
+            )
+        }
+        items(sideChats, key = { it.id }) { SideChatRow(it, draft) }
+    }
 }
 
-/** A side chat of the thread, which a tap opens in its tab: its title, and whether it waits, works or has a reply not seen yet. */
+/** A side chat of the thread: its title, and whether it waits, works or has a reply not seen yet, or else when it last changed. */
 @Composable
-internal fun SideChatRow(thread: ThreadInfo) {
+private fun SideChatRow(thread: ThreadInfo, draft: String) {
     val store = LocalStore.current
     val palette = LocalPalette.current
-    HighlightButton(
-        onClick = { store.openSideChat(thread.id) }, modifier = Modifier.fillMaxWidth(), inset = panelRowMargin,
-        selected = store.sideChats.transcript.threadID == thread.id,
-    ) {
+    HighlightButton(onClick = { store.sideChats.switch(draft, thread.id) }, modifier = Modifier.fillMaxWidth(), inset = panelRowMargin) {
         Row(
             Modifier.fillMaxWidth().padding(panelRowMargin).padding(horizontal = 10.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -132,13 +150,13 @@ internal fun SideChatRow(thread: ThreadInfo) {
         ) {
             Icon(Symbol.MessageSquareText, iconSize(text = TextSize.Md), color = palette.mutedForeground)
             Text(store.sideChats.title(thread.id), Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
-            val state = when {
+            val (word, color) = when {
                 thread.needsApproval -> "Waiting" to palette.warning
                 thread.busy -> "Working" to palette.process
                 thread.unread -> "Finished" to palette.success
-                else -> null
+                else -> Time.ago(thread.updatedAt) to palette.mutedForeground
             }
-            state?.let { (word, color) -> Text(word, size = TextSize.Xs, weight = FontWeight.Medium, color = color, maxLines = 1) }
+            Text(word, size = TextSize.Xs, weight = FontWeight.Medium, color = color, maxLines = 1)
         }
     }
 }

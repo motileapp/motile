@@ -130,7 +130,15 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Room above the first row, which the transcript fades out in, the find bar's, and the way
     /// back to the thread that started this one once the first row is the thread's first.
     private var topPadding: CGFloat { fadePadding + findCover + topLineage }
-    private var fadePadding: CGFloat { 20 + topInset }
+    private var fadePadding: CGFloat { (inPanel ? Theme.panelComposerPadding : 20) + topInset }
+
+    /// It shows in the panel, closer to the sides and the top, as the panel's composer is.
+    var inPanel = false {
+        didSet {
+            guard inPanel != oldValue else { return }
+            updateVisible()
+        }
+    }
 
     /// The thread whose agent started this one, which a line above the first row and under the
     /// last leads back to.
@@ -316,7 +324,8 @@ final class TranscriptView: FlippedView, RowOwner {
     // MARK: Geometry
 
     private var columnWidth: CGFloat {
-        max(200, min(bounds.width - Theme.contentPadding * 2, Theme.contentWidth))
+        let padding = inPanel ? Theme.panelComposerPadding + Theme.composerReach : Theme.contentPadding
+        return max(200, min(bounds.width - padding * 2, Theme.contentWidth))
     }
 
     private var columnX: CGFloat {

@@ -22,6 +22,7 @@ struct TranscriptRepresentable {
         let (store, model, besideThread) = (store, model, besideThread)
         view.startedBy = ofAgent || sideChat != nil ? nil : store.parentThread?.id
         view.contextFrom = sideChat.map { store.anyThread($0.parentID)?.title ?? "the thread" }
+        view.inPanel = sideChat != nil
         view.topInset = topInset
         view.findCover = findCover
         view.topTaken = findCover > 0 || store.openToast != nil || store.showsFinding
@@ -103,6 +104,7 @@ struct TranscriptRepresentable {
     private func update(_ view: TranscriptView) {
         view.startedBy = ofAgent || sideChat != nil ? nil : store.parentThread?.id
         view.contextFrom = sideChat.map { store.anyThread($0.parentID)?.title ?? "the thread" }
+        view.inPanel = sideChat != nil
         view.topInset = topInset
         view.findCover = findCover
         view.topTaken = findCover > 0 || store.openToast != nil || store.showsFinding

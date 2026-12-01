@@ -147,12 +147,13 @@ val panelBarGap = 2.dp
 
 /**
  * The strip under the tabs with what the open tab is about and its buttons. A bar of controls over a
- * list keeps them `edge` from the sides, as far as the list keeps its rows.
+ * list keeps them `edge` from the sides, as far as the list keeps its rows. One that `leadsWithButton`
+ * keeps that button as far from the side as from the top and bottom.
  */
 @Composable
-fun PanelBar(edge: Dp? = null, content: @Composable RowScope.() -> Unit) {
+fun PanelBar(edge: Dp? = null, leadsWithButton: Boolean = false, content: @Composable RowScope.() -> Unit) {
     Column(Modifier.fillMaxWidth()) {
-        PanelBarRow(edge, content)
+        PanelBarRow(edge, content, leadsWithButton)
         PanelLine()
     }
 }
@@ -172,10 +173,14 @@ fun PanelBar(edge: Dp, second: @Composable RowScope.() -> Unit, content: @Compos
     }
 }
 
+/** How far a button at either end of a panel bar is from the side: as far as from the top and bottom. */
+private val panelBarButtonInset: Dp get() = (pressable(36f) - ControlSize.Regular.height) / 2
+
 @Composable
-private fun PanelBarRow(edge: Dp?, content: @Composable RowScope.() -> Unit) {
+private fun PanelBarRow(edge: Dp?, content: @Composable RowScope.() -> Unit, leadsWithButton: Boolean = false) {
     Row(
-        Modifier.fillMaxWidth().height(pressable(36f)).padding(start = edge ?: 12.dp, end = edge ?: 4.dp),
+        Modifier.fillMaxWidth().height(pressable(36f))
+            .padding(start = edge ?: if (leadsWithButton) panelBarButtonInset else 12.dp, end = edge ?: panelBarButtonInset),
         horizontalArrangement = Arrangement.spacedBy(panelBarGap),
         verticalAlignment = Alignment.CenterVertically,
         content = content,

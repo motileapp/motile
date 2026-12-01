@@ -138,25 +138,32 @@ struct PanelBar<Content: View, Second: View>: View {
     /// How far a bar of controls over a list keeps them from the sides, and its second row from
     /// the line under it: as far as the list keeps its rows.
     private let edge: CGFloat?
+    /// Its first control is a button, kept as far from the side as from the top and bottom.
+    private let leadsWithButton: Bool
+    private static var height: CGFloat { pressable(36) }
+    /// How far a button at either end is from the side: as far as from the top and bottom.
+    private static var buttonInset: CGFloat { (height - ControlSize.regular.height) / 2 }
 
-    init(edge: CGFloat? = nil, @ViewBuilder content: () -> Content) where Second == EmptyView {
+    init(edge: CGFloat? = nil, leadsWithButton: Bool = false, @ViewBuilder content: () -> Content) where Second == EmptyView {
         self.content = content()
         second = nil
         self.edge = edge
+        self.leadsWithButton = leadsWithButton
     }
 
     init(edge: CGFloat, @ViewBuilder content: () -> Content, @ViewBuilder second: () -> Second) {
         self.content = content()
         self.second = second()
         self.edge = edge
+        leadsWithButton = false
     }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: panelBarGap) { content }
-                .padding(.leading, edge ?? 12)
-                .padding(.trailing, edge ?? 4)
-                .frame(height: pressable(36))
+                .padding(.leading, edge ?? (leadsWithButton ? Self.buttonInset : 12))
+                .padding(.trailing, edge ?? Self.buttonInset)
+                .frame(height: Self.height)
             if let second, let edge {
                 HStack(spacing: panelBarGap) { second }
                     .padding(.horizontal, edge)

@@ -81,19 +81,23 @@ enum DemoDriver {
     }
 
     /// What is done in the side chat the panel shows: `type <text>`, `send`, `add` to the thread's
-    /// next message, or `open <title>` of one of the thread's side chats.
+    /// next message, `back` to the list, `thread` to open it as a thread, or `open <title>` of one
+    /// of the thread's side chats, from the list when it shows.
     private static func sideChatStep(_ step: String, store: AppStore) {
         let parts = step.split(separator: " ", maxSplits: 1).map(String.init)
         let rest = parts.count > 1 ? parts[1] : ""
         if parts.first == "open", let thread = store.selectedThread {
             guard let sideChat = store.sideChats(of: thread.id).first(where: { $0.title.localizedCaseInsensitiveContains(rest) }) else { return }
-            return store.openSideChat(sideChat.id)
+            guard let draft = store.sideChat, store.anyThread(draft.threadID) == nil else { return store.openSideChat(sideChat.id) }
+            return store.switchSideChat(from: draft.threadID, to: sideChat.id)
         }
         guard let sideChat = store.sideChat else { return }
         switch parts.first {
         case "type": store.setDraft(rest, in: .sideChat(sideChat))
         case "send": store.send(in: .sideChat(sideChat))
         case "add": store.addToChat(sideChat.threadID)
+        case "back": store.showSideChats(from: sideChat.threadID)
+        case "thread": store.openSideChatAsThread(sideChat.threadID)
         default: break
         }
     }

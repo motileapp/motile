@@ -14,7 +14,7 @@ use motile_protocol::wire::{LinearChange, LinearState, LinearStateKind, LinearTe
 
 use super::pull_request::text_blocks;
 use super::state::{Loaded, PanelTarget};
-use super::view::BAR_GAP;
+use super::view::{BAR_BUTTON_INSET, BAR_GAP, BAR_HEIGHT};
 use crate::models::ago;
 use crate::sidebar::{DONE_ROW_HEIGHT, ROW_INSET, ROW_PADDING};
 use crate::store::Store;
@@ -1553,7 +1553,7 @@ const PROPERTY_GAP: f32 = 6.;
 
 /// A row of the strip under the tabs with what the open tab is about and its buttons.
 fn bar_row(_: &App) -> Div {
-    div().h(px(36.)).pl(px(12.)).pr(px(4.)).flex().items_center().gap(px(BAR_GAP))
+    div().h(px(BAR_HEIGHT)).pl(px(12.)).pr(px(BAR_BUTTON_INSET)).flex().items_center().gap(px(BAR_GAP))
 }
 
 /// A row of the bar over the list, which keeps its controls as far from the sides as the rows.

@@ -421,6 +421,20 @@ final class RightPanel {
         contents[tab] = nil
     }
 
+    /// Shows `new` in the place of `old`, or only shows it where it is already open.
+    func replace(_ old: PanelTab, with new: PanelTab) {
+        change { tabs in
+            guard let index = tabs.tabs.firstIndex(of: old) else { return }
+            if tabs.tabs.contains(new) {
+                tabs.tabs.remove(at: index)
+            } else {
+                tabs.tabs[index] = new
+            }
+            tabs.active = new
+        }
+        contents[old] = nil
+    }
+
     /// Moves the tab to `index` among the others.
     func moveTab(_ tab: PanelTab, to index: Int) {
         change { tabs in

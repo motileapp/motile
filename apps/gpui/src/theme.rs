@@ -487,6 +487,9 @@ pub const CONTENT_PADDING: f32 = 38.;
 pub const COMPOSER_REACH: f32 = 14.;
 pub const COMPOSER_WIDTH: f32 = CONTENT_WIDTH + COMPOSER_REACH * 2.;
 pub const COMPOSER_PADDING: f32 = CONTENT_PADDING - COMPOSER_REACH;
+/// How far a side chat's composer keeps from the panel's sides and bottom, and its transcript
+/// from the top.
+pub const PANEL_COMPOSER_PADDING: f32 = 12.;
 /// The invisible area that takes the drag around a line that resizes.
 pub const RESIZE_GRAB: f32 = 17.;
 /// The height of the window's top bar, where the window's buttons are.
