@@ -242,8 +242,14 @@ pub async fn status(folder: &str, environment: &Environment) -> Option<(GitStatu
     if committed && remote.is_some() && !status.upstream {
         status.ahead = count(folder, environment, &["HEAD", "--not", "--remotes"]).await;
     }
-    if let (true, false, Some(remote), Some(default)) = (committed, status.default, &remote, &default) {
-        status.ahead_of_default = count(folder, environment, &[&format!("{remote}/{default}..HEAD")]).await;
+    if let (true, false, Some(remote)) = (committed, status.default, &remote) {
+        let told = match &status.branch {
+            Some(branch) => told_base(folder, environment, branch).await,
+            None => None,
+        };
+        if let Some(base) = told.or(default) {
+            status.ahead_of_default = count(folder, environment, &[&format!("{remote}/{base}..HEAD")]).await;
+        }
     }
     Some((status, read.files, read.head))
 }
@@ -351,6 +357,28 @@ async fn default_branch(folder: &str, environment: &Environment, remote: &str) -
         }
     }
     None
+}
+
+/// The branch GitHub's `gh` opens `branch`'s pull request into, when it was told one.
+async fn told_base(folder: &str, environment: &Environment, branch: &str) -> Option<String> {
+    let told = git(folder, environment, &["config", "--get", &format!("branch.{branch}.gh-merge-base")]).await;
+    told.ok().map(|base| base.trim().to_string()).filter(|base| !base.is_empty() && base != branch)
+}
+
+/// The branch the checked-out one's pull request goes into: the one `gh` was told for it, the
+/// base its worktree was made from, or the remote's default branch.
+pub async fn pull_request_base(folder: &str, environment: &Environment, worktree_base: Option<&str>) -> Option<String> {
+    let branch = git(folder, environment, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await.ok();
+    let branch = branch.as_deref().map(str::trim);
+    if let Some(branch) = branch
+        && let Some(told) = told_base(folder, environment, branch).await
+    {
+        return Some(told);
+    }
+    if let Some(base) = worktree_base.filter(|base| Some(*base) != branch) {
+        return Some(base.to_string());
+    }
+    default_branch(folder, environment, &remote(folder, environment).await?).await
 }
 
 /// `main` or `master`, when the repository has one.
@@ -782,14 +810,18 @@ pub async fn recent_subjects(folder: &str, environment: &Environment) -> String 
     git(folder, environment, &["log", "-n", "20", "--no-merges", "--pretty=format:%s"]).await.unwrap_or_default()
 }
 
-/// What the branch adds to the remote's default branch: its commits, the files they touch and
-/// their patch.
-pub async fn branch_changes(folder: &str, environment: &Environment) -> anyhow::Result<(String, String, String)> {
+/// What the branch adds to the remote's `base`: its commits, the files they touch and their patch.
+pub async fn branch_changes(
+    folder: &str,
+    environment: &Environment,
+    base: &str,
+) -> anyhow::Result<(String, String, String)> {
     let remote = remote(folder, environment).await.context("This repository has no remote.")?;
-    let default = default_branch(folder, environment, &remote).await;
-    let default = default.context("Git doesn't know which branch the remote starts new work from.")?;
-    let commits = format!("{remote}/{default}..HEAD");
-    let changes = format!("{remote}/{default}...HEAD");
+    if commit_named(folder, environment, &format!("refs/remotes/{remote}/{base}")).await.is_none() {
+        bail!("{remote} has no branch {base} for the pull request to go into.");
+    }
+    let commits = format!("{remote}/{base}..HEAD");
+    let changes = format!("{remote}/{base}...HEAD");
     let log = git(folder, environment, &["log", "--no-merges", "--pretty=format:%s%n%b", &commits]).await?;
     let files = git(folder, environment, &["diff", "--stat", &changes]).await?;
     let patch = git(folder, environment, &["diff", "--no-ext-diff", "--patch", "--minimal", &changes]).await?;
@@ -886,15 +918,16 @@ pub async fn push(folder: &str, environment: &Environment) -> anyhow::Result<()>
     Ok(())
 }
 
-/// Opens a pull request for the branch with GitHub's `gh`, into the repository's default branch,
-/// and answers with its address.
+/// Opens a pull request for the branch into `base` with GitHub's `gh`, and answers with its
+/// address.
 pub async fn open_pull_request(
     folder: &str,
     environment: &Environment,
+    base: &str,
     title: &str,
     body: &str,
 ) -> anyhow::Result<String> {
-    let arguments = ["pr", "create", "--title", title, "--body-file", "-"];
+    let arguments = ["pr", "create", "--base", base, "--title", title, "--body-file", "-"];
     let said = run(command("gh", folder, environment, &arguments), Some(body), NETWORK_TIMEOUT).await?;
     let url = said
         .lines()
@@ -1378,6 +1411,43 @@ mod tests {
         let refused = update_base(&ours, &environment, "main").await.unwrap_err().to_string();
         assert_eq!(refused, "main has commits origin/main doesn't. Push them or rebase main first.");
         assert_eq!(subject("main").await, "Ours\n");
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_goes_into_the_base_its_worktree_was_made_from_and_holds_only_its_commits() {
+        let environment = test_environment();
+        let folder = tempfile::tempdir().unwrap();
+        let path = |inside: &str| folder.path().join(inside).to_str().unwrap().to_string();
+        let (origin, ours, worktree, other) = (path("origin"), path("ours"), path("worktree"), path("other"));
+        let root = path("");
+        let empty_commit = async |folder: &str, message: &str| {
+            git(folder, &environment, &["commit", "--quiet", "--allow-empty", "-m", message]).await.unwrap();
+        };
+
+        git(&root, &environment, &["init", "--quiet", "--bare", "--initial-branch=main", &origin]).await.unwrap();
+        git(&root, &environment, &["clone", "--quiet", &origin, &ours]).await.unwrap();
+        git(&ours, &environment, &["checkout", "--quiet", "-B", "main"]).await.unwrap();
+        empty_commit(&ours, "Start").await;
+        git(&ours, &environment, &["switch", "--quiet", "-c", "gb10"]).await.unwrap();
+        empty_commit(&ours, "Build for the GB10").await;
+        git(&ours, &environment, &["push", "--quiet", "-u", "origin", "main", "gb10"]).await.unwrap();
+        git(&ours, &environment, &["switch", "--quiet", "main"]).await.unwrap();
+
+        let start = start(&ours, &environment, "gb10", false).await;
+        add_worktree(&ours, &environment, &worktree, "favicon", "gb10", &start).await.unwrap();
+        empty_commit(&worktree, "Add the favicon").await;
+
+        assert_eq!(pull_request_base(&worktree, &environment, None).await.as_deref(), Some("gb10"));
+        let (commits, _, _) = branch_changes(&worktree, &environment, "gb10").await.unwrap();
+        assert_eq!(commits.trim(), "Add the favicon");
+        assert_eq!(status(&worktree, &environment).await.unwrap().0.ahead_of_default, 1);
+
+        // A branch gh wasn't told a base for goes into its worktree's base, or the default branch.
+        git(&ours, &environment, &["worktree", "add", "--quiet", "-b", "other", &other, "gb10"]).await.unwrap();
+        assert_eq!(pull_request_base(&other, &environment, Some("gb10")).await.as_deref(), Some("gb10"));
+        assert_eq!(pull_request_base(&other, &environment, None).await.as_deref(), Some("main"));
+        let refused = branch_changes(&other, &environment, "release").await.unwrap_err().to_string();
+        assert_eq!(refused, "origin has no branch release for the pull request to go into.");
     }
 
     #[tokio::test]

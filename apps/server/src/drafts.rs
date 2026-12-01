@@ -104,14 +104,15 @@ pub async fn branch_for(writer: &Writer, instructions: &str, message: &str) -> a
     branch_name(answer["branch"].as_str().unwrap_or_default()).context("The branch's name came back empty.")
 }
 
-/// The title and the text of a pull request for the branch.
+/// The title and the text of a pull request for the branch into `base`.
 pub async fn pull_request(
     folder: &str,
     environment: &Environment,
+    base: &str,
     writer: &Writer,
     thread: &Thread,
 ) -> anyhow::Result<(String, String)> {
-    let (commits, files, patch) = git::branch_changes(folder, environment).await?;
+    let (commits, files, patch) = git::branch_changes(folder, environment, base).await?;
     if commits.trim().is_empty() {
         anyhow::bail!("This branch has no commits to open a pull request for.");
     }

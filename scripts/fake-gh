@@ -346,7 +346,7 @@ def main(arguments):
         return
     if command == "pr create":
         head = git("rev-parse", "--abbrev-ref", "HEAD")
-        base = git("config", f"branch.{head}.gh-merge-base") or "main"
+        base = option(arguments, "--base") or git("config", f"branch.{head}.gh-merge-base") or "main"
         pull = opened(state, option(arguments, "--title") or head, body(arguments), head, base)
         pull["isDraft"] = "--draft" in arguments
         save(state)

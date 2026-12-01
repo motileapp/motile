@@ -2003,6 +2003,7 @@ pub struct GitStatus {
     /// Commits that aren't on the remote yet.
     pub ahead: u32,
     pub behind: u32,
+    /// Commits the branch's pull request would hold: those not on the branch it goes into.
     pub ahead_of_default: u32,
     /// Files with changes that aren't committed, and the lines added and removed in them.
     pub changed: u32,

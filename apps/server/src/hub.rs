@@ -2634,13 +2634,7 @@ impl Hub {
             }
             DiffScope::Uncommitted => git::uncommitted(&folder, environment).await?,
             DiffScope::Branch => {
-                let base = match thread_id {
-                    Some(thread_id) => {
-                        let live = self.live(thread_id).await;
-                        live.and_then(|live| live.stored.worktree.as_ref().map(|own| own.base.clone()))
-                    }
-                    None => None,
-                };
+                let base = self.worktree_base(thread_id).await;
                 git::since_branching(&folder, environment, base.as_deref()).await?
             }
         };
@@ -3424,11 +3418,14 @@ impl Hub {
                 return done(format!("PR #{} is already open", open.number), Some(open.title), Some(open.url), None);
             }
             started(GitStage::PullRequestText).await;
-            let draft = drafts::pull_request(path, environment, &writer, &thread).await;
+            let worktree_base = self.worktree_base(run.thread_id.as_deref()).await;
+            let base = git::pull_request_base(path, environment, worktree_base.as_deref()).await;
+            let base = base.context("Git doesn't know which branch the pull request goes into.")?;
+            let draft = drafts::pull_request(path, environment, &base, &writer, &thread).await;
             self.keep_written(&writer, Purpose::PullRequest, project_id, run.thread_id.as_deref());
             let (title, body) = draft?;
             started(GitStage::PullRequest).await;
-            let url = git::open_pull_request(path, environment, &title, &body).await?;
+            let url = git::open_pull_request(path, environment, &base, &title, &body).await?;
             let number = url.rsplit('/').next().unwrap_or_default();
             let opened = match (git::pull_request(path, environment).await, number.parse()) {
                 (Some(opened), _) => Some(opened),
@@ -3456,6 +3453,12 @@ impl Hub {
             return done(format!("Committed {commit}"), Some(subject), None, status.remote.then_some(GitAction::Push));
         }
         done("Already up to date".to_string(), None, None, None)
+    }
+
+    /// The branch the thread's worktree was made from, when it works in one.
+    async fn worktree_base(&self, thread_id: Option<&str>) -> Option<String> {
+        let live = self.live(thread_id?).await?;
+        live.stored.worktree.as_ref().map(|own| own.base.clone())
     }
 
     async fn set_git_stage(&self, thread_id: Option<&str>, stage: Option<GitStage>) {
