@@ -166,6 +166,15 @@ extension ControlLook {
     /// Whether a tint colours its words and symbol.
     var takesTint: Bool { variant == .ghost || variant == .secondary || variant == .outline }
 
+    /// Its chevron's colour: its words' on a fill of a colour of its own, a step quieter otherwise,
+    /// and quieter still on a menu.
+    func chevronColor(menu: Bool) -> Color {
+        switch variant {
+        case .primary, .danger, .success, .warning, .waiting: foreground
+        default: !menu && foreground == .themeForeground ? .themeMutedForeground : .themeMutedStrongerForeground
+        }
+    }
+
     /// The colour of its words and symbol without a tint, for the views the transcript draws itself.
     var platformForeground: PlatformColor {
         switch variant {
@@ -679,7 +688,7 @@ struct ActionButton: View {
         }
         let label = ControlLabel(
             title: words, icon: icon, size: look.size, chevron: chevron, chevronTurned: open,
-            chevronColor: look.foreground == .themeForeground ? .themeMutedForeground : .themeMutedStrongerForeground, pending: pending,
+            chevronColor: look.chevronColor(menu: false), pending: pending,
             pendingTitle: pendingTitle, fills: fills,
             alignment: alignment, symbolSize: symbolSize, gap: gap, padding: padding, detail: detail, detailMark: detailMark, place: place,
             tinted: look.tint.flatMap { tint in tinted.map { (words: $0, color: tint) } }, proxied: proxied,
@@ -876,8 +885,8 @@ struct ActionMenu<Content: View>: View {
         return Menu {
             content
         } label: {
-            ControlLabel(title: title, icon: icon, size: look.size, chevron: chevron, pending: pending, symbolSize: symbolSize, gap: gap,
-                padding: padding)
+            ControlLabel(title: title, icon: icon, size: look.size, chevron: chevron, chevronColor: look.chevronColor(menu: true),
+                pending: pending, symbolSize: symbolSize, gap: gap, padding: padding)
                 #if os(macOS)
                 .foregroundStyle(look.foreground)
                 #endif
