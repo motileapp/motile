@@ -357,6 +357,21 @@ impl Pictures {
         pictures.loading.contains_key(key).then_some(Picture::Loading)
     }
 
+    /// The largest picture of the file named `media` kept for a row, a tile or a square of the Media
+    /// tab.
+    pub fn largest_known(media: &str, cx: &mut App) -> Option<Shown> {
+        let media = keyed(media, cx);
+        let of_media = |key: &str| key == media || (key.ends_with(&format!(":{media}")) && !key.starts_with("view:"));
+        let pictures = cx.default_global::<Pictures>();
+        pictures
+            .kept
+            .iter()
+            .filter(|(key, _)| of_media(key))
+            .map(|(_, kept)| &kept.shown)
+            .max_by_key(|shown| shown.width)
+            .cloned()
+    }
+
     fn start(key: &str, cx: &mut App) -> u64 {
         let pictures = cx.default_global::<Pictures>();
         pictures.clock += 1;

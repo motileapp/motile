@@ -31,6 +31,15 @@ struct MediaViewer: View {
     @State private var discarding: Discarding?
     @State private var markupFailed = false
 
+    init(viewing: Viewing) {
+        self.viewing = viewing
+        guard let shown = Self.decoded(viewing.item) else { return }
+        _loaded = State(initialValue: shown.loaded)
+        _checker = State(initialValue: shown.checker)
+        _svgSize = State(initialValue: shown.svgSize)
+        _pictureSize = State(initialValue: shown.pictureSize)
+    }
+
     private struct Discarding: Identifiable {
         var id: Int { 0 }
     }
@@ -345,14 +354,30 @@ struct MediaViewer: View {
     /// The same beside Cancel and Add to Message.
     private static let markupNameInset: CGFloat = 300
 
-    /// Shows at once the picture its row has decoded, at its size and on its checkerboard, while the
-    /// sharp one is decoded to take its place.
-    private func showRowPicture(_ item: ViewedMedia, scale: CGFloat) {
-        guard !item.video, case .media(let id) = item.source, let shown = Pictures.cached(id) else { return }
-        checker = Pictures.isSeenThrough(id) ? Pictures.checker(behind: id) : nil
-        svgSize = Pictures.svgSize(id)
-        pictureSize = item.pixels.map { CGSize(width: $0.width / scale, height: $0.height / scale) }
-        loaded = .image(shown, scale: scale)
+    private static var scale: CGFloat { NSScreen.main?.backingScaleFactor ?? 2 }
+
+    private struct Decoded {
+        let loaded: Loaded
+        let checker: Pictures.Checker?
+        let svgSize: CGSize?
+        let pictureSize: CGSize?
+        let sharp: Bool
+    }
+
+    /// What is decoded of an image already, to show at once at its size and on its checkerboard:
+    /// the sharp picture from when it was viewed before, or else a smaller one, while the sharp one
+    /// is decoded to take its place.
+    private static func decoded(_ item: ViewedMedia) -> Decoded? {
+        guard !item.video, case .media(let id) = item.source else { return nil }
+        let sharpKey = Pictures.viewKey(id)
+        let sharp = Pictures.cached(sharpKey).map { (key: sharpKey, image: $0) }
+        guard let (key, image) = sharp ?? Pictures.preview(id) else { return nil }
+        return Decoded(
+            loaded: .image(image, scale: scale),
+            checker: Pictures.isSeenThrough(key) ? Pictures.checker(behind: key) : nil,
+            svgSize: Pictures.svgSize(key),
+            pictureSize: item.pixels.map { CGSize(width: $0.width / scale, height: $0.height / scale) },
+            sharp: sharp != nil)
     }
 
     /// How much a picture is enlarged to fit at most: an SVG up to the size its row shows it at.
@@ -441,16 +466,18 @@ struct MediaViewer: View {
         pause()
         (loaded, failed, fraction, playerReady, videoSize, file, checker, svgSize, pictureSize) =
             (nil, false, nil, false, nil, nil, nil, nil, nil)
-        let scale = NSScreen.main?.backingScaleFactor ?? 2
-        showRowPicture(item, scale: scale)
+        let scale = Self.scale
+        let ready = Self.decoded(item)
+        if let ready { (loaded, checker, svgSize, pictureSize) = (ready.loaded, ready.checker, ready.svgSize, ready.pictureSize) }
         let show = { (file: URL?) in
             guard viewing.item == item else { return }
             guard let file else { return failed = true }
             self.file = file
             guard item.video else {
-                return Pictures.decode(file, id: "view:\(file.path)", maxPixels: 8192) { image in
+                guard ready?.sharp != true else { return }
+                let id = if case .media(let media) = item.source { Pictures.viewKey(media) } else { "view:\(file.path)" }
+                return Pictures.decode(file, id: id, maxPixels: 8192) { image in
                     guard viewing.item == item else { return }
-                    let id = "view:\(file.path)"
                     checker = Pictures.isSeenThrough(id) ? Pictures.checker(behind: id) : nil
                     svgSize = Pictures.svgSize(id)
                     loaded = image.map { .image($0, scale: scale) } ?? loaded

@@ -99,6 +99,21 @@ enum Pictures {
         cache.object(forKey: id as NSString) ?? cache.object(forKey: svgKey(id, dark: Platform.isDark))
     }
 
+    /// The key each picture was last decoded under at another size than its row's.
+    private static var resized: [String: String] = [:]
+
+    /// The key the viewer keeps an image's sharp picture under.
+    static func viewKey(_ id: String) -> String {
+        "view:\(id)"
+    }
+
+    /// A smaller picture of the image already decoded, by its row or its Media square, and its key.
+    static func preview(_ id: String) -> (key: String, image: CGImage)? {
+        if let row = cached(id) { return (id, row) }
+        guard let key = factsLock.withLock({ resized[id] }), let image = cached(key) else { return nil }
+        return (key, image)
+    }
+
     /// The checkerboard that lies behind the picture: the dark one under what draws in light colours,
     /// the light one under anything else.
     static func checker(behind id: String) -> Checker {
@@ -181,8 +196,11 @@ enum Pictures {
     }
 
     /// Calls `done` on the main thread with the image, no larger than `maxPixels` on a side. An SVG
-    /// is drawn that large, up to `svgMaxPixels`, with `currentColor` in the text's colour.
-    static func decode(_ file: URL, id: String, maxPixels: CGFloat, done: @escaping (CGImage?) -> Void) {
+    /// is drawn that large, up to `svgMaxPixels`, with `currentColor` in the text's colour. `original`
+    /// is the image `id` is a resized picture of, which the viewer shows until its own is decoded.
+    static func decode(
+        _ file: URL, id: String, of original: String? = nil, maxPixels: CGFloat, done: @escaping (CGImage?) -> Void
+    ) {
         let svg = file.pathExtension.lowercased() == "svg"
         let dark = Platform.isDark
         let key = svg ? svgKey(id, dark: dark) : id as NSString
@@ -192,6 +210,7 @@ enum Pictures {
                 if let image {
                     cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
                     if let ink = inkLuminance(image) { learn(key, ink: ink) }
+                    if let original { factsLock.withLock { resized[original] = id } }
                 }
                 DispatchQueue.main.async { done(image) }
             }

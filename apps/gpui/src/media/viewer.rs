@@ -132,16 +132,19 @@ impl MediaViewer {
         }
         self.image = None;
         let Some(item) = item else { return };
-        self.show_row_picture(&item, cx);
+        self.show_first_picture(&item, cx);
         match &item.source {
             MediaSource::File(file) => self.show(item.clone(), Ok(file.clone()), cx),
-            MediaSource::Media(id) => {
-                let view = cx.entity().downgrade();
-                let wanted = item.clone();
-                MediaFiles::fetch(&self.store, id, cx, move |file, cx| {
-                    let _ = view.update(cx, |viewer, cx| viewer.show(wanted, file, cx));
-                });
-            }
+            MediaSource::Media(id) => match MediaFiles::path(id, cx).filter(|_| !item.video) {
+                Some(file) => self.show(item.clone(), Ok(file), cx),
+                None => {
+                    let view = cx.entity().downgrade();
+                    let wanted = item.clone();
+                    MediaFiles::fetch(&self.store, id, cx, move |file, cx| {
+                        let _ = view.update(cx, |viewer, cx| viewer.show(wanted, file, cx));
+                    });
+                }
+            },
         }
         cx.notify();
     }
@@ -177,14 +180,22 @@ impl MediaViewer {
         cx.notify();
     }
 
-    /// Shows at once the picture the item's row has already decoded, as large as the file's, until
-    /// the file is here and its own picture decoded.
-    fn show_row_picture(&mut self, item: &ViewedMedia, cx: &mut Context<Self>) {
+    /// Shows at once the largest picture a row, a tile or a square has already decoded, as large as
+    /// the file's, until the file is here and its own picture decoded. Without the file's size, only
+    /// the row's.
+    fn show_first_picture(&mut self, item: &ViewedMedia, cx: &mut Context<Self>) {
         let MediaSource::Media(id) = &item.source else { return };
         if item.video {
             return;
         }
-        let Some(Picture::Ready(shown)) = Pictures::known(id, cx) else { return };
+        let first = match item.pixels {
+            Some(_) => Pictures::largest_known(id, cx),
+            None => match Pictures::known(id, cx) {
+                Some(Picture::Ready(shown)) => Some(shown),
+                _ => None,
+            },
+        };
+        let Some(shown) = first else { return };
         self.image = Some(self.zoomable(None, Some((shown, item.pixels)), cx));
     }
 

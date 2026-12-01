@@ -49,6 +49,17 @@ object PictureCache {
 
     fun cached(key: String?): ImageBitmap? = key?.let { cache.get(it) ?: cache.get(svgKey(it, Theme.dark)) }
 
+    /** The key of the largest picture of the media `id` kept for a row, a tile or a square of the Media tab. */
+    fun largest(id: String): String? {
+        val (own, other) = if (Theme.dark) "#dark" to "#light" else "#light" to "#dark"
+        return cache.snapshot().entries
+            .filterNot { it.key.endsWith(other) }
+            .map { it.key.removeSuffix(own) to it.value }
+            .filter { (key, _) -> key == id || key == "tile:$id" || key.startsWith("$id#square") }
+            .maxByOrNull { (_, picture) -> picture.width }
+            ?.first
+    }
+
     fun put(key: String, picture: ImageBitmap) {
         cache.put(key, picture)
     }

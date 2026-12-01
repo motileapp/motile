@@ -156,7 +156,7 @@ private struct MediaSquare: View {
         }
         store.fetchMedia(picture) { fetched in
             guard case .success(let file) = fetched else { return failed = true }
-            Pictures.decode(file, id: key, maxPixels: pixels) { decoded in
+            Pictures.decode(file, id: key, of: picture, maxPixels: pixels) { decoded in
                 image = decoded
                 failed = decoded == nil
             }
