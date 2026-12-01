@@ -4,7 +4,7 @@ import SwiftUI
 /// main thread.
 struct PullRequestPage {
     enum Tone: String {
-        case success, danger, warning, pending, neutral, merged
+        case success, danger, warning, process, pending, neutral, merged
     }
 
     struct Status: Identifiable {

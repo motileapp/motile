@@ -758,9 +758,15 @@ private struct StatusRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(symbol, size: .md)
-                .foregroundStyle(status.tone.color)
-                .frame(height: scaled(17))
+            Group {
+                if status.tone == .process {
+                    Spinner(size: .md, slow: true)
+                } else {
+                    Image(symbol, size: .md)
+                }
+            }
+            .foregroundStyle(status.tone.color)
+            .frame(height: scaled(17))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(status.title)
@@ -809,7 +815,6 @@ private struct StatusRow: View {
         case (_, .success): .circleCheck
         case ("conflicts", .danger): .triangleAlert
         case (_, .danger): .circleX
-        case (_, .pending): .circleDashed
         default: .circleAlert
         }
     }

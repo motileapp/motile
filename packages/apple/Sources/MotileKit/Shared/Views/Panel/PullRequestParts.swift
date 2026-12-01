@@ -215,7 +215,8 @@ extension PullRequestPage.Tone {
         case .success: .themeSuccess
         case .danger: .themeDestructive
         case .warning: .themeWarning
-        case .pending: .themeProcess
+        case .process: .themeProcess
+        case .pending: .themePending
         case .neutral: .themeMutedForeground
         case .merged: .themeMerged
         }

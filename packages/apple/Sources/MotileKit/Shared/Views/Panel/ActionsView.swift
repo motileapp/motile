@@ -175,7 +175,7 @@ enum ActionsTime {
     }
 }
 
-/// Where a run, a job or a step is, in its colour: a spinner while it runs.
+/// Where a run, a job or a step is, in its colour: a slow spinner while it runs.
 struct ActionStateIcon: View {
     let state: ActionState
     let tone: PullRequestPage.Tone
@@ -183,7 +183,7 @@ struct ActionStateIcon: View {
 
     var body: some View {
         if state == .running {
-            Spinner(size: size)
+            Spinner(size: size, slow: true)
                 .foregroundStyle(tone.color)
         } else {
             Image(state.symbol, size: size)

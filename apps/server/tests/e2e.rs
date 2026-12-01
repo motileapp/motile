@@ -3086,8 +3086,9 @@ async fn workflow_runs_are_listed_read_cancelled_and_run_again() {
     else {
         panic!("expected the runs")
     };
-    assert_eq!((total, branch, workflows.len()), (5, None, 3));
-    assert_eq!((runs[0].id, runs[0].state), (9012, RunState::Running));
+    assert_eq!((total, branch, workflows.len()), (7, None, 3));
+    let states: Vec<(u64, RunState)> = runs[..3].iter().map(|run| (run.id, run.state)).collect();
+    assert_eq!(states, [(9014, RunState::Queued), (9013, RunState::Waiting), (9012, RunState::Running)]);
     let Message::WorkflowRuns { branch, runs, .. } = connection.request(&list(true, None)).await.unwrap() else {
         panic!("expected the branch's runs")
     };

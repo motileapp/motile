@@ -413,7 +413,8 @@ pub fn tone(state: RunState) -> Tone {
     match state {
         RunState::Success => Tone::Success,
         RunState::Failure | RunState::TimedOut => Tone::Danger,
-        RunState::Running | RunState::Queued | RunState::Waiting => Tone::Pending,
+        RunState::Running => Tone::Process,
+        RunState::Queued | RunState::Waiting => Tone::Pending,
         RunState::ActionRequired => Tone::Warning,
         RunState::Cancelled | RunState::Skipped | RunState::Neutral => Tone::Neutral,
     }

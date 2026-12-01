@@ -76,11 +76,11 @@ private val runStates = listOf("" to "All", "in_progress" to "In Progress", "que
 /** "5m ago", or "just now". */
 private fun agoText(at: Double): String = Time.ago(at).let { if (it == "now") "just now" else "$it ago" }
 
-/** Where a run, a job or a step is, in its colour: a spinner while it runs. */
+/** Where a run, a job or a step is, in its colour: a slow spinner while it runs. */
 @Composable
 fun RunStateIcon(state: RunState, tone: Tone, modifier: Modifier = Modifier, size: IconSize = IconSize.Md) {
     val palette = LocalPalette.current
-    if (state == RunState.Running) return Spinner(size, modifier, color = tone.color)
+    if (state == RunState.Running) return Spinner(size, modifier, color = tone.color, slow = true)
     Icon(state.symbol, size, modifier, color = if (tone == Tone.Neutral) palette.mutedStrongerForeground else tone.color)
 }
 

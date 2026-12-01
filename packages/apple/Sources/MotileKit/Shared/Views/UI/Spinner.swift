@@ -6,15 +6,18 @@ struct Spinner: View {
     /// large as the symbols it stands in for.
     static let fill: CGFloat = 0.85
     static let turn = 1.2
+    /// A turn of a `slow` one, for something that works for minutes, as a run of GitHub Actions.
+    static let slowTurn = 2.4
 
     var size: IconSize = ControlSize.regular.symbol
+    var slow = false
     @State private var turned = false
 
     var body: some View {
         let side = PlatformImage.symbolSide(size)
         Image(.loader, side: side * Self.fill)
             .frame(width: side, height: side)
-            .animation(.linear(duration: Self.turn).repeatForever(autoreverses: false)) { loader in
+            .animation(.linear(duration: slow ? Self.slowTurn : Self.turn).repeatForever(autoreverses: false)) { loader in
                 loader.rotationEffect(.degrees(turned ? 360 : 0))
             }
             .onAppear { turned = true }
