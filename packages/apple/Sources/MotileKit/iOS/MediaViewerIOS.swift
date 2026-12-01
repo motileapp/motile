@@ -557,20 +557,17 @@ private struct MediaPage: View {
 
     private func load() {
         (failed, fraction) = (false, nil)
-        showRowPicture()
+        showPreview()
+        let sharpID: String? = if !item.video, case .media(let id) = item.source { Pictures.viewKey(id) } else { nil }
+        let decoded = sharpID.flatMap(Pictures.cached)
+        if let sharpID, let decoded { showSharp(decoded, id: sharpID) }
         let show = { (url: URL?) in
             guard let url else { return failed = true }
             fetched = url
             guard item.video else {
-                let scale = Platform.pixelsPerPoint
-                return Pictures.decode(url, id: "view:\(url.path)", maxPixels: 6144) { image in
-                    let id = "view:\(url.path)"
-                    checker = Pictures.isSeenThrough(id) ? Pictures.checker(behind: id) : nil
-                    svgSize = Pictures.svgSize(id)
-                    guard let image else { return failed = loaded == nil }
-                    guard presentation.closing, loaded != nil else { return loaded = .image(image, scale: scale) }
-                    sharp = .image(image, scale: scale)
-                }
+                guard decoded == nil else { return }
+                let id = sharpID ?? "view:\(url.path)"
+                return Pictures.decode(url, id: id, maxPixels: 6144) { showSharp($0, id: id) }
             }
             guard Self.playedHere.contains(url.pathExtension.lowercased()) else { return loaded = .other(url) }
             loaded = .video(AVPlayer(url: url))
@@ -581,15 +578,25 @@ private struct MediaPage: View {
         }
     }
 
-    /// Shows at once the picture its row has decoded, at its size and on its checkerboard, while the
-    /// sharp one is decoded to take its place.
-    private func showRowPicture() {
-        guard !item.video, case .media(let id) = item.source, let row = Pictures.cached(id) else { return }
+    /// Shows the sharp picture, held back while the viewer opens over a smaller one.
+    private func showSharp(_ image: CGImage?, id: String) {
         let scale = Platform.pixelsPerPoint
         checker = Pictures.isSeenThrough(id) ? Pictures.checker(behind: id) : nil
         svgSize = Pictures.svgSize(id)
+        guard let image else { return failed = loaded == nil }
+        guard presentation.closing, loaded != nil else { return loaded = .image(image, scale: scale) }
+        sharp = .image(image, scale: scale)
+    }
+
+    /// Shows at once a smaller picture its row or its Media square has decoded, at its size and on
+    /// its checkerboard, while the sharp one is decoded to take its place.
+    private func showPreview() {
+        guard !item.video, case .media(let id) = item.source, let (key, preview) = Pictures.preview(id) else { return }
+        let scale = Platform.pixelsPerPoint
+        checker = Pictures.isSeenThrough(key) ? Pictures.checker(behind: key) : nil
+        svgSize = Pictures.svgSize(key)
         pictureSize = item.pixels.map { CGSize(width: $0.width / scale, height: $0.height / scale) }
-        loaded = .image(row, scale: scale)
+        loaded = .image(preview, scale: scale)
     }
 }
 

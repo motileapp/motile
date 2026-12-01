@@ -738,11 +738,28 @@ private sealed interface Loaded {
     class Other(val file: File) : Loaded
 }
 
-/** The picture the media row decoded, with what it learned of it, for the viewer to show at once. */
-private fun rowPicture(item: ViewedMedia): Loaded.Picture? {
-    val id = (item.source as? ViewedMedia.Source.Media)?.id?.takeUnless { item.video } ?: return null
-    val image = PictureCache.cached(id) ?: return null
-    return Loaded.Picture(image, PictureCache.ink(id), PictureCache.svgSize(id))
+/** What the viewer's own sharp copy of an image is kept under. */
+private fun sharpKey(item: ViewedMedia): String = when (val source = item.source) {
+    is ViewedMedia.Source.Media -> "view:${source.id}"
+    is ViewedMedia.Source.LocalFile -> "view:${source.file.path}"
+}
+
+/** The picture kept under `key`, with what was learned of it. */
+private fun keptPicture(key: String): Loaded.Picture? {
+    val image = PictureCache.cached(key) ?: return null
+    return Loaded.Picture(image, PictureCache.ink(key), PictureCache.svgSize(key))
+}
+
+/**
+ * The picture shown at once: the sharp copy decoded before, or else the largest a row, a tile or a
+ * square decoded, which is shown as large as the image is when its size is known.
+ */
+private fun firstPicture(item: ViewedMedia): Loaded.Picture? {
+    if (item.video) return null
+    keptPicture(sharpKey(item))?.let { return it }
+    val id = (item.source as? ViewedMedia.Source.Media)?.id ?: return null
+    if (item.pixels == null) return keptPicture(id)
+    return PictureCache.largest(id)?.let(::keptPicture)
 }
 
 /** One image or video of the viewer, fetched when it is the one shown or next to it. An image marked up shows `original` in its place when it has one. */
@@ -768,8 +785,8 @@ private fun MediaPage(
     tapped: () -> Unit,
 ) {
     val store = LocalStore.current
-    // The picture the row already decoded is shown at once, at its size and on its board, until the sharp copy is.
-    var loaded by remember(item) { mutableStateOf<Loaded?>(rowPicture(item)) }
+    // A picture already decoded is shown at once, at the image's size and on its board, until the sharp copy is.
+    var loaded by remember(item) { mutableStateOf<Loaded?>(firstPicture(item)) }
     val palette = LocalPalette.current
     val checker = (loaded as? Loaded.Picture)?.ink?.let { PictureCache.checker(it, palette) }
     LaunchedEffect(checker) { onChecker(checker) }
@@ -789,10 +806,9 @@ private fun MediaPage(
             loaded = Loaded.Video(file)
             return@LaunchedEffect
         }
-        val picture = withContext(Dispatchers.IO) {
-            val svgSize = if (file.extension.equals("svg", ignoreCase = true)) runCatching { Pictures.svgSize(file.readText()) }.getOrNull() else null
-            Pictures.decode(file, 6144)?.let { Loaded.Picture(it.asImageBitmap(), Pictures.inkLuminance(it), svgSize) }
-        }
+        val key = sharpKey(item)
+        val picture = keptPicture(key)
+            ?: PictureCache.decode(file, key, 6144)?.let { Loaded.Picture(it, PictureCache.ink(key), PictureCache.svgSize(key)) }
         if (picture != null) loaded = picture
         failed = picture == null
         picture?.image?.let(onPicture)
