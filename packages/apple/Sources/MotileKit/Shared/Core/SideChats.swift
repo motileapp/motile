@@ -190,11 +190,23 @@ extension AppStore {
         delete(thread)
     }
 
-    /// Opens the side chat in the thread's place, as a thread of its own.
+    /// Opens the side chat in the thread's place, as a thread of its own. Its tab stays, to be
+    /// there again on the way back to the thread.
     func openSideChatAsThread(_ threadID: String) {
         guard anyThread(threadID) != nil else { return }
-        rightPanel.close(.sideChat(threadID))
         openStartedThread(threadID)
+    }
+
+    /// Shows a new side chat, over the list of the others, in the side chat's tab.
+    func showSideChats(from threadID: String) {
+        rightPanel.replace(.sideChat(threadID), with: .sideChat(UUID().uuidString.lowercased()))
+        sideChat?.focus += 1
+    }
+
+    /// Shows an earlier side chat in the tab of the one that waits for its first message.
+    func switchSideChat(from draftID: String, to threadID: String) {
+        rightPanel.replace(.sideChat(draftID), with: .sideChat(threadID))
+        sideChat?.focus += 1
     }
 
     /// The open thread's side chat that waits for the user, or else one that works, for the strip

@@ -15,7 +15,7 @@ use motile_protocol::wire::{
 };
 
 use super::state::{Loaded, PanelTab, PanelTarget, file_symbol};
-use super::view::BAR_GAP;
+use super::view::{BAR_BUTTON_INSET, BAR_GAP, BAR_HEIGHT};
 use crate::models::ago;
 use crate::store::Store;
 use crate::store::pull_requests::{
@@ -76,7 +76,16 @@ pub fn panel_bar(content: impl IntoElement, cx: &App) -> Div {
         .flex_shrink_0()
         .flex()
         .flex_col()
-        .child(div().h(px(36.)).pl(px(12.)).pr(px(4.)).flex().items_center().gap(px(BAR_GAP)).child(content))
+        .child(
+            div()
+                .h(px(BAR_HEIGHT))
+                .pl(px(12.))
+                .pr(px(BAR_BUTTON_INSET))
+                .flex()
+                .items_center()
+                .gap(px(BAR_GAP))
+                .child(content),
+        )
         .child(divider(cx))
 }
 

@@ -16,7 +16,7 @@ use super::state::{
     CodeDocument, CodeMarks, CodeMedia, FileContent, FileNode, Loaded, PanelTab, PanelTarget, REMOVED, file_symbol,
 };
 use crate::media::zoom::ZoomableImage;
-use crate::models::{AgentViewExt, ThreadInfo, ago, ask_label, duration, elapsed};
+use crate::models::{AgentViewExt, duration, elapsed};
 use crate::panel::line_comment::{self, LineCommentSheet};
 use crate::panel::linear::LinearView;
 use crate::panel::media::{self, MediaView};
@@ -40,6 +40,9 @@ const TAB_EDGE: f32 = (theme::TOP_BAR - ControlSize::Regular.height()) / 2.;
 /// The room on each side of a tab that looks empty but is the tab's, so no click falls between
 /// tabs.
 const TAB_MARGIN: f32 = 1.;
+pub(super) const BAR_HEIGHT: f32 = 36.;
+/// How far a button at either end of a bar is from the side: as far as from the top and bottom.
+pub(super) const BAR_BUTTON_INSET: f32 = (BAR_HEIGHT - ControlSize::Regular.height()) / 2.;
 /// The space between two launcher rows' lights, which is the rows' own, so that it takes a click.
 const LAUNCHER_GAP: f32 = 2.;
 /// The room between what a bar holds. Buttons side by side share it, so that it only looks empty.
@@ -598,11 +601,29 @@ impl RightPanelView {
 
     /// The strip under the tabs with what the open tab is about and its buttons.
     pub(super) fn bar(content: impl IntoElement, cx: &App) -> Div {
+        Self::bar_from(content, 12., cx)
+    }
+
+    /// A bar whose first control is a button, kept as far from the side as from the top and bottom.
+    pub(super) fn bar_leading_button(content: impl IntoElement, cx: &App) -> Div {
+        Self::bar_from(content, BAR_BUTTON_INSET, cx)
+    }
+
+    fn bar_from(content: impl IntoElement, leading: f32, cx: &App) -> Div {
         div()
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .child(div().h(px(36.)).pl(px(12.)).pr(px(4.)).flex().items_center().gap(px(BAR_GAP)).child(content))
+            .child(
+                div()
+                    .h(px(BAR_HEIGHT))
+                    .pl(px(leading))
+                    .pr(px(BAR_BUTTON_INSET))
+                    .flex()
+                    .items_center()
+                    .gap(px(BAR_GAP))
+                    .child(content),
+            )
             .child(crate::ui::divider(cx))
     }
 
@@ -1390,10 +1411,6 @@ impl RightPanelView {
         let store = self.store.read(cx);
         let agents = store.agents.clone();
         let parent = store.parent_thread().map(|thread| thread.id.clone());
-        let side_chats: Vec<ThreadInfo> = store
-            .selected_thread()
-            .map(|thread| store.side_chats_of(&thread.id).into_iter().cloned().collect())
-            .unwrap_or_default();
         let shown_agent = store.right_panel.shown_agent.clone();
         let visited_agent = store.panel_tabs().visited_agent;
         let key = store.panel_target().map(|target| target.key);
@@ -1404,8 +1421,8 @@ impl RightPanelView {
             self.agents_of = key;
             self.agents_restored = false;
         }
-        let ready = !agents.is_empty() || !side_chats.is_empty();
-        if agents.is_empty() && parent.is_none() && side_chats.is_empty() {
+        let ready = !agents.is_empty();
+        if agents.is_empty() && parent.is_none() {
             return Self::message("The agents this thread starts show up here.", false, cx);
         }
         let said = if agents.is_empty() { StyledText::new("No agents") } else { summary(&agents, c) };
@@ -1430,10 +1447,6 @@ impl RightPanelView {
                 entries.extend(ended.into_iter().map(|agent| AgentEntry::Agent(Box::new(agent))));
             }
         }
-        if !side_chats.is_empty() {
-            entries.push(AgentEntry::SideChats(side_chats.len()));
-            entries.extend(side_chats.into_iter().map(|side_chat| AgentEntry::SideChat(Box::new(side_chat))));
-        }
         crate::ui::relist(&self.agents, &mut self.listed_agents, entries.iter().map(AgentEntry::key).collect());
         self.agent_rows = entries.iter().map(|entry| entry.id().to_string()).collect();
         if ready && !self.agents_restored {
@@ -1456,8 +1469,6 @@ impl RightPanelView {
                         })
                         .into_any_element()
                 }
-                AgentEntry::SideChats(count) => side_chats_header(*count, cx).into_any_element(),
-                AgentEntry::SideChat(side_chat) => side_chat_row(side_chat, &store, cx).into_any_element(),
                 AgentEntry::Agent(agent) => {
                     let selected = shown_agent.as_ref() == Some(&agent.id);
                     let hovered = hovered.as_ref() == Some(&agent.id);
@@ -1898,9 +1909,6 @@ enum AgentEntry {
         failed: usize,
         shown: bool,
     },
-    /// Over the thread's side chats, with how many there are.
-    SideChats(usize),
-    SideChat(Box<ThreadInfo>),
 }
 
 impl AgentEntry {
@@ -1909,8 +1917,6 @@ impl AgentEntry {
         match self {
             Self::Parent(_) => "parent",
             Self::Ended { .. } => "ended",
-            Self::SideChats(_) => "side-chats",
-            Self::SideChat(side_chat) => &side_chat.id,
             Self::Agent(agent) => &agent.id,
         }
     }
@@ -1919,16 +1925,6 @@ impl AgentEntry {
         match self {
             Self::Parent(id) => format!("parent:{id}"),
             Self::Ended { count, failed, shown } => format!("ended:{count}:{failed}:{shown}"),
-            Self::SideChats(count) => format!("side-chats:{count}"),
-            Self::SideChat(side_chat) => format!(
-                "side-chat:{}:{}:{}:{}:{}:{}",
-                side_chat.id,
-                side_chat.title,
-                side_chat.busy(),
-                side_chat.needs_approval,
-                side_chat.unread,
-                ago(side_chat.updated_at)
-            ),
             Self::Agent(agent) => format!(
                 "agent:{}:{}:{:?}:{:?}:{:?}:{}:{:?}:{}:{}:{}:{}:{}",
                 agent.id,
@@ -2018,72 +2014,6 @@ fn ended_header(count: usize, failed: usize, shown: bool, cx: &App) -> Stateful<
                         .text_color(c.muted_stronger_foreground),
                 ),
         )
-}
-
-/// Over the thread's side chats: how many there are.
-fn side_chats_header(count: usize, cx: &App) -> Div {
-    let c = colors(cx);
-    div()
-        .mt(px(6.))
-        .px(px(10.))
-        .py(px(super::ROW_MARGIN))
-        .h(px(ControlSize::Regular.height() + 2. * super::ROW_MARGIN))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .text_size(TextSize::Xs)
-        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(c.foreground).child("Side chats"))
-        .child(div().text_color(c.muted_stronger_foreground).child(count.to_string()))
-}
-
-/// A side chat of the thread: how it is doing, or when it last changed. A click opens it beside
-/// the thread.
-fn side_chat_row(side_chat: &ThreadInfo, store: &Entity<Store>, cx: &App) -> Stateful<Div> {
-    let c = colors(cx);
-    let group: SharedString = format!("side-chat-{}", side_chat.id).into();
-    let (state, said) = match side_chat.asking() {
-        Some(ask) => (AgentState::Waiting, Some(ask_label(ask).0)),
-        None if side_chat.busy() => (AgentState::Working, Some("Working")),
-        None => (AgentState::Done, None),
-    };
-    let id = side_chat.id.clone();
-    div()
-        .id(group.clone())
-        .group(group.clone())
-        .relative()
-        .px(px(10.))
-        .py(px(8. + super::ROW_MARGIN))
-        .child(light(group, Radius::MD, edges(super::ROW_MARGIN, 0., super::ROW_MARGIN, 0.), false, cx))
-        .child(
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .child(AgentAvatar::new(Some(side_chat.agent)).state(state))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(TextSize::Sm)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(c.foreground)
-                        .truncate()
-                        .child(side_chat.title.clone()),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(TextSize::Xs)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(match said {
-                            Some(_) => state_color(state, c),
-                            None => c.muted_stronger_foreground,
-                        })
-                        .child(said.map_or_else(|| ago(side_chat.updated_at), str::to_string)),
-                ),
-        )
-        .on_click(act(store, move |store, cx| store.open_side_chat(id.clone(), cx)))
 }
 
 /// Around the agent opened last, inset as the row's light is.

@@ -116,6 +116,9 @@ enum Theme {
     static let composerReach: CGFloat = Platform.scale > 1 ? 6 : 14
     static let composerWidth = contentWidth + composerReach * 2
     static let composerPadding = contentPadding - composerReach
+    /// How far a side chat's composer keeps from the panel's sides and bottom, and its transcript
+    /// from the top.
+    static let panelComposerPadding: CGFloat = 12
     /// The invisible area that takes the drag around a line that resizes.
     static let resizeGrab: CGFloat = 17
 }

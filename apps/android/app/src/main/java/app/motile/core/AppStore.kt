@@ -1140,10 +1140,9 @@ class AppStore(private val context: Context) {
         rightPanel.open(PanelTab.SideChat(id))
     }
 
-    /** Opens the side chat in the thread's place, as a thread of its own, in place of its tab. On a phone the panel it was opened from goes away. */
+    /** Opens the side chat in the thread's place, as a thread of its own. Its tab stays, to be there again on the way back to the thread. On a phone the panel it was opened from goes away. */
     fun openSideChatAsThread(id: String) {
         if (anyThread(id) == null) return
-        rightPanel.close(PanelTab.SideChat(id))
         select(Selection.Thread(id))
         if (Platform.panelCoversThread) rightPanel.isOpen = false
     }

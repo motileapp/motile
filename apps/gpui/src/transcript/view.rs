@@ -163,6 +163,18 @@ impl TranscriptView {
         });
     }
 
+    /// Room above the first row, which the transcript fades out in: less in the panel, as its
+    /// composer has.
+    fn top_padding(&self) -> f32 {
+        if self.side_chat { theme::PANEL_COMPOSER_PADDING } else { TOP_PADDING }
+    }
+
+    /// How far the rows keep from the sides: in the panel, as far in from its composer as the
+    /// thread's are.
+    fn side_padding(&self) -> f32 {
+        if self.side_chat { theme::PANEL_COMPOSER_PADDING + theme::COMPOSER_REACH } else { theme::CONTENT_PADDING }
+    }
+
     /// The transcript of a side chat, which no find bar covers and no way back leads from.
     pub fn of_side_chat(mut self) -> Self {
         self.side_chat = true;
@@ -695,7 +707,7 @@ impl Render for TranscriptView {
             meta_fades: self.meta_fades(),
             grown,
             rows: rows.clone(),
-            width: (f32::from(list_state.viewport_bounds().size.width) - theme::CONTENT_PADDING * 2.)
+            width: (f32::from(list_state.viewport_bounds().size.width) - self.side_padding() * 2.)
                 .clamp(0., theme::CONTENT_WIDTH),
             agent: self.agent,
             removed,
@@ -707,7 +719,8 @@ impl Render for TranscriptView {
         let requested = self.requested_highlight.clone();
         let entity = cx.entity().downgrade();
         let bottom = self.bottom_inset;
-        let top = TOP_PADDING + self.find_cover;
+        let top = self.top_padding() + self.find_cover;
+        let padding = self.side_padding();
 
         let list = list(list_state.clone(), move |index, window, cx| {
             let Some(item) = items.get(index).cloned() else { return div().into_any_element() };
@@ -745,7 +758,7 @@ impl Render for TranscriptView {
                 },
             };
             let entity = entity.clone();
-            let row = div().w_full().px(px(theme::CONTENT_PADDING)).flex().justify_center().child(
+            let row = div().w_full().px(px(padding)).flex().justify_center().child(
                 div()
                     .id(("transcript-item", index))
                     .w_full()
@@ -778,7 +791,7 @@ impl Render for TranscriptView {
             .inset_0()
             .child(Scrollbar::vertical(&list_state).id("transcript-scroller").viewport_from_layout());
 
-        let fade_top = div().absolute().top_0().left_0().right_0().h(px(TOP_PADDING)).bg(linear_gradient(
+        let fade_top = div().absolute().top_0().left_0().right_0().h(px(self.top_padding())).bg(linear_gradient(
             180.,
             linear_color_stop(c.background, 0.),
             linear_color_stop(c.background.opacity(0.), 1.),

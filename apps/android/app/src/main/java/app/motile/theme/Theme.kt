@@ -135,6 +135,8 @@ object Theme {
     val composerReach: Dp = 6.dp
     val composerWidth: Dp = contentWidth + composerReach * 2
     val composerPadding: Dp = contentPadding - composerReach
+    /** How far a side chat's composer keeps from the panel's sides and bottom, and its transcript from the top. */
+    val panelComposerPadding: Dp = 12.dp
 }
 
 fun Opacity.value(dark: Boolean): Float = if (dark) this.dark else light

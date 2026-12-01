@@ -48,6 +48,19 @@ class SideChats {
         focus(id)
     }
 
+    /** Shows a new side chat, over the list of the others, in the side chat's tab. */
+    fun showAll(from: String) {
+        val id = UUID.randomUUID().toString()
+        store.rightPanel.replace(PanelTab.SideChat(from), PanelTab.SideChat(id))
+        focus(id)
+    }
+
+    /** Shows an earlier side chat in the tab of the one that waits for its first message. */
+    fun switch(from: String, to: String) {
+        store.rightPanel.replace(PanelTab.SideChat(from), PanelTab.SideChat(to))
+        focus(to)
+    }
+
     /** Shows the side chat whose tab the panel shows: its rows as the core has them, or for one not sent yet, its first message on its way. */
     fun show(id: String) {
         if (transcript.threadID == id) return
@@ -84,7 +97,8 @@ class SideChats {
     fun threadsChanged() {
         val id = transcript.threadID ?: return
         if (opened != id) return openOnServer()
-        if (store.anyThread(id)?.unread == true && Platform.isActive) store.core.send("mark_seen", json("thread_id" to id))
+        val thread = store.anyThread(id) ?: return
+        if (Platform.isActive && (thread.unread || thread.woke)) store.core.send("mark_seen", json("thread_id" to id))
     }
 
     /** The shown side chat's newest message still in the outbox, on screen as it travels, a first one with the turn it starts. */

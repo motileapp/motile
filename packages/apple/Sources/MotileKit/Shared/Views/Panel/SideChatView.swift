@@ -5,21 +5,26 @@ import SwiftUI
 struct SideChatSurface: View {
     @Environment(AppStore.self) private var store
     let threadID: String
-
-    private static let composerGap: CGFloat = 12
+    /// How tall the composer is with the room around it, which the list keeps clear of.
+    @State private var composerRoom: CGFloat = 0
 
     var body: some View {
         let sideChat = store.sideChat.flatMap { $0.threadID == threadID ? $0 : nil }
+        let earlier = sideChat.map { $0.sending || store.anyThread(threadID) != nil ? [] : store.sideChats(of: $0.parentID) } ?? []
         VStack(spacing: 0) {
             SideChatBar(threadID: threadID)
             ZStack(alignment: .bottom) {
+                if !earlier.isEmpty {
+                    SideChatList(sideChats: earlier, draftID: threadID, bottomRoom: composerRoom)
+                }
                 if let sideChat {
                     ComposerView()
                         .environment(\.composerScope, .sideChat(sideChat))
-                        .padding(.horizontal, Self.composerGap)
+                        .padding(.horizontal, Theme.panelComposerPadding)
                         .padding(.top, TranscriptView.overlayGap)
-                        .padding(.bottom, Self.composerGap)
+                        .padding(.bottom, Theme.panelComposerPadding)
                         .frame(maxWidth: .infinity)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerRoom = $0 }
                         .transformAnchorPreference(key: ComposerPlace.self, value: .bounds) { $0.room = $1 }
                 }
             }
@@ -28,7 +33,7 @@ struct SideChatSurface: View {
             .readingKeyboard()
             #endif
             .coordinateSpace(.named(ComposerView.roomSpace))
-            .transcriptBehind(of: store, sideChat: sideChat, shown: sideChat != nil, under: [])
+            .transcriptBehind(of: store, sideChat: sideChat, shown: sideChat != nil && earlier.isEmpty, under: [])
         }
         .task(id: threadID) { store.showSideChat(threadID) }
         .onDisappear { store.leaveSideChat(threadID) }
@@ -42,8 +47,11 @@ private struct SideChatBar: View {
 
     var body: some View {
         let started = store.anyThread(threadID) != nil
-        PanelBar {
-            Text(store.title(of: .sideChat(threadID)))
+        PanelBar(leadsWithButton: started) {
+            if started {
+                ActionButton(icon: .arrowLeft, help: "All side chats") { store.showSideChats(from: threadID) }
+            }
+            Text(started ? store.title(of: .sideChat(threadID)) : "New side chat")
                 .font(.ui(.sm, weight: .medium))
                 .foregroundStyle(Color.themeForeground)
                 .lineLimit(1)
@@ -118,35 +126,40 @@ private struct SideChatChipLook: ViewModifier {
     }
 }
 
-/// The thread's side chats in the agents tab, the newest first, each opening beside the thread.
-struct SideChatsSection: View {
-    @Environment(AppStore.self) private var store
-    let threadID: String
+/// The thread's side chats, the newest first, over the composer of a new one. A click shows one
+/// in the tab in its place.
+private struct SideChatList: View {
+    let sideChats: [ThreadInfo]
+    let draftID: String
+    let bottomRoom: CGFloat
 
     var body: some View {
-        let sideChats = store.sideChats(of: threadID)
-        if !sideChats.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Side chats")
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                Text("Previous side chats")
                     .font(.ui(.xs, weight: .semibold))
-                    .foregroundStyle(Color.themeForeground)
+                    .foregroundStyle(Color.themeMutedForeground)
                     .padding(.horizontal, 10)
                     .frame(height: ControlSize.regular.height)
                     .padding(panelRowMargin)
-                ForEach(sideChats) { SideChatRow(thread: $0) }
+                ForEach(sideChats) { SideChatRow(thread: $0, draftID: draftID) }
             }
-            .padding(.bottom, 6)
+            .padding(.horizontal, 8)
+            .padding(.top, 8 - panelRowMargin.top)
+            .padding(.bottom, bottomRoom - panelRowMargin.bottom)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
 private struct SideChatRow: View {
     @Environment(AppStore.self) private var store
     let thread: ThreadInfo
+    let draftID: String
 
     var body: some View {
         Button {
-            store.openSideChat(thread.id)
+            store.switchSideChat(from: draftID, to: thread.id)
         } label: {
             HStack(spacing: 8) {
                 Image(.messageSquareText, size: .md)
@@ -156,19 +169,8 @@ private struct SideChatRow: View {
                     .foregroundStyle(Color.themeForeground)
                     .lineLimit(1)
                 Spacer(minLength: 6)
-                if thread.needsApproval {
-                    Text("Waiting")
-                        .font(.ui(.xs, weight: .medium))
-                        .foregroundStyle(Color.themeWarning)
-                } else if thread.busy {
-                    Text("Working")
-                        .font(.ui(.xs, weight: .medium))
-                        .foregroundStyle(Color.themeProcess)
-                } else if thread.unread {
-                    Text("Finished")
-                        .font(.ui(.xs, weight: .medium))
-                        .foregroundStyle(Color.themeSuccess)
-                }
+                status
+                    .font(.ui(.xs, weight: .medium))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -176,5 +178,18 @@ private struct SideChatRow: View {
             .padding(panelRowMargin)
         }
         .buttonStyle(.highlight(inset: panelRowMargin))
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        if thread.needsApproval {
+            Text("Waiting").foregroundStyle(Color.themeWarning)
+        } else if thread.busy {
+            Text("Working").foregroundStyle(Color.themeProcess)
+        } else if thread.unread {
+            Text("Finished").foregroundStyle(Color.themeSuccess)
+        } else {
+            Text(Time.ago(thread.updatedAt)).foregroundStyle(Color.themeMutedForeground)
+        }
     }
 }

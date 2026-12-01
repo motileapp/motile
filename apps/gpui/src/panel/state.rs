@@ -810,6 +810,21 @@ impl Store {
         self.drop_side_chat_draft(tab);
     }
 
+    /// Shows `new` in the place of `old`, or only shows it where it is already open.
+    pub fn replace_tab(&mut self, old: &PanelTab, new: PanelTab) {
+        self.change_tabs(|tabs| {
+            let Some(index) = tabs.tabs.iter().position(|open| open == old) else { return };
+            if tabs.tabs.contains(&new) {
+                tabs.tabs.remove(index);
+            } else {
+                tabs.tabs[index] = new.clone();
+            }
+            tabs.active = Some(new);
+        });
+        self.right_panel.contents.remove(old);
+        self.drop_side_chat_draft(old);
+    }
+
     pub fn close_other_tabs(&mut self, tab: &PanelTab) {
         self.change_tabs(|tabs| {
             tabs.tabs = vec![tab.clone()];

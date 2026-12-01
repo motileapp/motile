@@ -59,6 +59,16 @@ class RightPanelTest {
     }
 
     @Test
+    fun aReplacedTabTakesTheOldOnesPlaceOrOnlyShowsWhereItAlreadyIs() {
+        val draft = PanelTab.SideChat("draft")
+        val earlier = PanelTab.SideChat("s1")
+        val tabs = PanelTabs(tabs = listOf(a, draft, b), active = draft)
+        assertEquals(PanelTabs(tabs = listOf(a, earlier, b), active = earlier), tabs.replacing(draft, earlier))
+        assertEquals(PanelTabs(tabs = listOf(draft, b), active = b), tabs.replacing(a, b))
+        assertEquals(tabs, tabs.replacing(c, earlier))
+    }
+
+    @Test
     fun aSideChatTabIsKeptByItsThreadAndComesBackAsItWas() {
         val tab = PanelTab.SideChat("s1")
         val tabs = PanelTabs(tabs = listOf(a, tab), active = tab)
