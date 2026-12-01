@@ -20,8 +20,8 @@ use motile_protocol::identity::{DeviceKey, random_token};
 use motile_protocol::now;
 use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bucket, ComputerUse, ComputerUseState,
-    ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, Project, PullRequestSettings, Request,
-    ServerInfo, Skill, Thread, ThreadMatch, ToolStatus, Worktree,
+    ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, Project, PullRequestSettings,
+    Request, ServerInfo, Skill, Thread, ThreadMatch, ToolStatus, Worktree,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -96,6 +96,8 @@ const SKILLS_PROTOCOL: u32 = 28;
 /// The first protocol whose servers keep the state of programs and run their tools and lookups:
 /// `SetUi`, `UiTool`, `UiImages`, `UiRoute`, and a message's `context`.
 const UI_PROTOCOL: u32 = 34;
+/// The first protocol whose servers know side chats.
+const SIDE_CHAT_PROTOCOL: u32 = 44;
 /// How long the skills a server listed are offered before it is asked again.
 const SKILLS_FRESH: Duration = Duration::from_secs(30);
 /// How long the search has to stay as it is before the servers are asked.
@@ -715,6 +717,50 @@ impl Core {
     /// Answers with what `answer` makes of the skills of `account` in the project, as the server
     /// last listed them. Once that is older than `SKILLS_FRESH` it is asked again behind the
     /// answer; only a project it never listed waits for it. A server too old to list them has none.
+    /// Whether the thread can have side chats: one of the server's own that no agent started and that
+    /// is no side chat itself, on a server that knows side chats.
+    fn can_have_side_chats(&self, server_id: &str, thread_id: &str) -> bool {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
+            return false;
+        };
+        let protocol = server.info.as_ref().map_or(0, |info| info.protocol);
+        let thread = server.threads.get(thread_id);
+        protocol >= SIDE_CHAT_PROTOCOL && thread.is_some_and(|thread| thread.parent.is_none())
+    }
+
+    /// The thread's side chats the server has, by id and title, the newest first.
+    fn side_chats_of(&self, server_id: &str, thread_id: &str) -> Vec<(String, String)> {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
+            return Vec::new();
+        };
+        let mut side_chats: Vec<&Thread> =
+            server.threads.values().filter(|thread| thread.side_chat_of() == Some(thread_id)).collect();
+        side_chats.sort_by(|one, other| other.created_at.total_cmp(&one.created_at));
+        side_chats.into_iter().map(|thread| (thread.id.clone(), thread.title.clone())).collect()
+    }
+
+    /// A new side chat of the thread, as its composer would start a thread: its project, agent,
+    /// account, model, effort and access.
+    fn side_chat(&self, server_id: &str, parent_id: &str, id: &str) -> Option<NewThread> {
+        if !self.can_have_side_chats(server_id, parent_id) {
+            return None;
+        }
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id)?;
+        let parent = server.threads.get(parent_id)?;
+        Some(NewThread {
+            id: Some(id.to_string()),
+            project_id: parent.project_id.clone(),
+            agent: parent.agent,
+            agent_account: Some(parent.agent_account.clone()),
+            model: parent.model.clone(),
+            effort: parent.effort.clone(),
+            access: parent.access,
+            worktree: None,
+            from: None,
+            side_chat_of: Some(parent_id.to_string()),
+        })
+    }
+
     fn answer_with_skills(
         &self,
         id: u64,
@@ -3277,6 +3323,7 @@ impl Core {
                     now: false,
                     context,
                     message_id: None,
+                    side_chats: Vec::new(),
                 };
                 if let Err(error) = link.request(&request).await {
                     tracing::warn!("couldn't send a program's message: {error:#}");
@@ -3443,6 +3490,7 @@ impl Core {
                 context: None,
                 programs: Vec::new(),
                 by,
+                side_chats: Vec::new(),
             };
             items.insert(0, Item { id: format!("{agent_id}/prompt"), kind, ..call.clone() });
         }
@@ -3859,12 +3907,20 @@ impl Core {
                     reply(&sink, id, images);
                 });
             }
-            Command::SkillMenu { server_id, project_id, account, before_cursor } => {
+            Command::SkillMenu { server_id, project_id, account, before_cursor, thread_id } => {
+                let side_chats = thread_id.as_deref().filter(|thread| self.can_have_side_chats(&server_id, thread));
+                if let Some(menu) = side_chats
+                    .and_then(|thread| skills::side_chat_menu(&before_cursor, &self.side_chats_of(&server_id, thread)))
+                {
+                    return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));
+                }
                 if skills::typed(&before_cursor).is_none() {
                     return self.reply(id, Ok(serde_json::to_value(skills::Menu::default()).unwrap_or_default()));
                 }
+                let side_chats = side_chats.is_some();
                 self.answer_with_skills(id, server_id, project_id, account, move |skills| {
-                    serde_json::to_value(skills::menu(&before_cursor, skills).unwrap_or_default()).unwrap_or_default()
+                    let menu = skills::menu(&before_cursor, skills, side_chats);
+                    serde_json::to_value(menu.unwrap_or_default()).unwrap_or_default()
                 });
             }
             Command::PrefetchSkills { server_id, project_id } => {
@@ -3885,11 +3941,46 @@ impl Core {
             Command::Collapses { text } => {
                 self.reply(id, Ok(json!({ "collapsible": collapses(&text, &[]) })));
             }
-            Command::Send { server_id, thread_id, new_thread, text, attachments, now, shown } => {
+            Command::Send {
+                server_id,
+                thread_id,
+                new_thread,
+                text,
+                attachments,
+                now,
+                shown,
+                side_chat_of,
+                side_chats,
+            } => {
                 if let Err(error) = self.link(&server_id) {
                     return self.reply(id, Err(error));
                 }
-                let mut new_thread = new_thread;
+                let asked = thread_id.as_deref().and_then(|parent| Some((parent, skills::side_question(&text)?)));
+                let (thread_id, mut new_thread, text, side_chat_of) = match (asked, side_chat_of, new_thread) {
+                    (Some((parent, question)), None, None) if self.can_have_side_chats(&server_id, parent) => {
+                        let question = question.to_string();
+                        (None, None, question, Some(parent.to_string()))
+                    }
+                    (_, side_chat_of, new_thread) => (thread_id, new_thread, text, side_chat_of),
+                };
+                if let Some(parent) = &side_chat_of {
+                    let side_chat_id = thread_id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                    let Some(started) = self.side_chat(&server_id, parent, &side_chat_id) else {
+                        return self.reply(id, Err("That thread can't have side chats.".to_string()));
+                    };
+                    if text.trim().is_empty() && attachments.is_empty() {
+                        return self.reply(
+                            id,
+                            Ok(json!({ "message_id": null, "thread_id": side_chat_id, "side_chat_of": parent })),
+                        );
+                    }
+                    // A side chat's composer may have changed what it starts with.
+                    new_thread = Some(match new_thread {
+                        Some(given) => NewThread { id: started.id, side_chat_of: started.side_chat_of, ..given },
+                        None => started,
+                    });
+                }
+                let thread_id = thread_id.filter(|_| side_chat_of.is_none());
                 let draft_id = new_thread
                     .as_mut()
                     .map(|new_thread| new_thread.id.get_or_insert_with(|| uuid::Uuid::new_v4().to_string()).clone());
@@ -3905,6 +3996,7 @@ impl Core {
                     text,
                     attachments,
                     now,
+                    side_chats,
                     shown,
                     sent_at: motile_protocol::now(),
                     tries: 0,
@@ -3912,7 +4004,8 @@ impl Core {
                     on_the_way: false,
                 };
                 self.outbox.add(&self.cache, message);
-                self.reply(id, Ok(json!({ "message_id": message_id, "thread_id": thread_id })));
+                let answer = json!({ "message_id": message_id, "thread_id": thread_id, "side_chat_of": side_chat_of });
+                self.reply(id, Ok(answer));
                 self.emit_outbox();
                 self.send_outbox();
             }
@@ -5143,23 +5236,32 @@ fn descendants_of(threads: &HashMap<String, Thread>, thread_id: &str) -> Vec<Str
 
 fn children_of(threads: &HashMap<String, Thread>, thread_id: &str) -> Option<Children> {
     let own = threads.get(thread_id).filter(|thread| thread.agents > 0);
-    let mut descendants = Vec::new();
-    let mut parents = vec![thread_id.to_string()];
-    while let Some(parent) = parents.pop() {
+    // Each with whether it is a side chat, or works for one: those the user keeps going beside it.
+    let mut descendants: Vec<(&Thread, bool)> = Vec::new();
+    let mut parents = vec![(thread_id.to_string(), false)];
+    while let Some((parent, beside)) = parents.pop() {
         let children =
             threads.values().filter(|thread| thread.parent.as_ref().is_some_and(|of| of.thread_id == parent));
         for child in children {
-            if descendants.iter().any(|known: &&Thread| known.id == child.id) || child.id == thread_id {
+            if descendants.iter().any(|(known, _)| known.id == child.id) || child.id == thread_id {
                 continue;
             }
-            parents.push(child.id.clone());
-            descendants.push(child);
+            let beside = beside || child.side_chat_of().is_some();
+            parents.push((child.id.clone(), beside));
+            descendants.push((child, beside));
         }
     }
     if descendants.is_empty() && own.is_none() {
         return None;
     }
-    let mut working: Vec<&&Thread> = descendants.iter().filter(|thread| thread.running || thread.monitoring).collect();
+    let works = |thread: &Thread| thread.running || thread.monitoring;
+    let side_chats_work = descendants.iter().any(|(thread, beside)| *beside && works(thread));
+    // A side chat that waits shows on the thread; one that works only keeps the thread working.
+    let descendants: Vec<&Thread> = descendants
+        .into_iter()
+        .filter_map(|(thread, beside)| (!beside || thread.needs_approval).then_some(thread))
+        .collect();
+    let mut working: Vec<&&Thread> = descendants.iter().filter(|thread| works(thread)).collect();
     working.sort_by(|one, other| one.created_at.total_cmp(&other.created_at));
     let in_session = own.map(|thread| vec![thread.agent; thread.agents as usize]).unwrap_or_default();
     let running = (in_session.len() + working.len()) as u32;
@@ -5195,7 +5297,16 @@ fn children_of(threads: &HashMap<String, Thread>, thread_id: &str) -> Option<Chi
     };
     let working: Vec<Agent> = in_session.into_iter().chain(working.iter().map(|thread| thread.agent)).collect();
     let working = working[..agents::avatars_shown(working.len())].to_vec();
-    Some(Children { running, working, waiting, waiting_text, running_count, running_text, stop_question })
+    Some(Children {
+        running,
+        working,
+        waiting,
+        waiting_text,
+        running_count,
+        running_text,
+        stop_question,
+        side_chats_work,
+    })
 }
 
 fn agents_event(thread_id: &str, started: &[Item], threads: &HashMap<String, ThreadState>) -> Event {
@@ -5364,7 +5475,9 @@ fn section_of(thread: &Thread, children: Option<&Children>) -> Section {
         return Section::Snoozed;
     }
     let waits = thread.needs_approval || children.is_some_and(|children| !children.waiting.is_empty());
-    let works = thread.running || thread.monitoring || children.is_some_and(|children| children.running > 0);
+    let works = thread.running
+        || thread.monitoring
+        || children.is_some_and(|children| children.running > 0 || children.side_chats_work);
     if works && !waits { Section::Working } else { Section::Active }
 }
 
@@ -5530,7 +5643,7 @@ mod tests {
         let child = |id: &str, running: bool| Thread {
             id: id.into(),
             agent: Agent::Codex,
-            parent: Some(ThreadParent { thread_id: "lead".into(), tool_id: None }),
+            parent: Some(ThreadParent { thread_id: "lead".into(), tool_id: None, side: false }),
             ..thread(running, false, false)
         };
         let threads: HashMap<String, Thread> = [lead.clone(), child("a", true), child("b", false)]
@@ -5551,11 +5664,34 @@ mod tests {
     }
 
     #[test]
+    fn a_side_chat_keeps_its_thread_working_and_shows_when_it_waits_but_is_none_of_its_agents() {
+        use motile_protocol::wire::ThreadParent;
+        let side_chat = |running: bool, needs_approval: bool| Thread {
+            id: "side".into(),
+            parent: Some(ThreadParent { thread_id: "lead".into(), tool_id: None, side: true }),
+            ..thread(running, false, needs_approval)
+        };
+        let lead = Thread { id: "lead".into(), ..thread(false, false, false) };
+        let with = |side_chat: Thread| -> HashMap<String, Thread> {
+            [lead.clone(), side_chat].into_iter().map(|thread| (thread.id.clone(), thread)).collect()
+        };
+
+        let working = children_of(&with(side_chat(true, false)), "lead").unwrap();
+        assert_eq!((working.running, working.stop_question.as_deref(), working.side_chats_work), (0, None, true));
+        assert_eq!(section_of(&lead, Some(&working)), Section::Working);
+        let waiting = children_of(&with(side_chat(false, true)), "lead").unwrap();
+        assert_eq!(waiting.waiting.len(), 1);
+        assert_eq!(section_of(&lead, Some(&waiting)), Section::Active);
+        let resting = children_of(&with(side_chat(false, false)), "lead").unwrap();
+        assert_eq!(section_of(&lead, Some(&resting)), Section::Active);
+    }
+
+    #[test]
     fn deleting_a_thread_deletes_the_threads_its_agents_started_and_theirs() {
         use motile_protocol::wire::ThreadParent;
         let started_by = |id: &str, parent: &str| Thread {
             id: id.into(),
-            parent: Some(ThreadParent { thread_id: parent.into(), tool_id: None }),
+            parent: Some(ThreadParent { thread_id: parent.into(), tool_id: None, side: false }),
             ..thread(false, false, false)
         };
         let lead = Thread { id: "lead".into(), ..thread(false, false, false) };
@@ -5612,6 +5748,7 @@ mod tests {
                 context: None,
                 programs: Vec::new(),
                 by: Actor::Unknown,
+                side_chats: Vec::new(),
             },
             1 => ItemKind::Assistant { text: format!("reply {seq}") },
             _ => ItemKind::TurnEnd { summary: Default::default() },

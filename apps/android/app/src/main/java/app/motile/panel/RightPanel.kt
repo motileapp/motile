@@ -89,6 +89,12 @@ sealed interface PanelTab {
     data class RicracIssue(val workspace: String, val issueID: String, val identifier: String) : PanelTab
     /** A tab that offers what there is to open. A thread can have several, told apart by number. */
     data class Blank(val number: Int) : PanelTab
+    /** A side chat of the thread, by its thread's id. The launcher's row, which starts a new one, has none. */
+    data class SideChat(val threadID: String) : PanelTab {
+        companion object {
+            val launcher = SideChat("")
+        }
+    }
 
     val id: String
         get() = when (this) {
@@ -106,6 +112,7 @@ sealed interface PanelTab {
             is RicracIssue -> "ricrac:$issueID"
             is File -> "file:$path"
             is Change -> "change:$path"
+            is SideChat -> if (threadID.isEmpty()) "side_chat" else "side_chat:$threadID"
         }
 
     val blankNumber: Int? get() = (this as? Blank)?.number
@@ -129,6 +136,7 @@ sealed interface PanelTab {
             is Blank -> "New Tab"
             is File -> path.substringAfterLast('/')
             is Change -> path.substringAfterLast('/')
+            is SideChat -> "Side Chat"
         }
 
     val symbol: Symbol
@@ -142,6 +150,7 @@ sealed interface PanelTab {
             Ricrac, is RicracIssue -> Symbol.Ricrac
             is Blank -> Symbol.Plus
             is File -> FileSymbol.symbol(path)
+            is SideChat -> Symbol.MessageSquareText
         }
 
     val json: Map<String, Any?>
@@ -160,6 +169,7 @@ sealed interface PanelTab {
             is LinearIssue -> mapOf("tab" to "linear_issue", "workspace" to workspace, "id" to issueID, "identifier" to identifier)
             is RicracIssue -> mapOf("tab" to "ricrac_issue", "workspace" to workspace, "id" to issueID, "identifier" to identifier)
             is Blank -> mapOf("tab" to "blank", "number" to number)
+            is SideChat -> mapOf("tab" to "side_chat", "thread_id" to threadID)
         }
 
     companion object {
@@ -178,6 +188,7 @@ sealed interface PanelTab {
             "linear_issue" -> LinearIssue(json.string("workspace"), json.string("id"), json.string("identifier"))
             "ricrac_issue" -> RicracIssue(json.string("workspace"), json.string("id"), json.string("identifier"))
             "blank" -> Blank(json.int("number"))
+            "side_chat" -> SideChat(json.string("thread_id"))
             else -> null
         }
     }
@@ -224,8 +235,8 @@ data class PanelTabs(
 /** The order of a blank tab's rows, kept on each device. */
 object LauncherOrder {
     val default: List<PanelTab> = listOf(
-        PanelTab.Agents, PanelTab.Files, PanelTab.Diff, PanelTab.PullRequest, PanelTab.PullRequests, PanelTab.Linear, PanelTab.Ricrac,
-        PanelTab.Media,
+        PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Files, PanelTab.Diff, PanelTab.PullRequest, PanelTab.PullRequests, PanelTab.Linear,
+        PanelTab.Ricrac, PanelTab.Media,
     )
 
     /** The saved order without the ids it doesn't know, and with the rows it lacks after the ones they follow by default. */
@@ -433,14 +444,42 @@ class RightPanel {
         }
         content.forget(tab)
         onClosed?.invoke(tab)
+        closedSideChats(listOf(tab))
     }
 
     /** What else a closed tab lets go of, as the tabs' contents. */
     var onClosed: ((PanelTab) -> Unit)? = null
 
-    fun closeOthers(tab: PanelTab) = change { it.copy(tabs = listOf(tab), active = tab) }
+    fun closeOthers(tab: PanelTab) {
+        val others = tabs.tabs - tab
+        change { it.copy(tabs = listOf(tab), active = tab) }
+        closedSideChats(others)
+    }
 
-    fun closeAll() = change { it.copy(tabs = emptyList(), active = null) }
+    fun closeAll() {
+        val closed = tabs.tabs
+        change { it.copy(tabs = emptyList(), active = null) }
+        closedSideChats(closed)
+    }
+
+    /** A side chat whose tab closed before anything was sent in it is dropped. */
+    private fun closedSideChats(tabs: List<PanelTab>) {
+        for (tab in tabs) if (tab is PanelTab.SideChat) store?.sideChats?.closed(tab.threadID)
+    }
+
+    /** Closes the side chat's tab, in whichever thread's panel it is, once it is gone. */
+    fun dropSideChat(id: String) {
+        val tab = PanelTab.SideChat(id)
+        val dropped = tabsByKey.mapValues { (_, tabs) ->
+            if (tab !in tabs.tabs) return@mapValues tabs
+            val index = tabs.tabs.indexOf(tab)
+            val list = tabs.tabs - tab
+            tabs.copy(tabs = list, active = if (tabs.active != tab) tabs.active else list.getOrNull(minOf(index, list.size - 1)))
+        }
+        if (dropped == tabsByKey) return
+        tabsByKey = dropped
+        Preferences.set("panel.tabs", jsonOf(tabsByKey.mapValues { it.value.json }).toString())
+    }
 
     /** What closing the active tab does while the panel is open: closes its tab, or hides it when all it has is a blank one. */
     fun closeActive(): Boolean {

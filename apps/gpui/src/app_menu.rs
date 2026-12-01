@@ -9,7 +9,7 @@ use motile_core::api::Section;
 
 use crate::store::integrations::Integration;
 use crate::store::snooze_presets;
-use crate::store::{PanelPage, Store};
+use crate::store::{ComposerScope, PanelPage, Store};
 
 actions!(
     motile,
@@ -230,7 +230,7 @@ fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
         shows_ricrac: store.is_on(Integration::Ricrac).then(|| available && store.ricrac_unavailable().is_none()),
         switchable_tabs: store.right_panel.is_open && store.panel_tabs().tabs.len() > 1,
         project: store
-            .composer_project()
+            .composer_project(&ComposerScope::Main)
             .filter(|project| store.is_live(project))
             .map(|project| (project.name, project.no_project)),
         no_projects: store.live_no_projects().next().is_some(),

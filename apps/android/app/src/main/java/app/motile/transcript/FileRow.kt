@@ -151,6 +151,44 @@ fun FileCard(file: SentFile, modifier: Modifier = Modifier, kept: Boolean = true
     }
 }
 
+/** A side chat a message points the agent at, as a file's card in its bubble, which a tap opens. */
+@Composable
+fun SideChatCard(id: String, title: String, modifier: Modifier = Modifier) {
+    val actions = LocalTranscript.current
+    val palette = LocalPalette.current
+    val card = remember { MutableInteractionSource() }
+    val lit by card.collectIsPressedAsState()
+    val shape = RoundedCornerShape(Radius.lg)
+    val tileShape = RoundedCornerShape(Radius.md)
+    val inset = (FileRow.cardHeight - FileRow.tileSide) / 2
+    Row(
+        modifier
+            .height(FileRow.cardHeight)
+            .clip(shape)
+            .background(if (lit) palette.backgroundSecondaryAccent else palette.backgroundSecondary, shape)
+            .border(1.dp, palette.border, shape)
+            .semantics { contentDescription = "Side chat, $title" }
+            .pressesAtOnce(card)
+            .clickable(card, null, role = Role.Button) { actions.openSideChat(id) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spacer(Modifier.width(inset))
+        Box(
+            Modifier
+                .size(FileRow.tileSide)
+                .background(if (lit) palette.backgroundSecondaryAccentStronger else palette.backgroundSecondaryAccent, tileShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Symbol.MessageSquareText, ControlSize.Large.symbol, color = palette.mutedForeground)
+        }
+        Column(Modifier.weight(1f).padding(start = inset - 4.dp, end = inset)) {
+            Text(title, style = Theme.ui(TextSize.Sm, FontWeight.Medium), color = palette.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(2.dp))
+            Text("Side chat", size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
+        }
+    }
+}
+
 object FileRow {
     val cardHeight = scaled(56f).dp
     val widest = scaled(420f).dp

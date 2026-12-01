@@ -268,6 +268,8 @@ final class FileCard: FlippedView {
     private weak var owner: RowOwner?
     private var content: SentFile?
     private var kept = true
+    /// The side chat the card stands for instead of a file.
+    private var sideChat: String?
     private var state = FileDownloads.State.remote
     private var hovered: CGPoint?
     private var downloadWatch: NSObjectProtocol?
@@ -317,10 +319,31 @@ final class FileCard: FlippedView {
         if let downloadWatch { NotificationCenter.default.removeObserver(downloadWatch) }
     }
 
+    /// Shows a side chat the message points at, which a click opens.
+    func show(sideChat: String, title: String, owner: RowOwner?) {
+        self.owner = owner
+        content = nil
+        kept = false
+        self.sideChat = sideChat
+        describe("Side chat, \(title)", button: true)
+        name.string = title
+        detail.color = Theme.mutedForeground
+        detail.string = "Side chat"
+        icon.show(.messageSquareText, size: ControlSize.large.symbol)
+        ring.isHidden = true
+        revealButton.isHidden = true
+        tip = nil
+        pointer = .hand
+        menuActions = nil
+        onPress = { [weak self] _ in self?.owner?.openSideChat(id: sideChat) }
+        light()
+    }
+
     /// Shows the file, which can be downloaded when its server `kept` it.
     func show(_ file: SentFile, owner: RowOwner?, kept: Bool = true) {
         self.owner = owner
-        guard file.id != content?.id || file.name != content?.name || kept != self.kept else { return }
+        guard file.id != content?.id || file.name != content?.name || kept != self.kept || sideChat != nil else { return }
+        sideChat = nil
         content = file
         self.kept = kept
         describe("\(file.name), \(file.detail)", button: kept)
@@ -333,7 +356,7 @@ final class FileCard: FlippedView {
     }
 
     private func show() {
-        guard let content else { return }
+        guard let content else { return light() }
         state = kept ? FileDownloads.state(of: content.id) : .remote
         ring.isHidden = true
         tip = content.alt.isEmpty ? nil : content.alt
@@ -375,7 +398,7 @@ final class FileCard: FlippedView {
     /// above it; while the file downloads only the tile lights, which stops it.
     private func light() {
         let overTile = hovered.map { tile.frame.contains($0) } ?? false
-        let litCard = kept && !isFetching && (hovered.map { takesPress(at: $0) } ?? false)
+        let litCard = (kept || sideChat != nil) && !isFetching && (hovered.map { takesPress(at: $0) } ?? false)
         let litTile = overTile && isFetching
         card.fill = litCard ? Theme.backgroundSecondaryAccent : Theme.backgroundSecondary
         tile.fill = litCard || litTile ? Theme.backgroundSecondaryAccentStronger : Theme.backgroundSecondaryAccent

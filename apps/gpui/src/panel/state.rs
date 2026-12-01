@@ -59,13 +59,21 @@ pub enum PanelTab {
         id: String,
         identifier: String,
     },
+    /// A side chat of the thread, by its thread: one that started, or one that waits for its first
+    /// message. Empty, it is what the launcher offers to start one.
+    SideChat(String),
     /// A tab that offers what there is to open. A thread can have several, told apart by number.
     Blank(u32),
 }
 
 impl PanelTab {
+    /// What the launcher offers to start a side chat with.
+    pub const NEW_SIDE_CHAT: PanelTab = PanelTab::SideChat(String::new());
+
     pub fn id(&self) -> String {
         match self {
+            PanelTab::SideChat(id) if id.is_empty() => "side_chat".into(),
+            PanelTab::SideChat(id) => format!("side_chat:{id}"),
             PanelTab::Blank(number) => format!("blank:{number}"),
             PanelTab::Diff => "diff".into(),
             PanelTab::Files => "files".into(),
@@ -80,6 +88,14 @@ impl PanelTab {
             PanelTab::RicracIssue { id, .. } => format!("ricrac:{id}"),
             PanelTab::File(path) => format!("file:{path}"),
             PanelTab::Change { path, .. } => format!("change:{path}"),
+        }
+    }
+
+    /// The side chat the tab shows.
+    pub fn side_chat(&self) -> Option<&str> {
+        match self {
+            PanelTab::SideChat(id) if !id.is_empty() => Some(id),
+            _ => None,
         }
     }
 
@@ -111,6 +127,7 @@ impl PanelTab {
             PanelTab::LinearIssue { identifier, .. } => identifier.clone(),
             PanelTab::Ricrac => "Ricrac".into(),
             PanelTab::RicracIssue { identifier, .. } => identifier.clone(),
+            PanelTab::SideChat(_) => "Side Chat".into(),
             PanelTab::Blank(_) => "New Tab".into(),
             PanelTab::File(path) | PanelTab::Change { path, .. } => crate::models::last_component(path),
         }
@@ -125,6 +142,7 @@ impl PanelTab {
             PanelTab::PullRequest | PanelTab::PullRequestNumber(_) | PanelTab::PullRequests => "git-pull-request",
             PanelTab::Linear | PanelTab::LinearIssue { .. } => "linear",
             PanelTab::Ricrac | PanelTab::RicracIssue { .. } => "ricrac",
+            PanelTab::SideChat(_) => "message-square-text",
             PanelTab::Blank(_) => "plus",
             PanelTab::File(path) => file_symbol(path),
         }
@@ -159,8 +177,9 @@ impl PanelTabs {
 }
 
 /// What a blank tab offers to open, in the order it offers them until the user moves them.
-pub const LAUNCHER: [PanelTab; 8] = [
+pub static LAUNCHER: [PanelTab; 9] = [
     PanelTab::Agents,
+    PanelTab::NEW_SIDE_CHAT,
     PanelTab::Files,
     PanelTab::Diff,
     PanelTab::PullRequest,
@@ -788,6 +807,7 @@ impl Store {
                 if tabs.tabs.is_empty() { None } else { Some(tabs.tabs[index.min(tabs.tabs.len() - 1)].clone()) };
         });
         self.right_panel.contents.remove(tab);
+        self.drop_side_chat_draft(tab);
     }
 
     pub fn close_other_tabs(&mut self, tab: &PanelTab) {
@@ -1342,7 +1362,17 @@ mod tests {
         assert_eq!(launcher_order(&[]), LAUNCHER.to_vec());
         assert_eq!(
             ids(&launcher_order(&[])),
-            saved(&["agents", "files", "diff", "pull_request", "pull_requests", "linear", "ricrac", "media"])
+            saved(&[
+                "agents",
+                "side_chat",
+                "files",
+                "diff",
+                "pull_request",
+                "pull_requests",
+                "linear",
+                "ricrac",
+                "media"
+            ])
         );
     }
 
@@ -1351,7 +1381,17 @@ mod tests {
         let order = launcher_order(&saved(&["ricrac", "gone", "diff", "files", "diff", "linear", "pull_request"]));
         assert_eq!(
             ids(&order),
-            saved(&["agents", "ricrac", "media", "diff", "files", "linear", "pull_request", "pull_requests"])
+            saved(&[
+                "agents",
+                "side_chat",
+                "ricrac",
+                "media",
+                "diff",
+                "files",
+                "linear",
+                "pull_request",
+                "pull_requests"
+            ])
         );
     }
 
@@ -1364,25 +1404,69 @@ mod tests {
         place_launcher_row(&mut order, &shown, &PanelTab::Ricrac, 0);
         assert_eq!(
             ids(&order),
-            saved(&["ricrac", "agents", "files", "diff", "pull_request", "pull_requests", "linear", "media"])
+            saved(&[
+                "ricrac",
+                "agents",
+                "side_chat",
+                "files",
+                "diff",
+                "pull_request",
+                "pull_requests",
+                "linear",
+                "media"
+            ])
+        );
+
+        let mut order = LAUNCHER.to_vec();
+        place_launcher_row(&mut order, &shown, &PanelTab::Agents, 5);
+        assert_eq!(
+            ids(&order),
+            saved(&[
+                "side_chat",
+                "files",
+                "diff",
+                "pull_request",
+                "pull_requests",
+                "linear",
+                "ricrac",
+                "agents",
+                "media"
+            ])
         );
 
         let mut order = LAUNCHER.to_vec();
         place_launcher_row(&mut order, &shown, &PanelTab::Agents, 4);
         assert_eq!(
             ids(&order),
-            saved(&["files", "diff", "pull_request", "pull_requests", "linear", "ricrac", "agents", "media"])
+            saved(&[
+                "side_chat",
+                "files",
+                "diff",
+                "pull_request",
+                "pull_requests",
+                "linear",
+                "agents",
+                "ricrac",
+                "media"
+            ])
         );
 
         let mut order = LAUNCHER.to_vec();
-        place_launcher_row(&mut order, &shown, &PanelTab::Agents, 3);
-        assert_eq!(
-            ids(&order),
-            saved(&["files", "diff", "pull_request", "pull_requests", "linear", "agents", "ricrac", "media"])
-        );
-
-        let mut order = LAUNCHER.to_vec();
-        place_launcher_row(&mut order, &shown, &PanelTab::Files, 1);
+        place_launcher_row(&mut order, &shown, &PanelTab::Files, 2);
         assert_eq!(order, LAUNCHER.to_vec());
+    }
+
+    #[test]
+    fn a_side_chat_tab_is_kept_by_its_thread_and_the_launcher_s_one_by_none() {
+        let tabs = PanelTabs {
+            tabs: vec![PanelTab::SideChat("s1".into()), PanelTab::Files],
+            active: Some(PanelTab::SideChat("s1".into())),
+            ..Default::default()
+        };
+        let kept = serde_json::to_value(&tabs).unwrap();
+        assert_eq!(kept["active"], serde_json::json!({ "kind": "side_chat", "path": "s1" }));
+        assert_eq!(serde_json::from_value::<PanelTabs>(kept).unwrap(), tabs);
+        assert_eq!(tabs.tabs[0].side_chat(), Some("s1"));
+        assert_eq!((PanelTab::NEW_SIDE_CHAT.id(), PanelTab::NEW_SIDE_CHAT.side_chat()), ("side_chat".into(), None));
     }
 }

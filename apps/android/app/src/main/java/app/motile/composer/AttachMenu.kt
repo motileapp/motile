@@ -1,5 +1,6 @@
 package app.motile.composer
 
+import app.motile.core.LocalComposerScope
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -38,19 +39,20 @@ import java.util.UUID
 @Composable
 fun AttachMenu() {
     val store = LocalStore.current
+    val composer = LocalComposerScope.current
     val scope = rememberCoroutineScope()
     val attach = { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
             scope.launch {
                 val copies = withContext(Dispatchers.IO) { uris.mapNotNull(PickedFile::copy) }
-                store.attach(copies)
+                store.attach(copies, composer)
             }
         }
     }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)) { uris ->
         for (uri in uris) {
             val video = Platform.context.contentResolver.getType(uri)?.startsWith("video/") == true
-            val id = store.prepareAttachment(video) ?: return@rememberLauncherForActivityResult
+            val id = store.prepareAttachment(video, composer) ?: return@rememberLauncherForActivityResult
             scope.launch { store.prepared(id, withContext(Dispatchers.IO) { PickedFile.copy(uri) }) }
         }
     }
@@ -59,7 +61,7 @@ fun AttachMenu() {
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
         val photo = photoPath?.let(::File)
         photoPath = null
-        if (taken && photo != null && photo.length() > 0) store.attach(listOf(photo))
+        if (taken && photo != null && photo.length() > 0) store.attach(listOf(photo), composer)
     }
     val hasCamera = remember { Platform.context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
 

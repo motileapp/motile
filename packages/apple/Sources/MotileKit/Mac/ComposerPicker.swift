@@ -2,21 +2,31 @@
 import CMotileCore
 import SwiftUI
 
+/// How much of the settings the button names as room runs out: the access goes first, then the
+/// effort, then the model's account, then the model, leaving their symbols.
+enum ComposerSettingsFit: Int, Comparable {
+    case all, noAccess, noEffort, shortModel, symbols
+
+    static func < (one: Self, other: Self) -> Bool { one.rawValue < other.rawValue }
+}
+
 /// The model with its account, the effort with the context window, how full the context is, and
 /// the access: one button that opens the picker which chooses all of them.
 struct ComposerSettings: View {
     @Environment(AppStore.self) private var store
-    let labeled: Bool
-    let modelLabeled: Bool
+    @Environment(\.composerScope) private var scope
+    let fit: ComposerSettingsFit
 
     var body: some View {
         let reach = ControlReach(size: .regular, wordless: false, margin: ComposerView.margin(trailing: 4))
-        let open = store.composerPicker
+        let open = store.composerPickerScope == scope ? store.composerPicker : nil
         Button { toggle(.model) } label: {
             parts
                 .anchorPreference(key: OpenDropdown.self, value: .bounds) { anchor in
                     guard let open else { return nil }
-                    let picker = ComposerPicker(part: open, agent: store.composerModel?.agent).environment(store)
+                    let picker = ComposerPicker(part: open, agent: store.composerModel(scope)?.agent)
+                        .environment(store)
+                        .environment(\.composerScope, scope)
                     return OpenDropdown.Shown(anchor: anchor, content: AnyView(picker), up: true, trailing: true) {
                         guard !store.composerAccessOpen else {
                             store.composerAccessOpen = false
@@ -33,7 +43,7 @@ struct ComposerSettings: View {
         .buttonStyle(ControlButtonStyle(look: ControlLook(variant: .ghost, size: .regular, selected: open != nil), margin: reach.around))
         .padding(reach.outset)
         .tooltip(store.shortcuts.help("Model, effort and access", "modelPicker.toggle"))
-        .disabled(store.composerModels.isEmpty)
+        .disabled(store.composerModels(scope).isEmpty)
         .shortcutTarget("modelPicker.toggle")
         .fixedSize()
     }
@@ -46,17 +56,22 @@ struct ComposerSettings: View {
     private static let ringGap: CGFloat = 5
 
     private var parts: some View {
-        let model = store.composerModel
-        let effort = store.composerEffort
-        let context = store.composerContext?.label
-        let access = store.composerAccess
-        let fill = store.composerContextFill
-        let modelTitle = modelLabeled || model == nil ? store.composerModelLabel : nil
+        let model = store.composerModel(scope)
+        let effort = store.composerEffort(scope)
+        let context = store.composerContext(scope)?.label
+        let access = store.composerAccess(scope)
+        let fill = store.composerContextFill(scope)
+        let modelTitle: String? = switch fit {
+        case _ where model == nil: store.composerModelLabel(scope)
+        case .shortModel: model?.shortName
+        case .symbols: nil
+        default: store.composerModelLabel(scope)
+        }
         // "Medium · 1M": the effort, and the context window where the model offers more than one.
-        let effortTitle = labeled ? [effort.map(ComposerView.effortLabel), context].compactMap { $0 }.joined(separator: " · ") : context
+        let effortTitle = fit < .noEffort ? [effort.map(ComposerView.effortLabel), context].compactMap { $0 }.joined(separator: " · ") : context
         return HStack(spacing: 0) {
             part(modelTitle, icon: model.map { .picture(AnyView(AgentIcon(agent: $0.agent, size: ControlSize.regular.symbol))) },
-                 proxied: store.composerProxied, pinned: store.composerPinned)
+                 proxied: store.composerProxied(scope), pinned: store.composerPinned(scope))
             if effort != nil || context != nil {
                 divider
                 HStack(spacing: Self.ringGap) {
@@ -67,7 +82,7 @@ struct ComposerSettings: View {
                 }
             }
             divider
-            part(labeled ? access.label : nil, icon: .symbol(access.symbol))
+            part(fit < .noAccess ? access.label : nil, icon: .symbol(access.symbol))
         }
         .padding(.horizontal, ControlSize.regular.padding)
     }
@@ -96,6 +111,7 @@ struct ComposerSettings: View {
     }
 
     private func toggle(_ part: ComposerPickerPart) {
+        store.composerPickerScope = scope
         store.composerPicker = store.composerPicker == nil ? part : nil
         store.composerAccessOpen = store.composerPicker == .access
     }
@@ -123,6 +139,7 @@ private struct ComposerPicker: View {
     private static let railLight = EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
 
     @Environment(AppStore.self) private var store
+    @Environment(\.composerScope) private var scope
     let part: ComposerPickerPart
     @State private var query = ""
     @State private var agent: Agent?
@@ -251,7 +268,7 @@ private struct ComposerPicker: View {
 
     private var groups: [Group] {
         let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
-        let choices = store.composerChoices.filter { searching || agent == nil || $0.account.agent == agent }
+        let choices = store.composerChoices(scope).filter { searching || agent == nil || $0.account.agent == agent }
         let candidates = choices.flatMap { choice in choice.models.map { (choice, $0) } }
         let found = searching
             ? Self.found(query, in: candidates.map { choice, model in [model.name, model.shortName, choice.account.name, choice.account.agent.name] })
@@ -266,8 +283,8 @@ private struct ComposerPicker: View {
                 return Row(account: choice.account, model: model, index: index)
             }
             guard !rows.isEmpty else { return nil }
-            let windows = store.composerServer?.accountLimits[choice.account.id] ?? []
-            let next = store.composerServer?.nextAccounts[choice.account.id]
+            let windows = store.composerServer(scope)?.accountLimits[choice.account.id] ?? []
+            let next = store.composerServer(scope)?.nextAccounts[choice.account.id]
             return Group(title: choice.title, name: choice.name, account: choice.account, windows: windows, next: next, rows: rows)
         }
     }
@@ -284,7 +301,7 @@ private struct ComposerPicker: View {
 
     /// The agents with models here, Claude Code's first.
     private var agents: [Agent] {
-        let offered = Set(store.composerChoices.map(\.account.agent))
+        let offered = Set(store.composerChoices(scope).map(\.account.agent))
         return Agent.allCases.filter(offered.contains)
     }
 
@@ -413,7 +430,7 @@ private struct ComposerPicker: View {
     }
 
     private func modelRow(_ row: Row) -> some View {
-        let chosen = row.model.id == store.composerModel?.id && row.account.id == store.composerAccount?.id
+        let chosen = row.model.id == store.composerModel(scope)?.id && row.account.id == store.composerAccount(scope)?.id
         let key = row.index < 9 ? store.shortcuts.label("modelPicker.jump.\(row.index + 1)", in: store.shortcutContext(composerFocus: false, editableFocus: true)) : nil
         return HStack(spacing: DropdownList.gap) {
             AgentIcon(agent: row.model.agent, size: DropdownList.symbol)
@@ -437,20 +454,20 @@ private struct ComposerPicker: View {
     }
 
     private func choose(_ row: Row) {
-        store.setModel(row.model, account: row.account)
+        store.setModel(row.model, account: row.account, in: scope)
     }
 
     // MARK: Effort and context window
 
     private var settings: [Setting] {
-        guard let model = store.composerModel else { return [] }
+        guard let model = store.composerModel(scope) else { return [] }
         let efforts = model.efforts.isEmpty ? [] : model.effortChoices.map(Setting.effort)
         let contexts = model.contexts.count > 1 ? model.contexts.map(Setting.context) : []
         return efforts + contexts
     }
 
     private func settingsColumn(_ settings: [Setting]) -> some View {
-        let model = store.composerModel
+        let model = store.composerModel(scope)
         return ScrollView {
             settingsList(settings, model: model)
         }
@@ -492,9 +509,9 @@ private struct ComposerPicker: View {
     private func settingRow(_ setting: Setting, index: Int, model: ModelInfo?) -> some View {
         let (title, symbol, isDefault, chosen): (String, Symbol?, Bool, Bool) = switch setting {
         case .effort(let effort):
-            (ComposerView.effortLabel(effort), ComposerView.effortSymbol(effort), effort == model?.defaultEffort, effort == store.composerEffort)
+            (ComposerView.effortLabel(effort), ComposerView.effortSymbol(effort), effort == model?.defaultEffort, effort == store.composerEffort(scope))
         case .context(let context):
-            (context.label, nil, context.isDefault, context == store.composerContext)
+            (context.label, nil, context.isDefault, context == store.composerContext(scope))
         }
         return HStack(spacing: Self.checkGap) {
             HStack(spacing: DropdownList.gap) {
@@ -524,8 +541,8 @@ private struct ComposerPicker: View {
 
     private func pick(_ setting: Setting) {
         switch setting {
-        case .effort(let effort): store.setEffort(effort)
-        case .context(let context): store.setContext(context)
+        case .effort(let effort): store.setEffort(effort, in: scope)
+        case .context(let context): store.setContext(context, in: scope)
         }
     }
 
@@ -537,10 +554,10 @@ private struct ComposerPicker: View {
     private static let accessTabsOutset: CGFloat = 4
 
     private var footer: some View {
-        let current = store.composerAccess
+        let current = store.composerAccess(scope)
         let open = store.composerAccessOpen
         return HStack(spacing: 0) {
-            contextFill(store.composerContextFill)
+            contextFill(store.composerContextFill(scope))
             Spacer(minLength: 0)
             ActionButton(current.label, icon: current.symbol, help: current.detail, variant: .ghost, size: .regular, selected: open || column == .access, opens: true, open: open, tint: .themeForeground) {
                 openAccess(!open)
@@ -575,7 +592,7 @@ private struct ComposerPicker: View {
     /// The access modes as one row of their symbols, the one under the pointer or the arrow keys
     /// named and told about under it.
     private var accessMenu: some View {
-        let current = store.composerAccess
+        let current = store.composerAccess(scope)
         let shown = shownAccess ?? current
         return VStack(alignment: .leading, spacing: 8) {
             Text("Access")
@@ -611,12 +628,12 @@ private struct ComposerPicker: View {
     private func openAccess(_ open: Bool) {
         store.composerAccessOpen = open
         column = .access
-        lit = open ? Access.allCases.firstIndex(of: store.composerAccess) : 0
+        lit = open ? Access.allCases.firstIndex(of: store.composerAccess(scope)) : 0
         shownAccess = nil
     }
 
     private func setAccess(_ access: Access) {
-        store.setAccess(access)
+        store.setAccess(access, in: scope)
         store.composerAccessOpen = false
     }
 
@@ -633,11 +650,11 @@ private struct ComposerPicker: View {
     private func chosenIndex(in column: ComposerPickerPart, rows: [Row], settings: [Setting]) -> Int? {
         switch column {
         case .model:
-            rows.firstIndex { $0.model.id == store.composerModel?.id && $0.account.id == store.composerAccount?.id }
+            rows.firstIndex { $0.model.id == store.composerModel(scope)?.id && $0.account.id == store.composerAccount(scope)?.id }
         case .effort:
-            settings.firstIndex(of: .effort(store.composerEffort ?? "")) ?? (settings.isEmpty ? nil : 0)
+            settings.firstIndex(of: .effort(store.composerEffort(scope) ?? "")) ?? (settings.isEmpty ? nil : 0)
         case .access:
-            store.composerAccessOpen ? Access.allCases.firstIndex(of: store.composerAccess) : 0
+            store.composerAccessOpen ? Access.allCases.firstIndex(of: store.composerAccess(scope)) : 0
         }
     }
 

@@ -273,6 +273,8 @@ pub struct Turn<'a> {
     pub effort: Option<&'a str>,
     pub access: Access,
     pub session_id: Option<&'a str>,
+    /// The session is another thread's, which the turn goes on from in a session of its own.
+    pub fork: bool,
     /// What the agent is told of the thread before the prompt, which Codex is given as messages.
     pub handoff: Option<&'a Handoff>,
     /// Where the agent reads the thread from.

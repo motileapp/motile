@@ -43,6 +43,7 @@ struct ComposerRows: Layout {
 /// is in the middle of the row instead of the names.
 struct ComposerTouchControls: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.composerScope) private var scope
     let collapsed: Bool
 
     var body: some View {
@@ -60,9 +61,9 @@ struct ComposerTouchControls: View {
     /// A narrow row names the model without its account, then leaves out the server, then the effort,
     /// so that the send button always has its place.
     private var settings: some View {
-        let short = store.composerModel?.shortName ?? store.composerModelLabel
+        let short = store.composerModel(scope)?.shortName ?? store.composerModelLabel(scope)
         return ViewThatFits(in: .horizontal) {
-            settingsButton(store.composerModelLabel, effort: true, server: true)
+            settingsButton(store.composerModelLabel(scope), effort: true, server: true)
             settingsButton(short, effort: true, server: true)
             settingsButton(short, effort: true, server: false)
             settingsButton(short, effort: false, server: false)
@@ -72,15 +73,16 @@ struct ComposerTouchControls: View {
     }
 
     private func settingsButton(_ title: String, effort shown: Bool, server: Bool) -> some View {
-        let model = store.composerModel
+        let model = store.composerModel(scope)
         let logo = model.map { AnyView(AgentIcon(agent: $0.agent, size: ControlSize.regular.symbol)) }
-        let effort = store.composerEffort.flatMap { $0.isEmpty ? nil : ComposerView.effortSymbol($0) }
-        let fill = store.composerContextFill
+        let effort = store.composerEffort(scope).flatMap { $0.isEmpty ? nil : ComposerView.effortSymbol($0) }
+        let fill = store.composerContextFill(scope)
         let ring = fill.usedPercent.map { AnyView(ContextRing(usedPercent: $0, color: fill.tone.color, size: ControlSize.regular.smallSymbol)) }
         return ActionButton(
-            title, picture: logo, detail: shown ? effort : nil, detailMark: ring, place: server ? store.composerServer?.shortName : nil,
-            proxied: store.composerProxied, pinned: store.composerPinned, variant: .ghost, gap: 5
+            title, picture: logo, detail: shown ? effort : nil, detailMark: ring, place: server ? store.composerServer(scope)?.shortName : nil,
+            proxied: store.composerProxied(scope), pinned: store.composerPinned(scope), variant: .ghost, gap: 5
         ) {
+            store.threadSettingsScope = scope
             store.showsThreadSettings = true
         }
         .fixedSize()

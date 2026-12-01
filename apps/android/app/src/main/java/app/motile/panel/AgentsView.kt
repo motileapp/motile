@@ -67,8 +67,9 @@ val panelEndRoom = 48.dp
 
 /**
  * The agents the thread's agent has started, the ones at work first and the ones that ended folded
- * under them, and the thread whose agent started this one. An agent opens in the thread's place:
- * one started through your server in its own thread, any other read only.
+ * under them, the thread whose agent started this one, and the thread's side chats, the newest
+ * first. An agent opens in the thread's place: one started through your server in its own thread,
+ * any other read only. A side chat opens in its tab.
  */
 @Composable
 fun AgentsSurface() {
@@ -76,7 +77,8 @@ fun AgentsSurface() {
     val key = store.panelTarget?.key
     val agents = key?.let(store::agentsOf) ?: store.agents
     val parent = store.parentThread
-    if (agents.isEmpty() && parent == null) return PanelMessage("The agents this thread starts show up here.")
+    val sideChats = key?.let(store::sideChatsOf) ?: emptyList()
+    if (agents.isEmpty() && parent == null && sideChats.isEmpty()) return PanelMessage("The agents this thread starts show up here.")
     val palette = LocalPalette.current
     // Whether the agents that ended are shown, once the user has said. Until then they are while none works.
     var showsEnded by remember { mutableStateOf<Boolean?>(null) }
@@ -99,6 +101,10 @@ fun AgentsSurface() {
             ),
         ) {
             if (parent != null) item(key = "parent") { ParentRow(parent) }
+            if (sideChats.isNotEmpty()) {
+                item(key = "side-chats") { SideChatsHeader() }
+                items(sideChats, key = { "side-chat:${it.id}" }) { SideChatRow(it) }
+            }
             items(working, key = { it.id }) { AgentRow(it) }
             if (ended.isNotEmpty()) {
                 item(key = "ended") { EndedHeader(ended, shown) { showsEnded = !shown } }

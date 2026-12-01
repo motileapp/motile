@@ -56,6 +56,7 @@ class RowModel(
 ) {
     sealed interface Kind {
         /** `collapsible` when it is long enough to be shown cut, with a button that shows the rest. */
+        /** Its `attachments` end with the side chats it points the agent at, each a card that opens it. */
         class User(
             val text: MessageText, val attachments: List<AttachedFile>, val at: Double, val collapsible: Boolean,
             val avatar: MessageAvatar = MessageAvatar.None, val sender: MessageSender = MessageSender(),
@@ -129,7 +130,7 @@ class RowModel(
         fun parse(json: JSON): RowModel? {
             val kind = when (json.string("kind")) {
                 "user" -> Kind.User(
-                    MessageText(json, muted = false), json.objects("attachments").map(::AttachedFile), json.double("at"),
+                    MessageText(json, muted = false), attached(json), json.double("at"),
                     json.bool("collapsible"), MessageAvatar.of(json.optionalString("avatar")),
                     MessageSender(json.obj("sender")),
                 )
@@ -149,11 +150,14 @@ class RowModel(
                 "compaction" -> Kind.Compaction(json.string("label"))
                 "agent" -> Kind.Agent(AgentContent(json))
                 "agents" -> Kind.Agents(AgentsContent(json))
-                "queued" -> Kind.Queued(QueuedContent(MessageText(json, muted = true), json.objects("attachments").map(::AttachedFile), json.string("status")))
+                "queued" -> Kind.Queued(QueuedContent(MessageText(json, muted = true), attached(json), json.string("status")))
                 else -> Kind.Unknown
             }
             return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, Typesetter.spaceAbove(json))
         }
+
+        /** A message's files, then the side chats it points the agent at. */
+        private fun attached(json: JSON): List<AttachedFile> = json.objects("attachments").map(::AttachedFile) + AttachedFile.sideChats(json)
 
         /** A message on its way to the server. One sent while the agent works will wait for it, so it shows as it will once the server has it. */
         fun pending(text: String, attachments: List<AttachedFile>, queued: Boolean, skills: List<SkillSpan> = emptyList(), collapsible: Boolean = false): RowModel {

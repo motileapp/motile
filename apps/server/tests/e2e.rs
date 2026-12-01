@@ -170,6 +170,7 @@ impl Harness {
             access: AgentAccess::Supervised,
             worktree: None,
             from: None,
+            side_chat_of: None,
         })
     }
 
@@ -313,6 +314,7 @@ async fn send(connection: &Connection, thread_id: Option<String>, new_thread: Op
         now: false,
         context: None,
         message_id: None,
+        side_chats: Vec::new(),
     };
     match connection.request(&request).await.unwrap() {
         Message::Sent { thread_id } => thread_id,
@@ -627,6 +629,7 @@ async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
             now: true,
             context: None,
             message_id: None,
+            side_chats: Vec::new(),
         };
         let refused = connection.request(&request(None, new_thread.clone())).await.unwrap();
         assert!(
@@ -959,6 +962,7 @@ async fn a_thread_the_client_names_starts_once_however_often_it_is_sent() {
         now: false,
         context: None,
         message_id: None,
+        side_chats: Vec::new(),
     };
     let refused = connection.request(&request).await.unwrap();
     assert!(matches!(refused, Message::Error { .. }), "{refused:?}");
@@ -973,6 +977,7 @@ fn outgoing(thread_id: &str, text: &str) -> Outgoing {
         text: text.to_string(),
         attachments: Vec::new(),
         now: false,
+        side_chats: Vec::new(),
         shown: serde_json::Value::Null,
         sent_at: 0.0,
         tries: 0,
@@ -1775,6 +1780,7 @@ async fn steer(connection: &Connection, thread_id: &str, text: &str) {
         now: true,
         context: None,
         message_id: None,
+        side_chats: Vec::new(),
     };
     assert_eq!(connection.request(&request).await.unwrap(), Message::Sent { thread_id: thread_id.to_string() });
 }
@@ -2233,6 +2239,7 @@ async fn the_model_effort_and_access_chosen_for_a_thread_reach_the_agent() {
         access: AgentAccess::Full,
         worktree: None,
         from: None,
+        side_chat_of: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "What is in README.md?").await;
     finished_transcript(&connection, &thread_id).await;
@@ -2322,6 +2329,7 @@ async fn a_thread_works_with_the_account_it_was_started_with_and_moves_to_anothe
         access: AgentAccess::Full,
         worktree: None,
         from: None,
+        side_chat_of: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "What is in README.md?").await;
     finished_transcript(&connection, &thread_id).await;
@@ -2530,6 +2538,7 @@ async fn a_project_is_started_from_a_name_or_cloned_from_github() {
         access: AgentAccess::Full,
         worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
         from: None,
+        side_chat_of: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
     finished_transcript(&connection, &thread_id).await;
@@ -2657,6 +2666,7 @@ async fn a_projects_branches_are_listed_switched_and_created() {
         access: AgentAccess::Supervised,
         worktree: None,
         from: None,
+        side_chat_of: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Look at the README").await;
     let Message::Error { message } = switch(&connection, &project.id, "main", false).await else {
@@ -3247,6 +3257,7 @@ async fn a_worktree_asked_for_with_a_branch_is_made_on_it() {
         access: AgentAccess::Full,
         worktree: Some(NewWorktree { base: "main".to_string(), branch: Some("ada/eng-7-greet-by-name".to_string()) }),
         from: None,
+        side_chat_of: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
     finished_transcript(&connection, &thread_id).await;
@@ -3274,6 +3285,7 @@ async fn a_branch_a_threads_worktree_took_is_given_back_when_the_project_switche
         access: AgentAccess::Full,
         worktree: Some(NewWorktree { base: "main".to_string(), branch: Some("ada/checkout-main".to_string()) }),
         from: None,
+        side_chat_of: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
     finished_transcript(&connection, &thread_id).await;
@@ -3322,6 +3334,7 @@ async fn a_worktree_whose_pull_request_merged_is_removed_when_nothing_in_it_is_l
         access: AgentAccess::Full,
         worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
         from: None,
+        side_chat_of: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
     finished_transcript(&connection, &thread_id).await;
@@ -3499,6 +3512,7 @@ async fn where_a_new_worktree_starts_is_said_and_so_is_a_remote_that_cannot_be_f
         access: AgentAccess::Full,
         worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
         from: None,
+        side_chat_of: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Show the screenshot").await;
     let transcript = finished_transcript(&connection, &thread_id).await;
@@ -3548,6 +3562,7 @@ async fn a_thread_works_in_a_worktree_of_its_own_on_a_branch_named_for_it() {
         access: AgentAccess::Full,
         worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
         from: None,
+        side_chat_of: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Show the screenshot").await;
     let transcript = finished_transcript(&connection, &thread_id).await;
@@ -3671,6 +3686,7 @@ async fn what_a_turn_changed_is_listed_with_the_turn_and_shown_as_a_diff() {
         access: AgentAccess::Full,
         worktree: None,
         from: None,
+        side_chat_of: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
     let (turn, changes) = last_turns_changes(&connection, &thread_id).await;
@@ -3979,6 +3995,7 @@ async fn attached_files_are_kept_in_the_message_and_go_with_its_thread() {
         now: false,
         context: None,
         message_id: None,
+        side_chats: Vec::new(),
     };
     let Message::Sent { thread_id } = connection.request(&request).await.unwrap() else { panic!("not sent") };
     let transcript = finished_transcript(&connection, &thread_id).await;
@@ -4008,6 +4025,7 @@ async fn attached_files_are_kept_in_the_message_and_go_with_its_thread() {
         now: false,
         context: None,
         message_id: None,
+        side_chats: Vec::new(),
     };
     assert!(matches!(connection.request(&gone).await.unwrap(), Message::Error { .. }));
 
@@ -4038,6 +4056,7 @@ async fn a_file_attached_before_files_were_kept_is_kept_once_the_server_starts()
         now: false,
         context: None,
         message_id: None,
+        side_chats: Vec::new(),
     };
     let Message::Sent { thread_id } = connection.request(&request).await.unwrap() else { panic!("not sent") };
     let sent = finished_transcript(&connection, &thread_id).await.items.remove(0);
@@ -4205,6 +4224,7 @@ async fn a_thread_without_a_project_works_in_a_folder_of_its_own() {
         access: AgentAccess::Supervised,
         worktree: None,
         from: None,
+        side_chat_of: None,
     };
     let first_id = send(&connection, None, Some(new_thread.clone()), "Sketch a parser, for JSON").await;
     let first = thread_where(&mut list, |thread| thread.id == first_id).await;
@@ -5207,6 +5227,7 @@ async fn a_removed_servers_thread_goes_on_on_another_server_with_its_history() {
         now: false,
         context: None,
         message_id: None,
+        side_chats: Vec::new(),
     };
     assert!(matches!(on_b.request(&request).await.unwrap(), Message::Error { .. }));
 }
@@ -5258,6 +5279,7 @@ async fn a_program_keeps_its_state_and_a_message_tells_the_agent_what_it_sent() 
         now: false,
         context: Some(context.clone()),
         message_id: None,
+        side_chats: Vec::new(),
     };
     assert_eq!(connection.request(&request).await.unwrap(), Message::Sent { thread_id: thread_id.clone() });
     transcript.running = true;
@@ -5605,6 +5627,7 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
         access: AgentAccess::Full,
         worktree: None,
         from: None,
+        side_chat_of: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Say hello").await;
     finished_transcript(&connection, &thread_id).await;
@@ -5970,4 +5993,200 @@ async fn an_agents_request_reaches_the_gateway_as_its_threads_and_streams_back()
     let without = post().bearer_auth(&token).send().await.unwrap();
     assert_eq!(without.status(), 503);
     assert!(without.text().await.unwrap().contains("no gateway"));
+}
+
+/// A side chat of `parent`, started with the settings `new_thread` has.
+fn side_chat_of(new_thread: &Option<NewThread>, parent: &str) -> Option<NewThread> {
+    Some(NewThread { side_chat_of: Some(parent.to_string()), ..new_thread.clone().unwrap() })
+}
+
+async fn send_pointing_at(connection: &Connection, thread_id: &str, text: &str, side_chats: &[&str]) -> Message {
+    let request = Request::Send {
+        thread_id: Some(thread_id.to_string()),
+        new_thread: None,
+        text: text.to_string(),
+        attachments: Vec::new(),
+        now: false,
+        context: None,
+        message_id: None,
+        side_chats: side_chats.iter().map(|id| id.to_string()).collect(),
+    };
+    connection.request(&request).await.unwrap()
+}
+
+/// The sessions the fake agent made, in the order it made them.
+fn recorded_sessions(harness: &Harness) -> Vec<String> {
+    let recorded = std::fs::read_to_string(harness.dir.path().join("sessions.txt")).unwrap_or_default();
+    recorded.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
+#[tokio::test]
+async fn a_side_chat_of_a_working_thread_is_told_what_it_said_and_answers_beside_it() {
+    let harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[("FAKE_AGENT_CHILD_STEP", "0.3")]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let parent = send(&connection, None, new_thread.clone(), "Look over greet.py slowly").await;
+    thread_where(&mut list, |thread| thread.id == parent && thread.running).await;
+
+    let side_chat = send(&connection, None, side_chat_of(&new_thread, &parent), "Why does greet join strings?").await;
+    let transcript = finished_transcript(&connection, &side_chat).await;
+    assert!(transcript.texts().last().unwrap().starts_with("The main thread is still on it"));
+    let announced = thread_where(&mut list, |thread| thread.id == side_chat).await;
+    assert_eq!(announced.side_chat_of(), Some(parent.as_str()));
+    assert_eq!(announced.cwd, harness.dir.path().join("project").to_string_lossy());
+
+    let prompts = harness.recorded_prompts();
+    let prompt = prompts.iter().find(|prompt| prompt.contains("Why does greet join strings?")).unwrap();
+    assert!(prompt.contains(&format!("side chat beside the main thread {parent}.")));
+    assert!(prompt.contains("Here is what the main thread said so far."));
+    assert!(prompt.contains("Look over greet.py slowly"));
+    assert!(!harness.recorded_turns().iter().any(|turn| turn.contains("--fork-session")));
+    // The parent works on, and keeps its snapshots; the side chat keeps none.
+    let parent_transcript = finished_transcript(&connection, &parent).await;
+    assert!(parent_transcript.user_texts() == ["Look over greet.py slowly"]);
+    assert!(transcript.turn_ends().iter().all(|summary| summary.changes.is_none()));
+}
+
+#[tokio::test]
+async fn a_side_chat_of_a_resting_thread_goes_on_from_its_session_in_one_of_its_own() {
+    let harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let parent = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    finished_transcript(&connection, &parent).await;
+    let parent_session = session_of(&harness, &parent);
+
+    let side_chat = send(&connection, None, side_chat_of(&new_thread, &parent), "Why does greet join strings?").await;
+    finished_transcript(&connection, &side_chat).await;
+    let forked = harness.recorded_turns().pop().unwrap();
+    assert!(forked.contains(&format!("--resume\n{parent_session}\n--fork-session")));
+    let prompt = harness.recorded_prompts().pop().unwrap();
+    assert!(prompt.contains(&format!("side chat beside the main thread {parent}.")));
+    assert!(!prompt.contains("Here is what the main thread said so far."));
+    let side_session = session_of(&harness, &side_chat);
+    assert_ne!(side_session, parent_session);
+    assert!(recorded_sessions(&harness).contains(&side_session));
+    assert_eq!(session_of(&harness, &parent), parent_session);
+}
+
+/// The session the thread's agent works in.
+fn session_of(harness: &Harness, thread_id: &str) -> String {
+    let sessions = harness.hub.store().sessions(thread_id).unwrap();
+    sessions.into_iter().find_map(|(_, session)| session.session_id).expect("the thread has a session")
+}
+
+#[tokio::test]
+async fn a_side_chat_of_a_resting_codex_thread_forks_its_thread() {
+    let harness = Harness::with_sessions(fixture(Agent::Codex), &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Codex).await;
+    let parent = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    finished_transcript(&connection, &parent).await;
+    send(&connection, Some(parent.clone()), None, "And in LICENSE?").await;
+    finished_transcript(&connection, &parent).await;
+    let parent_session = harness.recorded_requests("thread/resume")[0]["threadId"].clone();
+
+    let side_chat = send(&connection, None, side_chat_of(&new_thread, &parent), "Why does greet join strings?").await;
+    finished_transcript(&connection, &side_chat).await;
+    let forks = harness.recorded_requests("thread/fork");
+    assert_eq!(forks.len(), 1);
+    assert_eq!(forks[0]["threadId"], parent_session);
+}
+
+#[tokio::test]
+async fn a_message_points_its_agent_at_the_threads_own_side_chats_only() {
+    let harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let parent = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    finished_transcript(&connection, &parent).await;
+    let side_chat = send(&connection, None, side_chat_of(&new_thread, &parent), "Why does greet join strings?").await;
+    finished_transcript(&connection, &side_chat).await;
+    let other = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    finished_transcript(&connection, &other).await;
+
+    let refused = send_pointing_at(&connection, &other, "Go on", &[&side_chat]).await;
+    assert!(matches!(refused, Message::Error { message } if message.contains("no longer on your server")));
+    let sent = send_pointing_at(&connection, &parent, "Go on with that", &[&side_chat]).await;
+    assert_eq!(sent, Message::Sent { thread_id: parent.clone() });
+    let transcript = finished_transcript(&connection, &parent).await;
+    let pointed = transcript.items.iter().rev().find_map(|item| match &item.kind {
+        ItemKind::User { side_chats, .. } => Some(side_chats.clone()),
+        _ => None,
+    });
+    assert_eq!(pointed.unwrap()[0].thread_id, side_chat);
+    let prompt = harness.recorded_prompts().pop().unwrap();
+    assert!(prompt.starts_with("Go on with that\nThe user points you at their side chat \""));
+    assert!(prompt.contains(&format!(r#"{{"thread_id":"{side_chat}","view":"activity"}}"#)));
+    assert_eq!(
+        transcript.texts().last().unwrap(),
+        &"I read the side chat. I'll switch `greet` to an f-string and add a test for an empty name."
+    );
+}
+
+#[tokio::test]
+async fn side_chats_go_with_their_thread_and_start_none_of_their_own() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let parent = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    finished_transcript(&connection, &parent).await;
+    let side_chat = send(&connection, None, side_chat_of(&new_thread, &parent), "Why does greet join strings?").await;
+    finished_transcript(&connection, &side_chat).await;
+
+    let nested = Request::Send {
+        thread_id: None,
+        new_thread: side_chat_of(&new_thread, &side_chat),
+        text: "And this?".to_string(),
+        attachments: Vec::new(),
+        now: false,
+        context: None,
+        message_id: None,
+        side_chats: Vec::new(),
+    };
+    let refused = connection.request(&nested).await.unwrap();
+    assert!(matches!(refused, Message::Error { message } if message.contains("can't start a side chat")));
+
+    let done = ThreadChange { archived: Some(true), ..Default::default() };
+    assert_eq!(update(&connection, &parent, done).await, Message::Ok);
+    let archived = thread_where(&mut list, |thread| thread.id == side_chat && thread.archived_at.is_some()).await;
+    let back = ThreadChange { archived: Some(false), ..Default::default() };
+    assert_eq!(update(&connection, &parent, back).await, Message::Ok);
+    thread_where(&mut list, |thread| thread.id == side_chat && thread.archived_at.is_none()).await;
+    assert!(archived.archived_at.is_some());
+
+    connection.request(&Request::Delete { thread_id: parent.clone() }).await.unwrap();
+    let mut deleted = Vec::new();
+    while deleted.len() < 2 {
+        if let Message::ThreadDeleted { thread_id } = next(&mut list).await {
+            deleted.push(thread_id);
+        }
+    }
+    deleted.sort();
+    let mut expected = vec![parent, side_chat];
+    expected.sort();
+    assert_eq!(deleted, expected);
+}
+
+#[tokio::test]
+async fn a_side_chat_whose_fork_fails_is_told_what_its_thread_said_instead() {
+    let harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let parent = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    finished_transcript(&connection, &parent).await;
+    // The agent no longer has the parent's session, as when another machine's agent holds it.
+    std::fs::write(harness.dir.path().join("sessions.txt"), "").unwrap();
+
+    let side_chat = send(&connection, None, side_chat_of(&new_thread, &parent), "Why does greet join strings?").await;
+    let transcript = finished_transcript(&connection, &side_chat).await;
+    assert!(transcript.errors().is_empty());
+    assert!(transcript.texts().last().unwrap().starts_with("The main thread is still on it"));
+    let prompt = harness.recorded_prompts().pop().unwrap();
+    assert!(prompt.contains("Here is what the main thread said so far."));
+    assert!(prompt.contains("What does the note say?"));
 }

@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.Attachment
 import app.motile.core.ContinuedThread
+import app.motile.core.LocalComposerScope
 import app.motile.core.Pictures
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
@@ -128,6 +129,7 @@ fun AttachmentFileTile(attachment: Attachment) {
 @Composable
 private fun TileLook(attachment: Attachment, open: (() -> Unit)?, content: @Composable () -> Unit) = OnSurface(Surface.ComposerBox) {
     val store = LocalStore.current
+    val scope = LocalComposerScope.current
     val shape = RoundedCornerShape(tileRadius)
     val summary = attachment.bytes?.let { "${attachment.name}, ${Formatter.formatShortFileSize(Platform.context, it)}" } ?: attachment.name
     Box(Modifier.semantics { contentDescription = summary }) {
@@ -140,7 +142,7 @@ private fun TileLook(attachment: Attachment, open: (() -> Unit)?, content: @Comp
         ActionButton(
             icon = Symbol.X, modifier = Modifier.align(Alignment.TopEnd).padding(removeInset), help = "Remove", variant = ButtonVariant.Secondary,
             size = ControlSize.Small, round = true,
-        ) { store.removeAttachment(attachment.id) }
+        ) { store.removeAttachment(attachment.id, scope) }
     }
 }
 
@@ -157,7 +159,20 @@ fun ContinuedThreadChip(from: ContinuedThread, modifier: Modifier = Modifier) {
     }
 }
 
-/** The capsule of the thread a message continues in the composer. */
+/** A side chat the thread's next message points its agent at, with the button that leaves it out. */
+@Composable
+fun SideChatChip(id: String, parentID: String, modifier: Modifier = Modifier) {
+    val store = LocalStore.current
+    ComposerChip(modifier) {
+        Icon(Symbol.MessageSquareText, iconSize(text = TextSize.Xs))
+        Text("Side chat · ${store.sideChats.title(id)}", Modifier.weight(1f, fill = false), size = TextSize.Xs, maxLines = 1)
+        CompositionLocalProvider(LocalRow provides Surface.Layer.Chip) {
+            ActionButton(icon = Symbol.X, help = "Leave it out", size = ControlSize.Small, round = true) { store.sideChats.removeFromChat(id, parentID) }
+        }
+    }
+}
+
+/** The capsule of the thread a message continues, or of a side chat it points at, in the composer. */
 @Composable
 private fun ComposerChip(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(

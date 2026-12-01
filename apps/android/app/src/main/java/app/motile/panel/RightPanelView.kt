@@ -74,7 +74,8 @@ import kotlin.math.max
 @Composable
 fun PanelTabContent(active: PanelTab?) {
     val store = LocalStore.current
-    // The agents and the media are the thread's own, kept with it, so they show while the server is away too.
+    // The agents, the media and the side chats are the thread's own, kept with it, so they show while the server is away too.
+    if (active is PanelTab.SideChat) return key(active.threadID) { SideChatSurface(active.threadID) }
     if (active == PanelTab.Agents && store.panelTarget != null) return AgentsSurface()
     if (active == PanelTab.Media) store.panelTarget?.let { return MediaSurface(it.threadID) }
     store.panelUnavailable?.let { return PanelMessage(it) }
@@ -93,6 +94,7 @@ fun PanelTabContent(active: PanelTab?) {
         is PanelTab.LinearIssue -> key(active.issueID) { LinearIssueSurface(target, active.workspace, active.issueID) }
         PanelTab.Ricrac -> RicracSurface(target)
         is PanelTab.RicracIssue -> key(active.issueID) { RicracIssueSurface(target, active.workspace, active.issueID) }
+        is PanelTab.SideChat -> SideChatSurface(active.threadID)
         is PanelTab.Blank, null -> PanelLauncher(target)
     }
 }
@@ -272,8 +274,14 @@ fun PanelTabChip(tab: PanelTab, active: Boolean, lift: Lift?, movable: Boolean, 
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                val sideChat = (tab as? PanelTab.SideChat)?.threadID
                 Icon(tab.symbol, iconSize(text = TextSize.Xs))
-                Text(tab.title, Modifier.weight(1f, fill = false), size = TextSize.Xs, weight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Text(
+                    sideChat?.let(store.sideChats::title) ?: tab.title, Modifier.weight(1f, fill = false), size = TextSize.Xs, weight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                )
+                // A side chat that finished a turn while another tab showed.
+                if (!active && sideChat != null && store.anyThread(sideChat)?.unread == true) UnreadDot()
                 Spacer(Modifier.size(closeSize))
             }
             MenuPopup(menu) {
@@ -360,6 +368,11 @@ private fun launcherEntries(store: AppStore, target: PanelTarget): List<Launcher
                 LauncherEntry(tab, Symbol.Ricrac, if (store.ricracConnected) "Ricrac" else "Connect Ricrac", store.ricracUnavailable) { panel.open(tab) }
             }
             PanelTab.Media -> LauncherEntry(tab, Symbol.Images, "Media", null) { panel.open(tab) }
+            is PanelTab.SideChat -> {
+                val thread = store.selectedThread?.takeIf(store::canHaveSideChats) ?: return@mapNotNull null
+                val working = store.sideChatsOf(thread.id).count { it.busy }
+                LauncherEntry(tab, Symbol.MessageSquareText, "Side Chat", null, count = working) { store.sideChats.start() }
+            }
             else -> null
         }
     }

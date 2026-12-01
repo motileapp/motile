@@ -217,6 +217,8 @@ pub struct Parser {
     /// What the thread and its first turn are asked for with.
     thread: Value,
     resumes: bool,
+    /// The thread it resumes is another's, which it goes on from in a thread of its own.
+    forks: bool,
     prompt: String,
     prompt_id: String,
     /// What the thread said before, given as messages once the thread is there.
@@ -293,6 +295,7 @@ impl Parser {
         Self {
             thread,
             resumes: turn.session_id.is_some(),
+            forks: turn.fork,
             prompt: prompt.to_string(),
             prompt_id: prompt_id.to_string(),
             inject: turn.handoff.map(|handoff| handoff.codex_items()),
@@ -347,7 +350,11 @@ impl Parser {
         }
         match id {
             INITIALIZE => {
-                let method = if self.resumes { "thread/resume" } else { "thread/start" };
+                let method = match (self.forks, self.resumes) {
+                    (true, _) => "thread/fork",
+                    (false, true) => "thread/resume",
+                    (false, false) => "thread/start",
+                };
                 let request = json!({"id": THREAD, "method": method, "params": self.thread});
                 vec![AgentEvent::Write(line(json!({"method": "initialized"})) + &line(request))]
             }
@@ -838,6 +845,7 @@ mod tests {
             effort: Some("high"),
             access,
             session_id: None,
+            fork: false,
             handoff: None,
             mcp: None,
             gateway_token: None,
@@ -1077,6 +1085,7 @@ mod tests {
                 context: None,
                 programs: Vec::new(),
                 by: Actor::Unknown,
+                side_chats: Vec::new(),
             },
         };
         let range = crate::handoff::Range::Full;

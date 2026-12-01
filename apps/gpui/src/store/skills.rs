@@ -8,7 +8,7 @@ use gpui_kit::*;
 use motile_core::api::Command;
 use serde::Deserialize;
 
-use super::Store;
+use super::{ComposerScope, Store};
 
 /// How long the menu's skills may take before the menu says they are loading.
 const SKILL_MENU_PATIENCE: Duration = Duration::from_millis(150);
@@ -28,6 +28,9 @@ pub struct SkillRow {
     /// Where it comes from, and Lucide's name for the symbol that says so.
     pub source: String,
     pub symbol: String,
+    /// The side chat it is, which the message points at instead of naming it.
+    #[serde(default)]
+    pub side_chat: Option<String>,
 }
 
 /// A skill a text names by its `$name`, in UTF-16 units of the text.
@@ -44,12 +47,23 @@ struct Chips {
     chips: Vec<SkillSpan>,
 }
 
-/// The skill the composer puts in place of the word typed before its cursor, once.
+/// What the composer puts in place of the word typed before its cursor, once: a skill's chip,
+/// Motile's own command as text, or nothing, for a side chat the message then points at.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillPick {
     pub id: u64,
     pub name: String,
     pub label: String,
+    pub kind: PickKind,
+    /// The composer it goes in.
+    pub scope: ComposerScope,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PickKind {
+    Skill,
+    Command,
+    SideChat,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -81,6 +95,8 @@ impl SkillKey {
 
 #[derive(Default)]
 pub struct Skills {
+    /// The composer the menu is of: the last one typed in.
+    pub scope: ComposerScope,
     pub menu: Option<SkillMenu>,
     pub highlight: usize,
     pub pick: Option<SkillPick>,
@@ -99,8 +115,8 @@ pub struct Skills {
 
 impl Store {
     /// The composer's project on its server while it is connected, whose skills its menu offers.
-    pub fn composer_skills_key(&self) -> Option<(String, String)> {
-        let project = self.composer_project()?;
+    pub fn composer_skills_key(&self, scope: &ComposerScope) -> Option<(String, String)> {
+        let project = self.composer_project(scope)?;
         self.server(Some(&project.server_id)).filter(|server| server.connected())?;
         Some((project.server_id, project.id))
     }
@@ -111,19 +127,27 @@ impl Store {
     }
 
     /// Has the composer's skills listed before its menu opens, so that it opens with them.
-    pub fn prefetch_skills(&mut self) {
-        let Some((server_id, project_id)) = self.composer_skills_key() else { return };
+    pub fn prefetch_skills(&mut self, scope: &ComposerScope) {
+        let Some((server_id, project_id)) = self.composer_skills_key(scope) else { return };
         self.send(Command::PrefetchSkills { server_id, project_id });
     }
 
     /// Asks the core which skills fit the word that ends `before_cursor`, the composer's text up
-    /// to its cursor. Only the last answer counts.
-    pub fn read_skill_menu(&mut self, before_cursor: &str, cx: &mut Context<Self>) {
-        if !before_cursor.contains(['$', '/']) {
+    /// to its cursor. Only the last answer counts. A composer that has nothing typed doesn't take
+    /// the menu from another.
+    pub fn read_skill_menu(&mut self, scope: &ComposerScope, before_cursor: &str, cx: &mut Context<Self>) {
+        if self.skills.scope != *scope && before_cursor.is_empty() {
+            return;
+        }
+        if self.skills.scope != *scope {
+            self.close_skill_menu(cx);
+            self.skills.scope = scope.clone();
+        }
+        if !before_cursor.contains(['$', '/', '@']) {
             self.skills.dismissed = None;
             return self.close_skill_menu(cx);
         }
-        let (Some(project), Some(account)) = (self.composer_project(), self.composer_account()) else {
+        let (Some(project), Some(account)) = (self.composer_project(scope), self.composer_account(scope)) else {
             return self.close_skill_menu(cx);
         };
         self.skills.asked += 1;
@@ -135,6 +159,7 @@ impl Store {
             project_id: project.id,
             account: account.id,
             before_cursor: before_cursor[start..].to_string(),
+            thread_id: self.selected_thread().filter(|_| *scope == ComposerScope::Main).map(|thread| thread.id.clone()),
         };
         self.ask(command, move |store, result, cx| {
             if asked != store.skills.asked {
@@ -146,7 +171,8 @@ impl Store {
             let waiting = store.skills.waiting.take();
             let unpicked = |store: &mut Store, cx: &mut Context<Store>| {
                 if waiting == Some(SkillKey::Enter) {
-                    store.send_message(false, cx);
+                    let scope = store.skills.scope.clone();
+                    store.send_message(&scope, false, cx);
                 }
                 cx.notify();
             };
@@ -226,7 +252,17 @@ impl Store {
         let Some(menu) = &self.skills.menu else { return };
         let Some(row) = menu.rows.get(index.unwrap_or(self.skills.highlight)) else { return };
         let id = self.skills.pick.as_ref().map_or(0, |pick| pick.id) + 1;
-        self.skills.pick = Some(SkillPick { id, name: row.name.clone(), label: row.label.clone() });
+        let kind = match (&row.side_chat, row.source.as_str()) {
+            (Some(_), _) => PickKind::SideChat,
+            (None, "Motile") => PickKind::Command,
+            (None, _) => PickKind::Skill,
+        };
+        let side_chat = row.side_chat.clone();
+        let (name, label, scope) = (row.name.clone(), row.label.clone(), self.skills.scope.clone());
+        self.skills.pick = Some(SkillPick { id, name, label, kind, scope });
+        if let Some(side_chat) = side_chat {
+            self.mention_side_chat(&side_chat);
+        }
         self.close_skill_menu(cx);
         cx.notify();
     }
@@ -235,13 +271,16 @@ impl Store {
     /// it with their names and labels.
     pub fn read_skill_spans(
         &mut self,
+        scope: &ComposerScope,
         text: String,
         then: impl FnOnce(Vec<(Range<usize>, SkillSpan)>, &mut Context<Store>) + 'static,
     ) {
         if !text.contains('$') {
             return;
         }
-        let (Some(project), Some(account)) = (self.composer_project(), self.composer_account()) else { return };
+        let (Some(project), Some(account)) = (self.composer_project(scope), self.composer_account(scope)) else {
+            return;
+        };
         let command = Command::SkillChips {
             server_id: project.server_id,
             project_id: project.id,
@@ -277,7 +316,7 @@ pub fn utf16_range(text: &str, start: usize, len: usize) -> Option<Range<usize>>
     None
 }
 
-/// The word that ends at `cursor` when it starts with `$` or `/`, which a skill picked from the
+/// The word that ends at `cursor` when it starts with `$`, `/` or `@`, which what is picked from the
 /// menu replaces: what is typed now, which the menu may not have caught up with.
 pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
     let before = text.get(..cursor)?;
@@ -285,7 +324,7 @@ pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
         .char_indices()
         .rfind(|(_, character)| character.is_whitespace())
         .map_or(0, |(at, space)| at + space.len_utf8());
-    before[start..].starts_with(['$', '/']).then_some(start..cursor)
+    before[start..].starts_with(['$', '/', '@']).then_some(start..cursor)
 }
 
 #[cfg(test)]
@@ -293,9 +332,10 @@ mod tests {
     use super::{skill_word, utf16_range};
 
     #[test]
-    fn the_word_a_pick_replaces_starts_with_a_dollar_or_a_slash() {
+    fn the_word_a_pick_replaces_starts_with_a_dollar_a_slash_or_an_at() {
         assert_eq!(skill_word("use $re", 7), Some(4..7));
         assert_eq!(skill_word("/re", 3), Some(0..3));
+        assert_eq!(skill_word("ask @why", 8), Some(4..8));
         assert_eq!(skill_word("é\n$r", 5), Some(3..5));
         assert_eq!(skill_word("use $re", 3), None);
         assert_eq!(skill_word("use $re ", 8), None, "the word has ended");

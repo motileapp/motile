@@ -27,6 +27,7 @@ struct ChildrenStrip: View {
             .tooltip(text)
             Spacer(minLength: 8)
             ActionButton("Open \(first.ask.word)", help: "Open \(first.title)", variant: .ghost, margin: ComposerStrip.margin) {
+                guard store.anyThread(first.threadID)?.isSideChat != true else { return store.openSideChat(first.threadID) }
                 store.openStartedThread(first.threadID)
             }
         }

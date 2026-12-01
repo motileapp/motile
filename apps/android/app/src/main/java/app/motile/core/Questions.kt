@@ -18,12 +18,14 @@ data class QuestionAnswers(
 private val main = Handler(Looper.getMainLooper())
 
 /** The tool call with questions the open thread's agent waits on. While it shows, the composer writes the answer to its question in place of a message. */
-val AppStore.asking: Approval?
-    get() {
-        if (selectedThread == null) return null
-        val approval = activity.approvals.firstOrNull() ?: return null
-        return approval.takeIf { it.questions.isNotEmpty() }
-    }
+val AppStore.asking: Approval? get() = asking(ComposerScope.Main)
+
+/** The same for the composer's thread. */
+fun AppStore.asking(scope: ComposerScope): Approval? {
+    if (scope == ComposerScope.Main && selectedThread == null) return null
+    val approval = composerActivity(scope).approvals.firstOrNull() ?: return null
+    return approval.takeIf { it.questions.isNotEmpty() }
+}
 
 private fun AppStore.answersOf(approval: Approval): QuestionAnswers = questionAnswers[approval.id] ?: QuestionAnswers()
 

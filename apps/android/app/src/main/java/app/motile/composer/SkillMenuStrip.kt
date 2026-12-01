@@ -91,7 +91,8 @@ private fun SkillMenuRow(row: SkillRow) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(SkillChip.symbol, iconSize(text = TextSize.Sm), color = palette.skill)
+        val skill = row.sideChat == null && !row.command
+        Icon(if (skill) SkillChip.symbol else row.symbol, iconSize(text = TextSize.Sm), color = if (skill) palette.skill else palette.foreground)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(row.label, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
             Text(row.description, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)

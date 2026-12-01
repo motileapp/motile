@@ -1,6 +1,7 @@
 //! The attached files above the text: a tile for each, with its picture for an image or a video
 //! and its kind and name for any other file, each saying how far its upload is. A click on a tile opens it in the viewer. A draft that
-//! goes on from a removed server's thread has a chip for that thread before them.
+//! goes on from a removed server's thread has a chip for that thread before them, and the side
+//! chats the message points the agent at have one each.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -8,7 +9,7 @@ use std::rc::Rc;
 
 use crate::media::pictures::{Picture, Pictures};
 use crate::models::{Attachment, UploadState};
-use crate::store::Store;
+use crate::store::{ComposerScope, Store};
 use crate::theme::{ControlSize, IconSize, Layer, Surface, TextSize, colors};
 use crate::ui::{ActionButton, Chip, Variant, icons};
 
@@ -22,19 +23,44 @@ const TILE_RADIUS: f32 = REMOVE_INSET + ControlSize::Small.height() / 2.;
 const KIND_INSET: f32 = REMOVE_INSET + (ControlSize::Small.height() - Chip::COMPACT_HEIGHT) / 2.;
 /// A file's kind is cut short before the remove button.
 const KIND_WIDTH: f32 = TILE - KIND_INSET - 4. - ControlSize::Small.height() - REMOVE_INSET;
-/// How wide the title of the thread a draft goes on from gets before it is cut.
-const CONTINUES_WIDTH: f32 = 320.;
+/// How wide the title of the thread a draft goes on from, or of a side chat, gets before it is cut.
+const CHIP_WIDTH: f32 = 320.;
 
 type OnClick = dyn Fn(&ClickEvent, &mut Window, &mut App);
 
-pub fn attachments(store: &Entity<Store>, cx: &mut App) -> impl IntoElement {
-    let attached = store.read(cx).attachments();
+pub fn attachments(store: &Entity<Store>, scope: &ComposerScope, cx: &mut App) -> impl IntoElement {
+    let main = *scope == ComposerScope::Main;
+    let attached = store.read(cx).attachments(scope);
     let pictured: Vec<Attachment> = attached.iter().filter(|attachment| attachment.pictured).cloned().collect();
     let viewed: Vec<_> = pictured.iter().filter_map(Attachment::viewed).collect();
     let mut items: Vec<AnyElement> = Vec::new();
-    let continues = store.read(cx).selected_draft().and_then(|draft| draft.from.clone());
+    let continues = store.read(cx).selected_draft().and_then(|draft| draft.from.clone()).filter(|_| main);
     if let Some(from) = continues {
-        items.push(continues_chip(&from.title, store, cx).into_any_element());
+        let store = store.clone();
+        let chip = removable_chip("history", format!("Continues “{}”", from.title), cx).child(remove_button(
+            "drop-continuation",
+            "Start without it",
+            move |cx| {
+                store.update(cx, |store, cx| {
+                    store.drop_continuation();
+                    cx.notify();
+                })
+            },
+        ));
+        items.push(chip.into_any_element());
+    }
+    let mentions = if main { store.read(cx).composer_mentions() } else { Vec::new() };
+    for mention in mentions {
+        let (store, id) = (store.clone(), format!("drop-side-chat-{}", mention.thread_id));
+        let chip = removable_chip("message-square-text", format!("Side chat · {}", mention.title), cx).child(
+            remove_button(&id, "Leave it out", move |cx| {
+                store.update(cx, |store, cx| {
+                    store.drop_mention(&mention.thread_id);
+                    cx.notify();
+                })
+            }),
+        );
+        items.push(chip.into_any_element());
     }
     for (index, attachment) in pictured.iter().enumerate() {
         let (opens, viewed) = (store.clone(), viewed.clone());
@@ -176,10 +202,10 @@ fn kind(name: &str) -> Option<String> {
     Some(extension.to_uppercase())
 }
 
-/// The thread of a removed server the draft goes on from, with the button that lets go of it.
-fn continues_chip(title: &str, store: &Entity<Store>, cx: &App) -> impl IntoElement {
+/// What the message goes with besides its files: its symbol and what it is, before the button
+/// that leaves it out.
+fn removable_chip(symbol: &'static str, title: String, cx: &App) -> Div {
     let c = colors(cx);
-    let store = store.clone();
     div()
         .flex_shrink_0()
         .cursor_default()
@@ -194,21 +220,18 @@ fn continues_chip(title: &str, store: &Entity<Store>, cx: &App) -> impl IntoElem
         .border_1()
         .border_color(c.border_accent)
         .text_size(TextSize::Xs)
-        .child(icons::symbol("history", IconSize::Sm))
-        .child(div().max_w(px(CONTINUES_WIDTH)).truncate().child(format!("Continues “{title}”")))
-        .child(
-            ActionButton::icon("drop-continuation", "x", "Start without it")
-                .small()
-                .round(true)
-                .surface(Surface::Composer)
-                .row(Some(Layer::Chip))
-                .on_click(move |_, _, cx| {
-                    store.update(cx, |store, cx| {
-                        store.drop_continuation();
-                        cx.notify();
-                    })
-                }),
-        )
+        .child(icons::symbol(symbol, IconSize::Sm))
+        .child(div().max_w(px(CHIP_WIDTH)).truncate().child(title))
+}
+
+/// The round button at a chip's end that leaves out what it is.
+fn remove_button(id: &str, help: &'static str, remove: impl Fn(&mut App) + 'static) -> ActionButton {
+    ActionButton::icon(SharedString::from(id.to_string()), "x", help)
+        .small()
+        .round(true)
+        .surface(Surface::Composer)
+        .row(Some(Layer::Chip))
+        .on_click(move |_, _, cx| remove(cx))
 }
 
 /// How far an attachment is on its way to the server, along its tile's bottom edge, or the button

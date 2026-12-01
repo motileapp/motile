@@ -8,7 +8,7 @@ use motile_core::git::{Confirm, Item};
 use motile_core::link::State;
 use motile_protocol::wire::{Branch, ChangedFile, GitAction, GitStage, Request};
 
-use super::Store;
+use super::{ComposerScope, Store};
 use crate::models::Project;
 
 /// What a git action or a project add did, or why it couldn't, or that a server can't be reached,
@@ -221,7 +221,7 @@ impl Store {
     pub fn open_toast(&self) -> Option<Toast> {
         let toast = self.toast.as_ref()?;
         if let Some(server_id) = &toast.server_id {
-            return (self.composer_server()?.id == *server_id).then(|| toast.clone());
+            return (self.composer_server(&ComposerScope::Main)?.id == *server_id).then(|| toast.clone());
         }
         let Some(wanted) = &toast.checkout_id else { return Some(toast.clone()) };
         let draft_project = self
@@ -235,7 +235,7 @@ impl Store {
     /// The line over the thread's title: its project, its branch, and whether it starts in a new
     /// worktree.
     pub fn composer_project_line(&self) -> Option<Vec<String>> {
-        let project = self.composer_project();
+        let project = self.composer_project(&ComposerScope::Main);
         let folder = self.selected_thread().map(|thread| crate::models::last_component(&thread.cwd));
         let name = project.as_ref().map(|project| project.name.clone()).or(folder)?;
         if self.draft_uses_worktree()
@@ -274,7 +274,9 @@ impl Store {
 
     /// Lists the branches of the project the composer is on before the picker is opened.
     fn list_composer_branches(&mut self) {
-        let Some(project) = self.composer_project().filter(|project| self.can_switch_branches(project)) else {
+        let Some(project) =
+            self.composer_project(&ComposerScope::Main).filter(|project| self.can_switch_branches(project))
+        else {
             return;
         };
         self.list_branches(&project);

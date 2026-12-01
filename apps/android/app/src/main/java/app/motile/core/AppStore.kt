@@ -280,6 +280,26 @@ class AppStore(private val context: Context) {
     fun focusComposer() {
         composerPress += 1
     }
+
+    /** Has the composer that answers the tool call take the keyboard: the shown side chat's, or the thread's. */
+    fun focusComposer(answering: Approval) {
+        if (sideChats.owns(answering)) sideChats.focus() else focusComposer()
+    }
+
+    fun focusComposer(scope: ComposerScope) {
+        if (scope is ComposerScope.SideChat) sideChats.focus(scope.threadID) else focusComposer()
+    }
+
+    /** The composer whose thread the thread's settings sheet changes. */
+    var threadSettingsScope by mutableStateOf<ComposerScope>(ComposerScope.Main)
+        private set
+
+    fun openThreadSettings(scope: ComposerScope = ComposerScope.Main) {
+        threadSettingsScope = scope
+        showsThreadSettings = true
+    }
+    /** The composer the skill menu was last asked for, the only one that shows it. */
+    var skillMenuScope by mutableStateOf<ComposerScope>(ComposerScope.Main)
     /** The skills that fit the word being typed in the composer, and the one lit. */
     var skillMenu by mutableStateOf<SkillMenu?>(null)
     var skillHighlight by mutableIntStateOf(0)
@@ -513,6 +533,7 @@ class AppStore(private val context: Context) {
     var searchFocusRequests by mutableIntStateOf(0)
     /** What the agent did that the right panel shows. */
     val agentTranscript = TranscriptModel()
+    val sideChats = SideChats()
     private var signInSession: SignInSession? = null
     private val lifecycle = Lifecycle()
     val engagement = Engagement()
@@ -529,6 +550,7 @@ class AppStore(private val context: Context) {
     init {
         loadPreferences()
         rightPanel.store = this
+        sideChats.store = this
         linear.store = this
         ricrac.store = this
         gateway.store = this
@@ -576,6 +598,7 @@ class AppStore(private val context: Context) {
     /** The client is in front again. */
     fun becameActive() {
         markOpenThreadSeen()
+        sideChats.threadsChanged()
         syncPush()
         core.send("reload_keybindings")
         readGit(fetch = true)
@@ -718,6 +741,7 @@ class AppStore(private val context: Context) {
                 val earlier = event.bool("earlier")
                 val at = TranscriptPlace.of(event.obj("at"))
                 return {
+                    if (sideChats.transcript.threadID == threadID) sideChats.transcript.apply(reset, start, remove, rows, earlier, at)
                     if (transcript.threadID == threadID) {
                         transcript.apply(reset, start, remove, rows, earlier, at)
                         if (outbox.isNotEmpty()) showOutboxPending()
@@ -765,6 +789,7 @@ class AppStore(private val context: Context) {
                 val rowID = event.string("row_id")
                 val spans = event.ints("spans")
                 return {
+                    if (sideChats.transcript.threadID == threadID) sideChats.transcript.apply(spans, rowID)
                     if (transcript.threadID == threadID) {
                         transcript.apply(spans, rowID)
                         agentTranscript.apply(spans, rowID)
@@ -776,6 +801,7 @@ class AppStore(private val context: Context) {
                 val rowID = event.string("row_id")
                 val ops = event.objects("ops")
                 return {
+                    if (sideChats.transcript.threadID == threadID) sideChats.transcript.patchUi(rowID, ops)
                     if (transcript.threadID == threadID) {
                         transcript.patchUi(rowID, ops)
                         agentTranscript.patchUi(rowID, ops)
@@ -790,6 +816,7 @@ class AppStore(private val context: Context) {
                 val threadID = event.string("thread_id")
                 val live = event.bool("live")
                 return {
+                    if (sideChats.transcript.threadID == threadID) sideChats.transcript.changeLive(live)
                     if (transcript.threadID == threadID) {
                         transcript.changeLive(live)
                         if (agentTranscript.threadID == threadID) agentTranscript.changeLive(live)
@@ -800,6 +827,7 @@ class AppStore(private val context: Context) {
                 val threadID = event.string("thread_id")
                 val activity = Activity.of(event.obj("activity") ?: EmptyJSON, event.objects("waiting"), event.obj("context"))
                 return {
+                    if (sideChats.transcript.threadID == threadID) sideChats.transcript.changeActivity(activity)
                     if (transcript.threadID == threadID) {
                         if (this.activity != activity) this.activity = activity
                         transcript.changeActivity(activity)
@@ -939,6 +967,7 @@ class AppStore(private val context: Context) {
         (selection as? Selection.Thread)?.let { if (anyThread(it.id) == null) openEmptyDraft() }
         markOpenThreadSeen()
         restoreSelection()
+        sideChats.threadsChanged()
     }
 
     private fun upsert(thread: ThreadInfo) {
@@ -947,6 +976,7 @@ class AppStore(private val context: Context) {
         setThread(thread, thread.id)
         openArrivedThreads()
         markOpenThreadSeen()
+        sideChats.threadsChanged()
         before ?: return
         if (!before.isArchived && thread.isArchived && before.pullRequest != thread.pullRequest) revealedThreadID = thread.id
         if (selection != Selection.Thread(thread.id)) return
@@ -963,6 +993,8 @@ class AppStore(private val context: Context) {
     private fun removeThread(id: String) {
         setThread(null, id)
         rightPanel.forget(id)
+        rightPanel.dropSideChat(id)
+        sideChats.forget(id)
         lastAgents.remove(id)
         if (selection == Selection.Thread(id)) openEmptyDraft()
     }
@@ -1077,6 +1109,37 @@ class AppStore(private val context: Context) {
         val showsAgents = rightPanel.isOpen && rightPanel.tabs.active == PanelTab.Agents
         select(Selection.Thread(threadID))
         if (showsAgents) rightPanel.open(PanelTab.Agents)
+        if (Platform.panelCoversThread) rightPanel.isOpen = false
+    }
+
+    /** Whether the thread can have side chats: it is one of the server's own that no agent started and no side chat itself, on a server that knows them. */
+    fun canHaveSideChats(thread: ThreadInfo): Boolean {
+        if (thread.parentID != null || isRemoved(thread.serverID)) return false
+        return (server(thread.serverID)?.protocolVersion ?: 0) >= SideChats.PROTOCOL
+    }
+
+    /** The thread's side chats, the newest first. */
+    fun sideChatsOf(threadID: String): List<ThreadInfo> =
+        startedThreads.values.filter { it.sideChatOf == threadID }.sortedByDescending { it.createdAt }
+
+    /** The thread's side chat for the strip over its composer: one that waits for the user, or else one that works, unless its tab shows. */
+    fun sideChatToShow(thread: ThreadInfo): ThreadInfo? {
+        val sideChats = sideChatsOf(thread.id).filter { sideChats.transcript.threadID != it.id }
+        return sideChats.firstOrNull { it.needsApproval } ?: sideChats.firstOrNull { it.busy }
+    }
+
+    /** Opens the side chat in its thread's panel, opening the thread first when another is open. */
+    fun openSideChat(id: String) {
+        val parent = anyThread(id)?.sideChatOf ?: return
+        if (selection != Selection.Thread(parent)) select(Selection.Thread(parent))
+        rightPanel.open(PanelTab.SideChat(id))
+    }
+
+    /** Opens the side chat in the thread's place, as a thread of its own, in place of its tab. On a phone the panel it was opened from goes away. */
+    fun openSideChatAsThread(id: String) {
+        if (anyThread(id) == null) return
+        rightPanel.close(PanelTab.SideChat(id))
+        select(Selection.Thread(id))
         if (Platform.panelCoversThread) rightPanel.isOpen = false
     }
 
@@ -1308,34 +1371,60 @@ class AppStore(private val context: Context) {
             return if (server.protocolVersion >= 7) null else "Update ${server.shortName} to see files and changes."
         }
 
+    /** The thread the composer writes in. A side chat that hasn't started has its parent's settings, as its composer changed them. */
+    fun composerThread(scope: ComposerScope): ThreadInfo? = when (scope) {
+        ComposerScope.Main -> selectedThread
+        is ComposerScope.SideChat -> anyThread(scope.threadID) ?: sideChats.settings(scope.threadID)
+    }
+
+    /** The draft the composer starts a thread from. */
+    fun composerDraft(scope: ComposerScope): ThreadDraft? = if (scope == ComposerScope.Main) selectedDraft else null
+
+    fun composerActivity(scope: ComposerScope): Activity = if (scope is ComposerScope.SideChat) sideChats.transcript.activity else activity
+
+    /** What the composer's text and attachments are kept under. */
+    fun composerKey(scope: ComposerScope): String = (scope as? ComposerScope.SideChat)?.threadID ?: draftKey
+
+    fun composerProject(scope: ComposerScope): Project? {
+        if (scope == ComposerScope.Main) return composerProject
+        val thread = composerThread(scope) ?: return null
+        return project(thread.projectID)?.seen(thread)
+    }
+
     /** The server the composer is talking to: the open thread's, or the open draft's project's. */
-    val composerServer: Server?
-        get() {
-            selectedThread?.let { return server(it.serverID) }
-            return selectedDraft?.let(::serverOf) ?: servers.firstOrNull()
-        }
+    val composerServer: Server? get() = composerServer(ComposerScope.Main)
+
+    fun composerServer(scope: ComposerScope): Server? {
+        composerThread(scope)?.let { return server(it.serverID) }
+        return composerDraft(scope)?.let(::serverOf) ?: servers.firstOrNull()
+    }
 
     /** The server a draft starts its thread on: its project's, or the first one. */
     private fun serverOf(draft: ThreadDraft): Server? = server(project(draft.projectID)?.serverID) ?: servers.firstOrNull()
 
     /** The models the composer offers. An open thread on a server from before accounts stays with its agent. */
-    val composerModels: List<ModelInfo>
-        get() {
-            val models = composerServer?.models ?: emptyList()
-            val thread = selectedThread ?: return models
-            if (composerServer?.switchesAccounts == true) return models
-            return models.filter { it.agent == thread.agent }
-        }
+    val composerModels: List<ModelInfo> get() = composerModels(ComposerScope.Main)
+
+    fun composerModels(scope: ComposerScope): List<ModelInfo> {
+        val server = composerServer(scope)
+        val models = server?.models ?: emptyList()
+        val thread = composerThread(scope) ?: return models
+        if (server?.switchesAccounts == true) return models
+        return models.filter { it.agent == thread.agent }
+    }
 
     /** The model of the thread or the draft, as its account lists it, or the first one offered. */
-    val composerModel: ModelInfo?
-        get() {
-            val thread = selectedThread
-            val id = if (thread != null) thread.model else selectedDraft?.model
-            val agent = thread?.agent
-            val accountID = thread?.agentAccount ?: selectedDraft?.agentAccount
-            return Server.model(id, accountID, composerModels.filter { agent == null || it.agent == agent })
-        }
+    val composerModel: ModelInfo? get() = composerModel(ComposerScope.Main)
+
+    fun composerModel(scope: ComposerScope): ModelInfo? {
+        val thread = composerThread(scope)
+        val id = if (thread != null) thread.model else composerDraft(scope)?.model
+        val agent = thread?.agent
+        return Server.model(id, composerAccountID(scope), composerModels(scope).filter { agent == null || it.agent == agent })
+    }
+
+    /** The account the composer's thread or draft works with, by id. */
+    private fun composerAccountID(scope: ComposerScope): String? = composerThread(scope)?.agentAccount ?: composerDraft(scope)?.agentAccount
 
     /** The agent a draft starts with: its model's, or its server's first model's. */
     fun agentOf(draft: ThreadDraft): Agent? {
@@ -1344,45 +1433,39 @@ class AppStore(private val context: Context) {
     }
 
     /** The accounts the composer offers the models of, each agent's that a new thread would start on first. */
-    val composerAccounts: List<AgentAccount>
-        get() {
-            val agents = composerModels.map { it.agent }.toSet()
-            val order = composerServer?.accountsByRoom ?: emptyList()
-            val place = { account: AgentAccount -> order.indexOf(account.id).takeIf { it >= 0 } ?: order.size }
-            return Agent.entries.filter { it in agents }.flatMap { agent -> (composerServer?.accounts(agent) ?: emptyList()).sortedBy(place) }
-        }
+    fun composerAccounts(scope: ComposerScope): List<AgentAccount> {
+        val server = composerServer(scope)
+        val agents = composerModels(scope).map { it.agent }.toSet()
+        val order = server?.accountsByRoom ?: emptyList()
+        val place = { account: AgentAccount -> order.indexOf(account.id).takeIf { it >= 0 } ?: order.size }
+        return Agent.entries.filter { it in agents }.flatMap { agent -> (server?.accounts(agent) ?: emptyList()).sortedBy(place) }
+    }
 
     /** The account of the composer's model's agent the thread works with. */
-    val composerAccount: AgentAccount?
-        get() {
-            val model = composerModel ?: return null
-            val id = selectedThread?.agentAccount ?: selectedDraft?.agentAccount
-            return composerServer?.account(id, model.agent)
-        }
+    val composerAccount: AgentAccount? get() = composerAccount(ComposerScope.Main)
+
+    fun composerAccount(scope: ComposerScope): AgentAccount? {
+        val model = composerModel(scope) ?: return null
+        return composerServer(scope)?.account(composerAccountID(scope), model.agent)
+    }
 
     /** The model the composer shows, with the account when its agent has more than one. */
-    val composerModelLabel: String
-        get() {
-            val model = composerModel ?: return "No agent"
-            val accountID = selectedThread?.agentAccount ?: selectedDraft?.agentAccount
-            return composerServer?.label(model, accountID) ?: model.shortName
-        }
+    fun composerModelLabel(scope: ComposerScope): String {
+        val model = composerModel(scope) ?: return "No agent"
+        return composerServer(scope)?.label(model, composerAccountID(scope)) ?: model.shortName
+    }
 
     /** The composer's model runs through the gateway. */
-    val composerProxied: Boolean
-        get() {
-            val model = composerModel ?: return false
-            val accountID = selectedThread?.agentAccount ?: selectedDraft?.agentAccount
-            return composerServer?.runsThroughGateway(accountID, model.agent) ?: false
-        }
+    fun composerProxied(scope: ComposerScope): Boolean {
+        val model = composerModel(scope) ?: return false
+        return composerServer(scope)?.runsThroughGateway(composerAccountID(scope), model.agent) ?: false
+    }
 
     /** The composer's model is pinned to one of the gateway's accounts. */
-    val composerPinned: Boolean
-        get() {
-            val model = composerModel ?: return false
-            val accountID = selectedThread?.agentAccount ?: selectedDraft?.agentAccount
-            return composerServer?.runsPinned(accountID, model.agent) ?: false
-        }
+    fun composerPinned(scope: ComposerScope): Boolean {
+        val model = composerModel(scope) ?: return false
+        return composerServer(scope)?.runsPinned(composerAccountID(scope), model.agent) ?: false
+    }
 
     /** Whether the thread's model runs through the gateway. */
     fun modelProxied(thread: ThreadInfo): Boolean = modelProxied(thread.agentAccount, thread.agent, thread.serverID)
@@ -1413,53 +1496,68 @@ class AppStore(private val context: Context) {
      * agent's name, and named when its agent has more than one. The Gateway account goes unnamed,
      * as the gateway's symbol follows its title.
      */
-    val composerChoices: List<ModelChoice>
-        get() = composerAccounts.map { account ->
-            val several = (composerServer?.accounts(account.agent)?.size ?: 0) > 1
+    fun composerChoices(scope: ComposerScope): List<ModelChoice> {
+        val server = composerServer(scope)
+        val models = composerModels(scope)
+        return composerAccounts(scope).map { account ->
+            val several = (server?.accounts(account.agent)?.size ?: 0) > 1
             val name = account.name.takeIf { several && !account.gateway }
-            ModelChoice(account.agent.title, name, account, composerModels.filter { it.runs(account) })
+            ModelChoice(account.agent.title, name, account, models.filter { it.runs(account) })
         }
+    }
 
     /** The effort the thread or the draft runs at: "" where the agent applies its own default. */
-    val composerEffort: String?
-        get() {
-            val thread = selectedThread
-            val effort = if (thread != null) thread.effort else selectedDraft?.effort
-            val model = composerModel ?: return null
-            if (model.efforts.isEmpty()) return null
-            if (effort != null && effort in model.efforts) return effort
-            return model.defaultEffort ?: ""
-        }
+    val composerEffort: String? get() = composerEffort(ComposerScope.Main)
 
-    val composerAccess: Access get() = selectedThread?.access ?: selectedDraft?.access ?: Access.Full
+    fun composerEffort(scope: ComposerScope): String? {
+        val thread = composerThread(scope)
+        val effort = if (thread != null) thread.effort else composerDraft(scope)?.effort
+        val model = composerModel(scope) ?: return null
+        if (model.efforts.isEmpty()) return null
+        if (effort != null && effort in model.efforts) return effort
+        return model.defaultEffort ?: ""
+    }
 
-    /** How much of its context window the open thread's agent session takes, or an empty bar until it has one. */
-    val composerContextFill: ContextFill get() = (if (selectedThread == null) null else activity.context) ?: ContextFill.empty
+    fun composerAccess(scope: ComposerScope): Access = composerThread(scope)?.access ?: composerDraft(scope)?.access ?: Access.Full
+
+    /** How much of its context window the thread's agent session takes, or an empty bar until it has one. */
+    fun composerContextFill(scope: ComposerScope): ContextFill =
+        (if (composerThread(scope) == null) null else composerActivity(scope).context) ?: ContextFill.empty
 
     /** The context window the thread or the draft runs with, when its model offers more than one. */
-    val composerContext: ModelContext?
-        get() {
-            val thread = selectedThread
-            return composerModel?.context(if (thread != null) thread.model else selectedDraft?.model)
-        }
+    val composerContext: ModelContext? get() = composerContext(ComposerScope.Main)
+
+    fun composerContext(scope: ComposerScope): ModelContext? {
+        val thread = composerThread(scope)
+        return composerModel(scope)?.context(if (thread != null) thread.model else composerDraft(scope)?.model)
+    }
 
     /** What the composer's text and attachments are kept under: the open draft or thread. */
     val draftKey: String get() = selection.id
 
     /** What the composer says: the draft, or while the agent asks questions, the answer written to the one that shows. */
     var draft: String
-        get() {
-            val asking = asking ?: return drafts[draftKey] ?: ""
-            return typedAnswer(asking)
-        }
-        set(value) {
-            val asking = asking ?: return setText(value, draftKey)
-            writeAnswer(value, asking)
-        }
+        get() = draft(ComposerScope.Main)
+        set(value) = setDraft(value, ComposerScope.Main)
 
-    val attachments: List<Attachment> get() = attachmentsByKey[draftKey] ?: emptyList()
+    fun draft(scope: ComposerScope): String {
+        val asking = asking(scope) ?: return drafts[composerKey(scope)] ?: ""
+        return typedAnswer(asking)
+    }
 
-    private fun setText(text: String, key: String) {
+    fun setDraft(text: String, scope: ComposerScope) {
+        val asking = asking(scope) ?: return setText(text, composerKey(scope))
+        writeAnswer(text, asking)
+    }
+
+    val attachments: List<Attachment> get() = attachments(ComposerScope.Main)
+
+    fun attachments(scope: ComposerScope): List<Attachment> = attachmentsByKey[composerKey(scope)] ?: emptyList()
+
+    /** What is written under `key`: a draft's, a thread's or a side chat's. */
+    fun written(key: String): String = drafts[key] ?: ""
+
+    fun setText(text: String, key: String) {
         drafts = if (text.isEmpty()) drafts - key else drafts + (key to text)
         Preferences.set("drafts", drafts)
     }
@@ -2626,27 +2724,77 @@ class AppStore(private val context: Context) {
         openEmptyDraft()
     }
 
-    val canSend: Boolean
-        get() {
-            asking?.let { return composerServer?.state == Server.State.Connected && canGoOn(it) }
-            if (sendingDrafts[draftKey] != null) return false
-            val server = composerServer ?: return false
-            if (server.state != Server.State.Connected) return false
+    val canSend: Boolean get() = canSend(ComposerScope.Main)
+
+    fun canSend(scope: ComposerScope): Boolean {
+        val server = composerServer(scope) ?: return false
+        asking(scope)?.let { return server.state == Server.State.Connected && canGoOn(it) }
+        if (server.state != Server.State.Connected) return false
+        val key = composerKey(scope)
+        if (scope is ComposerScope.SideChat) {
+            if (anyThread(key) == null && outbox.any { it.threadID == key }) return false
+        } else {
+            if (sendingDrafts[key] != null) return false
             if (selectedThread == null && project(selectedDraft?.projectID) == null) return false
-            if (!attachments.all { it.state == Attachment.State.Ready && it.serverID == server.id }) return false
-            return hasMessage
         }
+        if (!attachments(scope).all { it.state == Attachment.State.Ready && it.serverID == server.id }) return false
+        return hasMessage(scope)
+    }
 
     /** Whether the composer holds something to send, whether or not it can be sent now. */
-    val hasMessage: Boolean
-        get() = draft.isNotBlank() || attachments.isNotEmpty()
+    val hasMessage: Boolean get() = hasMessage(ComposerScope.Main)
 
-    /** Why a message with these attachments can't be sent yet. */
-    val attachmentsHold: String?
-        get() {
-            if (attachments.any { it.state is Attachment.State.Failed }) return "Try the attachment that failed again, or remove it"
-            return if (attachments.any { it.state != Attachment.State.Ready }) "Waiting for the attachments to upload" else null
+    fun hasMessage(scope: ComposerScope): Boolean = draft(scope).isNotBlank() || attachments(scope).isNotEmpty()
+
+    /** Why a message with the composer's attachments can't be sent yet. */
+    fun attachmentsHold(scope: ComposerScope): String? {
+        val attachments = attachments(scope)
+        if (attachments.any { it.state is Attachment.State.Failed }) return "Try the attachment that failed again, or remove it"
+        return if (attachments.any { it.state != Attachment.State.Ready }) "Waiting for the attachments to upload" else null
+    }
+
+    /** Sends what the composer holds: the thread's or the draft's, or the side chat's. */
+    fun send(scope: ComposerScope, alternate: Boolean = false) {
+        if (scope is ComposerScope.SideChat) return sendInSideChat(scope, alternate)
+        send(alternate)
+    }
+
+    /** Sends what is written in the side chat, with the files attached. Its first message starts it beside its parent, with the settings its composer shows. */
+    private fun sendInSideChat(scope: ComposerScope.SideChat, alternate: Boolean) {
+        asking(scope)?.let { return goOn(it) }
+        if (!canSend(scope)) return
+        val key = scope.threadID
+        val settings = composerThread(scope) ?: return
+        val text = draft(scope).trim()
+        val attached = attachments(scope)
+        val starts = anyThread(key) == null
+        val steers = !starts && (Preferences.optionalBool(STEERS_KEY) ?: STEERS_BY_DEFAULT) != alternate
+        val command = buildMap<String, Any?> {
+            put("server_id", settings.serverID)
+            put("thread_id", key)
+            put("text", text)
+            put("attachments", attached.mapNotNull { it.path })
+            put("shown", OutgoingMessage.shown(attached.map { it.attached }, null))
+            put("now", steers)
+            if (starts) {
+                put("side_chat_of", settings.id)
+                put("new_thread", sideChats.newThread(key, settings))
+            }
         }
+        setText("", key)
+        attachmentsByKey = attachmentsByKey - key
+        val shown = attached.map { it.attached }
+        sideChats.sending(key, text, shown, queued = !starts && composerActivity(scope).running && !steers)
+        core.send("send", command) { result ->
+            val error = result.coreError ?: return@send
+            alert(error)
+            val written = written(key).trim()
+            setText(if (written.isEmpty()) text else "$text\n\n$written", key)
+            val back = attached + attachmentsByKey[key].orEmpty()
+            if (back.isNotEmpty()) attachmentsByKey = attachmentsByKey + (key to back)
+            sideChats.unsent(key)
+        }
+    }
 
     /** Sends what is written. While the agent works, an `alternate` message steers when the setting queues, and queues when it steers. */
     fun send(alternate: Boolean = false) {
@@ -2655,13 +2803,16 @@ class AppStore(private val context: Context) {
         val text = draft.trim()
         val attached = attachments
         val key = draftKey
-        val command = mutableMapOf<String, Any?>("text" to text, "attachments" to attached.mapNotNull { it.path })
         val existing = selectedThread
+        if (existing != null && canHaveSideChats(existing) && SideChats.asks(text)) return startSideChat(text, attached, existing)
+        val command = mutableMapOf<String, Any?>("text" to text, "attachments" to attached.mapNotNull { it.path })
         val steers = existing != null && (Preferences.optionalBool(STEERS_KEY) ?: STEERS_BY_DEFAULT) != alternate
+        val pointedAt = existing?.let { sideChats.take(it.id) } ?: emptyList()
         if (existing != null) {
             command["server_id"] = existing.serverID
             command["thread_id"] = existing.id
             command["now"] = steers
+            command["side_chats"] = pointedAt
         } else {
             val draft = selectedDraft
             val project = project(draft?.projectID)
@@ -2714,6 +2865,7 @@ class AppStore(private val context: Context) {
             // The message goes back to where it was written, wherever the client is now.
             setText(text, key)
             attachmentsByKey = if (attached.isEmpty()) attachmentsByKey - key else attachmentsByKey + (key to attached)
+            sideChats.putBack(pointedAt, key)
             if (draftKey != key) return@send
             transcript.setPending(null)
             transcriptIsEmpty = transcript.isEmpty
@@ -2721,11 +2873,32 @@ class AppStore(private val context: Context) {
         }
     }
 
+    /** Starts a side chat of the thread with what was written, `/side <question>` or `/btw <question>`, and opens it. Without a question it opens empty, for one. */
+    private fun startSideChat(text: String, attached: List<Attachment>, thread: ThreadInfo) {
+        val key = thread.id
+        draft = ""
+        attachmentsByKey = attachmentsByKey - key
+        val command = mapOf(
+            "server_id" to thread.serverID, "thread_id" to thread.id, "text" to text, "attachments" to attached.mapNotNull { it.path },
+            "shown" to OutgoingMessage.shown(attached.map { it.attached }, null),
+        )
+        core.send("send", command) { result ->
+            val answer = result.getOrNull()
+            if (answer == null) {
+                alert(result)
+                return@send putBack(key, text, attached.mapNotNull { it.path }, attached.map { it.attached }, thread.serverID)
+            }
+            val sideChat = answer.optionalString("thread_id")?.takeIf { answer.optionalString("side_chat_of") == thread.id } ?: return@send
+            if (selection == Selection.Thread(thread.id)) sideChats.open(sideChat)
+        }
+    }
+
     /** The core's outbox changed. After a restart it is what tells which drafts are being sent; an error a message met is shown once. */
     private fun applyOutbox(messages: List<OutgoingMessage>) {
         outbox = messages
         for (message in messages) {
-            if (!message.startsThread || sendingDrafts[message.threadID] != null || anyThread(message.threadID) != null) continue
+            if (!message.startsThread || message.sideChatOf != null) continue
+            if (sendingDrafts[message.threadID] != null || anyThread(message.threadID) != null) continue
             if (threadDrafts.none { it.id == message.threadID }) message.draft?.let { draft ->
                 threadDrafts = threadDrafts + draft
                 saveThreadDrafts()
@@ -2739,6 +2912,7 @@ class AppStore(private val context: Context) {
             if (alertedOutbox.add("${message.id}\n$error")) errorMessage = error
         }
         showOutboxPending()
+        sideChats.showPending()
     }
 
     /** A message of the outbox reached its server. A draft's waits for its thread to arrive, which a server from before thread ids gives another id. */
@@ -2751,7 +2925,8 @@ class AppStore(private val context: Context) {
     /** A message of the outbox won't be sent: it goes back to where it was written, and the user is told why. */
     private fun messageUnsent(message: OutgoingMessage, error: String) {
         errorMessage = error
-        if (message.startsThread) {
+        sideChats.unsent(message.threadID)
+        if (message.startsThread && message.sideChatOf == null) {
             if (sendingDrafts[message.threadID] == null) setSending(message.threadID, SendingDraft.of(message))
             return unsend(message.threadID)
         }
@@ -2860,6 +3035,12 @@ class AppStore(private val context: Context) {
         stop(thread.id)
     }
 
+    /** Stops the composer's thread: the open one, asking first while its agents work, or the side chat. */
+    fun stop(scope: ComposerScope) {
+        if (scope is ComposerScope.SideChat) return stopNow(scope.threadID)
+        stop()
+    }
+
     /** Stops the thread's agent, and the agents it started, asking first while those work. */
     fun stop(threadID: String) {
         val thread = anyThread(threadID) ?: return
@@ -2880,24 +3061,25 @@ class AppStore(private val context: Context) {
 
     /** Allows or refuses a tool call the agent waits with. `answers` is what was chosen, by question, when the call asks questions. */
     fun answer(approval: Approval, allow: Boolean, answers: Map<String, String> = emptyMap()) {
-        val thread = selectedThread ?: return
+        val thread = (if (sideChats.owns(approval)) sideChats.transcript.threadID?.let(::anyThread) else selectedThread) ?: return
         if (onRemovedServer(thread)) return
         request(thread.serverID, mapOf("type" to "answer", "thread_id" to thread.id, "approval_id" to approval.id, "allow" to allow, "answers" to answers))
         questionAnswers = questionAnswers - approval.id
     }
 
-    /** Gives the agent a queued message now, in the turn that runs. */
-    fun sendNow(queued: String) {
-        val thread = selectedThread ?: return
+    /** Gives the thread's agent a queued message now, in the turn that runs. */
+    fun sendNow(queued: String, threadID: String) {
+        val thread = anyThread(threadID) ?: return
         if (onRemovedServer(thread)) return
         request(thread.serverID, mapOf("type" to "send_queued", "thread_id" to thread.id, "message_id" to queued))
     }
 
-    /** Takes a queued message back into the composer of its thread, after what is written there. */
-    fun takeBack(queued: String) {
-        val thread = selectedThread ?: return
+    /** Takes a queued message of the transcript's thread back into its composer, after what is written there. */
+    fun takeBack(queued: String, model: TranscriptModel = transcript) {
+        val thread = model.threadID?.let(::anyThread) ?: return
         if (onRemovedServer(thread)) return
-        val message = activity.queued.firstOrNull { it.id == queued } ?: return
+        val ofThread = model === transcript
+        val message = (if (ofThread) activity else model.activity).queued.firstOrNull { it.id == queued } ?: return
         val key = thread.id
         request(thread.serverID, mapOf("type" to "cancel_queued", "thread_id" to thread.id, "message_id" to queued), done = {
             val written = listOf(drafts[key] ?: "", message.text).filter { it.isNotEmpty() }
@@ -2905,7 +3087,7 @@ class AppStore(private val context: Context) {
             val back = message.attachments.map { Attachment.of(it, message.media[it], thread.serverID) }
             val attached = (attachmentsByKey[key] ?: emptyList()) + back
             attachmentsByKey = if (attached.isEmpty()) attachmentsByKey - key else attachmentsByKey + (key to attached)
-            composerFocus += 1
+            if (ofThread) composerFocus += 1 else sideChats.focus()
         })
     }
 
@@ -2915,29 +3097,35 @@ class AppStore(private val context: Context) {
         update(thread, mapOf("title" to trimmed)) { it.copy(title = trimmed) }
     }
 
+    /** Deletes the side chat and closes its tab. */
+    fun deleteSideChat(id: String) {
+        rightPanel.close(PanelTab.SideChat(id))
+        anyThread(id)?.let(::delete)
+    }
+
     fun delete(thread: ThreadInfo) {
         if (onRemovedServer(thread)) return
         request(thread.serverID, mapOf("type" to "delete", "thread_id" to thread.id))
     }
 
     /** Has the thread or the draft work with `model` under `account`. A thread that moves to an account without its session goes on in a new one, which is told what was said. */
-    fun setModel(model: ModelInfo, account: AgentAccount) {
-        val label = composerContext?.label
+    fun setModel(model: ModelInfo, account: AgentAccount, scope: ComposerScope = ComposerScope.Main) {
+        val label = composerContext(scope)?.label
         val id = (model.contexts.firstOrNull { it.label == label } ?: model.context(null))?.model ?: model.id
-        val thread = selectedThread ?: return updateDraft { it.copy(model = id, agentAccount = account.id) }
+        val thread = composerThread(scope) ?: return updateDraft { it.copy(model = id, agentAccount = account.id) }
         val effort = thread.effort?.takeIf { it in model.efforts }
         val change = buildMap<String, Any?> {
             put("model", id)
             put("effort", effort ?: "")
             if (account.id != thread.agentAccount) put("agent_account", account.id)
         }
-        update(thread, change) { it.copy(model = id, effort = effort, agent = model.agent, agentAccount = account.id) }
+        update(thread, change, scope) { it.copy(model = id, effort = effort, agent = model.agent, agentAccount = account.id) }
     }
 
     /** Has the thread or the draft run its model with the context window. */
-    fun setContext(context: ModelContext) {
-        val thread = selectedThread ?: return updateDraft { it.copy(model = context.model) }
-        update(thread, mapOf("model" to context.model)) { it.copy(model = context.model) }
+    fun setContext(context: ModelContext, scope: ComposerScope = ComposerScope.Main) {
+        val thread = composerThread(scope) ?: return updateDraft { it.copy(model = context.model) }
+        update(thread, mapOf("model" to context.model), scope) { it.copy(model = context.model) }
     }
 
     /** Adds an account of an agent on the server, or changes one. `done` says whether it was kept. */
@@ -2952,14 +3140,14 @@ class AppStore(private val context: Context) {
     fun makeAgentAccountDefault(account: AgentAccount, server: Server) =
         request(server.id, mapOf("type" to "make_agent_account_default", "id" to account.id))
 
-    fun setEffort(effort: String) {
-        val thread = selectedThread ?: return updateDraft { it.copy(effort = effort) }
-        update(thread, mapOf("effort" to effort)) { it.copy(effort = effort) }
+    fun setEffort(effort: String, scope: ComposerScope = ComposerScope.Main) {
+        val thread = composerThread(scope) ?: return updateDraft { it.copy(effort = effort) }
+        update(thread, mapOf("effort" to effort), scope) { it.copy(effort = effort) }
     }
 
-    fun setAccess(access: Access) {
-        val thread = selectedThread ?: return updateDraft { it.copy(access = access) }
-        update(thread, mapOf("access" to access.raw)) { it.copy(access = access) }
+    fun setAccess(access: Access, scope: ComposerScope = ComposerScope.Main) {
+        val thread = composerThread(scope) ?: return updateDraft { it.copy(access = access) }
+        update(thread, mapOf("access" to access.raw), scope) { it.copy(access = access) }
     }
 
     /** Archives threads or brings them back. A thread that is working or monitoring can't be archived. */
@@ -3030,7 +3218,7 @@ class AppStore(private val context: Context) {
 
     /** Opens the sheet that signs the agent's account in again, for the thread whose error asked. */
     fun signInAgain(accountID: String, threadID: String) {
-        val account = server(threads[threadID]?.serverID)?.agentAccounts?.firstOrNull { it.id == accountID }
+        val account = server(anyThread(threadID)?.serverID)?.agentAccounts?.firstOrNull { it.id == accountID }
         if (account?.gateway == true) return openSettings(SettingsSection.AgentGateway)
         signingInThread = ThreadSignIn(threadID, accountID)
     }
@@ -3127,6 +3315,12 @@ class AppStore(private val context: Context) {
     }
 
     /** Changes a thread on its server, and here at once so the client doesn't wait for the answer. */
+    /** Changes the composer's thread: a side chat that hasn't started keeps the change until its first message. */
+    private fun update(thread: ThreadInfo, change: Map<String, Any?>, scope: ComposerScope, locally: (ThreadInfo) -> ThreadInfo) {
+        if (scope !is ComposerScope.SideChat || anyThread(scope.threadID) != null) return update(thread, change, locally)
+        sideChats.changeSettings(scope.threadID, locally)
+    }
+
     private fun update(thread: ThreadInfo, change: Map<String, Any?>, locally: (ThreadInfo) -> ThreadInfo) {
         if (onRemovedServer(thread)) return
         setThread(locally(thread), thread.id)
@@ -3147,17 +3341,21 @@ class AppStore(private val context: Context) {
     // Attachments
 
     /** Adds the files to what is being written and starts sending them to its server, so they are there when the message is sent. */
-    fun attach(files: List<File>) {
-        val server = composerServer ?: return
+    fun attach(files: List<File>, scope: ComposerScope = ComposerScope.Main) {
+        val server = composerServer(scope) ?: return
         if (server.removed) return
-        val key = draftKey
+        val key = composerKey(scope)
         for (file in files) {
-            if (attachments.any { it.file == file }) continue
+            if (attachments(scope).any { it.file == file }) continue
             val attachment = Attachment.of(file, server.id)
             attachmentsByKey = attachmentsByKey + (key to (attachmentsByKey[key] ?: emptyList()) + attachment)
             upload(attachment.id)
         }
-        composerFocus += 1
+        focusAfterAttaching(scope)
+    }
+
+    private fun focusAfterAttaching(scope: ComposerScope) {
+        if (scope is ComposerScope.SideChat) sideChats.focus(scope.threadID) else composerFocus += 1
     }
 
     /**
@@ -3181,12 +3379,13 @@ class AppStore(private val context: Context) {
     }
 
     /** Shows a picked photo or video at once, before its file is copied. */
-    fun prepareAttachment(video: Boolean): String? {
-        val server = composerServer ?: return null
+    fun prepareAttachment(video: Boolean, scope: ComposerScope = ComposerScope.Main): String? {
+        val server = composerServer(scope) ?: return null
         if (server.removed) return null
+        val key = composerKey(scope)
         val attachment = Attachment.preparing(video, server.id)
-        attachmentsByKey = attachmentsByKey + (draftKey to (attachmentsByKey[draftKey] ?: emptyList()) + attachment)
-        composerFocus += 1
+        attachmentsByKey = attachmentsByKey + (key to (attachmentsByKey[key] ?: emptyList()) + attachment)
+        focusAfterAttaching(scope)
         return attachment.id
     }
 
@@ -3204,10 +3403,12 @@ class AppStore(private val context: Context) {
         upload(id)
     }
 
-    fun removeAttachment(id: String) {
-        if (attachments.firstOrNull { it.id == id }?.state is Attachment.State.Uploading) core.send("cancel_upload", json("key" to id))
-        val left = attachments.filter { it.id != id }
-        attachmentsByKey = if (left.isEmpty()) attachmentsByKey - draftKey else attachmentsByKey + (draftKey to left)
+    fun removeAttachment(id: String, scope: ComposerScope = ComposerScope.Main) {
+        val key = composerKey(scope)
+        val attached = attachments(scope)
+        if (attached.firstOrNull { it.id == id }?.state is Attachment.State.Uploading) core.send("cancel_upload", json("key" to id))
+        val left = attached.filter { it.id != id }
+        attachmentsByKey = if (left.isEmpty()) attachmentsByKey - key else attachmentsByKey + (key to left)
     }
 
     fun retryAttachment(id: String) = upload(id)

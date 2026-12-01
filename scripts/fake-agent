@@ -79,6 +79,8 @@ reply made up on the spot instead:
   they hold.
 - "show a broken ui": a reply with a program that has an unknown component and a missing required
   prop. Told of its errors, it replies with a patch that fixes them.
+- A side chat's first turn (Claude Code) reads its main thread with `read_thread` and answers about it;
+  a message that points at a side chat reads that side chat and says what it will do.
 - "look over": a turn that reads greet.py and runs the tests, a step every FAKE_AGENT_CHILD_STEP
   seconds, and says what it would change. Codex does the same.
 
@@ -105,7 +107,8 @@ starts with `/name`, Codex's text names `$name`.
 A prompt that tells what the thread said before ends with its message after "User message:", which
 is what picks its turn. "crash before taking this" has it exit before it takes the prompt. With
 FAKE_AGENT_SESSIONS_FILE every new session gets an id of its own, kept in that file, and a session
-to resume that isn't there is refused, as Claude Code and Codex refuse one. Claude Code takes the MCP
+to resume that isn't there is refused, as Claude Code and Codex refuse one. A session forked from
+another (`--fork-session`, `thread/fork`) gets an id of its own. Claude Code takes the MCP
 servers it is given while it runs (`mcp_set_servers`), unless FAKE_AGENT_REFUSES_MCP is set, and
 records them as it records a changed setting. Codex takes what a
 thread said before as messages (`thread/inject_items`), unless FAKE_AGENT_NO_INJECT is set, and
@@ -541,7 +544,8 @@ if not APP_SERVER:
         error = f"No conversation found with session ID: {SESSION}"
         emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "errors": [error]})
         sys.exit(1)
-    if not SESSION and "--input-format" in sys.argv:
+    # A forked session goes on from the one it resumes under an id of its own.
+    if (not SESSION or "--fork-session" in sys.argv) and "--input-format" in sys.argv:
         SESSION = new_session(None)
 MODEL = argument("--model") or "claude-opus-5-5"
 prompt = "" if APP_SERVER else read_prompt()
@@ -609,6 +613,8 @@ def title_answer():
         title = "Pick the Button's Color"
     if "ask two agents" in message:
         title = "Read and Test greet.py"
+    if "why does greet" in message:
+        title = "Why Greet Joins Strings"
     return {"title": os.environ.get("FAKE_AGENT_TITLE", title), "needsRefinement": "fix this" in message}
 
 
@@ -962,6 +968,28 @@ def call_motile(turn, tool, arguments):
         return json.loads(answered["text"])
     except ValueError:
         return {"error": answered["text"]}
+
+
+def answer_on_the_side():
+    """A side chat's first turn: reads the main thread it was opened beside, as it was told to, and
+    answers about it without going on with its task."""
+    main = re.search(r"side chat beside the main thread (\S+)\.", prompt_now[0]).group(1)
+    turn = Turn("00000000-0000-4000-8000-00000051dec4")
+    read = call_motile(turn, "read_thread", {"thread_id": main, "view": "activity"})
+    steps = len(read.get("items", []))
+    turn.text(f"The main thread is still on it, {steps} steps in. `greet` joins the strings with `+`, "
+              "which works but reads worse than an f-string: `return f\"Hello, {name}!\"`. The tests only "
+              "cover a plain name, so an empty one would print `Hello, !`. I'll leave the change to the main thread.")
+    turn.done()
+
+
+def read_the_side_chat():
+    """A message that points at a side chat: reads it and goes on with what it says."""
+    side_chat = re.search(r'read_thread \{"thread_id":"([^"]+)"', prompt_now[0]).group(1)
+    turn = Turn("00000000-0000-4000-8000-00000051dec5")
+    call_motile(turn, "read_thread", {"thread_id": side_chat, "view": "activity"})
+    turn.text("I read the side chat. I'll switch `greet` to an f-string and add a test for an empty name.")
+    turn.done()
 
 
 def ask_another_account():
@@ -1624,15 +1652,16 @@ class Codex:
                 emit({"id": message["id"], "result": {"data": listed}})
             if method == "config/read":
                 emit({"id": message["id"], "result": {"config": {"model_reasoning_effort": None}, "origins": {}}})
-            if method in ("thread/start", "thread/resume"):
+            if method in ("thread/start", "thread/resume", "thread/fork"):
                 if not self.thread:
                     record(sys.argv[1:])
                 record({method: params})
-                if method == "thread/resume" and not session_exists(params["threadId"]):
+                if method != "thread/start" and not session_exists(params["threadId"]):
                     emit({"id": message["id"], "error": {"code": -32600, "message": "no rollout found for thread id"}})
                     continue
                 self.thread = params
-                self.thread_id = params.get("threadId") or new_session(self.THREAD)
+                forked = method == "thread/fork"
+                self.thread_id = (not forked and params.get("threadId")) or new_session(self.THREAD)
                 thread = {"id": self.thread_id}
                 emit({"id": message["id"], "result": {"thread": thread, "model": params.get("model") or "gpt-fake"}})
             if method == "thread/inject_items":
@@ -1666,7 +1695,7 @@ class Codex:
 
     METHODS = {"initialize", "account/read", "account/rateLimits/read", "account/rateLimitResetCredit/consume", "model/list",
                "skills/list", "config/read", "thread/start",
-               "thread/resume", "thread/inject_items", "turn/start", "turn/steer", "turn/interrupt",
+               "thread/resume", "thread/fork", "thread/inject_items", "turn/start", "turn/steer", "turn/interrupt",
                "thread/compact/start"}
 
     def limits(self):
@@ -2054,6 +2083,10 @@ def answer(prompt):
     if started and started.group(1) in names:
         return follow_skill(started.group(1), started.group(2).strip())
     scripted = next((turn for words, turn in SCRIPTED.items() if words in said), replay_fixture)
+    if "side chat beside the main thread" in prompt:
+        scripted = answer_on_the_side
+    if "points you at their side chat" in said:
+        scripted = read_the_side_chat
     try:
         scripted()
     except Preempted as preempted:

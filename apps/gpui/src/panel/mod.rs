@@ -1,5 +1,5 @@
 //! The panel beside the thread: the changes in its folder, its files, the files opened from
-//! either, the agents the thread started and its images and videos.
+//! either, the agents the thread started, its side chats and its images and videos.
 
 pub mod code_view;
 pub mod line_comment;
@@ -8,6 +8,7 @@ pub mod media;
 pub mod pull_request;
 pub mod pull_request_list;
 pub mod ricrac;
+pub mod side_chat;
 pub mod state;
 pub mod view;
 

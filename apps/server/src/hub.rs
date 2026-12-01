@@ -56,6 +56,7 @@ use crate::{
 };
 
 mod children;
+mod side_chats;
 mod threads;
 
 pub use children::{LONGEST_WAIT, WAIT};
@@ -315,6 +316,9 @@ struct Live {
     turn: Option<StartedTurn>,
     /// The agent didn't find the session it was to resume: the turn starts again with this prompt.
     retry: Option<String>,
+    /// The parent's session a new side chat's first turn goes on from, when the parent rested as it
+    /// started. Without it, the side chat is told what the parent said.
+    fork_from: Option<String>,
     /// What the thread's agents read threads with.
     mcp_token: Option<String>,
     /// The model the agent's session runs, as it said.
@@ -1427,8 +1431,8 @@ impl Hub {
         message: NewMessage,
         started_by: Option<String>,
     ) -> anyhow::Result<String> {
-        let NewMessage { text, attachments, now, context, message_id, by, sender } = message;
-        let uses = activity_uses(&thread_id, &new_thread, now, &context);
+        let NewMessage { text, attachments, now, context, message_id, by, sender, side_chats } = message;
+        let uses = activity_uses(&thread_id, &new_thread, now, &context, &side_chats);
         let text = text.trim().to_string();
         if text.is_empty() && attachments.is_empty() && context.is_none() {
             bail!("There is nothing to send.");
@@ -1470,8 +1474,17 @@ impl Hub {
                     Some(from) => Some(self.copied_history(from)?),
                     None => None,
                 };
-                let mut stored = self.new_thread(new_thread, &text, &attachments, None).await?;
+                let side_chat = match &new_thread.side_chat_of {
+                    Some(parent_id) => Some(self.side_chat_start(parent_id, &new_thread).await?),
+                    None => None,
+                };
+                let folder = side_chat.as_ref().map(|start| start.folder.clone());
+                let mut stored = self.new_thread(new_thread, &text, &attachments, folder).await?;
                 stored.started_by = started_by;
+                if let Some(start) = &side_chat {
+                    stored.thread.parent =
+                        Some(ThreadParent { thread_id: start.parent_id.clone(), tool_id: None, side: true });
+                }
                 if let Some((copied, _)) = &from {
                     stored.thread.title = copied.title.clone();
                     stored.title_source = TitleSource::Generated;
@@ -1485,11 +1498,13 @@ impl Hub {
                 if let Some((_, items)) = from {
                     live.take_history(&self.store, items)?;
                 }
+                live.fork_from = side_chat.and_then(|start| start.fork_from);
                 self.add_thread(live);
                 (thread_id, true)
             }
             (None, None) => bail!("No thread was given."),
         };
+        let side_chats = self.side_chat_mentions(&thread_id, &side_chats).await?;
         let mut live = self.live_or(&thread_id, "That thread no longer exists.").await?;
         if let Some(message_id) = &message_id
             && self.has_message(&live, message_id)?
@@ -1514,6 +1529,7 @@ impl Hub {
             notice: None,
             by,
             context,
+            side_chats,
         };
         // Continuing is a feature of its own, which its request keeps.
         if let Some(sender) = sender.as_ref().filter(|_| text != CONTINUE_PROMPT) {
@@ -2008,7 +2024,7 @@ impl Hub {
         if let Some(mut live) = self.live(thread_id).await {
             live.queued.retain(|queued| queued.notice.is_none());
         }
-        let children = self.descendants(thread_id);
+        let children = self.started_descendants(thread_id);
         for id in &children {
             let Some(mut child) = self.live(id).await else { continue };
             child.stored.reports = false;
@@ -2076,8 +2092,24 @@ impl Hub {
     }
 
     pub async fn update(&self, thread_id: &str, change: ThreadChange, by: Actor) -> anyhow::Result<()> {
+        let archives = change.archived.is_some();
+        let (was_archived, archived) = self.update_one(thread_id, change, by).await?;
+        if archives && was_archived != archived {
+            self.archive_side_chats(thread_id, was_archived, archived).await;
+        }
+        Ok(())
+    }
+
+    /// Changes the thread, and says when it was archived before and after.
+    async fn update_one(
+        &self,
+        thread_id: &str,
+        change: ThreadChange,
+        by: Actor,
+    ) -> anyhow::Result<(Option<f64>, Option<f64>)> {
         let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
         let live = &mut *live;
+        let was_archived = live.stored.thread.archived_at;
         if let Some(id) = change.agent_account.as_ref().filter(|id| **id != live.stored.thread.agent_account) {
             self.move_to_account(live, id)?;
             live.moved_by = by;
@@ -2166,7 +2198,7 @@ impl Hub {
         self.store.save_thread(&live.stored)?;
         self.announce(&live.stored.thread);
         self.refresh_context(live)?;
-        Ok(())
+        Ok((was_archived, live.stored.thread.archived_at))
     }
 
     /// Has the thread go on with another account, in the session it has where that account keeps
@@ -3595,6 +3627,9 @@ impl Hub {
     fn read_changes(self: &Arc<Self>, live: &mut Live) {
         let Some(item_id) = live.ended.take() else { return };
         let thread = &live.stored.thread;
+        if thread.side_chat_of().is_some() {
+            return;
+        }
         tokio::spawn(self.clone().record_changes(thread.id.clone(), thread.cwd.clone(), item_id));
     }
 
@@ -3805,7 +3840,7 @@ impl Hub {
 
     fn announce(&self, thread: &Thread) {
         let _ = self.list_updates.send(Message::ThreadUpsert { thread: thread.clone() });
-        if thread.parent.is_some() {
+        if thread.started_from().is_some() {
             let _ = self.children_changed.send(thread.id.clone());
         }
     }
@@ -3817,7 +3852,8 @@ impl Hub {
         }
         let thread = &live.stored.thread;
         let makes_worktree = live.stored.worktree.is_some() && !Path::new(&thread.cwd).is_dir();
-        if !makes_worktree && !git::in_repository(&thread.cwd) {
+        // A side chat keeps no snapshots: they would hold what its parent does in the same folder.
+        if !makes_worktree && (!git::in_repository(&thread.cwd) || thread.side_chat_of().is_some()) {
             return self.start_agent(live, prompt, false);
         }
         let preparing = self.clone().prepare_and_start(thread.id.clone(), thread.cwd.clone(), prompt, makes_worktree);
@@ -3858,8 +3894,29 @@ impl Hub {
             (Some(_), true) => Some(Range::After(session.seen_through)),
             (None, _) => Some(Range::Full),
         };
-        let handoff = match range {
-            Some(range) => {
+        let fork_from = live.fork_from.take();
+        let side_chat = match thread.side_chat_of() {
+            Some(parent_id) if session.session_id.is_none() => {
+                let items = self.store.items_since(&thread.id, 0)?;
+                let answered = |item: &Item| item.seq < message_seq && matches!(item.kind, ItemKind::Assistant { .. });
+                (!items.iter().any(answered)).then(|| (parent_id.to_string(), items))
+            }
+            _ => None,
+        };
+        let fork_from = fork_from.filter(|_| side_chat.is_some());
+        let handoff = match (side_chat, range) {
+            (Some((parent_id, items)), _) => {
+                let parent_items = match fork_from {
+                    Some(_) => None,
+                    None => Some(self.store.items_since(&parent_id, 0)?),
+                };
+                let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt);
+                match handoff::side_chat(&parent_id, parent_items.as_deref(), budget) {
+                    Ok(handoff) => Some(handoff),
+                    Err(handoff::NoRoom) => return self.end_without_agent(live, Some(NO_ROOM_FOR_HANDOFF.to_string())),
+                }
+            }
+            (None, Some(range)) => {
                 let items = self.store.items_since(&thread.id, 0)?;
                 let budget = self.handoff_budget(thread, &session, &items, message_seq, &prompt);
                 let mut built = handoff::build(&thread.id, &items, range, message_seq, budget);
@@ -3873,7 +3930,7 @@ impl Hub {
                     Err(handoff::NoRoom) => return self.end_without_agent(live, Some(NO_ROOM_FOR_HANDOFF.to_string())),
                 }
             }
-            None => None,
+            (None, None) => None,
         };
         live.stored.session_id = session.session_id.clone();
         let thread = &live.stored.thread;
@@ -3884,7 +3941,8 @@ impl Hub {
             model: thread.model.as_deref(),
             effort: thread.effort.as_deref(),
             access: thread.access,
-            session_id: live.stored.session_id.as_deref(),
+            session_id: fork_from.as_deref().or(live.stored.session_id.as_deref()),
+            fork: fork_from.is_some(),
             handoff: handoff.as_ref(),
             mcp: mcp.as_ref(),
             gateway_token: account.gateway.then_some(token.as_str()),
@@ -3940,8 +3998,9 @@ impl Hub {
     ) -> usize {
         let message = items.iter().find(|item| item.seq == message_seq).map(|item| &item.kind);
         let cost = match message {
-            Some(ItemKind::User { text, attachments, context, programs, .. }) => {
-                handoff::message_cost(&ui::told(text, context.as_ref(), programs), attachments)
+            Some(ItemKind::User { text, attachments, context, programs, side_chats, .. }) => {
+                let told = crate::side_chats::told(ui::told(text, context.as_ref(), programs), side_chats);
+                handoff::message_cost(&told, attachments)
             }
             _ => prompt.len(),
         };
@@ -4153,7 +4212,7 @@ impl Hub {
             tracing::error!(thread_id, "couldn't save a thread update: {error:#}");
         }
         self.read_changes(live);
-        if live.stored.thread.parent.is_some() {
+        if live.stored.thread.started_from().is_some() {
             let _ = self.children_changed.send(thread_id.to_string());
         }
         if was_running && !live.stored.thread.running {
@@ -4730,6 +4789,7 @@ impl Live {
             last_message_seq: None,
             turn: None,
             retry: None,
+            fork_from: None,
             mcp_token: None,
             told_ask: None,
             told_limit: false,
@@ -5202,12 +5262,12 @@ impl Live {
             Some(tally) => tally.steered(),
             None => self.tally = Some(Tally::new(starter_of(&queued), queued.by.device_key(), now())),
         }
-        let Queued { id, text, attachments, media, skills, notice, context, programs, by, .. } = queued;
+        let Queued { id, text, attachments, media, skills, notice, context, programs, by, side_chats, .. } = queued;
         let item = match notice {
             Some(notice) => self.new_item(id, ItemKind::Notice { notice, text }),
             None => {
                 self.note_skills(&skills);
-                let kind = ItemKind::User { text, attachments, skills, context, programs, by };
+                let kind = ItemKind::User { text, attachments, skills, context, programs, by, side_chats };
                 Item { media, ..self.new_item(id, kind) }
             }
         };
@@ -5628,6 +5688,8 @@ pub struct NewMessage {
     /// Given to the turn that runs at once, if the agent can take it.
     pub now: bool,
     pub context: Option<Value>,
+    /// The thread's side chats the message points the agent at.
+    pub side_chats: Vec<String>,
     /// The id the client gave it, which a message sent again is known by.
     pub message_id: Option<String>,
     pub by: Actor,
@@ -5723,6 +5785,7 @@ fn plain_message(text: String, by: Actor) -> Queued {
         by,
         context: None,
         programs: Vec::new(),
+        side_chats: Vec::new(),
     }
 }
 
@@ -5742,6 +5805,7 @@ fn activity_uses(
     new_thread: &Option<NewThread>,
     now: bool,
     context: &Option<Value>,
+    side_chats: &[String],
 ) -> Vec<motile_protocol::activity::Use> {
     motile_protocol::activity::uses(&Request::Send {
         thread_id: thread_id.clone(),
@@ -5751,6 +5815,7 @@ fn activity_uses(
         now,
         context: context.clone(),
         message_id: None,
+        side_chats: side_chats.to_vec(),
     })
 }
 
@@ -5758,8 +5823,8 @@ fn prompt(message: &Queued) -> String {
     if agents::compacts(&message.text, &message.attachments) {
         return agents::COMPACT.to_string();
     }
-    let text = ui::told(&message.text, message.context.as_ref(), &message.programs);
-    with_attachments(&text, &message.attachments)
+    let told = ui::told(&message.text, message.context.as_ref(), &message.programs);
+    with_attachments(&crate::side_chats::told(told, &message.side_chats), &message.attachments)
 }
 
 fn with_attachments(text: &str, attachments: &[String]) -> String {
@@ -6021,6 +6086,7 @@ mod tests {
             by: Actor::Unknown,
             context: Some(serde_json::json!(["User clicked: Book it", {"people": 4}])),
             programs: Vec::new(),
+            side_chats: Vec::new(),
         };
 
         assert_eq!(

@@ -215,6 +215,51 @@ class ModelsTest {
     }
 
     @Test
+    fun aSideChatIsItsParentsAndKeepsItWorkingWithoutBeingOneOfItsAgents() {
+        val sideChat = ThreadInfo(json("id" to "s", "server_id" to "s", "agent" to "claude", "parent" to mapOf("thread_id" to "p", "side" to true)))
+        assertEquals("p", sideChat.parentID)
+        assertEquals("p", sideChat.sideChatOf)
+        val started = ThreadInfo(json("id" to "c", "server_id" to "s", "agent" to "claude", "parent" to mapOf("thread_id" to "p")))
+        assertNull(started.sideChatOf)
+        val parent = ThreadInfo(json("id" to "p", "server_id" to "s", "agent" to "claude", "children" to mapOf("running" to 0, "side_chats_work" to true)))
+        assertEquals(ThreadSection.Working, parent.awakeSection)
+        assertFalse(parent.working)
+    }
+
+    @Test
+    fun aMessageShowsTheSideChatsItPointsAtAfterItsFiles() {
+        val files = listOf(mapOf("name" to "a.png", "media" to "m1"))
+        val mentions = listOf(mapOf("thread_id" to "s1", "title" to "Why clamp"))
+        val user = RowModel.parse(
+            json("id" to "u", "item" to "u", "kind" to "user", "text" to "go on", "attachments" to files, "side_chats" to mentions),
+        )?.kind as? RowModel.Kind.User
+        assertEquals(listOf(null, "s1"), user?.attachments?.map { it.sideChat })
+        val sideChat = user?.attachments?.last()
+        assertEquals("Why clamp", sideChat?.name)
+        assertFalse(sideChat?.pictured ?: true)
+        val queued = RowModel.parse(json("id" to "q", "item" to "q", "kind" to "queued", "text" to "go on", "side_chats" to mentions))?.kind as? RowModel.Kind.Queued
+        assertEquals(listOf("s1"), queued?.content?.attachments?.map { it.sideChat })
+    }
+
+    @Test
+    fun aSideChatStartsFromSideOrBtwAtTheStartOfAMessage() {
+        assertTrue(SideChats.asks("/side why clamp?"))
+        assertTrue(SideChats.asks("  /btw what is next"))
+        assertTrue(SideChats.asks("/side"))
+        assertFalse(SideChats.asks("/sidebar is broken"))
+        assertFalse(SideChats.asks("see /side"))
+    }
+
+    @Test
+    fun aMessageOnItsWayThatStartsASideChatSaysWhose() {
+        val newThread = mapOf("project_id" to "p", "side_chat_of" to "t")
+        val message = OutgoingMessage(json("id" to "m", "server_id" to "s", "thread_id" to "s1", "new_thread" to newThread, "text" to "why?"))
+        assertTrue(message.startsThread)
+        assertEquals("t", message.sideChatOf)
+        assertNull(OutgoingMessage(json("id" to "m", "server_id" to "s", "thread_id" to "t", "text" to "hi")).sideChatOf)
+    }
+
+    @Test
     fun anAgentsRowSaysWhatItRunsOnThenWhatItDoesOrElseItsWord() {
         fun agent(vararg extra: Pair<String, Any?>) = RowModel.parse(
             json("id" to "t1", "item" to "t1", "kind" to "agent", "title" to "Review", "state" to "waiting", "label" to "Needs approval", "flagged" to true, "started_at" to 1.0, *extra),

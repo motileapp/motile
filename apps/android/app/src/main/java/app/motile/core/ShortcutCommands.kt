@@ -101,7 +101,7 @@ fun AppStore.perform(command: String): Boolean {
         }
         "thread.steerQueuedMessage" -> {
             if (openThreadRemovedServer != null) return false
-            sendNow(activity.queued.firstOrNull()?.id ?: return false)
+            sendNow(activity.queued.firstOrNull()?.id ?: return false, selectedThread?.id ?: return false)
         }
         "thread.editQueuedMessage" -> {
             if (openThreadRemovedServer != null) return false

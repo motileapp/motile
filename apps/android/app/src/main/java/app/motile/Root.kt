@@ -38,6 +38,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.motile.commandpanel.CommandPanel
 import app.motile.core.AppStore
+import app.motile.core.LocalComposerScope
 import app.motile.core.Appearance
 import app.motile.core.EngagedWindow
 import app.motile.core.CustomSnooze
@@ -243,7 +244,7 @@ private fun Sheets(store: AppStore) {
                     is RootSheet.Panel -> CommandPanel(sheet.page)
                     RootSheet.Settings -> SettingsSheet()
                     RootSheet.Usage -> UsageSheet()
-                    RootSheet.ThreadSettings -> ThreadSettingsSheet()
+                    RootSheet.ThreadSettings -> CompositionLocalProvider(LocalComposerScope provides store.threadSettingsScope) { ThreadSettingsSheet() }
                     is RootSheet.Snooze -> CustomSnoozeSheet(sheet.snooze)
                     is RootSheet.SignIn -> SignInAgainSheet(sheet.request)
                     is RootSheet.ServerStats -> ServerStatsSheet(sheet.server)

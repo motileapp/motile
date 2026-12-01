@@ -267,6 +267,7 @@ struct RootView: View {
                     UsageSheet()
                 case .threadSettings:
                     ThreadSettingsSheet()
+                        .environment(\.composerScope, store.threadSettingsScope)
                 case .customSnooze(let snooze):
                     CustomSnoozeSheet(snooze: snooze)
                 case .signIn(let request):

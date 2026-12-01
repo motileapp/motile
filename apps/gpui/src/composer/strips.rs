@@ -19,8 +19,8 @@ use crate::models::{
     Project, Server, ThreadInfo, elapsed, interruption_detail, interruption_label, interruption_title, now,
 };
 use crate::panel::state::PanelTab;
-use crate::store::Store;
 use crate::store::usage::Resets;
+use crate::store::{ComposerScope, Store};
 use crate::theme::{self, ControlSize, IconSize, Radius, Surface, TextSize, colors};
 use crate::ui::control::{ControlIcon, ControlLabel};
 use crate::ui::dropdown::{backdrop, drop_from, light, over_content};
@@ -1045,7 +1045,7 @@ impl BranchPicker {
     }
 
     fn project(&self, cx: &App) -> Option<Project> {
-        self.store.read(cx).composer_project()
+        self.store.read(cx).composer_project(&ComposerScope::Main)
     }
 
     fn working(&self, cx: &App) -> bool {

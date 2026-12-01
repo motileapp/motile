@@ -240,9 +240,13 @@ final class AppStore {
     var composerPicker: ComposerPickerPart? {
         didSet {
             guard composerPicker == nil, oldValue != nil else { return }
-            composerFocus += 1
+            focusComposer(composerPickerScope)
         }
     }
+    /// The composer the picker opened from.
+    var composerPickerScope = ComposerScope.main
+    /// The composer whose thread the thread's settings sheet changes.
+    var threadSettingsScope = ComposerScope.main
     /// Whether the picker's access menu is open over it.
     var composerAccessOpen = false
     /// The row of the picker's models that ⌘1 to ⌘9 asked for, until the picker takes it.
@@ -323,6 +327,8 @@ final class AppStore {
     }
     /// The skills that fit the word being typed in the composer, and the one lit.
     var skillMenu: SkillMenu?
+    /// The composer the skill menu is of.
+    var skillMenuScope = ComposerScope.main
     let skillHighlight = Highlight()
     /// The skill the composer's text puts in place of the word typed, once.
     var skillPick: SkillPick?
@@ -497,8 +503,8 @@ final class AppStore {
     private(set) var mediaStorage: MediaStorage?
     /// The core's log, `client.log` in the data folder.
     private(set) var logFile: URL?
-    private var drafts: [String: String] = [:]
-    private var attachmentsByKey: [String: [Attachment]] = [:]
+    var drafts: [String: String] = [:]
+    var attachmentsByKey: [String: [Attachment]] = [:]
     /// The images and videos the viewer has open over the window.
     private(set) var viewing: Viewing?
     /// Told as soon as the viewer opens, so that it starts moving in the frame after the tap.
@@ -537,6 +543,10 @@ final class AppStore {
     let find = FindState()
     /// What the agent did that the right panel shows.
     @ObservationIgnored let agentTranscript = TranscriptModel()
+    /// The side chat the right panel shows.
+    var sideChat: SideChat?
+    /// The side chats each composer's message points at, by what the composer's text is kept under.
+    var sideChatMentions: [String: [SideChatMention]] = [:]
     @ObservationIgnored private var signInSession: SignInSession?
     @ObservationIgnored private let lifecycle = Lifecycle()
     @ObservationIgnored private let engagement = Engagement()
@@ -759,7 +769,11 @@ final class AppStore {
             let earlier = event.bool("earlier")
             let at = TranscriptPlace(json: event["at"] as? [String: Any])
             return { [weak self] in
-                guard let self, self.transcript.threadID == threadID else { return }
+                guard let self else { return }
+                if let sideChat = self.sideChat, sideChat.threadID == threadID {
+                    sideChat.transcript.apply(reset: reset, start: start, remove: remove, rows: rows, earlier: earlier, at: at)
+                }
+                guard self.transcript.threadID == threadID else { return }
                 self.transcript.apply(reset: reset, start: start, remove: remove, rows: rows, earlier: earlier, at: at)
                 if reset { self.restorePending() }
                 // Assigned only when it changes: every assignment makes the views that read it
@@ -802,7 +816,9 @@ final class AppStore {
             let (threadID, rowID) = (event.string("thread_id"), event.string("row_id"))
             let spans = event["spans"] as? [NSNumber] ?? []
             return { [weak self] in
-                guard let self, self.transcript.threadID == threadID else { return }
+                guard let self else { return }
+                if let sideChat = self.sideChat, sideChat.threadID == threadID { sideChat.transcript.apply(spans: spans, rowID: rowID) }
+                guard self.transcript.threadID == threadID else { return }
                 self.transcript.apply(spans: spans, rowID: rowID)
                 self.agentTranscript.apply(spans: spans, rowID: rowID)
             }
@@ -820,6 +836,7 @@ final class AppStore {
                 guard let self else { return }
                 if self.transcript.threadID == threadID { self.transcript.replace(rowID: rowID, with: remake) }
                 if self.agentTranscript.threadID == threadID { self.agentTranscript.replace(rowID: rowID, with: remake) }
+                if let sideChat = self.sideChat, sideChat.threadID == threadID { sideChat.transcript.replace(rowID: rowID, with: remake) }
             }
         case "ui_confirm":
             let confirm = ProgramConfirm(
@@ -830,7 +847,9 @@ final class AppStore {
             let threadID = event.string("thread_id")
             let live = event.bool("live")
             return { [weak self] in
-                guard let self, self.transcript.threadID == threadID else { return }
+                guard let self else { return }
+                if let sideChat = self.sideChat, sideChat.threadID == threadID { sideChat.transcript.setLive(live) }
+                guard self.transcript.threadID == threadID else { return }
                 self.transcript.setLive(live)
                 if self.agentTranscript.threadID == threadID { self.agentTranscript.setLive(live) }
             }
@@ -838,7 +857,12 @@ final class AppStore {
             let threadID = event.string("thread_id")
             let activity = Activity(json: event.object("activity") ?? [:], waiting: event.objects("waiting"), context: event.object("context"))
             return { [weak self] in
-                guard let self, self.transcript.threadID == threadID else { return }
+                guard let self else { return }
+                if let sideChat = self.sideChat, sideChat.threadID == threadID {
+                    if sideChat.activity != activity { sideChat.activity = activity }
+                    sideChat.transcript.setActivity(activity)
+                }
+                guard self.transcript.threadID == threadID else { return }
                 if self.activity != activity { self.activity = activity }
                 self.transcript.setActivity(activity)
             }
@@ -1017,6 +1041,7 @@ final class AppStore {
 
     /// The lists leave out the threads agents started, which their parents show.
     private func setThreads(_ new: [String: ThreadInfo]) {
+        defer { openSideChatThread() }
         let new = new.mapValues(shelved)
         threads = new.filter { $0.value.parentID == nil }
         startedThreads = new.filter { $0.value.parentID != nil }
@@ -1032,7 +1057,10 @@ final class AppStore {
     private func setThread(_ thread: ThreadInfo?, id: String) {
         let thread = thread.map(shelved)
         let before = anyThread(id)
-        defer { showSelectedThread() }
+        defer {
+            showSelectedThread()
+            if sideChat?.threadID == id { openSideChatThread() }
+        }
         guard (thread ?? before)?.parentID == nil else {
             startedThreads[id] = thread
             return
@@ -1234,6 +1262,11 @@ final class AppStore {
         threadProject ?? project(selectedDraft?.projectID)
     }
 
+    func composerProject(_ scope: ComposerScope) -> Project? {
+        guard scope.sideChat != nil else { return composerProject }
+        return composerThread(scope).flatMap { project($0.projectID) }
+    }
+
     /// The line over the thread's title: its project, its branch, and whether it starts in a new
     /// worktree.
     var composerProjectLine: [String]? {
@@ -1356,8 +1389,10 @@ final class AppStore {
     }
 
     /// The server the composer is talking to: the open thread's, or the open draft's project's.
-    var composerServer: Server? {
-        if let thread = selectedThread { return server(thread.serverID) }
+    var composerServer: Server? { composerServer(.main) }
+
+    func composerServer(_ scope: ComposerScope) -> Server? {
+        if let thread = composerThread(scope) { return server(thread.serverID) }
         return selectedDraft.flatMap(server(of:)) ?? servers.first
     }
 
@@ -1368,18 +1403,29 @@ final class AppStore {
 
     /// The models the composer offers. An open thread on a server from before accounts stays
     /// with its agent.
-    var composerModels: [ModelInfo] {
-        let models = composerServer?.models ?? []
-        guard let thread = selectedThread, composerServer?.switchesAccounts != true else { return models }
+    var composerModels: [ModelInfo] { composerModels(.main) }
+
+    func composerModels(_ scope: ComposerScope) -> [ModelInfo] {
+        let server = composerServer(scope)
+        let models = server?.models ?? []
+        guard let thread = composerThread(scope), server?.switchesAccounts != true else { return models }
         return models.filter { $0.agent == thread.agent }
     }
 
     /// The model of the thread or the draft, as its account lists it, or the first one offered.
-    var composerModel: ModelInfo? {
-        let id = selectedThread.map { $0.model } ?? selectedDraft?.model
-        let agent = selectedThread?.agent
-        let accountID = selectedThread.map { $0.agentAccount } ?? selectedDraft?.agentAccount
-        return Server.model(id, account: accountID, among: composerModels.filter { agent == nil || $0.agent == agent })
+    var composerModel: ModelInfo? { composerModel(.main) }
+
+    func composerModel(_ scope: ComposerScope) -> ModelInfo? {
+        let thread = composerThread(scope)
+        let id = thread.map { $0.model } ?? composerDraft(scope)?.model
+        let agent = thread?.agent
+        let models = composerModels(scope).filter { agent == nil || $0.agent == agent }
+        return Server.model(id, account: composerAccountID(scope), among: models)
+    }
+
+    /// The account the composer's thread or draft works with, by id.
+    private func composerAccountID(_ scope: ComposerScope) -> String? {
+        composerThread(scope).map { $0.agentAccount } ?? composerDraft(scope)?.agentAccount
     }
 
     /// The agent a draft starts with: its model's, or its server's first model's.
@@ -1390,43 +1436,46 @@ final class AppStore {
 
     /// The accounts the composer offers the models of, each agent's that a new thread
     /// would start on first.
-    var composerAccounts: [AgentAccount] {
-        let agents = Set(composerModels.map(\.agent))
-        let order = composerServer?.accountsByRoom ?? []
+    var composerAccounts: [AgentAccount] { composerAccounts(.main) }
+
+    func composerAccounts(_ scope: ComposerScope) -> [AgentAccount] {
+        let server = composerServer(scope)
+        let agents = Set(composerModels(scope).map(\.agent))
+        let order = server?.accountsByRoom ?? []
         let place = { (account: AgentAccount) in order.firstIndex(of: account.id) ?? order.count }
         return Agent.allCases.filter(agents.contains).flatMap { agent in
-            (composerServer?.accounts(of: agent) ?? []).enumerated()
+            (server?.accounts(of: agent) ?? []).enumerated()
                 .sorted { (place($0.element), $0.offset) < (place($1.element), $1.offset) }
                 .map(\.element)
         }
     }
 
     /// The account of the composer's model's agent the thread works with.
-    var composerAccount: AgentAccount? {
-        guard let model = composerModel else { return nil }
-        let id = selectedThread.map { $0.agentAccount } ?? selectedDraft?.agentAccount
-        return composerServer?.account(id, of: model.agent)
+    var composerAccount: AgentAccount? { composerAccount(.main) }
+
+    func composerAccount(_ scope: ComposerScope) -> AgentAccount? {
+        guard let model = composerModel(scope) else { return nil }
+        return composerServer(scope)?.account(composerAccountID(scope), of: model.agent)
     }
 
     /// The model the composer shows, with the account when its agent has more than one.
-    var composerModelLabel: String {
-        guard let model = composerModel else { return "No agent" }
-        let accountID = selectedThread.map { $0.agentAccount } ?? selectedDraft?.agentAccount
-        return composerServer?.label(of: model, account: accountID) ?? model.shortName
+    var composerModelLabel: String { composerModelLabel(.main) }
+
+    func composerModelLabel(_ scope: ComposerScope) -> String {
+        guard let model = composerModel(scope) else { return "No agent" }
+        return composerServer(scope)?.label(of: model, account: composerAccountID(scope)) ?? model.shortName
     }
 
     /// The composer's model runs through the gateway.
-    var composerProxied: Bool {
-        guard let model = composerModel else { return false }
-        let accountID = selectedThread.map { $0.agentAccount } ?? selectedDraft?.agentAccount
-        return composerServer?.runsThroughGateway(accountID, of: model.agent) ?? false
+    func composerProxied(_ scope: ComposerScope) -> Bool {
+        guard let model = composerModel(scope) else { return false }
+        return composerServer(scope)?.runsThroughGateway(composerAccountID(scope), of: model.agent) ?? false
     }
 
     /// The composer's model runs on one of the gateway's accounts it is pinned to.
-    var composerPinned: Bool {
-        guard let model = composerModel else { return false }
-        let accountID = selectedThread.map { $0.agentAccount } ?? selectedDraft?.agentAccount
-        return composerServer?.runsPinned(accountID, of: model.agent) ?? false
+    func composerPinned(_ scope: ComposerScope) -> Bool {
+        guard let model = composerModel(scope) else { return false }
+        return composerServer(scope)?.runsPinned(composerAccountID(scope), of: model.agent) ?? false
     }
 
     /// The thread's model as the composer shows it, with the account when its agent has more than one.
@@ -1446,30 +1495,41 @@ final class AppStore {
     /// What the composer's model menu lists: each account with its agent's models, titled with
     /// its agent's name, and named when its agent has more than one.
     /// The Gateway account goes unnamed, as the gateway's symbol follows its title.
-    var composerChoices: [(title: String, name: String?, account: AgentAccount, models: [ModelInfo])] {
-        composerAccounts.map { account in
-            let several = (composerServer?.accounts(of: account.agent).count ?? 0) > 1
+    func composerChoices(_ scope: ComposerScope) -> [(title: String, name: String?, account: AgentAccount, models: [ModelInfo])] {
+        let (server, models) = (composerServer(scope), composerModels(scope))
+        return composerAccounts(scope).map { account in
+            let several = (server?.accounts(of: account.agent).count ?? 0) > 1
             let name = several && !account.gateway ? account.name : nil
-            return (account.agent.name, name, account, composerModels.filter { $0.runs(under: account) })
+            return (account.agent.name, name, account, models.filter { $0.runs(under: account) })
         }
     }
 
     /// The effort the thread or the draft runs at: "" where the agent applies its own default.
-    var composerEffort: String? {
-        let effort = selectedThread.map { $0.effort } ?? selectedDraft?.effort
-        guard let model = composerModel, !model.efforts.isEmpty else { return nil }
+    var composerEffort: String? { composerEffort(.main) }
+
+    func composerEffort(_ scope: ComposerScope) -> String? {
+        let effort = composerThread(scope).map { $0.effort } ?? composerDraft(scope)?.effort
+        guard let model = composerModel(scope), !model.efforts.isEmpty else { return nil }
         if let effort, model.efforts.contains(effort) { return effort }
         return model.defaultEffort ?? ""
     }
 
-    var composerAccess: Access { selectedThread?.access ?? selectedDraft?.access ?? .full }
+    var composerAccess: Access { composerAccess(.main) }
 
-    /// How much of its context window the open thread's agent session takes, once it has one.
-    var composerContextFill: ContextFill { (selectedThread == nil ? nil : activity.context) ?? .empty }
+    func composerAccess(_ scope: ComposerScope) -> Access {
+        composerThread(scope)?.access ?? composerDraft(scope)?.access ?? .full
+    }
+
+    /// How much of its context window the thread's agent session takes, once it has one.
+    func composerContextFill(_ scope: ComposerScope) -> ContextFill {
+        (composerThread(scope) == nil ? nil : composerActivity(scope).context) ?? .empty
+    }
 
     /// The context window the thread or the draft runs with, when its model offers more than one.
-    var composerContext: ModelContext? {
-        composerModel?.context(selectedThread.map { $0.model } ?? selectedDraft?.model)
+    var composerContext: ModelContext? { composerContext(.main) }
+
+    func composerContext(_ scope: ComposerScope) -> ModelContext? {
+        composerModel(scope)?.context(composerThread(scope).map { $0.model } ?? composerDraft(scope)?.model)
     }
 
     /// What the composer's text and attachments are kept under: the open draft or thread.
@@ -1494,7 +1554,7 @@ final class AppStore {
 
     var attachments: [Attachment] { attachmentsByKey[draftKey] ?? [] }
 
-    private func setText(_ text: String, for key: String) {
+    func setText(_ text: String, for key: String) {
         drafts[key] = text.isEmpty ? nil : text
         defaults.set(drafts, forKey: "drafts")
     }
@@ -2736,10 +2796,18 @@ final class AppStore {
         var command: JSON = ["text": text, "attachments": paths, "shown": OutgoingMessage.shown(shown)]
         let existing = selectedThread
         let steers = existing != nil && (defaults.object(forKey: AppStore.steersKey) as? Bool ?? AppStore.steersByDefault) != alternate
+        if let thread = existing, startsSideChats, AppStore.asksOnTheSide(text) {
+            return askOnTheSide(command, in: thread, key: key)
+        }
         if let thread = existing {
             command["server_id"] = thread.serverID
             command["thread_id"] = thread.id
             command["now"] = steers
+            let mentions = sideChatMentions[key] ?? []
+            if !mentions.isEmpty {
+                command["side_chats"] = mentions.map(\.threadID)
+                sideChatMentions[key] = nil
+            }
         } else {
             guard let draft = selectedDraft, let project = project(draft.projectID), let model = composerModel else {
                 errorMessage = "No agent is installed. Install Claude Code or Codex on your server and try again."
@@ -2793,6 +2861,27 @@ final class AppStore {
             )
             self.putBack(message, attachments: attached)
             self.errorMessage = error.message
+        }
+    }
+
+    /// Starts a side chat of the thread with what is written after `/side` or `/btw`, and the files
+    /// attached, and shows it beside the thread.
+    private func askOnTheSide(_ command: JSON, in thread: ThreadInfo, key: String) {
+        var command = command
+        command["server_id"] = thread.serverID
+        command["thread_id"] = thread.id
+        let (text, attached) = (draft, attachments)
+        draft = ""
+        attachmentsByKey[key] = nil
+        core.send("send", command) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let answer): self.openStartedSideChat(answer)
+            case .failure(let error):
+                self.setText(text, for: key)
+                self.attachmentsByKey[key] = attached.isEmpty ? nil : attached
+                self.errorMessage = error.message
+            }
         }
     }
 
@@ -2948,7 +3037,8 @@ final class AppStore {
     /// Allows or refuses a tool call the agent waits with. `answers` is what was chosen, by
     /// question, when the call asks questions.
     func answer(_ approval: Approval, allow: Bool, answers: [String: String] = [:]) {
-        guard let thread = selectedThread, !onRemovedServer(thread) else { return }
+        let ofSideChat = sideChat.flatMap { $0.activity.approvals.contains { $0.id == approval.id } ? anyThread($0.threadID) : nil }
+        guard let thread = ofSideChat ?? selectedThread, !onRemovedServer(thread) else { return }
         let answer: JSON = ["type": "answer", "thread_id": thread.id, "approval_id": approval.id, "allow": allow, "answers": answers]
         request(thread.serverID, answer)
         questionAnswers[approval.id] = nil
@@ -2974,14 +3064,16 @@ final class AppStore {
     }
 
     /// Gives the agent a queued message now, in the turn that runs.
-    func sendNow(queued messageID: String) {
-        guard let thread = selectedThread, !onRemovedServer(thread) else { return }
+    func sendNow(queued messageID: String, in threadID: String? = nil) {
+        guard let thread = threadID.flatMap(anyThread) ?? selectedThread, !onRemovedServer(thread) else { return }
         request(thread.serverID, ["type": "send_queued", "thread_id": thread.id, "message_id": messageID])
     }
 
     /// Takes a queued message back into the composer of its thread, after what is written there.
-    func takeBack(queued messageID: String) {
-        guard let thread = selectedThread, !onRemovedServer(thread), let message = activity.queued.first(where: { $0.id == messageID }) else {
+    func takeBack(queued messageID: String, in threadID: String? = nil) {
+        let queued = threadID != nil && threadID == sideChat?.threadID ? sideChat?.activity.queued ?? [] : activity.queued
+        guard let thread = threadID.flatMap(anyThread) ?? selectedThread, !onRemovedServer(thread),
+              let message = queued.first(where: { $0.id == messageID }) else {
             return
         }
         let key = thread.id
@@ -3009,10 +3101,10 @@ final class AppStore {
 
     /// Has the thread or the draft work with `model` under `account`. A thread that moves to an
     /// account without its session goes on in a new one, which is told what was said.
-    func setModel(_ model: ModelInfo, account: AgentAccount) {
-        let label = composerContext?.label
+    func setModel(_ model: ModelInfo, account: AgentAccount, in scope: ComposerScope = .main) {
+        let label = composerContext(scope)?.label
         let id = (model.contexts.first { $0.label == label } ?? model.context(nil))?.model ?? model.id
-        guard let thread = selectedThread else {
+        guard let thread = composerThread(scope) else {
             updateDraft {
                 $0.model = id
                 $0.agentAccount = account.id
@@ -3022,7 +3114,7 @@ final class AppStore {
         let effort = thread.effort.flatMap { model.efforts.contains($0) ? $0 : nil }
         var change: JSON = ["model": id, "effort": effort ?? ""]
         if account.id != thread.agentAccount { change["agent_account"] = account.id }
-        update(thread, change) {
+        update(thread, change, in: scope) {
             $0.model = id
             $0.effort = effort
             $0.agent = model.agent
@@ -3046,28 +3138,34 @@ final class AppStore {
     }
 
     /// Has the thread or the draft run its model with the context window.
-    func setContext(_ context: ModelContext) {
-        guard let thread = selectedThread else {
+    func setContext(_ context: ModelContext, in scope: ComposerScope = .main) {
+        guard let thread = composerThread(scope) else {
             updateDraft { $0.model = context.model }
             return
         }
-        update(thread, ["model": context.model]) { $0.model = context.model }
+        update(thread, ["model": context.model], in: scope) { $0.model = context.model }
     }
 
-    func setEffort(_ effort: String) {
-        guard let thread = selectedThread else {
+    func setEffort(_ effort: String, in scope: ComposerScope = .main) {
+        guard let thread = composerThread(scope) else {
             updateDraft { $0.effort = effort }
             return
         }
-        update(thread, ["effort": effort]) { $0.effort = effort }
+        update(thread, ["effort": effort], in: scope) { $0.effort = effort }
     }
 
-    func setAccess(_ access: Access) {
-        guard let thread = selectedThread else {
+    func setAccess(_ access: Access, in scope: ComposerScope = .main) {
+        guard let thread = composerThread(scope) else {
             updateDraft { $0.access = access }
             return
         }
-        update(thread, ["access": access.rawValue]) { $0.access = access }
+        update(thread, ["access": access.rawValue], in: scope) { $0.access = access }
+    }
+
+    /// Changes the composer's thread: a side chat that hasn't started keeps the change until its first message.
+    private func update(_ thread: ThreadInfo, _ change: JSON, in scope: ComposerScope, locally: (inout ThreadInfo) -> Void) {
+        guard let sideChat = scope.sideChat, anyThread(sideChat.threadID) == nil else { return update(thread, change, locally: locally) }
+        locally(&sideChat.settings)
     }
 
     /// Archives threads or brings them back. A thread that is working or monitoring can't be
@@ -3264,7 +3362,7 @@ final class AppStore {
         })
     }
 
-    private func request(_ serverID: String, _ request: JSON, done: (() -> Void)? = nil, failed: (() -> Void)? = nil) {
+    func request(_ serverID: String, _ request: JSON, done: (() -> Void)? = nil, failed: (() -> Void)? = nil) {
         core.send("request", ["server_id": serverID, "request": request]) { [weak self] result in
             switch result {
             case .success: done?()
@@ -3279,15 +3377,15 @@ final class AppStore {
 
     /// Adds the files to what is being written and starts sending them to its server, so they
     /// are there when the message is sent.
-    func attach(_ urls: [URL]) {
-        guard let server = composerServer, !server.removed else { return }
-        let key = draftKey
-        for url in urls where url.isFileURL && !attachments.contains(where: { $0.file == url }) {
+    func attach(_ urls: [URL], in scope: ComposerScope = .main) {
+        guard let server = composerServer(scope), !server.removed else { return }
+        let key = composerKey(scope)
+        for url in urls where url.isFileURL && !attachments(scope).contains(where: { $0.file == url }) {
             let attachment = Attachment(file: url, serverID: server.id)
             attachmentsByKey[key, default: []].append(attachment)
             upload(attachment.id)
         }
-        composerFocus += 1
+        focusComposer(scope)
     }
 
     /// Puts an image marked up in the viewer in the composer, in the place of the attachment it was
@@ -3311,11 +3409,11 @@ final class AppStore {
     }
 
     /// Shows a picked photo or video at once, before the photo library has written its file.
-    func prepareAttachment(video: Bool) -> String? {
-        guard let server = composerServer, !server.removed else { return nil }
+    func prepareAttachment(in scope: ComposerScope = .main, video: Bool) -> String? {
+        guard let server = composerServer(scope), !server.removed else { return nil }
         let attachment = Attachment(preparing: video, serverID: server.id)
-        attachmentsByKey[draftKey, default: []].append(attachment)
-        composerFocus += 1
+        attachmentsByKey[composerKey(scope), default: []].append(attachment)
+        focusComposer(scope)
         return attachment.id
     }
 
@@ -3342,11 +3440,12 @@ final class AppStore {
     }
 
     func removeAttachment(_ id: String) {
-        if case .uploading = attachments.first(where: { $0.id == id })?.state {
+        guard let key = attachmentsByKey.first(where: { $0.value.contains { $0.id == id } })?.key else { return }
+        if case .uploading = attachmentsByKey[key]?.first(where: { $0.id == id })?.state {
             core.send("cancel_upload", ["key": id])
         }
-        attachmentsByKey[draftKey]?.removeAll { $0.id == id }
-        if attachmentsByKey[draftKey]?.isEmpty == true { attachmentsByKey[draftKey] = nil }
+        attachmentsByKey[key]?.removeAll { $0.id == id }
+        if attachmentsByKey[key]?.isEmpty == true { attachmentsByKey[key] = nil }
     }
 
     func retryAttachment(_ id: String) {

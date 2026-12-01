@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.motile.LocalStore
 import app.motile.core.AppStore
+import app.motile.core.ComposerScope
 import app.motile.core.SkillMenuKey
 import app.motile.core.SkillPick
 import app.motile.core.readSkillMenu
@@ -100,7 +101,7 @@ object ComposerText {
  * delete takes it whole.
  */
 @Stable
-class ComposerTextModel(private val store: AppStore) {
+class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = ComposerScope.Main) {
     val state = TextFieldState()
     var chips by mutableStateOf(emptyList<ChipRange>())
         private set
@@ -138,9 +139,9 @@ class ComposerTextModel(private val store: AppStore) {
 
     /** Keeps the store's draft as the text is, and makes chips of what was just finished. */
     fun changed(text: String) {
-        if (key == store.draftKey && text != synced) {
+        if (key == store.composerKey(scope) && text != synced) {
             synced = text
-            store.draft = text
+            store.setDraft(text, scope)
             store.engagement.interacted()
         }
         val wasPasted = pasted
@@ -157,7 +158,7 @@ class ComposerTextModel(private val store: AppStore) {
         val before = if (!focused || !selection.collapsed) "" else masked(text).substring(0, min(selection.start, text.length))
         if (before == reported) return
         reported = before
-        store.readSkillMenu(before)
+        store.readSkillMenu(before, scope)
     }
 
     /** Types the text where the cursor is, as a keyboard does. */
@@ -166,12 +167,19 @@ class ComposerTextModel(private val store: AppStore) {
         replace(selection.min, selection.max, typed)
     }
 
-    /** Puts the picked skill in place of the word typed before the cursor. */
+    /** Puts the picked skill in place of the word typed before the cursor. A command is written as it is, and a side chat goes to the composer's chips instead. */
     fun put(pick: SkillPick?) {
         if (pick == null || pick.id == picked) return
         picked = pick.id
+        if (store.skillMenuScope != scope) return
         val text = state.text.toString()
         val word = skillWord(masked(text), state.selection.start) ?: return
+        pick.sideChat?.let { sideChat ->
+            replace(word.first, word.last + 1, "")
+            store.selectedThread?.let { store.sideChats.addToChat(sideChat, it.id) }
+            return
+        }
+        if (pick.command) return replace(word.first, word.last + 1, "/${pick.name} ")
         val written = "$" + pick.name
         replace(word.first, word.last + 1, "$written ")
         chips = chips + ChipRange(word.first, written, pick.name, pick.label)
@@ -189,7 +197,7 @@ class ComposerTextModel(private val store: AppStore) {
     private fun chipify(atEnd: Boolean) {
         val asked = state.text.toString()
         if (!asked.contains('$')) return
-        store.readSkillSpans(asked) { spans ->
+        store.readSkillSpans(asked, scope) { spans ->
             if (state.text.toString() != asked) return@readSkillSpans
             val made = chips(asked)
             val ended = spans.filter { span ->
@@ -218,7 +226,7 @@ class ComposerTextModel(private val store: AppStore) {
             this.changes.getOriginalRange(index) to this.changes.getRange(index).length
         }
         if (edits.any { (removed, length) -> length - removed.length > 1 }) pasted = true
-        if (typedNewLine() && store.skillMenuTakesKeys) {
+        if (typedNewLine() && store.skillMenuTakesKeys(scope)) {
             revertAllChanges()
             store.skillKey(SkillMenuKey.Pick) { insert("\n") }
             return@InputTransformation
@@ -289,7 +297,7 @@ fun ComposerTextField(model: ComposerTextModel, placeholder: String, focusReques
     val layout = remember { arrayOfNulls<() -> TextLayoutResult?>(1) }
 
     LaunchedEffect(model) {
-        snapshotFlow { store.draftKey to store.draft }.collect { (key, draft) -> model.load(key, draft) }
+        snapshotFlow { store.composerKey(model.scope) to store.draft(model.scope) }.collect { (key, draft) -> model.load(key, draft) }
     }
     LaunchedEffect(model) {
         snapshotFlow { model.state.text.toString() }.collect { model.changed(it) }
@@ -306,8 +314,8 @@ fun ComposerTextField(model: ComposerTextModel, placeholder: String, focusReques
             .semantics { contentDescription = "Message" }
             .focusRequester(focusRequester)
             .onFocusChanged { model.focused = it.isFocused }
-            .onPreviewKeyEvent { store.composerKey(it, model) }
-            .contentReceiver(PastedImages(store)),
+            .onPreviewKeyEvent { store.composerKeyPress(it, model) }
+            .contentReceiver(PastedImages(store, model.scope)),
         textStyle = style,
         inputTransformation = model.keeper,
         outputTransformation = output,
@@ -342,18 +350,18 @@ private val menuKeys = setOf(Key.Enter, Key.NumPadEnter, Key.Tab, Key.DirectionU
  * What the composer does with a key, ahead of the text: Enter of a keyboard with keys sends, and the skills' menu takes its keys while it
  * is open or on its way. Enter picks from it, or with no skill to pick sends, or starts a new line from the on-screen keyboard.
  */
-private fun AppStore.composerKey(event: KeyEvent, model: ComposerTextModel): Boolean {
+private fun AppStore.composerKeyPress(event: KeyEvent, model: ComposerTextModel): Boolean {
     if (event.isShiftPressed || event.isAltPressed || event.isCtrlPressed || event.isMetaPressed) return false
     val native = event.nativeKeyEvent
     val screenKey = native.deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD || native.flags and AndroidKeyEvent.FLAG_SOFT_KEYBOARD != 0
     if (event.key in menuKeys) model.readMenu()
-    val menuOpen = skillMenuTakesKeys
+    val menuOpen = skillMenuTakesKeys(model.scope)
     val action: () -> Unit = when (event.key) {
         Key.Enter, Key.NumPadEnter -> when {
             menuOpen && screenKey -> ({ skillKey(SkillMenuKey.Pick) { model.insert("\n") } })
             screenKey -> return false
-            menuOpen -> ({ skillKey(SkillMenuKey.Pick) { send() } })
-            else -> ({ send() })
+            menuOpen -> ({ skillKey(SkillMenuKey.Pick) { send(model.scope) } })
+            else -> ({ send(model.scope) })
         }
         Key.Tab -> if (menuOpen) ({ skillKey(SkillMenuKey.Pick) }) else return false
         Key.DirectionUp -> if (menuOpen) ({ skillKey(SkillMenuKey.Up) }) else return false
@@ -366,7 +374,7 @@ private fun AppStore.composerKey(event: KeyEvent, model: ComposerTextModel): Boo
 }
 
 /** A copied image is attached; anything else is pasted as text. */
-private class PastedImages(private val store: AppStore) : ReceiveContentListener {
+private class PastedImages(private val store: AppStore, private val scope: ComposerScope) : ReceiveContentListener {
     override fun onReceive(transferableContent: TransferableContent): TransferableContent? {
         if (!transferableContent.hasMediaType(MediaType.Image)) return transferableContent
         val images = mutableListOf<ClipData.Item>()
@@ -378,7 +386,7 @@ private class PastedImages(private val store: AppStore) : ReceiveContentListener
         if (images.isEmpty()) return rest
         attaching.launch {
             val files = images.mapNotNull { item -> savePasted(item) }
-            withContext(Dispatchers.Main) { store.attach(files) }
+            withContext(Dispatchers.Main) { store.attach(files, scope) }
         }
         return rest
     }

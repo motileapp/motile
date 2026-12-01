@@ -346,14 +346,14 @@ mod tests {
         let long_ago = Thread { turn_ended_at: Some(1.0), ..thread("o", "Long ago") };
         let child = Thread {
             running: true,
-            parent: Some(motile_protocol::wire::ThreadParent { thread_id: "r".into(), tool_id: None }),
+            parent: Some(motile_protocol::wire::ThreadParent { thread_id: "r".into(), tool_id: None, side: false }),
             ..thread("c", "Child")
         };
         let archived = Thread { running: true, archived_at: Some(5.0), ..thread("a", "Archived") };
         let delegated = Thread { turn_ended_at: Some(950.0), updated_at: 2.0, ..thread("d", "Delegates") };
         let delegate = Thread {
             running: true,
-            parent: Some(motile_protocol::wire::ThreadParent { thread_id: "d".into(), tool_id: None }),
+            parent: Some(motile_protocol::wire::ThreadParent { thread_id: "d".into(), tool_id: None, side: false }),
             ..thread("dc", "Delegate")
         };
         let threads = [ended, long_ago, child, archived, working, waiting, delegated, delegate];

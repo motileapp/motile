@@ -1,10 +1,11 @@
 import SwiftUI
 
 /// Puts the transcript in SwiftUI and joins it to one of the store's transcript models: the open
-/// thread's, or that of an agent the thread started.
+/// thread's, that of an agent the thread started, or that of the side chat the panel shows.
 struct TranscriptRepresentable {
     let store: AppStore
     var ofAgent = false
+    var sideChat: SideChat?
     /// The height of what covers the top of the transcript.
     var topInset: CGFloat = 0
     /// The height of what floats over the end of the transcript.
@@ -12,18 +13,20 @@ struct TranscriptRepresentable {
     /// How far up from its bottom the transcript fades out.
     var bottomFade: CGFloat = 0
 
-    private var model: TranscriptModel { ofAgent ? store.agentTranscript : store.transcript }
+    private var model: TranscriptModel { sideChat?.transcript ?? (ofAgent ? store.agentTranscript : store.transcript) }
+    /// The thread the transcript's queued messages and side chats are of, when it isn't the open one.
+    private var besideThread: String? { sideChat?.threadID }
 
     private func make(_ coordinator: Coordinator) -> TranscriptView {
         let view = TranscriptView()
-        let (store, model) = (store, model)
-        view.startedBy = ofAgent ? nil : store.parentThread?.id
+        let (store, model, besideThread) = (store, model, besideThread)
+        view.startedBy = ofAgent || sideChat != nil ? nil : store.parentThread?.id
         view.topInset = topInset
         view.findCover = findCover
         view.topTaken = findCover > 0 || store.openToast != nil || store.showsFinding
         view.bottomInset = bottomInset
         view.bottomFade = bottomFade
-        view.measuresAhead = !ofAgent
+        view.measuresAhead = !ofAgent && sideChat == nil
         view.onNeedHighlight = { rowIDs in
             guard let threadID = model.threadID else { return }
             store.core.send("highlight", ["thread_id": threadID, "row_ids": rowIDs])
@@ -37,10 +40,15 @@ struct TranscriptRepresentable {
         view.onCancelFetch = { id in store.cancelMedia(id) }
         view.onViewMedia = { media, index in store.view(media, at: index) }
         view.onExpandPage = { page in store.expand(page) }
-        view.onSendQueued = { messageID in store.sendNow(queued: messageID) }
-        view.onCancelQueued = { messageID in store.takeBack(queued: messageID) }
-        view.onOpenAgent = { itemID in store.rightPanel.showAgent(itemID) }
+        view.onSendQueued = { messageID in store.sendNow(queued: messageID, in: besideThread) }
+        view.onCancelQueued = { messageID in store.takeBack(queued: messageID, in: besideThread) }
+        view.onOpenAgent = { itemID in
+            // An agent a side chat's agent started shows in the side chat's place, opened as a thread.
+            if let besideThread { store.openSideChatAsThread(besideThread) }
+            store.rightPanel.showAgent(itemID)
+        }
         view.onOpenThread = { threadID in store.openStartedThread(threadID) }
+        view.onOpenSideChat = { threadID in store.openSideChat(threadID) }
         view.onRevealed = { rowID in store.revealed(rowID: rowID) }
         view.makeSenderCard = { avatar, sender in
             AnyView(SenderCard(avatar: avatar, sender: sender, threadID: model.threadID ?? "").environment(store))
@@ -92,7 +100,7 @@ struct TranscriptRepresentable {
     }
 
     private func update(_ view: TranscriptView) {
-        view.startedBy = ofAgent ? nil : store.parentThread?.id
+        view.startedBy = ofAgent || sideChat != nil ? nil : store.parentThread?.id
         view.topInset = topInset
         view.findCover = findCover
         view.topTaken = findCover > 0 || store.openToast != nil || store.showsFinding
@@ -100,7 +108,7 @@ struct TranscriptRepresentable {
         view.bottomFade = bottomFade
     }
 
-    private var findCover: CGFloat { !ofAgent && store.find.shown ? FindBar.cover : 0 }
+    private var findCover: CGFloat { !ofAgent && sideChat == nil && store.find.shown ? FindBar.cover : 0 }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -114,8 +122,9 @@ extension View {
     /// the safe area of `edges`, the keyboard too: it lifts the composer and leaves the
     /// transcript as tall as it was. The transcript leaves room for the composer and fades out
     /// from the middle of its box down to its own bottom, wherever the two are.
-    /// With `ofAgent` it is the transcript of the agent shown in the thread's place.
-    func transcriptBehind(of store: AppStore, ofAgent: Bool = false, shown: Bool, under edges: Edge.Set) -> some View {
+    /// With `ofAgent` it is the transcript of the agent shown in the thread's place, with
+    /// `sideChat` the side chat's.
+    func transcriptBehind(of store: AppStore, ofAgent: Bool = false, sideChat: SideChat? = nil, shown: Bool, under edges: Edge.Set) -> some View {
         backgroundPreferenceValue(ComposerPlace.self) { place in
             if shown {
                 GeometryReader { safe in
@@ -124,6 +133,7 @@ extension View {
                             TranscriptRepresentable(
                                 store: store,
                                 ofAgent: ofAgent,
+                                sideChat: sideChat,
                                 topInset: edges.contains(.top) ? safe.safeAreaInsets.top : 0,
                                 bottomInset: place.room.map {
                                     proxy.size.height - proxy[$0].minY + TranscriptView.composerGap - TranscriptView.overlayGap

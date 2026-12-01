@@ -74,6 +74,9 @@ pub struct RowContext {
     pub removed: bool,
     /// The thread whose rows these are, which a program's events go to.
     pub thread_id: Option<String>,
+    /// The side chat these rows are of, which opens in the thread's place to show what only the
+    /// thread's place shows: an agent's work, a turn's changes.
+    pub side_chat: Option<String>,
     /// What finding in the thread found, by row.
     pub found: Rc<HashMap<String, Marks>>,
 }
@@ -1056,6 +1059,8 @@ fn queued_row(
     let message = model.row.item.clone();
     let (steer, edit) = (ctx.store.clone(), ctx.store.clone());
     let (steer_id, edit_id) = (message.clone(), message.clone());
+    let thread_id = ctx.thread_id.clone().unwrap_or_default();
+    let (steer_thread, edit_thread) = (thread_id.clone(), thread_id);
     let foot = div()
         .pt(px(gap - reach))
         .pl(px(BUBBLE_PADDING))
@@ -1098,7 +1103,7 @@ fn queued_row(
                         return;
                     }
                     steer.update(cx, |store, cx| {
-                        store.send_now(&steer_id);
+                        store.send_now(&steer_thread, &steer_id);
                         cx.notify();
                     })
                 }),
@@ -1114,7 +1119,7 @@ fn queued_row(
                         return;
                     }
                     edit.update(cx, |store, cx| {
-                        store.take_back(&edit_id);
+                        store.take_back(&edit_thread, &edit_id);
                         cx.notify();
                     })
                 }),
@@ -1648,6 +1653,7 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
     let failed = agent.state == AgentState::Failed;
     let line = agent_line(agent).text_color(if failed { c.destructive } else { c.muted_foreground });
     let (store, item, thread) = (ctx.store.clone(), model.row.item.clone(), agent.thread.clone());
+    let side_chat = ctx.side_chat.clone();
     div()
         .id(group.clone())
         .group(group.clone())
@@ -1661,9 +1667,13 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
         .child(agent_line_box(avatar, title, line, agent_time(agent), false, cx))
         .on_click(move |_, _, cx| {
             store.update(cx, |store, cx| {
-                match &thread {
-                    Some(thread) => store.open_started_thread(thread, cx),
-                    None => store.show_agent(item.clone(), cx),
+                match (&thread, &side_chat) {
+                    (Some(thread), _) => store.open_started_thread(thread, cx),
+                    (None, Some(side_chat)) => {
+                        store.open_side_chat_as_thread(side_chat, cx);
+                        store.show_agent(item.clone(), cx);
+                    }
+                    (None, None) => store.show_agent(item.clone(), cx),
                 }
                 cx.notify();
             })
@@ -1826,6 +1836,7 @@ fn changes_row(
     let open_diff = ctx.store.clone();
     let open_item = item.clone();
     let agent = ctx.agent;
+    let side_chat = ctx.side_chat.clone();
     // The button's light is this far from the top and the right, so that its words end as far
     // from the edge as the title starts.
     let button_margin = 14. - RowButton::PADDING;
@@ -1876,6 +1887,9 @@ fn changes_row(
                                 }
                                 let item = open_item.clone();
                                 open_diff.update(cx, |store, cx| {
+                                    if let Some(side_chat) = &side_chat {
+                                        store.open_side_chat_as_thread(side_chat, cx);
+                                    }
                                     store.show_diff(
                                         Some(motile_protocol::wire::DiffScope::Turn { item_id: item }),
                                         None,
@@ -1910,7 +1924,7 @@ fn change_entry(
     let group: SharedString = format!("entry-{item}-{}", entry.id).into();
     let (store, view) = (ctx.store.clone(), ctx.view.clone());
     let (entry_id, path, folder, turn) = (entry.id.clone(), entry.path.clone(), entry.folder, item.to_string());
-    let agent = ctx.agent;
+    let (agent, side_chat) = (ctx.agent, ctx.side_chat.clone());
     let symbol = if entry.folder { "folder" } else { crate::panel::state::file_symbol(&entry.path) };
     // In the card's border.
     let indent = 12. + entry.depth as f32 * 16. - 1.;
@@ -1991,6 +2005,9 @@ fn change_entry(
             }
             let (turn, path) = (turn.clone(), path.clone());
             store.update(cx, |store, cx| {
+                if let Some(side_chat) = &side_chat {
+                    store.open_side_chat_as_thread(side_chat, cx);
+                }
                 store.show_change(turn, path);
                 cx.notify();
             })
@@ -2265,8 +2282,9 @@ fn fitted(from: f32, to: f32, room: f32) -> (f32, f32) {
 
 pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut App) -> AnyElement {
     match &model.row.kind {
-        RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender } => {
-            let files: Vec<AttachedFile> = attachments.iter().map(AttachedFile::from).collect();
+        RowKind::User { text, links, skills, attachments, side_chats, at, collapsible, avatar, sender } => {
+            let files: Vec<AttachedFile> =
+                attachments.iter().map(AttachedFile::from).chain(AttachedFile::side_chats(side_chats)).collect();
             let message =
                 Message { text, links: prose::link_ranges(text, links), skills: prose::skill_ranges(text, skills) };
             user_row(model, message, &files, *at, *collapsible, *avatar, sender, ctx, window, cx)
@@ -2290,8 +2308,9 @@ pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &
         }
         RowKind::Handoff { from, to } => handoff_row(model, from, to, ctx, window, cx),
         RowKind::Compaction { label } => compaction_row(model, label, ctx, cx),
-        RowKind::Queued { text, skills, attachments, status } => {
-            let files: Vec<AttachedFile> = attachments.iter().map(AttachedFile::from).collect();
+        RowKind::Queued { text, skills, attachments, side_chats, status } => {
+            let files: Vec<AttachedFile> =
+                attachments.iter().map(AttachedFile::from).chain(AttachedFile::side_chats(side_chats)).collect();
             let message = Message { text, links: Vec::new(), skills: prose::skill_ranges(text, skills) };
             queued_row(model, message, &files, status, ctx, window, cx)
         }

@@ -29,13 +29,14 @@ pub fn questions(store: &Entity<Store>, approval: &Waiting, room: StripRoom, cx:
     let go_on = if state.is_last_question(approval) { approval.allow } else { "Next" };
     let options = question.options.iter().enumerate().map(|(position, option)| {
         let picked = state.is_chosen(approval, &option.label);
-        option_row(store, index, position, option, picked, question.multiple, cx)
+        option_row(store, approval, position, option, picked, question.multiple, cx)
     });
     let typed = state.typed_answer(approval).trim().to_string();
     let end_on = state.typed_answer(approval);
     let written_chosen = state.is_written_chosen(approval);
     let (back, refuse, next) = (store.clone(), store.clone(), store.clone());
     let refuse_id = approval.id.clone();
+    let (back_approval, next_approval) = (approval.clone(), approval.clone());
     let text = div()
         .px(px(OPTION_REACH))
         .flex()
@@ -54,6 +55,7 @@ pub fn questions(store: &Entity<Store>, approval: &Waiting, room: StripRoom, cx:
         });
     let options = div().flex().flex_col().gap(px(OPTION_GAP)).children(options).child(own_answer(
         store,
+        approval,
         index,
         typed,
         written_chosen,
@@ -85,7 +87,7 @@ pub fn questions(store: &Entity<Store>, approval: &Waiting, room: StripRoom, cx:
                             .margin(beside(0., 8.))
                             .on_click(move |_, _, cx| {
                                 back.update(cx, |store, cx| {
-                                    store.go_back();
+                                    store.go_back(&back_approval);
                                     cx.notify();
                                 })
                             }),
@@ -112,7 +114,7 @@ pub fn questions(store: &Entity<Store>, approval: &Waiting, room: StripRoom, cx:
                         .margin(beside(GAP / 2., 0.))
                         .on_click(move |_, _, cx| {
                             next.update(cx, |store, cx| {
-                                store.go_on();
+                                store.go_on(&next_approval);
                                 cx.notify();
                             })
                         }),
@@ -147,7 +149,7 @@ fn mark_place(mark: impl IntoElement) -> Div {
 
 fn option_row(
     store: &Entity<Store>,
-    index: usize,
+    approval: &Waiting,
     position: usize,
     option: &Choice,
     picked: bool,
@@ -155,9 +157,10 @@ fn option_row(
     cx: &App,
 ) -> Stateful<Div> {
     let c = colors(cx);
+    let index = store.read(cx).question_index(approval);
     let (pressed, face) = row(SharedString::from(format!("option-{position}")), picked, cx);
     let label = option.label.clone();
-    let store = store.clone();
+    let (store, approval) = (store.clone(), approval.clone());
     let mark = PickMark::new(SharedString::from(format!("pick-{index}-{position}")), picked, multiple);
     let face = face.child(mark_place(mark)).child(
         div()
@@ -196,7 +199,7 @@ fn option_row(
     );
     pressed.child(face).on_click(move |_, _, cx| {
         store.update(cx, |store, cx| {
-            store.choose(label.clone(), cx);
+            store.choose(&approval, label.clone(), cx);
             cx.notify();
         })
     })
@@ -205,6 +208,7 @@ fn option_row(
 /// The last row, which shows the answer written in the composer, or says to write one there.
 fn own_answer(
     store: &Entity<Store>,
+    approval: &Waiting,
     index: usize,
     typed: String,
     picked: bool,
@@ -214,7 +218,7 @@ fn own_answer(
     let c = colors(cx);
     let written = !typed.is_empty();
     let (pressed, face) = row(SharedString::from("own-answer"), picked, cx);
-    let store = store.clone();
+    let (store, approval) = (store.clone(), approval.clone());
     let mark = if written {
         PickMark::new(SharedString::from(format!("pick-{index}-own")), picked, multiple).into_any_element()
     } else {
@@ -240,9 +244,9 @@ fn own_answer(
     pressed.child(face).on_click(move |_, _, cx| {
         store.update(cx, |store, cx| {
             if !multiple {
-                store.choose_written();
+                store.choose_written(&approval);
             }
-            store.composer_focus += 1;
+            store.focus_answer(&approval);
             cx.notify();
         })
     })

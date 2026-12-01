@@ -10,7 +10,7 @@ use gpui_kit::*;
 use motile_core::api::Command;
 use motile_core::gallery::Shown;
 
-use super::Store;
+use super::{ComposerScope, Store};
 use crate::media::MediaFiles;
 use crate::models::{MediaSource, ShownIn, ViewedMedia};
 
@@ -156,7 +156,7 @@ impl Store {
                 let copy = copying.await;
                 let _ = weak.update(cx, |store, cx| {
                     store.uncover_thread();
-                    store.attach(vec![copy]);
+                    store.attach(&ComposerScope::Main, vec![copy]);
                     cx.notify();
                 });
             })

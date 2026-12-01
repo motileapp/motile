@@ -41,6 +41,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0029_turns_updated.sql"),
     include_str!("../migrations/0030_usage_by_thread.sql"),
     include_str!("../migrations/0031_working_positions.sql"),
+    include_str!("../migrations/0032_side_chats.sql"),
 ];
 
 pub struct Store {
@@ -217,9 +218,9 @@ impl Store {
                                   created_at, updated_at, done_at, needs_approval, turn_ended_at, position,
                                   worktree_branch, worktree_base, pull_request, watching, running, monitoring,
                                   interruption, agent_account, parent_thread, parent_tool, reports, snoozed_until,
-                                  woke_at, started_by, working_position)
+                                  woke_at, started_by, working_position, parent_side)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)
+                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)
              ON CONFLICT(id) DO UPDATE SET
                  title = excluded.title,
                  title_source = excluded.title_source,
@@ -275,6 +276,7 @@ impl Store {
                 thread.woke_at,
                 stored.started_by,
                 thread.working_position,
+                thread.parent.as_ref().is_some_and(|parent| parent.side),
             ],
         )?;
         Ok(())
@@ -856,7 +858,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 COALESCE(MAX(i.rev), 0), COALESCE(MAX(i.seq) + 1, 0), t.worktree_branch, t.worktree_base,
                 t.pull_request, t.watching, t.running, t.monitoring, t.interruption, t.agent_account, t.change,
                 t.parent_thread, t.parent_tool, t.reports, t.snoozed_until, t.woke_at,
-                t.started_by, COALESCE(NULLIF(t.working_position, 0), t.created_at)
+                t.started_by, COALESCE(NULLIF(t.working_position, 0), t.created_at), t.parent_side
          FROM threads t LEFT JOIN items i ON i.thread_id = t.id
          {filter}
          GROUP BY t.id {tail}"
@@ -897,7 +899,11 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 watching: row.get(21)?,
                 git_stage: None,
                 interruption: interruption.and_then(|json| serde_json::from_str(&json).ok()),
-                parent: parent.map(|thread_id| ThreadParent { thread_id, tool_id: row.get(28).ok().flatten() }),
+                parent: parent.map(|thread_id| ThreadParent {
+                    thread_id,
+                    tool_id: row.get(28).ok().flatten(),
+                    side: row.get(34).unwrap_or(false),
+                }),
                 rev: rev as u64,
             },
             session_id: row.get(9)?,

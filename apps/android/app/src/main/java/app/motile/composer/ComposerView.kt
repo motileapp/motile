@@ -6,6 +6,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,6 +37,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.AppStore
+import app.motile.core.ComposerScope
+import app.motile.core.LocalComposerScope
 import app.motile.core.Preferences
 import app.motile.core.Server
 import app.motile.core.ThreadChildren
@@ -81,10 +85,13 @@ object ComposerView {
     fun margin(leading: Dp = 1.dp, trailing: Dp = 1.dp) = PaddingValues(start = leading, top = edge, end = trailing, bottom = edge)
 }
 
+/** The composer of `LocalComposerScope`: the open thread's or draft's, or a side chat's, which leaves out what is about its parent. */
 @Composable
 fun ComposerView(modifier: Modifier = Modifier) {
     val store = LocalStore.current
-    val model = remember(store) { ComposerTextModel(store) }
+    val scope = LocalComposerScope.current
+    val main = scope == ComposerScope.Main
+    val model = remember(store, scope) { ComposerTextModel(store, scope) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val press = {
@@ -93,35 +100,47 @@ fun ComposerView(modifier: Modifier = Modifier) {
         Unit
     }
 
-    LaunchedEffect(store.draftWorktreeKey) { store.readWorktreeStart(fetch = true) }
-    OnChange(store.draftKey) { store.closeSkillMenu() }
-    OnChange(store.composerProject?.git) { store.readWorktreeStart(fetch = false) }
-    OnChange(store.composerPress) { press() }
-    ComposerDemoHooks(model, focus)
-    DisposableEffect(Unit) { onDispose { KeyboardFocus.composer = false } }
-    LaunchedEffect(model.focused) { KeyboardFocus.composer = model.focused }
+    LaunchedEffect(store.draftWorktreeKey) { if (main) store.readWorktreeStart(fetch = true) }
+    OnChange(store.composerKey(scope)) { store.closeSkillMenu() }
+    OnChange(store.composerProject?.git) { if (main) store.readWorktreeStart(fetch = false) }
+    if (main) {
+        OnChange(store.composerPress) { press() }
+        ComposerDemoHooks(model, focus)
+        DisposableEffect(Unit) { onDispose { KeyboardFocus.composer = false } }
+        LaunchedEffect(model.focused) { KeyboardFocus.composer = model.focused }
+    } else {
+        LaunchedEffect(store.sideChats.focusing) {
+            if (store.sideChats.focusing != store.composerKey(scope)) return@LaunchedEffect
+            store.sideChats.focusing = null
+            press()
+        }
+    }
 
     CompositionLocalProvider(LocalSurface provides Surface.Background) {
         Box(modifier, contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.widthIn(max = Theme.composerWidth).fillMaxWidth()) {
                 // Behind the composer and its strip, so its open edge tucks under theirs.
-                val menu = store.skillMenu
+                val menu = store.skillMenu?.takeIf { store.skillMenuScope == scope }
                 if (menu != null) SkillMenuStrip(menu, Modifier.fillMaxWidth().hangingAbove())
                 Column(Modifier.fillMaxWidth()) {
-                    val thread = store.selectedThread
-                    val approval = store.activity.approvals.firstOrNull()
+                    val thread = store.composerThread(scope)
+                    val activity = store.composerActivity(scope)
+                    val approval = activity.approvals.firstOrNull()
                     val interruption = thread?.interruption
                     val children = thread?.children
                     val waitingChild = children?.waiting?.firstOrNull()
                     val waitingText = children?.waitingText
-                    CompositionLocalProvider(LocalUnderSkillMenu provides (store.skillMenu != null)) {
+                    val sideChat = thread?.takeIf { main }?.let { store.sideChatToShow(it) }
+                    CompositionLocalProvider(LocalUnderSkillMenu provides (menu != null)) {
                         when {
-                            thread != null && approval != null -> WaitingStrip(approval, store.activity.approvals.size, Modifier.weight(1f, fill = false))
+                            thread != null && approval != null -> WaitingStrip(approval, activity.approvals.size, Modifier.weight(1f, fill = false))
+                            !main -> {}
                             waitingChild != null && waitingText != null -> ChildrenStrip(waitingText, waitingChild, children.waiting.size)
                             thread != null && !thread.busy && !store.activity.busy && interruption != null -> InterruptionStrip(interruption)
                             thread != null && store.activity.monitoring -> MonitoringStrip(thread)
                             thread != null && children?.runningText != null ->
                                 AgentsStrip(children.runningText, children, stops = thread.waitsOnAgents && !store.activity.running)
+                            sideChat != null -> SideChatStrip(sideChat)
                         }
                     }
                     ComposerBox(model, focus, press)
@@ -151,35 +170,38 @@ private fun Modifier.hangingAbove(): Modifier = layout { measurable, constraints
 @Composable
 private fun ComposerBox(model: ComposerTextModel, focus: FocusRequester, press: () -> Unit) {
     val store = LocalStore.current
+    val scope = model.scope
     val shape = RoundedCornerShape(ComposerView.radius)
-    val collapsed = !model.focused && store.draft.isEmpty() && store.attachments.isEmpty()
+    val collapsed = !model.focused && store.draft(scope).isEmpty() && store.attachments(scope).isEmpty()
     Column(
         Modifier
             .fillMaxWidth()
             .composerSurface(shape, ShadowSize.Md)
             .clickable(interactionSource = null, indication = null, onClick = press),
     ) {
-        val thread = store.selectedThread
+        val thread = store.selectedThread?.takeIf { scope == ComposerScope.Main }
         if (thread != null) PutAwayBanner(thread)
-        store.selectedDraft?.from?.let { ContinuedThreadChip(it, Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)) }
-        if (store.attachments.isNotEmpty()) Attachments()
+        store.composerDraft(scope)?.from?.let { ContinuedThreadChip(it, Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)) }
+        thread?.let { store.sideChats.added[it.id] }?.let { SideChatChips(it, thread.id) }
+        if (store.attachments(scope).isNotEmpty()) Attachments(scope)
         ComposerRows(
             collapsed,
-            text = { ComposerTextField(model, placeholder(store), focus) },
+            text = { ComposerTextField(model, placeholder(store, scope), focus) },
             controls = { ComposerTouchControls(collapsed) },
         )
     }
 }
 
-private fun placeholder(store: AppStore): String {
-    val server = store.composerServer ?: return "Ask anything"
-    if (store.selectedThread?.isArchived == true) return "Message to bring it back"
-    if (store.selectedThread?.section == ThreadSection.Snoozed) return "Message to wake it"
+private fun placeholder(store: AppStore, scope: ComposerScope): String {
+    val server = store.composerServer(scope) ?: return "Ask anything"
+    val main = scope == ComposerScope.Main
+    if (main && store.selectedThread?.isArchived == true) return "Message to bring it back"
+    if (main && store.selectedThread?.section == ThreadSection.Snoozed) return "Message to wake it"
     if (server.state != Server.State.Connected) return "Waiting for ${server.shortName}"
     if (server.models.isEmpty() && server.known) return "Install Claude Code or Codex"
-    if (store.asking != null) return "Type your own answer"
-    if (store.activity.running) return "Send a follow-up"
-    return "Ask anything"
+    if (store.asking(scope) != null) return "Type your own answer"
+    if (store.composerActivity(scope).running && store.composerThread(scope) != null) return "Send a follow-up"
+    return if (main) "Ask anything" else "Ask on the side"
 }
 
 @Composable
@@ -270,10 +292,40 @@ private fun PutAwayBanner(thread: ThreadInfo) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Attachments() {
+private fun SideChatChips(ids: List<String>, parentID: String) {
+    FlowRow(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (id in ids) SideChatChip(id, parentID)
+    }
+}
+
+/** Above the composer of a thread while one of its side chats waits or works, and its tab isn't the one shown: which, and the way to it. */
+@Composable
+private fun SideChatStrip(sideChat: ThreadInfo) {
     val store = LocalStore.current
-    val pictured = store.attachments.filter { it.pictured }
+    val palette = Theme.colors
+    val waits = sideChat.needsApproval
+    val tint = if (waits) palette.warning else palette.process
+    val title = store.sideChats.title(sideChat.id)
+    Row(Modifier.fillMaxWidth().composerStrip(ComposerStrip.Edge.Top), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Symbol.MessageSquareText, iconSize(text = TextSize.Xs), Modifier.padding(start = 14.dp, end = 7.dp), color = tint)
+        Text(
+            if (waits) "Side chat needs you: $title" else "Side chat working: $title", Modifier.weight(1f).padding(end = 8.dp),
+            size = TextSize.Xs, weight = FontWeight.Medium, color = tint, maxLines = 1,
+        )
+        ActionButton("Open", help = "Open $title", variant = ButtonVariant.Ghost, margin = ComposerStrip.margin) { store.openSideChat(sideChat.id) }
+    }
+}
+
+@Composable
+private fun Attachments(scope: ComposerScope) {
+    val store = LocalStore.current
+    val pictured = store.attachments(scope).filter { it.pictured }
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -286,7 +338,7 @@ private fun Attachments() {
                 if (index >= 0) store.view(viewable.mapNotNull { it.viewed }, index)
             }
         }
-        for (attachment in store.attachments.filter { !it.pictured }) AttachmentFileTile(attachment)
+        for (attachment in store.attachments(scope).filter { !it.pictured }) AttachmentFileTile(attachment)
     }
 }
 
@@ -298,9 +350,10 @@ private fun Attachments() {
 @Composable
 fun ComposerSendButtons() {
     val store = LocalStore.current
-    val running = store.activity.running && store.selectedThread != null
-    val sends = !running || store.hasMessage
-    val state = store.composerServer?.state
+    val scope = LocalComposerScope.current
+    val running = store.composerActivity(scope).running && store.composerThread(scope) != null
+    val sends = !running || store.hasMessage(scope)
+    val state = store.composerServer(scope)?.state
     val connecting = state == Server.State.Connecting || state == Server.State.Disconnected
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (running) {
@@ -309,24 +362,24 @@ fun ComposerSendButtons() {
                 "", picture = { StopMark() }, help = "Stop", variant = if (waits) ButtonVariant.Waiting else ButtonVariant.Danger, round = true,
                 margin = ComposerView.margin(leading = 4.dp, trailing = if (sends) 4.dp else ComposerView.edge), disabled = state != Server.State.Connected,
                 signals = waits,
-            ) { store.stop() }
+            ) { store.stop(scope) }
         }
         if (sends) {
-            Disabled(!store.canSend) {
+            Disabled(!store.canSend(scope)) {
                 ActionButton(
                     icon = Symbol.ArrowUp, help = "Send", variant = if (connecting) ButtonVariant.Waiting else ButtonVariant.Primary,
                     symbolSize = IconSize.Md, round = true, margin = ComposerView.margin(leading = 4.dp, trailing = ComposerView.edge), signals = connecting,
-                    menu = { if (running) sendsOtherWay(store) },
-                ) { store.send() }
+                    menu = { if (running) sendsOtherWay(store, scope) },
+                ) { store.send(scope) }
             }
         }
     }
 }
 
 /** Sends what is written once the other way: queued when the settings steer, steering when they queue. */
-private fun MenuBuilder.sendsOtherWay(store: AppStore) {
+private fun MenuBuilder.sendsOtherWay(store: AppStore, scope: ComposerScope) {
     val steers = Preferences.optionalBool(AppStore.STEERS_KEY) ?: AppStore.STEERS_BY_DEFAULT
-    item(if (steers) "Queue" else "Steer", if (steers) Symbol.Clock else Symbol.Zap) { store.send(alternate = true) }
+    item(if (steers) "Queue" else "Steer", if (steers) Symbol.Clock else Symbol.Zap) { store.send(scope, alternate = true) }
 }
 
 /** The square the button that stops shows. */

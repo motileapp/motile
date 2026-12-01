@@ -1,5 +1,6 @@
 //! What the composer shows of the agents the thread's agent started: the strip over it while
-//! some wait for the user, and the bar in its place while one of them is shown.
+//! some wait for the user, and the bar in its place while one of them is shown. And the strip
+//! over it while a side chat of the thread waits or works out of sight.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -7,7 +8,7 @@ use motile_core::api::WaitingChild;
 use motile_core::render::agents::AgentView;
 
 use super::strips::{HEIGHT, margin, strip};
-use crate::models::{ask_label, ask_phrase};
+use crate::models::{ThreadInfo, ask_label, ask_phrase};
 use crate::panel::view::agent_time;
 use crate::store::Store;
 use crate::theme::{self, ControlSize, IconSize, Surface, TextSize, colors};
@@ -50,7 +51,50 @@ pub fn children_strip(store: &Entity<Store>, text: String, first: &WaitingChild,
                 .margin(margin())
                 .on_click(move |_, _, cx| {
                     store.update(cx, |store, cx| {
-                        store.open_started_thread(&thread_id, cx);
+                        store.open_child(&thread_id, cx);
+                        cx.notify();
+                    })
+                }),
+        )
+}
+
+/// Above the composer of a thread whose side chat waits for the user or works while the panel
+/// doesn't show it: which, and the way to it.
+pub fn side_chat_strip(store: &Entity<Store>, side_chat: &ThreadInfo, cx: &App) -> Div {
+    let c = colors(cx);
+    let (color, symbol, said) = match side_chat.asking() {
+        Some(ask) => (c.warning, ask_label(ask).1, format!("Side chat {}", ask_phrase(ask))),
+        None => (c.process, "message-square-text", "Side chat is working".to_string()),
+    };
+    let title = side_chat.title.clone();
+    let (store, thread_id) = (store.clone(), side_chat.id.clone());
+    strip(true, Some(HEIGHT), cx)
+        .child(
+            div()
+                .ml(px(14.))
+                .mr(px(7.))
+                .flex_shrink_0()
+                .child(icons::symbol(symbol, IconSize::text(TEXT_SIZE)).text_color(color)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .text_size(TEXT_SIZE)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color)
+                .truncate()
+                .child(format!("{said} · {title}")),
+        )
+        .child(div().flex_1().min_w(px(8.)))
+        .child(
+            ActionButton::new("open-side-chat", "Open")
+                .help(format!("Open {title}"))
+                .ghost()
+                .surface(Surface::Composer)
+                .margin(margin())
+                .on_click(move |_, _, cx| {
+                    store.update(cx, |store, cx| {
+                        store.open_child(&thread_id, cx);
                         cx.notify();
                     })
                 }),

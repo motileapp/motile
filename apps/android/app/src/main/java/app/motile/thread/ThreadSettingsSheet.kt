@@ -37,6 +37,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
+import app.motile.core.LocalComposerScope
 import app.motile.composer.BranchPicker
 import app.motile.core.Access
 import app.motile.core.Agent
@@ -86,6 +87,7 @@ private enum class SettingsPage { Reasoning, Access }
 @Composable
 fun ThreadSettingsSheet() {
     val store = LocalStore.current
+    val scope = LocalComposerScope.current
     var page by remember { mutableStateOf<SettingsPage?>(null) }
     val keys = remember { FocusRequester() }
     LaunchedEffect(Unit) { keys.requestFocus() }
@@ -95,7 +97,7 @@ fun ThreadSettingsSheet() {
         store.showsBranches = false
     }
     LaunchedEffect(Unit) { if (Preferences.bool("tmpReasoning")) page = SettingsPage.Reasoning }
-    val branchesOf = store.composerProject?.takeIf { store.showsBranches }
+    val branchesOf = store.composerProject(scope)?.takeIf { store.showsBranches }
     BackHandler(enabled = page != null || branchesOf != null) {
         if (branchesOf != null) store.showsBranches = false else page = null
     }
@@ -107,19 +109,19 @@ fun ThreadSettingsSheet() {
                 Box(Modifier.weight(1f)) { BranchPicker(branchesOf, base) }
             }
             page == SettingsPage.Reasoning -> {
-                val model = store.composerModel
+                val model = store.composerModel(scope)
                 PageBar("Reasoning", back = { page = null })
                 if (model != null) {
-                    ChoiceList(model.effortChoices, store.composerEffort ?: "", ::effortLabel, ::effortSymbol) {
-                        store.setEffort(it)
+                    ChoiceList(model.effortChoices, store.composerEffort(scope) ?: "", ::effortLabel, ::effortSymbol) {
+                        store.setEffort(it, scope)
                         page = null
                     }
                 }
             }
             page == SettingsPage.Access -> {
                 PageBar("Access", back = { page = null })
-                ChoiceList(Access.entries, store.composerAccess, { it.label }, { it.symbol }) {
-                    store.setAccess(it)
+                ChoiceList(Access.entries, store.composerAccess(scope), { it.label }, { it.symbol }) {
+                    store.setAccess(it, scope)
                     page = null
                 }
             }
@@ -131,8 +133,8 @@ fun ThreadSettingsSheet() {
                 ) {
                     Models()
                     Options { page = it }
-                    ContextSection(store.composerContextFill)
-                    store.composerProject?.let { Workspace(it) }
+                    ContextSection(store.composerContextFill(scope))
+                    store.composerProject(scope)?.let { Workspace(it) }
                 }
             }
         }
@@ -149,22 +151,23 @@ private fun PageBar(title: String, back: (() -> Unit)? = null) {
 @Composable
 private fun Models() {
     val store = LocalStore.current
+    val scope = LocalComposerScope.current
     val palette = Theme.colors
-    val current = store.composerModel
-    val account = store.composerAccount
+    val current = store.composerModel(scope)
+    val account = store.composerAccount(scope)
     var listed by remember { mutableStateOf(setOfNotNull(account?.id)) }
     var agent by remember { mutableStateOf(current?.agent) }
     LaunchedEffect(store.modelPickerJump) {
         val jump = store.modelPickerJump ?: return@LaunchedEffect
         store.modelPickerJump = null
-        val rows = store.composerChoices.filter { it.account.id in listed }.flatMap { choice -> choice.models.map { choice.account to it } }
+        val rows = store.composerChoices(scope).filter { it.account.id in listed }.flatMap { choice -> choice.models.map { choice.account to it } }
         val row = rows.getOrNull(jump) ?: return@LaunchedEffect
-        store.setModel(row.second, row.first)
+        store.setModel(row.second, row.first, scope)
     }
     LaunchedEffect(store.modelPickerProviderStep) {
         val step = store.modelPickerProviderStep ?: return@LaunchedEffect
         store.modelPickerProviderStep = null
-        val choices = store.composerChoices.filter { it.models.isNotEmpty() }
+        val choices = store.composerChoices(scope).filter { it.models.isNotEmpty() }
         val agents = Agent.entries.filter { candidate -> choices.any { it.account.agent == candidate } }
         if (agents.isEmpty()) return@LaunchedEffect
         val index = agents.indexOf(agent)
@@ -172,7 +175,7 @@ private fun Models() {
         agent = agents[next]
         listed = choices.filter { it.account.agent == agent }.map { it.account.id }.toSet()
     }
-    for (choices in store.composerChoices) {
+    for (choices in store.composerChoices(scope)) {
         if (choices.models.isEmpty()) continue
         val id = choices.account.id
         val open = id in listed
@@ -189,7 +192,7 @@ private fun Models() {
                     Row(horizontalArrangement = Arrangement.spacedBy(titleGap), verticalAlignment = Alignment.CenterVertically) {
                         AgentIcon(choices.account.agent, size = noteSymbol)
                         // "Claude Code", the gateway's symbol, then the account its bars are from, a step quieter.
-                        val next = store.composerServer?.nextAccounts?.get(id)
+                        val next = store.composerServer(scope)?.nextAccounts?.get(id)
                         val title = buildAnnotatedString {
                             append(AnnotatedString(choices.title).proxied(choices.account.gateway))
                             choices.name?.let {
@@ -207,7 +210,7 @@ private fun Models() {
                         )
                         Icon(Symbol.ChevronDown, noteSymbol, Modifier.rotate(turn), color = palette.mutedForeground)
                     }
-                    store.composerServer?.accountLimits?.get(id)?.takeIf { it.isNotEmpty() }?.let { windows ->
+                    store.composerServer(scope)?.accountLimits?.get(id)?.takeIf { it.isNotEmpty() }?.let { windows ->
                         LimitPills(windows, Modifier.padding(bottom = 8.dp))
                     }
                 }
@@ -215,7 +218,7 @@ private fun Models() {
             AnimatedVisibility(open) {
                 Group(choices.models.map { model ->
                     {
-                        ListRow({ store.setModel(model, choices.account) }) {
+                        ListRow({ store.setModel(model, choices.account, scope) }) {
                             Text(model.shortName, Modifier.weight(1f), size = rowText)
                             if (model.id == current?.id && id == account?.id) Icon(Symbol.Check, rowSymbol)
                         }
@@ -229,15 +232,16 @@ private fun Models() {
 @Composable
 private fun Options(open: (SettingsPage) -> Unit) {
     val store = LocalStore.current
-    val model = store.composerModel
-    val access = store.composerAccess
+    val scope = LocalComposerScope.current
+    val model = store.composerModel(scope)
+    val access = store.composerAccess(scope)
     Section("Options") {
         Group(buildList {
             if (model != null && model.efforts.isNotEmpty()) {
-                val effort = store.composerEffort ?: ""
+                val effort = store.composerEffort(scope) ?: ""
                 add { Labeled("Reasoning", { open(SettingsPage.Reasoning) }) { SymbolValue(effortLabel(effort), effortSymbol(effort)) } }
             }
-            val context = store.composerContext
+            val context = store.composerContext(scope)
             if (model != null && model.contexts.size > 1 && context != null) add { ContextPicker(model, context) }
             add { Labeled("Access", { open(SettingsPage.Access) }) { SymbolValue(access.label, access.symbol) } }
         })
@@ -251,7 +255,8 @@ private fun Options(open: (SettingsPage) -> Unit) {
 @Composable
 private fun Workspace(project: Project) {
     val store = LocalStore.current
-    val draft = store.selectedThread == null
+    val scope = LocalComposerScope.current
+    val draft = store.composerThread(scope) == null
     val branch = project.branch
     val footer = if (draft && branch != null && project.git?.hasCommit == false) "A worktree can start once $branch has a commit." else null
     Section("Workspace", footer) {
@@ -331,12 +336,13 @@ private fun ServerPicker(project: Project) {
 @Composable
 private fun ContextPicker(model: ModelInfo, chosen: ModelContext) {
     val store = LocalStore.current
+    val scope = LocalComposerScope.current
     val palette = Theme.colors
     ListRow {
         Text("Context window", Modifier.weight(1f), size = rowText)
         Menu(
             items = {
-                model.contexts.forEach { context -> toggle(context.label, isOn = context.model == chosen.model) { store.setContext(context) } }
+                model.contexts.forEach { context -> toggle(context.label, isOn = context.model == chosen.model) { store.setContext(context, scope) } }
             },
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

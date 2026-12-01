@@ -5,6 +5,7 @@ mod account;
 mod alerts;
 mod attachments;
 mod commands;
+mod composer;
 pub mod engaged;
 pub mod find;
 pub mod gallery;
@@ -21,6 +22,7 @@ pub mod ricrac;
 pub mod server_stats;
 pub mod settings;
 pub mod shortcuts;
+pub mod side_chats;
 mod sidebar;
 pub mod skills;
 mod threads;
@@ -38,13 +40,14 @@ use motile_core::limits::ContextFill;
 use motile_core::outbox::Outgoing;
 use motile_core::render::agents::AgentView;
 use motile_protocol::wire::{
-    Access, AgentAccount, Branch, ChangedFile, GitHubState, GitStage, ModelContext, ModelInfo, NewThread, Repo, Request,
+    Access, Branch, ChangedFile, GitHubState, GitStage, NewThread, Repo, Request, SideChatMention,
 };
 use motile_protocol::wire::{ClientForm, ClientKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use self::alerts::AlertToast;
+pub use self::composer::ComposerScope;
 pub use self::git::{PendingGit, Toast, stage_label};
 pub use self::projects::RepoListing;
 pub use self::pull_requests::PullRequests;
@@ -58,7 +61,6 @@ use crate::models::*;
 use crate::panel::state::{PanelTabs, PanelTarget, RightPanel};
 use crate::prefs::Prefs;
 use crate::transcript::model::{Prepared, Transcript};
-use crate::ui::GatewayMark;
 use crate::updater::Updater;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -290,6 +292,10 @@ pub struct Store {
     pub shows_branches: bool,
     /// The composer's picker while it is open: the part of the composer it opened from.
     pub composer_picker: Option<ComposerPickerPart>,
+    /// The composer the picker opened from.
+    pub composer_picker_scope: ComposerScope,
+    /// The composer that last took the keys, whose message the keys send.
+    pub typing_in: ComposerScope,
     /// The picker's access menu is open over it.
     pub composer_access_open: bool,
     /// The row of the picker's models that ⌘1 to ⌘9 asked for, until the picker takes it.
@@ -420,6 +426,11 @@ pub struct Store {
     pub transcript: Entity<Transcript>,
     /// What the agent did that the right panel shows.
     pub agent_transcript: Entity<Transcript>,
+    /// The side chat the right panel shows, and its transcript.
+    pub side_chat: Option<side_chats::SideChat>,
+    pub side_transcript: Entity<Transcript>,
+    /// The side chats each composer's message points at, by what the composer's text is kept under.
+    side_chat_mentions: HashMap<String, Vec<SideChatMention>>,
     open_thread_id: Option<String>,
     /// The thread that was open when the app was last closed, until it has been opened again.
     last_selection: Option<String>,
@@ -458,6 +469,7 @@ pub struct Store {
     _page_watch: Subscription,
     _gateway_views: Subscription,
     _focus_watch: Subscription,
+    _side_chat_watch: Subscription,
 }
 
 impl Store {
@@ -491,6 +503,8 @@ impl Store {
             sign_in_session: None,
             shows_branches: false,
             composer_picker: None,
+            composer_picker_scope: ComposerScope::Main,
+            typing_in: ComposerScope::Main,
             composer_access_open: false,
             composer_picker_jump: None,
             composer_picker_provider_step: None,
@@ -568,6 +582,9 @@ impl Store {
             find: find::FindState::default(),
             transcript: cx.new(|_| Transcript::new()),
             agent_transcript: cx.new(|_| Transcript::new()),
+            side_chat: None,
+            side_transcript: cx.new(|_| Transcript::new()),
+            side_chat_mentions: HashMap::new(),
             open_thread_id: None,
             last_selection: None,
             draft_awaiting_server: None,
@@ -593,6 +610,7 @@ impl Store {
             _page_watch: Self::watch_page(cx),
             _gateway_views: cx.observe_self(|store, _| store.follow_gateway_views()),
             _focus_watch: cx.observe_self(|store, cx| store.follow_focus(cx)),
+            _side_chat_watch: cx.observe_self(|store, cx| store.follow_side_chat(cx)),
         };
         store.load_preferences();
         store.show_sending_message(cx);
@@ -765,6 +783,13 @@ impl Store {
     fn apply_rows(&mut self, prepared: Prepared, cx: &mut Context<Self>) {
         match prepared {
             Prepared::Rows { thread_id, reset, start, remove, rows, earlier, at } => {
+                if self.side_transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
+                    self.side_transcript.update(cx, |transcript, cx| {
+                        transcript.apply(reset, start, remove, rows, earlier, at);
+                        cx.notify();
+                    });
+                    return;
+                }
                 if self.transcript.read(cx).thread_id.as_deref() != Some(&thread_id) {
                     return;
                 }
@@ -850,11 +875,14 @@ impl Store {
             }
             Event::CodeSpans { id, file, lines } => self.colour_code(id, file, lines),
             Event::Spans { thread_id, row_id, spans } => {
-                if self.transcript.read(cx).thread_id.as_deref() != Some(&thread_id) {
+                let shown = if self.side_transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
+                    vec![self.side_transcript.clone()]
+                } else if self.transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
+                    vec![self.transcript.clone(), self.agent_transcript.clone()]
+                } else {
                     return;
-                }
-                let both = [self.transcript.clone(), self.agent_transcript.clone()];
-                for transcript in both {
+                };
+                for transcript in shown {
                     transcript.update(cx, |transcript, cx| {
                         transcript.set_spans(&row_id, spans.clone());
                         cx.notify();
@@ -862,6 +890,9 @@ impl Store {
                 }
             }
             Event::Activity { thread_id, activity, waiting, context } => {
+                if self.side_transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
+                    return self.apply_side_chat_activity(Activity::new(activity, waiting), context, cx);
+                }
                 if self.transcript.read(cx).thread_id.as_deref() != Some(&thread_id) {
                     return;
                 }
@@ -893,14 +924,14 @@ impl Store {
                 answer(self, result, cx);
             }
             Event::Live { thread_id, live } => {
-                for transcript in [self.transcript.clone(), self.agent_transcript.clone()] {
+                for transcript in self.transcripts() {
                     if transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
                         transcript.update(cx, |transcript, _| transcript.set_live(live));
                     }
                 }
             }
             Event::UiPatch { thread_id, row_id, ops } => {
-                for transcript in [self.transcript.clone(), self.agent_transcript.clone()] {
+                for transcript in self.transcripts() {
                     if transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
                         transcript.update(cx, |transcript, cx| {
                             transcript.patch_ui(&row_id, &ops);
@@ -932,6 +963,11 @@ impl Store {
             Event::Badge { count } => self.notifier.badge(count),
             Event::Work { .. } => {}
         }
+    }
+
+    /// Every transcript the window shows: the open thread's, its agent's and its side chat's.
+    fn transcripts(&self) -> [Entity<Transcript>; 3] {
+        [self.transcript.clone(), self.agent_transcript.clone(), self.side_transcript.clone()]
     }
 
     /// Answers the program that asked to run its command, which the user allowed or not.
@@ -1247,11 +1283,6 @@ impl Store {
         }
     }
 
-    /// The project the composer's thread works in, or the one the open draft would start in.
-    pub fn composer_project(&self) -> Option<Project> {
-        self.thread_project().or_else(|| self.project(self.selected_draft()?.project_id.as_deref()).cloned())
-    }
-
     /// The open thread's project, as the thread works in it.
     pub fn thread_project(&self) -> Option<Project> {
         let thread = self.selected_thread()?;
@@ -1328,135 +1359,10 @@ impl Store {
         (server.protocol_version < 7).then(|| format!("Update {} to see files and changes.", server.short_name))
     }
 
-    /// The server the composer is talking to: the open thread's, or the open draft's project's.
-    pub fn composer_server(&self) -> Option<&Server> {
-        if let Some(thread) = self.selected_thread() {
-            return self.server(Some(&thread.server_id));
-        }
-        self.selected_draft().and_then(|draft| self.server_of(draft))
-    }
-
     /// The server a draft starts its thread on: its project's, or the first one.
-    fn server_of(&self, draft: &ThreadDraft) -> Option<&Server> {
+    pub(super) fn server_of(&self, draft: &ThreadDraft) -> Option<&Server> {
         let project = self.project(draft.project_id.as_deref());
         self.server(project.map(|project| project.server_id.as_str())).or(self.live_servers().next())
-    }
-
-    /// The models the composer offers. An open thread on a server from before accounts stays
-    /// with its agent.
-    pub fn composer_models(&self) -> Vec<ModelInfo> {
-        let Some(server) = self.composer_server() else { return Vec::new() };
-        let Some(thread) = self.selected_thread().filter(|_| !server.switches_accounts()) else {
-            return server.models.clone();
-        };
-        server.models.iter().filter(|model| model.agent == thread.agent).cloned().collect()
-    }
-
-    /// The id of the account the thread works with, or the draft starts with.
-    fn composer_account_id(&self) -> Option<&str> {
-        let id = match self.selected_thread() {
-            Some(thread) => Some(thread.agent_account.as_str()),
-            None => self.selected_draft()?.agent_account.as_deref(),
-        };
-        id.filter(|id| !id.is_empty())
-    }
-
-    /// The model of the thread or the draft, as its account lists it, or the first one offered.
-    pub fn composer_model(&self) -> Option<ModelInfo> {
-        let id = match self.selected_thread() {
-            Some(thread) => thread.model.clone(),
-            None => self.selected_draft().and_then(|draft| draft.model.clone()),
-        };
-        let agent = self.selected_thread().map(|thread| thread.agent);
-        let offered: Vec<ModelInfo> =
-            self.composer_models().into_iter().filter(|model| agent.is_none_or(|agent| model.agent == agent)).collect();
-        Server::model(id.as_deref(), self.composer_account_id(), &offered).cloned()
-    }
-
-    /// The account of the composer's model's agent the thread works with.
-    pub fn composer_account(&self) -> Option<AgentAccount> {
-        let model = self.composer_model()?;
-        self.composer_server()?.account(self.composer_account_id(), model.agent).cloned()
-    }
-
-    /// The model the composer shows, with the account when its agent has more than one.
-    pub fn composer_model_label(&self) -> Option<String> {
-        let model = self.composer_model()?;
-        let label = self.composer_server().map(|server| server.label(&model, self.composer_account_id()));
-        Some(label.unwrap_or_else(|| model.name.clone()))
-    }
-
-    /// The gateway's mark after the composer's model: it runs through the gateway, pinned or not.
-    pub fn composer_gateway_mark(&self) -> GatewayMark {
-        let Some(model) = self.composer_model() else { return GatewayMark::Hidden };
-        let Some(server) = self.composer_server() else { return GatewayMark::Hidden };
-        let account = self.composer_account_id();
-        GatewayMark::of(server.runs_through_gateway(account, model.agent), server.runs_pinned(account, model.agent))
-    }
-
-    /// What the model picker lists: each account with its agent's models, titled with its agent's
-    /// name, and named when its agent has more than one. Each agent's account that a new thread
-    /// would start on comes first. The Gateway account goes unnamed, as the gateway's symbol
-    /// follows its title.
-    pub fn composer_choices(&self) -> Vec<(String, Option<String>, AgentAccount, Vec<ModelInfo>)> {
-        let Some(server) = self.composer_server() else { return Vec::new() };
-        let models = self.composer_models();
-        let place = |account: &&AgentAccount| {
-            server.accounts_by_room.iter().position(|id| id == &account.id).unwrap_or(server.accounts_by_room.len())
-        };
-        AGENTS
-            .into_iter()
-            .filter(|agent| models.iter().any(|model| model.agent == *agent))
-            .flat_map(|agent| {
-                let mut accounts = server.accounts(agent);
-                accounts.sort_by_key(place);
-                accounts
-            })
-            .map(|account| {
-                let several = server.accounts(account.agent).len() > 1;
-                let name = (several && !account.gateway).then(|| account.name.clone());
-                let offered = models.iter().filter(|model| model.runs_under(account)).cloned().collect();
-                (agent_name(account.agent).to_string(), name, account.clone(), offered)
-            })
-            .collect()
-    }
-
-    /// The effort the thread or the draft runs at: "" where the agent applies its own default.
-    pub fn composer_effort(&self) -> Option<String> {
-        let effort = match self.selected_thread() {
-            Some(thread) => thread.effort.clone(),
-            None => self.selected_draft().and_then(|draft| draft.effort.clone()),
-        };
-        let model = self.composer_model()?;
-        if model.efforts.is_empty() {
-            return None;
-        }
-        if let Some(effort) = effort.filter(|effort| model.efforts.contains(effort)) {
-            return Some(effort);
-        }
-        Some(model.default_effort.clone().unwrap_or_default())
-    }
-
-    /// The context window the thread or the draft runs with, when its model offers more than one.
-    pub fn composer_context(&self) -> Option<ModelContext> {
-        let id = match self.selected_thread() {
-            Some(thread) => thread.model.clone(),
-            None => self.selected_draft().and_then(|draft| draft.model.clone()),
-        };
-        self.composer_model()?.context(id.as_deref()).cloned()
-    }
-
-    pub fn composer_access(&self) -> Access {
-        self.selected_thread()
-            .map(|thread| thread.access)
-            .or_else(|| self.selected_draft().map(|draft| draft.access))
-            .unwrap_or(Access::Full)
-    }
-
-    /// How much of its context window the open thread's agent session takes, or an empty bar
-    /// until it has one.
-    pub fn composer_context_fill(&self) -> ContextFill {
-        self.selected_thread().and(self.context.clone()).unwrap_or_else(ContextFill::empty)
     }
 
     /// What the composer's text and attachments are kept under: the open draft or thread.
@@ -1466,29 +1372,7 @@ impl Store {
         }
     }
 
-    /// What the composer says: the draft, or while the agent asks questions, the answer written to
-    /// the one that shows.
-    pub fn draft(&self) -> String {
-        if let Some(asking) = self.asking() {
-            return self.typed_answer(asking);
-        }
-        self.drafts.get(&self.draft_key()).cloned().unwrap_or_default()
-    }
-
-    /// What the composer says as it is typed in.
-    pub fn set_draft(&mut self, text: String) {
-        if self.asking().is_some() {
-            return self.write_answer(text);
-        }
-        let key = self.draft_key();
-        self.set_text(text, &key);
-    }
-
-    pub fn attachments(&self) -> Vec<Attachment> {
-        self.attachments_by_key.get(&self.draft_key()).cloned().unwrap_or_default()
-    }
-
-    fn set_text(&mut self, text: String, key: &str) {
+    pub(super) fn set_text(&mut self, text: String, key: &str) {
         if text.is_empty() {
             self.drafts.remove(key);
         } else {
@@ -1683,7 +1567,8 @@ impl Store {
     /// Has the open draft's server ask its agents what models they run, so that its menus offer
     /// what the thread would start with.
     fn refresh_composer_models(&mut self) {
-        let Some(server) = self.composer_server().filter(|server| server.connected() && server.refreshes_models())
+        let Some(server) =
+            self.composer_server(&ComposerScope::Main).filter(|server| server.connected() && server.refreshes_models())
         else {
             return;
         };

@@ -353,10 +353,10 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
                 Icon(Symbol.Clock, iconSize(text = TextSize.Xs), Modifier.padding(end = 4.dp), color = palette.mutedForeground)
                 Text(queued.status, Modifier.weight(1f, fill = false).padding(end = 6.dp), style = Theme.smallFont, color = palette.mutedForeground, maxLines = 1)
                 RowButton("Steer", "Send as a steer instead", bordered = true, margin = PaddingValues(start = 3.dp, end = 3.dp, top = 4.dp, bottom = 10.dp)) {
-                    if (!waiting) actions.store.sendNow(row.itemID)
+                    if (!waiting) actions.sendNow(row.itemID)
                 }
                 RowButton("Edit", "Edit in the composer", bordered = true, margin = PaddingValues(start = 3.dp, end = 10.dp, top = 4.dp, bottom = 10.dp)) {
-                    if (!waiting) actions.store.takeBack(row.itemID)
+                    if (!waiting) actions.takeBack(row.itemID)
                 }
             }
         }

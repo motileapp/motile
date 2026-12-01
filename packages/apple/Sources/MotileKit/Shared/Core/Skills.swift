@@ -19,6 +19,8 @@ struct SkillRow: Equatable, Identifiable {
     /// Where it comes from, and the symbol that says so.
     let source: String
     let symbol: Symbol
+    /// The side chat it is, which the message points at instead of naming it.
+    let sideChat: String?
 
     var id: String { name }
 
@@ -28,6 +30,7 @@ struct SkillRow: Equatable, Identifiable {
         description = json.string("description")
         source = json.string("source")
         symbol = Symbol(lucide: json.string("symbol")) ?? .box
+        sideChat = json.optionalString("side_chat")
     }
 }
 
@@ -44,11 +47,17 @@ struct SkillSpan {
     }
 }
 
-/// The skill the composer's text puts in place of the word typed before its cursor.
+/// What the composer's text puts in place of the word typed before its cursor: a skill's chip,
+/// Motile's own command as text, or nothing, for a side chat the message then points at.
 struct SkillPick: Equatable {
+    enum Kind: Equatable {
+        case skill, command, sideChat
+    }
+
     let id: Int
     let name: String
     let label: String
+    var kind = Kind.skill
 }
 
 /// What the composer's text does with skills: says what is typed before its cursor, gives the
@@ -76,17 +85,19 @@ extension Symbol {
         case "user-round": self = .userRound
         case "blocks": self = .blocks
         case "box": self = .box
+        case "message-square-text": self = .messageSquareText
         default: return nil
         }
     }
 }
 
 extension AppStore {
-    var skillTyping: SkillTyping {
+    /// What the composer's text does with skills. The menu is that of the composer last typed in.
+    func skillTyping(_ scope: ComposerScope) -> SkillTyping {
         SkillTyping(
-            takesKeys: { [weak self] in self?.skillMenuTakesKeys ?? false },
-            pick: skillPick,
-            typing: { [weak self] in self?.readSkillMenu(beforeCursor: $0) },
+            takesKeys: { [weak self] in self?.skillMenuScope == scope && self?.skillMenuTakesKeys == true },
+            pick: skillMenuScope == scope ? skillPick : nil,
+            typing: { [weak self] in self?.readSkillMenu(beforeCursor: $0, in: scope) },
             key: { [weak self] key in
                 switch key {
                 case .up: self?.moveSkillHighlight(by: -1)
@@ -116,8 +127,10 @@ extension AppStore {
 
     /// Asks the core which skills fit the word that ends `beforeCursor`, the composer's text up
     /// to its cursor. Only the last answer counts.
-    func readSkillMenu(beforeCursor: String) {
-        guard beforeCursor.contains("$") || beforeCursor.contains("/") else {
+    func readSkillMenu(beforeCursor: String, in scope: ComposerScope = .main) {
+        guard skillMenuScope == scope || !beforeCursor.isEmpty else { return }
+        skillMenuScope = scope
+        guard beforeCursor.contains("$") || beforeCursor.contains("/") || beforeCursor.contains("@") else {
             skillMenuDismissed = nil
             return closeSkillMenu()
         }
@@ -125,10 +138,11 @@ extension AppStore {
         skillMenusAsked += 1
         skillMenuAsking = true
         let asked = skillMenusAsked
-        let fields: JSON = [
+        var fields: JSON = [
             "server_id": project.serverID, "project_id": project.id, "account": account.id,
             "before_cursor": String(beforeCursor.suffix(200)),
         ]
+        if scope == .main, let thread = selectedThread { fields["thread_id"] = thread.id }
         core.send("skill_menu", fields) { [weak self] result in
             guard let self, asked == skillMenusAsked else { return }
             skillMenusAnswered = asked
@@ -186,7 +200,9 @@ extension AppStore {
     /// Puts the skill, or the lit one, in place of the word typed.
     func pickSkill(_ row: SkillRow? = nil) {
         guard let menu = skillMenu, let row = row ?? (menu.rows.indices.contains(skillHighlight.index) ? menu.rows[skillHighlight.index] : nil) else { return }
-        skillPick = SkillPick(id: (skillPick?.id ?? 0) + 1, name: row.name, label: row.label)
+        let kind: SkillPick.Kind = row.sideChat != nil ? .sideChat : row.source == "Motile" ? .command : .skill
+        skillPick = SkillPick(id: (skillPick?.id ?? 0) + 1, name: row.name, label: row.label, kind: kind)
+        if let sideChat = row.sideChat { mention(sideChat: sideChat) }
         closeSkillMenu()
     }
 

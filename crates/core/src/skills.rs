@@ -24,6 +24,22 @@ pub struct MenuRow {
     /// Where it comes from, and the symbol that says so.
     pub source: &'static str,
     pub symbol: &'static str,
+    /// The side chat the row is: choosing it points the message at it instead of writing its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub side_chat: Option<String>,
+}
+
+/// Motile's own commands, which start a side chat of the thread.
+const SIDE_CHAT_COMMANDS: [(&str, &str); 2] =
+    [("side", "Ask a side question in a side chat"), ("btw", "Ask a side question in a side chat, as /side does")];
+const SIDE_CHAT_SYMBOL: &str = "message-square-text";
+
+/// The question of a message that starts a side chat, `/side <question>` or `/btw <question>`,
+/// which may be empty.
+pub fn side_question(text: &str) -> Option<&str> {
+    let text = text.trim_start();
+    let rest = ["/side", "/btw"].iter().find_map(|command| text.strip_prefix(command))?;
+    (rest.is_empty() || rest.starts_with(char::is_whitespace)).then(|| rest.trim())
 }
 
 /// The word that ends `before_cursor` when it starts with `$` or `/` and could go on to be a
@@ -35,24 +51,61 @@ pub fn typed(before_cursor: &str) -> Option<&str> {
     query.chars().all(is_name_character).then_some(word)
 }
 
-/// The menu for `before_cursor`, or `None` when no skill fits what is typed.
-pub fn menu(before_cursor: &str, skills: &[Skill]) -> Option<Menu> {
+/// The menu for `before_cursor`, or `None` when no skill fits what is typed. With `side_chats`,
+/// `/side` and `/btw` come first where they fit.
+pub fn menu(before_cursor: &str, skills: &[Skill], side_chats: bool) -> Option<Menu> {
     let typed = typed(before_cursor)?;
     let query = typed[1..].to_lowercase();
+    // A side chat starts from a message that starts with its command.
+    let at_start = before_cursor.trim_start().len() == typed.len();
+    let commands = SIDE_CHAT_COMMANDS.iter().filter(|_| side_chats && at_start && typed.starts_with('/'));
+    let commands =
+        commands.filter(|(name, _)| query.is_empty() || fit(name, &query).is_some()).map(|(name, about)| MenuRow {
+            name: name.to_string(),
+            label: name.to_string(),
+            description: about.to_string(),
+            source: "Motile",
+            symbol: SIDE_CHAT_SYMBOL,
+            side_chat: None,
+        });
     let mut ranked: Vec<(u32, &Skill)> =
         skills.iter().filter_map(|skill| Some((score(skill, &query)?, skill))).collect();
     ranked.sort_by_key(|(score, skill)| (*score, skill.label.to_lowercase()));
-    let rows: Vec<MenuRow> = ranked
-        .into_iter()
-        .map(|(_, skill)| MenuRow {
-            name: skill.name.clone(),
-            label: skill.label.clone(),
-            description: skill.description.clone(),
-            source: source_label(skill.source),
-            symbol: source_symbol(skill.source),
+    let rows = ranked.into_iter().map(|(_, skill)| MenuRow {
+        name: skill.name.clone(),
+        label: skill.label.clone(),
+        description: skill.description.clone(),
+        source: source_label(skill.source),
+        symbol: source_symbol(skill.source),
+        side_chat: None,
+    });
+    let rows: Vec<MenuRow> = commands.chain(rows).collect();
+    (!rows.is_empty()).then(|| Menu { typed: typed.to_string(), rows })
+}
+
+/// The menu while the word that ends `before_cursor` starts with `@`: the thread's side chats,
+/// by id and title, whose titles fit what follows it. `None` when no word starts with `@`.
+pub fn side_chat_menu(before_cursor: &str, side_chats: &[(String, String)]) -> Option<Menu> {
+    let start = before_cursor.rfind(char::is_whitespace).map_or(0, |at| at + 1);
+    let typed = &before_cursor[start..];
+    let query = typed.strip_prefix('@')?.to_lowercase();
+    let mut ranked: Vec<(u32, &(String, String))> = side_chats
+        .iter()
+        .filter_map(|side_chat| {
+            let score = if query.is_empty() { Some(0) } else { fit(&side_chat.1.to_lowercase(), &query) };
+            Some((score?, side_chat))
         })
         .collect();
-    (!rows.is_empty()).then(|| Menu { typed: typed.to_string(), rows })
+    ranked.sort_by_key(|(score, _)| *score);
+    let rows = ranked.into_iter().map(|(_, (id, title))| MenuRow {
+        name: id.clone(),
+        label: title.clone(),
+        description: "Side chat".to_string(),
+        source: "Side chat",
+        symbol: SIDE_CHAT_SYMBOL,
+        side_chat: Some(id.clone()),
+    });
+    Some(Menu { typed: typed.to_string(), rows: rows.collect() })
 }
 
 /// How well `skill` fits `query`, lower first: its name or label as typed, starting with it, a
@@ -137,7 +190,7 @@ mod tests {
     }
 
     fn names(before_cursor: &str) -> Vec<String> {
-        menu(before_cursor, &skills())
+        menu(before_cursor, &skills(), false)
             .map(|menu| menu.rows.into_iter().map(|row| row.name).collect())
             .unwrap_or_default()
     }
@@ -162,13 +215,45 @@ mod tests {
         assert_eq!(names("$gen"), ["imagegen"], "a word of its label starts with it");
         assert_eq!(names("$pull"), ["ship-it"], "its description has it");
         assert_eq!(names("$zz"), Vec::<String>::new());
-        assert!(menu("$zz", &skills()).is_none(), "no menu when nothing fits");
+        assert!(menu("$zz", &skills(), false).is_none(), "no menu when nothing fits");
     }
 
     #[test]
     fn a_menu_says_what_it_replaces_and_where_each_skill_comes_from() {
-        let menu = menu("run $ship", &skills()).unwrap();
+        let menu = menu("run $ship", &skills(), false).unwrap();
         assert_eq!(menu.typed, "$ship");
         assert_eq!((menu.rows[0].source, menu.rows[0].symbol), ("Project", "folder"));
+    }
+
+    #[test]
+    fn a_message_that_starts_with_side_or_btw_asks_its_question_in_a_side_chat() {
+        assert_eq!(side_question("/side why clamp?"), Some("why clamp?"));
+        assert_eq!(side_question("  /btw  what is next \n"), Some("what is next"));
+        assert_eq!(side_question("/side"), Some(""));
+        assert_eq!(side_question("/sidebar is broken"), None);
+        assert_eq!(side_question("see /side"), None);
+    }
+
+    #[test]
+    fn side_and_btw_lead_the_menu_at_the_start_of_a_message_of_a_thread_that_can_have_side_chats() {
+        let names = |before_cursor: &str, side_chats: bool| -> Vec<String> {
+            let menu = menu(before_cursor, &skills(), side_chats);
+            menu.map(|menu| menu.rows.into_iter().map(|row| row.name).collect()).unwrap_or_default()
+        };
+        assert_eq!(names("/", true)[..3], ["side", "btw", "ship-it"]);
+        assert_eq!(names("/si", true), ["side", "ship-it"]);
+        assert_eq!(names("/", false)[0], "ship-it");
+        assert_eq!(names("ask /si", true), ["ship-it"], "only a message that starts with it");
+        assert_eq!(names("$si", true), ["ship-it"], "a skill, not a command");
+    }
+
+    #[test]
+    fn an_at_lists_the_thread_s_side_chats_whose_titles_fit() {
+        let side_chats = [("s1".to_string(), "Why clamp".to_string()), ("s2".to_string(), "Test names".to_string())];
+        let menu = side_chat_menu("go on with @cl", &side_chats).unwrap();
+        assert_eq!(menu.typed, "@cl");
+        assert_eq!(menu.rows.iter().map(|row| row.side_chat.as_deref()).collect::<Vec<_>>(), [Some("s1")]);
+        assert_eq!(side_chat_menu("@", &side_chats).unwrap().rows.len(), 2);
+        assert!(side_chat_menu("go on", &side_chats).is_none());
     }
 }

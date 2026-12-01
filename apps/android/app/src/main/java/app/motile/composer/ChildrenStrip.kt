@@ -46,7 +46,7 @@ fun ChildrenStrip(text: String, first: ThreadChildren.Waiting, count: Int) {
             { said(if (count == 1) "Agent ${first.ask.phrase}" else text) },
         )
         ActionButton("Open ${first.ask.word}", help = "Open ${first.title}", variant = ButtonVariant.Ghost, margin = ComposerStrip.margin) {
-            store.openStartedThread(first.threadID)
+            if (store.anyThread(first.threadID)?.side == true) store.openSideChat(first.threadID) else store.openStartedThread(first.threadID)
         }
     }
 }

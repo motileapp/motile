@@ -11,9 +11,9 @@ use gpui_kit::*;
 
 use crate::models::ComposerPickerPart;
 use crate::panel::state::PanelTab;
-use crate::store::Store;
 use crate::store::shortcuts::KeyPress;
 use crate::store::skills::SkillKey;
+use crate::store::{ComposerScope, Store};
 
 /// The commands that run again while their keys are held.
 const REPEATING: [&str; 4] = ["thread.previous", "thread.next", "rightPanel.nextTab", "rightPanel.previousTab"];
@@ -108,6 +108,7 @@ pub fn perform(store: &Entity<Store>, command: &str, window: &mut Window, cx: &m
                 if command == "composer.effort" { ComposerPickerPart::Effort } else { ComposerPickerPart::Access };
             store.update(cx, |store, cx| {
                 store.composer_picker = (store.composer_picker != Some(part)).then_some(part);
+                store.composer_picker_scope = ComposerScope::Main;
                 store.composer_access_open = store.composer_picker == Some(ComposerPickerPart::Access);
                 cx.notify();
             });

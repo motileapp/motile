@@ -104,6 +104,22 @@ pub struct ThreadParent {
     /// The tool call in the parent's transcript, once it is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_id: Option<String>,
+    /// The user started it beside the parent, to ask about the parent without adding to it: a side
+    /// chat, which goes on from the parent's conversation in the parent's folder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub side: bool,
+}
+
+impl Thread {
+    /// The thread whose side chat this is.
+    pub fn side_chat_of(&self) -> Option<&str> {
+        self.parent.as_ref().filter(|parent| parent.side).map(|parent| parent.thread_id.as_str())
+    }
+
+    /// The thread an agent started this one from, for a task of its own.
+    pub fn started_from(&self) -> Option<&str> {
+        self.parent.as_ref().filter(|parent| !parent.side).map(|parent| parent.thread_id.as_str())
+    }
 }
 
 /// Why a thread's agent stopped before it finished.
@@ -149,8 +165,9 @@ pub fn is_pull_request_news(text: &str) -> bool {
 
 /// The shape of the items a client caches. Raised when items gain something a client of the shape
 /// before would drop as it caches them, so that clients read their threads again. 1: who took each
-/// action. 2: compactions. 3: what each agent spent. 4: the account an error has to sign in.
-pub const ITEMS_FORMAT: u32 = 4;
+/// action. 2: compactions. 3: what each agent spent. 4: the account an error has to sign in. 5: the
+/// side chats a message points at.
+pub const ITEMS_FORMAT: u32 = 5;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -232,6 +249,9 @@ pub enum ItemKind {
         programs: Vec<ProgramState>,
         #[serde(default, skip_serializing_if = "Actor::is_unknown")]
         by: Actor,
+        /// The side chats it points the agent at.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        side_chats: Vec<SideChatMention>,
     },
     Assistant {
         text: String,
@@ -581,6 +601,9 @@ pub struct NewThread {
     /// its agent is told everything that happened in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<CopiedThread>,
+    /// The thread is a side chat of this one: it goes on from its conversation, in its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub side_chat_of: Option<String>,
 }
 
 /// A thread of another server, by the server it started on.
@@ -660,6 +683,9 @@ pub enum Request {
         /// twice. The server answers `Sent` for one it already has.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message_id: Option<String>,
+        /// The thread's side chats the message points the agent at, which it reads as it needs.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        side_chats: Vec<String>,
     },
     /// Whether the connection still carries requests. `Pong` answers at once.
     Ping,
@@ -2624,6 +2650,13 @@ pub struct SkillMention {
     pub label: String,
 }
 
+/// A side chat a message points the agent at, and its title when the message was sent.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct SideChatMention {
+    pub thread_id: String,
+    pub title: String,
+}
+
 /// Tokens by what each is billed as. `input` is what was neither read from the cache nor
 /// written to it, and `output` includes the reasoning.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
@@ -2869,6 +2902,8 @@ pub struct Queued {
     pub context: Option<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<ProgramState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub side_chats: Vec<SideChatMention>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -3186,7 +3221,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (4, "2cd7deac1b16e5df".to_string()),
+            (5, "3ea85c559b8c63f4".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

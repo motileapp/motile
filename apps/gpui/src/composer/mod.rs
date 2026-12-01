@@ -31,7 +31,7 @@ use self::strips::{
     BranchPicker, StripRoom, agents_strip, context_strip, interruption_strip, monitoring_strip, waiting_strip,
 };
 use crate::models::{ComposerPickerPart, ThreadInfo, access_label, section_label};
-use crate::store::Store;
+use crate::store::{ComposerScope, Store};
 use crate::theme::{self, ControlSize, IconSize, Surface, TextSize, colors};
 use crate::ui::control::Look;
 use crate::ui::menu::{Anchor, Menu};
@@ -39,8 +39,8 @@ use crate::ui::{ActionButton, GatewayMark, Variant, edges, icons, logos, text_wi
 
 pub const RADIUS: f32 = theme::Radius::XXL;
 /// The text's font and line, as the Mac sets them: 14 with 3 between lines.
-const TEXT_SIZE: TextSize = TextSize::Md;
-const LINE_HEIGHT: f32 = 20.;
+pub const TEXT_SIZE: TextSize = TextSize::Md;
+pub const LINE_HEIGHT: f32 = 20.;
 /// The room above the first line and under the last, which puts the lines where the Mac's are:
 /// its lines are only spaced between each other.
 const TEXT_TOP: f32 = 2.;
@@ -61,34 +61,48 @@ const BANNER_BUTTON_INSET: f32 = 5.;
 const ROOM_AFTER_WORDS: f32 = 8.;
 const ROOM_BEFORE_SYMBOL: f32 = 13.;
 
-/// Which parts of the settings under the text say what they are set to, the first of these that fits.
-#[derive(Clone, Copy, PartialEq, Debug, Default)]
-enum Labels {
+/// How much the settings under the text say of what they are set to, the first of these that
+/// fits, as the Mac's `ComposerSettingsFit`: their words go one part at a time as room runs out.
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug, Default)]
+enum SettingsFit {
+    /// The model with its account, the effort with the context window, and the access.
     #[default]
     All,
-    /// The effort and the access are only their icons.
-    Model,
-    /// The model is only its icon too.
-    None,
+    /// The access is its symbol.
+    NoAccess,
+    /// The effort is its symbol, by the context window.
+    NoEffort,
+    /// The model is its short name, without its account.
+    ShortModel,
+    /// The model is its symbol too.
+    Symbols,
 }
 
-impl Labels {
-    /// The first that fits in `room`, for settings that were `menus` wide with `drawn`, whose
-    /// words take `settings` for the effort and the access and `model` for the model.
-    fn fitting(menus: f32, drawn: Labels, settings: f32, model: f32, room: f32) -> Self {
-        let hidden = match drawn {
-            Labels::All => 0.,
-            Labels::Model => settings,
-            Labels::None => settings + model,
-        };
-        let full = menus + hidden;
-        if full <= room {
-            return Labels::All;
-        }
-        if full - settings <= room {
-            return Labels::Model;
-        }
-        Labels::None
+/// How wide the words the settings give up are: the access's, the effort's beside the context
+/// window, what the model's label has past its short name, and the short name's.
+#[derive(Clone, Copy, Debug, Default)]
+struct SettingsWords {
+    access: f32,
+    effort: f32,
+    account: f32,
+    model: f32,
+}
+
+impl SettingsFit {
+    const ORDER: [SettingsFit; 5] =
+        [SettingsFit::All, SettingsFit::NoAccess, SettingsFit::NoEffort, SettingsFit::ShortModel, SettingsFit::Symbols];
+
+    /// The words it leaves out of all of them.
+    fn hidden(self, words: SettingsWords) -> f32 {
+        let parts = [words.access, words.effort, words.account, words.model];
+        let count = Self::ORDER.iter().position(|fit| *fit == self).unwrap_or(0);
+        parts[..count].iter().sum()
+    }
+
+    /// The first that fits in `room`, for settings that were `menus` wide when `drawn`.
+    fn fitting(menus: f32, drawn: SettingsFit, words: SettingsWords, room: f32) -> Self {
+        let full = menus + drawn.hidden(words);
+        Self::ORDER.into_iter().find(|fit| full - fit.hidden(words) <= room).unwrap_or(SettingsFit::Symbols)
     }
 }
 
@@ -96,9 +110,9 @@ impl Labels {
 /// fit with their words.
 #[derive(Clone, Copy, Default)]
 struct RowWidths {
-    /// The settings, and which of their parts were drawn with their words.
+    /// The settings, and how much of their words they were drawn with.
     menus: f32,
-    labels: Labels,
+    fit: SettingsFit,
     /// The attach button, and the buttons on the right.
     attach: f32,
     buttons: f32,
@@ -106,6 +120,8 @@ struct RowWidths {
 
 pub struct Composer {
     store: Entity<Store>,
+    /// Which thread it writes in: the open thread's or draft's, or a side chat's.
+    scope: ComposerScope,
     text: Entity<TextareaState>,
     /// What the text was loaded from: the draft or thread it belongs to, the counts that say it
     /// changed outside the composer or should take the keyboard, and the question it answers.
@@ -139,7 +155,7 @@ pub struct Composer {
 }
 
 impl Composer {
-    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Entity<Store>, scope: ComposerScope, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 11).placeholder("Ask anything"));
         let subscriptions = vec![
             cx.observe_in(&store, window, |this, _, window, cx| this.follow_store(window, cx)),
@@ -149,16 +165,27 @@ impl Composer {
                     this.write(value, cx);
                     this.chipify_typed(window, cx);
                 }
-                InputEvent::Focus | InputEvent::Blur => this.report(window, cx),
+                InputEvent::Focus => {
+                    let scope = this.scope.clone();
+                    this.store.update(cx, |store, _| store.typing_in = scope);
+                    this.report(window, cx);
+                }
+                InputEvent::Blur => this.report(window, cx),
                 _ => {}
             }),
             cx.observe_in(&text, window, |this, _, window, cx| this.report(window, cx)),
         ];
         let picked = store.read(cx).skills.pick.as_ref().map_or(0, |pick| pick.id);
+        // A side chat's composer takes the keys when it is opened to, not whenever its tab shows.
+        let loaded = match &scope {
+            ComposerScope::Main => (String::new(), u64::MAX, u64::MAX, u64::MAX, None),
+            ComposerScope::SideChat(thread_id) => (thread_id.clone(), u64::MAX, 0, 0, None),
+        };
         let mut composer = Self {
             store,
+            scope,
             text,
-            loaded: (String::new(), u64::MAX, u64::MAX, u64::MAX, None),
+            loaded,
             branch_anchor: Anchor::default(),
             branch_picker: None,
             settings_anchor: Anchor::default(),
@@ -183,12 +210,12 @@ impl Composer {
     /// outside the composer, and an answer to a question, so only those changes are told.
     fn write(&self, value: String, cx: &mut Context<Self>) {
         self.store.update(cx, |store, cx| {
-            let before = store.draft();
+            let before = store.draft(&self.scope);
             if before == value {
                 return;
             }
-            let told = store.asking().is_some() || before.trim().is_empty() != value.trim().is_empty();
-            store.set_draft(value);
+            let told = store.asking(&self.scope).is_some() || before.trim().is_empty() != value.trim().is_empty();
+            store.set_draft(&self.scope, value);
             if told {
                 cx.notify();
             }
@@ -202,8 +229,9 @@ impl Composer {
             return;
         }
         cx.stop_propagation();
+        let scope = self.scope.clone();
         self.store.update(cx, |store, cx| {
-            store.send_message(false, cx);
+            store.send_message(&scope, false, cx);
             cx.notify();
         });
     }
@@ -235,14 +263,18 @@ impl Composer {
     /// Shows the text of the draft or thread that is open, and takes the keyboard when it opens.
     fn follow_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
-        let asked = store.asking().map(|approval| (approval.id.clone(), store.question_index(approval)));
-        let key = (store.draft_key(), store.draft_version, store.composer_focus, store.blur_composer, asked);
+        let scope = &self.scope;
+        let main = *scope == ComposerScope::Main;
+        let asked = store.asking(scope).map(|approval| (approval.id.clone(), store.question_index(approval)));
+        let (version, focus) = store.composer_counts(scope);
+        let blur = if main { store.blur_composer } else { 0 };
+        let key = (store.composer_key(scope), version, focus, blur, asked);
         let placeholder = self.placeholder(cx);
-        let wants_picker = store.shows_branches;
-        let wants_settings = store.composer_picker.is_some();
+        let wants_picker = main && store.shows_branches;
+        let wants_settings = store.composer_picker.is_some() && store.composer_picker_scope == *scope;
         let tick = self.tick_period(cx);
         if self.loaded != key {
-            let draft = store.draft();
+            let draft = store.draft(scope);
             let (focus, blur) = (key.0 != self.loaded.0 || key.2 != self.loaded.2, key.3 != self.loaded.3);
             self.loaded = key;
             let loads = self.text.update(cx, |text, cx| {
@@ -275,14 +307,17 @@ impl Composer {
         } else if !wants_picker {
             self.branch_picker = None;
         }
-        crate::ui::popover_shown("branch-picker", wants_picker, cx);
+        if main {
+            crate::ui::popover_shown("branch-picker", wants_picker, cx);
+        }
         if wants_settings && self.picker.is_none() {
-            let (store, button) = (self.store.clone(), self.settings_anchor.clone());
-            self.picker = Some(cx.new(|cx| ComposerPicker::new(store, button, window, cx)));
+            let (store, button, scope) = (self.store.clone(), self.settings_anchor.clone(), self.scope.clone());
+            self.picker = Some(cx.new(|cx| ComposerPicker::new(store, button, scope, window, cx)));
         } else if !wants_settings {
             self.picker = None;
         }
-        crate::ui::popover_shown("composer-picker", wants_settings, cx);
+        let picker = if main { "composer-picker" } else { "side-chat-composer-picker" };
+        crate::ui::popover_shown(picker, wants_settings, cx);
         self.tick(tick, cx);
         self.follow_worktree_start(cx);
         self.follow_skills_key(cx);
@@ -291,20 +326,24 @@ impl Composer {
 
     /// Has the skills of the composer's project listed once it has one, before its menu opens.
     fn follow_skills_key(&mut self, cx: &mut Context<Self>) {
-        let key = self.store.read(cx).composer_skills_key();
+        let key = self.store.read(cx).composer_skills_key(&self.scope);
         if key == self.skills_key {
             return;
         }
         self.skills_key = key;
-        self.store.update(cx, |store, _| store.prefetch_skills());
+        let scope = self.scope.clone();
+        self.store.update(cx, |store, _| store.prefetch_skills(&scope));
     }
 
     /// Asks what the draft's worktree would start at when it is another one, fetching first, and
     /// again without fetching when its project's git state changes.
     fn follow_worktree_start(&mut self, cx: &mut Context<Self>) {
+        if self.scope != ComposerScope::Main {
+            return;
+        }
         let store = self.store.read(cx);
         let key = store.draft_worktree_key();
-        let git = store.composer_project().and_then(|project| project.git);
+        let git = store.composer_project(&self.scope).and_then(|project| project.git);
         let fetch = key != self.worktree_key;
         let changed = git != self.project_git;
         self.worktree_key = key.clone();
@@ -317,6 +356,9 @@ impl Composer {
 
     /// How often a strip's time changes, in seconds, while one shows a time.
     fn tick_period(&self, cx: &App) -> Option<u64> {
+        if self.scope != ComposerScope::Main {
+            return None;
+        }
         let store = self.store.read(cx);
         let thread = store.selected_thread()?;
         if store.activity.monitoring {
@@ -345,12 +387,15 @@ impl Composer {
     }
 
     fn placeholder(&self, cx: &App) -> String {
-        let store = self.store.read(cx);
-        let Some(server) = store.composer_server() else { return "Ask anything".into() };
-        if store.selected_thread().is_some_and(ThreadInfo::is_archived) {
+        let (store, scope) = (self.store.read(cx), &self.scope);
+        let main = *scope == ComposerScope::Main;
+        let asks = if main { "Ask anything" } else { "Ask on the side" };
+        let Some(server) = store.composer_server(scope) else { return asks.into() };
+        let thread = store.composer_thread(scope).filter(|_| main);
+        if thread.is_some_and(ThreadInfo::is_archived) {
             return "Message to bring it back".into();
         }
-        if store.selected_thread().is_some_and(|thread| thread.section == Section::Snoozed) {
+        if thread.is_some_and(|thread| thread.section == Section::Snoozed) {
             return "Message to wake it".into();
         }
         if !server.connected() {
@@ -359,13 +404,13 @@ impl Composer {
         if server.models.is_empty() && server.known {
             return "Install Claude Code or Codex".into();
         }
-        if store.asking().is_some() {
+        if store.asking(scope).is_some() {
             return "Type your own answer".into();
         }
-        if store.activity.running {
+        if store.composer_activity(scope).running {
             return "Send a follow-up".into();
         }
-        "Ask anything".into()
+        asks.into()
     }
 
     /// Says the open thread is archived or snoozed, with the way back: a round button tucked into
@@ -409,41 +454,41 @@ impl Composer {
         )
     }
 
-    /// Which parts of the settings under the text have room to say what they are set to, as the
-    /// Mac's `ViewThatFits` picks: from how wide they were last drawn, and how wide their words
-    /// are.
-    fn labels(&self, window: &mut Window, cx: &App) -> Labels {
-        let store = self.store.read(cx);
+    /// How much of their words the settings under the text have room for, as the Mac's
+    /// `ViewThatFits` picks: from how wide they were last drawn, and how wide their words are.
+    fn settings_fit(&self, window: &mut Window, cx: &App) -> SettingsFit {
+        let (store, scope) = (self.store.read(cx), &self.scope);
         let words = |text: &str, window: &mut Window| {
             text_width(text, ControlSize::Regular.text_size(), FontWeight::MEDIUM, window) + MENU_GAP
         };
-        let mut settings = words(access_label(store.composer_access()), window);
-        let effort = store.composer_effort();
-        let context = store.composer_context().map(|context| context.label);
-        if effort.is_some() || context.is_some() {
-            settings += words(&effort_words(effort.as_deref(), context.as_deref()), window);
-            settings -= context.map_or(0., |context| words(&context, window));
+        let mut widths =
+            SettingsWords { access: words(access_label(store.composer_access(scope)), window), ..Default::default() };
+        let effort = store.composer_effort(scope);
+        let context = store.composer_context(scope).map(|context| context.label);
+        if effort.is_some() {
+            widths.effort = words(&effort_words(effort.as_deref(), context.as_deref()), window)
+                - context.map_or(0., |context| words(&context, window));
         }
-        let model = match store.composer_model() {
-            Some(_) => {
-                words(&store.composer_model_label().unwrap_or_default(), window)
-                    + crate::ui::gateway_mark_width_as(
-                        ControlSize::Regular.text_size(),
-                        ControlSize::Regular.symbol(),
-                        store.composer_gateway_mark(),
-                    )
-            }
-            None => 0.,
-        };
+        if store.composer_model(scope).is_some() {
+            let mark = crate::ui::gateway_mark_width_as(
+                ControlSize::Regular.text_size(),
+                ControlSize::Regular.symbol(),
+                store.composer_gateway_mark(scope),
+            );
+            let short = words(&store.composer_model_short_name(scope).unwrap_or_default(), window) + mark;
+            let label = words(&store.composer_model_label(scope).unwrap_or_default(), window) + mark;
+            widths.account = (label - short).max(0.);
+            widths.model = short;
+        }
         let row = self.row.get();
-        Labels::fitting(row.menus, row.labels, settings, model, self.width - SPACER - row.attach - row.buttons)
+        SettingsFit::fitting(row.menus, row.fit, widths, self.width - SPACER - row.attach - row.buttons)
     }
 
     /// The row under the text: attaching on one side, the settings by the send button on the
-    /// other. When it is too narrow for all of it, the effort and the access are only their
-    /// icons, then the model too. The space between its controls and around them is their
+    /// other. When it is too narrow for all of it, the settings give up their words one part at a
+    /// time. The space between its controls and around them is their
     /// margins, so each takes clicks up to the next one and to the composer's edges.
-    fn controls(&self, labels: Labels, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn controls(&self, fit: SettingsFit, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let attach = {
             let store = self.store.clone();
@@ -453,18 +498,21 @@ impl Composer {
                 .tint(Some(c.foreground))
                 .surface(Surface::Composer)
                 .margin(margin(8., 1.))
-                .on_click(move |_, _, cx| choose_files(store.clone(), cx))
+                .on_click({
+                    let scope = self.scope.clone();
+                    move |_, _, cx| choose_files(store.clone(), scope.clone(), cx)
+                })
         };
-        let measured = |part: fn(&mut RowWidths) -> &mut f32, row: Rc<Cell<RowWidths>>, labels: Option<Labels>| {
+        let measured = |part: fn(&mut RowWidths) -> &mut f32, row: Rc<Cell<RowWidths>>, fit: Option<SettingsFit>| {
             canvas(
                 move |bounds, window, _| {
                     let mut widths = row.get();
                     let width = f32::from(bounds.size.width);
-                    let changed = labels.is_some_and(|labels| widths.labels != labels);
+                    let changed = fit.is_some_and(|fit| widths.fit != fit);
                     if (*part(&mut widths) - width).abs() > 0.5 || changed {
                         *part(&mut widths) = width;
-                        if let Some(labels) = labels {
-                            widths.labels = labels;
+                        if let Some(fit) = fit {
+                            widths.fit = fit;
                         }
                         row.set(widths);
                         window.refresh();
@@ -492,8 +540,8 @@ impl Composer {
                     .relative()
                     .flex_shrink_0()
                     .flex()
-                    .child(measured(|row| &mut row.menus, self.row.clone(), Some(labels)))
-                    .child(self.settings_button(labels, window, cx)),
+                    .child(measured(|row| &mut row.menus, self.row.clone(), Some(fit)))
+                    .child(self.settings_button(fit, window, cx)),
             )
             .child(
                 div()
@@ -508,26 +556,30 @@ impl Composer {
 
     /// The model with its account, the effort with the context window, how full the context is,
     /// and the access: one button that opens the picker which chooses all of them.
-    fn settings_button(&self, labels: Labels, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let id = ElementId::from("composer-settings");
+    fn settings_button(&self, fit: SettingsFit, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = ElementId::from(format!("composer-settings-{}", self.store.read(cx).composer_key(&self.scope)));
         let hovered = crate::ui::hover_state(&id, window, cx);
         let lit = *hovered.read(cx);
         let c = colors(cx);
         let store = self.store.read(cx);
-        let model = store.composer_model();
-        let effort = store.composer_effort();
-        let context = store.composer_context().map(|context| context.label);
-        let access = store.composer_access();
-        let fill = store.composer_context_fill();
-        let open = store.composer_picker.is_some();
-        let disabled = store.composer_models().is_empty() || crate::ui::inert(cx);
+        let model = store.composer_model(&self.scope);
+        let effort = store.composer_effort(&self.scope);
+        let context = store.composer_context(&self.scope).map(|context| context.label);
+        let access = store.composer_access(&self.scope);
+        let fill = store.composer_context_fill(&self.scope);
+        let open = store.composer_picker.is_some() && store.composer_picker_scope == self.scope;
+        let disabled = store.composer_models(&self.scope).is_empty() || crate::ui::inert(cx);
         let help = store.shortcuts.help("Model, effort and access", "modelPicker.toggle");
-        let gateway_mark = store.composer_gateway_mark();
-        let model_title = (labels != Labels::None || model.is_none())
-            .then(|| store.composer_model_label().unwrap_or("No agent".into()));
-        let effort_title = match labels {
-            Labels::All => Some(effort_words(effort.as_deref(), context.as_deref())),
-            _ => context.clone(),
+        let gateway_mark = store.composer_gateway_mark(&self.scope);
+        let model_title = match fit {
+            _ if model.is_none() => Some("No agent".to_string()),
+            SettingsFit::ShortModel => store.composer_model_short_name(&self.scope),
+            SettingsFit::Symbols => None,
+            _ => store.composer_model_label(&self.scope),
+        };
+        let effort_title = match fit < SettingsFit::NoEffort {
+            true => Some(effort_words(effort.as_deref(), context.as_deref())),
+            false => context.clone(),
         };
         let mut look = Look::new(Variant::Ghost, ControlSize::Regular);
         look.surface = Surface::Composer;
@@ -549,9 +601,12 @@ impl Composer {
             .pr(px(4.))
             .cursor_default()
             .when(disabled, |button| button.opacity(c.opacity(theme::Opacity::Disabled)))
-            .child({
+            // The shortcut opens the open thread's picker, never a side chat's.
+            .when(self.scope == ComposerScope::Main, |button| {
                 let store = self.store.clone();
-                crate::keyboard::target_pressing("modelPicker.toggle", move |_, cx| toggle_picker(&store, cx))
+                button.child(crate::keyboard::target_pressing("modelPicker.toggle", move |_, cx| {
+                    toggle_picker(&store, &ComposerScope::Main, cx)
+                }))
             })
             .child(
                 div()
@@ -589,7 +644,7 @@ impl Composer {
                     .child(divider())
                     .child(settings_part(
                         Some(icons::symbol(access_symbol(access), symbol).into_any_element()),
-                        (labels == Labels::All).then(|| access_label(access).to_string()),
+                        (fit < SettingsFit::NoAccess).then(|| access_label(access).to_string()),
                         GatewayMark::Hidden,
                         c,
                     )),
@@ -597,9 +652,10 @@ impl Composer {
             .on_hover(crate::ui::track_hover(&hovered))
             .tooltip(crate::ui::tooltip(help))
             .when(!disabled, |button| {
+                let scope = self.scope.clone();
                 button.on_click(move |_, _, cx| {
                     cx.stop_propagation();
-                    toggle_picker(&store, cx)
+                    toggle_picker(&store, &scope, cx)
                 })
             })
     }
@@ -618,15 +674,15 @@ impl Composer {
     fn send_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let store = self.store.read(cx);
-        let running = store.activity.running && store.selected_thread().is_some();
-        let can_send = store.can_send();
-        let sends = !running || store.has_message();
-        let state = store.composer_server().map(|server| server.state);
+        let running = store.composer_runs(&self.scope);
+        let can_send = store.can_send(&self.scope);
+        let sends = !running || store.has_message(&self.scope);
+        let state = store.composer_server(&self.scope).map(|server| server.state);
         let connecting = matches!(state, Some(State::Connecting | State::Disconnected));
         let stop_waits = connecting && !sends;
         let steers = store.steers();
         let stop_help = store.shortcuts.help("Stop", "thread.stop");
-        let help = store.attachments_hold().map(String::from).unwrap_or_else(|| {
+        let help = store.attachments_hold(&self.scope).map(String::from).unwrap_or_else(|| {
             if !running {
                 return "Send".into();
             }
@@ -638,27 +694,19 @@ impl Composer {
             }
         });
         let (stop, send, alternate) = (self.store.clone(), self.store.clone(), self.store.clone());
+        let (stop_scope, send_scope, alternate_scope) = (self.scope.clone(), self.scope.clone(), self.scope.clone());
         div()
             .flex()
             .items_center()
             .when(running, |buttons| {
                 buttons.child(
-                    ActionButton::new("stop", "")
-                        .picture(div().size(px(11.)).rounded(px(2.5)).bg(if stop_waits {
-                            c.pending_foreground
-                        } else {
-                            c.destructive_foreground
-                        }))
+                    stop_button(stop_waits, c)
                         .help(stop_help)
-                        .variant(if stop_waits { Variant::Waiting } else { Variant::Danger })
-                        .signals(stop_waits)
-                        .round(true)
-                        .surface(Surface::Composer)
                         .margin(margin(4., if sends { 4. } else { 8. }))
                         .disabled(state != Some(State::Connected))
                         .on_click(move |_, _, cx| {
                             stop.update(cx, |store, cx| {
-                                store.stop_thread(cx);
+                                store.stop_turn(&stop_scope, cx);
                                 cx.notify();
                             })
                         }),
@@ -666,21 +714,16 @@ impl Composer {
             })
             .when(sends, |buttons| {
                 buttons.child(
-                    ActionButton::icon("send", "arrow-up", help)
-                        .variant(if connecting { Variant::Waiting } else { Variant::Primary })
-                        .signals(connecting)
-                        .symbol_size(IconSize::Md)
-                        .round(true)
-                        .surface(Surface::Composer)
+                    send_button(help, connecting)
                         .margin(margin(4., 8.))
                         .disabled(!can_send)
                         .context_menu(move |_| {
-                            let alternate = alternate.clone();
+                            let (alternate, scope) = (alternate.clone(), alternate_scope.clone());
                             Menu::new().when(running, |menu| {
                                 let (title, symbol) = if steers { ("Queue", "clock") } else { ("Steer", "zap") };
                                 menu.symbol_item(title, symbol, move |_, cx| {
                                     alternate.update(cx, |store, cx| {
-                                        store.send_message(true, cx);
+                                        store.send_message(&scope, true, cx);
                                         cx.notify();
                                     })
                                 })
@@ -688,7 +731,7 @@ impl Composer {
                         })
                         .on_click(move |_, _, cx| {
                             send.update(cx, |store, cx| {
-                                store.send_message(false, cx);
+                                store.send_message(&send_scope, false, cx);
                                 cx.notify();
                             })
                         }),
@@ -700,15 +743,17 @@ impl Composer {
     fn box_(
         &self,
         thread: Option<&ThreadInfo>,
-        labels: Labels,
+        fit: SettingsFit,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let c = colors(cx);
         let store = self.store.read(cx);
-        let continues = store.selected_draft().is_some_and(|draft| draft.from.is_some());
-        let has_attachments = continues || !store.attachments().is_empty();
-        let store_handle = self.store.clone();
+        let main = self.scope == ComposerScope::Main;
+        let continues = main && store.selected_draft().is_some_and(|draft| draft.from.is_some());
+        let mentions = main && !store.composer_mentions().is_empty();
+        let has_attachments = continues || mentions || !store.attachments(&self.scope).is_empty();
+        let (store_handle, scope) = (self.store.clone(), self.scope.clone());
         let pasted = self.skills.pasted.clone();
         let text = Textarea::new(&self.text)
             .appearance(false)
@@ -744,8 +789,8 @@ impl Composer {
                 }
                 store_handle.update(cx, |store, cx| {
                     match image.filter(|_| files.is_empty()) {
-                        Some(image) => store.attach_image(image, cx),
-                        None => store.attach(files),
+                        Some(image) => store.attach_image(&scope, image, cx),
+                        None => store.attach(&scope, files),
                     }
                     cx.notify();
                 });
@@ -770,8 +815,10 @@ impl Composer {
                 self.typing_area("typing-area", cx)
                     .flex()
                     .flex_col()
-                    .children(thread.and_then(|thread| self.put_away_banner(thread, cx)))
-                    .when(has_attachments, |composer| composer.child(attachments::attachments(&self.store, cx)))
+                    .children(thread.filter(|_| main).and_then(|thread| self.put_away_banner(thread, cx)))
+                    .when(has_attachments, |composer| {
+                        composer.child(attachments::attachments(&self.store, &self.scope, cx))
+                    })
                     .child(
                         div()
                             .px(px(TEXT_SIDE))
@@ -783,8 +830,30 @@ impl Composer {
                             .child(text),
                     ),
             )
-            .child(self.controls(labels, window, cx))
+            .child(self.controls(fit, window, cx))
     }
+}
+
+/// The round button that stops the turn that runs: a square, which says so while the server
+/// can't be told yet.
+pub fn stop_button(waits: bool, c: &theme::Colors) -> ActionButton {
+    let square = if waits { c.pending_foreground } else { c.destructive_foreground };
+    ActionButton::new("stop", "")
+        .picture(div().size(px(11.)).rounded(px(2.5)).bg(square))
+        .variant(if waits { Variant::Waiting } else { Variant::Danger })
+        .signals(waits)
+        .round(true)
+        .surface(Surface::Composer)
+}
+
+/// The round button that sends what is written, which says so while the server isn't reached yet.
+pub fn send_button(help: impl Into<SharedString>, connecting: bool) -> ActionButton {
+    ActionButton::icon("send", "arrow-up", help)
+        .variant(if connecting { Variant::Waiting } else { Variant::Primary })
+        .signals(connecting)
+        .symbol_size(IconSize::Md)
+        .round(true)
+        .surface(Surface::Composer)
 }
 
 /// The line between the parts of the composer's rows. It takes no room and no clicks, so the
@@ -808,15 +877,14 @@ fn interruption(thread: &ThreadInfo, store: &Store) -> Option<Interruption> {
 }
 
 /// Opens the model picker, or closes it and gives the keys back to the composer.
-fn toggle_picker(store: &Entity<Store>, cx: &mut App) {
+fn toggle_picker(store: &Entity<Store>, scope: &ComposerScope, cx: &mut App) {
     store.update(cx, |store, cx| {
-        store.composer_picker = match store.composer_picker {
-            None => Some(ComposerPickerPart::Model),
-            Some(_) => None,
-        };
+        let open = store.composer_picker.is_some() && store.composer_picker_scope == *scope;
+        store.composer_picker = (!open).then_some(ComposerPickerPart::Model);
+        store.composer_picker_scope = scope.clone();
         store.composer_access_open = false;
-        if store.composer_picker.is_none() {
-            store.composer_focus += 1;
+        if open {
+            store.focus_composer(scope);
         }
         cx.notify();
     })
@@ -962,13 +1030,13 @@ pub fn access_symbol(access: Access) -> &'static str {
 }
 
 /// Asks for files to attach, in the system's file dialog.
-pub fn choose_files(store: Entity<Store>, cx: &mut App) {
+pub fn choose_files(store: Entity<Store>, scope: ComposerScope, cx: &mut App) {
     let chosen =
         cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(paths))) = chosen.await else { return };
         store.update(cx, |store, cx| {
-            store.attach(paths);
+            store.attach(&scope, paths);
             cx.notify();
         });
     })
@@ -978,25 +1046,38 @@ pub fn choose_files(store: Entity<Store>, cx: &mut App) {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
-        let labels = self.labels(window, cx);
+        let fit = self.settings_fit(window, cx);
         let store = self.store.read(cx);
-        let thread = store.selected_thread().cloned();
-        let approval = thread.as_ref().and_then(|_| store.activity.approvals.first().cloned());
-        let count = store.activity.approvals.len();
-        let waiting_children = thread.as_ref().and_then(|thread| {
+        let main = self.scope == ComposerScope::Main;
+        let thread = store.composer_thread(&self.scope).cloned();
+        let activity = store.composer_activity(&self.scope);
+        let approval = thread.as_ref().and_then(|_| activity.approvals.first().cloned());
+        let count = activity.approvals.len();
+        // The strips of what the thread's agents and side chats do are the open thread's own.
+        let parent = thread.as_ref().filter(|_| main);
+        let waiting_children = parent.and_then(|thread| {
             let children = thread.children.as_ref()?;
-            Some((children.waiting_text.clone()?, children.waiting.first()?.clone(), children.waiting.len()))
+            let first = children.waiting.first()?;
+            if store.threads.get(&first.thread_id).is_some_and(|child| child.side_chat_of().is_some()) {
+                return None;
+            }
+            Some((children.waiting_text.clone()?, first.clone(), children.waiting.len()))
         });
-        let monitoring = thread.is_some() && store.activity.monitoring;
-        let working_children = thread.as_ref().and_then(|thread| {
+        let side_chat = store.side_chat_to_show().cloned().filter(|_| main);
+        let (side_chat_waits, side_chat_works) = match side_chat {
+            Some(side_chat) if side_chat.needs_approval => (Some(side_chat), None),
+            side_chat => (None, side_chat),
+        };
+        let monitoring = parent.is_some() && store.activity.monitoring;
+        let working_children = parent.and_then(|thread| {
             let children = thread.children.clone().filter(|children| children.running_text.is_some())?;
             Some((children, thread.waits_on_agents() && !store.activity.running))
         });
-        let interrupted = thread.as_ref().and_then(|thread| interruption(thread, store));
-        let project = store.composer_project();
+        let interrupted = parent.and_then(|thread| interruption(thread, store));
+        let project = store.composer_project(&self.scope).filter(|_| main);
         let server = project.as_ref().and_then(|project| store.server(Some(&project.server_id)).cloned());
-        let skill_menu_open = store.skills.menu.is_some() || store.skills.loading;
-        let unlinked = store.open_thread_removed_server().cloned();
+        let skill_menu_open = store.skills.scope == self.scope && (store.skills.menu.is_some() || store.skills.loading);
+        let unlinked = store.open_thread_removed_server().cloned().filter(|_| main);
         let top_strip: Option<Div> = if unlinked.is_some() {
             None
         } else if let Some(approval) = &approval {
@@ -1006,15 +1087,18 @@ impl Render for Composer {
                 drawn: self.strip_scroll.clone(),
             };
             Some(waiting_strip(&self.store, approval, count, room, cx))
+        } else if let Some(side_chat) = &side_chat_waits {
+            Some(children::side_chat_strip(&self.store, side_chat, cx))
         } else if let Some((text, first, count)) = waiting_children {
             Some(children::children_strip(&self.store, text, &first, count, cx))
         } else if let Some(interruption) = interrupted {
             Some(interruption_strip(&self.store, interruption, cx))
-        } else if let Some(thread) = thread.as_ref().filter(|_| monitoring) {
+        } else if let Some(thread) = parent.filter(|_| monitoring) {
             Some(monitoring_strip(&self.store, thread, self.width, window, cx))
         } else {
             working_children
                 .map(|(children, stops)| agents_strip(&self.store, &children, stops, self.width, window, cx))
+                .or_else(|| side_chat_works.map(|side_chat| children::side_chat_strip(&self.store, &side_chat, cx)))
         };
         // Under the skill menu, whose corners are the rounded ones, the strip is square.
         let top_radius = if skill_menu_open { 0. } else { strips::STRIP_RADIUS };
@@ -1102,7 +1186,7 @@ impl Render for Composer {
             .children(top_strip.map(|strip| div().relative().child(measure(true, self.strips.clone())).child(strip)))
             .child(match &unlinked {
                 Some(server) => unlinked::unlinked_box(&self.store, server, cx).into_any_element(),
-                None => self.box_(thread.as_ref(), labels, window, cx).into_any_element(),
+                None => self.box_(thread.as_ref(), fit, window, cx).into_any_element(),
             })
             .children(
                 bottom_strip.map(|strip| div().relative().child(measure(false, self.strips.clone())).child(strip)),
@@ -1112,17 +1196,25 @@ impl Render for Composer {
 
 #[cfg(test)]
 mod tests {
-    use super::Labels;
+    use super::{SettingsFit, SettingsWords};
 
     #[test]
-    fn the_effort_and_the_access_lose_their_words_before_the_model() {
-        // All labelled, the menus take 300: 120 of it the settings' words, 60 the model's.
-        assert_eq!(Labels::fitting(300., Labels::All, 120., 60., 300.), Labels::All);
-        assert_eq!(Labels::fitting(300., Labels::All, 120., 60., 299.), Labels::Model);
-        assert_eq!(Labels::fitting(300., Labels::All, 120., 60., 180.), Labels::Model);
-        assert_eq!(Labels::fitting(300., Labels::All, 120., 60., 179.), Labels::None);
-        // Drawn without words, they are measured as they would be with them.
-        assert_eq!(Labels::fitting(120., Labels::None, 120., 60., 300.), Labels::All);
-        assert_eq!(Labels::fitting(180., Labels::Model, 120., 60., 200.), Labels::Model);
+    fn the_settings_give_up_the_access_then_the_effort_then_the_account_then_the_model() {
+        // All in words, the settings take 300: 50 of it the access's, 40 the effort's, 30 the
+        // account's and 60 the model's short name.
+        let words = SettingsWords { access: 50., effort: 40., account: 30., model: 60. };
+        let fit = |room: f32| SettingsFit::fitting(300., SettingsFit::All, words, room);
+        assert_eq!(fit(300.), SettingsFit::All);
+        assert_eq!(fit(299.), SettingsFit::NoAccess);
+        assert_eq!(fit(250.), SettingsFit::NoAccess);
+        assert_eq!(fit(249.), SettingsFit::NoEffort);
+        assert_eq!(fit(210.), SettingsFit::NoEffort);
+        assert_eq!(fit(209.), SettingsFit::ShortModel);
+        assert_eq!(fit(180.), SettingsFit::ShortModel);
+        assert_eq!(fit(179.), SettingsFit::Symbols);
+        assert_eq!(fit(10.), SettingsFit::Symbols);
+        // Drawn with fewer words, they are measured as they would be with all of them.
+        assert_eq!(SettingsFit::fitting(120., SettingsFit::Symbols, words, 300.), SettingsFit::All);
+        assert_eq!(SettingsFit::fitting(210., SettingsFit::NoEffort, words, 240.), SettingsFit::NoEffort);
     }
 }

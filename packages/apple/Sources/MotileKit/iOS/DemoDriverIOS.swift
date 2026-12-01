@@ -80,6 +80,24 @@ enum DemoDriver {
         return window.map(find) ?? []
     }
 
+    /// What is done in the side chat the panel shows: `type <text>`, `send`, `add` to the thread's
+    /// next message, or `open <title>` of one of the thread's side chats.
+    private static func sideChatStep(_ step: String, store: AppStore) {
+        let parts = step.split(separator: " ", maxSplits: 1).map(String.init)
+        let rest = parts.count > 1 ? parts[1] : ""
+        if parts.first == "open", let thread = store.selectedThread {
+            guard let sideChat = store.sideChats(of: thread.id).first(where: { $0.title.localizedCaseInsensitiveContains(rest) }) else { return }
+            return store.openSideChat(sideChat.id)
+        }
+        guard let sideChat = store.sideChat else { return }
+        switch parts.first {
+        case "type": store.setDraft(rest, in: .sideChat(sideChat))
+        case "send": store.send(in: .sideChat(sideChat))
+        case "add": store.addToChat(sideChat.threadID)
+        default: break
+        }
+    }
+
     private static func run(_ step: String, store: AppStore, drawer: Drawer) {
         let parts = step.split(separator: " ", maxSplits: 1).map(String.init)
         guard let verb = parts.first else { return }
@@ -105,6 +123,8 @@ enum DemoDriver {
             guard let index = Int(rest), store.agents.indices.contains(index) else { return }
             let agent = store.agents[index]
             if let thread = agent.threadID { store.openStartedThread(thread) } else { store.rightPanel.showAgent(agent.id) }
+        case "side":
+            sideChatStep(rest, store: store)
         case "child":
             guard let waiting = store.selectedThread?.children?.waiting.first else { return }
             store.openStartedThread(waiting.threadID)
@@ -129,6 +149,7 @@ enum DemoDriver {
             case "pull requests": store.rightPanel.open(.pullRequests)
             case "linear": store.rightPanel.open(.linear)
             case "ricrac": store.rightPanel.open(.ricrac)
+            case "side chat": store.startSideChat()
             case "max": store.rightPanel.toggleMaximized()
             case "open": store.rightPanel.isOpen = true
             default: store.rightPanel.isOpen = false
@@ -226,7 +247,7 @@ enum DemoDriver {
         case "tmpreasoning": UserDefaults.standard.set(rest == "on", forKey: "tmpReasoning")
         case "tmpeffort": store.setEffort(rest == "default" ? "" : rest)
         case "tmpwork":
-            guard let choice = store.composerChoices.first(where: { $0.account.name == "Work" }), let model = choice.models.first(where: { $0.id == store.composerModel?.id }) ?? choice.models.first else { return }
+            guard let choice = store.composerChoices(.main).first(where: { $0.account.name == "Work" }), let model = choice.models.first(where: { $0.id == store.composerModel?.id }) ?? choice.models.first else { return }
             store.setModel(model, account: choice.account)
         case "drop": store.dropTargeted = rest == "on"
         case "top":
@@ -255,7 +276,7 @@ enum DemoDriver {
             composer?.insertText(rest)
         case "skill":
             let keys: [String: SkillMenuKey] = ["up": .up, "down": .down, "pick": .pick(), "dismiss": .dismiss]
-            if let key = keys[rest] { store.skillTyping.key(key) }
+            if let key = keys[rest] { store.skillTyping(.main).key(key) }
         case "blur": Platform.endEditing()
         case "access": store.setAccess(Access(rawValue: rest) ?? .full)
         case "view" where rest == "composer":

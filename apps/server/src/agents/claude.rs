@@ -89,6 +89,9 @@ pub fn arguments(turn: &Turn) -> Vec<String> {
     if let Some(session_id) = turn.session_id {
         arguments.extend(["--resume".to_string(), session_id.to_string()]);
     }
+    if turn.fork {
+        arguments.push("--fork-session".to_string());
+    }
     arguments.extend(["--append-system-prompt".to_string(), super::instructions(turn)]);
     arguments
 }
@@ -1207,6 +1210,7 @@ mod tests {
             effort: None,
             access: Access::Supervised,
             session_id: None,
+            fork: false,
             handoff: None,
             mcp: Some(&mcp),
             gateway_token: None,
@@ -1250,6 +1254,7 @@ mod tests {
             effort: None,
             access: Access::Supervised,
             session_id: None,
+            fork: false,
             handoff: None,
             mcp: Some(&mcp),
             gateway_token: None,
@@ -1284,6 +1289,7 @@ mod tests {
             effort: None,
             access: Access::Supervised,
             session_id: None,
+            fork: false,
             handoff: None,
             mcp,
             gateway_token: None,
