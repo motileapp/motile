@@ -138,7 +138,7 @@ struct ConversationCard: View {
             open = !isOpen
         } label: {
             HStack(spacing: 6) {
-                Image(isOpen ? .chevronDown : .chevronRight, size: .xs)
+                Chevron(open: isOpen, size: .xs)
                     .foregroundStyle(Color.themeMutedStrongerForeground)
                 Image(FileSymbol.symbol(for: thread.path), size: .sm)
                     .foregroundStyle(Color.themeMutedForeground)

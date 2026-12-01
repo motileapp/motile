@@ -405,7 +405,7 @@ private struct ActionRunPageView: View {
             if open { openJobs.remove(job.id) } else { openJobs.insert(job.id) }
         } label: {
             HStack(spacing: 8) {
-                Image(open ? .chevronDown : .chevronRight, size: .sm)
+                Chevron(open: open)
                     .foregroundStyle(Color.themeMutedStrongerForeground)
                 ActionStateIcon(state: job.state, tone: job.tone)
                     .tooltip(job.label)
@@ -447,7 +447,7 @@ private struct ActionRunPageView: View {
         let key = StepKey(job: job.id, step: step.number)
         let open = openSteps.contains(key)
         let label = HStack(spacing: 8) {
-            Image(open ? .chevronDown : .chevronRight, size: .sm)
+            Chevron(open: open)
                 .foregroundStyle(Color.themeMutedStrongerForeground)
                 .opacity(job.hasLog ? 1 : 0)
             ActionStateIcon(state: step.state, tone: step.tone, size: .sm)

@@ -314,7 +314,7 @@ struct PanelTabChip: View {
         .padding(.leading, 9)
         .padding(.trailing, Self.closeMargin)
         .frame(height: Self.height)
-        .frame(maxWidth: 180)
+        .frame(maxWidth: 180, alignment: .leading)
         .padding(.vertical, Self.reach)
         .padding(.horizontal, Self.margin)
         .button(
@@ -789,7 +789,7 @@ private struct FileRow: View {
     var body: some View {
         let panel = store.rightPanel
         HStack(spacing: 6) {
-            Image(node.open ? .chevronDown : .chevronRight, size: .xs)
+            Chevron(open: node.open, size: .xs)
                 .foregroundStyle(Color.themeMutedStrongerForeground)
                 .opacity(node.folder ? 1 : 0)
             Image(node.folder ? .folder : FileSymbol.symbol(for: node.path), size: .sm)

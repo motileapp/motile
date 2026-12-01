@@ -146,7 +146,7 @@ private struct EndedHeader: View {
                         .foregroundStyle(Color.themeDestructive)
                 }
                 Spacer(minLength: 6)
-                Image(shown ? .chevronDown : .chevronRight, size: .sm)
+                Chevron(open: shown)
                     .foregroundStyle(Color.themeMutedStrongerForeground)
             }
             .padding(.horizontal, 10)
