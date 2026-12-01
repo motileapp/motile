@@ -43,6 +43,19 @@ jobs:
       - name: Build the core for devices
         run: apps/ios/scripts/build-core.sh device
 
+      # The runner's download of MapLibre's binary from GitHub's releases sometimes fails; the
+      # archive reuses what this resolves in the same derived data.
+      - name: Resolve the Swift packages
+        working-directory: apps/ios
+        run: |
+          for attempt in 1 2 3 4 5; do
+            xcodebuild -resolvePackageDependencies -project Motile.xcodeproj -scheme Motile \
+                -derivedDataPath build/derived && exit 0
+            echo "::warning::Resolving the packages failed (attempt $attempt); trying again"
+            sleep $((attempt * 20))
+          done
+          exit 1
+
       - name: Import the signing certificate
         env:
           IOS_CERTIFICATE: ${{ secrets.IOS_CERTIFICATE }}
