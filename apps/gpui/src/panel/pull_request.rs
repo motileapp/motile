@@ -1322,7 +1322,6 @@ impl PullRequestView {
             (_, Tone::Success) => "circle-check",
             (StatusKind::Conflicts, Tone::Danger) => "triangle-alert",
             (_, Tone::Danger) => "circle-x",
-            (_, Tone::Pending) => "circle-dashed",
             _ => "circle-alert",
         };
         let busy = working.is_some();
@@ -1341,7 +1340,11 @@ impl PullRequestView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icons::symbol(symbol, IconSize::Md).text_color(status.tone.color(c))),
+                    .text_color(status.tone.color(c))
+                    .map(|icon| match status.tone {
+                        Tone::Process => icon.child(crate::ui::Spinner::new(IconSize::Md).slow().render(cx)),
+                        _ => icon.child(icons::symbol(symbol, IconSize::Md)),
+                    }),
             )
             .child(
                 div()

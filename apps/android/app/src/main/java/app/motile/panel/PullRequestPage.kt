@@ -38,13 +38,14 @@ import kotlinx.serialization.json.longOrNull
 
 /** How a status, a check or a review went, as the core says it. */
 enum class Tone {
-    Success, Danger, Warning, Pending, Neutral, Merged;
+    Success, Danger, Warning, Process, Pending, Neutral, Merged;
 
     fun color(palette: Palette): Color = when (this) {
         Success -> palette.success
         Danger -> palette.destructive
         Warning -> palette.warning
-        Pending -> palette.process
+        Process -> palette.process
+        Pending -> palette.pending
         Neutral -> palette.mutedForeground
         Merged -> palette.merged
     }

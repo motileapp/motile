@@ -32,14 +32,16 @@ object Spinner {
     const val fill = 0.85f
     /** Seconds a turn takes. */
     const val turn = 1.2f
+    /** The same for a `slow` one, for something that works for minutes, as a run of GitHub Actions. */
+    const val slowTurn = 2.4f
 }
 
 @Composable
-fun Spinner(size: IconSize = ControlSize.Regular.symbol, modifier: Modifier = Modifier, color: Color = LocalForeground.current) {
+fun Spinner(size: IconSize = ControlSize.Regular.symbol, modifier: Modifier = Modifier, color: Color = LocalForeground.current, slow: Boolean = false) {
     val angle by rememberInfiniteTransition(label = "spinner").animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween((Spinner.turn * 1000).toInt(), easing = LinearEasing), RepeatMode.Restart),
+        animationSpec = infiniteRepeatable(tween(((if (slow) Spinner.slowTurn else Spinner.turn) * 1000).toInt(), easing = LinearEasing), RepeatMode.Restart),
         label = "turn",
     )
     val side = symbolSide(size)

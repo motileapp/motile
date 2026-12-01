@@ -35,8 +35,9 @@ fn symbol(state: RunState) -> &'static str {
         RunState::Success => "circle-check",
         RunState::Failure | RunState::TimedOut => "circle-x",
         RunState::Cancelled | RunState::Skipped => "ban",
-        RunState::Queued | RunState::Running => "circle-dashed",
-        RunState::Waiting => "clock",
+        RunState::Running => "loader",
+        RunState::Queued => "clock",
+        RunState::Waiting => "hourglass",
         RunState::ActionRequired => "circle-alert",
         RunState::Neutral => "circle",
     }
@@ -47,11 +48,11 @@ fn tone_color(tone: Tone, cx: &App) -> Hsla {
     if tone == Tone::Neutral { c.muted_stronger_foreground } else { tone.color(c) }
 }
 
-/// Where a run, a job or a step is, in its colour: a spinner while it runs.
+/// Where a run, a job or a step is, in its colour: a slow spinner while it runs.
 pub fn state_icon(state: RunState, tone: Tone, size: IconSize, cx: &App) -> AnyElement {
     let color = tone_color(tone, cx);
     if state == RunState::Running {
-        return div().flex_shrink_0().text_color(color).child(crate::ui::spinner(size, cx)).into_any_element();
+        return div().flex_shrink_0().text_color(color).child(crate::ui::Spinner::new(size).slow().render(cx)).into_any_element();
     }
     icons::symbol(symbol(state), size).text_color(color).into_any_element()
 }

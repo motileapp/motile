@@ -66,6 +66,7 @@ pub enum Tone {
     Success,
     Danger,
     Warning,
+    Process,
     Pending,
     Neutral,
     Merged,
@@ -77,7 +78,8 @@ impl Tone {
             Tone::Success => c.success,
             Tone::Danger => c.destructive,
             Tone::Warning => c.warning,
-            Tone::Pending => c.process,
+            Tone::Process => c.process,
+            Tone::Pending => c.pending,
             Tone::Neutral => c.muted_foreground,
             Tone::Merged => c.merged,
         }

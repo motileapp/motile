@@ -166,6 +166,9 @@ pub enum Tone {
     Success,
     Danger,
     Warning,
+    /// Still working: a check that runs.
+    Process,
+    /// Not started yet: queued, or waiting on someone, as a reviewer asked.
     Pending,
     Neutral,
     Merged,
@@ -485,7 +488,7 @@ pub fn rows(found: &[PullRequestSummary]) -> Vec<Row> {
             let pull_request = &summary.pull_request;
             let checks = summary.checks.map(|status| match status {
                 CheckStatus::Failure | CheckStatus::Cancelled => (Tone::Danger, "Checks failed"),
-                CheckStatus::Pending => (Tone::Pending, "Checks running"),
+                CheckStatus::Pending => (Tone::Process, "Checks running"),
                 CheckStatus::ActionRequired => (Tone::Warning, "Checks waiting"),
                 CheckStatus::Success => (Tone::Success, "Checks passed"),
                 _ => (Tone::Neutral, "Checks finished"),
@@ -641,7 +644,7 @@ fn statuses(detail: &PullRequestDetail, state: State) -> Vec<Status> {
             Some("They have to be resolved before it can merge."),
         ),
         Mergeable::Unknown => {
-            status(StatusKind::Conflicts, Tone::Pending, format!("Checking for conflicts with {base}…"), None)
+            status(StatusKind::Conflicts, Tone::Process, format!("Checking for conflicts with {base}"), None)
         }
     });
     if let Some(armed) = detail.auto_merge {
@@ -680,7 +683,7 @@ fn checks_summary(detail: &PullRequestDetail) -> Option<(Tone, String)> {
     Some(if failed > 0 {
         (Tone::Danger, format!("{failed} of {total} {checks} failed"))
     } else if running > 0 {
-        (Tone::Pending, format!("{running} of {total} {checks} running"))
+        (Tone::Process, format!("{running} of {total} {checks} running"))
     } else if waiting > 0 {
         (Tone::Warning, format!("{waiting} of {total} {checks} waiting for someone"))
     } else if passed == total {
@@ -702,7 +705,7 @@ fn checks(detail: &PullRequestDetail) -> Vec<CheckView> {
         .into_iter()
         .map(|check| {
             let (label, tone) = match check.status {
-                CheckStatus::Pending => ("Running", Tone::Pending),
+                CheckStatus::Pending => ("Running", Tone::Process),
                 CheckStatus::ActionRequired => ("Waiting", Tone::Warning),
                 CheckStatus::Success => ("Passed", Tone::Success),
                 CheckStatus::Failure => ("Failed", Tone::Danger),
@@ -1320,7 +1323,7 @@ mod tests {
         found.checks = vec![check("rust", CheckStatus::Success), check("web", CheckStatus::Success)];
         found.mergeable = Mergeable::Unknown;
         let titles: Vec<String> = view(&found, None).statuses.into_iter().map(|status| status.title).collect();
-        assert_eq!(titles, ["Changes requested", "All 2 checks passed", "Checking for conflicts with main…"]);
+        assert_eq!(titles, ["Changes requested", "All 2 checks passed", "Checking for conflicts with main"]);
     }
 
     #[test]

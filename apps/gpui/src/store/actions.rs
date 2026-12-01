@@ -444,7 +444,7 @@ mod tests {
             "workflows": [{ "id": 101, "name": "CI" }],
             "rows": [{
                 "id": 7, "number": 951, "title": "Ship it", "workflow": "CI", "state": "in_progress",
-                "label": "In progress", "tone": "pending", "branch": "greet",
+                "label": "In progress", "tone": "process", "branch": "greet",
                 "byline": "CI #951: Commit c935c61 pushed by yekta", "at": 1.0, "duration": "In progress",
                 "url": "https://github.com/a/b/actions/runs/7", "can_cancel": true, "can_rerun": false
             }]

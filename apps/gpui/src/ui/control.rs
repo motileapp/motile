@@ -1449,6 +1449,7 @@ impl RenderOnce for Select {
 /// What is under way: Lucide's loader, turning, in the colour of the text around it.
 pub struct Spinner {
     size: IconSize,
+    slow: bool,
 }
 
 impl Spinner {
@@ -1457,21 +1458,29 @@ impl Spinner {
     const FILL: f32 = 0.85;
     /// How long a turn takes, in seconds.
     pub const TURN: f32 = 1.2;
+    /// The same for a `slow` one, for something that works for minutes, as a run of GitHub Actions.
+    const SLOW_TURN: f32 = 2.4;
 
     pub fn new(size: IconSize) -> Self {
-        Self { size }
+        Self { size, slow: false }
     }
 
     pub fn regular() -> Self {
         Self::new(ControlSize::Regular.symbol())
     }
 
+    pub fn slow(mut self) -> Self {
+        self.slow = true;
+        self
+    }
+
     pub fn render(self, _: &App) -> impl IntoElement {
         let side = self.size.side();
+        let turn = if self.slow { Self::SLOW_TURN } else { Self::TURN };
         div().size(px(side)).flex_shrink_0().flex().items_center().justify_center().child(
             icons::symbol_side("loader", side * Self::FILL).with_animation(
                 "spinner",
-                Animation::new(std::time::Duration::from_secs_f32(Self::TURN)).repeat(),
+                Animation::new(std::time::Duration::from_secs_f32(turn)).repeat(),
                 |icon, delta| icon.rotate(delta * 360.),
             ),
         )

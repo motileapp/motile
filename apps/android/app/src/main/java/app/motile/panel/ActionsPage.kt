@@ -25,8 +25,9 @@ enum class RunState(val raw: String) {
             Success -> Symbol.CircleCheck
             Failure, TimedOut -> Symbol.CircleX
             Cancelled, Skipped -> Symbol.Ban
-            Running, Queued -> Symbol.CircleDashed
-            Waiting -> Symbol.Clock
+            Running -> Symbol.Loader
+            Queued -> Symbol.Clock
+            Waiting -> Symbol.Hourglass
             ActionRequired -> Symbol.CircleAlert
             Neutral -> Symbol.Circle
         }

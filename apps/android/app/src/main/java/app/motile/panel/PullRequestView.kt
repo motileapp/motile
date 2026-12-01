@@ -71,6 +71,7 @@ import app.motile.ui.HorizontalEdge
 import app.motile.ui.Icon
 import app.motile.ui.InputField
 import app.motile.ui.Modal
+import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.color
 import app.motile.ui.TextArea
@@ -698,12 +699,13 @@ private fun StatusRow(status: PullRequestPage.Status, working: PullRequestWork?,
         status.tone == Tone.Success -> Symbol.CircleCheck
         status.kind == "conflicts" && status.tone == Tone.Danger -> Symbol.TriangleAlert
         status.tone == Tone.Danger -> Symbol.CircleX
-        status.tone == Tone.Pending -> Symbol.CircleDashed
         else -> Symbol.CircleAlert
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         val symbolSize = iconSize(text = TextSize.Sm)
-        Box(Modifier.size(width = symbolSide(symbolSize), height = scaled(17f).dp), contentAlignment = Alignment.Center) { Icon(symbol, symbolSize, color = status.tone.color) }
+        Box(Modifier.size(width = symbolSide(symbolSize), height = scaled(17f).dp), contentAlignment = Alignment.Center) {
+            if (status.tone == Tone.Process) Spinner(symbolSize, color = status.tone.color, slow = true) else Icon(symbol, symbolSize, color = status.tone.color)
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(status.title, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground)
