@@ -162,7 +162,6 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     hub.pull_default_branches();
     hub.keep_limits_continued(LIMITS_CHECK);
     hub.keep_snoozes_woken(SNOOZE_CHECK);
-    hub.continue_interrupted();
     hub.keep_limits_current();
     hub.keep_prices_current(std::env::var("MOTILE_PRICES_URL").unwrap_or_else(|_| pricing::LIST_URL.to_string()));
     let endpoint = bind(&key, &options).await?;
@@ -181,6 +180,8 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     backup.start();
     let alerts = Alerts::start(hub.clone(), access.clone(), key.public()).await;
     let server = Server { hub: hub.clone(), access, alerts, attachments: data_dir.attachments(), backup };
+    // Once the clients can connect, so the agents a restart cut off don't hold up the server.
+    hub.continue_interrupted();
     tokio::select! {
         _ = server.run(endpoint.clone()) => {}
         _ = tokio::signal::ctrl_c() => hub.close(false).await,

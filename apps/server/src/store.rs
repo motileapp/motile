@@ -843,8 +843,8 @@ impl Store {
     }
 }
 
-/// The threads, with `filter` after their `WHERE` and `tail` after their `GROUP BY`, each with the
-/// change that last wrote it.
+/// The threads, with `filter` after their `WHERE` and `tail` after it, each with the change that
+/// last wrote it. Each thread's latest item is looked up in its indexes, never by reading its items.
 pub(crate) fn threads_where<P: rusqlite::Params>(
     connection: &Connection,
     filter: &str,
@@ -855,13 +855,14 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
     let mut statement = connection.prepare(&format!(
         "SELECT t.id, t.title, t.title_source, t.project_id, t.cwd, t.agent, t.model, t.effort, t.access,
                 t.session_id, t.created_at, t.updated_at, t.done_at, t.needs_approval, t.turn_ended_at, t.position,
-                COALESCE(MAX(i.rev), 0), COALESCE(MAX(i.seq) + 1, 0), t.worktree_branch, t.worktree_base,
+                COALESCE((SELECT MAX(rev) FROM items WHERE thread_id = t.id), 0),
+                COALESCE((SELECT MAX(seq) FROM items WHERE thread_id = t.id) + 1, 0), t.worktree_branch, t.worktree_base,
                 t.pull_request, t.watching, t.running, t.monitoring, t.interruption, t.agent_account, t.change,
                 t.parent_thread, t.parent_tool, t.reports, t.snoozed_until, t.woke_at,
                 t.started_by, COALESCE(NULLIF(t.working_position, 0), t.created_at), t.parent_side
-         FROM threads t LEFT JOIN items i ON i.thread_id = t.id
+         FROM threads t
          {filter}
-         GROUP BY t.id {tail}"
+         {tail}"
     ))?;
     let threads = statement.query_map(parameters, |row| {
         let rev: i64 = row.get(16)?;
@@ -1080,6 +1081,43 @@ mod tests {
         let again: Vec<serde_json::Value> =
             serde_json::from_str(&Store::open(&path).unwrap().setting("agent_accounts").unwrap()).unwrap();
         assert_eq!(again[1]["id"], work, "an account keeps its id from then on");
+    }
+
+    #[test]
+    fn a_thread_goes_on_after_its_last_item_and_its_latest_revision() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("motile.db");
+        let store = Store::open(&path).unwrap();
+        {
+            let connection = store.connection();
+            for id in ["talked", "quiet"] {
+                connection
+                    .execute(
+                        "INSERT INTO threads (id, title, title_source, project_id, cwd, agent, access, created_at,
+                                              updated_at, agent_account)
+                         VALUES (?1, 'Title', 'user', 'p', '/tmp', 'claude', 'full', 0, 0, 'claude')",
+                        [id],
+                    )
+                    .unwrap();
+            }
+            // The first item was changed last, so the latest revision isn't the last item's.
+            for (id, seq, rev) in [("a", 0, 9), ("b", 1, 2), ("c", 2, 3)] {
+                connection
+                    .execute(
+                        "INSERT INTO items (thread_id, id, seq, rev, payload) VALUES ('talked', ?1, ?2, ?3, '{}')",
+                        params![id, seq, rev],
+                    )
+                    .unwrap();
+            }
+        }
+        let threads: HashMap<String, (u64, u64)> = store
+            .load_threads()
+            .unwrap()
+            .into_iter()
+            .map(|stored| (stored.thread.id, (stored.next_seq, stored.thread.rev)))
+            .collect();
+        assert_eq!(threads["talked"], (3, 9));
+        assert_eq!(threads["quiet"], (0, 0));
     }
 
     #[test]
