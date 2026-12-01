@@ -743,7 +743,15 @@ impl Store {
         }
         if opens {
             self.show_pull_request_if_blank();
+            if self.panel_tabs().active.as_ref().is_some_and(|tab| tab.blank_number().is_some()) {
+                self.ask_launcher_focus();
+            }
         }
+    }
+
+    fn ask_launcher_focus(&mut self) {
+        self.right_panel.launcher_focus += 1;
+        self.right_panel.keyboard_asked += 1;
     }
 
     /// A thread with a pull request is most likely looked into for it, so a panel that opens on
@@ -779,8 +787,7 @@ impl Store {
     /// Adds a blank tab, whose launcher takes the keyboard. A hidden panel that only has its blank
     /// tab just opens.
     pub fn open_blank_tab(&mut self) {
-        self.right_panel.launcher_focus += 1;
-        self.right_panel.keyboard_asked += 1;
+        self.ask_launcher_focus();
         if !self.right_panel.is_open && self.panel_tabs().is_blank() {
             self.set_panel_open(true);
             return;

@@ -371,7 +371,10 @@ class RightPanel {
             openState = value
             Preferences.set("panel.open", value)
             if (!value) change { it.copy(maximized = null) }
-            if (value && !old) showPullRequestIfBlank()
+            if (value && !old) {
+                showPullRequestIfBlank()
+                if (tabs.active?.blankNumber != null) askLauncherFocus()
+            }
             if (old && !value && heldKeyboard) store?.focusComposer()
         }
 
@@ -404,6 +407,11 @@ class RightPanel {
     var launcherFocus by mutableIntStateOf(0)
         private set
     private var launcherFocusAsked = false
+
+    private fun askLauncherFocus() {
+        launcherFocus += 1
+        launcherFocusAsked = true
+    }
 
     /** Whether the blank tab shown now was asked to take the keyboard, once. */
     fun takeLauncherFocus(): Boolean {
@@ -479,8 +487,7 @@ class RightPanel {
 
     /** Adds a blank tab, which takes the keyboard so that a row's letter opens the row. A hidden panel that only has its blank tab just opens. */
     fun openBlank() {
-        launcherFocus += 1
-        launcherFocusAsked = true
+        askLauncherFocus()
         if (!isOpen && tabs.isBlank) {
             isOpen = true
             return

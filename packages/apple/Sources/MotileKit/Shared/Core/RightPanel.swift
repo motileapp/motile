@@ -307,7 +307,10 @@ final class RightPanel {
         didSet {
             defaults.set(isOpen, forKey: "panel.open")
             if !isOpen { change { $0.maximized = nil } }
-            if isOpen, !oldValue { showPullRequestIfBlank() }
+            if isOpen, !oldValue {
+                showPullRequestIfBlank()
+                if tabs.active?.blankNumber != nil { askLauncherFocus() }
+            }
             if !isOpen, keyboardWasHere { store?.focusComposer() }
             keyboardWasHere = false
         }
@@ -445,8 +448,7 @@ final class RightPanel {
     /// Adds a blank tab, which takes the keyboard so that a row's letter opens the row. A hidden
     /// panel that only has its blank tab just opens.
     func openBlank() {
-        launcherFocus += 1
-        launcherFocusAsked = true
+        askLauncherFocus()
         guard isOpen || !tabs.isBlank else {
             isOpen = true
             return
@@ -457,6 +459,11 @@ final class RightPanel {
             tabs.active = tab
         }
         isOpen = true
+    }
+
+    private func askLauncherFocus() {
+        launcherFocus += 1
+        launcherFocusAsked = true
     }
 
     /// Whether the blank tab shown now was asked to take the keyboard, once.

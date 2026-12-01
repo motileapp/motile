@@ -210,8 +210,9 @@ impl LaunchRow {
         if self.reason.is_some() { row.opacity(c.opacity(theme::Opacity::Disabled)) } else { row }
     }
 
-    /// Its symbol, its title with how many of its things work, and the letter that opens it.
-    fn face(&self, cx: &App) -> Div {
+    /// Its symbol, its title with how many of its things work, and the letter that opens it,
+    /// dimmed while the launcher doesn't have the keyboard to press it.
+    fn face(&self, keys_live: bool, cx: &App) -> Div {
         let c = colors(cx);
         let (title, count) = (self.title, self.count);
         div()
@@ -242,7 +243,8 @@ impl LaunchRow {
                     }),
             )
             .when_some(self.tab.launcher_key(), |row, key| {
-                row.child(div().text_color(c.muted_foreground).child(KeyCaps::new([key.to_uppercase().to_string()])))
+                let caps = div().text_color(c.muted_foreground).child(KeyCaps::new([key.to_uppercase().to_string()]));
+                row.child(if keys_live { caps } else { caps.opacity(c.opacity(theme::Opacity::Disabled)) })
             })
     }
 }
@@ -748,6 +750,7 @@ impl RightPanelView {
         let inset = edges(LAUNCHER_GAP / 2., 0., LAUNCHER_GAP / 2., 0.);
         // While a row is lifted, the others don't light up under the pointer.
         let dragging = self.launcher_order.is_lifted();
+        let keys_live = self.launcher_focus.is_focused(window);
         let count = specs.len();
         let rows: Vec<AnyElement> = specs
             .iter()
@@ -759,7 +762,7 @@ impl RightPanelView {
                 let row = spec
                     .frame(div().id(group.clone()).group(group.clone()).w_full(), cx)
                     .when(enabled && !dragging, |row| row.child(light(group, Radius::MD, inset, false, cx)))
-                    .child(spec.face(cx))
+                    .child(spec.face(keys_live, cx))
                     .when_some(spec.reason.clone(), |row, reason| row.tooltip(crate::ui::tooltip(reason)))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -786,7 +789,7 @@ impl RightPanelView {
             .launcher_order
             .lifted()
             .and_then(|index| specs.get(index))
-            .map(|spec| spec.frame(div().size_full(), cx).child(spec.face(cx)));
+            .map(|spec| spec.frame(div().size_full(), cx).child(spec.face(keys_live, cx)));
         let layer = copy.and_then(|copy| self.launcher_order.layer(copy, inset, window, cx));
         let follow = self.launcher_order.follow_pointer(cx.entity().downgrade(), LAUNCHER_ORDER);
         div()

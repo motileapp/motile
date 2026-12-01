@@ -383,7 +383,7 @@ private fun PanelLauncher(target: PanelTarget) {
             items(shown, key = { it.tab.id }) { entry ->
                 Box(Modifier.placed(this, reorder, entry.tab.id, fades = false)) {
                     LauncherRow(
-                        entry, { open(entry) }, reorder.lift(entry.tab.id),
+                        entry, store.shortcuts.shown, keys.focused, { open(entry) }, reorder.lift(entry.tab.id),
                         Modifier.reorders(
                             entries.size > 1, entry.tab.id, reorder,
                             keys = { shown.map { it.tab.id } },
@@ -461,9 +461,9 @@ private fun openByLetter(event: KeyEvent, entries: List<LauncherEntry>, open: (L
 /** The space between two launcher rows' lights, which is the rows' own, so that it takes a tap. */
 private val LAUNCHER_GAP = 2.dp
 
-/** `modifier` goes inside the press, which takes every move after a hold for itself. */
+/** `modifier` goes inside the press, which takes every move after a hold for itself. Its letter shows only with a keyboard, dimmed while the launcher doesn't have it. */
 @Composable
-private fun LauncherRow(entry: LauncherEntry, open: () -> Unit, lift: Lift?, modifier: Modifier = Modifier) {
+private fun LauncherRow(entry: LauncherEntry, showsKeys: Boolean, keysLive: Boolean, open: () -> Unit, lift: Lift?, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
     val foreground = palette.foreground
     val disabled = entry.reason != null
@@ -495,8 +495,10 @@ private fun LauncherRow(entry: LauncherEntry, open: () -> Unit, lift: Lift?, mod
                         }
                     }
                     Text(words, Modifier.weight(1f), size = TextSize.Sm, color = foreground, maxLines = 1)
-                    entry.tab.launcherKey?.let { key ->
-                        CompositionLocalProvider(LocalForeground provides palette.mutedForeground) { KeyCaps(listOf(key.uppercase())) }
+                    entry.tab.launcherKey?.takeIf { showsKeys }?.let { key ->
+                        CompositionLocalProvider(LocalForeground provides palette.mutedForeground) {
+                            Box(Modifier.opacity(Opacity.Disabled, on = !keysLive)) { KeyCaps(listOf(key.uppercase())) }
+                        }
                     }
                 }
             }

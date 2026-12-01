@@ -414,7 +414,7 @@ private struct PanelLauncher: View {
             return .handled
         }
         .onChange(of: store.rightPanel.launcherFocus, initial: true) {
-            guard store.rightPanel.takeLauncherFocus() else { return }
+            guard store.rightPanel.takeLauncherFocus(), store.shortcuts.shown else { return }
             focused = true
         }
         // A launcher that goes out of sight with the keyboard, as the panel hides or its tab
@@ -495,9 +495,10 @@ private struct PanelLauncher: View {
                     }
                     .font(.ui(.sm))
                     Spacer()
-                    if let key = tab.launcherKey {
+                    if let key = tab.launcherKey, store.shortcuts.shown {
                         KeyCaps([String(key).uppercased()])
                             .foregroundStyle(Color.themeMutedForeground)
+                            .opacity(.disabled, when: !focused)
                     }
                 }
                 .foregroundStyle(Color.themeForeground)
