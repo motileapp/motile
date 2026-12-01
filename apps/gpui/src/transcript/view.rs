@@ -44,6 +44,8 @@ pub struct TranscriptView {
     side_chat: bool,
     /// The tool calls opened here, to show their input and output.
     expanded: HashSet<String>,
+    /// The gap rows and cut tool calls asked for, each once.
+    fetched: HashSet<String>,
     requested_highlight: HashSet<String>,
     /// The rows that came into view needing highlighting, to ask for after the frame.
     needs_highlight: Rc<RefCell<Vec<String>>>,
@@ -85,6 +87,7 @@ impl TranscriptView {
         let subscriptions = vec![cx.observe(&model, |this, model, cx| {
             if model.read(cx).rows.is_empty() {
                 this.expanded.clear();
+                this.fetched.clear();
                 this.hovered = None;
                 this.meta_fades.clear();
                 this.requested_highlight.clear();
@@ -113,6 +116,7 @@ impl TranscriptView {
             agent,
             side_chat: false,
             expanded: HashSet::new(),
+            fetched: HashSet::new(),
             requested_highlight: HashSet::new(),
             needs_highlight: Rc::default(),
             copied: None,
@@ -447,6 +451,7 @@ impl TranscriptView {
     pub fn toggle_expanded(&mut self, row_id: &str, cx: &mut Context<Self>) {
         if !self.expanded.remove(row_id) {
             self.expanded.insert(row_id.to_string());
+            self.load_whole(row_id, cx);
         }
         self.hold_still(cx);
         let model = self.model.read(cx);
@@ -457,6 +462,28 @@ impl TranscriptView {
             }
         }
         cx.notify();
+    }
+
+    /// Fetches the whole input and output of the tool call the row opens, when it came cut.
+    fn load_whole(&mut self, row_id: &str, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let Some(row) = model.row_index(row_id).and_then(|index| model.rows.get(index)) else { return };
+        let RowKind::Tool { tool } = &row.row.kind else { return };
+        let Some(thread_id) = model.thread_id.clone().filter(|_| tool.cut) else { return };
+        let item_id = row.row.item.clone();
+        if !self.fetched.insert(format!("tool/{item_id}")) {
+            return;
+        }
+        self.store.update(cx, |store, _| store.send(Command::LoadToolCall { thread_id, item_id }));
+    }
+
+    /// Fetches the turns of a gap row that shows, once for each of its ids.
+    pub fn load_gap(&mut self, row_id: String, cx: &mut Context<Self>) {
+        let Some(thread_id) = self.model.read(cx).thread_id.clone() else { return };
+        if self.agent || !self.fetched.insert(row_id.clone()) {
+            return;
+        }
+        self.store.update(cx, |store, _| store.send(Command::LoadGap { thread_id, row_id }));
     }
 
     /// Opening a row shouldn't drag the view to the end: the rows on screen stay where they are,

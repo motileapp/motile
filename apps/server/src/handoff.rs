@@ -339,6 +339,7 @@ mod tests {
             status,
             agent: None,
             decided_by: Actor::Unknown,
+            cut: false,
         };
         item(seq, ItemKind::Tool { call })
     }

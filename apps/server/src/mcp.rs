@@ -886,6 +886,7 @@ mod tests {
             status: ToolStatus::Succeeded,
             agent: None,
             decided_by: Actor::Unknown,
+            cut: false,
         };
         let kinds = [
             ItemKind::User {

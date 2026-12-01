@@ -60,7 +60,15 @@ struct TranscriptRepresentable {
             guard let threadID = model.threadID else { return }
             store.programEvent(threadID: threadID, rowID: rowID, node: node, event: event)
         }
+        view.onLoadToolCall = { itemID in
+            guard let threadID = model.threadID else { return }
+            store.core.send("load_tool_call", ["thread_id": threadID, "item_id": itemID])
+        }
         if !ofAgent {
+            view.onLoadGap = { rowID in
+                guard let threadID = model.threadID else { return }
+                store.core.send("load_gap", ["thread_id": threadID, "row_id": rowID])
+            }
             view.onNeedEarlier = { done in
                 guard let threadID = model.threadID else { return done() }
                 store.core.send("load_earlier", ["thread_id": threadID]) { _ in done() }

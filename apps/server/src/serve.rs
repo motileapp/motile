@@ -24,7 +24,7 @@ use crate::alerts::Alerts;
 use crate::backup::Backup;
 use crate::hub::{GitRun, Hub, ListSubscription, NewMessage, ThreadSubscription};
 use crate::media::MediaStore;
-use crate::{files, linear, ricrac, stats, ui_tools, update};
+use crate::{files, history, linear, ricrac, stats, ui_tools, update};
 
 const NOT_LINKED: u32 = 403;
 const RECHECK_ACCESS_EVERY: Duration = Duration::from_secs(30);
@@ -195,6 +195,8 @@ impl Server {
                 Ok(subscription) => return follow_thread(send, subscription).await,
                 Err(error) => Err(error),
             },
+            Request::History { thread_id, page } => hub.history(&thread_id, &page).await,
+            Request::ToolCall { thread_id, item_id } => hub.tool_call(&thread_id, &item_id).await,
             Request::Send { thread_id, new_thread, text, attachments, now, context, message_id, side_chats } => {
                 let message = NewMessage {
                     attachments,
@@ -669,13 +671,18 @@ async fn follow_list(mut send: SendStream, subscription: ListSubscription) -> an
 }
 
 async fn follow_thread(mut send: SendStream, subscription: ThreadSubscription) -> anyhow::Result<()> {
-    let opened = Message::Opened { reset: subscription.reset, activity: subscription.activity };
+    let opened =
+        Message::Opened { reset: subscription.reset, activity: subscription.activity, start: subscription.start };
     write_frame(&mut send, &opened).await?;
     for items in subscription.items.chunks(ITEMS_PER_MESSAGE) {
         write_frame(&mut send, &Message::Items { items: items.to_vec() }).await?;
     }
     write_frame(&mut send, &Message::Synced { rev: subscription.rev }).await?;
-    follow(send, subscription.updates).await
+    follow_with(send, subscription.updates, |message| match message {
+        Message::Items { items } => Message::Items { items: items.into_iter().map(history::for_client).collect() },
+        other => other,
+    })
+    .await
 }
 
 /// Sends the samples kept, then each new one alone, until the client stops listening.
@@ -720,11 +727,20 @@ async fn follow_alerts(
 }
 
 /// Sends every update until the client stops listening.
-async fn follow(mut send: SendStream, mut updates: tokio::sync::broadcast::Receiver<Message>) -> anyhow::Result<()> {
+async fn follow(send: SendStream, updates: tokio::sync::broadcast::Receiver<Message>) -> anyhow::Result<()> {
+    follow_with(send, updates, |message| message).await
+}
+
+/// Sends every update as `prepare` makes it, until the client stops listening.
+async fn follow_with(
+    mut send: SendStream,
+    mut updates: tokio::sync::broadcast::Receiver<Message>,
+    prepare: impl Fn(Message) -> Message,
+) -> anyhow::Result<()> {
     loop {
         tokio::select! {
             update = updates.recv() => match update {
-                Ok(message) => write_frame(&mut send, &message).await?,
+                Ok(message) => write_frame(&mut send, &prepare(message)).await?,
                 // A client that fell behind opens the stream again and catches up from its revision.
                 Err(RecvError::Lagged(_)) | Err(RecvError::Closed) => break,
             },

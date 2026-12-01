@@ -708,6 +708,31 @@ impl Store {
         Ok(items)
     }
 
+    /// Hands `each` the thread's items from the one at `seq` on, going back when `back`, until it
+    /// answers false.
+    pub fn walk_items(
+        &self,
+        thread_id: &str,
+        seq: u64,
+        back: bool,
+        mut each: impl FnMut(Item) -> bool,
+    ) -> rusqlite::Result<()> {
+        let connection = self.connection();
+        let query = match back {
+            true => "SELECT payload FROM items WHERE thread_id = ?1 AND seq <= ?2 ORDER BY seq DESC",
+            false => "SELECT payload FROM items WHERE thread_id = ?1 AND seq >= ?2 ORDER BY seq",
+        };
+        let mut statement = connection.prepare(query)?;
+        let mut rows = statement.query(params![thread_id, seq.min(i64::MAX as u64) as i64])?;
+        while let Some(row) = rows.next()? {
+            let Ok(item) = serde_json::from_str(&row.get::<_, String>(0)?) else { continue };
+            if !each(item) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// The thread's own items from its last message on: what its last turn did.
     pub fn last_turn(&self, thread_id: &str) -> rusqlite::Result<Vec<Item>> {
         let connection = self.connection();

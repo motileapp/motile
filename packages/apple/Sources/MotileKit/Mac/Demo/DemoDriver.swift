@@ -684,6 +684,7 @@ extension RowModel {
         case .agent: "agent"
         case .agents: "agents"
         case .queued: "queued"
+        case .gap: "gap"
         case .unknown: "unknown"
         }
     }

@@ -15,6 +15,7 @@ pub mod generate;
 pub mod git;
 pub mod github;
 pub mod handoff;
+pub mod history;
 pub mod hub;
 pub mod icons;
 pub mod limits;

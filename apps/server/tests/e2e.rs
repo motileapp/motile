@@ -345,7 +345,7 @@ struct Transcript {
 impl Transcript {
     fn apply(&mut self, message: Message) {
         match message {
-            Message::Opened { reset, activity } => {
+            Message::Opened { reset, activity, .. } => {
                 if reset {
                     self.items.clear();
                     self.resets += 1;
@@ -781,6 +781,122 @@ async fn a_client_ahead_of_the_server_starts_over() {
 
     assert_eq!(stale.resets, 1);
     assert_eq!(stale.items, whole.items);
+}
+
+/// A thread of `turns` long turns after its first, each a message, tool calls with long output
+/// and a long command, a reply and an end, kept as the agent would have.
+fn lengthen(store: &Store, thread_id: &str, turns: u64) -> u64 {
+    let kept = store.items_since(thread_id, 0).unwrap();
+    let mut seq = kept.iter().map(|item| item.seq).max().unwrap() + 1;
+    let rev = kept.iter().map(|item| item.rev).max().unwrap() + 1;
+    for turn in 0..turns {
+        let message = ItemKind::User {
+            text: format!("Turn {turn}"),
+            attachments: Vec::new(),
+            skills: Vec::new(),
+            context: None,
+            programs: Vec::new(),
+            by: Actor::Unknown,
+            side_chats: Vec::new(),
+        };
+        let mut kinds = vec![message];
+        for call in 0..8 {
+            let command = format!("cat > notes.txt <<'EOF'\n{}\nEOF", "note ".repeat(1000));
+            kinds.push(ItemKind::Tool {
+                call: ToolCall {
+                    id: format!("call-{turn}-{call}"),
+                    name: "Bash".into(),
+                    input: json!({ "command": command, "description": "Write the notes" }).to_string(),
+                    output: Some("line of output\n".repeat(1500)),
+                    status: ToolStatus::Succeeded,
+                    agent: None,
+                    decided_by: Actor::Unknown,
+                    cut: false,
+                },
+            });
+        }
+        kinds.push(ItemKind::Assistant { text: "Done. ".repeat(80) });
+        kinds.push(ItemKind::TurnEnd { summary: TurnSummary::default() });
+        for kind in kinds {
+            let id = format!("long-{seq}");
+            let (media, ui) = (Vec::new(), Default::default());
+            let item = Item { id, seq, rev: rev + seq, created_at: 0.0, media, parent: None, ui, kind };
+            store.save_item(thread_id, &item).unwrap();
+            seq += 1;
+        }
+    }
+    seq
+}
+
+/// The bytes the items of a message take on the wire.
+fn wire_bytes(items: &[Item]) -> usize {
+    serde_json::to_vec(&Message::Items { items: items.to_vec() }).unwrap().len()
+}
+
+#[tokio::test]
+async fn a_long_thread_opens_with_its_last_turns_and_pages_back_within_the_budget() {
+    use motile_protocol::wire::PageAt;
+    use motile_server::history::{MOST_BYTES, MOST_ITEMS, PAGE_BYTES};
+
+    let mut harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "What does the note say?").await;
+    finished_transcript(&connection, &thread_id).await;
+    let store = Store::open(&harness.dir.path().join("motile.sqlite")).unwrap();
+    let end = lengthen(&store, &thread_id, 300);
+    let whole = wire_bytes(&store.items_since(&thread_id, 0).unwrap());
+    harness.restart().await;
+    let connection = harness.connect().await;
+
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let Message::Opened { start: Some(start), .. } = next(&mut follow).await else { panic!("the open said no start") };
+    let mut last = Vec::new();
+    loop {
+        match next(&mut follow).await {
+            Message::Items { items } => last.extend(items),
+            Message::Synced { .. } => break,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    let opened = wire_bytes(&last);
+    assert!(opened <= PAGE_BYTES + 64 * 1024, "the open took {opened} bytes of {whole}");
+    assert_eq!((last.first().map(|item| item.seq), last.last().map(|item| item.seq)), (Some(start), Some(end - 1)));
+    assert!(matches!(&last[0].kind, ItemKind::User { .. }), "the open starts at a turn");
+    let ItemKind::Tool { call } = &last[1].kind else { panic!("{:?}", last[1]) };
+    assert!(call.cut && call.output.as_ref().is_some_and(|output| output.len() < 1000) && call.input.len() < 1000);
+
+    let request = Request::ToolCall { thread_id: thread_id.clone(), item_id: last[1].id.clone() };
+    let Message::Item { item } = connection.request(&request).await.unwrap() else { panic!("no tool call came") };
+    let ItemKind::Tool { call: whole_call } = item.kind else { panic!("not a tool call") };
+    assert!(!whole_call.cut && whole_call.output.is_some_and(|output| output.len() > 20_000));
+
+    let mut seqs: Vec<u64> = last.iter().map(|item| item.seq).collect();
+    let mut before = start;
+    let mut pages = 0;
+    while before > 0 {
+        let page = PageAt::Before { seq: before, stop: None };
+        let request = Request::History { thread_id: thread_id.clone(), page };
+        let Message::History { items, from, to } = connection.request(&request).await.unwrap() else {
+            panic!("no page came")
+        };
+        let bytes = wire_bytes(&items);
+        assert!(bytes <= MOST_BYTES && items.len() <= MOST_ITEMS, "a page took {bytes} bytes");
+        assert!(bytes <= PAGE_BYTES + 64 * 1024, "a page took {bytes} bytes");
+        assert_eq!((to, items.first().map_or(from, |item| item.seq)), (before, from));
+        seqs.splice(0..0, items.iter().map(|item| item.seq));
+        before = from;
+        pages += 1;
+    }
+    assert!(pages > 10, "{pages} pages");
+    assert_eq!(seqs, (0..end).collect::<Vec<_>>());
+
+    let middle = format!("long-{}", end / 2);
+    let item = store.item(&thread_id, &middle).unwrap().unwrap();
+    let request = Request::History { thread_id: thread_id.clone(), page: PageAt::Around { item_id: middle } };
+    let Message::History { items, from, .. } = connection.request(&request).await.unwrap() else { panic!("no page") };
+    assert!(matches!(&items[0].kind, ItemKind::User { .. }) && items[0].seq == from && from <= item.seq);
+    assert!(items.iter().any(|around| around.id == item.id) && wire_bytes(&items) <= PAGE_BYTES + 64 * 1024);
 }
 
 /// The states a new link goes through until it is connected, past the one it starts in. Its path

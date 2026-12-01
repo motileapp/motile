@@ -1,0 +1,196 @@
+//! What a client is sent of a thread's transcript: its last turns first, earlier pages as it
+//! scrolls, and tool calls with their long output and input cut to their start.
+
+use motile_protocol::wire::{Item, ItemKind, PageAt, QUESTION_TOOL, ToolCall};
+use serde_json::Value;
+
+use crate::store::Store;
+
+/// A page ends at the start of a turn once it holds this many items or bytes,
+pub const PAGE_ITEMS: usize = 150;
+pub const PAGE_BYTES: usize = 256 * 1024;
+/// and in the middle of a turn that alone is longer than this.
+pub const MOST_ITEMS: usize = 4 * PAGE_ITEMS;
+pub const MOST_BYTES: usize = 1024 * 1024;
+
+/// Output longer than this goes as its start: the collapsed row only shows that there is some, and
+/// an agent's first words.
+const OUTPUT_HEAD: usize = 400;
+/// An input longer than this has the fields only an opened row shows cut to their first line.
+const LONG_INPUT: usize = 1024;
+const FIELD_HEAD: usize = 200;
+const OPENED_FIELDS: [&str; 6] = ["command", "content", "old_string", "new_string", "new_source", "diff"];
+
+/// Every item of the thread with `from <= seq < to`.
+pub struct Page {
+    pub items: Vec<Item>,
+    pub from: u64,
+    pub to: u64,
+}
+
+/// The item as clients are sent it.
+pub fn for_client(mut item: Item) -> Item {
+    if let ItemKind::Tool { call } = &mut item.kind {
+        cut(call);
+    }
+    item
+}
+
+fn cut(call: &mut ToolCall) {
+    if call.name == QUESTION_TOOL {
+        return;
+    }
+    if let Some(output) = &mut call.output
+        && output.len() > OUTPUT_HEAD
+    {
+        output.truncate(output.floor_char_boundary(OUTPUT_HEAD));
+        call.cut = true;
+    }
+    if call.input.len() <= LONG_INPUT {
+        return;
+    }
+    let Ok(mut input) = serde_json::from_str::<Value>(&call.input) else { return };
+    if shorten(&mut input, None) {
+        call.input = input.to_string();
+        call.cut = true;
+    }
+}
+
+/// Cuts the strings of `OPENED_FIELDS` to their first line, and says whether any was.
+fn shorten(value: &mut Value, key: Option<&str>) -> bool {
+    match value {
+        Value::String(text) if key.is_some_and(|key| OPENED_FIELDS.contains(&key)) && text.len() > FIELD_HEAD => {
+            let line = text.find('\n').unwrap_or(text.len());
+            text.truncate(line.min(text.floor_char_boundary(FIELD_HEAD)));
+            true
+        }
+        Value::Array(values) => values.iter_mut().fold(false, |cut, value| shorten(value, key) | cut),
+        Value::Object(fields) => fields.iter_mut().fold(false, |cut, (key, value)| shorten(value, Some(key)) | cut),
+        _ => false,
+    }
+}
+
+/// The thread's last turns, which a client without a copy opens with.
+pub fn last(store: &Store, thread_id: &str) -> rusqlite::Result<Page> {
+    page(store, thread_id, &PageAt::Before { seq: u64::MAX, stop: None })
+}
+
+pub fn page(store: &Store, thread_id: &str, at: &PageAt) -> rusqlite::Result<Page> {
+    match *at {
+        PageAt::Before { seq, stop } => {
+            let Some(last) = seq.checked_sub(1) else { return Ok(Page { items: Vec::new(), from: 0, to: 0 }) };
+            let (mut items, more) = collect(store, thread_id, last, true, stop)?;
+            items.reverse();
+            let from = match (more, items.first()) {
+                (true, Some(first)) => first.seq,
+                _ => stop.map_or(0, |stop| stop + 1),
+            };
+            Ok(Page { items, from, to: seq })
+        }
+        PageAt::After { seq, stop } => forward(store, thread_id, seq + 1, stop),
+        PageAt::Around { ref item_id } => {
+            let Some(item) = store.item(thread_id, item_id)? else {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            };
+            forward(store, thread_id, turn_start(store, thread_id, item.seq)?, None)
+        }
+    }
+}
+
+fn forward(store: &Store, thread_id: &str, from: u64, stop: Option<u64>) -> rusqlite::Result<Page> {
+    let (items, more) = collect(store, thread_id, from, false, stop)?;
+    let to = match (more, items.last()) {
+        (true, Some(last)) => last.seq + 1,
+        _ => stop.unwrap_or(u64::MAX),
+    };
+    Ok(Page { items, from, to })
+}
+
+/// Where the turn of the item at `seq` starts, or a page before it when the turn is longer.
+fn turn_start(store: &Store, thread_id: &str, seq: u64) -> rusqlite::Result<u64> {
+    let Some(before) = seq.checked_sub(1) else { return Ok(0) };
+    let (mut start, mut seen, mut found) = (0, 0, false);
+    store.walk_items(thread_id, before, true, |item| {
+        seen += 1;
+        start = if ends_turn(&item) { item.seq + 1 } else { item.seq };
+        found = ends_turn(&item) || seen >= PAGE_ITEMS;
+        !found
+    })?;
+    Ok(if found { start } else { 0 })
+}
+
+/// The items from `seq` on, backwards when `back`, as far as the budget and `stop` let a page go,
+/// and whether there are more beyond them.
+fn collect(
+    store: &Store,
+    thread_id: &str,
+    seq: u64,
+    back: bool,
+    stop: Option<u64>,
+) -> rusqlite::Result<(Vec<Item>, bool)> {
+    let (mut items, mut bytes, mut more) = (Vec::<Item>::new(), 0, false);
+    store.walk_items(thread_id, seq, back, |item| {
+        if stop.is_some_and(|stop| if back { item.seq <= stop } else { item.seq >= stop }) {
+            return false;
+        }
+        let item = for_client(item);
+        let full = items.len() >= PAGE_ITEMS || bytes >= PAGE_BYTES;
+        // Going back, the item that ends a turn is where the page starts; going on, it is the last.
+        let turn_starts = if back { ends_turn(&item) } else { items.last().is_some_and(ends_turn) };
+        if (full && turn_starts) || items.len() >= MOST_ITEMS || bytes >= MOST_BYTES {
+            more = true;
+            return false;
+        }
+        bytes += serde_json::to_string(&item).map_or(0, |text| text.len());
+        items.push(item);
+        true
+    })?;
+    Ok((items, more))
+}
+
+fn ends_turn(item: &Item) -> bool {
+    item.parent.is_none() && matches!(item.kind, ItemKind::TurnEnd { .. })
+}
+
+#[cfg(test)]
+mod tests {
+    use motile_protocol::wire::{Actor, ToolStatus};
+
+    use super::*;
+
+    fn call(name: &str, input: Value, output: &str) -> ToolCall {
+        ToolCall {
+            id: "c".into(),
+            name: name.into(),
+            input: input.to_string(),
+            output: Some(output.into()),
+            status: ToolStatus::Succeeded,
+            agent: None,
+            decided_by: Actor::Unknown,
+            cut: false,
+        }
+    }
+
+    #[test]
+    fn long_output_and_the_bodies_only_an_opened_row_shows_are_cut_to_their_start() {
+        let body = format!("first line\n{}", "x".repeat(4000));
+        let mut long = call("Write", serde_json::json!({"file_path": "/a.rs", "content": body}), &"é".repeat(1000));
+        cut(&mut long);
+
+        let input: Value = serde_json::from_str(&long.input).unwrap();
+        assert_eq!(input, serde_json::json!({"file_path": "/a.rs", "content": "first line"}));
+        assert!(long.output.as_ref().is_some_and(|output| output.len() <= OUTPUT_HEAD && output.starts_with('é')));
+        assert!(long.cut);
+
+        let mut short = call("Bash", serde_json::json!({"command": "ls"}), "a\nb");
+        let before = short.clone();
+        cut(&mut short);
+        assert_eq!(short, before);
+
+        let question = serde_json::json!({"questions": [{"question": "x".repeat(2000)}]});
+        let mut asked = call(QUESTION_TOOL, question, &"\"Which?\"=\"Blue\" ".repeat(100));
+        let before = asked.clone();
+        cut(&mut asked);
+        assert_eq!(asked, before);
+    }
+}

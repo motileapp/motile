@@ -104,6 +104,8 @@ final class RowModel {
         /// Agents started one after the other, as one row that opens into a card of them.
         case agents(AgentsContent)
         case queued(QueuedContent)
+        /// Turns this client doesn't have yet, between the rows above and below it.
+        case gap
         /// A row this client doesn't know how to show, which takes no room.
         case unknown
     }
@@ -183,6 +185,8 @@ final class RowModel {
             kind = .agents(AgentsContent(json: json))
         case "queued":
             kind = .queued(QueuedContent(json: json))
+        case "gap":
+            kind = .gap
         default:
             kind = .unknown
         }
@@ -326,6 +330,8 @@ struct ToolContent {
     let asked: [(question: String, answer: String?)]
     /// The images its result showed the agent, drawn as a reply's are.
     let images: [MediaContent]
+    /// The input and output are only their start; opening the row fetches the rest.
+    let cut: Bool
 
     init(json: JSON) {
         name = json.string("name")
@@ -339,6 +345,7 @@ struct ToolContent {
         startedAt = json.optionalDouble("started_at")
         asked = json.objects("asked").map { ($0.string("question"), $0.optionalString("answer")) }
         images = json.objects("images").map(MediaContent.init(json:))
+        cut = json.bool("cut")
     }
 
     var symbol: Symbol { Self.symbol(for: icon) }

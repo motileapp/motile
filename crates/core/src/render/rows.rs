@@ -7,6 +7,7 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use motile_protocol::wire::{
     Actor, Agent, Approval, Ask, CONTINUE_PROMPT, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, PLAN_TOOL,
@@ -289,6 +290,9 @@ pub enum RowKind {
         duration_ms: Option<u64>,
         open: bool,
     },
+    /// Turns the client doesn't have yet between those above and below it, which `load_gap` fetches
+    /// while the row shows. The row's item is the first below it, and its id changes as it shrinks.
+    Gap,
     /// A message that waits to be given to the agent. The row's item is the message.
     Queued {
         text: String,
@@ -512,6 +516,10 @@ pub struct Tool {
     /// The images its result showed the agent, shown when the row is opened.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ToolImage>,
+    /// `input` and `output` are only their start: the client has `load_tool_call` fetch the rest
+    /// when the row opens.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// An image a tool call showed its agent, drawn as a reply's image is. The client asks the core
@@ -641,6 +649,8 @@ pub struct Transcript {
     /// Each patch's program, by its row: the program it was merged over, the patch, and the two
     /// merged.
     merged: HashMap<String, (String, String, String)>,
+    /// The ranges of `seq` between the loaded items that the client doesn't have.
+    gaps: Vec<Range<u64>>,
 }
 
 /// The agents a thread's agent started, as they are now.
@@ -722,6 +732,7 @@ impl Transcript {
             status: ToolStatus::Running,
             agent: None,
             decided_by: Actor::Unknown,
+            cut: false,
         };
         let tool = describe(&call, &self.cwd, 0.0);
         let ask = approval.ask();
@@ -768,6 +779,55 @@ impl Transcript {
         let index = self.items.iter().position(|item| &item.id == kept)?;
         let is_turn_end = |item: &Item| matches!(item.kind, ItemKind::TurnEnd { .. });
         let cut = (1..=index).rev().find(|&index| is_turn_end(&self.items[index - 1]))?;
+        self.items.drain(..cut);
+        self.rendered.drain(..cut);
+        self.show()
+    }
+
+    /// Where the last loaded item stands in the thread.
+    pub fn last_seq(&self) -> Option<u64> {
+        self.items.last().map(|item| item.seq)
+    }
+
+    pub fn gaps(&self) -> &[Range<u64>] {
+        &self.gaps
+    }
+
+    /// Takes the ranges between the loaded items that the client doesn't have, each shown as a row.
+    pub fn set_gaps(&mut self, gaps: Vec<Range<u64>>) -> Option<Splice> {
+        if gaps == self.gaps {
+            return None;
+        }
+        self.gaps = gaps;
+        self.show()
+    }
+
+    /// Puts the items among the loaded ones by their place in the thread, in place of those with
+    /// the same ids.
+    pub fn insert(&mut self, items: Vec<Item>) -> Option<Splice> {
+        let mut loaded: HashMap<String, usize> =
+            self.items.iter().enumerate().map(|(index, item)| (item.id.clone(), index)).collect();
+        for item in items {
+            let rows = render(&item, &self.cwd, &self.agents, None);
+            if let Some(&index) = loaded.get(&item.id) {
+                self.items[index] = item;
+                self.rendered[index] = rows;
+                continue;
+            }
+            let index = self.items.partition_point(|existing| existing.seq <= item.seq);
+            self.items.insert(index, item);
+            self.rendered.insert(index, rows);
+            loaded = self.items.iter().enumerate().map(|(index, item)| (item.id.clone(), index)).collect();
+        }
+        self.show()
+    }
+
+    /// Lets go of the items before the one at `seq`.
+    pub fn drop_before(&mut self, seq: u64) -> Option<Splice> {
+        let cut = self.items.partition_point(|item| item.seq < seq);
+        if cut == 0 {
+            return None;
+        }
         self.items.drain(..cut);
         self.rendered.drain(..cut);
         self.show()
@@ -864,6 +924,7 @@ impl Transcript {
         if self.changes_hidden {
             shown.retain(|row| !matches!(row.kind, RowKind::Changes { .. }));
         }
+        put_gaps(&mut shown, &self.items, &self.gaps);
         shown.extend(queued_rows(&self.queued).into_iter().map(Cow::Owned));
         let same_start = self.rows.iter().zip(&shown).take_while(|(before, after)| *before == after.as_ref()).count();
         if same_start == self.rows.len() && same_start == shown.len() {
@@ -1014,6 +1075,22 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
 }
 
 /// The rows to show for the items: each turn's, one turn after the other.
+pub fn gap_row_id(gap: &Range<u64>) -> String {
+    format!("gap/{}-{}", gap.start, gap.end)
+}
+
+/// Puts a row for each gap before the first row below it, when there are rows above it.
+fn put_gaps(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], gaps: &[Range<u64>]) {
+    let seqs: HashMap<&str, u64> = items.iter().map(|item| (item.id.as_str(), item.seq)).collect();
+    for gap in gaps.iter().rev() {
+        let below = rows.iter().position(|row| seqs.get(row.item.as_str()).is_some_and(|seq| *seq >= gap.end));
+        let Some(index) = below.filter(|index| *index > 0) else { continue };
+        let item = rows[index].item.clone();
+        let id = gap_row_id(gap);
+        rows.insert(index, Cow::Owned(Row { id, item, nested: false, kind: RowKind::Gap, after: None }));
+    }
+}
+
 fn present<'a>(
     items: &'a [Item],
     rendered: &'a [Vec<Row>],
@@ -1834,6 +1911,7 @@ fn describe(call: &ToolCall, cwd: &str, at: f64) -> Tool {
         started_at: running.then_some(at),
         asked,
         images: Vec::new(),
+        cut: call.cut,
     }
 }
 
@@ -1900,6 +1978,7 @@ mod tests {
             status,
             agent: None,
             decided_by: Actor::Unknown,
+            cut: false,
         };
         describe(&call, "/srv/api", 0.0)
     }
@@ -2090,6 +2169,7 @@ mod tests {
             status: ToolStatus::Succeeded,
             agent: None,
             decided_by: Actor::Unknown,
+            cut: false,
         };
         let mut read = item("t", 0, ItemKind::Tool { call });
         read.media = vec![Media {
@@ -2366,6 +2446,7 @@ mod tests {
             status,
             agent: None,
             decided_by: Actor::Unknown,
+            cut: false,
         };
         item(id, seq, ItemKind::Tool { call })
     }
@@ -2658,6 +2739,7 @@ mod tests {
             status: ToolStatus::Running,
             agent: None,
             decided_by: Actor::Unknown,
+            cut: false,
         };
         let waiting = describe(&call, "", 0.0);
         assert_eq!((waiting.verb.as_str(), waiting.target.as_str()), ("Which color? · Rounded?", ""));
@@ -3163,5 +3245,24 @@ mod tests {
 
         let mcp = tool("mcp__linear__get_issue", serde_json::json!({"id": "UNB-1"}), ToolStatus::Failed);
         assert_eq!((mcp.verb.as_str(), mcp.target.as_str()), ("Used", "linear: get_issue"));
+    }
+
+    #[test]
+    fn a_gap_between_loaded_turns_shows_as_a_row_and_goes_once_its_turns_are_in() {
+        let mut transcript = Transcript::new("/srv");
+        transcript.load(vec![assistant("a", 0, "Before"), assistant("d", 5, "After")]);
+        transcript.set_gaps(std::iter::once(1..5).collect());
+        let shown = |transcript: &Transcript| transcript.rows().iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+        let gap = transcript.rows().iter().find(|row| matches!(row.kind, RowKind::Gap)).unwrap();
+        assert_eq!((gap.id.as_str(), gap.item.as_str()), ("gap/1-5", "d"));
+        assert_eq!(transcript.rows().iter().position(|row| row.id == gap.id), Some(1));
+
+        transcript.insert(vec![assistant("c", 3, "Later"), assistant("b", 1, "Sooner")]);
+        transcript.set_gaps(std::iter::once(2..3).collect());
+        assert_eq!(transcript.items().iter().map(|item| item.seq).collect::<Vec<_>>(), [0, 1, 3, 5]);
+        assert!(shown(&transcript).contains(&"gap/2-3".to_string()));
+
+        transcript.set_gaps(Vec::new());
+        assert!(!transcript.rows().iter().any(|row| matches!(row.kind, RowKind::Gap)));
     }
 }

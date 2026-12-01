@@ -145,6 +145,19 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
         store.core.send("toggle_row", mapOf("thread_id" to threadID, "row_id" to id))
     }
 
+    /** Fetches the turns of a gap row that shows. */
+    fun loadGap(id: String) {
+        val threadID = model.threadID ?: return
+        if (ofAgent) return
+        store.core.send("load_gap", mapOf("thread_id" to threadID, "row_id" to id))
+    }
+
+    /** Fetches the whole input and output of the item's tool call, which came cut. */
+    fun loadToolCall(itemID: String) {
+        val threadID = model.threadID ?: return
+        store.core.send("load_tool_call", mapOf("thread_id" to threadID, "item_id" to itemID))
+    }
+
     /** Opens or closes a folder among a turn's changed files. */
     fun toggleFolder(id: String, rowID: String) = toggleRow(id)
 

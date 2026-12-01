@@ -83,6 +83,8 @@ class RowModel(
         /** Agents started one after the other, as one row that opens into a card of them. */
         class Agents(val content: AgentsContent) : Kind
         class Queued(val content: QueuedContent) : Kind
+        /** Turns this client doesn't have yet, between the rows above and below it. */
+        object Gap : Kind
         /** A row this client doesn't know how to show, which takes no room. */
         object Unknown : Kind
     }
@@ -151,6 +153,7 @@ class RowModel(
                 "agent" -> Kind.Agent(AgentContent(json))
                 "agents" -> Kind.Agents(AgentsContent(json))
                 "queued" -> Kind.Queued(QueuedContent(MessageText(json, muted = true), attached(json), json.string("status")))
+                "gap" -> Kind.Gap
                 else -> Kind.Unknown
             }
             return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, Typesetter.spaceAbove(json))
@@ -373,6 +376,8 @@ class ToolContent(json: JSON) {
     val asked = json.objects("asked").map { Asked(it.string("question"), it.optionalString("answer")) }
     /** The images its result showed the agent. */
     val images = json.objects("images").map(::MediaContent)
+    /** The input and output are only their start; opening the row fetches the rest. */
+    val cut = json.bool("cut")
 
     class Asked(val question: String, val answer: String?)
 

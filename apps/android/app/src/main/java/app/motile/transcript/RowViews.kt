@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -94,6 +95,7 @@ import app.motile.ui.Dropdown
 import app.motile.ui.GatewayMark
 import app.motile.ui.HighlightButton
 import app.motile.ui.Icon
+import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.color
 import app.motile.ui.edgeFade
@@ -120,6 +122,7 @@ fun TranscriptRow(row: RowModel) {
         is RowModel.Kind.TurnEnd -> TurnEndRow(row, kind.content)
         is RowModel.Kind.Handoff -> HandoffRow(row, kind.content)
         is RowModel.Kind.Compaction -> CompactionRow(row, kind.label)
+        RowModel.Kind.Gap -> GapRow(row)
         RowModel.Kind.Unknown -> {}
     }
 }
@@ -492,6 +495,7 @@ private fun ToolRow(row: RowModel) {
     /** For a group or a fold: whether it is open. Their rows are the core's, not a detail here. */
     val open = group?.open ?: fold?.open
     val expanded = open == null && hasDetail && actions.isExpanded(row.id)
+    if (expanded && tool?.cut == true) LaunchedEffect(row.itemID) { actions.loadToolCall(row.itemID) }
     val failed = tool?.status == ToolContent.Status.Failed || group?.failed == true
     val title = remember(row, palette) {
         val (words, target) = when {
@@ -930,6 +934,16 @@ private fun HandoffRow(row: RowModel, handoff: HandoffContent) {
         End(handoff.to, handoff.from.label.length + handoff.from.account.orEmpty().length + 2)
         Spacer(Modifier.width(lineGap))
         Box(Modifier.weight(1f).height(1.dp).background(palette.border))
+    }
+}
+
+/** Turns the client doesn't have yet, which it fetches as the row shows. The row comes again with another id while turns are still missing. */
+@Composable
+private fun GapRow(row: RowModel) {
+    val actions = LocalTranscript.current
+    LaunchedEffect(row.id) { actions.loadGap(row.id) }
+    Box(Modifier.fillMaxWidth().height(ControlSize.Large.height), contentAlignment = Alignment.Center) {
+        Spinner(ControlSize.Regular.symbol, color = LocalPalette.current.mutedForeground)
     }
 }
 

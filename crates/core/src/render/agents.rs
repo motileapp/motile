@@ -399,6 +399,7 @@ pub fn workflow_items(item: &Item) -> Vec<Item> {
             status,
             agent: None,
             decided_by: Actor::Unknown,
+            cut: false,
         };
         let started_at = agent.started_at.unwrap_or(item.created_at);
         items.push(child(format!("agent/{index}"), started_at, ItemKind::Tool { call }));
@@ -455,6 +456,7 @@ mod tests {
             status: ToolStatus::Succeeded,
             agent: Some(agent),
             decided_by: Actor::Unknown,
+            cut: false,
         };
         let kind = ItemKind::Tool { call };
         Item {
