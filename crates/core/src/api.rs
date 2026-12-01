@@ -9,7 +9,7 @@ use motile_protocol::gateway_wire::{AccountChange, Capture, McpChange};
 use motile_protocol::wire::{
     Activity, Agent, Bucket, ClientForm, ClientInfo, ClientKind, ContinueSettings, DiffScope, GitAction, GitStage,
     LinearStateKind, MergeMethod, NewThread, Project, PullRequestAction, PullRequestEdit, PullRequestSettings,
-    PullRequestState, Request, RestartWhen, RicracStateKind, ServerInfo, Thread,
+    PullRequestState, Request, RestartWhen, RicracStateKind, RunFilter, ServerInfo, Thread, WorkflowRunAction,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -379,6 +379,46 @@ pub enum Command {
         #[serde(default)]
         thread_id: Option<String>,
         state: PullRequestState,
+    },
+    /// The repository's latest GitHub Actions runs as the list shows them: an `actions::List`.
+    WorkflowRuns {
+        server_id: String,
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        #[serde(default)]
+        workflow: Option<u64>,
+        #[serde(default)]
+        this_branch: bool,
+        #[serde(default)]
+        state: Option<RunFilter>,
+    },
+    /// One run as its tab shows it: `page`, an `actions::Page`.
+    WorkflowRun {
+        server_id: String,
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        run_id: u64,
+    },
+    /// What a finished job printed: `steps`, each an `actions::StepLog`, and whether its start was
+    /// cut off, `truncated`.
+    JobLog {
+        server_id: String,
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        job_id: u64,
+    },
+    /// Cancels or runs again the run. Answers with the `title` of what it did and the run's
+    /// `page` afterwards.
+    WorkflowRunAction {
+        server_id: String,
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        run_id: u64,
+        action: WorkflowRunAction,
     },
     /// The issues of a Linear workspace the server is connected to, as the list shows them:
     /// `groups`, each a `linear::Group`. They are of one team or of all, assigned to the user or

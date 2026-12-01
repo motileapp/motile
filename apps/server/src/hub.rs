@@ -34,6 +34,7 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, OwnedMutexGuard, broadcast, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
+use crate::actions;
 use crate::activity::{self, Sender, Tally};
 use crate::agents::environment::Environment;
 use crate::agents::{
@@ -62,6 +63,7 @@ mod threads;
 pub use children::{LONGEST_WAIT, WAIT};
 use motile_protocol::wire::{
     CheckStatus, EventKind, Mergeable, PullRequestDetail, PullRequestEdit, PullRequestSettings, PullRequestState,
+    RunFilter, WorkflowRunAction,
 };
 
 const UPDATES_BUFFER: usize = 4096;
@@ -2721,6 +2723,54 @@ impl Hub {
     ) -> anyhow::Result<Message> {
         let folder = self.github_folder(project_id, thread_id).await?;
         Ok(Message::PullRequests { pull_requests: pull_requests::list(&folder, &self.environment, state).await? })
+    }
+
+    /// The latest runs of the project's GitHub Actions, with its workflows.
+    pub async fn workflow_runs(
+        &self,
+        project_id: &str,
+        thread_id: Option<&str>,
+        workflow: Option<u64>,
+        this_branch: bool,
+        state: Option<RunFilter>,
+    ) -> anyhow::Result<Message> {
+        let folder = self.github_folder(project_id, thread_id).await?;
+        let branch = match this_branch {
+            true => Some(actions::checked_out(&folder, &self.environment).await?),
+            false => None,
+        };
+        let (runs, workflows) = tokio::join!(
+            actions::runs(&folder, &self.environment, workflow, branch.as_deref(), state),
+            actions::workflows(&folder, &self.environment),
+        );
+        let (total, runs) = runs?;
+        Ok(Message::WorkflowRuns { total, branch, workflows: workflows.unwrap_or_default(), runs })
+    }
+
+    /// One run of the project's GitHub Actions.
+    pub async fn workflow_run(&self, project_id: &str, thread_id: Option<&str>, id: u64) -> anyhow::Result<Message> {
+        let folder = self.github_folder(project_id, thread_id).await?;
+        Ok(Message::WorkflowRunDetail { run: Box::new(actions::detail(&folder, &self.environment, id).await?) })
+    }
+
+    /// What a job of a run printed.
+    pub async fn job_log(&self, project_id: &str, thread_id: Option<&str>, job_id: u64) -> anyhow::Result<Message> {
+        let folder = self.github_folder(project_id, thread_id).await?;
+        let (steps, log, truncated) = actions::log(&folder, &self.environment, job_id).await?;
+        Ok(Message::JobLog { steps, log, truncated })
+    }
+
+    /// Cancels or runs again a run, then reads it again.
+    pub async fn workflow_run_action(
+        &self,
+        project_id: &str,
+        thread_id: Option<&str>,
+        id: u64,
+        action: WorkflowRunAction,
+    ) -> anyhow::Result<Message> {
+        let folder = self.github_folder(project_id, thread_id).await?;
+        actions::act(&folder, &self.environment, id, action).await?;
+        Ok(Message::WorkflowRunDetail { run: Box::new(actions::detail(&folder, &self.environment, id).await?) })
     }
 
     /// Makes the pull request with that number the thread's own, or takes its own away.

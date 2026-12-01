@@ -272,6 +272,18 @@ impl Server {
             Request::PullRequests { project_id, thread_id, state } => {
                 hub.pull_requests(&project_id, thread_id.as_deref(), state).await
             }
+            Request::WorkflowRuns { project_id, thread_id, workflow, this_branch, state } => {
+                hub.workflow_runs(&project_id, thread_id.as_deref(), workflow, this_branch, state).await
+            }
+            Request::WorkflowRun { project_id, thread_id, id } => {
+                hub.workflow_run(&project_id, thread_id.as_deref(), id).await
+            }
+            Request::JobLog { project_id, thread_id, job_id } => {
+                hub.job_log(&project_id, thread_id.as_deref(), job_id).await
+            }
+            Request::WorkflowRunAction { project_id, thread_id, id, action } => {
+                hub.workflow_run_action(&project_id, thread_id.as_deref(), id, action).await
+            }
             Request::Usage { since, until, bucket_secs, utc_offset_secs, removed } => {
                 hub.usage(since, until, bucket_secs, utc_offset_secs, &removed)
             }

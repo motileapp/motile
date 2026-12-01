@@ -1503,6 +1503,8 @@ pub struct Chip {
     small: bool,
     /// The widest it gets, its words cut short past it.
     max_width: Option<f32>,
+    /// The spinner in place of its symbol, while what it labels goes on.
+    spinning: bool,
 }
 
 impl Chip {
@@ -1528,6 +1530,7 @@ impl Chip {
             compact: false,
             small: false,
             max_width: None,
+            spinning: false,
         }
     }
 
@@ -1541,6 +1544,11 @@ impl Chip {
 
     pub fn icon(mut self, symbol: impl Into<SharedString>) -> Self {
         self.icon = Some(symbol.into());
+        self
+    }
+
+    pub fn spinning(mut self, spinning: bool) -> Self {
+        self.spinning = spinning;
         self
     }
 
@@ -1630,7 +1638,8 @@ impl RenderOnce for Chip {
             .gap(px(5.))
             .text_color(foreground)
             .when_some(self.dot, |chip, dot| chip.child(div().size(px(7.)).rounded_full().bg(dot).flex_shrink_0()))
-            .when_some(self.icon, |chip, icon| {
+            .when(self.spinning, |chip| chip.child(Spinner::new(Self::SYMBOL).render(cx)))
+            .when_some(self.icon.filter(|_| !self.spinning), |chip, icon| {
                 chip.child(div().ml(px(-Self::SYMBOL_ROOM)).child(icons::symbol(icon, Self::SYMBOL)))
             })
             .child(

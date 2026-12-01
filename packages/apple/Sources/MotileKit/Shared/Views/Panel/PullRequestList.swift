@@ -15,7 +15,7 @@ struct PullRequestListSurface: View {
     var body: some View {
         let panel = store.rightPanel
         VStack(spacing: 0) {
-            PanelBar { bar }
+            PanelBar(leadsWithButton: true) { bar }
             if let notice = panel.pullRequestNotice {
                 PullRequestNoticeBar(notice: notice)
             }
@@ -39,7 +39,6 @@ struct PullRequestListSurface: View {
                 Toggle(choice.1, isOn: Binding { state == choice.0 } set: { _ in state = choice.0 })
             }
         }
-        .padding(.leading, -8)
         InputField("Search", text: $search, icon: .search, clearable: true)
             .frame(maxWidth: 220)
         Spacer(minLength: 4)

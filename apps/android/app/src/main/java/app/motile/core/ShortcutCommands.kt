@@ -168,6 +168,10 @@ fun AppStore.perform(command: String): Boolean {
             if (panelUnavailable != null || pullRequestsUnavailable != null || (all && !pullRequestsExtended)) return false
             rightPanel.open(if (all) PanelTab.PullRequests else PanelTab.PullRequest)
         }
+        "rightPanel.actions" -> {
+            if (panelUnavailable != null || actionsUnavailable != null) return false
+            rightPanel.open(PanelTab.Actions)
+        }
         "rightPanel.linear" -> {
             if (panelUnavailable != null || !isOn(Integration.Linear) || linearUnavailable != null) return false
             rightPanel.open(PanelTab.Linear)

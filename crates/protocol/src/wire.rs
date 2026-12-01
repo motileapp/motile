@@ -1012,6 +1012,41 @@ pub enum Request {
         thread_id: Option<String>,
         state: PullRequestState,
     },
+    /// The repository's latest GitHub Actions runs, the newest first: of one workflow, of the
+    /// branch the folder has checked out, in one state, when asked. `WorkflowRuns` answers.
+    WorkflowRuns {
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        #[serde(default)]
+        workflow: Option<u64>,
+        #[serde(default)]
+        this_branch: bool,
+        #[serde(default)]
+        state: Option<RunFilter>,
+    },
+    /// One run with its jobs and their steps. `WorkflowRunDetail` answers.
+    WorkflowRun {
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        id: u64,
+    },
+    /// What a finished job of a run printed. `JobLog` answers.
+    JobLog {
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        job_id: u64,
+    },
+    /// Cancels or runs again a run, its failed jobs or one job. `WorkflowRunDetail` answers.
+    WorkflowRunAction {
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        id: u64,
+        action: WorkflowRunAction,
+    },
     /// Makes the pull request with that number the thread's own, read in the folder it works in;
     /// `None` takes the one it has away.
     LinkPullRequest {
@@ -2482,6 +2517,124 @@ pub enum PullRequestAction {
     RequestChanges,
 }
 
+/// A GitHub Actions workflow of the repository.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ActionsWorkflow {
+    pub id: u64,
+    pub name: String,
+    /// `.github/workflows/release.yml`.
+    pub path: String,
+}
+
+/// One run of a workflow.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct WorkflowRun {
+    pub id: u64,
+    pub number: u64,
+    pub attempt: u32,
+    pub title: String,
+    pub workflow: String,
+    pub path: String,
+    pub branch: String,
+    pub sha: String,
+    /// What started it, as GitHub names it: `push`, `pull_request`, `workflow_dispatch`.
+    pub event: String,
+    pub actor: String,
+    /// The pull requests it ran for.
+    #[serde(default)]
+    pub pull_requests: Vec<u64>,
+    pub state: RunState,
+    pub created_at: f64,
+    pub started_at: Option<f64>,
+    pub updated_at: f64,
+    pub url: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct WorkflowRunDetail {
+    #[serde(flatten)]
+    pub run: WorkflowRun,
+    pub jobs: Vec<WorkflowJob>,
+    pub artifacts: Vec<Artifact>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct WorkflowJob {
+    pub id: u64,
+    pub name: String,
+    pub state: RunState,
+    pub started_at: Option<f64>,
+    pub completed_at: Option<f64>,
+    pub url: String,
+    pub steps: Vec<WorkflowStep>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct WorkflowStep {
+    pub number: u32,
+    pub name: String,
+    pub state: RunState,
+    pub started_at: Option<f64>,
+    pub completed_at: Option<f64>,
+}
+
+/// A file a run kept.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Artifact {
+    pub name: String,
+    pub size: u64,
+    pub expired: bool,
+}
+
+/// Where a run, a job or a step is: waiting, running, or how it ended.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Queued,
+    /// Waits for a deployment's approval or for another run.
+    Waiting,
+    Running,
+    Success,
+    Failure,
+    Cancelled,
+    Skipped,
+    TimedOut,
+    ActionRequired,
+    #[serde(other)]
+    Neutral,
+}
+
+impl RunState {
+    pub fn finished(self) -> bool {
+        !matches!(self, RunState::Queued | RunState::Waiting | RunState::Running)
+    }
+
+    pub fn failed(self) -> bool {
+        matches!(self, RunState::Failure | RunState::TimedOut)
+    }
+}
+
+/// The runs the list shows, by where they are.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum RunFilter {
+    InProgress,
+    Queued,
+    Success,
+    Failure,
+    Cancelled,
+}
+
+/// What can be done to a run.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorkflowRunAction {
+    Cancel,
+    Rerun,
+    RerunFailed,
+    RerunJob { job_id: u64 },
+}
+
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct ChangedFile {
     pub path: String,
@@ -3063,6 +3216,23 @@ pub enum Message {
     },
     PullRequests {
         pull_requests: Vec<PullRequestSummary>,
+    },
+    /// `total` is how many runs GitHub has of what was asked; `branch` is the folder's when only
+    /// its runs were asked for.
+    WorkflowRuns {
+        total: u64,
+        branch: Option<String>,
+        workflows: Vec<ActionsWorkflow>,
+        runs: Vec<WorkflowRun>,
+    },
+    WorkflowRunDetail {
+        run: Box<WorkflowRunDetail>,
+    },
+    /// The job's steps and what it printed, its start cut off when it was too long.
+    JobLog {
+        steps: Vec<WorkflowStep>,
+        log: String,
+        truncated: bool,
     },
     /// What a `PullRequestAction` did, in words to show: "Merged PR #7". `url` is the pull
     /// request it opened, if it opened one.

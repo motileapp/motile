@@ -97,6 +97,7 @@ impl Store {
         self.follow_side_chat(cx);
         if let Some(side_chat) = self.side_chat.as_mut() {
             side_chat.focus += 1;
+            self.right_panel.keyboard_asked += 1;
         }
     }
 

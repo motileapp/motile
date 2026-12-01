@@ -43,6 +43,13 @@ pub enum PanelTab {
     PullRequestNumber(u64),
     /// The repository's pull requests.
     PullRequests,
+    /// The repository's runs of GitHub Actions.
+    Actions,
+    /// One run, by its id, titled with its workflow and number.
+    ActionRun {
+        id: u64,
+        title: String,
+    },
     /// The issues of the Linear workspace the server is connected to, or how to connect it.
     Linear,
     /// One issue of a workspace, by its id there, titled with its identifier.
@@ -82,6 +89,8 @@ impl PanelTab {
             PanelTab::PullRequest => "pull_request".into(),
             PanelTab::PullRequestNumber(number) => format!("pull_request:{number}"),
             PanelTab::PullRequests => "pull_requests".into(),
+            PanelTab::Actions => "actions".into(),
+            PanelTab::ActionRun { id, .. } => format!("action_run:{id}"),
             PanelTab::Linear => "linear".into(),
             PanelTab::LinearIssue { id, .. } => format!("linear:{id}"),
             PanelTab::Ricrac => "ricrac".into(),
@@ -123,6 +132,8 @@ impl PanelTab {
             PanelTab::PullRequest => "Pull Request".into(),
             PanelTab::PullRequestNumber(number) => format!("PR #{number}"),
             PanelTab::PullRequests => "Pull Requests".into(),
+            PanelTab::Actions => "Actions".into(),
+            PanelTab::ActionRun { title, .. } => title.clone(),
             PanelTab::Linear => "Linear".into(),
             PanelTab::LinearIssue { identifier, .. } => identifier.clone(),
             PanelTab::Ricrac => "Ricrac".into(),
@@ -140,11 +151,29 @@ impl PanelTab {
             PanelTab::Agents => "bot",
             PanelTab::Media => "images",
             PanelTab::PullRequest | PanelTab::PullRequestNumber(_) | PanelTab::PullRequests => "git-pull-request",
+            PanelTab::Actions | PanelTab::ActionRun { .. } => "circle-play",
             PanelTab::Linear | PanelTab::LinearIssue { .. } => "linear",
             PanelTab::Ricrac | PanelTab::RicracIssue { .. } => "ricrac",
             PanelTab::SideChat(_) => "message-square-text",
             PanelTab::Blank(_) => "plus",
             PanelTab::File(path) => file_symbol(path),
+        }
+    }
+
+    /// The letter that opens the launcher's row while the launcher has the keyboard.
+    pub fn launcher_key(&self) -> Option<char> {
+        match self {
+            PanelTab::Agents => Some('a'),
+            PanelTab::SideChat(_) => Some('s'),
+            PanelTab::Files => Some('f'),
+            PanelTab::Diff => Some('d'),
+            PanelTab::PullRequest => Some('p'),
+            PanelTab::PullRequests => Some('l'),
+            PanelTab::Actions => Some('w'),
+            PanelTab::Linear => Some('i'),
+            PanelTab::Ricrac => Some('r'),
+            PanelTab::Media => Some('m'),
+            _ => None,
         }
     }
 }
@@ -177,13 +206,14 @@ impl PanelTabs {
 }
 
 /// What a blank tab offers to open, in the order it offers them until the user moves them.
-pub static LAUNCHER: [PanelTab; 9] = [
+pub static LAUNCHER: [PanelTab; 10] = [
     PanelTab::Agents,
     PanelTab::NEW_SIDE_CHAT,
     PanelTab::Files,
     PanelTab::Diff,
     PanelTab::PullRequest,
     PanelTab::PullRequests,
+    PanelTab::Actions,
     PanelTab::Linear,
     PanelTab::Ricrac,
     PanelTab::Media,
@@ -546,6 +576,11 @@ pub struct RightPanel {
     pub tabs_by_key: BTreeMap<String, PanelTabs>,
     /// The order of a blank tab's rows on this device, hidden ones too.
     pub launcher: Vec<PanelTab>,
+    /// A count that goes up when the launcher is to take the keyboard.
+    pub launcher_focus: u64,
+    /// A count that goes up when the tab the panel newly shows takes the keyboard itself: a blank
+    /// tab's launcher or a side chat's composer.
+    pub keyboard_asked: u64,
     /// The turns of the open thread that changed files, the first one first.
     pub turns: Vec<TurnChange>,
     /// The agent whose transcript shows in the thread's place, read only.
@@ -581,6 +616,8 @@ impl RightPanel {
             is_open,
             tabs_by_key,
             launcher: launcher_order(launcher),
+            launcher_focus: 0,
+            keyboard_asked: 0,
             turns: Vec::new(),
             shown_agent: None,
             diff: Loaded::Loading,
@@ -739,8 +776,11 @@ impl Store {
         self.set_panel_open(true);
     }
 
-    /// Adds a blank tab. A hidden panel that only has its blank tab just opens.
+    /// Adds a blank tab, whose launcher takes the keyboard. A hidden panel that only has its blank
+    /// tab just opens.
     pub fn open_blank_tab(&mut self) {
+        self.right_panel.launcher_focus += 1;
+        self.right_panel.keyboard_asked += 1;
         if !self.right_panel.is_open && self.panel_tabs().is_blank() {
             self.set_panel_open(true);
             return;
@@ -1373,6 +1413,12 @@ mod tests {
     }
 
     #[test]
+    fn every_launcher_row_has_a_letter_of_its_own() {
+        let keys: String = LAUNCHER.iter().filter_map(PanelTab::launcher_key).collect();
+        assert_eq!(keys, "asfdplwirm");
+    }
+
+    #[test]
     fn the_launcher_starts_in_its_default_order() {
         assert_eq!(launcher_order(&[]), LAUNCHER.to_vec());
         assert_eq!(
@@ -1384,6 +1430,7 @@ mod tests {
                 "diff",
                 "pull_request",
                 "pull_requests",
+                "actions",
                 "linear",
                 "ricrac",
                 "media"
@@ -1405,7 +1452,8 @@ mod tests {
                 "files",
                 "linear",
                 "pull_request",
-                "pull_requests"
+                "pull_requests",
+                "actions"
             ])
         );
     }
@@ -1427,7 +1475,26 @@ mod tests {
                 "diff",
                 "pull_request",
                 "pull_requests",
+                "actions",
                 "linear",
+                "media"
+            ])
+        );
+
+        let mut order = LAUNCHER.to_vec();
+        place_launcher_row(&mut order, &shown, &PanelTab::Agents, 6);
+        assert_eq!(
+            ids(&order),
+            saved(&[
+                "side_chat",
+                "files",
+                "diff",
+                "pull_request",
+                "pull_requests",
+                "actions",
+                "linear",
+                "ricrac",
+                "agents",
                 "media"
             ])
         );
@@ -1442,23 +1509,7 @@ mod tests {
                 "diff",
                 "pull_request",
                 "pull_requests",
-                "linear",
-                "ricrac",
-                "agents",
-                "media"
-            ])
-        );
-
-        let mut order = LAUNCHER.to_vec();
-        place_launcher_row(&mut order, &shown, &PanelTab::Agents, 4);
-        assert_eq!(
-            ids(&order),
-            saved(&[
-                "side_chat",
-                "files",
-                "diff",
-                "pull_request",
-                "pull_requests",
+                "actions",
                 "linear",
                 "agents",
                 "ricrac",

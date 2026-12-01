@@ -2,6 +2,7 @@
 //! state here. All of it is used on the main thread.
 
 mod account;
+pub mod actions;
 mod alerts;
 mod attachments;
 mod commands;
@@ -421,6 +422,7 @@ pub struct Store {
     pub linear: linear::Linear,
     pub ricrac: ricrac::Ricrac,
     pub pull_requests: PullRequests,
+    pub actions: actions::Actions,
     pub repo_listing: RepoListing,
     pub sidebar: SidebarState,
     /// What the bar that finds in the open thread shows.
@@ -580,6 +582,7 @@ impl Store {
             linear,
             ricrac,
             pull_requests: PullRequests::default(),
+            actions: actions::Actions::default(),
             repo_listing: RepoListing::default(),
             sidebar: SidebarState::default(),
             find: find::FindState::default(),

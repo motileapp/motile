@@ -147,7 +147,7 @@ fun ReactionPicker(
 
 /** What the last action did or why it couldn't, under the tab's bar. */
 @Composable
-fun PullRequestNoticeBar(notice: PullRequestNotice) {
+fun PullRequestNoticeBar(notice: PullRequestNotice, dismiss: (() -> Unit)? = null) {
     val store = LocalStore.current
     val palette = LocalPalette.current
     val tint = if (notice.failed) palette.destructive else palette.success
@@ -167,7 +167,7 @@ fun PullRequestNoticeBar(notice: PullRequestNotice) {
                 notice.url?.let { url ->
                     ActionButton("Open", variant = ButtonVariant.Link, size = ControlSize.Small, margin = beside(end = 2.dp)) { Platform.open(url) }
                 }
-                ActionButton(icon = Symbol.X, help = "Close", size = ControlSize.Small) { store.rightPanel.pullRequests.dismissNotice() }
+                ActionButton(icon = Symbol.X, help = "Close", size = ControlSize.Small) { dismiss?.invoke() ?: store.rightPanel.pullRequests.dismissNotice() }
             }
         }
         PanelLine()

@@ -15,7 +15,7 @@ use motile_protocol::wire::{
 };
 
 use super::state::{Loaded, PanelTab, PanelTarget, file_symbol};
-use super::view::{BAR_BUTTON_INSET, BAR_GAP, BAR_HEIGHT};
+use super::view::{BAR_BUTTON_INSET, BAR_GAP, BAR_HEIGHT, BAR_TEXT_INSET};
 use crate::models::ago;
 use crate::store::Store;
 use crate::store::pull_requests::{
@@ -70,8 +70,9 @@ pub fn panel_loading(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The strip under the tabs with what the open tab is about and its buttons.
-pub fn panel_bar(content: impl IntoElement, cx: &App) -> Div {
+/// The strip under the tabs with what the open tab is about and its buttons. One whose first
+/// control is a button keeps it as far from the side as from the top and bottom.
+pub fn panel_bar(content: impl IntoElement, leads_with_button: bool, cx: &App) -> Div {
     div()
         .flex_shrink_0()
         .flex()
@@ -79,7 +80,7 @@ pub fn panel_bar(content: impl IntoElement, cx: &App) -> Div {
         .child(
             div()
                 .h(px(BAR_HEIGHT))
-                .pl(px(12.))
+                .pl(px(if leads_with_button { BAR_BUTTON_INSET } else { BAR_TEXT_INSET }))
                 .pr(px(BAR_BUTTON_INSET))
                 .flex()
                 .items_center()
@@ -160,7 +161,7 @@ pub fn label_color(hex: &str, c: &theme::Colors) -> Hsla {
 }
 
 /// The box on the next surface that a card lies in.
-fn layered(cx: &App) -> Div {
+pub fn layered(cx: &App) -> Div {
     div().w_full().bg(Surface::Background.layer(theme::Layer::Box, colors(cx))).rounded(px(Radius::LG))
 }
 
@@ -189,11 +190,11 @@ pub fn link_field(
     )
 }
 
-/// What the last action did or why it couldn't, under the tab's bar.
-pub fn notice_bar(notice: &Notice, store: &Entity<Store>, cx: &App) -> Div {
+/// What the last action did or why it couldn't, under the tab's bar. `dismiss` closes it.
+pub fn notice_bar(notice: &Notice, store: &Entity<Store>, dismiss: fn(&mut Store), cx: &App) -> Div {
     let c = colors(cx);
     let url = notice.url.clone();
-    let dismiss = store.clone();
+    let store = store.clone();
     div()
         .flex_shrink_0()
         .flex()
@@ -235,8 +236,8 @@ pub fn notice_bar(notice: &Notice, store: &Entity<Store>, cx: &App) -> Div {
                         })
                         .child(ActionButton::icon("pr-notice-close", "x", "Close").small().on_click(
                             move |_, _, cx| {
-                                dismiss.update(cx, |store, cx| {
-                                    store.dismiss_pull_request_notice();
+                                store.update(cx, |store, cx| {
+                                    dismiss(store);
                                     cx.notify();
                                 })
                             },
@@ -2236,7 +2237,7 @@ impl Render for PullRequestView {
                 self.settle(reads, cx);
             }
         }
-        let bar = panel_bar(self.bar(page.as_ref(), target.as_ref(), shown, cx), cx);
+        let bar = panel_bar(self.bar(page.as_ref(), target.as_ref(), shown, cx), false, cx);
         let showing_page = unavailable.is_none() && target.is_some() && page.is_some();
         if !showing_page {
             self.forget_page(window, cx);
@@ -2255,7 +2256,9 @@ impl Render for PullRequestView {
             .flex()
             .flex_col()
             .child(bar)
-            .when_some(notice, |column, notice| column.child(notice_bar(&notice, &self.store, cx)))
+            .when_some(notice, |column, notice| {
+                column.child(notice_bar(&notice, &self.store, Store::dismiss_pull_request_notice, cx))
+            })
             .child(div().flex_1().min_h_0().child(body))
             .children(self.confirm_alert(target.as_ref(), shown, window, cx))
             .children(present_sheet(

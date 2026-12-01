@@ -97,6 +97,7 @@ const COMMANDS: &[(&str, &str, usize)] = &[
     ("rightPanel.sideChat", "Start a side chat", 3),
     ("rightPanel.pullRequest", "Show pull request", 3),
     ("rightPanel.pullRequests", "Show all pull requests", 3),
+    ("rightPanel.actions", "Show GitHub Actions", 3),
     ("rightPanel.linear", "Show Linear", 3),
     ("rightPanel.ricrac", "Show Ricrac", 3),
     ("rightPanel.media", "Show media", 3),
@@ -196,14 +197,6 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("ctrl+tab", "rightPanel.nextTab", None),
     ("ctrl+shift+tab", "rightPanel.previousTab", None),
     ("mod+d", "rightPanel.diff", None),
-    ("mod+alt+e", "rightPanel.files", None),
-    ("mod+alt+a", "rightPanel.agents", None),
-    ("mod+alt+s", "rightPanel.sideChat", None),
-    ("mod+shift+r", "rightPanel.pullRequest", None),
-    ("mod+alt+shift+r", "rightPanel.pullRequests", None),
-    ("mod+alt+l", "rightPanel.linear", None),
-    ("mod+alt+i", "rightPanel.ricrac", None),
-    ("mod+alt+g", "rightPanel.media", None),
     ("c", "usage.cost", Some("usagePageOpen")),
     ("t", "usage.tokens", Some("usagePageOpen")),
     ("l", "usage.limits", Some("usagePageOpen")),
@@ -1041,7 +1034,8 @@ mod tests {
         let (dir, keybindings) = loaded(None);
         let view = keybindings.view();
         assert_eq!(keys_of(&view, "chat.new"), vec!["mod+n", "mod+shift+o"]);
-        assert_eq!(keys_of(&view, "rightPanel.linear"), vec!["mod+alt+l"]);
+        assert_eq!(keys_of(&view, "rightPanel.diff"), vec!["mod+d"]);
+        assert_eq!(keys_of(&view, "rightPanel.linear"), vec![""]);
         assert_eq!(view.rules.len(), DEFAULTS.len());
         assert!(view.issues.is_empty());
         assert!(!dir.path().join(FILE).exists());
@@ -1171,8 +1165,7 @@ mod tests {
     #[test]
     fn a_key_is_kept_with_its_condition() {
         let (dir, mut keybindings) = loaded(None);
-        let old = Rule::new("mod+alt+l", "rightPanel.linear", None);
-        keybindings.set("rightPanel.linear", "mod+alt+l", Some(" rightPanelOpen&&!settingsOpen "), Some(&old)).unwrap();
+        keybindings.set("rightPanel.linear", "mod+alt+l", Some(" rightPanelOpen&&!settingsOpen "), None).unwrap();
         assert_eq!(
             saved(&dir),
             serde_json::json!([{"key": "mod+alt+l", "command": "rightPanel.linear", "when": "rightPanelOpen && !settingsOpen"}])

@@ -1,6 +1,7 @@
 //! The part of every Motile client that isn't UI: this device's account, the connections to its
 //! servers, the local copy of their threads, and turning transcripts into rows ready to draw.
 
+pub mod actions;
 pub mod activity;
 pub mod alerts;
 pub mod all_servers;

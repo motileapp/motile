@@ -526,7 +526,7 @@ pub fn emoji(kind: ReactionKind) -> &'static str {
 /// What an action on a pull request did, or why it couldn't.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Notice {
-    id: u64,
+    pub id: u64,
     pub text: String,
     pub failed: bool,
     /// The pull request the action opened.

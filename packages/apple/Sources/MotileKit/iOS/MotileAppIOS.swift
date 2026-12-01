@@ -127,6 +127,9 @@ struct MotileCommands: Commands {
             Button("Show All Pull Requests") { store.rightPanel.open(.pullRequests) }
                 .shortcut("rightPanel.pullRequests", in: keys)
                 .disabled(store.panelUnavailable != nil || store.pullRequestsUnavailable != nil || !store.pullRequestsExtended)
+            Button("Show GitHub Actions") { store.rightPanel.open(.actions) }
+                .shortcut("rightPanel.actions", in: keys)
+                .disabled(store.panelUnavailable != nil || store.actionsUnavailable != nil)
             if store.isOn(.linear) {
                 Button("Show Linear") { store.rightPanel.open(.linear) }
                     .shortcut("rightPanel.linear", in: keys)

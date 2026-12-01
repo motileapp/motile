@@ -7,7 +7,7 @@ git button; `api graphql` for the pull request tab, its reactions, conversations
 `pr list` for the list of pull requests; `pr diff` and `api …/commits/<sha>` for their changes;
 `api …/stacks` for stacks; `api …/pulls/<n>/reviews` for a review with comments on lines; and
 `pr merge`, `ready`, `close`, `reopen`, `update-branch`, `revert`, `comment`, `review` and `edit` for
-what the tab does.
+what the tab does; `api …/actions/…`, `run cancel` and `run rerun` for the Actions tabs.
 
 A new pull request's checks pass and it merges cleanly; to see it otherwise, edit the file. The
 checks of a pull request are `[name, status]` pairs, a status being `success`, `failure`, `pending`
@@ -16,9 +16,13 @@ or another of GitHub's conclusions in lower case; `mergeable` is `MERGEABLE`, `C
 `reviews` and `threads` as GitHub's API has them, and a stack to `stacks` as its REST API lists one.
 A merge is only written down: the branches stay as they are. The user is `demo`. A `delay` in
 the file, in seconds, slows down every call that changes something, to see a client wait.
+
+The runs of GitHub Actions are in `runs`, each job a plan of `[step, seconds, conclusion]` from its
+`start`, so a run goes on while it is looked at. A run that is run again starts over and passes.
 """
 import json
 import os
+import random
 import subprocess
 import sys
 import time
@@ -45,6 +49,8 @@ def load():
     state.setdefault("reactions", {})
     state.setdefault("stacks", [])
     state.setdefault("next_id", 1)
+    if "runs" not in state:
+        state["runs"] = seeded_runs()
     for pull in state["pulls"]:
         for key, empty in (("comments", []), ("reviews", []), ("threads", []), ("labels", []), ("requested", []),
                            ("viewed", [])):
@@ -300,8 +306,220 @@ def listed(state, arguments):
     print(json.dumps(rows))
 
 
+WORKFLOWS = [{"id": 101, "name": "CI", "path": ".github/workflows/ci.yml"},
+             {"id": 102, "name": "Release", "path": ".github/workflows/release.yml"},
+             {"id": 103, "name": "Docs", "path": ".github/workflows/docs.yml"}]
+
+
+def job(name, start, steps):
+    return {"name": name, "start": start, "steps": [["Set up job", 2, "success"], ["Run actions/checkout@v4", 3, "success"],
+                                                      *steps, ["Complete job", 1, "success"]]}
+
+
+def seeded_runs():
+    at = time.time()
+    sha = git("rev-parse", "HEAD") or "0" * 40
+    run = lambda number, workflow, title, branch, event, start, jobs, **more: {
+        "id": 9000 + number, "number": number, "attempt": 1, "workflow": workflow, "title": title, "branch": branch,
+        "sha": sha, "event": event, "actor": USER, "created": start, "cancelled": None, "jobs": jobs, **more}
+    return [
+        run(12, 102, "Greet by name", "main", "push", at - 75, [
+            job("build (macos)", at - 73, [["Run cargo build --release", 150, "success"], ["Run cargo test", 60, "success"]]),
+            job("build (linux)", at - 73, [["Run cargo build --release", 90, "success"]]),
+            job("publish", at - 73, [["Wait for the builds", 220, "success"], ["Run gh release create", 8, "success"]])]),
+        run(41, 101, "Say hello in Spanish", "greet", "pull_request", at - 3600, [
+            job("test", at - 3598, [["Run python -m pytest", 14, "failure"]]),
+            job("lint", at - 3598, [["Run ruff check .", 4, "success"]])], pull_requests=[3]),
+        run(40, 101, "Greet by name", "main", "push", at - 3 * 3600, [
+            job("test", at - 3 * 3600 + 2, [["Run python -m pytest", 12, "success"]]),
+            job("lint", at - 3 * 3600 + 2, [["Run ruff check .", 4, "success"]])]),
+        run(7, 103, "Docs", "main", "workflow_dispatch", at - 26 * 3600, [
+            job("deploy", at - 26 * 3600 + 3, [["Run mkdocs build", 21, "success"], ["Run mkdocs gh-deploy", 9, "success"]])]),
+        run(11, 102, "Print the date", "main", "push", at - 50 * 3600, [
+            job("build (macos)", at - 50 * 3600 + 2, [["Run cargo build --release", 140, "success"]])], cancelled=at - 50 * 3600 + 60),
+    ]
+
+
+def stamp(at):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+
+
+def timed_steps(run, job):
+    """Each step of the job with when it started and ended, and how, as far as it has gone."""
+    at, failed, found = job["start"], False, []
+    clock = run["cancelled"] or time.time()
+    for name, seconds, conclusion in job["steps"]:
+        last = name == "Complete job"
+        if failed and not last:
+            found.append((name, None, None, "completed", "skipped"))
+            continue
+        if at > clock:
+            found.append((name, None, None, "queued" if not run["cancelled"] else "completed",
+                          None if not run["cancelled"] else "cancelled"))
+            continue
+        if at + seconds > clock:
+            found.append((name, at, None, "completed", "cancelled") if run["cancelled"] else (name, at, None, "in_progress", None))
+            at = float("inf")
+            continue
+        found.append((name, at, at + seconds, "completed", conclusion))
+        failed |= conclusion == "failure"
+        at += seconds
+    return found
+
+
+def job_view(run, index, job):
+    steps = timed_steps(run, job)
+    statuses = [status for _, _, _, status, _ in steps]
+    conclusions = [conclusion for _, _, _, _, conclusion in steps]
+    if all(status == "completed" for status in statuses):
+        status = "completed"
+        conclusion = "cancelled" if "cancelled" in conclusions else "failure" if "failure" in conclusions else "success"
+    else:
+        status, conclusion = ("in_progress" if steps[0][1] is not None else "queued"), None
+    ended = [end for _, _, end, _, _ in steps if end]
+    return {
+        "id": run["id"] * 100 + index, "name": job["name"], "status": status, "conclusion": conclusion,
+        "started_at": stamp(job["start"]), "completed_at": stamp(max(ended)) if status == "completed" and ended else None,
+        "html_url": f"{REPOSITORY}/actions/runs/{run['id']}/job/{run['id'] * 100 + index}",
+        "steps": [{"number": number, "name": name, "status": status, "conclusion": conclusion,
+                   "started_at": stamp(start) if start else None, "completed_at": stamp(end) if end else None}
+                  for number, (name, start, end, status, conclusion) in enumerate(steps, 1)],
+    }
+
+
+def run_view(run):
+    jobs = [job_view(run, index, job) for index, job in enumerate(run["jobs"])]
+    if all(job["status"] == "completed" for job in jobs):
+        status = "completed"
+        conclusions = [job["conclusion"] for job in jobs]
+        conclusion = next((each for each in ("cancelled", "failure") if each in conclusions), "success")
+    else:
+        status, conclusion = "in_progress", None
+    ended = [job["completed_at"] for job in jobs if job["completed_at"]]
+    workflow = next(workflow for workflow in WORKFLOWS if workflow["id"] == run["workflow"])
+    return {
+        "id": run["id"], "run_number": run["number"], "run_attempt": run["attempt"], "display_title": run["title"],
+        "name": workflow["name"], "path": workflow["path"], "workflow_id": workflow["id"], "head_branch": run["branch"],
+        "head_sha": run["sha"], "event": run["event"], "status": status, "conclusion": conclusion,
+        "actor": {"login": run["actor"]}, "triggering_actor": {"login": run["actor"]},
+        "pull_requests": [{"number": number} for number in run.get("pull_requests", [])],
+        "created_at": stamp(run["created"]), "run_started_at": stamp(run["created"]),
+        "updated_at": max(ended) if status == "completed" and ended else stamp(time.time()),
+        "html_url": f"{REPOSITORY}/actions/runs/{run['id']}",
+    }
+
+
+def job_log(run, index, job):
+    lines = []
+    for name, start, end, status, conclusion in timed_steps(run, job):
+        if start is None or end is None:
+            continue
+        say = lambda offset, text: lines.append(f"{time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(start + offset))}.{random.randint(1000000, 9999999)}Z {text}")
+        if name == "Set up job":
+            say(0, "Current runner version: '2.338.2'")
+            say(0.1, "##[group]Operating System")
+            say(0.1, "Ubuntu")
+            say(0.1, "##[endgroup]")
+            say(1.5, f"Complete job name: {job['name']}")
+        elif name == "Complete job":
+            say(0, "Cleaning up orphan processes")
+        else:
+            say(0.2, f"##[group]{name}")
+            say(0.2, "shell: /usr/bin/bash -e {0}")
+            say(0.2, "##[endgroup]")
+            for line in range(min(int(end - start), 40)):
+                say(0.5 + line * (end - start - 1) / 40, f"\x1b[32m✓\x1b[0m {name.split()[-1]} part {line + 1}")
+            if conclusion == "failure":
+                say(end - start - 0.2, "FAILED tests/test_greet.py::test_spanish - AssertionError: 'Hello' != 'Hola'")
+                say(end - start - 0.1, "##[error]Process completed with exit code 1.")
+    return "\ufeff" + "\n".join(lines) + "\n"
+
+
+def find_run(state, run_id):
+    run = next((run for run in state["runs"] if run["id"] == run_id), None)
+    if run is None:
+        sys.exit("gh: Not Found (HTTP 404)")
+    return run
+
+
+def actions_api(state, path, query):
+    parts = path.split("/actions/", 1)[1].split("/")
+    if parts == ["workflows"]:
+        return {"total_count": len(WORKFLOWS), "workflows": [{**workflow, "state": "active"} for workflow in WORKFLOWS]}
+    if parts[0] == "runs" and len(parts) == 1 or parts[0] == "workflows" and parts[2:] == ["runs"]:
+        runs = sorted(state["runs"], key=lambda run: run["created"], reverse=True)
+        if parts[0] == "workflows":
+            runs = [run for run in runs if run["workflow"] == int(parts[1])]
+        views = [run_view(run) for run in runs]
+        if query.get("branch"):
+            views = [view for view in views if view["head_branch"] == query["branch"]]
+        if query.get("status"):
+            wanted = query["status"]
+            views = [view for view in views if wanted in (view["status"], view["conclusion"])]
+        return {"total_count": len(views), "workflow_runs": views[:int(query.get("per_page", 30))]}
+    if parts[0] == "runs":
+        run = find_run(state, int(parts[1]))
+        if parts[2:] == ["jobs"]:
+            return {"total_count": len(run["jobs"]), "jobs": [job_view(run, index, job) for index, job in enumerate(run["jobs"])]}
+        if parts[2:] == ["artifacts"]:
+            done = run_view(run)["conclusion"] == "success"
+            artifacts = [{"name": "greet-macos", "size_in_bytes": 2_841_954, "expired": False}] if done and run["workflow"] == 102 else []
+            return {"total_count": len(artifacts), "artifacts": artifacts}
+        return run_view(run)
+    if parts[0] == "jobs":
+        run = find_run(state, int(parts[1]) // 100)
+        index = int(parts[1]) % 100
+        if parts[2:] == ["logs"]:
+            if job_view(run, index, run["jobs"][index])["status"] != "completed":
+                sys.exit("gh: Not Found (HTTP 404)")
+            return job_log(run, index, run["jobs"][index])
+        return job_view(run, index, run["jobs"][index])
+    sys.exit("gh: Not Found (HTTP 404)")
+
+
+def run_again(run, jobs):
+    """Starts the jobs over from now, passing this time."""
+    at = time.time()
+    run["attempt"] += 1
+    run["cancelled"] = None
+    run["created"] = at
+    for job in jobs:
+        job["start"] = at + 2
+        job["steps"] = [[name, seconds, "success"] for name, seconds, _ in job["steps"]]
+
+
+def act_on_run(state, arguments):
+    if arguments[1] == "cancel":
+        run = find_run(state, int(arguments[2]))
+        if run_view(run)["status"] == "completed":
+            fail("Cannot cancel a workflow run that is completed")
+        run["cancelled"] = time.time()
+    elif "--job" in arguments:
+        job_id = int(option(arguments, "--job"))
+        run = find_run(state, job_id // 100)
+        run_again(run, [run["jobs"][job_id % 100]])
+    else:
+        run = find_run(state, int(arguments[2]))
+        if run_view(run)["status"] != "completed":
+            fail(f"run {run['id']} cannot be rerun; its workflow file may be broken")
+        failed = [job for index, job in enumerate(run["jobs"]) if job_view(run, index, job)["conclusion"] in ("failure", "cancelled")]
+        run_again(run, failed if "--failed" in arguments else run["jobs"])
+    save(state)
+
+
+
 def api(state, arguments):
-    path = arguments[1]
+    takes_value = {"--method", "-X", "-f", "-F", "-H", "--jq", "--header", "--field", "--raw-field"}
+    words = [word for index, word in enumerate(arguments[1:], 1)
+             if not word.startswith("-") and arguments[index - 1] not in takes_value]
+    path = words[0]
+    if "/actions/" in path:
+        path, _, rest = path.partition("?")
+        query = fields(arguments)
+        query.update(pair.split("=", 1) for pair in rest.split("&") if "=" in pair)
+        found = actions_api(state, path, query)
+        print(found if isinstance(found, str) else json.dumps(found), end="")
+        return
     if "/stacks" in path:
         number = int(path.split("pull_request=")[1])
         print(json.dumps([stack for stack in state["stacks"]
@@ -343,6 +561,9 @@ def main(arguments):
         return
     if command == "pr list":
         listed(state, arguments)
+        return
+    if command in ("run cancel", "run rerun"):
+        act_on_run(state, arguments)
         return
     if command == "pr create":
         head = git("rev-parse", "--abbrev-ref", "HEAD")

@@ -5,10 +5,11 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::panel::state::PanelTab;
 use crate::panel::state::WIDTHS as PANEL_WIDTHS;
 use crate::panel::view::RightPanelView;
 use crate::sidebar::Sidebar;
-use crate::store::Store;
+use crate::store::{ComposerScope, Store};
 use crate::theme::{self, colors};
 use crate::thread::ThreadPane;
 use crate::thread::prompts::ThreadPrompts;
@@ -62,6 +63,8 @@ pub struct MainView {
     resizing: Option<Resizing>,
     /// A press in the top bar that moves the window once it drags.
     moving: std::rc::Rc<std::cell::Cell<bool>>,
+    /// The panel as it was last drawn: open, its tab, and its count of tabs that took the keyboard.
+    panel_shown: (bool, Option<PanelTab>, u64),
     _subscriptions: Vec<Subscription>,
 }
 
@@ -86,8 +89,25 @@ impl MainView {
             usage: None,
             resizing: None,
             moving: Default::default(),
+            panel_shown: (false, None, 0),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// What had the keyboard in the panel went away with the panel or its tab, so the composer
+    /// takes it back. A tab that takes the keyboard itself keeps it.
+    fn follow_panel_keyboard(&mut self, open: bool, window: &Window, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let shown = (open, store.panel_tabs().active, store.right_panel.keyboard_asked);
+        let (was_open, was_active, was_asked) = std::mem::replace(&mut self.panel_shown, shown.clone());
+        let gone = !shown.0 || shown.1 != was_active;
+        if !was_open || !gone || shown.2 != was_asked || !RightPanelView::had_keyboard(window) {
+            return;
+        }
+        self.store.update(cx, |store, cx| {
+            store.focus_composer(&ComposerScope::Main);
+            cx.notify();
+        });
     }
 
     fn sidebar_hidden(&self, cx: &App) -> bool {
@@ -232,6 +252,7 @@ impl Render for MainView {
             panel.tab_inset = (maximized && hidden).then_some(past_window_buttons);
             panel.trailing_room = trailing_room;
         });
+        self.follow_panel_keyboard(panel_open, window, cx);
 
         if !shows_usage {
             self.usage = None;
