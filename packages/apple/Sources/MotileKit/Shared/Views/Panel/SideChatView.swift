@@ -14,9 +14,6 @@ struct SideChatSurface: View {
             SideChatBar(threadID: threadID)
             ZStack(alignment: .bottom) {
                 if let sideChat {
-                    if store.anyThread(threadID) == nil, !sideChat.sending {
-                        intro(sideChat)
-                    }
                     ComposerView()
                         .environment(\.composerScope, .sideChat(sideChat))
                         .padding(.horizontal, Self.composerGap)
@@ -27,25 +24,14 @@ struct SideChatSurface: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            #if os(iOS)
+            .readingKeyboard()
+            #endif
             .coordinateSpace(.named(ComposerView.roomSpace))
             .transcriptBehind(of: store, sideChat: sideChat, shown: sideChat != nil, under: [])
         }
         .task(id: threadID) { store.showSideChat(threadID) }
         .onDisappear { store.leaveSideChat(threadID) }
-    }
-
-    private func intro(_ sideChat: SideChat) -> some View {
-        let parent = store.anyThread(sideChat.parentID)?.title ?? "the thread"
-        return VStack(spacing: 8) {
-            Image(.messageSquareText, size: .lg)
-                .foregroundStyle(Color.themeMutedForeground)
-            Text("Ask about “\(parent)” without adding to it. It goes on while you do.")
-                .font(.ui(.xs))
-                .foregroundStyle(Color.themeMutedForeground)
-                .multilineTextAlignment(.center)
-        }
-        .padding(panelEmptyPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

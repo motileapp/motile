@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
@@ -67,6 +68,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
@@ -217,6 +222,9 @@ private object Working
 /** The way back to the thread whose agent started this one, above the first row or, with `end`, under the last. */
 private data class StartedBy(val end: Boolean)
 
+/** The thread a side chat asks about, named above the first row. */
+private data class ContextFrom(val title: String)
+
 private class Kept(var parent: String?, var bottom: Dp)
 
 object TranscriptView {
@@ -252,6 +260,8 @@ fun TranscriptView(
     findCover: Dp = 0.dp,
     /** Whether something lies over the top of the rows, like the find bar or a toast, which the way to the top gives way to. */
     topTaken: Boolean = false,
+    /** The title of the thread a side chat asks about, which a line above the first row names. */
+    contextFrom: String? = null,
 ) {
     val store = LocalStore.current
     val palette = LocalPalette.current
@@ -271,9 +281,10 @@ fun TranscriptView(
         kept.bottom = contentPadding.calculateBottomPadding()
     }
     val parent = kept.parent
-    val entries: List<Any> = remember(shown, model.showsWorking, parent != null, model.earlier) {
+    val entries: List<Any> = remember(shown, model.showsWorking, parent != null, model.earlier, contextFrom) {
         buildList {
             if (parent != null && !model.earlier) add(StartedBy(end = false))
+            if (contextFrom != null && !model.earlier) add(ContextFrom(contextFrom))
             addAll(if (!model.showsWorking) shown else shown.toMutableList<Any>().apply { add(workingIndex(shown, pending), Working) })
             if (parent != null) add(StartedBy(end = true))
         }
@@ -540,6 +551,7 @@ fun TranscriptView(
                         when (val entry = entries[index]) {
                             is RowModel -> entry.contentType
                             is StartedBy -> "started-by"
+                            is ContextFrom -> "context-from"
                             else -> "working"
                         }
                     },
@@ -560,6 +572,7 @@ fun TranscriptView(
                             }
                             entry is StartedBy && entry.end && topInSight -> Box(Modifier.height(ControlSize.Large.height))
                             entry is StartedBy && parent != null -> StartedByLine { store.openStartedThread(parent) }
+                            entry is ContextFrom -> ContextFromLine(entry.title)
                             else -> WorkingLine(model.activity, Modifier.padding(top = 2.dp))
                         }
                     }
@@ -735,6 +748,7 @@ private fun JumpButton(symbol: Symbol, label: String, modifier: Modifier, pendin
 private fun entryKey(entry: Any): String = when (entry) {
     is RowModel -> entry.id
     is StartedBy -> "started-by-${entry.end}"
+    is ContextFrom -> "context-from"
     else -> "working"
 }
 
@@ -764,6 +778,30 @@ private fun StartedByLine(open: () -> Unit) {
             Text("Go back to parent thread", style = size.font, color = palette.foreground, maxLines = 1)
         }
         Box(Modifier.weight(1f).height(1.dp).background(palette.border))
+    }
+}
+
+/** A line across, broken by "Context from" and the title of the thread a side chat asks about, cut when it is long. */
+@Composable
+private fun ContextFromLine(title: String) {
+    val palette = LocalPalette.current
+    val size = ControlSize.Regular
+    val words = remember(title, palette) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(color = palette.mutedForeground)) { append("Context from ") }
+            withStyle(SpanStyle(color = palette.foreground, fontWeight = FontWeight.Medium)) { append(title) }
+        }
+    }
+    Row(Modifier.fillMaxWidth().height(ControlSize.Large.height), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).widthIn(min = 24.dp).height(1.dp).background(palette.border))
+        Row(
+            Modifier.padding(horizontal = size.padding).weight(1f, fill = false),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Symbol.MessageSquareText, size.symbol, Modifier.padding(end = size.gap), color = palette.mutedForeground)
+            Text(words, size = size.textSize, maxLines = 1)
+        }
+        Box(Modifier.weight(1f).widthIn(min = 24.dp).height(1.dp).background(palette.border))
     }
 }
 

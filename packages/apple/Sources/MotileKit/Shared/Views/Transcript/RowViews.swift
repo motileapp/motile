@@ -1741,6 +1741,64 @@ final class LineageView: FlippedView {
     }
 }
 
+/// The thread a side chat asks about: a line across, broken by "Context from" and the thread's
+/// title, cut when it is long. The transcript shows it above its first row.
+final class ContextFromView: FlippedView {
+    private static let size = ControlSize.regular
+    private static let lineGap = ControlSize.regular.padding
+    private static let symbolGap = ControlSize.regular.gap
+    /// The shortest the line is on either side, however long the title.
+    private static let shortestLine: CGFloat = 24
+
+    private let leading = SurfaceView()
+    private let trailing = SurfaceView()
+    private let symbol = SymbolView(.messageSquareText, size: size.symbol, tint: Theme.mutedForeground)
+    private let words = TextLabel(font: .ui(size.textSize), color: Theme.mutedForeground)
+
+    var title = "" {
+        didSet {
+            guard title != oldValue else { return }
+            let text = NSMutableAttributedString(string: "Context from ", attributes: [.font: PlatformFont.ui(Self.size.textSize), .foregroundColor: Theme.mutedForeground])
+            text.append(NSAttributedString(string: title, attributes: [.font: PlatformFont.ui(Self.size.textSize, weight: .medium), .foregroundColor: Theme.foreground]))
+            words.attributed = text
+            describe("Context from \(title)")
+            placeParts()
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        leading.fill = Theme.border
+        trailing.fill = Theme.border
+        words.breaks = .byTruncatingTail
+        [leading, trailing, symbol, words].forEach { addSubview($0) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override var frame: CGRect {
+        didSet { placeParts() }
+    }
+
+    private func placeParts() {
+        let side = PlatformImage.symbolSide(Self.size.symbol)
+        let ends = side + Self.symbolGap
+        let room = max(0, bounds.width - (Self.lineGap + Self.shortestLine) * 2 - ends)
+        // The field draws its words inset on both sides, which the group leaves out.
+        let inset = max(0, (words.natural.width - ceil(words.attributed.size().width)) / 2)
+        let wordsWidth = min(words.natural.width, room + inset * 2)
+        let width = ends + wordsWidth - inset * 2
+        let x = ((bounds.width - width) / 2).rounded()
+        symbol.frame = CGRect(x: x, y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
+        let wordsHeight = words.natural.height
+        words.frame = CGRect(x: x + ends - inset, y: (bounds.height - wordsHeight) / 2, width: wordsWidth, height: wordsHeight)
+        let lineY = (bounds.height / 2).rounded()
+        leading.frame = CGRect(x: 0, y: lineY, width: max(0, x - Self.lineGap), height: 1)
+        let after = x + width + Self.lineGap
+        trailing.frame = CGRect(x: after, y: lineY, width: max(0, bounds.width - after), height: 1)
+    }
+}
+
 /// Where the thread went on with another agent or account: a line across, broken by the model it
 /// left and the one it went on with.
 final class HandoffRowView: RowView {
