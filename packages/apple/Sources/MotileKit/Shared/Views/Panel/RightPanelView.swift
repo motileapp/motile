@@ -314,7 +314,7 @@ struct PanelTabChip: View {
         .padding(.leading, 9)
         .padding(.trailing, Self.closeMargin)
         .frame(height: Self.height)
-        .frame(maxWidth: 180)
+        .frame(maxWidth: 180, alignment: .leading)
         .padding(.vertical, Self.reach)
         .padding(.horizontal, Self.margin)
         .button(
