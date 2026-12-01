@@ -189,8 +189,8 @@ fun MediaViewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
 
 private object Viewer {
     val barGap = 6.dp
-    /** What a video keeps clear of above and below: the buttons. */
-    val room = GlassButton.side + barGap
+    /** What a video keeps clear of above and below, inside the safe area: the buttons, and a gap. */
+    val videoRoom = GlassButton.side + barGap + 8.dp
     /** The most the markup bar takes, which a pin's note fills. */
     val markupWidth = 560.dp
     /** How far from a pin a finger may land and still take it. */
@@ -231,6 +231,13 @@ private fun shownFrame(item: ViewedMedia, picture: ImageBitmap, area: Rect, dens
     val width = actual.width * scale
     val height = actual.height * scale
     return Rect(area.center.x - width / 2, area.center.y - height / 2, area.center.x + width / 2, area.center.y + height / 2)
+}
+
+/** Where the viewer's page shows a video on the `area` of the screen: fitted between the buttons, inside `safe`. */
+private fun videoFrame(item: ViewedMedia, picture: ImageBitmap, area: Rect, safe: Rect, room: Float): Rect {
+    val size = item.pixels?.let { Size(it.first, it.second) } ?: Size(picture.width.toFloat(), picture.height.toFloat())
+    val box = Rect(area.left + safe.left, area.top + safe.top + room, area.right - safe.right, area.bottom - safe.bottom - room)
+    return MediaSources.fitted(size, box)
 }
 
 /** The flying picture, cropped to where it is. */
@@ -282,6 +289,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
     val pictures = remember { mutableStateMapOf<Int, ImageBitmap>() }
     /** Where each page shows its picture, in its own pixels. */
     val frames = remember { mutableStateMapOf<Int, Rect>() }
+    /** The pages whose video has drawn its first frame, which the flying picture waits for. */
+    val videosDrawn = remember { mutableStateMapOf<Int, Unit>() }
     /** The checkerboard each page's picture lies on: on the light one, the viewer's chrome is light. */
     val checkers = remember { mutableStateMapOf<Int, Checker>() }
     var markup by remember { mutableStateOf<MarkupSession?>(null) }
@@ -290,6 +299,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
     var discarding by remember { mutableStateOf(false) }
     var markupFailed by remember { mutableStateOf(false) }
     val item = viewing.item
+    val safeDrawing = WindowInsets.safeDrawing
+    val layoutDirection = LocalLayoutDirection.current
     val page = pager.currentPage
     // Shown with the other buttons; marking up starts once the page has its picture.
     val markable = !item.video && files[page] != null
@@ -403,7 +414,16 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
             }
             return@LaunchedEffect
         }
-        val flying = Flight(source.picture, source.frame, shownFrame(item, source.picture, screen, density.density, store.svgSize(item)), source.radius, 0f)
+        val to = if (item.video) {
+            val safe = Rect(
+                safeDrawing.getLeft(density, layoutDirection).toFloat(), safeDrawing.getTop(density).toFloat(),
+                safeDrawing.getRight(density, layoutDirection).toFloat(), safeDrawing.getBottom(density).toFloat(),
+            )
+            videoFrame(item, source.picture, screen, safe, with(density) { Viewer.videoRoom.toPx() })
+        } else {
+            shownFrame(item, source.picture, screen, density.density, store.svgSize(item))
+        }
+        val flying = Flight(source.picture, source.frame, to, source.radius, 0f)
         flight = flying
         boards.snapTo(0f)
         // The window's first frames take long to make; the thumbnail hides and the picture starts
@@ -415,7 +435,13 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
             flying.progress.animateTo(1f, Viewer.flight)
         }
         pagesMade = true
-        withTimeoutOrNull(1000) { snapshotFlow { item.video || frames[pager.currentPage] != null }.first { it } }
+        // A player only draws once it shows: the picture, landed on it, covers it until then.
+        if (item.video) pages.snapTo(1f)
+        withTimeoutOrNull(1000) {
+            snapshotFlow { if (item.video) pager.currentPage in videosDrawn else frames[pager.currentPage] != null }.first { it }
+            // The player lays the video out to its size a frame after it draws it.
+            if (item.video) repeat(2) { withFrameNanos {} }
+        }
         val shown = frames[pager.currentPage]?.translate(screen.topLeft)
         if (shown != null && (abs(shown.left - flying.to.left) > 1f || abs(shown.width - flying.to.width) > 1f || abs(shown.top - flying.to.top) > 1f)) {
             val settling = Flight(source.picture, flying.to, shown, 0f, 0f)
@@ -521,6 +547,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                 onFile = { files[shown] = it },
                 onPicture = { pictures[shown] = it },
                 onFrame = { frames[shown] = it },
+                onVideoDrawn = { videosDrawn[shown] = Unit },
                 boards = { boards.value },
                 onChecker = { checker -> if (checker == null) checkers.remove(shown) else checkers[shown] = checker },
                 tapped = { chrome = !chrome },
@@ -732,6 +759,8 @@ private fun MediaPage(
     onPicture: (ImageBitmap) -> Unit,
     /** Called with where the picture is on the page, in pixels. */
     onFrame: (Rect) -> Unit,
+    /** Called once its video has drawn its first frame. */
+    onVideoDrawn: () -> Unit,
     /** How much of the checkerboard behind a see-through picture is drawn. */
     boards: () -> Float,
     /** Called with the checkerboard the picture lies on, or nothing. */
@@ -774,7 +803,10 @@ private fun MediaPage(
             val (svgSize, pixels) = if (original == null) shownNow.svgSize to item.pixels else null to null
             ZoomableImage(original ?: shownNow.image, svgSize, pixels, item.drawnSize, checker, markup, controls, onZoom, onFrame, boards, tapped)
         }
-        is Loaded.Video -> VideoPlayer(shownNow.file, playing = shown, Modifier.fillMaxSize().padding(vertical = Viewer.room)) {
+        is Loaded.Video -> VideoPlayer(
+            shownNow.file, playing = shown, Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(vertical = Viewer.videoRoom),
+            drawn = onVideoDrawn,
+        ) {
             loaded = Loaded.Other(shownNow.file)
         }
         is Loaded.Other -> Column(
@@ -1119,7 +1151,7 @@ private fun MarkupCanvas(session: MarkupSession, image: ImageBitmap, framing: Fr
 /** The system's player, Media3's, with its controls. It plays while `playing`; `failed` is called when it can't play the file. */
 @OptIn(UnstableApi::class)
 @Composable
-private fun VideoPlayer(file: File, playing: Boolean, modifier: Modifier, failed: () -> Unit) {
+private fun VideoPlayer(file: File, playing: Boolean, modifier: Modifier, drawn: () -> Unit, failed: () -> Unit) {
     val context = LocalContext.current
     val player = remember(file) {
         ExoPlayer.Builder(context).build().apply {
@@ -1130,6 +1162,7 @@ private fun VideoPlayer(file: File, playing: Boolean, modifier: Modifier, failed
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) = failed()
+            override fun onRenderedFirstFrame() = drawn()
         }
         player.addListener(listener)
         onDispose {

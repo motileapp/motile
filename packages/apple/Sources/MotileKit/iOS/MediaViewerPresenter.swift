@@ -217,9 +217,10 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
     }
 
     /// Where the page shown draws its picture, once it has laid it out in the middle of the screen,
-    /// or a video's, the whole screen.
+    /// or its video, between the buttons, where the flight already took it.
     private var laidOutPicture: CGRect? {
-        guard let item = shownItem, !item.video else { return view.bounds }
+        guard let item = shownItem else { return view.bounds }
+        guard !item.video else { return flight?.frame ?? view.bounds }
         let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         let pages = Self.views(ZoomingScrollView.self, in: stage)
         guard let page = pages.first(where: { $0.window != nil && $0.convert($0.bounds, to: view).contains(center) }), page.showsPicture else { return nil }
@@ -362,6 +363,7 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
             if rect.width > 0, rect.height > 0 { return rect }
         }
         guard let pixels = shownItem?.pixels, pixels.width > 0, pixels.height > 0 else { return bounds }
+        if shownItem?.video == true { return MediaViewer.videoFrame(pixels, in: bounds, safeArea: view.safeAreaInsets) }
         let scale = min(bounds.width / pixels.width, bounds.height / pixels.height)
         let size = CGSize(width: pixels.width * scale, height: pixels.height * scale)
         return CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
@@ -399,7 +401,10 @@ private final class ViewerFlight {
         window.addSubview(backdrop)
         window.addSubview(picture)
         source.view.alpha = 0
-        let to = Self.shown(item, picture: CGSize(width: image.width, height: image.height), in: window.bounds)
+        let imageSize = CGSize(width: image.width, height: image.height)
+        let to = item.video
+            ? MediaViewer.videoFrame(item.pixels ?? imageSize, in: window.bounds, safeArea: window.safeAreaInsets)
+            : Self.shown(item, picture: imageSize, in: window.bounds)
         UIView.animate(withDuration: ViewerController.duration) { [backdrop] in backdrop.alpha = 1 }
         let animator = UIViewPropertyAnimator(duration: ViewerController.duration, dampingRatio: 0.9) { [picture] in
             picture.frame = to
@@ -410,6 +415,8 @@ private final class ViewerFlight {
         // Hands the animations over now, before the viewer is made on this thread.
         CATransaction.flush()
     }
+
+    var frame: CGRect { picture.frame }
 
     /// Moves the picture to where the viewer shows it, when that isn't where it landed.
     func settle(on frame: CGRect, then done: @escaping () -> Void) {
