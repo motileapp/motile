@@ -103,7 +103,11 @@ async fn replace(program: &Path, new_program: &Path) -> anyhow::Result<()> {
         .status()
         .await;
     if !moved.is_ok_and(|status| status.success()) {
-        bail!("This server can't replace {}. Run the install command on its machine again.", program.display());
+        bail!(
+            "{} {}. Run the install command on its machine again.",
+            motile_protocol::CANT_REPLACE_PROGRAM,
+            program.display()
+        );
     }
     Ok(())
 }

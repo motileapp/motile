@@ -7,8 +7,10 @@ import app.motile.core.Access
 import app.motile.core.AgentAccount
 import app.motile.core.Agent
 import app.motile.core.ComposerScope
+import app.motile.core.CoreError
 import app.motile.core.AppStore
 import app.motile.core.Appearance
+import app.motile.core.InstallCommand
 import app.motile.core.PanelPage
 import app.motile.core.Preferences
 import app.motile.core.Selection
@@ -46,6 +48,7 @@ import java.util.concurrent.Executors
  *     group                             opens or closes the first row of agents started together
  *     file <path>                       opens a file in the panel
  *     stats <server>                    opens the sheet of what the server with that short name does
+ *     update by hand                    fails the first server's update as one that can't install it itself
  *     change <path>                     opens what the latest turn changed in a file
  *     sheet commands|projects|settings|usage|server|thread|close
  *     settings <section>|search <text>|pick <group>|close
@@ -204,6 +207,12 @@ object DemoDriver {
             }
             "file" -> store.rightPanel.open(PanelTab.File(rest))
             "stats" -> store.statsServerID = store.servers.firstOrNull { it.shortName == rest }?.id
+            "update" -> {
+                if (rest != "by hand") return
+                val server = store.servers.firstOrNull() ?: return
+                val install = InstallCommand("curl -fsSL https://motile.app/i | sh", listOf(0, 4, 5, 5, 5, 4, 11, 20, 3, 32, 1, 2, 34, 2, 5))
+                store.updateFailed(server.id, CoreError("${server.shortName} can't install updates by itself. Run this on its machine, as the user the server runs as. From then on it updates itself.", install = install))
+            }
             "issue" -> {
                 // "issue motile issue-1 ENG-1": the workspace, the issue's id and its identifier.
                 val named = rest.split(' ')

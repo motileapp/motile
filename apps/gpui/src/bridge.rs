@@ -95,11 +95,16 @@ impl Bridge {
 #[derive(Clone, PartialEq, Debug)]
 pub struct CoreError {
     pub message: String,
+    /// What to run on the server's machine for what it couldn't do itself.
+    pub install: Option<crate::models::InstallCommand>,
 }
 
 impl CoreError {
     pub fn of(value: &Value) -> Self {
-        Self { message: value["error"].as_str().unwrap_or("Something went wrong.").to_string() }
+        Self {
+            message: value["error"].as_str().unwrap_or("Something went wrong.").to_string(),
+            install: serde_json::from_value(value["install"].clone()).ok(),
+        }
     }
 }
 
@@ -111,7 +116,7 @@ impl std::fmt::Display for CoreError {
 
 impl From<String> for CoreError {
     fn from(message: String) -> Self {
-        Self { message }
+        Self { message, install: None }
     }
 }
 

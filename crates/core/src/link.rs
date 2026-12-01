@@ -77,6 +77,9 @@ pub struct Status {
     pub rtt_ms: Option<u64>,
 }
 
+/// What a server from before it could update itself is told.
+pub const TOO_OLD_TO_UPDATE: &str = "This server is too old to update itself.";
+
 pub struct Link {
     server_id: String,
     /// What the link dials on; none while the core replaces it, when what is on the old one ends
@@ -574,7 +577,7 @@ impl Link {
         loop {
             // A server from before it could update itself closes the stream without an answer.
             let Some(message) = follow.next().await? else {
-                anyhow::bail!("This server is too old to update itself. Run the install command on its machine again.");
+                anyhow::bail!("{TOO_OLD_TO_UPDATE} Run the install command on its machine again.");
             };
             match message {
                 Message::Updating { received, total } => progress(received, total),

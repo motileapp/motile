@@ -6,8 +6,8 @@ import android.os.Looper
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
-/** Why a command failed. `offline`: the server couldn't be reached, rather than refusing. */
-class CoreError(override val message: String, val offline: Boolean = false) : Exception(message)
+/** Why a command failed. `offline`: the server couldn't be reached, rather than refusing. `install`: what to run on the server's machine for what it couldn't do itself. */
+class CoreError(override val message: String, val offline: Boolean = false, val install: InstallCommand? = null) : Exception(message)
 
 /**
  * The client's end of the Rust core: commands go in as JSON, events come out as JSON. Events are
@@ -75,7 +75,11 @@ class CoreBridge {
     }
 
     private fun answer(id: Long, ok: Boolean, value: JSON, read: Any?) {
-        val failure = CoreError(value.optionalString("error") ?: "Something went wrong.", value.bool("offline"))
+        val failure = CoreError(
+            value.optionalString("error") ?: "Something went wrong.",
+            value.bool("offline"),
+            value.obj("install")?.let(InstallCommand::of),
+        )
         readReplies.remove(id)?.let { reply ->
             reply(if (read != null) Result.success(read) else Result.failure(failure))
             return

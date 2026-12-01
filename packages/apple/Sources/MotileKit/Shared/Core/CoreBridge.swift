@@ -10,6 +10,8 @@ final class CoreBridge {
         let message: String
         /// The server couldn't be reached, which its state in the sidebar already shows.
         var offline = false
+        /// What to run on the server's machine for what it couldn't do itself.
+        var install: InstallCommand?
         var errorDescription: String? { message }
     }
 
@@ -109,7 +111,11 @@ final class CoreBridge {
     }
 
     private func answer(id: UInt64, ok: Bool, value: [String: Any], read: Any?) {
-        let failure = CoreError(message: value["error"] as? String ?? "Something went wrong.", offline: value["offline"] as? Bool == true)
+        let failure = CoreError(
+            message: value["error"] as? String ?? "Something went wrong.",
+            offline: value["offline"] as? Bool == true,
+            install: (value["install"] as? JSON).map(InstallCommand.init)
+        )
         if let reply = readReplies.removeValue(forKey: id) {
             reply(read.map { .success($0) } ?? .failure(failure))
             return
@@ -138,5 +144,14 @@ extension CoreBridge {
         guard let answer = json.withCString({ motile_ui_map($0) }) else { return nil }
         defer { motile_free_string(answer) }
         return try? JSONSerialization.jsonObject(with: Data(bytes: answer, count: strlen(answer)), options: .fragmentsAllowed)
+    }
+}
+
+extension CoreBridge.CoreError {
+    /// What the core answers when `server` can't install an update itself, for the demos.
+    static func demoUpdateByHand(_ server: Server) -> Self {
+        let message = "\(server.shortName) can't install updates by itself. Run this on its machine, as the user the server runs as. From then on it updates itself."
+        let spans = [0, 4, 5, 5, 5, 4, 11, 20, 3, 32, 1, 2, 34, 2, 5]
+        return Self(message: message, install: InstallCommand(command: "curl -fsSL https://motile.app/i | sh", spans: spans))
     }
 }

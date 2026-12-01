@@ -63,23 +63,9 @@ enum CliCommand {
     Logs,
     /// Stops and removes the service.
     Uninstall,
-    #[command(hide = true)]
-    Service {
-        #[command(subcommand)]
-        command: ServiceCommand,
-    },
     /// Prints the macOS permissions computer use needs, which are the server's when it runs this.
     #[command(hide = true)]
     ComputerUsePermissions,
-}
-
-#[derive(Subcommand)]
-enum ServiceCommand {
-    /// Run by `setup` through sudo on Linux.
-    Install {
-        #[arg(long)]
-        user: String,
-    },
 }
 
 #[tokio::main]
@@ -107,10 +93,6 @@ async fn main() -> anyhow::Result<()> {
         CliCommand::Status => status(&DataDir::new(cli.data_dir)?).await,
         CliCommand::Logs => service::logs(),
         CliCommand::Uninstall => service::uninstall(),
-        CliCommand::Service { command: ServiceCommand::Install { user } } => {
-            let data_dir = cli.data_dir.context("--data-dir is required.")?;
-            service::install_unit(&std::env::current_exe()?, &data_dir, &user)
-        }
         CliCommand::ComputerUsePermissions => {
             #[cfg(target_os = "macos")]
             motile_server::computer_use::macos::print();
@@ -122,6 +104,11 @@ async fn main() -> anyhow::Result<()> {
 async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) -> anyhow::Result<()> {
     if let Some(key) = allow_keys.iter().find(|key| !is_public_key(key)) {
         bail!("{key} isn't a device key.");
+    }
+    if service::move_to_user_unit(data_dir.path()) {
+        // Stopping this unit ends the process; if it is still here, the handover failed.
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        tracing::warn!("the machine's motile.service wasn't stopped, so this server stays on it");
     }
     let key = data_dir.device_key()?;
     let account = match data_dir.account() {

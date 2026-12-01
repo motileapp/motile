@@ -277,6 +277,8 @@ final class AppStore {
     var customSnooze: CustomSnooze?
     /// The account the sign-in sheet signs in again, for the thread whose error asked.
     var signingInThread: ThreadSignIn?
+    /// The update of a server that can't install it itself, shown with the command that does.
+    var updatingByHand: UpdateByHand?
     private(set) var gitFiles: [ChangedFile] = []
     /// An action that pushes from the default branch, until the user says where it should happen.
     var pendingGit: PendingGit?
@@ -1880,10 +1882,16 @@ final class AppStore {
                     if self?.serverUpdates[server.id]?.restarting == true { self?.serverUpdates[server.id] = nil }
                 }
             case .failure(let error):
-                self.serverUpdates[server.id] = nil
-                self.alert(error)
+                self.updateFailed(server, error)
             }
         }
+    }
+
+    /// Shows why the update failed, or the command that installs it when the server can't.
+    func updateFailed(_ server: Server, _ error: CoreBridge.CoreError) {
+        serverUpdates[server.id] = nil
+        guard let install = error.install else { return alert(error) }
+        updatingByHand = UpdateByHand(serverID: server.id, message: error.message, install: install)
     }
 
     /// The update a server is putting in place: as it says, or, from a server too old to say, as

@@ -10,6 +10,8 @@
 //!   perform thread.next | wait 0.5 | done <token>
 //!   down x y | drag x y | up x y                        a press that moves, and its release
 //!   updater available 9.9.9                             shows the update row in that state
+//!   update by hand                                      the first server's update fails as it can't
+//!                                                       install it itself, with the command that does
 //!   active on | active off                              as if the window came to the front or left it
 //!   open <title>                                        opens the thread with that title
 //!   stats <short name>                                  opens that server's dropdown of what its machine does
@@ -326,6 +328,23 @@ fn act(verb: &str, rest: &str, store: &Entity<Store>, window: &mut Window, cx: &
             };
             store.update(cx, |store, cx| {
                 store.updater.show(state, name == "checking", Some(version));
+                cx.notify();
+            });
+        }
+        "update" if rest.trim() == "by hand" => {
+            store.update(cx, |store, cx| {
+                let Some(server) = store.servers.first() else {
+                    return tracing::warn!("the dev driver found no server");
+                };
+                let id = server.id.clone();
+                let message = format!(
+                    "{} can't install updates by itself. Run this on its machine, as the user the server runs as. From then on it updates itself.",
+                    server.short_name
+                );
+                let command = "curl -fsSL https://motile.app/i | sh".to_string();
+                let spans = vec![0, 4, 5, 5, 5, 4, 11, 20, 3, 32, 1, 2, 34, 2, 5];
+                let install = Some(crate::models::InstallCommand { command, spans });
+                store.update_failed(&id, crate::bridge::CoreError { message, install });
                 cx.notify();
             });
         }

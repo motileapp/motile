@@ -1076,6 +1076,23 @@ impl Viewing {
     }
 }
 
+/// A command to run on a server's machine, with its colours as the core's `[start, length, palette
+/// index]` spans.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct InstallCommand {
+    pub command: String,
+    #[serde(default)]
+    pub spans: Vec<u32>,
+}
+
+/// An update a server can't install itself, which the command installs on its machine.
+#[derive(Clone, PartialEq, Debug)]
+pub struct UpdateByHand {
+    pub server_id: String,
+    pub message: String,
+    pub install: InstallCommand,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct EnrollToken {
     pub command: String,

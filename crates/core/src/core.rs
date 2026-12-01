@@ -481,6 +481,8 @@ struct Core {
     /// The skills each server's projects have, by server and project, and when they were listed.
     /// Held while they are asked for, so that what is typed meanwhile waits for the answer.
     skills: Skills,
+    /// The servers that couldn't update themselves, with the version they said it at.
+    updates_by_hand: Arc<std::sync::Mutex<HashMap<String, String>>>,
     keybindings: Keybindings,
     notifications: alerts::Settings,
     heard: alerts::Heard,
@@ -611,6 +613,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         browsed: Browsed::default(),
         searched_images: SearchedImages::default(),
         skills: Skills::default(),
+        updates_by_hand: Arc::default(),
         keybindings: Keybindings::load(&config.data_dir, &config.platform),
         notifications: alerts::Settings::load(&config.data_dir),
         heard: alerts::Heard::default(),
@@ -4014,7 +4017,17 @@ impl Core {
                     Ok(link) => link,
                     Err(error) => return self.reply(id, Err(error)),
                 };
+                let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+                let name = server.map(|server| short_name(&server.device.name)).unwrap_or_default();
+                let version = server.and_then(|server| server.info.as_ref()).map(|info| info.version.clone());
+                let by_hand = self.updates_by_hand.clone();
+                let failed_at =
+                    by_hand.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&server_id).cloned();
+                if version.is_some() && failed_at == version {
+                    return (self.sink)(update_by_hand(id, &name));
+                }
                 let sink = self.sink.clone();
+                let updating_id = server_id.clone();
                 tokio::spawn(async move {
                     let (events, waits) = (sink.clone(), sink.clone());
                     let waiting_id = server_id.clone();
@@ -4025,8 +4038,15 @@ impl Core {
                         let server_id = waiting_id.clone();
                         waits(Event::ServerUpdate { server_id, received: 0, total: None, waiting: true });
                     };
-                    let updated = link.update(when, report, waiting).await;
-                    reply(&sink, id, updated.map(|_| json!({})).map_err(error_text));
+                    let updated = link.update(when, report, waiting).await.map_err(error_text);
+                    let Err(error) = &updated else { return reply(&sink, id, Ok(json!({}))) };
+                    if !cant_update_itself(error) {
+                        return reply(&sink, id, Err(error.clone()));
+                    }
+                    if let Some(version) = version {
+                        by_hand.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(updating_id, version);
+                    }
+                    sink(update_by_hand(id, &name));
                 });
             }
             Command::GitRun { server_id, project_id, action, thread_id, message, paths, new_branch } => {
@@ -5407,6 +5427,24 @@ fn usage_key(bucket_secs: u32, buckets: u32, servers: Option<&Vec<String>>) -> S
     format!("usage:{bucket_secs}:{buckets}:{}", servers.join(","))
 }
 
+/// A server that can't put an update in place itself: from before it could, or one whose program
+/// it may not replace.
+fn cant_update_itself(error: &str) -> bool {
+    error.starts_with(motile_protocol::CANT_REPLACE_PROGRAM) || error.starts_with(crate::link::TOO_OLD_TO_UPDATE)
+}
+
+/// The refusal of an update the server can't install itself, with the command that installs it on
+/// its machine.
+fn update_by_hand(id: u64, name: &str) -> Event {
+    let command = motile_protocol::REINSTALL_COMMAND;
+    let error = format!(
+        "{name} can't install updates by itself. Run this on its machine, as the user the server runs as. From \
+         then on it updates itself."
+    );
+    let install = json!({ "command": command, "spans": highlight::command(command) });
+    Event::Reply { id, ok: false, value: json!({ "offline": false, "error": error, "install": install }) }
+}
+
 fn reply(sink: &EventSink, id: u64, result: Result<Value, String>) {
     let (ok, value) = match result {
         Ok(value) => (true, value),
@@ -5536,6 +5574,21 @@ fn runs_no_programs(info: Option<&ServerInfo>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_update_the_server_cant_put_in_place_comes_with_the_command_that_does() {
+        let old_server =
+            "This server can't replace /usr/local/bin/motile. Run the install command on its machine again.";
+        let too_old = "This server is too old to update itself. Run the install command on its machine again.";
+        assert!(cant_update_itself(old_server));
+        assert!(cant_update_itself(too_old));
+        assert!(!cant_update_itself("Agents are still working. Update your server when they have finished."));
+
+        let Event::Reply { ok, value, .. } = update_by_hand(7, "spark") else { panic!("not a reply") };
+        assert!(!ok);
+        assert!(value["error"].as_str().unwrap().starts_with("spark can't install updates by itself."));
+        assert_eq!(value["install"]["command"], "curl -fsSL https://motile.app/i | sh");
+    }
 
     #[test]
     fn a_project_is_keyed_by_its_origin_and_by_its_name_where_its_server_has_two_clones() {

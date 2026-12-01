@@ -463,6 +463,11 @@ private final class Demo {
         store.updater.show(.downloading("9.9.9", 0.42), latest: "9.9.9")
         await shoot("09-update-downloading")
         store.updater.show(.idle, latest: store.updater.current)
+        if let server = store.servers.first {
+            store.updateFailed(server, .demoUpdateByHand(server))
+            await shoot("09-update-by-hand")
+            store.updatingByHand = nil
+        }
 
         store.openPanel(.commands)
         await wait(0.6)

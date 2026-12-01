@@ -20,7 +20,7 @@ import UserNotifications
 ///     group                             opens or closes the first row of agents started together
 ///     file <path>                       opens a file in the panel
 ///     change <path>                     opens what the latest turn changed in a file
-///     sheet commands|projects|settings|usage|server|thread|close
+///     sheet commands|projects|settings|usage|server|thread|update|close
 ///     relay <url>|off                   sets the account's relay, or goes back to iroh's
 ///     settings <section>|search <text>|pick <group>|close
 ///     appearance light|dark|system
@@ -181,6 +181,9 @@ enum DemoDriver {
                 guard let project = store.projects.first(where: { !$0.noProject }) else { return }
                 store.openPanel(.icon(project.id))
             case "thread": store.showsThreadSettings = true
+            case "update":
+                guard let server = store.servers.first else { return }
+                store.updateFailed(server, .demoUpdateByHand(server))
             case "commit":
                 guard let project = store.gitProject, let item = project.gitControl?.menu.first(where: { $0.action == "commit" }) else { return }
                 store.chooseGit(item, in: project)

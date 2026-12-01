@@ -26,6 +26,11 @@ pub const GATEWAY_ALPN: &[u8] = b"motile-gateway/1";
 pub const GATEWAY_ALPN_ZSTD: &[u8] = b"motile-gateway/2";
 pub const PROTOCOL_VERSION: u32 = 44;
 pub const DEFAULT_AUTH_URL: &str = "https://auth.motile.app";
+/// How a server's refusal to update starts when it can't put the new program in place of its own.
+pub const CANT_REPLACE_PROGRAM: &str = "This server can't replace";
+/// Updates a server that can't update itself, run on its machine as the user it runs as. A linked
+/// server needs no code.
+pub const REINSTALL_COMMAND: &str = "curl -fsSL https://motile.app/i | sh";
 /// Where the auth server sends the browser once a sign-in is done; the client owns this scheme.
 pub const APP_REDIRECT: &str = "motile://auth";
 /// Where Linear sends the browser once the user has approved a connection.

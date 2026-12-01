@@ -359,6 +359,8 @@ pub struct Store {
     pub custom_snooze: Option<CustomSnooze>,
     /// The account the sign-in sheet signs in again, for the thread whose error asked.
     pub signing_in_thread: Option<ThreadSignIn>,
+    /// The update of a server that can't install it itself, shown with the command that does.
+    pub updating_by_hand: Option<crate::models::UpdateByHand>,
 
     // The open thread
     /// Always a draft or a thread; `load_preferences` opens the first draft.
@@ -543,6 +545,7 @@ impl Store {
             archived: Vec::new(),
             custom_snooze: None,
             signing_in_thread: None,
+            updating_by_hand: None,
             selection: Selection::Draft(String::new()),
             activity: Activity::default(),
             context: None,

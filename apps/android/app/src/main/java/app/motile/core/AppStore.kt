@@ -151,6 +151,9 @@ data class CustomSnooze(val threadIDs: List<String>, val fromSidebar: Boolean)
 /** An agent's account to sign in again, from the error of the thread whose agent it stopped. */
 data class ThreadSignIn(val threadID: String, val accountID: String)
 
+/** An update a server can't install itself, which the command installs on its machine. */
+data class UpdateByHand(val serverID: String, val message: String, val install: InstallCommand)
+
 /**
  * Everything the views show. It mirrors the core: commands go to it, and its events change the
  * state here. All of it is used on the main thread.
@@ -220,6 +223,8 @@ class AppStore(private val context: Context) {
     var customSnooze by mutableStateOf<CustomSnooze?>(null)
     /** The account the sign-in sheet signs in again, for the thread whose error asked. */
     var signingInThread by mutableStateOf<ThreadSignIn?>(null)
+    /** The update of a server that can't install it itself, shown with the command that does. */
+    var updatingByHand by mutableStateOf<UpdateByHand?>(null)
     var gitFiles by mutableStateOf(emptyList<ChangedFile>())
         private set
     /** An action that pushes from the default branch, until the user says where it should happen. */
@@ -1859,9 +1864,15 @@ class AppStore(private val context: Context) {
                 main.postDelayed({ if (serverUpdates[server.id]?.restarting == true) serverUpdates.remove(server.id) }, 60_000)
             } else {
                 serverUpdates.remove(server.id)
-                alert(result)
+                result.coreError?.let { updateFailed(server.id, it) }
             }
         }
+    }
+
+    /** Shows why a server's update failed, or the command that installs it on a server that can't itself. */
+    fun updateFailed(serverID: String, error: CoreError) {
+        val install = error.install ?: return alert(error)
+        updatingByHand = UpdateByHand(serverID, error.message, install)
     }
 
     /** The update a server is putting in place: as it says, or, from a server too old to say, as the request that began it goes. */

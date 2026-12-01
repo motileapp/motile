@@ -1591,6 +1591,32 @@ struct Question: Equatable, Identifiable {
     }
 }
 
+/// A command to run on a server's machine, with its colours as the core's `[start, length, palette
+/// index]` spans.
+struct InstallCommand: Sendable, Equatable {
+    let command: String
+    let spans: [Int]
+
+    init(command: String, spans: [Int]) {
+        self.command = command
+        self.spans = spans
+    }
+
+    init(json: JSON) {
+        command = json.string("command")
+        spans = (json["spans"] as? [NSNumber] ?? []).map(\.intValue)
+    }
+}
+
+/// An update a server can't install itself, which the command installs on its machine.
+struct UpdateByHand: Identifiable {
+    let serverID: String
+    let message: String
+    let install: InstallCommand
+
+    var id: String { serverID }
+}
+
 struct EnrollToken {
     let command: String
     let expiresAt: Double

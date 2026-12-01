@@ -6,8 +6,8 @@
 # The code comes from the install command the Motile client shows. /install.sh, its old address,
 # serves the same script. MOTILE_AUTH_URL links the server
 # with another auth server than Motile's, and MOTILE_DOWNLOAD_URL downloads it from another place
-# than the latest release. On Linux the binary goes to /usr/local/bin, on a Mac to ~/.local/bin,
-# where the server can update itself without a password.
+# than the latest release. The binary goes to ~/.local/bin, where the server can update itself
+# without a password, and to /usr/local/bin when root installs it on Linux.
 set -eu
 
 DOWNLOAD_URL="${MOTILE_DOWNLOAD_URL:-https://github.com/motileapp/motile/releases/latest/download}"
@@ -47,17 +47,17 @@ place() {
 }
 
 main() {
-    BINARY=/usr/local/bin/motile
+    BINARY="$HOME/.local/bin/motile"
     case "$(uname -s)-$(uname -m)" in
         Linux-x86_64 | Linux-amd64) target=x86_64-unknown-linux-musl ;;
         Linux-aarch64 | Linux-arm64) target=aarch64-unknown-linux-musl ;;
-        Darwin-arm64)
-            target=aarch64-apple-darwin
-            BINARY="$HOME/.local/bin/motile"
-            ;;
+        Darwin-arm64) target=aarch64-apple-darwin ;;
         Darwin-*) fail "servers run on Apple silicon Macs; this Mac has an Intel processor" ;;
         *) fail "unsupported machine: $(uname -s) $(uname -m)" ;;
     esac
+    if [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ]; then
+        BINARY=/usr/local/bin/motile
+    fi
 
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
@@ -71,10 +71,9 @@ main() {
 
     "$BINARY" setup "$@"
 
-    case ":$PATH:" in
-        *":$(dirname "$BINARY"):"*) ;;
-        *) echo "To use motile status and motile logs, add $(dirname "$BINARY") to your PATH." ;;
-    esac
+    if [ "$(command -v motile 2>/dev/null)" != "$BINARY" ]; then
+        echo "To use motile status and motile logs, add $(dirname "$BINARY") to your PATH, or open a new shell."
+    fi
 }
 
 main "$@"

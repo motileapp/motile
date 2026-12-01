@@ -1553,6 +1553,13 @@ data class Question(
     )
 }
 
+/** A command to run on a server's machine, with its colours as the core's `[start, length, palette index]` spans. */
+data class InstallCommand(val command: String, val spans: List<Int>) {
+    companion object {
+        fun of(json: JSON) = InstallCommand(json.string("command"), json.ints("spans").toList())
+    }
+}
+
 data class EnrollToken(
     val command: String,
     val expiresAt: Double,

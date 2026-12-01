@@ -7,6 +7,7 @@ use gpui_kit::*;
 use crate::main_view::MainView;
 use crate::onboarding::{ConnectServer, SignIn};
 use crate::settings::sign_in_again::SignInAgainSheet;
+use crate::sidebar::UpdateByHandSheet;
 use crate::store::Store;
 use crate::theme::{self, Appearance, TextSize, colors};
 use crate::ui::modal::{Answer, Confirmation, confirmation, error_alert, modal};
@@ -186,6 +187,7 @@ impl Render for Root {
         let stopping = store.stopping.clone();
         let ui_confirm = store.ui_confirm.clone();
         let asked_reset = store.usage.asked_reset.clone();
+        let updating_by_hand = store.updating_by_hand.clone();
         let error = crate::ui::modal::presented("error", error, window, cx);
         let stopping = crate::ui::modal::presented("stop", stopping, window, cx);
         let ui_confirm = crate::ui::modal::presented("ui-confirm", ui_confirm, window, cx);
@@ -194,6 +196,7 @@ impl Render for Root {
         let adding_server = crate::ui::modal::presented("add-server", adding_server, window, cx);
         let custom_snooze = crate::ui::modal::presented("custom-snooze", self.custom_snooze.clone(), window, cx);
         let sign_in_again = crate::ui::modal::presented("sign-in-again", self.sign_in_again.clone(), window, cx);
+        let updating_by_hand = crate::ui::modal::presented("update-by-hand", updating_by_hand, window, cx);
         // One scrim for every page of the command panel, which fades as it opens and closes.
         let panel_scrim = crate::ui::motion::eased_on(
             "command-panel-scrim",
@@ -284,6 +287,17 @@ impl Render for Root {
                     .on_return(move |window, cx| {
                         let _ = submit.update(cx, |sheet, cx| sheet.press_return(window, cx));
                     }),
+                )
+            })
+            .when_some(updating_by_hand, |root, (request, leaving)| {
+                let (closes, returns) = (self.store.clone(), self.store.clone());
+                root.child(
+                    modal("update-by-hand", UpdateByHandSheet::new(self.store.clone(), request), move |_, cx| {
+                        UpdateByHandSheet::close(&closes, cx)
+                    })
+                    .width(460.)
+                    .leaving(leaving)
+                    .on_return(move |_, cx| UpdateByHandSheet::close(&returns, cx)),
                 )
             })
             .when(panel_scrim > 0., |root| {

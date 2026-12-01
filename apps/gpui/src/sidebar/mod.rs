@@ -12,6 +12,7 @@ mod rows;
 mod search;
 mod shelves;
 mod stats;
+mod update_by_hand;
 mod updates;
 
 use std::cell::{Cell, RefCell};
@@ -29,6 +30,7 @@ use self::list::{Layout, RecycledList, place};
 use self::rows::{EMPTY_LINE_HEIGHT, LIST_DIVIDER, THREAD_ROW_HEIGHT, list_divider};
 use self::search::RESULT_ROW_HEIGHT;
 pub use self::stats::show_stats;
+pub use self::update_by_hand::UpdateByHandSheet;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};
 use crate::models::ThreadInfo;
 use crate::store::{ComposerScope, ListedDraft, SearchResult, Store, UndoNotice, snooze_presets};

@@ -6,8 +6,9 @@ use motile_core::api::{AccountView, Command};
 use motile_protocol::wire::RestartWhen;
 
 use super::{ComposerScope, Store};
+use crate::bridge::CoreError;
 use crate::media::pictures::download;
-use crate::models::{EnrollToken, Server, ServerUpdate, is_older, now};
+use crate::models::{EnrollToken, Server, ServerUpdate, UpdateByHand, is_older, now};
 
 impl Store {
     pub(super) fn apply_account(&mut self, account: AccountView, cx: &mut Context<Self>) {
@@ -254,9 +255,16 @@ impl Store {
             }
             Err(error) => {
                 store.server_updates.remove(&id);
-                store.fail(error);
+                store.update_failed(&id, error);
             }
         });
+    }
+
+    /// Shows why a server's update failed, or the command that installs it when it can't itself.
+    pub fn update_failed(&mut self, server_id: &str, error: CoreError) {
+        let Some(install) = error.install.clone() else { return self.fail(error) };
+        self.updating_by_hand =
+            Some(UpdateByHand { server_id: server_id.to_string(), message: error.message, install });
     }
 
     /// Has a server that waits for its agents to update stop them and restart now. The request

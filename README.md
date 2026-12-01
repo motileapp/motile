@@ -50,10 +50,10 @@ curl -fsSL https://motile.app/i | sh -s -- <code>
 
 The installer:
 
-1. Downloads the `motile` binary, to `/usr/local/bin` on Linux and to `~/.local/bin` on a Mac.
+1. Downloads the `motile` binary to `~/.local/bin`, where the server updates itself without a password (`/usr/local/bin` when root installs it on Linux).
 2. Checks for Claude Code and Codex. If neither is installed it offers to install them; sign in to the agent once afterwards (`claude` or `codex login`).
 3. Links the machine to your account with the code in the command.
-4. Installs and starts a service that survives reboots and crashes. On Linux it is `motile.service`, a systemd unit that runs as the user who ran the installer, with that user's sign-ins. On a Mac it is `app.motile.server`, a launchd agent in that user's desktop session, so the agents can use the Keychain, the simulators and code signing.
+4. Installs and starts a service that survives reboots and crashes. On Linux it is `motile.service`, a systemd user unit of the user who ran the installer, with that user's sign-ins, so each user of a machine can run their own server. Lingering (`loginctl enable-linger`) starts it at boot and keeps it running after they log out; turning it on needs `sudo` once, or an administrator. Root's server is a system unit. On a Mac it is `app.motile.server`, a launchd agent in that user's desktop session, so the agents can use the Keychain, the simulators and code signing.
 
 The server appears in the client a moment later. The code works for one machine, for 15 minutes, and the client counts them down; **Thread → Add a Server…** gives you a new command for the next machine, and so does [app.motile.app](https://app.motile.app).
 
@@ -61,7 +61,7 @@ When the server runs as root on Linux, the service sets `IS_SANDBOX=1`. Claude C
 
 A Mac starts the service when you log in. For it to come back from a reboot on its own, turn on automatic login in System Settings → Users & Groups, and set the Mac to never sleep.
 
-On the server, `motile status` shows its account, agents and service, `motile logs` follows its log, and `motile uninstall` removes the service (with `sudo` on Linux).
+On the server, `motile status` shows its account, agents and service, `motile logs` follows its log, and `motile uninstall` removes the service. A Linux server installed before each user had their own unit moves to one when it updates, if `sudo` needs no password there, or when the install command is run again.
 
 ## Using it
 
