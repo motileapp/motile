@@ -5496,16 +5496,24 @@ async fn the_agents_started_while_computer_use_runs_get_the_driver() {
     assert!(!harness.recorded_turns().pop().unwrap().contains("cua-driver"), "agents started after go without");
 }
 
-/// The MCP servers Claude Code was last given while it ran, once `wanted` holds of them.
-async fn mcp_given_until(harness: &Harness, wanted: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+/// The last change of `subtype` Claude Code was given while it ran, once `wanted` holds of it.
+async fn given_until(
+    harness: &Harness,
+    subtype: &str,
+    wanted: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
     for _ in 0..100 {
-        let given = harness.recorded_changes().into_iter().rfind(|change| change["subtype"] == "mcp_set_servers");
+        let given = harness.recorded_changes().into_iter().rfind(|change| change["subtype"] == subtype);
         if let Some(given) = given.filter(|given| wanted(given)) {
             return given;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    panic!("Claude Code wasn't given those MCP servers: {:?}", harness.recorded_changes());
+    panic!("Claude Code wasn't given that {subtype}: {:?}", harness.recorded_changes());
+}
+
+async fn mcp_given_until(harness: &Harness, wanted: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+    given_until(harness, "mcp_set_servers", wanted).await
 }
 
 #[tokio::test]
@@ -5520,9 +5528,11 @@ async fn a_running_claude_code_gets_the_driver_once_it_is_ready_and_loses_it_onc
     let given = mcp_given_until(&harness, |given| given["servers"]["cua-driver"].is_object()).await;
     assert!(given["servers"]["motile"].is_object(), "the servers it had stay: {given}");
     assert!(given["denied_tools"].as_array().unwrap().contains(&json!("mcp__cua-driver__set_config")), "{given}");
-    let changes = harness.recorded_changes();
-    let allowed = changes.iter().rev().find_map(|change| change["settings"]["permissions"]["allow"].as_array());
-    assert!(allowed.unwrap().contains(&json!("mcp__cua-driver__get_window_state")), "{allowed:?}");
+    let allows_looking = |given: &serde_json::Value| {
+        let allowed = given["settings"]["permissions"]["allow"].as_array();
+        allowed.is_some_and(|allowed| allowed.contains(&json!("mcp__cua-driver__get_window_state")))
+    };
+    given_until(&harness, "apply_flag_settings", allows_looking).await;
 
     send(&connection, Some(thread_id.clone()), None, "Say hello again").await;
     finished_transcript(&connection, &thread_id).await;
