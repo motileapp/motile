@@ -48,15 +48,19 @@ jobs:
       - name: Version
         run: scripts/release-version.sh
       - name: Toolchain
-        run: |
-          sudo apt-get update && sudo apt-get install -y musl-tools
-          rustup update stable --no-self-update && rustup default stable
-          rustup target add ${{ matrix.target }}
+        run: rustup update stable --no-self-update && rustup default stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
+      # In Alpine, whose compilers are musl's own: OpenH264 is C++, and Ubuntu has no C++ for musl.
       - name: Build
-        run: cargo build --release -p motile-server -p motile-auth -p motile-gateway --target ${{ matrix.target }}
+        run: |
+          docker run --rm -v "$PWD":/src -v "$HOME/.cargo/registry":/usr/local/cargo/registry -w /src \
+            -e OWNER="$(id -u):$(id -g)" rust:alpine sh -euc '
+              apk add --no-cache g++ make perl nasm linux-headers git
+              rustup target add ${{ matrix.target }}
+              cargo build --release -p motile-server -p motile-auth -p motile-gateway --target ${{ matrix.target }}
+              chown -R "$OWNER" target /usr/local/cargo/registry'
       - name: Package
         run: |
           tar -czf motile-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release motile
