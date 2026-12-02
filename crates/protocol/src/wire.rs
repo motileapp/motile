@@ -2407,6 +2407,13 @@ pub enum ComputerUseState {
         accessibility: bool,
         screen_recording: bool,
     },
+    /// A Linux server without a desktop gives its agents a screen of its own, which needs these
+    /// packages first. `command` installs them, where the server knows how.
+    NeedsPackages {
+        packages: Vec<String>,
+        #[serde(default)]
+        command: Option<String>,
+    },
     Failed {
         message: String,
     },

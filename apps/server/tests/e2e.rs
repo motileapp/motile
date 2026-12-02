@@ -1304,7 +1304,7 @@ async fn a_client_watching_the_machine_gets_the_kept_samples_then_each_new_one()
 }
 
 #[tokio::test]
-async fn a_client_watches_the_screen_controls_it_and_unlocks_it() {
+async fn a_client_watches_the_screen_controls_it_and_unlocks_it_on_its_lock_screen() {
     use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate, read_packet};
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     let connection = harness.connect().await;
@@ -1342,12 +1342,17 @@ async fn a_client_watches_the_screen_controls_it_and_unlocks_it() {
             break;
         }
     };
-    until(Packet::Update(ScreenUpdate::NeedsUnlock { refused: false })).await;
     until(picture(320, 180, true)).await;
-    let unlock = |password: &str| ScreenInput::Unlock { user: "demo".into(), password: password.into() };
-    write_frame(&mut send, &unlock("wrong")).await.unwrap();
-    until(Packet::Update(ScreenUpdate::NeedsUnlock { refused: true })).await;
-    write_frame(&mut send, &unlock("right")).await.unwrap();
+    let enter =
+        [ScreenInput::Key { code: "Enter".into(), down: true }, ScreenInput::Key { code: "Enter".into(), down: false }];
+    for typed in [ScreenInput::Text { text: "wrong".into() }, enter[0].clone(), enter[1].clone()] {
+        write_frame(&mut send, &typed).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(folder.join("locked").exists(), "a wrong password typed on the lock screen leaves it locked");
+    for typed in [ScreenInput::Text { text: "right".into() }, enter[0].clone(), enter[1].clone()] {
+        write_frame(&mut send, &typed).await.unwrap();
+    }
     until(picture(320, 180, false)).await;
 }
 

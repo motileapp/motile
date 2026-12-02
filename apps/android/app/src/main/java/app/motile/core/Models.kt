@@ -229,6 +229,8 @@ data class Server(
     val computerUse: ComputerUseStatus? = null,
     /** Null for a server that can't show its screen. */
     val screen: ScreenAvailability? = null,
+    /** What its Screen tab shows while it has no desktop and computer use gives it no screen yet. */
+    val screenSetup: ScreenSetup? = null,
 ) {
     enum class State(val raw: String) {
         Connecting("connecting"), Connected("connected"), Disconnected("disconnected"), Refused("refused");
@@ -354,6 +356,7 @@ data class Server(
                 sync = json.obj("sync")?.let(::ServerSync),
                 computerUse = json.obj("computer_use")?.let(::ComputerUseStatus),
                 screen = info?.obj("screen")?.let(ScreenAvailability::of),
+                screenSetup = json.obj("screen_setup")?.let(::ScreenSetup),
             )
         }
 
@@ -377,6 +380,19 @@ data class ComputerUseStatus(
     val problem: String?,
 ) {
     constructor(json: JSON) : this(json.bool("enabled"), json.optionalString("problem"))
+}
+
+/** What the Screen tab of a server without a desktop shows, until computer use gives it a screen. */
+data class ScreenSetup(
+    val message: String,
+    /** What to run on the server, to copy. */
+    val command: String?,
+    /** The button that turns computer use on shows. */
+    val turnsOn: Boolean,
+    /** Its screen is on its way. */
+    val starting: Boolean,
+) {
+    constructor(json: JSON) : this(json.string("message"), json.optionalString("command"), json.bool("turns_on"), json.bool("starting"))
 }
 
 /** Whether a server can show its screen, and what keeps it from it. */

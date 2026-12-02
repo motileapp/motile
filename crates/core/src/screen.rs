@@ -73,15 +73,15 @@ impl ScreenView {
                 deliver(&self.server_id, &frame);
                 false
             }
+            // A picture, of the lock screen too, is shown and takes input. Whether an older server's
+            // form for the Mac's password still shows is the client's to say.
             Packet::Update(ScreenUpdate::Picture { width, height, locked }) => {
-                // The lock screen still waits for its user and password when its picture comes after.
-                let waiting = locked && self.status == ScreenStatus::NeedsUnlock;
                 *self = Self {
-                    status: if waiting { ScreenStatus::NeedsUnlock } else { ScreenStatus::Showing },
+                    status: ScreenStatus::Showing,
                     width,
                     height,
                     locked,
-                    refused: waiting && self.refused,
+                    refused: false,
                     message: None,
                     server_id: std::mem::take(&mut self.server_id),
                 };
@@ -123,8 +123,12 @@ mod tests {
         assert!(view.take(Packet::Update(ScreenUpdate::NeedsUnlock { refused: true })));
         assert_eq!((view.status, view.refused), (ScreenStatus::NeedsUnlock, true));
         assert!(view.take(Packet::Update(ScreenUpdate::Picture { width: 640, height: 360, locked: true })));
-        assert_eq!((view.status, view.refused), (ScreenStatus::NeedsUnlock, true), "the lock screen still waits");
+        assert_eq!(
+            (view.status, view.locked),
+            (ScreenStatus::Showing, true),
+            "the lock screen that shows after the user and password takes input"
+        );
         assert!(view.take(Packet::Update(ScreenUpdate::Picture { width: 640, height: 360, locked: false })));
-        assert_eq!(view.status, ScreenStatus::Showing);
+        assert_eq!((view.status, view.locked), (ScreenStatus::Showing, false));
     }
 }

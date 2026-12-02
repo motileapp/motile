@@ -1176,6 +1176,8 @@ pub struct ServerView {
     pub sync: Option<SyncView>,
     /// None for a server that can't give its agents its screen.
     pub computer_use: Option<crate::computer_use::ComputerUseView>,
+    /// What the Screen tab shows of a server without a desktop, until computer use gives it one.
+    pub screen_setup: Option<crate::computer_use::ScreenSetupView>,
 }
 
 /// The account's S3 bucket, which every server backs up to and syncs through.

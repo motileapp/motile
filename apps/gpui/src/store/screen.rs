@@ -301,7 +301,7 @@ impl Store {
                     needed.join(" and ")
                 ))
             }
-            Some(ScreenState::Unavailable { message }) => Some(message.clone()),
+            Some(ScreenState::Unavailable { message, .. }) => Some(message.clone()),
             Some(ScreenState::Other) => Some("Update Motile to see this server's screen.".into()),
         }
     }
