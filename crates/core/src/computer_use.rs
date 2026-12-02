@@ -1,5 +1,7 @@
-//! What the settings say of a server's computer use.
+//! What the settings say of a server's computer use, and what the Screen tab of a Linux server
+//! without a desktop says it takes to give it a screen.
 
+use motile_protocol::screen::{ScreenInfo, ScreenState};
 use motile_protocol::wire::{ComputerUse, ComputerUseState};
 use serde::Serialize;
 
@@ -22,10 +24,73 @@ pub fn view(computer_use: Option<&ComputerUse>, server_name: &str) -> Option<Com
             };
             Some(format!("Allow motile under {needed} in System Settings → Privacy & Security on {server_name}"))
         }
+        ComputerUseState::NeedsPackages { packages, command } => Some(match command {
+            Some(command) => format!("{server_name} needs {} for a screen of its own: {command}", listed(packages)),
+            None => format!("{server_name} needs {} for a screen of its own", listed(packages)),
+        }),
         ComputerUseState::Failed { message } => Some(message.clone()),
         _ => None,
     };
     Some(ComputerUseView { enabled: computer_use.enabled, problem })
+}
+
+/// What the Screen tab of a server without a desktop shows in place of the picture.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct ScreenSetupView {
+    pub message: String,
+    /// What to run on the server, in a box to copy.
+    pub command: Option<String>,
+    /// The button that turns computer use on shows.
+    pub turns_on: bool,
+    /// Its screen is on its way: a spinner shows.
+    pub starting: bool,
+}
+
+/// None unless the server has no desktop, so its screen is the one computer use gives its agents.
+pub fn screen_setup(
+    screen: Option<&ScreenInfo>,
+    computer_use: Option<&ComputerUse>,
+    name: &str,
+) -> Option<ScreenSetupView> {
+    let Some(ScreenState::Unavailable { message, no_desktop: true }) = screen.map(|screen| &screen.state) else {
+        return None;
+    };
+    let shown = |message: String| ScreenSetupView { message, command: None, turns_on: false, starting: false };
+    let Some(computer_use) = computer_use.filter(|computer_use| computer_use.enabled) else {
+        return Some(ScreenSetupView {
+            turns_on: true,
+            ..shown(format!(
+                "{name} has no desktop. Turn on computer use to give its agents a screen of their own, and watch it here."
+            ))
+        });
+    };
+    Some(match &computer_use.state {
+        ComputerUseState::Off | ComputerUseState::Starting | ComputerUseState::Ready { .. } => {
+            ScreenSetupView { starting: true, ..shown(format!("Starting {name}'s screen")) }
+        }
+        ComputerUseState::NeedsPackages { packages, command: Some(command) } => ScreenSetupView {
+            command: Some(command.clone()),
+            ..shown(format!(
+                "{name} has no desktop, so it needs {} for a screen of its own. Run this on {name}, and the screen starts by itself.",
+                listed(packages)
+            ))
+        },
+        ComputerUseState::NeedsPackages { packages, command: None } => shown(format!(
+            "{name} has no desktop, so it needs {} for a screen of its own. Install them on {name}, and the screen starts by itself.",
+            listed(packages)
+        )),
+        ComputerUseState::Failed { message } => shown(message.clone()),
+        ComputerUseState::NeedsPermissions { .. } | ComputerUseState::Other => shown(message.clone()),
+    })
+}
+
+/// "A", "A and B", "A, B and C".
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 #[cfg(test)]
@@ -45,6 +110,32 @@ mod tests {
         );
         let one = ComputerUseState::NeedsPermissions { accessibility: false, screen_recording: true };
         assert!(problem(one).unwrap().starts_with("Allow motile under Screen Recording in"));
+    }
+
+    fn no_desktop() -> ScreenInfo {
+        ScreenInfo { state: ScreenState::Unavailable { message: "No desktop.".into(), no_desktop: true } }
+    }
+
+    fn setup(enabled: bool, state: ComputerUseState) -> ScreenSetupView {
+        screen_setup(Some(&no_desktop()), Some(&ComputerUse { enabled, state }), "vibe").unwrap()
+    }
+
+    #[test]
+    fn a_server_without_a_desktop_says_what_its_screen_takes() {
+        let off = setup(false, ComputerUseState::Off);
+        assert!(off.turns_on && off.message.contains("Turn on computer use"));
+        assert!(setup(true, ComputerUseState::Starting).starting);
+        let packages = vec!["Openbox".to_string(), "AT-SPI".to_string()];
+        let command = Some("sudo apt install openbox at-spi2-core".to_string());
+        let needs =
+            setup(true, ComputerUseState::NeedsPackages { packages: packages.clone(), command: command.clone() });
+        assert_eq!(needs.command, command);
+        assert!(needs.message.starts_with("vibe has no desktop, so it needs Openbox and AT-SPI"));
+        assert!(!needs.turns_on && !needs.starting);
+        let failed = setup(true, ComputerUseState::Failed { message: "No display is free.".into() });
+        assert_eq!(failed.message, "No display is free.");
+        let ready = ScreenInfo { state: ScreenState::Ready { lock_screen: false } };
+        assert_eq!(screen_setup(Some(&ready), None, "vibe"), None);
     }
 
     #[test]

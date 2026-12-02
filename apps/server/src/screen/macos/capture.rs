@@ -1,5 +1,6 @@
-//! The unlocked screen through ScreenCaptureKit: the main display at the size the client shows, in
-//! NV12, which VideoToolbox takes as it is.
+//! The screen through ScreenCaptureKit: the main display at the size the client shows, in NV12,
+//! which VideoToolbox takes as it is. Its stream shows nothing of the lock screen, which is taken
+//! in screenshots instead.
 
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,8 +19,8 @@ use objc2_core_media::{CMSampleBuffer, CMTime};
 use objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
 use objc2_foundation::{NSArray, NSError};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCDisplay, SCFrameStatus, SCShareableContent, SCStream, SCStreamConfiguration,
-    SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
+    SCContentFilter, SCDisplay, SCFrameStatus, SCScreenshotManager, SCShareableContent, SCStream,
+    SCStreamConfiguration, SCStreamFrameInfoStatus, SCStreamOutput, SCStreamOutputType,
 };
 
 use super::super::{Feed, Raw, fit};
@@ -92,13 +93,19 @@ impl Output {
     }
 }
 
-/// Starts capturing the main display at most `target` large.
-pub fn start(feed: Arc<Feed>, target: (u32, u32)) -> anyhow::Result<Capture> {
-    let display = main_display()?;
+/// What is captured of the main display, and how: at most `target` large, in NV12.
+struct Described {
+    pixels: (u32, u32),
+    size: (u32, u32),
+    filter: Retained<SCContentFilter>,
+    config: Retained<SCStreamConfiguration>,
+}
+
+fn described(display: &SCDisplay, target: (u32, u32)) -> Described {
     let pixels = pixel_size(unsafe { display.displayID() });
     let size = fit(pixels.0, pixels.1, target.0, target.1);
     let filter = unsafe {
-        SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &NSArray::new())
+        SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), display, &NSArray::new())
     };
     let config = unsafe { SCStreamConfiguration::new() };
     unsafe {
@@ -109,6 +116,13 @@ pub fn start(feed: Arc<Feed>, target: (u32, u32)) -> anyhow::Result<Capture> {
         config.setShowsCursor(true);
         config.setQueueDepth(QUEUE_DEPTH);
     }
+    Described { pixels, size, filter, config }
+}
+
+/// Starts capturing the main display at most `target` large.
+pub fn start(feed: Arc<Feed>, target: (u32, u32)) -> anyhow::Result<Capture> {
+    let display = main_display()?;
+    let Described { pixels, size, filter, config } = described(&display, target);
     let stream = unsafe { SCStream::initWithFilter_configuration_delegate(SCStream::alloc(), &filter, &config, None) };
     let sink = Arc::new(Sink { feed, last: Mutex::new(None), stopped: AtomicBool::new(false) });
     let output = Output::new(sink.clone());
@@ -159,6 +173,63 @@ impl Drop for Capture {
         let _ = completed(|done| unsafe { self.stream.stopCaptureWithCompletionHandler(Some(done)) });
     }
 }
+
+/// The lock screen in screenshots of the main display, a few each second, until it is dropped.
+pub struct LockScreen {
+    stopped: Arc<AtomicBool>,
+}
+
+/// How often the lock screen is taken.
+const LOCK_SCREEN_EVERY: Duration = Duration::from_millis(150);
+
+impl Drop for LockScreen {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Starts taking the lock screen at most as large as the feed's target, on a thread of its own.
+pub fn start_lock_screen(feed: Arc<Feed>) -> anyhow::Result<LockScreen> {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let running = stopped.clone();
+    std::thread::Builder::new().name("screen-lock-screen".into()).spawn(move || {
+        let display = match main_display() {
+            Ok(display) => display,
+            Err(error) => return feed.fail(format!("{error:#}")),
+        };
+        while !running.load(Ordering::Relaxed) && !feed.is_closed() {
+            let started = Instant::now();
+            let shot = described(&display, feed.target());
+            if let Some(surface) = screenshot(&shot.filter, &shot.config) {
+                feed.push(Raw::Surface(surface));
+            }
+            std::thread::sleep(LOCK_SCREEN_EVERY.saturating_sub(started.elapsed()));
+        }
+    })?;
+    Ok(LockScreen { stopped })
+}
+
+/// One picture of the display, as the stream gives them.
+fn screenshot(filter: &SCContentFilter, config: &SCStreamConfiguration) -> Option<Surface> {
+    let (sender, received) = mpsc::channel();
+    let answer = RcBlock::new(move |sample: *mut CMSampleBuffer, _error: *mut NSError| {
+        let buffer = unsafe { sample.as_ref() }.and_then(|sample| unsafe { sample.image_buffer() });
+        let _ = sender.send(buffer.map(SendableSurface));
+    });
+    unsafe {
+        SCScreenshotManager::captureSampleBufferWithFilter_configuration_completionHandler(
+            filter,
+            config,
+            Some(&answer),
+        )
+    };
+    received.recv_timeout(ANSWERED_WITHIN).ok().flatten().map(|buffer| Surface::new(buffer.0))
+}
+
+struct SendableSurface(CFRetained<objc2_core_video::CVPixelBuffer>);
+
+// SAFETY: a captured pixel buffer is retained and released atomically, and nothing writes to it.
+unsafe impl Send for SendableSurface {}
 
 /// Whether ScreenCaptureKit says the sample holds a new picture.
 fn complete(sample: &CMSampleBuffer) -> bool {

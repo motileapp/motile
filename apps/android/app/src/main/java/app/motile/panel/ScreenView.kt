@@ -7,19 +7,19 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -40,9 +40,11 @@ import app.motile.LocalStore
 import app.motile.core.ScreenAvailability
 import app.motile.core.ScreenCredentials
 import app.motile.core.ScreenPlace
+import app.motile.core.ScreenSetup
 import app.motile.core.ScreenShown
 import app.motile.core.Server
 import app.motile.platform.Symbol
+import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.Opacity
 import app.motile.theme.TextSize
@@ -52,8 +54,10 @@ import app.motile.ui.ActionButton
 import app.motile.ui.ButtonVariant
 import app.motile.ui.Card
 import app.motile.ui.Chip
+import app.motile.ui.CommandBox
 import app.motile.ui.Icon
 import app.motile.ui.InputField
+import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.sharing
 import kotlin.math.ceil
@@ -121,9 +125,31 @@ private fun rememberPictureInPicture(serverID: String): (() -> Unit)? {
 @Composable
 fun ScreenBody(serverID: String, place: ScreenPlace, control: ScreenControl) {
     val store = LocalStore.current
-    val reason = ScreenBody.unavailable(store.server(serverID))
+    val server = store.server(serverID)
+    val setup = server?.screenSetup?.takeIf { server.state == Server.State.Connected }
+    if (server != null && setup != null) return ScreenSetupMessage(server, setup)
+    val reason = ScreenBody.unavailable(server)
     if (reason != null) return PanelMessage(reason)
     ScreenStage(serverID, place, control)
+}
+
+/** What a server without a desktop needs before computer use gives it a screen: turning it on, or installing what its screen needs, with the command to copy. */
+@Composable
+private fun ScreenSetupMessage(server: Server, setup: ScreenSetup) {
+    val store = LocalStore.current
+    val palette = LocalPalette.current
+    Column(
+        Modifier.fillMaxSize().padding(panelEmptyPadding),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(setup.message, size = TextSize.Xs, color = palette.mutedForeground, align = TextAlign.Center)
+        setup.command?.let { CommandBox(it, Modifier.widthIn(max = 520.dp).fillMaxWidth()) }
+        when {
+            setup.turnsOn -> ActionButton("Turn on computer use", Symbol.Monitor, variant = ButtonVariant.Primary) { store.setComputerUse(true, server) }
+            setup.starting -> Spinner(ControlSize.Large.symbol, color = palette.mutedStrongerForeground)
+        }
+    }
 }
 
 object ScreenBody {

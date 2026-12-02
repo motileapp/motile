@@ -71,6 +71,9 @@ const TRIES_AGAIN_AFTER: Duration = Duration::from_secs(30);
 /// How soon granting the permissions is noticed, and taking them away while the driver runs.
 #[cfg(target_os = "macos")]
 const PERMISSIONS_CHECKED_EVERY: Duration = Duration::from_secs(5);
+/// How often a server without what its screen needs looks whether it was installed.
+#[cfg(target_os = "linux")]
+const PACKAGES_CHECKED_EVERY: Duration = Duration::from_secs(3);
 #[cfg(target_os = "macos")]
 const PERMISSIONS_RECHECKED_EVERY: Duration = Duration::from_secs(30);
 /// What the driver last wrote to its error output, to say why it stopped.
@@ -175,14 +178,27 @@ impl ComputerUse {
                 };
                 this.set_access(None);
                 let Err(error) = ran else { continue };
-                tracing::warn!("computer use stopped: {error:#}");
-                this.state.send_replace(ComputerUseState::Failed { message: error.to_string() });
+                this.state.send_replace(stopped(&error));
                 tokio::select! {
-                    _ = tokio::time::sleep(TRIES_AGAIN_AFTER) => {}
+                    _ = this.tries_again(&error) => {}
                     _ = enabled.changed() => {}
                 }
             }
         });
+    }
+
+    /// Waits to start again: until what the screen needed is installed, or a while.
+    async fn tries_again(&self, error: &anyhow::Error) {
+        #[cfg(target_os = "linux")]
+        if error.downcast_ref::<linux::MissingPackages>().is_some() {
+            let path = self.login.iter().find(|(name, _)| name == "PATH").map_or("/usr/bin:/bin", |(_, path)| path);
+            while linux::MissingPackages::find(path).is_some() {
+                tokio::time::sleep(PACKAGES_CHECKED_EVERY).await;
+            }
+            return;
+        }
+        let _ = error;
+        tokio::time::sleep(TRIES_AGAIN_AFTER).await;
     }
 
     fn set_access(&self, access: Option<DriverAccess>) {
@@ -315,6 +331,16 @@ impl ComputerUse {
         .map(|(name, value)| (name.to_string(), value))
         .into()
     }
+}
+
+/// What it says once the driver stopped with `error`.
+fn stopped(error: &anyhow::Error) -> ComputerUseState {
+    #[cfg(target_os = "linux")]
+    if let Some(missing) = error.downcast_ref::<linux::MissingPackages>() {
+        return ComputerUseState::NeedsPackages { packages: missing.names.clone(), command: missing.command() };
+    }
+    tracing::warn!("computer use stopped: {error:#}");
+    ComputerUseState::Failed { message: error.to_string() }
 }
 
 /// The variables of a signed-in X11 desktop of this user, when there is one.

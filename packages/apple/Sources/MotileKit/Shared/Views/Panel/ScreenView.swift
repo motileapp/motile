@@ -94,6 +94,36 @@ struct ScreenButtons: View {
     }
 }
 
+/// What a server without a desktop needs before computer use gives it a screen: turning it on, or
+/// installing what its screen needs, with the command to copy.
+private struct ScreenSetupMessage: View {
+    @Environment(AppStore.self) private var store
+    let server: Server
+    let setup: ScreenSetup
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text(setup.message)
+                .font(.ui(.xs))
+                .foregroundStyle(Color.themeMutedForeground)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+            if let command = setup.command {
+                CommandBox(command: command)
+                    .frame(maxWidth: 520)
+            }
+            if setup.turnsOn {
+                ActionButton("Turn on computer use", icon: .monitor, variant: .primary) { store.setComputerUse(true, on: server) }
+            } else if setup.starting {
+                Spinner(size: ControlSize.large.symbol)
+                    .foregroundStyle(Color.themeMutedStrongerForeground)
+            }
+        }
+        .padding(panelEmptyPadding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
 /// The screen where it is shown, or why it can't be.
 struct ScreenBody: View {
     @Environment(AppStore.self) private var store
@@ -102,7 +132,9 @@ struct ScreenBody: View {
     let control: ScreenControl
 
     var body: some View {
-        if let reason = Self.unavailable(store.server(serverID)) {
+        if let server = store.server(serverID), server.state == .connected, let setup = server.screenSetup {
+            ScreenSetupMessage(server: server, setup: setup)
+        } else if let reason = Self.unavailable(store.server(serverID)) {
             PanelMessage(text: reason)
         } else {
             ScreenStage(serverID: serverID, place: place, control: control)

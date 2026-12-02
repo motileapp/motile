@@ -27,10 +27,16 @@ const DESKTOP_VARIABLES: [&str; 8] = [
 const DISPLAYS: std::ops::RangeInclusive<u32> = 90..=99;
 const SIZE: &str = "1920x1080x24";
 const STARTS_WITHIN: Duration = Duration::from_secs(10);
-pub const PACKAGES: &str = "Xvfb, Openbox, D-Bus and AT-SPI";
-const APT_PACKAGES: &str = "xvfb openbox dbus at-spi2-core";
 /// Where at-spi2-core lets the session bus start the accessibility bus.
 const ACCESSIBILITY_BUS: &str = "/usr/share/dbus-1/services/org.a11y.Bus.service";
+/// What a screen of the server's own needs: each package's name, the program or file that says it
+/// is there, and its name in apt.
+const NEEDED: [(&str, &str, &str); 4] = [
+    ("Xvfb", "Xvfb", "xvfb"),
+    ("Openbox", "openbox", "openbox"),
+    ("D-Bus", "dbus-daemon", "dbus"),
+    ("AT-SPI", ACCESSIBILITY_BUS, "at-spi2-core"),
+];
 
 pub struct Screen {
     /// What the driver and the agents' processes are given to reach it.
@@ -99,13 +105,8 @@ fn parse_environ(bytes: &[u8]) -> HashMap<String, String> {
 /// An X server of the server's own, with a session bus for the accessibility bus to start on and a
 /// window manager to raise and focus windows.
 async fn own_screen(runtime: &Path, path: &str) -> anyhow::Result<Screen> {
-    let missing: Vec<&str> =
-        ["Xvfb", "openbox", "dbus-daemon"].into_iter().filter(|program| !on_path(program, path)).collect();
-    if !missing.is_empty() || !Path::new(ACCESSIBILITY_BUS).exists() {
-        bail!(
-            "This server has no desktop to use, so it needs {PACKAGES} for a screen of its own. \
-             On Debian and Ubuntu: sudo apt install {APT_PACKAGES}"
-        );
+    if let Some(missing) = MissingPackages::find(path) {
+        return Err(missing.into());
     }
     let number = DISPLAYS.into_iter().find(|number| display_is_free(*number)).context("No display is free.")?;
     let display = format!(":{number}");
@@ -140,6 +141,60 @@ async fn own_screen(runtime: &Path, path: &str) -> anyhow::Result<Screen> {
 
 fn display_is_free(number: u32) -> bool {
     !Path::new(&format!("/tmp/.X11-unix/X{number}")).exists() && !Path::new(&format!("/tmp/.X{number}-lock")).exists()
+}
+
+/// The packages a screen of the server's own lacks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MissingPackages {
+    pub names: Vec<String>,
+    apt: Vec<&'static str>,
+    path: String,
+}
+
+impl std::fmt::Display for MissingPackages {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "This server has no desktop, so it needs {} for a screen of its own.", listed(&self.names))
+    }
+}
+
+impl std::error::Error for MissingPackages {}
+
+impl MissingPackages {
+    pub fn find(path: &str) -> Option<Self> {
+        let missing: Vec<_> =
+            NEEDED
+                .into_iter()
+                .filter(|(_, found_by, _)| {
+                    if found_by.starts_with('/') { !Path::new(found_by).exists() } else { !on_path(found_by, path) }
+                })
+                .collect();
+        if missing.is_empty() {
+            return None;
+        }
+        Some(Self {
+            names: missing.iter().map(|(name, _, _)| name.to_string()).collect(),
+            apt: missing.iter().map(|(_, _, package)| *package).collect(),
+            path: path.to_string(),
+        })
+    }
+
+    fn has_apt(&self) -> bool {
+        on_path("apt-get", &self.path)
+    }
+
+    /// The command that installs them by hand, where apt does.
+    pub fn command(&self) -> Option<String> {
+        self.has_apt().then(|| format!("sudo apt install {}", self.apt.join(" ")))
+    }
+}
+
+/// "A", "A and B", "A, B and C".
+pub fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 fn on_path(program: &str, path: &str) -> bool {
@@ -218,6 +273,22 @@ mod tests {
             assert_eq!(desktop_of(&variables, |_| true), None);
         }
         assert_eq!(desktop_of(&variables(&[("HOME", "/home/ann")]), |_| true), None);
+    }
+
+    #[test]
+    fn missing_packages_are_named_and_installed_with_apt() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().display().to_string();
+        let missing = MissingPackages::find(&path).unwrap();
+        assert!(missing.names.starts_with(&["Xvfb".to_string(), "Openbox".to_string(), "D-Bus".to_string()]));
+        assert_eq!(missing.command(), None, "without apt it can't say how");
+        for program in ["apt-get", "Xvfb", "dbus-daemon"] {
+            std::fs::write(folder.path().join(program), "").unwrap();
+        }
+        let missing = MissingPackages::find(&path).unwrap();
+        assert_eq!(missing.names[0], "Openbox");
+        assert!(missing.command().unwrap().starts_with("sudo apt install openbox"));
+        assert_eq!(listed(&["A".into(), "B".into(), "C".into()]), "A, B and C");
     }
 
     #[test]

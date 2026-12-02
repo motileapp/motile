@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use motile_core::api::{Children, ProjectView, Section, ServerView, SyncState, SyncView, ThreadView};
-use motile_core::computer_use::ComputerUseView;
+use motile_core::computer_use::{ComputerUseView, ScreenSetupView};
 use motile_core::connection::PathKind;
 use motile_core::git::Control;
 use motile_core::link::State;
@@ -83,6 +83,8 @@ pub struct Server {
     pub computer_use: Option<ComputerUseView>,
     /// None for a server that can't show its screen.
     pub screen: Option<ScreenState>,
+    /// What its Screen tab shows while it has no desktop and computer use gives it no screen yet.
+    pub screen_setup: Option<ScreenSetupView>,
 }
 
 impl From<ServerView> for Server {
@@ -119,6 +121,7 @@ impl From<ServerView> for Server {
             accounts_by_room: view.accounts_by_room,
             sync: view.sync,
             computer_use: view.computer_use,
+            screen_setup: view.screen_setup,
             screen: info.as_ref().and_then(|info| info.screen.as_ref()).map(|screen| screen.state.clone()),
             text_model: info.as_ref().and_then(|info| info.text_model.clone()),
             branch_instructions: info.as_ref().map(|info| info.branch_instructions.text.clone()).unwrap_or_default(),
@@ -1353,6 +1356,7 @@ mod tests {
             accounts_by_room: Vec::new(),
             sync: None,
             computer_use: None,
+            screen_setup: None,
         })
     }
 
@@ -1432,6 +1436,7 @@ mod tests {
             accounts_by_room: Vec::new(),
             sync: None,
             computer_use: None,
+            screen_setup: None,
         };
         let server = Server::from(view);
         assert!(server.removed);

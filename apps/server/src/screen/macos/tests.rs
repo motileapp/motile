@@ -9,12 +9,12 @@ use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate};
 use objc2_core_graphics::{CGDisplayBounds, CGMainDisplayID, CGWarpMouseCursorPosition};
 use tokio::sync::mpsc;
 
-use super::super::{Feed, Next, Raw, encode, encode_loop};
+use super::super::{Feed, Next, encode, encode_loop};
 use super::input::{Input, pointer_location};
 use super::*;
 
 const WATCHED_FOR: Duration = Duration::from_secs(3);
-/// Signing in to Screen Sharing takes seconds in a debug build.
+/// Starting ScreenCaptureKit takes a moment in a debug build.
 const FIRST_FRAME_WITHIN: Duration = Duration::from_secs(10);
 
 fn folder() -> PathBuf {
@@ -194,51 +194,6 @@ fn the_pointer_goes_where_the_client_points() {
     assert!((moved.x - expected.0).abs() < 1.0 && (moved.y - expected.1).abs() < 1.0);
 }
 
-#[test]
-#[ignore = "signs in to the Mac's Screen Sharing"]
-fn the_lock_screen_shows_through_screen_sharing() {
-    let password = std::fs::read_to_string(folder().join(".password")).unwrap();
-    let feed = Feed::new(4096, 4096);
-    let mut backend = start_with(feed.clone(), true).unwrap();
-    let next_update = || match feed.next() {
-        Next::Update(update) => update,
-        Next::Picture { .. } => panic!("no picture comes before the Mac's password"),
-        Next::Closed => panic!("the feed closed"),
-    };
-    assert_eq!(next_update(), ScreenUpdate::NeedsUnlock { refused: false });
-    backend.input(ScreenInput::Unlock { user: "yekta".into(), password: "wrong password".into() });
-    assert_eq!(next_update(), ScreenUpdate::NeedsUnlock { refused: true }, "a wrong password is refused");
-
-    backend.input(ScreenInput::Unlock { user: "yekta".into(), password: password.trim_end_matches('\n').into() });
-    let was = pointer_location();
-    let mut circle = circling(was);
-    let mut pointed = false;
-    // Screen Sharing passes no input on while the Mac's own pointer moves, so the pointer waits
-    // until the circling stops.
-    let watched = watch_for(&feed, WATCHED_FOR, |progress| {
-        if progress < 0.3 {
-            circle(progress);
-        }
-        if progress > 0.8 && !pointed {
-            for step in 0..5 {
-                backend.input(ScreenInput::Pointer { x: 0.45 + f64::from(step) * 0.0125, y: 0.5, buttons: 0 });
-            }
-            pointed = true;
-        }
-    });
-    std::thread::sleep(Duration::from_millis(200));
-    let moved = pointer_location();
-    CGWarpMouseCursorPosition(was);
-    drop(backend);
-    report(&watched, "lock-screen");
-    assert!(matches!(watched.updates.first(), Some(ScreenUpdate::Picture { locked: true, .. })));
-    assert_starts_with_a_keyframe(&watched);
-    println!("ffprobe: {}", save(&watched, "lock-screen"));
-    let bounds = CGDisplayBounds(CGMainDisplayID());
-    println!("the pointer, sent through Screen Sharing to the middle, went to ({}, {})", moved.x, moved.y);
-    assert!((moved.x - bounds.size.width / 2.0).abs() < 2.0 && (moved.y - bounds.size.height / 2.0).abs() < 2.0);
-}
-
 /// Waits for what the feed gives next that `wanted` takes, for at most `within`.
 fn next_where(feed: &Arc<Feed>, within: Duration, mut wanted: impl FnMut(&Next) -> bool) -> Option<Next> {
     let started = Instant::now();
@@ -253,43 +208,34 @@ fn next_where(feed: &Arc<Feed>, within: Duration, mut wanted: impl FnMut(&Next) 
 
 #[test]
 #[ignore = "waits for the Mac to be locked, then types its password on the lock screen"]
-fn a_locked_mac_is_unlocked_from_its_lock_screen() {
+fn a_locked_mac_shows_its_lock_screen_and_unlocks_with_the_password_typed_on_it() {
     let password = std::fs::read_to_string(folder().join(".password")).unwrap();
-    let password = password.trim_end_matches('\n').to_string();
     let feed = Feed::new(1280, 1280);
     let mut backend = start(feed.clone()).unwrap();
     let unlocked = |next: &Next| matches!(next, Next::Picture { locked: false, .. });
-    assert!(next_where(&feed, Duration::from_secs(10), unlocked).is_some(), "the unlocked screen shows first");
-    println!("lock the Mac now");
-
-    let asked = next_where(&feed, Duration::from_secs(60), |next| {
-        matches!(next, Next::Update(ScreenUpdate::NeedsUnlock { refused: false }))
-    });
-    assert!(asked.is_some(), "the locked Mac asks for its user and password");
-    backend.input(ScreenInput::Unlock { user: "yekta".into(), password: password.clone() });
+    if !screen_is_locked() {
+        assert!(next_where(&feed, Duration::from_secs(10), unlocked).is_some(), "the unlocked screen shows first");
+        println!("lock the Mac now");
+    }
     let locked = |next: &Next| matches!(next, Next::Picture { locked: true, .. });
-    assert!(
-        next_where(&feed, Duration::from_secs(15), locked).is_some(),
-        "the lock screen shows through Screen Sharing"
-    );
-    // The first input wakes the display the lock put to sleep.
-    backend.input(ScreenInput::Pointer { x: 0.5, y: 0.45, buttons: 0 });
+    assert!(next_where(&feed, Duration::from_secs(60), locked).is_some(), "the lock screen shows");
     std::thread::sleep(Duration::from_secs(2));
-    let lock_screen = next_where(&feed, Duration::from_secs(5), locked);
-    let Some(Next::Picture { raw: Raw::Pixels { width, height, stride, data }, .. }) = lock_screen else {
-        panic!("the lock screen shows through Screen Sharing")
-    };
-    let picture = encode::scale_bgra(&data, width, height, stride, width / 2, height / 2);
-    let rgba: Vec<u8> = picture.chunks(4).flat_map(|pixel| [pixel[2], pixel[1], pixel[0], 255]).collect();
-    let path = folder().join("real-lock-screen.png");
-    image::save_buffer(&path, &rgba, width / 2, height / 2, image::ColorType::Rgba8).unwrap();
-    println!("the lock screen is in {}", path.display());
-
-    backend.input(ScreenInput::Text { text: password });
-    backend.input(ScreenInput::Key { code: "Enter".into(), down: true });
-    backend.input(ScreenInput::Key { code: "Enter".into(), down: false });
+    let typed = [
+        ScreenInput::Key { code: "MetaLeft".into(), down: true },
+        ScreenInput::Key { code: "KeyA".into(), down: true },
+        ScreenInput::Key { code: "KeyA".into(), down: false },
+        ScreenInput::Key { code: "MetaLeft".into(), down: false },
+        ScreenInput::Key { code: "Backspace".into(), down: true },
+        ScreenInput::Key { code: "Backspace".into(), down: false },
+        ScreenInput::Text { text: password.trim_end_matches('\n').into() },
+        ScreenInput::Key { code: "Enter".into(), down: true },
+        ScreenInput::Key { code: "Enter".into(), down: false },
+    ];
+    for input in typed {
+        backend.input(input);
+    }
     let back = next_where(&feed, Duration::from_secs(20), unlocked);
-    assert!(back.is_some(), "typing the password on the lock screen unlocks the Mac and its capture comes back");
+    assert!(back.is_some(), "the password typed on the lock screen unlocks the Mac and its capture comes back");
     println!("unlocked");
     drop(backend);
 }

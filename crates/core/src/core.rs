@@ -1992,6 +1992,11 @@ impl Core {
                 server.info.as_ref().and_then(|info| info.computer_use.as_ref()),
                 &server.device.name,
             ),
+            screen_setup: crate::computer_use::screen_setup(
+                server.info.as_ref().and_then(|info| info.screen.as_ref()),
+                server.info.as_ref().and_then(|info| info.computer_use.as_ref()),
+                &short_name(&server.device.name),
+            ),
         };
         self.emit(Event::Servers { servers: self.servers.iter().map(view).collect() });
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());

@@ -237,6 +237,24 @@ struct ComputerUseStatus: Equatable {
     }
 }
 
+/// What the Screen tab of a server without a desktop shows, until computer use gives it a screen.
+struct ScreenSetup: Equatable {
+    let message: String
+    /// What to run on the server, to copy.
+    let command: String?
+    /// The button that turns computer use on shows.
+    let turnsOn: Bool
+    /// Its screen is on its way.
+    let starting: Bool
+
+    init(json: JSON) {
+        message = json.string("message")
+        command = json.optionalString("command")
+        turnsOn = json.bool("turns_on")
+        starting = json.bool("starting")
+    }
+}
+
 /// Whether a server can show its screen, and what keeps it from it.
 enum ScreenAvailability: Equatable {
     /// `lockScreen` when a Mac's lock screen can be shown and unlocked too.
@@ -343,6 +361,8 @@ struct Server: Equatable, Identifiable {
     let computerUse: ComputerUseStatus?
     /// Nil for a server that can't show its screen.
     let screen: ScreenAvailability?
+    /// What its Screen tab shows while it has no desktop and computer use gives it no screen yet.
+    let screenSetup: ScreenSetup?
 
     init(json: JSON) {
         id = json.string("id")
@@ -362,6 +382,7 @@ struct Server: Equatable, Identifiable {
         accountsByRoom = json.strings("accounts_by_room")
         sync = json.object("sync").map(ServerSync.init(json:))
         computerUse = json.object("computer_use").map(ComputerUseStatus.init(json:))
+        screenSetup = json.object("screen_setup").map(ScreenSetup.init(json:))
         let info = json.object("info")
         known = info != nil
         home = info?.string("home") ?? ""

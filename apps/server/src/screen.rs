@@ -116,12 +116,6 @@ impl Feed {
         self.lock().locked
     }
 
-    /// The lock screen waits for the Mac's user and password; `refused` when the last were wrong.
-    pub fn needs_unlock(&self, refused: bool) {
-        self.lock().updates.push_back(ScreenUpdate::NeedsUnlock { refused });
-        self.changed.notify_all();
-    }
-
     /// The screen can't be shown any more: the client is told why, and the session ends.
     pub fn fail(&self, message: impl Into<String>) {
         self.lock().updates.push_back(ScreenUpdate::Error { message: message.into() });
@@ -235,7 +229,7 @@ impl Screen {
         let found = tokio::task::spawn_blocking(move || display_variables(&computer_use)).await;
         let state = match found {
             Ok(Some(_)) => ScreenState::Ready { lock_screen: false },
-            _ => ScreenState::Unavailable { message: linux::NO_SCREEN.to_string() },
+            _ => ScreenState::Unavailable { message: linux::NO_SCREEN.to_string(), no_desktop: true },
         };
         Some(ScreenInfo { state })
     }

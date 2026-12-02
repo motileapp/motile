@@ -1,7 +1,7 @@
 //! The stand-in screen: a moving picture in which a dot follows the pointer, turns red while a button
 //! is down and leaves a mark for each key, for the tests and the dev apps. It writes each input to
 //! `input.jsonl` and shows a lock screen while `locked` exists, until a password without "wrong" in
-//! it unlocks it.
+//! it is typed on it, then Return, as on the Mac.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -25,6 +25,8 @@ struct Pointer {
     buttons: u8,
     keys: u32,
     scrolled: f64,
+    /// What was typed on the lock screen since its last Return.
+    typed: String,
 }
 
 struct Fake {
@@ -52,16 +54,24 @@ impl Backend for Fake {
         }
         let mut pointer = self.pointer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         match input {
-            ScreenInput::Pointer { x, y, buttons } => *pointer = Pointer { x, y, buttons, ..*pointer },
+            ScreenInput::Pointer { x, y, buttons } => (pointer.x, pointer.y, pointer.buttons) = (x, y, buttons),
             ScreenInput::Scroll { dy, .. } => pointer.scrolled += dy,
-            ScreenInput::Key { down: true, .. } => pointer.keys += 1,
-            ScreenInput::Text { text } => pointer.keys += text.chars().count() as u32,
-            ScreenInput::Unlock { password, .. } => {
-                if password.contains("wrong") {
-                    self.feed.needs_unlock(true);
-                } else {
-                    let _ = std::fs::remove_file(self.folder.join(LOCKED));
+            ScreenInput::Key { code, down: true } => {
+                pointer.keys += 1;
+                let character = code.strip_prefix("Key").or(code.strip_prefix("Digit")).filter(|rest| rest.len() == 1);
+                if let Some(character) = character {
+                    pointer.typed.push_str(&character.to_lowercase());
                 }
+                if code == "Enter" && self.feed.locked() {
+                    let typed = std::mem::take(&mut pointer.typed);
+                    if !typed.is_empty() && !typed.contains("wrong") {
+                        let _ = std::fs::remove_file(self.folder.join(LOCKED));
+                    }
+                }
+            }
+            ScreenInput::Text { text } => {
+                pointer.keys += text.chars().count() as u32;
+                pointer.typed.push_str(&text);
             }
             _ => {}
         }
@@ -70,17 +80,19 @@ impl Backend for Fake {
 
 fn draw_loop(feed: &Feed, pointer: &Mutex<Pointer>, folder: &std::path::Path) {
     let started = Instant::now();
-    let mut asked = false;
     while !feed.is_closed() {
         let locked = folder.join(LOCKED).exists();
         feed.set_locked(locked);
-        if locked && !asked {
-            feed.needs_unlock(false);
-        }
-        asked = locked;
         let pointer = {
             let kept = pointer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            Pointer { ..*kept }
+            Pointer {
+                typed: String::new(),
+                x: kept.x,
+                y: kept.y,
+                buttons: kept.buttons,
+                keys: kept.keys,
+                scrolled: kept.scrolled,
+            }
         };
         feed.push(draw(started.elapsed().as_secs_f64(), &pointer, locked));
         std::thread::sleep(EVERY);

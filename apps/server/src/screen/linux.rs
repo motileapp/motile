@@ -21,7 +21,7 @@ use x11rb::rust_connection::{DefaultStream, RustConnection};
 
 use super::{Backend, Feed, Raw, keys};
 
-pub const NO_SCREEN: &str = "This server has no screen to show. Turn on computer use to give it one.";
+pub const NO_SCREEN: &str = "This server has no desktop to show. Turn on computer use to give it a screen of its own.";
 const EVERY: Duration = Duration::from_millis(33);
 /// An unchanged screen is sent again this often, so a client that asked for a keyframe or a new
 /// size gets one.

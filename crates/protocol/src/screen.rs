@@ -20,15 +20,20 @@ pub struct ScreenInfo {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum ScreenState {
-    /// `lock_screen` when the Mac's lock screen can be shown and unlocked too: Screen Sharing is on.
+    /// `lock_screen` when the Mac's lock screen can be shown and unlocked too.
     Ready {
         #[serde(default)]
         lock_screen: bool,
     },
     /// The server's program needs these macOS permissions, which only someone at it can grant.
     NeedsPermissions { accessibility: bool, screen_recording: bool },
-    /// There is no screen it can show, and why.
-    Unavailable { message: String },
+    /// There is no screen it can show, and why. `no_desktop` on a Linux server without one, whose
+    /// screen is the one computer use gives its agents.
+    Unavailable {
+        message: String,
+        #[serde(default)]
+        no_desktop: bool,
+    },
     /// One a newer server has.
     #[serde(other)]
     Other,
@@ -41,8 +46,8 @@ pub enum ScreenUpdate {
     /// The frames from here on are `width` by `height`, of the lock screen when `locked`. A
     /// keyframe follows.
     Picture { width: u32, height: u32, locked: bool },
-    /// The lock screen shows once the Mac's user and password are sent; `refused` when the last
-    /// ones were wrong.
+    /// From servers before the lock screen was shown as it is: it showed once the Mac's user and
+    /// password were sent; `refused` when the last ones were wrong.
     NeedsUnlock { refused: bool },
     /// The screen can't be shown any more.
     Error { message: String },
@@ -82,7 +87,8 @@ pub enum ScreenInput {
     Resize { width: u32, height: u32 },
     /// The picture couldn't be decoded: a keyframe starts it again.
     Keyframe,
-    /// The Mac's user and password, for its lock screen.
+    /// The Mac's user and password, for the lock screen of servers that send `NeedsUnlock`. Newer
+    /// ones show it as it is, and take the password typed on it.
     Unlock { user: String, password: String },
     /// One a newer client sends.
     #[serde(other)]

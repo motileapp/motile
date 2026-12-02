@@ -14,8 +14,9 @@ use super::keys;
 use crate::panel::pull_request::{panel_loading, panel_message};
 use crate::store::Store;
 use crate::store::screen::ScreenPlace;
-use crate::theme::{IconSize, Opacity, Radius, Surface, TextSize, colors};
-use crate::ui::{ActionButton, Chip, InputField, icons, popover_card};
+use crate::theme::{ControlSize, IconSize, Opacity, Radius, Surface, TextSize, colors};
+use crate::ui::{ActionButton, Chip, CommandBox, InputField, Spinner, Variant, icons, popover_card};
+use motile_core::computer_use::ScreenSetupView;
 
 thread_local! {
     /// The picture that has the keyboard, which the window's keys go to before anything else.
@@ -395,10 +396,66 @@ impl ScreenPicture {
     }
 }
 
+impl ScreenPicture {
+    /// What a server without a desktop needs before computer use gives it a screen: turning it on,
+    /// or installing what its screen needs, with the command to copy.
+    fn setup_message(&self, setup: ScreenSetupView, server: crate::models::Server, cx: &mut Context<Self>) -> Div {
+        let c = colors(cx);
+        let store = self.store.clone();
+        div()
+            .size_full()
+            .p(px(crate::panel::EMPTY_PADDING))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(12.))
+            .child(
+                div().text_size(TextSize::Xs).text_color(c.muted_foreground).text_center().child(setup.message.clone()),
+            )
+            .when_some(setup.command.clone(), |message, command| {
+                message
+                    .child(div().w_full().max_w(px(520.)).child(CommandBox::new("screen-setup-command", Some(command))))
+            })
+            .when(setup.turns_on, |message| {
+                message.child(
+                    ActionButton::new("screen-turn-on", "Turn on computer use")
+                        .symbol("monitor")
+                        .variant(Variant::Primary)
+                        .on_click(move |_, _, cx| {
+                            store.update(cx, |store, cx| {
+                                store.set_computer_use(true, &server);
+                                cx.notify();
+                            })
+                        }),
+                )
+            })
+            .when(!setup.turns_on && setup.starting, |message| {
+                message.child(
+                    div()
+                        .text_color(c.muted_stronger_foreground)
+                        .child(Spinner::new(ControlSize::Large.symbol()).render(cx)),
+                )
+            })
+    }
+}
+
 impl Render for ScreenPicture {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let store = self.store.read(cx);
+        let setup = store
+            .server(Some(&self.server_id))
+            .filter(|server| server.connected())
+            .and_then(|server| server.screen_setup.clone().map(|setup| (setup, server.clone())));
+        if let Some((setup, server)) = setup {
+            self.unlock = None;
+            return div()
+                .id("screen-picture")
+                .size_full()
+                .bg(c.background)
+                .child(self.setup_message(setup, server, cx));
+        }
         if let Some(reason) = store.screen_unavailable(&self.server_id) {
             self.unlock = None;
             return div().id("screen-picture").size_full().bg(c.background).child(panel_message(reason, false, cx));

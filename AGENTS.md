@@ -146,7 +146,7 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `computer_use.rs`, `computer_use/`: Cua Driver, which lets the agents see and use the apps on the
   server's screen: its pinned release, the screen it uses on Linux, the macOS permissions it needs.
 - `screen.rs`, `screen/`: the server's screen for the clients. On a Mac, ScreenCaptureKit and
-  VideoToolbox, and Screen Sharing's picture and input while it is locked; on Linux, its X11 screen.
+  VideoToolbox, and screenshots of the lock screen while it is locked; on Linux, its X11 screen.
   `MOTILE_SCREEN_STAND_IN` makes it a moving test picture.
 - `pacing.rs`, `setup.rs`, `service.rs`, `update.rs`.
 - `tests/e2e.rs`: the server against `scripts/fake-agent` over real iroh connections.
