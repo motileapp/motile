@@ -14,6 +14,14 @@ bool motile_start(const char *config_json, motile_event_callback callback, void 
 // Sends one command, an `api::Envelope`. The answer arrives as a `reply` event.
 void motile_send(const char *command_json);
 
+// Called on a background thread with each frame of a watched server's screen: the server's id, an
+// H.264 access unit in Annex B form, its time in microseconds and whether it is a keyframe. The
+// pointers are only valid during the call.
+typedef void (*motile_screen_frame_callback)(const char *server_id, const unsigned char *data, unsigned long length, unsigned long long timestamp_us, bool keyframe, void *context);
+
+// Where the frames of watched screens go, from now on.
+void motile_screen_frames(motile_screen_frame_callback callback, void *context);
+
 // Lays out a canvas component (a `canvas::Canvas`) and answers with its `canvas::Scene`, on any
 // thread. Free the answer with `motile_free_string`.
 char *motile_ui_layout(const char *input_json);

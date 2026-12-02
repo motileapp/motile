@@ -39,6 +39,8 @@ enum PanelTab: Hashable, Codable, Identifiable {
     case agents
     /// The images and videos of the thread.
     case media
+    /// The screen of the thread's server, live, to watch and control.
+    case screen
     /// The pull request of the branch the thread works on.
     case pullRequest
     /// Another pull request of the repository, by its number.
@@ -73,6 +75,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .files: "files"
         case .agents: "agents"
         case .media: "media"
+        case .screen: "screen"
         case .pullRequest: "pull_request"
         case .pullRequestNumber(let number): "pull_request:\(number)"
         case .pullRequests: "pull_requests"
@@ -103,7 +106,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
     var path: String? {
         switch self {
         case .file(let path), .change(_, let path): path
-        case .diff, .files, .agents, .media, .pullRequest, .pullRequestNumber, .pullRequests, .actions, .actionRun, .linear, .linearIssue, .ricrac,
+        case .diff, .files, .agents, .media, .screen, .pullRequest, .pullRequestNumber, .pullRequests, .actions, .actionRun, .linear, .linearIssue, .ricrac,
             .ricracIssue, .sideChat, .blank:
             nil
         }
@@ -115,6 +118,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .files: "Files"
         case .agents: "Agents"
         case .media: "Media"
+        case .screen: "Screen"
         case .pullRequest: "Pull Request"
         case .pullRequestNumber(let number): "PR #\(number)"
         case .pullRequests: "Pull Requests"
@@ -142,6 +146,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .linear: "i"
         case .ricrac: "r"
         case .media: "m"
+        case .screen: "c"
         default: nil
         }
     }
@@ -152,6 +157,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .files: .folder
         case .agents: .bot
         case .media: .images
+        case .screen: .monitor
         case .pullRequest, .pullRequestNumber, .pullRequests: .gitPullRequest
         case .actions, .actionRun: .circlePlay
         case .linear, .linearIssue: .linear
@@ -180,7 +186,7 @@ struct PanelTabs: Equatable, Codable {
 
 /// The order of what a blank tab offers to open, as it was dragged into on this device.
 enum PanelLauncherOrder {
-    static let defaults: [PanelTab] = [.agents, .newSideChat, .files, .diff, .pullRequest, .pullRequests, .actions, .linear, .ricrac, .media]
+    static let defaults: [PanelTab] = [.agents, .newSideChat, .files, .diff, .pullRequest, .pullRequests, .actions, .linear, .ricrac, .media, .screen]
 
     /// The saved order without what isn't offered, and with what is new in its place.
     static func loaded(_ ids: [String]) -> [PanelTab] {
@@ -313,6 +319,7 @@ final class RightPanel {
             }
             if !isOpen, keyboardWasHere { store?.focusComposer() }
             keyboardWasHere = false
+            if !isOpen, oldValue, tabs.active == .screen { floatScreen() }
         }
     }
     /// Where the panel is in the window, with the origin at its top left.
@@ -424,6 +431,7 @@ final class RightPanel {
     /// Shows the tab, opening it and the panel when they aren't. It takes the place of the blank
     /// tab it is opened from.
     func open(_ tab: PanelTab) {
+        if tab == .screen, let key { store?.screen.closeFloat(key) }
         change { tabs in
             let blank = tabs.tabs.firstIndex { $0 == tabs.active && $0.blankNumber != nil }
             if tabs.tabs.contains(tab) {
@@ -436,6 +444,20 @@ final class RightPanel {
             tabs.active = tab
         }
         isOpen = true
+    }
+
+    /// Moves the server's screen from its tab to a box floating over the thread. The panel goes
+    /// with it when that was all it had.
+    func floatScreen() {
+        guard let key else { return }
+        removeScreen()
+        store?.screen.openFloat(key)
+    }
+
+    /// Takes the server's screen out of the panel, to be shown elsewhere.
+    func removeScreen() {
+        close(.screen)
+        if isOpen, tabs.isBlank { isOpen = false }
     }
 
     /// A thread with a pull request is most likely looked into for it, so a panel that opens on

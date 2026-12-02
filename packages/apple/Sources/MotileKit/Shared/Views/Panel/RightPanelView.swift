@@ -51,6 +51,8 @@ struct PanelContent: View {
             AgentsSurface()
         } else if active == .media, let target = store.panelTarget {
             MediaSurface(threadID: target.threadID)
+        } else if active == .screen, let target = store.panelTarget {
+            ScreenSurface(target: target)
         } else if let reason = store.panelUnavailable {
             PanelMessage(text: reason)
         } else if let target = store.panelTarget {
@@ -61,6 +63,7 @@ struct PanelContent: View {
             case .change(let turn, let path): ChangeSurface(target: target, turn: turn, path: path).id(active)
             case .agents: AgentsSurface()
             case .media: MediaSurface(threadID: target.threadID)
+            case .screen: ScreenSurface(target: target)
             case .pullRequest: PullRequestSurface(target: target)
             case .pullRequestNumber(let number): PullRequestSurface(target: target, number: number).id(number)
             case .pullRequests: PullRequestListSurface(target: target)
@@ -437,6 +440,7 @@ private struct PanelLauncher: View {
         switch tab {
         case .pullRequests: store.pullRequestsExtended
         case .newSideChat: store.startsSideChats
+        case .screen: store.showsScreen
         default: tab.integration.map { store.isOn($0) } ?? true
         }
     }
@@ -466,6 +470,9 @@ private struct PanelLauncher: View {
             }
         case .media:
             return Entry(symbol: .images, title: "Media", reason: nil) { panel.open(.media) }
+        case .screen:
+            let connected = store.server(target.serverID)?.state == .connected
+            return Entry(symbol: .monitor, title: "Screen", reason: connected ? nil : "Your server isn't connected.") { panel.open(.screen) }
         case .newSideChat:
             let busy = store.selectedThread.map { store.sideChats(of: $0.id).count(where: \.busy) } ?? 0
             return Entry(symbol: .messageSquareText, title: "Side Chat", count: busy, reason: nil) { store.startSideChat() }

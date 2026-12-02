@@ -534,6 +534,8 @@ final class AppStore {
 
     let updater = AppUpdater()
     let rightPanel = RightPanel()
+    /// The servers' screens the views show.
+    let screen = ScreenModel()
     /// The pages behind and ahead of this one, for Go Back and Go Forward.
     var history = PageHistory()
     @ObservationIgnored var pageCheckPending = false
@@ -564,6 +566,7 @@ final class AppStore {
     init() {
         loadPreferences()
         rightPanel.store = self
+        screen.store = self
         linear.store = self
         ricrac.store = self
         updater.onFound = { [weak self] asked in self?.showServerUpdates(asked: asked) }
@@ -723,6 +726,9 @@ final class AppStore {
                 guard let self, self.watchedStats.contains(serverID), self.serverStats[serverID] != shown else { return }
                 self.serverStats[serverID] = shown
             }
+        case "screen":
+            let shown = ScreenShown(json: event.object("screen") ?? [:])
+            return { [weak self] in self?.screen.received(shown) }
         case "stats_placeholders":
             let placeholders = ServerStats.Placeholders(
                 loading: ServerStats(json: event.object("loading") ?? [:]), unknown: ServerStats(json: event.object("unknown") ?? [:])
@@ -1391,6 +1397,28 @@ final class AppStore {
         startNewThread(in: project)
         if let tab, tab.blankNumber == nil { rightPanel.open(tab) }
         handOff(prompt)
+    }
+
+    /// The open thread's server can show its screen, in the panel's Screen tab.
+    var showsScreen: Bool {
+        guard let target = panelTarget else { return false }
+        return server(target.serverID)?.screen != nil
+    }
+
+    /// Shows the open thread's server's screen above the other apps: in a window of its own on the
+    /// Mac, in the system's picture in picture on iOS. On the Mac it leaves the place it was in.
+    func popOutScreen(from place: ScreenPlace) {
+        guard let target = panelTarget else { return }
+        #if os(macOS)
+        ScreenWindows.open(target.serverID, store: self)
+        switch place {
+        case .tab: rightPanel.removeScreen()
+        case .float: screen.closeFloat(target.key)
+        case .window: break
+        }
+        #else
+        ScreenPictureInPicture.shared.start(target.serverID, store: self)
+        #endif
     }
 
     /// Why the right panel has nothing to show here, when it hasn't.

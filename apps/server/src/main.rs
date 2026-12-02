@@ -152,6 +152,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
         tracing::warn!("the agents can't read threads: {error:#}");
     }
     hub.keep_computer_use_running();
+    hub.keep_screen_checked();
     hub.refresh_models_soon();
     hub.keep_files_swept();
     hub.keep_earlier_attachments();

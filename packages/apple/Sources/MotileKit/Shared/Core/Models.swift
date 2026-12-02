@@ -237,6 +237,29 @@ struct ComputerUseStatus: Equatable {
     }
 }
 
+/// Whether a server can show its screen, and what keeps it from it.
+enum ScreenAvailability: Equatable {
+    /// `lockScreen` when a Mac's lock screen can be shown and unlocked too.
+    case ready(lockScreen: Bool)
+    /// The macOS permissions its program still needs.
+    case needsPermissions(accessibility: Bool, screenRecording: Bool)
+    case unavailable(String)
+
+    init(json: JSON) {
+        let state = json.object("state") ?? [:]
+        switch state.string("state") {
+        case "ready":
+            self = .ready(lockScreen: state.bool("lock_screen"))
+        case "needs_permissions":
+            self = .needsPermissions(accessibility: state.bool("accessibility"), screenRecording: state.bool("screen_recording"))
+        case "unavailable":
+            self = .unavailable(state.string("message"))
+        default:
+            self = .unavailable("Update Motile to see this server's screen.")
+        }
+    }
+}
+
 struct ServerSync: Equatable {
     enum State: String {
         case synced, copying, waiting, failed, off
@@ -318,6 +341,8 @@ struct Server: Equatable, Identifiable {
     let sync: ServerSync?
     /// Nil for a server that can't give its agents its screen.
     let computerUse: ComputerUseStatus?
+    /// Nil for a server that can't show its screen.
+    let screen: ScreenAvailability?
 
     init(json: JSON) {
         id = json.string("id")
@@ -343,6 +368,7 @@ struct Server: Equatable, Identifiable {
         let version = info?.string("version") ?? ""
         self.version = version
         update = info?.object("update").map { ServerUpdate(json: $0, from: version) }
+        screen = info?.object("screen").map(ScreenAvailability.init(json:))
         protocolVersion = (info?["protocol"] as? NSNumber)?.intValue ?? 0
         models = (info?.objects("models") ?? []).map { ModelInfo(json: $0, shortNames: json.object("short_model_names")) }
         textModel = info?.optionalString("text_model")

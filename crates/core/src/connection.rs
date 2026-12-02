@@ -7,7 +7,7 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
-use iroh::endpoint::{ConnectionError, IdleTimeout, QuicTransportConfig, RecvStream, presets};
+use iroh::endpoint::{ConnectionError, IdleTimeout, QuicTransportConfig, RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr};
 use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::identity::DeviceKey;
@@ -208,6 +208,13 @@ impl Connection {
         write_frame(&mut send, request).await.map_err(lost_on_the_way)?;
         send.finish().map_err(lost)?;
         read_frame(&mut recv).await.map_err(lost_on_the_way)
+    }
+
+    /// Opens a stream for `request` that both ends go on writing to.
+    pub async fn open(&self, request: &Request) -> anyhow::Result<(SendStream, RecvStream)> {
+        let (mut send, recv) = self.inner.open_bi().await.map_err(lost)?;
+        write_frame(&mut send, request).await.map_err(lost_on_the_way)?;
+        Ok((send, recv))
     }
 
     /// For `Subscribe` and `Open`: every message until the stream is dropped.

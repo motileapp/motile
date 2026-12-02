@@ -711,6 +711,12 @@ pub enum Request {
     /// What the user would want to hear of the server's threads: `Alert` answers with each, as it
     /// happens, until the client stops listening.
     WatchAlerts,
+    /// The server's screen, `width` by `height` at most, and control of it: the stream carries
+    /// `screen::Packet`s back and `screen::ScreenInput`s on, until either end stops.
+    WatchScreen {
+        width: u32,
+        height: u32,
+    },
     /// Keeps the state of the program in the block `block` of an assistant item; `null` forgets
     /// it. `Ok` answers.
     SetUi {
@@ -2985,6 +2991,9 @@ pub struct ServerInfo {
     /// None from a server that can't give the agents its screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer_use: Option<ComputerUse>,
+    /// None from a server that can't show its screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<crate::screen::ScreenInfo>,
     /// None from a server that can't keep them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_servers: Option<AllServers>,

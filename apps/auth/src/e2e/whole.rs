@@ -164,6 +164,7 @@ impl Client {
             | Event::Gateway { .. }
             | Event::AllServers { .. }
             | Event::ServerStats { .. }
+            | Event::Screen { .. }
             | Event::StatsPlaceholders { .. }
             | Event::Notifications { .. }
             | Event::Alert { .. }

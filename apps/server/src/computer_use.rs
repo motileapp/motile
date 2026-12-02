@@ -317,6 +317,12 @@ impl ComputerUse {
     }
 }
 
+/// The variables of a signed-in X11 desktop of this user, when there is one.
+#[cfg(target_os = "linux")]
+pub fn linux_desktop() -> Option<Vec<(String, String)>> {
+    linux::desktop()
+}
+
 fn serve_arguments(socket: &Path) -> Vec<String> {
     let socket = socket.display().to_string();
     let arguments = ["serve", "--embedded", "--parent-liveness-stdio", "--no-permissions-gate", "--socket", &socket];

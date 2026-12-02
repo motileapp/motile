@@ -54,6 +54,7 @@ struct ThreadPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .coordinateSpace(.named(ComposerView.roomSpace))
         .transcriptBehind(of: store, ofAgent: agent != nil, shown: !isStart, under: [])
+        .floatingScreen(store)
         .takingDroppedFiles()
         .overlay(alignment: .topLeading) { topBar }
         .navigationTitle(store.selectedThread?.title ?? "New thread")

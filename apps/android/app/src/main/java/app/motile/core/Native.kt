@@ -32,4 +32,10 @@ object Native {
 
     /** Opens a push with the device's key in `dataDir`, without the core running: the opened `Pushed`, or empty. Any thread. */
     @JvmStatic external fun openPush(dataDir: String, sealed: String): String
+
+    /** Has the frames of watched screens wait for `screenNext` from now on. */
+    @JvmStatic external fun screenStart()
+
+    /** Waits for the next frame of a watched screen: keyframe (1 byte), timestamp in µs (8, big-endian), the server id's length (2, big-endian), the id, then H.264 in Annex B. */
+    @JvmStatic external fun screenNext(): ByteArray
 }

@@ -36,6 +36,7 @@ final class CoreBridge {
     func start(config: [String: Any]) -> Bool {
         guard let json = Self.json(config) else { return false }
         let context = Unmanaged.passUnretained(self).toOpaque()
+        ScreenStreams.shared.start()
         return json.withCString { motile_start($0, coreEvent, context) }
     }
 

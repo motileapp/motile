@@ -106,6 +106,9 @@ struct MotileApp: App {
                 Button("Show Media") { store.rightPanel.open(.media) }
                     .shortcut("rightPanel.media", in: keys)
                     .disabled(menu.panelUnavailable)
+                Button("Show Screen") { store.rightPanel.open(.screen) }
+                    .shortcut("rightPanel.screen", in: keys)
+                    .disabled(!menu.showsScreen)
                 Button("New Side Chat") { store.startSideChat() }
                     .shortcut("rightPanel.sideChat", in: keys)
                     .disabled(!menu.startsSideChats)

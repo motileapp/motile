@@ -31,6 +31,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import app.motile.panel.ScreenPictureInPicture
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -172,11 +177,14 @@ fun Root(store: AppStore) {
                 .fillMaxSize()
                 .background(palette.background)
                 .watchingSceneTaps()
-                .onPreviewKeyEvent { store.handleShortcut(it) }
+                .releasingScreenKeys(store)
+                .onPreviewKeyEvent { store.screen.typed(it.nativeKeyEvent) || store.handleShortcut(it) }
                 .focusRequester(keys)
                 .focusTarget(),
         ) {
+            val pictureInPicture = store.screen.pictureInPicture
             when {
+                pictureInPicture != null -> ScreenPictureInPicture(pictureInPicture)
                 !store.ready -> Unit
                 !store.account.signedIn -> SignInView()
                 store.servers.isEmpty() && store.removedServers.isEmpty() -> ConnectServerView(isFirst = true)
@@ -226,6 +234,14 @@ fun Root(store: AppStore) {
                 listOf(Answer("Stop", ButtonVariant.Danger) { store.stopNow(stopping.threadID) }),
             )
         }
+    }
+}
+
+/** A touch anywhere takes the keys from the server's screen; one on the screen gives them back to it. */
+private fun Modifier.releasingScreenKeys(store: AppStore): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        store.screen.keys = null
     }
 }
 

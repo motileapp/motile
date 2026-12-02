@@ -524,6 +524,8 @@ class AppStore(private val context: Context) {
 
     val updater = AppUpdater()
     val rightPanel = RightPanel()
+    /** The servers' screens the views show. */
+    val screen = ScreenModel()
     /** The pages behind and ahead of this one, for Go Back and Go Forward. */
     val history = PageHistory()
     val linear = Linear()
@@ -555,6 +557,7 @@ class AppStore(private val context: Context) {
     init {
         loadPreferences()
         rightPanel.store = this
+        screen.store = this
         sideChats.store = this
         linear.store = this
         ricrac.store = this
@@ -597,6 +600,7 @@ class AppStore(private val context: Context) {
         environment["MOTILE_RELEASES_URL"]?.let { updater.releases = it }
         if (environment["MOTILE_DEMO"] != "1") updater.start()
         lifecycle.start(context, this)
+        screen.start()
         engagement.start(this)
     }
 
@@ -687,6 +691,10 @@ class AppStore(private val context: Context) {
                 return {
                     if (serverID in watchedStats && serverStats[serverID] != shown) serverStats[serverID] = shown
                 }
+            }
+            "screen" -> {
+                val shown = ScreenShown.of(event.obj("screen") ?: EmptyJSON)
+                return { screen.received(shown) }
             }
             "stats_placeholders" -> {
                 val placeholders = ServerStats.Placeholders(event)
@@ -1373,6 +1381,10 @@ class AppStore(private val context: Context) {
         if (tab != null && tab.blankNumber == null) rightPanel.open(tab)
         handOff(prompt)
     }
+
+    /** The open thread's server can show its screen, in the panel's Screen tab. */
+    val showsScreen: Boolean
+        get() = panelTarget?.let { server(it.serverID)?.screen } != null
 
     /** Why the right panel has nothing to show here, when it hasn't. */
     val panelUnavailable: String?

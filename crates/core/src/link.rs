@@ -11,6 +11,7 @@ use futures_lite::StreamExt;
 use iroh::endpoint::PathEvent;
 use iroh::{Endpoint, TransportAddr};
 use motile_protocol::alerts::Alert;
+use motile_protocol::screen::{Packet, ScreenInput, read_packet};
 use motile_protocol::wire::{ClientInfo, FileKind, GitStage, Item, MachineStats, Message, Request, RestartWhen};
 use serde::Serialize;
 use tokio::sync::{Notify, mpsc};
@@ -605,6 +606,37 @@ impl Link {
             }
             heard = true;
         }
+    }
+
+    /// Shows the server's screen `width` by `height` at most, telling `each` every packet and sending
+    /// it `inputs`, until the server or the inputs stop.
+    pub async fn watch_screen(
+        &self,
+        width: u32,
+        height: u32,
+        mut inputs: mpsc::UnboundedReceiver<ScreenInput>,
+        mut each: impl FnMut(Packet),
+    ) -> anyhow::Result<()> {
+        let (mut send, mut recv) = self.connection().await?.open(&Request::WatchScreen { width, height }).await?;
+        let writing = tokio::spawn(async move {
+            while let Some(input) = inputs.recv().await {
+                if motile_protocol::frame::write_frame(&mut send, &input).await.is_err() {
+                    return;
+                }
+            }
+            let _ = send.finish();
+        });
+        let read = async {
+            loop {
+                match read_packet(&mut recv).await.map_err(lost)? {
+                    Some(packet) => each(packet),
+                    None => anyhow::bail!("The server stopped showing its screen."),
+                }
+            }
+        };
+        let ended = read.await;
+        writing.abort();
+        ended
     }
 
     /// Sends a `GitRun`, telling `started` each stage, and answers with the server's `GitDone`.

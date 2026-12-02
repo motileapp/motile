@@ -11,6 +11,7 @@ use motile_core::git::Control;
 use motile_core::link::State;
 use motile_core::render::agents::AgentView;
 use motile_core::render::rows::Waiting;
+use motile_protocol::screen::ScreenState;
 use motile_protocol::wire::{
     Access, Agent, AgentAccount, Ask, ContinueSettings, GitStatus, Interruption, ModelContext, ModelInfo, PullRequest,
     PullRequestSettings, Queued, Thread,
@@ -80,6 +81,8 @@ pub struct Server {
     pub sync: Option<SyncView>,
     /// None for a server that can't give its agents its screen.
     pub computer_use: Option<ComputerUseView>,
+    /// None for a server that can't show its screen.
+    pub screen: Option<ScreenState>,
 }
 
 impl From<ServerView> for Server {
@@ -116,6 +119,7 @@ impl From<ServerView> for Server {
             accounts_by_room: view.accounts_by_room,
             sync: view.sync,
             computer_use: view.computer_use,
+            screen: info.as_ref().and_then(|info| info.screen.as_ref()).map(|screen| screen.state.clone()),
             text_model: info.as_ref().and_then(|info| info.text_model.clone()),
             branch_instructions: info.as_ref().map(|info| info.branch_instructions.text.clone()).unwrap_or_default(),
             default_branch_instructions: info

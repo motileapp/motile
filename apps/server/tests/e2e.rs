@@ -228,6 +228,8 @@ async fn serve(
     let executables = HashMap::from([(Agent::Claude, fake_agent.clone()), (Agent::Codex, fake_agent)]);
     let environment = Environment::fixed(variables.clone(), executables);
     let store = Store::open(&dir.path().join("motile.sqlite")).unwrap();
+    // SAFETY: every test's server stands in the same screen.
+    unsafe { std::env::set_var(motile_server::screen::STAND_IN, screen_folder()) };
     let hub = Hub::new(
         store,
         dir.path().join("media"),
@@ -271,6 +273,13 @@ async fn serve(
     let server = Server { hub: hub.clone(), access: access.clone(), alerts, attachments, backup };
     tokio::spawn(server.run(endpoint.clone()));
     (endpoint, address, hub, access)
+}
+
+/// The stand-in screen's folder, one for the whole run.
+fn screen_folder() -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("motile-screen-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
 }
 
 /// What the agent replays for a prompt it has no script for.
@@ -1292,6 +1301,54 @@ async fn a_client_watching_the_machine_gets_the_kept_samples_then_each_new_one()
     assert_eq!(sampled.samples.len(), 1);
     assert!(sampled.cores > 0 && sampled.memory_total > 0 && sampled.disk_total > 0);
     assert!(sampled.samples[0].memory_used > 0 && sampled.disk_used <= sampled.disk_total);
+}
+
+#[tokio::test]
+async fn a_client_watches_the_screen_controls_it_and_unlocks_it() {
+    use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate, read_packet};
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let folder = screen_folder();
+    let _ = std::fs::remove_file(folder.join("locked"));
+    let (mut send, mut recv) = connection.open(&Request::WatchScreen { width: 640, height: 640 }).await.unwrap();
+    let mut next_packet = async || {
+        tokio::time::timeout(TIMEOUT, read_packet(&mut recv)).await.expect("the screen went quiet").unwrap().unwrap()
+    };
+    let picture = |width, height, locked| Packet::Update(ScreenUpdate::Picture { width, height, locked });
+    assert_eq!(next_packet().await, picture(640, 360, false), "the screen fits what the client shows");
+    let Packet::Frame(first) = next_packet().await else { panic!("a frame should follow") };
+    assert!(first.keyframe, "the picture starts with a keyframe");
+
+    let pointer = ScreenInput::Pointer { x: 0.25, y: 0.5, buttons: 1 };
+    write_frame(&mut send, &pointer).await.unwrap();
+    write_frame(&mut send, &ScreenInput::Resize { width: 320, height: 320 }).await.unwrap();
+    loop {
+        match next_packet().await {
+            Packet::Update(update) => {
+                assert_eq!(update, ScreenUpdate::Picture { width: 320, height: 180, locked: false });
+                break;
+            }
+            Packet::Frame(_) => {}
+        }
+    }
+    let Packet::Frame(resized) = next_packet().await else { panic!("a frame should follow") };
+    assert!(resized.keyframe, "a new size starts with a keyframe");
+    let input = std::fs::read_to_string(folder.join("input.jsonl")).unwrap();
+    assert!(input.lines().any(|line| serde_json::from_str::<ScreenInput>(line).unwrap() == pointer));
+
+    std::fs::write(folder.join("locked"), "").unwrap();
+    let mut until = async |wanted: Packet| loop {
+        if next_packet().await == wanted {
+            break;
+        }
+    };
+    until(Packet::Update(ScreenUpdate::NeedsUnlock { refused: false })).await;
+    until(picture(320, 180, true)).await;
+    let unlock = |password: &str| ScreenInput::Unlock { user: "demo".into(), password: password.into() };
+    write_frame(&mut send, &unlock("wrong")).await.unwrap();
+    until(Packet::Update(ScreenUpdate::NeedsUnlock { refused: true })).await;
+    write_frame(&mut send, &unlock("right")).await.unwrap();
+    until(picture(320, 180, false)).await;
 }
 
 #[tokio::test]

@@ -37,6 +37,8 @@ pub enum PanelTab {
     Agents,
     /// The images and videos of the thread.
     Media,
+    /// The screen of the thread's server, live, to watch and control.
+    Screen,
     /// The pull request of the branch the thread works on.
     PullRequest,
     /// Another pull request of the repository, by its number.
@@ -86,6 +88,7 @@ impl PanelTab {
             PanelTab::Files => "files".into(),
             PanelTab::Agents => "agents".into(),
             PanelTab::Media => "media".into(),
+            PanelTab::Screen => "screen".into(),
             PanelTab::PullRequest => "pull_request".into(),
             PanelTab::PullRequestNumber(number) => format!("pull_request:{number}"),
             PanelTab::PullRequests => "pull_requests".into(),
@@ -129,6 +132,7 @@ impl PanelTab {
             PanelTab::Files => "Files".into(),
             PanelTab::Agents => "Agents".into(),
             PanelTab::Media => "Media".into(),
+            PanelTab::Screen => "Screen".into(),
             PanelTab::PullRequest => "Pull Request".into(),
             PanelTab::PullRequestNumber(number) => format!("PR #{number}"),
             PanelTab::PullRequests => "Pull Requests".into(),
@@ -150,6 +154,7 @@ impl PanelTab {
             PanelTab::Files => "folder",
             PanelTab::Agents => "bot",
             PanelTab::Media => "images",
+            PanelTab::Screen => "monitor",
             PanelTab::PullRequest | PanelTab::PullRequestNumber(_) | PanelTab::PullRequests => "git-pull-request",
             PanelTab::Actions | PanelTab::ActionRun { .. } => "circle-play",
             PanelTab::Linear | PanelTab::LinearIssue { .. } => "linear",
@@ -173,6 +178,7 @@ impl PanelTab {
             PanelTab::Linear => Some('i'),
             PanelTab::Ricrac => Some('r'),
             PanelTab::Media => Some('m'),
+            PanelTab::Screen => Some('c'),
             _ => None,
         }
     }
@@ -206,7 +212,7 @@ impl PanelTabs {
 }
 
 /// What a blank tab offers to open, in the order it offers them until the user moves them.
-pub static LAUNCHER: [PanelTab; 10] = [
+pub static LAUNCHER: [PanelTab; 11] = [
     PanelTab::Agents,
     PanelTab::NEW_SIDE_CHAT,
     PanelTab::Files,
@@ -217,6 +223,7 @@ pub static LAUNCHER: [PanelTab; 10] = [
     PanelTab::Linear,
     PanelTab::Ricrac,
     PanelTab::Media,
+    PanelTab::Screen,
 ];
 
 /// The launcher's rows in the order saved by their ids. What is no longer a row is dropped, and
@@ -736,10 +743,15 @@ impl Store {
 
     pub fn set_panel_open(&mut self, open: bool) {
         let opens = open && !self.right_panel.is_open;
+        // The screen shown goes on over the thread.
+        let floats = !open && self.right_panel.is_open && self.panel_tabs().active == Some(PanelTab::Screen);
         self.right_panel.is_open = open;
         self.prefs.set("panel.open", open);
         if !open {
             self.change_tabs(|tabs| tabs.maximized = None);
+        }
+        if floats {
+            self.float_screen();
         }
         if opens {
             self.show_pull_request_if_blank();
@@ -767,6 +779,9 @@ impl Store {
     /// Shows the tab, opening it and the panel when they aren't. It takes the place of the blank
     /// tab it is opened from.
     pub fn open_tab(&mut self, tab: PanelTab) {
+        if let Some(key) = self.panel_key().filter(|_| tab == PanelTab::Screen) {
+            self.close_screen_float(&key);
+        }
         self.change_tabs(|tabs| {
             let blank =
                 tabs.tabs.iter().position(|open| Some(open) == tabs.active.as_ref() && open.blank_number().is_some());
@@ -813,8 +828,10 @@ impl Store {
     /// The rows a blank tab shows, in the order the user put them.
     pub fn launcher_rows(&self) -> Vec<PanelTab> {
         let extended = self.pull_requests_extended();
+        let screen = self.shows_screen();
         let shows = |tab: &PanelTab| match tab {
             PanelTab::PullRequests => extended,
+            PanelTab::Screen => screen,
             tab => tab.integration().is_none_or(|integration| self.is_on(integration)),
         };
         self.right_panel.launcher.iter().filter(|tab| shows(tab)).cloned().collect()
@@ -1422,7 +1439,7 @@ mod tests {
     #[test]
     fn every_launcher_row_has_a_letter_of_its_own() {
         let keys: String = LAUNCHER.iter().filter_map(PanelTab::launcher_key).collect();
-        assert_eq!(keys, "asfdplwirm");
+        assert_eq!(keys, "asfdplwirmc");
     }
 
     #[test]
@@ -1440,7 +1457,8 @@ mod tests {
                 "actions",
                 "linear",
                 "ricrac",
-                "media"
+                "media",
+                "screen"
             ])
         );
     }
@@ -1455,6 +1473,7 @@ mod tests {
                 "side_chat",
                 "ricrac",
                 "media",
+                "screen",
                 "diff",
                 "files",
                 "linear",
@@ -1484,7 +1503,8 @@ mod tests {
                 "pull_requests",
                 "actions",
                 "linear",
-                "media"
+                "media",
+                "screen"
             ])
         );
 
@@ -1502,7 +1522,8 @@ mod tests {
                 "linear",
                 "ricrac",
                 "agents",
-                "media"
+                "media",
+                "screen"
             ])
         );
 
@@ -1520,7 +1541,8 @@ mod tests {
                 "linear",
                 "agents",
                 "ricrac",
-                "media"
+                "media",
+                "screen"
             ])
         );
 

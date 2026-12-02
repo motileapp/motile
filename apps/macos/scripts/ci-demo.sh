@@ -97,7 +97,8 @@ if [ -s "$WORK/token" ]; then
     export MOTILE_DATA_DIR="$WORK/server" MOTILE_CLAUDE_PATH="$ROOT/scripts/fake-agent" MOTILE_CODEX_PATH="$ROOT/scripts/fake-agent"
     export FAKE_AGENT_DELAY=0.03 FAKE_AGENT_WATCH=6
     MOTILE_AUTH_URL="$AUTH_URL" "$BIN/motile" setup "$(cat "$WORK/token")" --name studio --no-service --yes
-    "$BIN/motile" run --local --port "$SERVER_PORT" > "$OUT/server.log" 2>&1 &
+    mkdir -p "$WORK/screen"
+    MOTILE_SCREEN_STAND_IN="$WORK/screen" "$BIN/motile" run --local --port "$SERVER_PORT" > "$OUT/server.log" 2>&1 &
     SERVER_PID=$!
 fi
 

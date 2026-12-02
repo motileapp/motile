@@ -55,6 +55,7 @@ struct ThreadScreen: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { screenFrame = $0 }
         .coordinateSpace(.named(ComposerView.roomSpace))
         .transcriptBehind(of: store, ofAgent: agent != nil, shown: !isStart, under: .vertical)
+        .floatingScreen(store)
         .takingDroppedFiles()
         .background(Color.themeBackground.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)

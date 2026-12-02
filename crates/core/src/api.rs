@@ -753,6 +753,22 @@ pub enum Command {
         server_id: String,
         on: bool,
     },
+    /// Whether a view shows the server's screen, at most `width` by `height` pixels. While one does,
+    /// `screen` events say how it stands and its frames go to the frame sink; turning it on again
+    /// only tells the server the new size.
+    WatchScreen {
+        server_id: String,
+        on: bool,
+        #[serde(default)]
+        width: u32,
+        #[serde(default)]
+        height: u32,
+    },
+    /// What the user does to the server's screen while it is watched.
+    ScreenInput {
+        server_id: String,
+        input: motile_protocol::screen::ScreenInput,
+    },
     /// Whether a view that shows the account's gateway is open: the Gateway page or the Limits tab.
     /// While one is, the core stays connected to the gateway and `gateway` events follow its state.
     WatchGateway {
@@ -937,6 +953,10 @@ pub enum Event {
         server_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         stats: Option<crate::server_stats::StatsView>,
+    },
+    /// How a watched server's screen stands.
+    Screen {
+        screen: crate::screen::ScreenView,
     },
     /// What a server's dropdown shows before its machine answers, and once it can't, at start.
     StatsPlaceholders {

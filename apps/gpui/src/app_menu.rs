@@ -145,7 +145,7 @@ fn on_window<A: Action + Clone>(cx: &mut App, run: impl Fn(&A, &mut Window, &mut
 }
 
 /// The commands the menus run, whose keys they show.
-const COMMANDS: [&str; 30] = [
+const COMMANDS: [&str; 31] = [
     "settings.open",
     "usage.open",
     "chat.new",
@@ -167,6 +167,7 @@ const COMMANDS: [&str; 30] = [
     "rightPanel.linear",
     "rightPanel.ricrac",
     "rightPanel.media",
+    "rightPanel.screen",
     "rightPanel.new",
     "rightPanel.nextTab",
     "rightPanel.previousTab",
@@ -189,6 +190,7 @@ struct State {
     shows_changes: bool,
     panel_available: bool,
     starts_side_chats: bool,
+    shows_screen: bool,
     shows_pull_request: bool,
     shows_pull_requests: bool,
     shows_actions: bool,
@@ -229,6 +231,7 @@ fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
         shows_changes: available && store.panel_target().is_some_and(|target| target.repository),
         panel_available: available,
         starts_side_chats: store.starts_side_chats(),
+        shows_screen: store.shows_screen(),
         shows_pull_request: available && store.pull_requests_unavailable().is_none(),
         shows_pull_requests: available && store.pull_requests_unavailable().is_none() && store.pull_requests_extended(),
         shows_actions: available && store.actions_unavailable().is_none(),
@@ -384,6 +387,7 @@ fn menus(state: &State) -> Vec<Menu> {
             .chain(state.shows_ricrac.map(|shows| item("Show Ricrac", "rightPanel.ricrac").disabled(!shows)))
             .chain([
                 item("Show Media", "rightPanel.media").disabled(!state.panel_available),
+                item("Show Screen", "rightPanel.screen").disabled(!state.shows_screen),
                 item("New Side Chat", "rightPanel.sideChat").disabled(!state.starts_side_chats),
                 item("New Tab", "rightPanel.new").disabled(!state.panel_available),
                 item("Show Next Tab", "rightPanel.nextTab").disabled(!state.switchable_tabs),

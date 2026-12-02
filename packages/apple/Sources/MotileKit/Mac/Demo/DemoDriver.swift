@@ -310,6 +310,25 @@ private final class Demo {
         await expect("the Media tab lists the image the agent showed") { store.gallery?.media.count == 1 }
         await shoot("07-media")
         store.rightPanel.close(.media)
+
+        // The server's screen shows live in its tab, and floats over the thread.
+        await expect("the server can show its screen") { store.showsScreen }
+        let screenServer = store.panelTarget?.serverID ?? ""
+        let framesBefore = ScreenStreams.shared.stream(screenServer).shownFrames
+        store.rightPanel.open(.screen)
+        await expect("the Screen tab shows the server's screen, decoded") {
+            store.screen.shown[screenServer]?.status == .showing && ScreenStreams.shared.stream(screenServer).shownFrames > framesBefore + 10
+        }
+        await shoot("07-screen")
+        store.rightPanel.floatScreen()
+        await expect("the screen floats over the thread") {
+            store.screen.float(of: store.panelTarget?.key) != nil && store.screen.shown[screenServer]?.status == .showing
+        }
+        await wait(1)
+        await shoot("07-screen-float")
+        store.rightPanel.open(.screen)
+        await expect("the floating screen goes back to the panel") { store.screen.float(of: store.panelTarget?.key) == nil }
+        store.rightPanel.close(.screen)
         store.rightPanel.isOpen = panelOpen
 
         // What the agent left in the folder is committed from the top bar in one click, with a
