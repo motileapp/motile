@@ -13,13 +13,14 @@ import UserNotifications
 ///     continue                          goes on from the open thread of an unlinked server
 ///     type <text>                       writes in the composer
 ///     send                              sends what is written
-///     panel diff|files|agents|screen|close  opens a tab of the panel, or closes the panel
+///     panel diff|files|agents|screen|terminal|close  opens a tab of the panel, or closes the panel
 ///     panel pip                         shows the server's screen in picture in picture
 ///     agent <n>                         opens the nth agent of the agents tab, counting from 0
 ///     child                             opens the first agent's thread that waits for the user
 ///     parent                            goes back from an agent to the thread that started it
 ///     group                             opens or closes the first row of agents started together
 ///     file <path>                       opens a file in the panel
+///     shell <command>|keyboard          runs a command in the terminal shown, or gives it the keyboard
 ///     change <path>                     opens what the latest turn changed in a file
 ///     sheet commands|projects|settings|usage|server|thread|update|close
 ///     relay <url>|off                   sets the account's relay, or goes back to iroh's
@@ -158,11 +159,19 @@ enum DemoDriver {
             case "linear": store.rightPanel.open(.linear)
             case "ricrac": store.rightPanel.open(.ricrac)
             case "side chat": store.startSideChat()
+            case "terminal": store.terminals.open(in: store.rightPanel)
             case "max": store.rightPanel.toggleMaximized()
             case "open": store.rightPanel.isOpen = true
             default: store.rightPanel.isOpen = false
             }
         case "file": store.rightPanel.open(.file(rest))
+        case "shell":
+            guard rest != "keyboard" else {
+                _ = views(TerminalView.self).first?.becomeFirstResponder()
+                return
+            }
+            guard case .terminal(let id) = store.rightPanel.tabs.active else { return }
+            store.terminals.type(id, rest + "\n")
         case "stats": store.statsServerID = store.servers.first { $0.shortName == rest }?.id
         case "issue":
             // "issue motile issue-1 ENG-1": the workspace, the issue's id and its identifier.

@@ -25,6 +25,7 @@ use crate::panel::pull_request::PullRequestView;
 use crate::panel::pull_request_list::PullRequestListView;
 use crate::panel::ricrac::RicracView;
 use crate::panel::side_chat::SideChatView;
+use crate::panel::terminal::TerminalView;
 use crate::screen::picture::ScreenPicture;
 use crate::store::screen::ScreenPlace;
 use crate::store::{ComposerScope, Store};
@@ -85,6 +86,8 @@ pub struct RightPanelView {
     side_chat: Option<Entity<SideChatView>>,
     /// The screen tab's picture, while it shows.
     screen: Option<Entity<ScreenPicture>>,
+    /// The terminal tab that shows.
+    terminal: Option<Entity<TerminalView>>,
     /// The thread the core sends the images and videos of, while its media tab shows.
     gallery_watched: Option<String>,
     line_comment: Option<Entity<LineCommentSheet>>,
@@ -192,6 +195,7 @@ fn launch(store: &mut Store, tab: PanelTab, cx: &mut Context<Store>) {
     match tab {
         PanelTab::Diff => store.show_diff(None, None),
         PanelTab::SideChat(_) => store.start_side_chat(cx),
+        PanelTab::Terminal(_) => store.open_terminal_tab(),
         tab => store.open_tab(tab),
     }
 }
@@ -291,6 +295,7 @@ fn launch_rows(store: &Store, target: &PanelTarget) -> Vec<LaunchRow> {
                     let connected = store.server(Some(&target.server_id)).is_some_and(|server| server.connected());
                     ("monitor", "Screen", 0, (!connected).then(|| "Your server isn't connected.".to_string()))
                 }
+                PanelTab::Terminal(_) => ("square-terminal", "Terminal", 0, store.terminal_unavailable()),
                 _ => return None,
             };
             Some(LaunchRow { tab, symbol, title, count, reason })
@@ -337,6 +342,7 @@ impl RightPanelView {
             this.pause_hidden_videos(cx);
             this.follow_gallery(cx);
             this.follow_screen(cx);
+            this.follow_terminal(cx);
             cx.notify()
         })
         .detach();
@@ -365,6 +371,7 @@ impl RightPanelView {
             media: None,
             side_chat: None,
             screen: None,
+            terminal: None,
             gallery_watched: None,
             line_comment: None,
             tab_inset: None,
@@ -492,6 +499,9 @@ impl RightPanelView {
 
     /// A tab's title: a side chat's once its server named it.
     fn tab_title(&self, tab: &PanelTab, cx: &App) -> String {
+        if let Some(terminal_id) = tab.terminal() {
+            return self.store.read(cx).terminal_title(terminal_id);
+        }
         let thread = tab.side_chat().and_then(|thread_id| self.store.read(cx).threads.get(thread_id));
         thread.map_or_else(|| tab.title(), |thread| thread.title.clone())
     }
@@ -564,7 +574,7 @@ impl RightPanelView {
                         return;
                     }
                     this.store.update(cx, |store, cx| {
-                        store.close_tab(&close_tab);
+                        store.close_tab_asking(&close_tab);
                         cx.notify();
                     });
                 }))
@@ -609,7 +619,7 @@ impl RightPanelView {
                 let (close_tab, other_tab) = (menu_tab.clone(), menu_tab.clone());
                 let copy = path.clone();
                 Menu::new()
-                    .item("Close", choose(&menu_store, move |store, _| store.close_tab(&close_tab)))
+                    .item("Close", choose(&menu_store, move |store, _| store.close_tab_asking(&close_tab)))
                     .item("Close Others", choose(&menu_store, move |store, _| store.close_other_tabs(&other_tab)))
                     .item("Close All", choose(&menu_store, |store, _| store.close_all_tabs()))
                     .when_some(copy, |menu, path| {
@@ -848,7 +858,8 @@ impl RightPanelView {
         cx.stop_propagation();
         self.store.update(cx, |store, cx| {
             match tab {
-                Some(tab @ PanelTab::SideChat(_)) => launch(store, tab, cx),
+                // A side chat and a terminal take the keyboard themselves.
+                Some(tab @ (PanelTab::SideChat(_) | PanelTab::Terminal(_))) => launch(store, tab, cx),
                 Some(tab) => {
                     launch(store, tab, cx);
                     store.focus_composer(&ComposerScope::Main);
@@ -1767,6 +1778,34 @@ impl RightPanelView {
         }
     }
 
+    /// Lets go of the terminal once its tab doesn't show in an open panel, which stops it being sent.
+    fn follow_terminal(&mut self, cx: &App) {
+        let store = self.store.read(cx);
+        let active = store.panel_tabs().active.filter(|_| store.right_panel.is_open);
+        let terminal = active.as_ref().and_then(PanelTab::terminal);
+        if self.terminal.as_ref().is_some_and(|view| Some(view.read(cx).terminal_id()) != terminal) {
+            self.terminal = None;
+        }
+    }
+
+    /// The terminal the tab shows, which takes the keys once clicked.
+    fn terminal_tab(&mut self, terminal_id: String, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let view = match &self.terminal {
+            Some(view) if view.read(cx).terminal_id() == terminal_id => view.clone(),
+            _ => {
+                let store = self.store.clone();
+                let takes_keyboard = store.update(cx, |store, _| store.takes_keyboard(&terminal_id));
+                let view = cx.new(|cx| TerminalView::new(store, terminal_id, window, cx));
+                if takes_keyboard {
+                    view.update(cx, |view, cx| view.focus(window, cx));
+                }
+                self.terminal = Some(view.clone());
+                view
+            }
+        };
+        div().size_full().child(view).into_any_element()
+    }
+
     /// The side chat the tab shows, with its transcript and its composer.
     fn side_chat_tab(&mut self, thread_id: String, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let view = match &self.side_chat {
@@ -1833,6 +1872,7 @@ impl RightPanelView {
             self.action_run = None;
         }
         let active = active.map(|(_, tab)| tab);
+        self.follow_terminal(cx);
         if active != Some(PanelTab::PullRequests) {
             self.pull_request_list = None;
         }
@@ -2476,7 +2516,12 @@ impl Render for RightPanelView {
                     let PanelTab::RicracIssue { workspace, id, .. } = tab.clone() else { unreachable!() };
                     self.ricrac_tab(tab, workspace, Some(id), window, cx)
                 }
-                Some(PanelTab::Blank(_) | PanelTab::SideChat(_)) | None => self.launcher(&target, window, cx),
+                Some(PanelTab::Terminal(terminal_id)) if !terminal_id.is_empty() => {
+                    self.terminal_tab(terminal_id, window, cx)
+                }
+                Some(PanelTab::Blank(_) | PanelTab::SideChat(_) | PanelTab::Terminal(_)) | None => {
+                    self.launcher(&target, window, cx)
+                }
             }
         } else {
             div().into_any_element()

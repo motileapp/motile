@@ -363,6 +363,8 @@ struct Server: Equatable, Identifiable {
     let screen: ScreenAvailability?
     /// What its Screen tab shows while it has no desktop and computer use gives it no screen yet.
     let screenSetup: ScreenSetup?
+    /// It keeps terminals for its threads.
+    let terminals: Bool
 
     init(json: JSON) {
         id = json.string("id")
@@ -390,6 +392,7 @@ struct Server: Equatable, Identifiable {
         self.version = version
         update = info?.object("update").map { ServerUpdate(json: $0, from: version) }
         screen = info?.object("screen").map(ScreenAvailability.init(json:))
+        terminals = info?.bool("terminals") ?? false
         protocolVersion = (info?["protocol"] as? NSNumber)?.intValue ?? 0
         models = (info?.objects("models") ?? []).map { ModelInfo(json: $0, shortNames: json.object("short_model_names")) }
         textModel = info?.optionalString("text_model")
@@ -971,6 +974,8 @@ struct ThreadInfo: Equatable, Identifiable {
     let isSideChat: Bool
     /// How the agents its agent started are doing, theirs too.
     let children: ThreadChildren?
+    /// The terminals its server keeps for it, in the order they were opened.
+    let terminals: [String]
 
     init(json: JSON) {
         id = json.string("id")
@@ -1010,6 +1015,7 @@ struct ThreadInfo: Equatable, Identifiable {
         parentID = json.object("parent")?.optionalString("thread_id")
         isSideChat = json.object("parent")?.bool("side") ?? false
         children = json.object("children").map(ThreadChildren.init(json:))
+        terminals = json.strings("terminals")
     }
 
     var isArchived: Bool { archivedAt != nil }

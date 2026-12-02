@@ -337,7 +337,7 @@ ${shadows.map(([name, [, , blur]]) => `            ShadowSize::${pascal(name)} =
 function kotlin() {
   const shadows = Object.entries(shadow).map(([name, value]) => [name, value.split(" ").map(parseFloat)])
   const color = (value) => `Color(0xFF${value.slice(1).toUpperCase()})`
-  const palette = (mode) => names.map((name) => `            ${camel(name)} = ${color(colors[mode][name])},`).join("\n")
+  const palette = (mode) => names.map((name) => `                ${color(colors[mode][name])},`).join("\n")
   const kotlinName = (name) => (name === "2xl" ? "xxl" : camel(name))
   return `// ${generated("The design tokens of the Android app.")}
 package app.motile.theme
@@ -345,17 +345,21 @@ package app.motile.theme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-/** Every colour of the design, in one appearance. */
-class Palette(
-${names.map((name) => `    val ${camel(name)}: Color,`).join("\n")}
-) {
+/** Every colour of the design, in one appearance, in the order of tokens.json: a list, as there are more than a constructor can take. */
+class Palette private constructor(colors: List<Color>) {
+${names.map((name, index) => `    val ${camel(name)}: Color = colors[${index}]`).join("\n")}
+
     companion object {
         val light = Palette(
+            listOf(
 ${palette("light")}
+            ),
         )
 
         val dark = Palette(
+            listOf(
 ${palette("dark")}
+            ),
         )
     }
 

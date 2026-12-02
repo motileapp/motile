@@ -165,6 +165,7 @@ impl Client {
             | Event::AllServers { .. }
             | Event::ServerStats { .. }
             | Event::Screen { .. }
+            | Event::Terminal { .. }
             | Event::StatsPlaceholders { .. }
             | Event::Notifications { .. }
             | Event::Alert { .. }

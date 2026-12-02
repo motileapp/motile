@@ -12,6 +12,7 @@ use iroh::endpoint::PathEvent;
 use iroh::{Endpoint, TransportAddr};
 use motile_protocol::alerts::Alert;
 use motile_protocol::screen::{Packet, ScreenInput, read_packet};
+use motile_protocol::terminal::{TerminalInput, TerminalUpdate};
 use motile_protocol::wire::{ClientInfo, FileKind, GitStage, Item, MachineStats, Message, Request, RestartWhen};
 use serde::Serialize;
 use tokio::sync::{Notify, mpsc};
@@ -631,6 +632,41 @@ impl Link {
                 match read_packet(&mut recv).await.map_err(lost)? {
                     Some(packet) => each(packet),
                     None => anyhow::bail!("The server stopped showing its screen."),
+                }
+            }
+        };
+        let ended = read.await;
+        writing.abort();
+        ended
+    }
+
+    /// Shows the thread's terminal `cols` by `rows`, telling `each` every update and sending it
+    /// `inputs`, until the server, the shell or the inputs stop.
+    pub async fn watch_terminal(
+        &self,
+        request: Request,
+        mut inputs: mpsc::UnboundedReceiver<TerminalInput>,
+        mut each: impl FnMut(TerminalUpdate),
+    ) -> anyhow::Result<()> {
+        let (mut send, mut recv) = self.connection().await?.open(&request).await?;
+        let writing = tokio::spawn(async move {
+            while let Some(input) = inputs.recv().await {
+                if motile_protocol::frame::write_frame(&mut send, &input).await.is_err() {
+                    return;
+                }
+            }
+            let _ = send.finish();
+        });
+        let read = async {
+            loop {
+                let update = motile_protocol::frame::read_frame::<_, TerminalUpdate>(&mut recv).await.map_err(lost)?;
+                match update {
+                    Some(update @ (TerminalUpdate::Exited { .. } | TerminalUpdate::Error { .. })) => {
+                        each(update);
+                        return Ok(());
+                    }
+                    Some(update) => each(update),
+                    None => anyhow::bail!("The server stopped showing the terminal."),
                 }
             }
         };

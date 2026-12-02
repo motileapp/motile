@@ -53,6 +53,7 @@ use crate::ricrac::Ricrac;
 use crate::screen::Screen;
 use crate::sign_in::SignIns;
 use crate::store::{Continuation, Purpose, Session, Store, StoredProject, StoredThread, StoredWorktree, TitleSource};
+use crate::terminal::{Session as TerminalSession, Terminals};
 use crate::ui_lookups::Lookups;
 use crate::{
     agent_accounts, drafts, files, gateway, git, github, icons, limits, pacing, pull_requests, resets, title, ui,
@@ -187,6 +188,7 @@ pub struct Hub {
     backup: std::sync::Mutex<Option<BackupState>>,
     computer_use: Arc<ComputerUse>,
     screen: Arc<Screen>,
+    terminals: Terminals,
     /// What the models cost at the API's prices, as last fetched.
     prices: std::sync::Mutex<Prices>,
     /// What the agents' accounts had used of their plans, and when that was read.
@@ -499,6 +501,7 @@ impl Hub {
             update: std::sync::Mutex::default(),
             backup: std::sync::Mutex::default(),
             screen: Screen::new(computer_use.clone()),
+            terminals: Terminals::default(),
             computer_use,
             prices: std::sync::Mutex::new(
                 store.setting(PRICES).and_then(|prices| serde_json::from_str(&prices).ok()).unwrap_or_default(),
@@ -800,6 +803,7 @@ impl Hub {
             backup: self.backup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
             computer_use: Some(self.computer_use.info()),
             screen: self.screen.info(),
+            terminals: true,
             all_servers: Some(self.all_servers()),
         }
     }
@@ -1828,6 +1832,7 @@ impl Hub {
             git_stage: None,
             interruption: None,
             parent: None,
+            terminals: Vec::new(),
             rev: 0,
         };
         let title_source = TitleSource::Placeholder;
@@ -2152,7 +2157,87 @@ impl Hub {
         if archives && was_archived != archived {
             self.archive_side_chats(thread_id, was_archived, archived).await;
         }
+        if was_archived.is_none() && archived.is_some() && self.terminals.close_all(thread_id) {
+            self.announce_terminals(thread_id).await;
+        }
         Ok(())
+    }
+
+    /// Shows the thread's terminal to a client, started first when `create` asks and the thread
+    /// doesn't have it.
+    pub async fn open_terminal<W, R>(
+        self: &Arc<Self>,
+        thread_id: &str,
+        terminal_id: &str,
+        size: (u16, u16),
+        create: bool,
+        mut send: W,
+        recv: R,
+    ) -> anyhow::Result<()>
+    where
+        W: tokio::io::AsyncWrite + Unpin,
+        R: tokio::io::AsyncRead + Unpin,
+    {
+        let session = match self.terminals.get(thread_id, terminal_id) {
+            Some(session) => session,
+            None if !create => return refuse_terminal(&mut send, "This terminal was closed.").await,
+            None => match self.start_terminal(thread_id, terminal_id, size).await {
+                Ok(session) => session,
+                Err(error) => return refuse_terminal(&mut send, &error.to_string()).await,
+            },
+        };
+        session.serve(size.0, size.1, send, recv).await
+    }
+
+    async fn start_terminal(
+        self: &Arc<Self>,
+        thread_id: &str,
+        terminal_id: &str,
+        size: (u16, u16),
+    ) -> anyhow::Result<Arc<TerminalSession>> {
+        let live = self.live_or(thread_id, "This thread was deleted.").await?;
+        let folder = PathBuf::from(&live.stored.thread.cwd);
+        if !folder.is_dir() {
+            bail!("The thread's folder isn't there yet. It is made when its agent starts.");
+        }
+        drop(live);
+        let variables = &self.environment.variables;
+        let start = || TerminalSession::start(&folder, variables, size.0, size.1);
+        let (session, started) =
+            self.terminals.get_or_start(thread_id, terminal_id, start).context("The shell couldn't start.")?;
+        if started {
+            self.announce_terminals(thread_id).await;
+            let (hub, ended) = (self.clone(), session.clone());
+            let (thread_id, terminal_id) = (thread_id.to_string(), terminal_id.to_string());
+            tokio::spawn(async move {
+                ended.ended().await;
+                let forgotten = hub.terminals.remove(&thread_id, &terminal_id);
+                if forgotten.is_some_and(|session| Arc::ptr_eq(&session, &ended)) {
+                    hub.announce_terminals(&thread_id).await;
+                }
+            });
+        }
+        Ok(session)
+    }
+
+    /// Ends the thread's terminal. One that runs a program is left as it is unless `force`.
+    pub async fn close_terminal(&self, thread_id: &str, terminal_id: &str, force: bool) -> Message {
+        let Some(session) = self.terminals.get(thread_id, terminal_id) else { return Message::Ok };
+        if !force && let Some(program) = session.busy() {
+            return Message::TerminalBusy { program };
+        }
+        session.close();
+        if self.terminals.remove(thread_id, terminal_id).is_some() {
+            self.announce_terminals(thread_id).await;
+        }
+        Message::Ok
+    }
+
+    /// Tells the clients which terminals the thread has now.
+    async fn announce_terminals(&self, thread_id: &str) {
+        let Some(mut live) = self.live(thread_id).await else { return };
+        live.stored.thread.terminals = self.terminals.of(thread_id);
+        self.announce(&live.stored.thread);
     }
 
     /// Changes the thread, and says when it was archived before and after.
@@ -2288,6 +2373,7 @@ impl Hub {
     async fn delete_one(&self, thread_id: &str) -> anyhow::Result<()> {
         let Some(mut live) = self.live(thread_id).await else { return Ok(()) };
         live.deleted = true;
+        self.terminals.close_all(thread_id);
         self.lock_threads().remove(thread_id);
         if let Some(run) = &live.run {
             signal(run.process_id, libc::SIGKILL);
@@ -6099,6 +6185,13 @@ async fn compact_images(events: Vec<AgentEvent>) -> Vec<AgentEvent> {
             Vec::new()
         }
     }
+}
+
+/// Tells the client why the terminal can't be shown, which ends its stream.
+async fn refuse_terminal<W: tokio::io::AsyncWrite + Unpin>(send: &mut W, message: &str) -> anyhow::Result<()> {
+    let update = motile_protocol::terminal::TerminalUpdate::Error { message: message.to_string() };
+    motile_protocol::frame::write_frame(send, &update).await?;
+    Ok(())
 }
 
 #[cfg(test)]

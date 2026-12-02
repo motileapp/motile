@@ -71,6 +71,9 @@ pub enum PanelTab {
     /// A side chat of the thread, by its thread: one that started, or one that waits for its first
     /// message. Empty, it is what the launcher offers to start one.
     SideChat(String),
+    /// A shell of the thread on its server, by the terminal's id. Empty, it is what the launcher
+    /// offers to open one.
+    Terminal(String),
     /// A tab that offers what there is to open. A thread can have several, told apart by number.
     Blank(u32),
 }
@@ -78,11 +81,15 @@ pub enum PanelTab {
 impl PanelTab {
     /// What the launcher offers to start a side chat with.
     pub const NEW_SIDE_CHAT: PanelTab = PanelTab::SideChat(String::new());
+    /// What the launcher offers to open a terminal with.
+    pub const NEW_TERMINAL: PanelTab = PanelTab::Terminal(String::new());
 
     pub fn id(&self) -> String {
         match self {
             PanelTab::SideChat(id) if id.is_empty() => "side_chat".into(),
             PanelTab::SideChat(id) => format!("side_chat:{id}"),
+            PanelTab::Terminal(id) if id.is_empty() => "terminal".into(),
+            PanelTab::Terminal(id) => format!("terminal:{id}"),
             PanelTab::Blank(number) => format!("blank:{number}"),
             PanelTab::Diff => "diff".into(),
             PanelTab::Files => "files".into(),
@@ -107,6 +114,14 @@ impl PanelTab {
     pub fn side_chat(&self) -> Option<&str> {
         match self {
             PanelTab::SideChat(id) if !id.is_empty() => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The terminal the tab shows.
+    pub fn terminal(&self) -> Option<&str> {
+        match self {
+            PanelTab::Terminal(id) if !id.is_empty() => Some(id),
             _ => None,
         }
     }
@@ -143,6 +158,7 @@ impl PanelTab {
             PanelTab::Ricrac => "Ricrac".into(),
             PanelTab::RicracIssue { identifier, .. } => identifier.clone(),
             PanelTab::SideChat(_) => "Side Chat".into(),
+            PanelTab::Terminal(_) => "Terminal".into(),
             PanelTab::Blank(_) => "New Tab".into(),
             PanelTab::File(path) | PanelTab::Change { path, .. } => crate::models::last_component(path),
         }
@@ -160,6 +176,7 @@ impl PanelTab {
             PanelTab::Linear | PanelTab::LinearIssue { .. } => "linear",
             PanelTab::Ricrac | PanelTab::RicracIssue { .. } => "ricrac",
             PanelTab::SideChat(_) => "message-square-text",
+            PanelTab::Terminal(_) => "square-terminal",
             PanelTab::Blank(_) => "plus",
             PanelTab::File(path) => file_symbol(path),
         }
@@ -179,6 +196,7 @@ impl PanelTab {
             PanelTab::Ricrac => Some('r'),
             PanelTab::Media => Some('m'),
             PanelTab::Screen => Some('c'),
+            PanelTab::Terminal(_) => Some('t'),
             _ => None,
         }
     }
@@ -212,10 +230,11 @@ impl PanelTabs {
 }
 
 /// What a blank tab offers to open, in the order it offers them until the user moves them.
-pub static LAUNCHER: [PanelTab; 11] = [
+pub static LAUNCHER: [PanelTab; 12] = [
     PanelTab::Agents,
     PanelTab::NEW_SIDE_CHAT,
     PanelTab::Files,
+    PanelTab::NEW_TERMINAL,
     PanelTab::Diff,
     PanelTab::PullRequest,
     PanelTab::PullRequests,
@@ -712,6 +731,7 @@ impl Store {
         let mut tabs =
             self.panel_key().and_then(|key| self.right_panel.tabs_by_key.get(&key).cloned()).unwrap_or_default();
         tabs.tabs.retain(|tab| tab.integration().is_none_or(|integration| self.is_on(integration)));
+        self.sync_terminals(&mut tabs);
         if tabs.active.as_ref().is_some_and(|active| !tabs.tabs.contains(active)) {
             tabs.active = None;
         }
@@ -829,9 +849,11 @@ impl Store {
     pub fn launcher_rows(&self) -> Vec<PanelTab> {
         let extended = self.pull_requests_extended();
         let screen = self.shows_screen();
+        let terminals = self.offers_terminals();
         let shows = |tab: &PanelTab| match tab {
             PanelTab::PullRequests => extended,
             PanelTab::Screen => screen,
+            PanelTab::Terminal(_) => terminals,
             tab => tab.integration().is_none_or(|integration| self.is_on(integration)),
         };
         self.right_panel.launcher.iter().filter(|tab| shows(tab)).cloned().collect()
@@ -874,6 +896,30 @@ impl Store {
         self.drop_side_chat_draft(tab);
     }
 
+    /// Closes the tab as the user asks to: a terminal's ends its shell, asking first when a
+    /// program runs in it.
+    pub fn close_tab_asking(&mut self, tab: &PanelTab) {
+        match tab.terminal() {
+            Some(terminal_id) => self.close_terminal_tab(terminal_id),
+            None => self.close_tab(tab),
+        }
+    }
+
+    /// Closes the tab of the thread or the draft whose tabs are kept under `key`, shown or not.
+    pub fn remove_tab_of(&mut self, key: &str, tab: &PanelTab) {
+        if self.panel_key().as_deref() == Some(key) {
+            return self.close_tab(tab);
+        }
+        let Some(tabs) = self.right_panel.tabs_by_key.get_mut(key) else { return };
+        let Some(index) = tabs.tabs.iter().position(|open| open == tab) else { return };
+        tabs.tabs.remove(index);
+        if tabs.active.as_ref() == Some(tab) {
+            tabs.active = tabs.tabs.get(index.min(tabs.tabs.len().saturating_sub(1))).cloned();
+        }
+        let saved = self.right_panel.tabs_by_key.clone();
+        self.prefs.set("panel.tabs", saved);
+    }
+
     /// Shows `new` in the place of `old`, or only shows it where it is already open.
     pub fn replace_tab(&mut self, old: &PanelTab, new: PanelTab) {
         self.change_tabs(|tabs| {
@@ -890,6 +936,8 @@ impl Store {
     }
 
     pub fn close_other_tabs(&mut self, tab: &PanelTab) {
+        let closed: Vec<PanelTab> = self.panel_tabs().tabs.into_iter().filter(|open| open != tab).collect();
+        self.end_terminals(&closed);
         self.change_tabs(|tabs| {
             tabs.tabs = vec![tab.clone()];
             tabs.active = Some(tab.clone());
@@ -897,6 +945,7 @@ impl Store {
     }
 
     pub fn close_all_tabs(&mut self) {
+        self.end_terminals(&self.panel_tabs().tabs);
         self.change_tabs(|tabs| {
             tabs.tabs.clear();
             tabs.active = None;
@@ -914,7 +963,7 @@ impl Store {
             self.set_panel_open(false);
             return true;
         };
-        self.close_tab(&active);
+        self.close_tab_asking(&active);
         true
     }
 
@@ -1439,7 +1488,7 @@ mod tests {
     #[test]
     fn every_launcher_row_has_a_letter_of_its_own() {
         let keys: String = LAUNCHER.iter().filter_map(PanelTab::launcher_key).collect();
-        assert_eq!(keys, "asfdplwirmc");
+        assert_eq!(keys, "asftdplwirmc");
     }
 
     #[test]
@@ -1451,6 +1500,7 @@ mod tests {
                 "agents",
                 "side_chat",
                 "files",
+                "terminal",
                 "diff",
                 "pull_request",
                 "pull_requests",
@@ -1476,6 +1526,7 @@ mod tests {
                 "screen",
                 "diff",
                 "files",
+                "terminal",
                 "linear",
                 "pull_request",
                 "pull_requests",
@@ -1498,6 +1549,7 @@ mod tests {
                 "agents",
                 "side_chat",
                 "files",
+                "terminal",
                 "diff",
                 "pull_request",
                 "pull_requests",
@@ -1509,12 +1561,13 @@ mod tests {
         );
 
         let mut order = LAUNCHER.to_vec();
-        place_launcher_row(&mut order, &shown, &PanelTab::Agents, 6);
+        place_launcher_row(&mut order, &shown, &PanelTab::Agents, 7);
         assert_eq!(
             ids(&order),
             saved(&[
                 "side_chat",
                 "files",
+                "terminal",
                 "diff",
                 "pull_request",
                 "pull_requests",
@@ -1528,12 +1581,13 @@ mod tests {
         );
 
         let mut order = LAUNCHER.to_vec();
-        place_launcher_row(&mut order, &shown, &PanelTab::Agents, 5);
+        place_launcher_row(&mut order, &shown, &PanelTab::Agents, 6);
         assert_eq!(
             ids(&order),
             saved(&[
                 "side_chat",
                 "files",
+                "terminal",
                 "diff",
                 "pull_request",
                 "pull_requests",

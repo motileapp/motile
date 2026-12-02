@@ -103,6 +103,12 @@ sealed interface PanelTab {
             val launcher = SideChat("")
         }
     }
+    /** A shell of the thread's server in the thread's folder, by its terminal's id. The launcher's row, which starts a new one, has none. */
+    data class Terminal(val terminalID: String) : PanelTab {
+        companion object {
+            val launcher = Terminal("")
+        }
+    }
 
     val id: String
         get() = when (this) {
@@ -124,6 +130,7 @@ sealed interface PanelTab {
             is File -> "file:$path"
             is Change -> "change:$path"
             is SideChat -> if (threadID.isEmpty()) "side_chat" else "side_chat:$threadID"
+            is Terminal -> if (terminalID.isEmpty()) "terminal" else "terminal:$terminalID"
         }
 
     val blankNumber: Int? get() = (this as? Blank)?.number
@@ -151,6 +158,7 @@ sealed interface PanelTab {
             is File -> path.substringAfterLast('/')
             is Change -> path.substringAfterLast('/')
             is SideChat -> "Side Chat"
+            is Terminal -> "Terminal"
         }
 
     /** The letter that opens it from a blank tab that has the keyboard. */
@@ -167,6 +175,7 @@ sealed interface PanelTab {
             Ricrac -> 'r'
             Media -> 'm'
             Screen -> 'c'
+            Terminal.launcher -> 't'
             else -> null
         }
 
@@ -184,6 +193,7 @@ sealed interface PanelTab {
             is Blank -> Symbol.Plus
             is File -> FileSymbol.symbol(path)
             is SideChat -> Symbol.MessageSquareText
+            is Terminal -> Symbol.SquareTerminal
         }
 
     val json: Map<String, Any?>
@@ -206,6 +216,7 @@ sealed interface PanelTab {
             is RicracIssue -> mapOf("tab" to "ricrac_issue", "workspace" to workspace, "id" to issueID, "identifier" to identifier)
             is Blank -> mapOf("tab" to "blank", "number" to number)
             is SideChat -> mapOf("tab" to "side_chat", "thread_id" to threadID)
+            is Terminal -> mapOf("tab" to "terminal", "id" to terminalID)
         }
 
     companion object {
@@ -228,6 +239,7 @@ sealed interface PanelTab {
             "ricrac_issue" -> RicracIssue(json.string("workspace"), json.string("id"), json.string("identifier"))
             "blank" -> Blank(json.int("number"))
             "side_chat" -> SideChat(json.string("thread_id"))
+            "terminal" -> Terminal(json.string("id"))
             else -> null
         }
     }
@@ -252,6 +264,18 @@ data class PanelTabs(
         val others = tabs - tab
         if (others.size == tabs.size) return this
         return copy(tabs = others.toMutableList().apply { add(index.coerceIn(0, size), tab) })
+    }
+
+    /**
+     * The tabs with the thread's terminals as its server lists them: those that were listed and no
+     * longer are were closed or ended, and those it lists that aren't open are added at the end.
+     */
+    fun syncingTerminals(listed: List<String>, seen: Set<String>): PanelTabs {
+        val kept = tabs.filter { tab -> tab !is PanelTab.Terminal || tab.terminalID in listed || tab.terminalID !in seen }
+        val missing = listed.filter { id -> kept.none { it is PanelTab.Terminal && it.terminalID == id } }.map(PanelTab::Terminal)
+        if (kept.size == tabs.size && missing.isEmpty()) return this
+        val all = kept + missing
+        return copy(tabs = all, active = active?.takeIf { it in all })
     }
 
     /** The tabs with `new` shown in the place of `old`, or only shown where it already is. */
@@ -283,7 +307,8 @@ data class PanelTabs(
 /** The order of a blank tab's rows, kept on each device. */
 object LauncherOrder {
     val default: List<PanelTab> = listOf(
-        PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Files, PanelTab.Diff, PanelTab.PullRequest, PanelTab.PullRequests, PanelTab.Actions,
+        PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Files, PanelTab.Terminal.launcher, PanelTab.Diff, PanelTab.PullRequest, PanelTab.PullRequests,
+        PanelTab.Actions,
         PanelTab.Linear, PanelTab.Ricrac, PanelTab.Media, PanelTab.Screen,
     )
 
@@ -448,6 +473,10 @@ class RightPanel {
         get() {
             var tabs = key?.let { tabsByKey[it] } ?: PanelTabs()
             tabs = tabs.copy(tabs = tabs.tabs.filter { tab -> tab.integration?.let { store?.isOn(it) != false } ?: true })
+            store?.let { store ->
+                val listed = store.panelTarget?.threadID?.let(store::anyThread)?.terminals ?: emptyList()
+                tabs = tabs.syncingTerminals(listed - store.terminals.closed, store.terminals.seen)
+            }
             if (tabs.active != null && tabs.active !in tabs.tabs) tabs = tabs.copy(active = null)
             if (tabs.tabs.isEmpty()) tabs = tabs.copy(tabs = listOf(PanelTab.Blank(0)))
             if (tabs.active == null) tabs = tabs.copy(active = tabs.tabs.first())
@@ -522,8 +551,9 @@ class RightPanel {
         activate(tabs.tabs[((index + offset) % count + count) % count])
     }
 
-    /** Closes the tab. The one beside it is shown in its place. */
+    /** Closes the tab. The one beside it is shown in its place. A terminal's goes once its shell has ended. */
     fun close(tab: PanelTab) {
+        if (tab is PanelTab.Terminal) return store?.terminals?.close(tab.terminalID, store?.panelTarget) ?: Unit
         change { tabs ->
             val index = tabs.tabs.indexOf(tab)
             if (index < 0) return@change tabs
@@ -549,12 +579,20 @@ class RightPanel {
         val others = tabs.tabs - tab
         change { it.copy(tabs = listOf(tab), active = tab) }
         closedSideChats(others)
+        closedTerminals(others)
     }
 
     fun closeAll() {
         val closed = tabs.tabs
         change { it.copy(tabs = emptyList(), active = null) }
         closedSideChats(closed)
+        closedTerminals(closed)
+    }
+
+    /** The terminals of tabs closed together end without asking. */
+    private fun closedTerminals(tabs: List<PanelTab>) {
+        val target = store?.panelTarget
+        for (tab in tabs) if (tab is PanelTab.Terminal) store?.terminals?.close(tab.terminalID, target, force = true)
     }
 
     /** A side chat whose tab closed before anything was sent in it is dropped. */
@@ -563,8 +601,12 @@ class RightPanel {
     }
 
     /** Closes the side chat's tab, in whichever thread's panel it is, once it is gone. */
-    fun dropSideChat(id: String) {
-        val tab = PanelTab.SideChat(id)
+    fun dropSideChat(id: String) = dropEverywhere(PanelTab.SideChat(id))
+
+    /** Takes the terminal's tab away, in whichever thread's panel it is, once the terminal is gone. */
+    fun dropTerminal(id: String) = dropEverywhere(PanelTab.Terminal(id))
+
+    private fun dropEverywhere(tab: PanelTab) {
         val dropped = tabsByKey.mapValues { (_, tabs) ->
             if (tab !in tabs.tabs) return@mapValues tabs
             val index = tabs.tabs.indexOf(tab)

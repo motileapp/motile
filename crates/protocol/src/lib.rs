@@ -16,6 +16,7 @@ pub mod screen;
 pub mod search;
 pub mod select;
 pub mod skills;
+pub mod terminal;
 #[cfg(feature = "auth-client")]
 pub mod tls;
 pub mod wire;

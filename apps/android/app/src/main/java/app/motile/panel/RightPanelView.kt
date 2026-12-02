@@ -122,6 +122,7 @@ fun PanelTabContent(active: PanelTab?) {
         PanelTab.Ricrac -> RicracSurface(target)
         is PanelTab.RicracIssue -> key(active.issueID) { RicracIssueSurface(target, active.workspace, active.issueID) }
         is PanelTab.SideChat -> SideChatSurface(active.threadID)
+        is PanelTab.Terminal -> key(active.terminalID) { TerminalSurface(target, active.terminalID) }
         is PanelTab.Blank, null -> key(target.key) { PanelLauncher(target) }
     }
 }
@@ -307,9 +308,11 @@ fun PanelTabChip(tab: PanelTab, active: Boolean, lift: Lift?, movable: Boolean, 
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val sideChat = (tab as? PanelTab.SideChat)?.threadID
+                val terminal = (tab as? PanelTab.Terminal)?.terminalID
                 Icon(tab.symbol, iconSize(text = TextSize.Xs))
                 Text(
-                    sideChat?.let(store.sideChats::title) ?: tab.title, Modifier.weight(1f, fill = false), size = TextSize.Xs, weight = FontWeight.Medium,
+                    sideChat?.let(store.sideChats::title) ?: terminal?.let(store.terminals::title) ?: tab.title, Modifier.weight(1f, fill = false),
+                    size = TextSize.Xs, weight = FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
                 )
                 // A side chat that finished a turn while another tab showed.
@@ -429,6 +432,9 @@ private fun launcherEntries(store: AppStore, target: PanelTarget): List<Launcher
                 val thread = store.selectedThread?.takeIf(store::canHaveSideChats) ?: return@mapNotNull null
                 val working = store.sideChatsOf(thread.id).count { it.busy }
                 LauncherEntry(tab, Symbol.MessageSquareText, "Side Chat", null, count = working) { store.sideChats.start() }
+            }
+            is PanelTab.Terminal -> if (!store.showsTerminals) null else {
+                LauncherEntry(tab, Symbol.SquareTerminal, "Terminal", store.terminalUnavailable) { store.terminals.start(target) }
             }
             else -> null
         }

@@ -168,6 +168,12 @@ impl Server {
             Request::WatchStats => return follow_stats(send).await,
             Request::WatchAlerts => return follow_alerts(send, self.alerts.watch()).await,
             Request::WatchScreen { width, height } => return hub.screen().serve(width, height, send, recv).await,
+            Request::OpenTerminal { thread_id, terminal_id, cols, rows, create } => {
+                return hub.open_terminal(&thread_id, &terminal_id, (cols, rows), create, send, recv).await;
+            }
+            Request::CloseTerminal { thread_id, terminal_id, force } => {
+                Ok(hub.close_terminal(&thread_id, &terminal_id, force).await)
+            }
             Request::Subscribe => {
                 hub.refresh_models_soon();
                 let asked = Instant::now();

@@ -85,6 +85,8 @@ pub struct Server {
     pub screen: Option<ScreenState>,
     /// What its Screen tab shows while it has no desktop and computer use gives it no screen yet.
     pub screen_setup: Option<ScreenSetupView>,
+    /// It keeps terminals for its threads.
+    pub terminals: bool,
 }
 
 impl From<ServerView> for Server {
@@ -123,6 +125,7 @@ impl From<ServerView> for Server {
             computer_use: view.computer_use,
             screen_setup: view.screen_setup,
             screen: info.as_ref().and_then(|info| info.screen.as_ref()).map(|screen| screen.state.clone()),
+            terminals: info.as_ref().is_some_and(|info| info.terminals),
             text_model: info.as_ref().and_then(|info| info.text_model.clone()),
             branch_instructions: info.as_ref().map(|info| info.branch_instructions.text.clone()).unwrap_or_default(),
             default_branch_instructions: info

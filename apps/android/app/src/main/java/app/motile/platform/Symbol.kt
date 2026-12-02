@@ -159,6 +159,7 @@ enum class Symbol(val character: String?) {
     SquareCheck("\uE559"),
     SquarePen("\uE172"),
     SquarePlus("\uE173"),
+    SquareTerminal("\uE20A"),
     Tablet("\uE17E"),
     Terminal("\uE181"),
     Ticket("\uE20F"),

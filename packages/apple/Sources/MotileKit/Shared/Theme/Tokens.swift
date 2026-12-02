@@ -114,6 +114,23 @@ extension Theme {
     static let syntaxFunction = tone(0x8250df, 0xd2a8ff)
     static let syntaxType = tone(0x953800, 0xffa657)
     static let syntaxTag = tone(0x116329, 0x7ee787)
+    static let terminalBlack = tone(0x24292f, 0x484f58)
+    static let terminalRed = tone(0xcf222e, 0xff7b72)
+    static let terminalGreen = tone(0x116329, 0x3fb950)
+    static let terminalYellow = tone(0x4d2d00, 0xd29922)
+    static let terminalBlue = tone(0x0969da, 0x58a6ff)
+    static let terminalMagenta = tone(0x8250df, 0xbc8cff)
+    static let terminalCyan = tone(0x1b7c83, 0x39c5cf)
+    static let terminalWhite = tone(0x6e7781, 0xb1bac4)
+    static let terminalBrightBlack = tone(0x57606a, 0x6e7681)
+    static let terminalBrightRed = tone(0xa40e26, 0xffa198)
+    static let terminalBrightGreen = tone(0x1a7f37, 0x56d364)
+    static let terminalBrightYellow = tone(0x633c01, 0xe3b341)
+    static let terminalBrightBlue = tone(0x218bff, 0x79c0ff)
+    static let terminalBrightMagenta = tone(0xa475f9, 0xd2a8ff)
+    static let terminalBrightCyan = tone(0x3192aa, 0x56d4dd)
+    static let terminalBrightWhite = tone(0x8c959f, 0xffffff)
+    static let terminalSelection = tone(0xc8d7f5, 0x264f78)
 }
 
 extension Theme {
@@ -232,6 +249,23 @@ extension Theme {
         case "syntax-function": syntaxFunction
         case "syntax-type": syntaxType
         case "syntax-tag": syntaxTag
+        case "terminal-black": terminalBlack
+        case "terminal-red": terminalRed
+        case "terminal-green": terminalGreen
+        case "terminal-yellow": terminalYellow
+        case "terminal-blue": terminalBlue
+        case "terminal-magenta": terminalMagenta
+        case "terminal-cyan": terminalCyan
+        case "terminal-white": terminalWhite
+        case "terminal-bright-black": terminalBrightBlack
+        case "terminal-bright-red": terminalBrightRed
+        case "terminal-bright-green": terminalBrightGreen
+        case "terminal-bright-yellow": terminalBrightYellow
+        case "terminal-bright-blue": terminalBrightBlue
+        case "terminal-bright-magenta": terminalBrightMagenta
+        case "terminal-bright-cyan": terminalBrightCyan
+        case "terminal-bright-white": terminalBrightWhite
+        case "terminal-selection": terminalSelection
         default: nil
         }
     }
@@ -350,6 +384,23 @@ extension Color {
     static let themeSyntaxFunction = Color(platform: Theme.syntaxFunction)
     static let themeSyntaxType = Color(platform: Theme.syntaxType)
     static let themeSyntaxTag = Color(platform: Theme.syntaxTag)
+    static let themeTerminalBlack = Color(platform: Theme.terminalBlack)
+    static let themeTerminalRed = Color(platform: Theme.terminalRed)
+    static let themeTerminalGreen = Color(platform: Theme.terminalGreen)
+    static let themeTerminalYellow = Color(platform: Theme.terminalYellow)
+    static let themeTerminalBlue = Color(platform: Theme.terminalBlue)
+    static let themeTerminalMagenta = Color(platform: Theme.terminalMagenta)
+    static let themeTerminalCyan = Color(platform: Theme.terminalCyan)
+    static let themeTerminalWhite = Color(platform: Theme.terminalWhite)
+    static let themeTerminalBrightBlack = Color(platform: Theme.terminalBrightBlack)
+    static let themeTerminalBrightRed = Color(platform: Theme.terminalBrightRed)
+    static let themeTerminalBrightGreen = Color(platform: Theme.terminalBrightGreen)
+    static let themeTerminalBrightYellow = Color(platform: Theme.terminalBrightYellow)
+    static let themeTerminalBrightBlue = Color(platform: Theme.terminalBrightBlue)
+    static let themeTerminalBrightMagenta = Color(platform: Theme.terminalBrightMagenta)
+    static let themeTerminalBrightCyan = Color(platform: Theme.terminalBrightCyan)
+    static let themeTerminalBrightWhite = Color(platform: Theme.terminalBrightWhite)
+    static let themeTerminalSelection = Color(platform: Theme.terminalSelection)
 }
 
 /// How much of a colour shows: every opacity in the clients is one of these.

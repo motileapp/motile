@@ -866,6 +866,7 @@ mod tests {
             git_stage: None,
             interruption: None,
             parent: None,
+            terminals: Vec::new(),
             rev: 0,
         };
         let stored = StoredThread {

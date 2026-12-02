@@ -186,11 +186,13 @@ impl Render for Root {
         let error = store.error_message.clone();
         let stopping = store.stopping.clone();
         let ui_confirm = store.ui_confirm.clone();
+        let closing_terminal = store.terminals.closing.clone();
         let asked_reset = store.usage.asked_reset.clone();
         let updating_by_hand = store.updating_by_hand.clone();
         let error = crate::ui::modal::presented("error", error, window, cx);
         let stopping = crate::ui::modal::presented("stop", stopping, window, cx);
         let ui_confirm = crate::ui::modal::presented("ui-confirm", ui_confirm, window, cx);
+        let closing_terminal = crate::ui::modal::presented("close-terminal", closing_terminal, window, cx);
         let asked_reset = crate::ui::modal::presented("use-reset", asked_reset, window, cx);
         let adding_server = self.connect.clone().filter(|_| !first_server);
         let adding_server = crate::ui::modal::presented("add-server", adding_server, window, cx);
@@ -345,6 +347,27 @@ impl Render for Root {
                     })
                 };
                 root.child(confirmation("stop", shown, close, cx).leaving(leaving))
+            })
+            .when_some(closing_terminal, |root, (closing, leaving)| {
+                let (closes, cancels) = (self.store.clone(), self.store.clone());
+                let shown = Confirmation::new("Close the terminal?")
+                    .message(format!("“{}” is still running in it.", closing.program))
+                    .answer(
+                        Answer::new("Close", move |_, cx| {
+                            closes.update(cx, |store, cx| {
+                                store.close_terminal_now();
+                                cx.notify();
+                            })
+                        })
+                        .danger(),
+                    );
+                let close = move |_: &mut Window, cx: &mut App| {
+                    cancels.update(cx, |store, cx| {
+                        store.terminals.closing = None;
+                        cx.notify();
+                    })
+                };
+                root.child(confirmation("close-terminal", shown, close, cx).leaving(leaving))
             })
             .when_some(ui_confirm, |root, (asked, leaving)| {
                 let (allows, refuses) = (self.store.clone(), self.store.clone());

@@ -526,6 +526,7 @@ class AppStore(private val context: Context) {
     val rightPanel = RightPanel()
     /** The servers' screens the views show. */
     val screen = ScreenModel()
+    val terminals = TerminalModel()
     /** The pages behind and ahead of this one, for Go Back and Go Forward. */
     val history = PageHistory()
     val linear = Linear()
@@ -558,6 +559,7 @@ class AppStore(private val context: Context) {
         loadPreferences()
         rightPanel.store = this
         screen.store = this
+        terminals.store = this
         sideChats.store = this
         linear.store = this
         ricrac.store = this
@@ -695,6 +697,10 @@ class AppStore(private val context: Context) {
             "screen" -> {
                 val shown = ScreenShown.of(event.obj("screen") ?: EmptyJSON)
                 return { screen.received(shown) }
+            }
+            "terminal" -> {
+                val terminal = TerminalEvent.of(event.obj("terminal") ?: EmptyJSON)
+                return { terminals.received(terminal) }
             }
             "stats_placeholders" -> {
                 val placeholders = ServerStats.Placeholders(event)
@@ -975,6 +981,7 @@ class AppStore(private val context: Context) {
     private fun applyThreads(new: List<ThreadInfo>, serverID: String) {
         val kept = everyThread.filterValues { it.serverID != serverID }.toMutableMap()
         for (thread in new) kept[thread.id] = thread
+        terminals.listed(new)
         replaceThreads(kept)
         openArrivedThreads()
         (selection as? Selection.Thread)?.let { if (anyThread(it.id) == null) openEmptyDraft() }
@@ -986,6 +993,7 @@ class AppStore(private val context: Context) {
     private fun upsert(thread: ThreadInfo) {
         val before = anyThread(thread.id)
         if (before == thread) return
+        terminals.listed(listOf(thread))
         setThread(thread, thread.id)
         openArrivedThreads()
         markOpenThreadSeen()
@@ -1381,6 +1389,18 @@ class AppStore(private val context: Context) {
         if (tab != null && tab.blankNumber == null) rightPanel.open(tab)
         handOff(prompt)
     }
+
+    /** Why the panel can't start a terminal here, when it can't. */
+    val terminalUnavailable: String?
+        get() {
+            val target = panelTarget ?: return null
+            if (target.threadID == null) return "Available once the thread has started."
+            return if (server(target.serverID)?.state == Server.State.Connected) null else "Your server isn't connected."
+        }
+
+    /** The open thread's server keeps terminals, for the panel's Terminal tab. */
+    val showsTerminals: Boolean
+        get() = panelTarget?.let { server(it.serverID)?.terminals } == true
 
     /** The open thread's server can show its screen, in the panel's Screen tab. */
     val showsScreen: Boolean

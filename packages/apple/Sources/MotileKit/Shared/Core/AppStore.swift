@@ -536,6 +536,7 @@ final class AppStore {
     let rightPanel = RightPanel()
     /// The servers' screens the views show.
     let screen = ScreenModel()
+    let terminals = TerminalsModel()
     /// The pages behind and ahead of this one, for Go Back and Go Forward.
     var history = PageHistory()
     @ObservationIgnored var pageCheckPending = false
@@ -567,6 +568,7 @@ final class AppStore {
         loadPreferences()
         rightPanel.store = self
         screen.store = self
+        terminals.store = self
         linear.store = self
         ricrac.store = self
         updater.onFound = { [weak self] asked in self?.showServerUpdates(asked: asked) }
@@ -729,6 +731,9 @@ final class AppStore {
         case "screen":
             let shown = ScreenShown(json: event.object("screen") ?? [:])
             return { [weak self] in self?.screen.received(shown) }
+        case "terminal":
+            let terminal = TerminalEvent(json: event.object("terminal") ?? [:])
+            return { [weak self] in self?.terminals.received(terminal) }
         case "stats_placeholders":
             let placeholders = ServerStats.Placeholders(
                 loading: ServerStats(json: event.object("loading") ?? [:]), unknown: ServerStats(json: event.object("unknown") ?? [:])

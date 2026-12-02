@@ -231,6 +231,8 @@ data class Server(
     val screen: ScreenAvailability? = null,
     /** What its Screen tab shows while it has no desktop and computer use gives it no screen yet. */
     val screenSetup: ScreenSetup? = null,
+    /** It keeps terminals for its threads. */
+    val terminals: Boolean = false,
 ) {
     enum class State(val raw: String) {
         Connecting("connecting"), Connected("connected"), Disconnected("disconnected"), Refused("refused");
@@ -357,6 +359,7 @@ data class Server(
                 computerUse = json.obj("computer_use")?.let(::ComputerUseStatus),
                 screen = info?.obj("screen")?.let(ScreenAvailability::of),
                 screenSetup = json.obj("screen_setup")?.let(::ScreenSetup),
+                terminals = info?.bool("terminals") ?: false,
             )
         }
 
@@ -904,6 +907,8 @@ data class ThreadInfo(
     val side: Boolean = false,
     /** How the agents its agent started are doing, theirs too. */
     val children: ThreadChildren? = null,
+    /** The ids of its terminals its server keeps, in the order they were opened. */
+    val terminals: List<String> = emptyList(),
 ) {
     val isArchived: Boolean get() = archivedAt != null
 
@@ -983,6 +988,7 @@ data class ThreadInfo(
                 parentID = json.obj("parent")?.optionalString("thread_id"),
                 side = json.obj("parent")?.bool("side") == true,
                 children = json.obj("children")?.let(::ThreadChildren),
+                terminals = json.strings("terminals"),
             )
         }
 

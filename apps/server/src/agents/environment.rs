@@ -139,7 +139,7 @@ async fn shell_environment() -> HashMap<String, String> {
     variables
 }
 
-fn login_shell() -> String {
+pub fn login_shell() -> String {
     passwd_field(|entry| entry.pw_shell).filter(|shell| !shell.is_empty()).unwrap_or_else(|| "/bin/sh".to_string())
 }
 
