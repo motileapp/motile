@@ -158,6 +158,7 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.messaging)
     implementation(libs.glance.appwidget)
+    implementation(libs.androidx.work.runtime)
     implementation("org.rustls:rustls-platform-verifier:$verifierVersion")
     debugImplementation(libs.compose.ui.tooling)
     debugImplementation(libs.compose.ui.test.manifest)
