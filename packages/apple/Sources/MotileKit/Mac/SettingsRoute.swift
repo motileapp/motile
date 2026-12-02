@@ -7,13 +7,14 @@ import SwiftUI
 struct SettingsRoute: View {
     let section: SettingsSection
     @AppStorage(MainView.sidebarWidthKey) private var sidebarWidth = 280.0
+    @State private var sidebarDrag: Double?
 
     var body: some View {
         GeometryReader { window in
             let widths = MainView.sidebarWidths(in: Double(window.size.width))
-            let shownWidth = min(widths.upperBound, max(widths.lowerBound, sidebarWidth))
+            let shownWidth = min(widths.upperBound, max(widths.lowerBound, sidebarDrag ?? sidebarWidth))
             SettingsSplit(sidebarWidth: shownWidth) {
-                PaneDivider(width: $sidebarWidth, widths: widths)
+                PaneDivider(width: $sidebarWidth, dragging: $sidebarDrag, widths: widths)
                     .zIndex(1)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
