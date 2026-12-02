@@ -19,7 +19,7 @@ enum ActionState: String {
         case .failure, .timedOut: .circleX
         case .cancelled, .skipped: .ban
         case .running: .loader
-        case .queued: .clock
+        case .queued: .listEnd
         case .waiting: .hourglass
         case .actionRequired: .circleAlert
         case .neutral: .circle
