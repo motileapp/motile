@@ -133,7 +133,7 @@ fun ticking(running: Boolean): Double {
     val now by produceState(Time.now(), running) {
         value = Time.now()
         while (running) {
-            delay(1000)
+            delay(Time.untilNextSecond())
             value = Time.now()
         }
     }

@@ -245,7 +245,7 @@ fun AgentTime(agent: AgentInfo, modifier: Modifier = Modifier) {
         LaunchedEffect(agent.startedAt) {
             while (true) {
                 now = Time.now()
-                delay(1000)
+                delay(Time.untilNextSecond())
             }
         }
         AgentTimeText(Time.elapsed(agent.startedAt, now), palette.process, modifier)

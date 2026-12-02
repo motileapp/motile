@@ -82,6 +82,9 @@ const TICK: Duration = Duration::from_secs(2);
 const UNCONFIRMED_UPDATE: Duration = Duration::from_secs(60);
 /// How often the client is told how far a download is.
 const PROGRESS_EVERY: Duration = Duration::from_millis(200);
+/// How often a thread's agents are sent while they change: many starting at once redraw the
+/// client's list a few times a second, not once for each.
+const AGENTS_EVERY: Duration = Duration::from_millis(100);
 /// Where the images among a server's files are kept while they are shown, in the data folder.
 const SHOWN_FILES: &str = "files";
 /// How many ticks pass between account checks when nobody is waiting for a server.
@@ -205,6 +208,10 @@ enum Input {
     ContinueSettingsSet {
         server_id: String,
         settings: ContinueSettings,
+    },
+    /// The agents of an open thread changed since they were last sent, and may be sent again.
+    AgentsDue {
+        thread_id: String,
     },
     /// The server turned computer use on or off; it says how that goes as it does.
     ComputerUseSet {
@@ -393,6 +400,9 @@ struct OpenThread {
     find: Option<Find>,
     /// Its images and videos, while the client shows them.
     gallery: Option<Vec<Shown>>,
+    /// When its agents were last sent, and whether a change waits to be.
+    agents_sent: Option<Instant>,
+    agents_due: bool,
 }
 
 /// The commands that wait for a fetch, and whether one of them wants every turn back to the first.
@@ -986,6 +996,13 @@ impl Core {
                 let info = info.clone();
                 self.cache.set_server_info(&server_id, &info);
                 self.emit_servers();
+            }
+            Input::AgentsDue { thread_id } => {
+                let Some(open) = self.open.get_mut(&thread_id) else { return };
+                open.agents_due = false;
+                open.agents_sent = Some(Instant::now());
+                let agents = agents_event(&thread_id, &open.agents, &open.threads);
+                self.emit(agents);
             }
             Input::ComputerUseSet { server_id, enabled } => {
                 let Some(server) = self.server_mut(&server_id) else { return };
@@ -2399,11 +2416,29 @@ impl Core {
         }
         open.threads = threads;
         let splice = open.transcript.set_agents(&open.agents, &open.threads);
-        let agents = agents_event(thread_id, &open.agents, &open.threads);
         if let Some(splice) = splice {
             self.emit_rows(thread_id, false, splice);
         }
-        self.emit(agents);
+        self.agents_changed(thread_id);
+    }
+
+    /// Sends the thread's agents, or once `AGENTS_EVERY` has passed since they last were.
+    fn agents_changed(&mut self, thread_id: &str) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let wait = open.agents_sent.map_or(Duration::ZERO, |sent| AGENTS_EVERY.saturating_sub(sent.elapsed()));
+        if wait.is_zero() {
+            open.agents_sent = Some(Instant::now());
+            let agents = agents_event(thread_id, &open.agents, &open.threads);
+            return self.emit(agents);
+        }
+        if std::mem::replace(&mut open.agents_due, true) {
+            return;
+        }
+        let (inputs, thread_id) = (self.inputs.clone(), thread_id.to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
+            let _ = inputs.send(Input::AgentsDue { thread_id });
+        });
     }
 
     /// Tells the clients again of the threads whose agents started the thread's, which show how
@@ -3085,7 +3120,6 @@ impl Core {
                 to_save.extend(&unsaved);
                 self.cache.save_items(thread_id, &to_save, synced);
                 open.saved_at = Instant::now();
-                let agents = agents_changed.then(|| agents_event(thread_id, &open.agents, &open.threads));
                 let restored: Vec<Out> = items.iter().flat_map(|item| open.programs.saved(item)).collect();
                 self.carry_out(thread_id, restored);
                 for splice in merge(splices) {
@@ -3094,8 +3128,8 @@ impl Core {
                 for splice in merge(agent_splices) {
                     self.emit_agent_rows(thread_id, false, splice);
                 }
-                if let Some(agents) = agents {
-                    self.emit(agents);
+                if agents_changed {
+                    self.agents_changed(thread_id);
                 }
             }
             Message::Synced { rev } => {
@@ -5708,6 +5742,8 @@ impl Core {
             left: None,
             find: None,
             gallery: None,
+            agents_sent: None,
+            agents_due: false,
         };
         self.open.insert(thread_id.to_string(), open);
         if let Some(activity) = activity {

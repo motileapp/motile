@@ -1715,6 +1715,9 @@ val Int.grouped: String get() = integers.format(this)
 object Time {
     fun now(): Double = System.currentTimeMillis() / 1000.0
 
+    /** How long until the next whole second, on which every clock that counts seconds ticks, so that they are all redrawn in one frame. */
+    fun untilNextSecond(): Long = 1000 - System.currentTimeMillis() % 1000
+
     /** "now", "5m", "3h", "2d": how long ago, as short as a sidebar needs. */
     fun ago(timestamp: Double, now: Double = now()): String {
         val seconds = max(0.0, now - timestamp)

@@ -210,7 +210,7 @@ private fun MonitoringStrip(thread: ThreadInfo) {
     var now by remember { mutableDoubleStateOf(Time.now()) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(1000)
+            delay(Time.untilNextSecond())
             now = Time.now()
         }
     }

@@ -160,7 +160,7 @@ private final class Demo {
         await expect("sending the first message opens a thread") { store.selectedThread != nil }
         await wait(1.2)
         await shoot("05-working")
-        let streaming = StallMonitor()
+        let streaming = StallMonitor(sampling: output)
         await expect("the turn runs to its end", within: 60) { turnEnded }
         results.append(responsive("a reply streams", streaming))
         await expect("the thread gets a generated title") { store.selectedThread?.title == "Add API Rate Limiting" }
@@ -387,7 +387,7 @@ private final class Demo {
         // pressed change what it shows.
         store.startNewThread()
         store.setAccess(.full)
-        let program = StallMonitor()
+        let program = StallMonitor(sampling: output)
         send("Show the ui bill.")
         await expect("a program streams into the reply and is drawn", within: 60) {
             turnEnded && programViews(ProgramRowView.self).count == 1
@@ -395,7 +395,7 @@ private final class Demo {
         results.append(responsive("a program streams", program))
         await shoot("07-program")
         let shown = programText
-        let using = StallMonitor()
+        let using = StallMonitor(sampling: output)
         if let tip = programViews(SliderView.self).first(where: { $0.label == "Tip" }) {
             let y = tip.bounds.maxY - 8
             tip.onDrag?(.began, CGPoint(x: tip.bounds.width * 0.6, y: y))
@@ -424,11 +424,11 @@ private final class Demo {
         store.setAccess(.full)
         send("Give me a long reply with a lot of code.")
         await wait(0.5)
-        let longStreaming = StallMonitor()
+        let longStreaming = StallMonitor(sampling: output)
         await scrollByHandWhileStreaming()
         await expect("a long reply arrives whole", within: 90) { turnEnded }
         results.append(responsive("a long reply streams", longStreaming))
-        let scrolling = StallMonitor()
+        let scrolling = StallMonitor(sampling: output)
         await scrollTranscript()
         results.append(responsive("a long reply is scrolled", scrolling))
         scrollTranscript(to: 0)
@@ -443,7 +443,7 @@ private final class Demo {
         let huge = store.selectedThread?.id ?? ""
         store.select(.thread(first))
         await wait(1)
-        let opening = StallMonitor()
+        let opening = StallMonitor(sampling: output)
         let began = Date()
         store.select(.thread(huge))
         await expect("the very long thread opens again from the cache, folded") { turnEnded }
@@ -453,7 +453,7 @@ private final class Demo {
         let opened = Int(Date().timeIntervalSince(began) * 1000)
         results.append(responsive("a thread of \(rowCount) rows opens (in \(opened) ms)", opening))
         await wait(0.5)
-        let hugeScrolling = StallMonitor()
+        let hugeScrolling = StallMonitor(sampling: output)
         await scrollTranscript()
         results.append(responsive("a thread of \(rowCount) rows is scrolled", hugeScrolling))
         scrollTranscript(to: 0.5)
@@ -463,14 +463,14 @@ private final class Demo {
         // while six of them work on after the thread's agent has ended its turn.
         store.startNewThread()
         store.rightPanel.open(.agents)
-        let starting = StallMonitor()
+        let starting = StallMonitor(sampling: output)
         send("Ask sixty agents.")
         await expect("sixty agents are started", within: 90) { store.agents.count >= 60 }
         results.append(responsive("sixty agents start", starting))
         await expect("fifty-four of them are done, and six work on", within: 90) {
             store.agents.count { $0.working } == 6 && store.selectedThread?.running == false
         }
-        let working = StallMonitor()
+        let working = StallMonitor(sampling: output)
         await wait(5)
         results.append(responsive("six agents work on with the Agents tab open", working))
         await shoot("09-sixty-agents")
@@ -604,7 +604,8 @@ private final class Demo {
         // fails; the numbers are reported either way.
         let report = monitor.report()
         let verdict = report.longest < 1000 ? "PASS" : "FAIL"
-        return "\(verdict) the window stays responsive while \(what) — longest stall \(report.longest) ms, \(report.slow) of \(report.samples) checks over 50 ms"
+        let stack = report.stack.map { ", the main thread's stack while it stalled in \($0)" } ?? ""
+        return "\(verdict) the window stays responsive while \(what) — longest stall \(report.longest) ms, \(report.slow) of \(report.samples) checks over 50 ms\(stack)"
     }
 
     /// Clicks a group or a fold and waits for its rows to come or go.
@@ -717,15 +718,20 @@ final class StallMonitor: @unchecked Sendable {
         /// How many of the waits were longer than three frames.
         let slow: Int
         let samples: Int
+        /// The file the stacks of a long stall were sampled into, named as in the output folder.
+        let stack: String?
     }
 
+    /// How long the main thread is held before its stack is sampled, once, while it still is.
+    private static let sampledAfter: TimeInterval = 0.5
     private let lock = NSLock()
     private var waits: [Double] = []
     private var stopped = false
+    private var stack: String?
 
     /// The wait ends when the main thread runs the work, not when this thread wakes after it, which
     /// a busy machine can hold back by itself.
-    init() {
+    init(sampling folder: URL) {
         let thread = Thread { [weak self] in
             while let self, !self.isStopped {
                 let asked = Date()
@@ -735,7 +741,10 @@ final class StallMonitor: @unchecked Sendable {
                     reached = Date()
                     ran.signal()
                 }
-                ran.wait()
+                if ran.wait(timeout: .now() + Self.sampledAfter) == .timedOut {
+                    self.sample(into: folder)
+                    ran.wait()
+                }
                 self.record(reached.timeIntervalSince(asked))
                 Thread.sleep(forTimeInterval: 0.01)
             }
@@ -748,6 +757,21 @@ final class StallMonitor: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return stopped
+    }
+
+    /// Samples every thread's stack for a second, the first time the main thread is held.
+    private func sample(into folder: URL) {
+        lock.lock()
+        let first = stack == nil
+        let name = "stall-\(Int(Date().timeIntervalSince1970 * 1000)).txt"
+        if first { stack = name }
+        lock.unlock()
+        guard first else { return }
+        let sampling = Process()
+        sampling.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        let pid = String(ProcessInfo.processInfo.processIdentifier)
+        sampling.arguments = [pid, "1", "-mayDie", "-file", folder.appendingPathComponent(name).path]
+        try? sampling.run()
     }
 
     private func record(_ wait: TimeInterval) {
@@ -764,7 +788,8 @@ final class StallMonitor: @unchecked Sendable {
         return Report(
             longest: Int((waits.max() ?? 0) * 1000),
             slow: waits.filter { $0 > 0.05 }.count,
-            samples: waits.count
+            samples: waits.count,
+            stack: stack
         )
     }
 }

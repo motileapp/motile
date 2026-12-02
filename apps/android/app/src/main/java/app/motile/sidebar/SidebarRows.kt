@@ -137,7 +137,7 @@ object AgoClock {
 private fun everySecond(): Double {
     val now by produceState(Time.now()) {
         while (true) {
-            delay(1000)
+            delay(Time.untilNextSecond())
             value = Time.now()
         }
     }

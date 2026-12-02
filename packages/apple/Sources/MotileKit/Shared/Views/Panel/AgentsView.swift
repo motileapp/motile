@@ -81,10 +81,10 @@ private struct AgentsList: View {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         if let parent { ParentRow(thread: parent) }
-                        ForEach(working) { AgentRow(agent: $0) }
+                        ForEach(working) { AgentRow(agent: $0).equatable() }
                         if !ended.isEmpty {
                             EndedHeader(agents: ended, shown: shown) { showsEnded = !shown }
-                            if shown { ForEach(ended) { AgentRow(agent: $0) } }
+                            if shown { ForEach(ended) { AgentRow(agent: $0).equatable() } }
                         }
                     }
                     .padding(.horizontal, 8)
@@ -160,13 +160,16 @@ private struct EndedHeader: View {
 
 /// An agent: how it is doing, what it is doing or said last, and what it runs on and has spent.
 /// One that works in a thread of its own can be stopped from here.
-private struct AgentRow: View {
+/// Drawn again only when its agent changed: a list of agents is sent whole when any of them does.
+private struct AgentRow: View, Equatable {
     @Environment(AppStore.self) private var store
     let agent: AgentInfo
     @State private var hovered = false
     @Environment(\.surface) private var surface
 
     private var stoppable: Bool { agent.working && agent.threadID != nil }
+
+    static func == (one: AgentRow, other: AgentRow) -> Bool { one.agent == other.agent }
 
     var body: some View {
         Button {
