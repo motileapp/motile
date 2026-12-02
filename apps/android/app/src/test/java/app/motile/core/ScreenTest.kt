@@ -1,9 +1,6 @@
 package app.motile.core
 
 import android.view.KeyEvent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -56,27 +53,6 @@ class ScreenTest {
         assertEquals(listOf(7, 8, 5), units.map { ScreenNAL.type(unit, it) })
         assertEquals(listOf(3, 2, 3), units.map { it.count() })
         assertEquals(listOf(0x65), ScreenNAL.units(unit, from = 12).map { unit[it.first].toInt() })
-    }
-
-    @Test
-    fun theFloatStartsInTheCornerAndKeepsItsShapeInsideItsRoom() {
-        val room = Rect(12f, 60f, 1012f, 700f)
-        val start = ScreenFloatGeometry.start(room, 16f / 10f)
-        assertEquals(Rect(612f, 450f, 1012f, 700f), start)
-        // Dragging the left edge out grows it to the left, its bottom right corner kept.
-        val grown = ScreenFloatGeometry.resized(start, ScreenFloatGeometry.Edges(left = true), Offset(-160f, 0f), 16f / 10f, room)
-        assertEquals(Rect(452f, 350f, 1012f, 700f), grown)
-        // It never gets smaller than the minimum, nor larger than the room.
-        val shrunk = ScreenFloatGeometry.resized(start, ScreenFloatGeometry.Edges(right = true, bottom = true), Offset(-500f, -500f), 16f / 10f, room)
-        assertEquals(Size(240f, 150f), shrunk.size)
-        val huge = ScreenFloatGeometry.resized(start, ScreenFloatGeometry.Edges(top = true), Offset(0f, -2000f), 16f / 10f, room)
-        assertEquals(Size(1000f, 625f), huge.size)
-        // Moved out of the room, it comes back inside.
-        assertEquals(Rect(12f, 60f, 412f, 310f), ScreenFloatGeometry.kept(start.translate(Offset(-2000f, -2000f)), room))
-        // Kept as a part of its room, it comes back where it was in another.
-        val other = Rect(0f, 0f, 500f, 400f)
-        val relative = ScreenFloatGeometry.relative(Rect(0f, 0f, 250f, 200f), other)
-        assertEquals(Rect(12f, 60f, 512f, 380f), ScreenFloatGeometry.absolute(relative, room))
     }
 
     private fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }

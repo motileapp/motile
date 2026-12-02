@@ -408,8 +408,8 @@ impl Render for ScreenPicture {
         let asks = store.screen_asks_to_unlock(&self.server_id) && !failed;
         let showing = screen.as_ref().is_some_and(|screen| screen.status == ScreenStatus::Showing);
         let locked = showing && screen.as_ref().is_some_and(|screen| screen.locked);
-        let interactive = showing && !asks;
-        let focused = self.focus.is_focused(window);
+        // A float is only watched.
+        let interactive = showing && !asks && self.place != ScreenPlace::Float;
         let radius = self.radius();
         let over = self.over(screen.as_ref(), asks, window, cx);
         div()
@@ -425,9 +425,6 @@ impl Render for ScreenPicture {
                 cx.listener(|this, event: &ModifiersChangedEvent, _, cx| this.modifiers_changed(event, cx)),
             )
             .child(self.stage(screen, interactive, cx))
-            .when(focused && interactive, |picture| {
-                picture.child(div().absolute().inset_0().rounded(px(radius)).border_2().border_color(c.ring))
-            })
             .children(over)
             .when(locked && self.place != ScreenPlace::Tab, |picture| {
                 picture.child(div().absolute().left(px(8.)).bottom(px(8.)).child(locked_chip(c.warning)))

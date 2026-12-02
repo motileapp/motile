@@ -9,7 +9,6 @@ struct ScreenPicture: NSViewRepresentable {
     let serverID: String
     let screenSize: CGSize?
     let control: ScreenControl
-    @Binding var focused: Bool
     let input: (JSON) -> Void
 
     func makeNSView(context: Context) -> ScreenPictureView {
@@ -19,10 +18,6 @@ struct ScreenPicture: NSViewRepresentable {
     func updateNSView(_ view: ScreenPictureView, context: Context) {
         view.input = input
         view.screenSize = screenSize
-        view.focusChanged = { focused in
-            guard self.focused != focused else { return }
-            self.focused = focused
-        }
         view.serverID = serverID
     }
 
@@ -34,7 +29,6 @@ struct ScreenPicture: NSViewRepresentable {
 final class ScreenPictureView: NSView {
     private let display = AVSampleBufferDisplayLayer()
     var input: (JSON) -> Void = { _ in }
-    var focusChanged: (Bool) -> Void = { _ in }
     /// The size of the server's screen, which the picture is fitted to.
     var screenSize: CGSize?
     var serverID: String? {
@@ -144,7 +138,6 @@ final class ScreenPictureView: NSView {
 
     override func becomeFirstResponder() -> Bool {
         listen()
-        focusChanged(true)
         return true
     }
 
@@ -156,7 +149,6 @@ final class ScreenPictureView: NSView {
             buttons = 0
             input(["type": "pointer", "x": 0.5, "y": 0.5, "buttons": 0])
         }
-        focusChanged(false)
         return true
     }
 

@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -56,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -73,8 +71,6 @@ import app.motile.composer.AgentBar
 import app.motile.composer.ComposerView
 import app.motile.composer.UnlinkedThreadBar
 import app.motile.core.AppStore
-import app.motile.core.ScreenFloatGeometry
-import app.motile.panel.ScreenFloatLayer
 import app.motile.core.Toast
 import app.motile.core.PanelPage
 import app.motile.core.Project
@@ -161,11 +157,6 @@ fun ThreadScreen(overSidebar: Boolean = true) {
             }
             FindingInChat(Modifier.align(Alignment.TopCenter).padding(top = top + TranscriptView.jumpButtonGap))
             ThreadCorner(Modifier.align(Alignment.TopEnd).padding(top = top + FindBar.gap, start = 14.dp, end = 14.dp))
-            BoxWithConstraints(Modifier.fillMaxSize()) {
-                val margin = ScreenFloatGeometry.MARGIN
-                val bottom = below.asPaddingValues().calculateBottomPadding() + composerHeight
-                ScreenFloatLayer(Rect(margin, top.value + margin, maxWidth.value - margin, (maxHeight - bottom).value - margin))
-            }
         }
     }
     ThreadPrompts(renaming, deleting, endRenaming = { renaming = null }, endDeleting = { deleting = null })
