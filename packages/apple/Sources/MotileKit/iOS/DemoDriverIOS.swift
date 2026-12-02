@@ -13,7 +13,8 @@ import UserNotifications
 ///     continue                          goes on from the open thread of an unlinked server
 ///     type <text>                       writes in the composer
 ///     send                              sends what is written
-///     panel diff|files|agents|close     opens a tab of the panel, or closes the panel
+///     panel diff|files|agents|screen|close  opens a tab of the panel, or closes the panel
+///     panel float|pip                   floats the server's screen over the thread, or shows it in picture in picture
 ///     agent <n>                         opens the nth agent of the agents tab, counting from 0
 ///     child                             opens the first agent's thread that waits for the user
 ///     parent                            goes back from an agent to the thread that started it
@@ -149,6 +150,9 @@ enum DemoDriver {
             case "files": store.rightPanel.open(.files)
             case "agents": store.rightPanel.open(.agents)
             case "media": store.rightPanel.open(.media)
+            case "screen": store.rightPanel.open(.screen)
+            case "float": store.rightPanel.floatScreen()
+            case "pip": store.popOutScreen(from: .tab)
             case "pull request": store.rightPanel.open(.pullRequest)
             case "pull requests": store.rightPanel.open(.pullRequests)
             case "actions": store.rightPanel.open(.actions)

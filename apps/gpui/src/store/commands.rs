@@ -300,6 +300,12 @@ impl Store {
                     _ => PanelTab::Media,
                 });
             }
+            "rightPanel.screen" => {
+                if !self.shows_screen() {
+                    return false;
+                }
+                self.open_tab(PanelTab::Screen);
+            }
             "rightPanel.sideChat" => {
                 if !self.starts_side_chats() {
                     return false;

@@ -75,6 +75,8 @@ sealed interface PanelTab {
     data object Agents : PanelTab
     /** The images and videos of the thread. */
     data object Media : PanelTab
+    /** The screen of the thread's server, live, to watch and control. */
+    data object Screen : PanelTab
     /** The pull request of the branch the thread works on. */
     data object PullRequest : PanelTab
     /** Another pull request of the repository, by its number. */
@@ -109,6 +111,7 @@ sealed interface PanelTab {
             Files -> "files"
             Agents -> "agents"
             Media -> "media"
+            Screen -> "screen"
             PullRequest -> "pull_request"
             is PullRequestNumber -> "pull_request:$number"
             PullRequests -> "pull_requests"
@@ -134,6 +137,7 @@ sealed interface PanelTab {
             Files -> "Files"
             Agents -> "Agents"
             Media -> "Media"
+            Screen -> "Screen"
             PullRequest -> "Pull Request"
             is PullRequestNumber -> "PR #$number"
             PullRequests -> "Pull Requests"
@@ -162,6 +166,7 @@ sealed interface PanelTab {
             Linear -> 'i'
             Ricrac -> 'r'
             Media -> 'm'
+            Screen -> 'c'
             else -> null
         }
 
@@ -171,6 +176,7 @@ sealed interface PanelTab {
             Files -> Symbol.Folder
             Agents -> Symbol.Bot
             Media -> Symbol.Images
+            Screen -> Symbol.Monitor
             PullRequest, is PullRequestNumber, PullRequests -> Symbol.GitPullRequest
             Actions, is ActionRun -> Symbol.CirclePlay
             Linear, is LinearIssue -> Symbol.Linear
@@ -186,6 +192,7 @@ sealed interface PanelTab {
             Files -> mapOf("tab" to "files")
             Agents -> mapOf("tab" to "agents")
             Media -> mapOf("tab" to "media")
+            Screen -> mapOf("tab" to "screen")
             PullRequest -> mapOf("tab" to "pull_request")
             PullRequests -> mapOf("tab" to "pull_requests")
             Actions -> mapOf("tab" to "actions")
@@ -207,6 +214,7 @@ sealed interface PanelTab {
             "files" -> Files
             "agents" -> Agents
             "media" -> Media
+            "screen" -> Screen
             "pull_request" -> PullRequest
             "pull_requests" -> PullRequests
             "actions" -> Actions
@@ -276,7 +284,7 @@ data class PanelTabs(
 object LauncherOrder {
     val default: List<PanelTab> = listOf(
         PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Files, PanelTab.Diff, PanelTab.PullRequest, PanelTab.PullRequests, PanelTab.Actions,
-        PanelTab.Linear, PanelTab.Ricrac, PanelTab.Media,
+        PanelTab.Linear, PanelTab.Ricrac, PanelTab.Media, PanelTab.Screen,
     )
 
     /** The saved order without the ids it doesn't know, and with the rows it lacks after the ones they follow by default. */
@@ -376,6 +384,7 @@ class RightPanel {
                 if (tabs.active?.blankNumber != null) askLauncherFocus()
             }
             if (old && !value && heldKeyboard) store?.focusComposer()
+            if (old && !value && tabs.active == PanelTab.Screen) floatScreen()
         }
 
     /** Something in the panel has the focus. The panel's screen says. */
@@ -465,6 +474,7 @@ class RightPanel {
 
     /** Shows the tab, opening it and the panel when they aren't. It takes the place of the blank tab it is opened from. */
     fun open(tab: PanelTab) {
+        if (tab == PanelTab.Screen) key?.let { store?.screen?.closeFloat(it) }
         change { tabs ->
             val list = tabs.tabs.toMutableList()
             val blank = list.indexOfFirst { it == tabs.active && it.blankNumber != null }.takeIf { it >= 0 }
@@ -476,6 +486,19 @@ class RightPanel {
             tabs.copy(tabs = list, active = tab)
         }
         isOpen = true
+    }
+
+    /** Moves the server's screen from its tab to a box floating over the thread. The panel goes with it when that was all it had. */
+    fun floatScreen() {
+        val key = key ?: return
+        removeScreen()
+        store?.screen?.openFloat(key)
+    }
+
+    /** Takes the server's screen out of the panel, to be shown elsewhere. */
+    fun removeScreen() {
+        close(PanelTab.Screen)
+        if (isOpen && tabs.isBlank) isOpen = false
     }
 
     /** A thread with a pull request is most likely looked into for it, so a panel that opens on its blank tab shows it. */

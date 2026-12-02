@@ -25,6 +25,8 @@ use crate::panel::pull_request::PullRequestView;
 use crate::panel::pull_request_list::PullRequestListView;
 use crate::panel::ricrac::RicracView;
 use crate::panel::side_chat::SideChatView;
+use crate::screen::picture::ScreenPicture;
+use crate::store::screen::ScreenPlace;
 use crate::store::{ComposerScope, Store};
 use crate::theme::{self, Colors, ControlSize, IconSize, Layer, Radius, Surface, TextSize, colors};
 use crate::transcript::kit::dashed_outline;
@@ -81,6 +83,8 @@ pub struct RightPanelView {
     media: Option<(String, Entity<MediaView>)>,
     /// The side chat tab that shows.
     side_chat: Option<Entity<SideChatView>>,
+    /// The screen tab's picture, while it shows.
+    screen: Option<Entity<ScreenPicture>>,
     /// The thread the core sends the images and videos of, while its media tab shows.
     gallery_watched: Option<String>,
     line_comment: Option<Entity<LineCommentSheet>>,
@@ -283,6 +287,10 @@ fn launch_rows(store: &Store, target: &PanelTarget) -> Vec<LaunchRow> {
                 PanelTab::Linear => ("linear", linear_title, 0, linear_unavailable.clone()),
                 PanelTab::Ricrac => ("ricrac", ricrac_title, 0, ricrac_unavailable.clone()),
                 PanelTab::Media => ("images", "Media", 0, None),
+                PanelTab::Screen => {
+                    let connected = store.server(Some(&target.server_id)).is_some_and(|server| server.connected());
+                    ("monitor", "Screen", 0, (!connected).then(|| "Your server isn't connected.".to_string()))
+                }
                 _ => return None,
             };
             Some(LaunchRow { tab, symbol, title, count, reason })
@@ -328,6 +336,7 @@ impl RightPanelView {
         cx.observe(&store, |this, _, cx| {
             this.pause_hidden_videos(cx);
             this.follow_gallery(cx);
+            this.follow_screen(cx);
             cx.notify()
         })
         .detach();
@@ -355,6 +364,7 @@ impl RightPanelView {
             ricrac: None,
             media: None,
             side_chat: None,
+            screen: None,
             gallery_watched: None,
             line_comment: None,
             tab_inset: None,
@@ -1676,6 +1686,87 @@ impl RightPanelView {
         });
     }
 
+    /// The thread's server's screen, under a bar with its name and the buttons that take it
+    /// elsewhere.
+    fn screen_tab(&mut self, target: &PanelTarget, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let server_id = target.server_id.clone();
+        let picture = match &self.screen {
+            Some(picture) if picture.read(cx).server_id() == server_id => picture.clone(),
+            _ => {
+                let store = self.store.clone();
+                let picture = cx.new(|cx| ScreenPicture::new(store, server_id.clone(), ScreenPlace::Tab, window, cx));
+                self.screen = Some(picture.clone());
+                picture
+            }
+        };
+        let store = self.store.read(cx);
+        let name = store.server(Some(&server_id)).map_or("Server".to_string(), |server| server.short_name.clone());
+        let locked = store.screens.shown.get(&server_id).is_some_and(|shown| shown.locked);
+        let available = store.screen_unavailable(&server_id).is_none();
+        let act = |run: fn(&mut Store, &mut Context<Store>)| {
+            let store = self.store.clone();
+            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                store.update(cx, |store, cx| {
+                    run(store, cx);
+                    cx.notify();
+                })
+            }
+        };
+        let content = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(BAR_GAP))
+            .child(icons::symbol("monitor", IconSize::Sm).text_color(c.muted_foreground))
+            .child(
+                div()
+                    .min_w_0()
+                    .pl(px(3.))
+                    .text_size(TextSize::Xs)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c.foreground)
+                    .truncate()
+                    .child(name),
+            )
+            .when(locked, |content| {
+                content.child(div().pl(px(6.)).child(crate::screen::picture::locked_chip(c.warning)))
+            })
+            .child(div().flex_1())
+            .when(available, |content| {
+                content
+                    .child(
+                        ActionButton::icon("screen-float", "picture-in-picture-2", "Float")
+                            .on_click(act(|store, _| store.float_screen())),
+                    )
+                    .when(crate::screen::window::can_pop_out(window), |content| {
+                        content.child(
+                            ActionButton::icon("screen-pop-out", "square-arrow-out-up-right", "Pop out")
+                                .on_click(act(|store, cx| store.pop_out_screen(ScreenPlace::Tab, cx))),
+                        )
+                    })
+            });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(Self::bar(content, cx))
+            .child(div().flex_1().min_h_0().child(picture))
+            .into_any_element()
+    }
+
+    /// Lets go of the screen tab's picture once the tab doesn't show, which stops the screen
+    /// unless another place shows it.
+    fn follow_screen(&mut self, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let shows = store.right_panel.is_open && store.panel_tabs().active == Some(PanelTab::Screen);
+        let server_id = store.panel_target().map(|target| target.server_id).filter(|_| shows);
+        if self.screen.as_ref().is_some_and(|picture| Some(picture.read(cx).server_id()) != server_id.as_deref()) {
+            self.screen = None;
+        }
+    }
+
     /// The side chat the tab shows, with its transcript and its composer.
     fn side_chat_tab(&mut self, thread_id: String, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let view = match &self.side_chat {
@@ -2350,6 +2441,8 @@ impl Render for RightPanelView {
             self.agents_surface(cx)
         } else if active == Some(PanelTab::Media) && target.is_some() {
             self.media_tab(cx)
+        } else if let Some(target) = target.as_ref().filter(|_| active == Some(PanelTab::Screen)) {
+            self.screen_tab(target, window, cx)
         } else if let Some(thread_id) = side_chat.filter(|_| target.is_some()) {
             self.side_chat_tab(thread_id, window, cx)
         } else if let Some(reason) = unavailable {
@@ -2362,6 +2455,7 @@ impl Render for RightPanelView {
                 Some(PanelTab::Change { turn, path }) => self.change_surface(&target, &turn, &path, window, cx),
                 Some(PanelTab::Agents) => self.agents_surface(cx),
                 Some(PanelTab::Media) => self.media_tab(cx),
+                Some(PanelTab::Screen) => self.screen_tab(&target, window, cx),
                 Some(tab @ PanelTab::PullRequest) => self.pull_request_tab(tab, None, window, cx),
                 Some(tab @ PanelTab::PullRequestNumber(number)) => self.pull_request_tab(tab, Some(number), window, cx),
                 Some(PanelTab::PullRequests) => self.pull_request_list_tab(window, cx),

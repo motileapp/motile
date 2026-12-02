@@ -140,6 +140,9 @@ extension AppStore {
         case "rightPanel.files", "rightPanel.agents", "rightPanel.media":
             guard panelUnavailable == nil else { return false }
             rightPanel.open(command == "rightPanel.files" ? .files : command == "rightPanel.agents" ? .agents : .media)
+        case "rightPanel.screen":
+            guard showsScreen else { return false }
+            rightPanel.open(.screen)
         case "rightPanel.sideChat":
             guard startsSideChats else { return false }
             startSideChat()

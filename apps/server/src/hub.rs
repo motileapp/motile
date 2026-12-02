@@ -50,6 +50,7 @@ use crate::mcp::{self, McpAccess};
 use crate::media::{self, MediaStore};
 use crate::pricing::{self, Prices};
 use crate::ricrac::Ricrac;
+use crate::screen::Screen;
 use crate::sign_in::SignIns;
 use crate::store::{Continuation, Purpose, Session, Store, StoredProject, StoredThread, StoredWorktree, TitleSource};
 use crate::ui_lookups::Lookups;
@@ -185,6 +186,7 @@ pub struct Hub {
     update: std::sync::Mutex<Option<ServerUpdate>>,
     backup: std::sync::Mutex<Option<BackupState>>,
     computer_use: Arc<ComputerUse>,
+    screen: Arc<Screen>,
     /// What the models cost at the API's prices, as last fetched.
     prices: std::sync::Mutex<Prices>,
     /// What the agents' accounts had used of their plans, and when that was read.
@@ -467,6 +469,11 @@ impl Hub {
         let git = std::sync::Mutex::default();
         let (children_changed, children_changes) = mpsc::unbounded_channel();
         let (children_told, _) = broadcast::channel(UPDATES_BUFFER);
+        let computer_use = ComputerUse::new(
+            computer_use_folder,
+            &environment.variables,
+            store.setting(COMPUTER_USE).is_some_and(|value| value == "true"),
+        );
         Ok(Arc::new(Self {
             children_changed,
             children_told,
@@ -491,11 +498,8 @@ impl Hub {
             closing: AtomicBool::new(false),
             update: std::sync::Mutex::default(),
             backup: std::sync::Mutex::default(),
-            computer_use: ComputerUse::new(
-                computer_use_folder,
-                &environment.variables,
-                store.setting(COMPUTER_USE).is_some_and(|value| value == "true"),
-            ),
+            screen: Screen::new(computer_use.clone()),
+            computer_use,
             prices: std::sync::Mutex::new(
                 store.setting(PRICES).and_then(|prices| serde_json::from_str(&prices).ok()).unwrap_or_default(),
             ),
@@ -795,6 +799,7 @@ impl Hub {
             update: *self.update.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
             backup: self.backup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
             computer_use: Some(self.computer_use.info()),
+            screen: self.screen.info(),
             all_servers: Some(self.all_servers()),
         }
     }
@@ -1184,6 +1189,23 @@ impl Hub {
                 hub.send_mcp_setups().await;
             }
         });
+    }
+
+    /// Keeps whether the screen can be shown current, and tells every client when it changes.
+    pub fn keep_screen_checked(self: &Arc<Self>) {
+        self.screen.keep_checking();
+        let mut changes = self.screen.changes();
+        let hub = Arc::downgrade(self);
+        tokio::spawn(async move {
+            while changes.changed().await.is_ok() {
+                let Some(hub) = hub.upgrade() else { return };
+                hub.announce_server();
+            }
+        });
+    }
+
+    pub fn screen(&self) -> Arc<Screen> {
+        self.screen.clone()
     }
 
     /// Lets the agents see and use the apps on the server's screen: those started from now on, and

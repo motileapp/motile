@@ -12,6 +12,7 @@ pub mod identity;
 pub mod media;
 pub mod relay;
 pub mod resets;
+pub mod screen;
 pub mod search;
 pub mod select;
 pub mod skills;

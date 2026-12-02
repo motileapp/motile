@@ -10,7 +10,11 @@ final class PanelLauncherOrderTests: XCTestCase {
 
     func testDropsWhatIsUnknownAndAddsWhatIsNewInItsPlace() {
         let loaded = PanelLauncherOrder.loaded(["diff", "gone", "agents", "diff", "ricrac", "files"])
-        XCTAssertEqual(loaded, [.diff, .pullRequest, .pullRequests, .actions, .linear, .agents, .newSideChat, .ricrac, .media, .files])
+        XCTAssertEqual(loaded, [.diff, .pullRequest, .pullRequests, .actions, .linear, .agents, .newSideChat, .ricrac, .media, .screen, .files])
+    }
+
+    func testEachDefaultRowHasItsLetter() {
+        XCTAssertEqual(String(PanelLauncherOrder.defaults.compactMap(\.launcherKey)), "asfdplwirmc")
     }
 
     func testMovesARowAmongTheShownOnes() {

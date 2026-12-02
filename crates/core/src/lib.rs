@@ -33,6 +33,7 @@ pub mod outbox;
 pub mod pull_request;
 pub mod render;
 pub mod ricrac;
+pub mod screen;
 pub mod search;
 pub mod server_stats;
 pub mod skills;

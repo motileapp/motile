@@ -227,6 +227,8 @@ data class Server(
     val sync: ServerSync? = null,
     /** Null for a server that can't give its agents its screen. */
     val computerUse: ComputerUseStatus? = null,
+    /** Null for a server that can't show its screen. */
+    val screen: ScreenAvailability? = null,
 ) {
     enum class State(val raw: String) {
         Connecting("connecting"), Connected("connected"), Disconnected("disconnected"), Refused("refused");
@@ -351,6 +353,7 @@ data class Server(
                 update = info?.obj("update")?.let { ServerUpdate(it, version) },
                 sync = json.obj("sync")?.let(::ServerSync),
                 computerUse = json.obj("computer_use")?.let(::ComputerUseStatus),
+                screen = info?.obj("screen")?.let(ScreenAvailability::of),
             )
         }
 
@@ -374,6 +377,27 @@ data class ComputerUseStatus(
     val problem: String?,
 ) {
     constructor(json: JSON) : this(json.bool("enabled"), json.optionalString("problem"))
+}
+
+/** Whether a server can show its screen, and what keeps it from it. */
+sealed interface ScreenAvailability {
+    /** `lockScreen` when a Mac's lock screen can be shown and unlocked too. */
+    data class Ready(val lockScreen: Boolean) : ScreenAvailability
+    /** The macOS permissions its program still needs. */
+    data class NeedsPermissions(val accessibility: Boolean, val screenRecording: Boolean) : ScreenAvailability
+    data class Unavailable(val message: String) : ScreenAvailability
+
+    companion object {
+        fun of(json: JSON): ScreenAvailability {
+            val state = json.obj("state") ?: EmptyJSON
+            return when (state.string("state")) {
+                "ready" -> Ready(state.bool("lock_screen"))
+                "needs_permissions" -> NeedsPermissions(state.bool("accessibility"), state.bool("screen_recording"))
+                "unavailable" -> Unavailable(state.string("message"))
+                else -> Unavailable("Update Motile to see this server's screen.")
+            }
+        }
+    }
 }
 
 /** What a server keeps of the account's other servers' threads, as the core says it. */

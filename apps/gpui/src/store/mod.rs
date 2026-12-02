@@ -20,6 +20,7 @@ mod projects;
 pub mod pull_requests;
 mod questions;
 pub mod ricrac;
+pub mod screen;
 pub mod server_stats;
 pub mod settings;
 pub mod shortcuts;
@@ -346,6 +347,7 @@ pub struct Store {
     pub servers: Vec<Server>,
     server_updates: HashMap<String, ServerUpdate>,
     pub server_stats: server_stats::ServerStats,
+    pub screens: screen::Screens,
     /// The folders the user added. "No project" of each server is in `no_projects`.
     pub projects: Vec<Project>,
     /// The project of each server that threads start in without one, in the servers' order.
@@ -489,6 +491,7 @@ impl Store {
         );
         let linear = linear::Linear::kept(&prefs);
         let ricrac = ricrac::Ricrac::kept(&prefs);
+        let screens = screen::Screens::new(&prefs, cx);
         let mut store = Self {
             bridge: None,
             answers: HashMap::new(),
@@ -538,6 +541,7 @@ impl Store {
             servers: Vec::new(),
             server_updates: HashMap::new(),
             server_stats: server_stats::ServerStats::default(),
+            screens,
             projects: Vec::new(),
             no_projects: Vec::new(),
             threads: HashMap::new(),
@@ -650,6 +654,7 @@ impl Store {
             Ok((bridge, mut events)) => {
                 self.bridge = Some(bridge);
                 self.notifier = crate::notifier::Notifier::start(cx);
+                self.start_screens(cx);
                 self._events = Some(cx.spawn(async move |this, cx| {
                     while let Some(first) = events.next().await {
                         // Whatever else has arrived by now is applied in the same update.
@@ -845,6 +850,7 @@ impl Store {
             }
             Event::ServerStats { server_id, stats } => self.apply_server_stats(server_id, stats),
             Event::StatsPlaceholders { .. } => {}
+            Event::Screen { screen } => self.apply_screen(screen),
             Event::ServerUpdate { server_id, received, total, waiting } => {
                 let Some(update) = self.server_updates.get_mut(&server_id) else { return };
                 if waiting {

@@ -50,7 +50,7 @@ pub async fn screen(runtime: &Path, path: &str) -> anyhow::Result<Screen> {
 
 /// The variables of a signed-in X11 desktop of this user: the server's own, when it was started
 /// from one, or those of a process of the desktop's.
-fn desktop() -> Option<Vec<(String, String)>> {
+pub fn desktop() -> Option<Vec<(String, String)>> {
     let own: HashMap<String, String> = std::env::vars().collect();
     std::iter::once(own).chain(processes_of_this_user()).find_map(|variables| desktop_of(&variables, x11_display_runs))
 }

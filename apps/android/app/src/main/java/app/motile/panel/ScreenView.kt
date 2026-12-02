@@ -1,0 +1,260 @@
+package app.motile.panel
+
+import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
+import android.util.Rational
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import app.motile.LocalStore
+import app.motile.core.AppStore
+import app.motile.core.ScreenAvailability
+import app.motile.core.ScreenCredentials
+import app.motile.core.ScreenPlace
+import app.motile.core.ScreenShown
+import app.motile.core.Server
+import app.motile.platform.Symbol
+import app.motile.theme.ControlSize
+import app.motile.theme.LocalPalette
+import app.motile.theme.Opacity
+import app.motile.theme.TextSize
+import app.motile.theme.at
+import app.motile.theme.iconSize
+import app.motile.ui.ActionButton
+import app.motile.ui.ButtonVariant
+import app.motile.ui.Card
+import app.motile.ui.Chip
+import app.motile.ui.GlassButton
+import app.motile.ui.GlassSize
+import app.motile.ui.Icon
+import app.motile.ui.InputField
+import app.motile.ui.Text
+import app.motile.ui.sharing
+import kotlin.math.ceil
+
+/** What the views that show a server's screen hand to the picture they hold. */
+class ScreenControl {
+    /** Shows the screen's keyboard to type on the server, or puts it away. */
+    var toggleKeyboard: () -> Unit = {}
+}
+
+/** The Screen tab: the thread's server's screen, live, to watch and to control. */
+@Composable
+fun ScreenSurface(target: PanelTarget) {
+    val store = LocalStore.current
+    val server = store.server(target.serverID)
+    val control = remember { ScreenControl() }
+    Column(Modifier.fillMaxSize()) {
+        PanelBar {
+            Icon(Symbol.Monitor, iconSize(text = TextSize.Xs), color = LocalPalette.current.mutedForeground)
+            Text(server?.shortName ?: "Server", Modifier.padding(start = 3.dp), size = TextSize.Xs, weight = FontWeight.Medium, maxLines = 1)
+            if (store.screen.shown[target.serverID]?.locked == true) {
+                Chip("Locked", Modifier.padding(start = 6.dp), icon = Symbol.Lock, tone = LocalPalette.current.warning, compact = true)
+            }
+            Spacer(Modifier.weight(1f))
+            if (ScreenBody.unavailable(server) == null) ScreenButtons(ScreenPlace.Tab, target.serverID, control)
+        }
+        // The screen's keyboard leaves the picture the room above it.
+        Box(Modifier.weight(1f).imePadding()) { ScreenBody(target.serverID, ScreenPlace.Tab, control) }
+    }
+}
+
+/** The buttons that take the screen elsewhere, and the one that shows the keyboard: in the tab's bar, or on the float's glass. */
+@Composable
+fun ScreenButtons(place: ScreenPlace, serverID: String, control: ScreenControl) {
+    val store = LocalStore.current
+    val popOut = rememberPictureInPicture(serverID)
+    val buttons = buildList<Triple<Symbol, String, () -> Unit>> {
+        add(Triple(Symbol.Keyboard, "Keyboard") { control.toggleKeyboard() })
+        if (place == ScreenPlace.Tab) add(Triple(Symbol.PictureInPicture2, "Float") { store.rightPanel.floatScreen() })
+        if (place == ScreenPlace.Float) add(Triple(Symbol.PanelRight, "Back to panel") { store.rightPanel.open(PanelTab.Screen) })
+        if (popOut != null) add(Triple(Symbol.SquareArrowOutUpRight, "Picture in picture", popOut))
+        if (place == ScreenPlace.Float) add(Triple(Symbol.X, "Close") { store.panelTarget?.key?.let(store.screen::closeFloat) })
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        buttons.forEachIndexed { index, (symbol, help, action) ->
+            if (place == ScreenPlace.Float) {
+                GlassButton(symbol, help, action, bare = true, size = GlassSize.Compact, symbolSize = ControlSize.Regular.symbol)
+            } else {
+                ActionButton(icon = symbol, help = help, margin = sharing(panelBarGap, index, buttons.size), onClick = action)
+            }
+        }
+    }
+}
+
+/** Puts the server's screen in the system's picture in picture, above other apps, when the device has it. */
+@Composable
+private fun rememberPictureInPicture(serverID: String): (() -> Unit)? {
+    val store = LocalStore.current
+    val activity = LocalActivity.current ?: return null
+    if (!activity.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return null
+    return {
+        val size = store.screen.shown[serverID]?.size
+        // Android takes shapes from 1:2.39 to 2.39:1.
+        val ratio = size?.let { (it.width / it.height).coerceIn(1 / 2.39f, 2.39f) } ?: (16f / 10f)
+        val params = PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).toInt(), 1000)).build()
+        store.screen.pictureInPicture = serverID
+        if (!runCatching { activity.enterPictureInPictureMode(params) }.getOrDefault(false)) store.screen.pictureInPicture = null
+    }
+}
+
+/** The screen where it is shown, or why it can't be. */
+@Composable
+fun ScreenBody(serverID: String, place: ScreenPlace, control: ScreenControl) {
+    val store = LocalStore.current
+    val reason = ScreenBody.unavailable(store.server(serverID))
+    if (reason != null) return PanelMessage(reason)
+    ScreenStage(serverID, place, control)
+}
+
+object ScreenBody {
+    /** Why the server's screen can't be shown, when it can't. */
+    fun unavailable(server: Server?): String? {
+        if (server == null || server.state != Server.State.Connected) return "Your server isn't connected."
+        return when (val screen = server.screen) {
+            null -> "${server.shortName} can't show its screen."
+            is ScreenAvailability.Ready -> null
+            is ScreenAvailability.NeedsPermissions -> {
+                val needed = listOfNotNull("Screen Recording".takeIf { screen.screenRecording }, "Accessibility".takeIf { screen.accessibility })
+                "Motile needs ${needed.joinToString(" and ")} in System Settings > Privacy & Security on ${server.shortName} to show its screen."
+            }
+            is ScreenAvailability.Unavailable -> screen.message
+        }
+    }
+}
+
+/** The picture of the screen, watched while it is in view, at its size in pixels, with what the server says over it. */
+@Composable
+fun ScreenStage(serverID: String, place: ScreenPlace, control: ScreenControl) {
+    val store = LocalStore.current
+    val screen = store.screen
+    val palette = LocalPalette.current
+    val shown = screen.shown[serverID]
+    val viewer = remember { Any() }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    // In steps, so a view being resized doesn't ask for every size it passes.
+    val pixels = IntSize(ceil(size.width / STEP).toInt() * STEP.toInt(), ceil(size.height / STEP).toInt() * STEP.toInt())
+    val visible = place != ScreenPlace.Tab || store.rightPanel.isOpen
+    DisposableEffect(serverID, pixels, visible) {
+        if (visible && pixels.width > 0 && pixels.height > 0) {
+            screen.watch(viewer, serverID, pixels, background = place == ScreenPlace.PictureInPicture)
+        } else {
+            screen.unwatch(viewer)
+        }
+        onDispose { screen.unwatch(viewer) }
+    }
+    val asks = screen.asksToUnlock(serverID) && shown?.status != ScreenShown.Status.Failed
+    val controls = place != ScreenPlace.PictureInPicture && shown?.status == ScreenShown.Status.Showing && !asks
+    val focused = screen.keys == viewer
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(palette.background)
+            .onSizeChanged { size = it },
+    ) {
+        ScreenPicture(serverID, viewer, shown?.size, control, controls)
+        if (focused) Box(Modifier.fillMaxSize().border(2.dp, palette.ring))
+        when {
+            asks -> BoxWithConstraints(Modifier.fillMaxSize().background(palette.overlay.at(Opacity.Overlay))) {
+                // A float may be shorter than the form, which then scrolls.
+                val room = maxHeight
+                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = room).padding(12.dp), contentAlignment = Alignment.Center) {
+                        ScreenUnlockForm(serverID, refused = screen.lockAsks[serverID] == true)
+                    }
+                }
+            }
+            shown == null || shown.status == ScreenShown.Status.Connecting || shown.status == ScreenShown.Status.NeedsUnlock -> PanelLoading()
+            shown.status == ScreenShown.Status.Failed -> Column(
+                Modifier.fillMaxSize().background(palette.background).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(shown.message ?: "The screen can't be shown.", size = TextSize.Xs, color = palette.mutedForeground, align = TextAlign.Center)
+                if (place != ScreenPlace.PictureInPicture) ActionButton("Try again", Symbol.RotateCw) { screen.retry(serverID) }
+            }
+        }
+        if (place != ScreenPlace.Tab && shown?.locked == true && shown.status == ScreenShown.Status.Showing) {
+            Chip("Locked", Modifier.align(Alignment.BottomStart).padding(8.dp), icon = Symbol.Lock, tone = palette.warning, compact = true)
+        }
+    }
+}
+
+private const val STEP = 64f
+
+/** Asks for the Mac's user and password to unlock its lock screen. */
+@Composable
+private fun ScreenUnlockForm(serverID: String, refused: Boolean) {
+    val store = LocalStore.current
+    val palette = LocalPalette.current
+    var user by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val passwordFocus = remember { FocusRequester() }
+    LaunchedEffect(serverID) { user = ScreenCredentials.load(serverID)?.user ?: "" }
+    val unlock = {
+        if (user.isNotEmpty() && password.isNotEmpty()) {
+            store.screen.unlock(serverID, user, password)
+            password = ""
+        }
+    }
+    Card(Modifier.widthIn(max = 280.dp).fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Symbol.Lock, iconSize(text = TextSize.Sm))
+                Text("${store.server(serverID)?.shortName ?: "The server"} is locked", size = TextSize.Sm, weight = FontWeight.SemiBold, maxLines = 1)
+            }
+            InputField(
+                "User", user, { user = it },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), onSubmit = { runCatching { passwordFocus.requestFocus() } },
+            )
+            InputField(
+                "Password", password, { password = it }, secure = true, focusRequester = passwordFocus,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), onSubmit = unlock,
+            )
+            if (refused) Text("Wrong user or password", size = TextSize.Xs, color = palette.destructive)
+            ActionButton("Unlock", Symbol.LockOpen, variant = ButtonVariant.Primary, fills = true, disabled = user.isEmpty() || password.isEmpty(), onClick = unlock)
+        }
+    }
+}
+
+/** Whether the open thread shows its server's screen in a box over the thread. */
+val AppStore.showsScreenFloat: Boolean
+    get() = showsScreen && screen.float(panelTarget?.key) != null
+
+/** All the window shows in the system's picture in picture: the server's screen, only watched. */
+@Composable
+fun ScreenPictureInPicture(serverID: String) {
+    val control = remember { ScreenControl() }
+    ScreenBody(serverID, ScreenPlace.PictureInPicture, control)
+}

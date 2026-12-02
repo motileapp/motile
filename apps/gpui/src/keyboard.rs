@@ -55,6 +55,10 @@ fn handle(store: &Entity<Store>, event: &KeystrokeEvent, window: &mut Window, cx
         record(store, &event.keystroke, cx);
         return true;
     }
+    // The server's screen takes every key while it has the keyboard.
+    if let Some(taken) = crate::screen::picture::take_key(&event.keystroke, window, cx) {
+        return taken;
+    }
     let state = store.read(cx);
     if state.viewing.is_some() || crate::ui::modal::is_open(cx) || crate::ui::menu::is_open(cx) {
         return false;
@@ -185,6 +189,26 @@ fn key_down() -> Option<objc2::rc::Retained<objc2_app_kit::NSEvent>> {
     (event.r#type() == NSEventType::KeyDown).then_some(event)
 }
 
+/// The key of the system's event being handled, with its device's modifier flags, unless the dev
+/// driver sent it: only the Mac's events say which key it is by its place.
+#[cfg(target_os = "macos")]
+pub fn system_key() -> Option<(u16, u64)> {
+    use objc2_app_kit::{NSApplication, NSEventType};
+    if SYNTHETIC.get() {
+        return None;
+    }
+    let main = objc2::MainThreadMarker::new()?;
+    let event = NSApplication::sharedApplication(main).currentEvent()?;
+    let kind = event.r#type();
+    let key = kind == NSEventType::KeyDown || kind == NSEventType::KeyUp || kind == NSEventType::FlagsChanged;
+    key.then(|| (event.keyCode(), event.modifierFlags().0 as u64))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn system_key() -> Option<(u16, u64)> {
+    None
+}
+
 /// The press as the rules name it: by the key's place and the layout's letters, as the Mac app's
 /// `KeyNames` does, when the system's event is at hand; else as GPUI names it.
 pub fn press_of(keystroke: &Keystroke) -> Option<KeyPress> {
@@ -206,7 +230,7 @@ pub fn press_of(keystroke: &Keystroke) -> Option<KeyPress> {
 }
 
 /// Whether the key being handled is the system repeating a held key.
-fn is_repeat() -> bool {
+pub fn is_repeat() -> bool {
     #[cfg(target_os = "macos")]
     return key_down().is_some_and(|event| event.isARepeat());
     #[cfg(not(target_os = "macos"))]

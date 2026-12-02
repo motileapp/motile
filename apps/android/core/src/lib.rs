@@ -2,13 +2,14 @@
 //! the C functions of `motile_core::ffi`. Events wait in a queue that the app's event thread
 //! takes them from, one `next` at a time, so that no thread of the core calls into Java.
 
+use std::collections::HashSet;
 use std::ffi::{CStr, CString, c_char, c_void};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel};
 use std::sync::{Mutex, OnceLock};
 
 use jni::EnvUnowned;
 use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::{JClass, JObject, JString};
+use jni::objects::{JByteArray, JClass, JObject, JString};
 
 struct Queue {
     sender: Sender<String>,
@@ -81,6 +82,109 @@ pub extern "system" fn Java_app_motile_core_Native_next<'caller>(
     env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
         let event = events().receiver.lock().ok().and_then(|receiver| receiver.recv().ok()).unwrap_or_default();
         JString::from_str(env, event)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Frames of watched screens wait here for the app's screen thread, which takes them one
+/// `screenNext` at a time. When it falls behind, frames are dropped until a keyframe, which is
+/// asked for at once.
+struct Frames {
+    sender: SyncSender<Vec<u8>>,
+    receiver: Mutex<Receiver<Vec<u8>>>,
+    /// The servers a frame was dropped of, until their next keyframe.
+    gapped: Mutex<HashSet<String>>,
+}
+
+static FRAMES: OnceLock<Frames> = OnceLock::new();
+const FRAMES_WAITING: usize = 30;
+
+fn frames() -> &'static Frames {
+    FRAMES.get_or_init(|| {
+        let (sender, receiver) = sync_channel(FRAMES_WAITING);
+        Frames { sender, receiver: Mutex::new(receiver), gapped: Mutex::default() }
+    })
+}
+
+/// A frame as `screenNext` answers: whether it is a keyframe (one byte), its time in microseconds
+/// (eight, big-endian), the server id's length (two, big-endian), the id, then the H.264 access unit.
+fn packed(server_id: &str, data: &[u8], timestamp_us: u64, keyframe: bool) -> Vec<u8> {
+    let mut packed = Vec::with_capacity(11 + server_id.len() + data.len());
+    packed.push(u8::from(keyframe));
+    packed.extend(timestamp_us.to_be_bytes());
+    packed.extend((server_id.len() as u16).to_be_bytes());
+    packed.extend(server_id.as_bytes());
+    packed.extend(data);
+    packed
+}
+
+extern "C" fn screen_frame(
+    server_id: *const c_char,
+    data: *const u8,
+    length: usize,
+    timestamp_us: u64,
+    keyframe: bool,
+    _context: *mut c_void,
+) {
+    if server_id.is_null() || data.is_null() {
+        return;
+    }
+    let server_id = unsafe { CStr::from_ptr(server_id) }.to_string_lossy();
+    let data = unsafe { std::slice::from_raw_parts(data, length) };
+    let mut gapped = frames().gapped.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    // After a dropped frame the next ones can't be decoded: they wait for the keyframe asked for.
+    if !keyframe && gapped.contains(&*server_id) {
+        return;
+    }
+    match frames().sender.try_send(packed(&server_id, data, timestamp_us, keyframe)) {
+        Ok(()) if keyframe => {
+            gapped.remove(&*server_id);
+        }
+        Ok(()) | Err(TrySendError::Disconnected(_)) => {}
+        Err(TrySendError::Full(_)) => {
+            // A dropped keyframe was the one asked for: another is needed.
+            if gapped.insert(server_id.to_string()) || keyframe {
+                ask_keyframe(&server_id);
+            }
+        }
+    }
+}
+
+fn ask_keyframe(server_id: &str) {
+    let command = serde_json::json!({
+        // The app numbers its commands from 1, so no answer waits for this one.
+        "id": 0,
+        "type": "screen_input",
+        "server_id": server_id,
+        "input": { "type": "keyframe" },
+    });
+    let Ok(command) = CString::new(command.to_string()) else { return };
+    motile_core::ffi::motile_send(command.as_ptr());
+}
+
+/// Sends the frames of watched screens to `screenNext` from now on.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_motile_core_Native_screenStart<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) {
+    env.with_env(|_env| -> Result<(), jni::errors::Error> {
+        frames();
+        motile_core::ffi::motile_screen_frames(screen_frame, std::ptr::null_mut());
+        Ok(())
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Waits for the next frame of a watched screen, packed as `packed` says.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_motile_core_Native_screenNext<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+) -> JByteArray<'caller> {
+    env.with_env(|env| -> Result<JByteArray<'caller>, jni::errors::Error> {
+        let frame = frames().receiver.lock().ok().and_then(|receiver| receiver.recv().ok()).unwrap_or_default();
+        env.byte_array_from_slice(&frame)
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }

@@ -27,12 +27,14 @@ class Lifecycle {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 store.core.send("foreground")
+                store.screen.background(false)
                 store.becameActive()
                 store.updater.checkIfDue()
             }
 
             override fun onStop(owner: LifecycleOwner) {
                 store.core.send("background")
+                store.screen.background(true)
             }
         })
         val connectivity = context.getSystemService(ConnectivityManager::class.java)

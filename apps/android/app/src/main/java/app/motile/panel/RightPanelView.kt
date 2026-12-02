@@ -101,6 +101,7 @@ fun PanelTabContent(active: PanelTab?) {
     if (active is PanelTab.SideChat) return key(active.threadID) { SideChatSurface(active.threadID) }
     if (active == PanelTab.Agents && store.panelTarget != null) return AgentsSurface()
     if (active == PanelTab.Media) store.panelTarget?.let { return MediaSurface(it.threadID) }
+    if (active == PanelTab.Screen) store.panelTarget?.let { return ScreenSurface(it) }
     store.panelUnavailable?.let { return PanelMessage(it) }
     val target = store.panelTarget ?: return
     when (active) {
@@ -110,6 +111,7 @@ fun PanelTabContent(active: PanelTab?) {
         is PanelTab.Change -> key(active) { ChangeSurface(target, active.turn, active.path) }
         PanelTab.Agents -> AgentsSurface()
         PanelTab.Media -> MediaSurface(target.threadID)
+        PanelTab.Screen -> ScreenSurface(target)
         PanelTab.PullRequest -> PullRequestSurface(target)
         is PanelTab.PullRequestNumber -> key(active.number) { PullRequestSurface(target, active.number) }
         PanelTab.PullRequests -> PullRequestListSurface(target)
@@ -422,6 +424,7 @@ private fun launcherEntries(store: AppStore, target: PanelTarget): List<Launcher
                 LauncherEntry(tab, Symbol.Ricrac, if (store.ricracConnected) "Ricrac" else "Connect Ricrac", store.ricracUnavailable) { panel.open(tab) }
             }
             PanelTab.Media -> LauncherEntry(tab, Symbol.Images, "Media", null) { panel.open(tab) }
+            PanelTab.Screen -> if (!store.showsScreen) null else LauncherEntry(tab, Symbol.Monitor, "Screen", null) { panel.open(tab) }
             is PanelTab.SideChat -> {
                 val thread = store.selectedThread?.takeIf(store::canHaveSideChats) ?: return@mapNotNull null
                 val working = store.sideChatsOf(thread.id).count { it.busy }

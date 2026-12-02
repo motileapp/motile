@@ -52,6 +52,8 @@ What the programs agree on.
 - `search.rs`: how a search through the messages matches, alike on servers and clients.
 - `select.rs`: which account a new thread starts on.
 - `media.rs`, `skills.rs`: naming an agent's files by their contents; `$name` skills in a message.
+- `screen.rs`: the server's screen on a stream of its own: H.264 frames one way, the client's pointer
+  and keys the other.
 
 ### crates/openui
 
@@ -143,6 +145,9 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `access.rs`, `backup.rs`, `gateway.rs`: the account, the S3 backup, the gateway.
 - `computer_use.rs`, `computer_use/`: Cua Driver, which lets the agents see and use the apps on the
   server's screen: its pinned release, the screen it uses on Linux, the macOS permissions it needs.
+- `screen.rs`, `screen/`: the server's screen for the clients. On a Mac, ScreenCaptureKit and
+  VideoToolbox, and Screen Sharing's picture and input while it is locked; on Linux, its X11 screen.
+  `MOTILE_SCREEN_STAND_IN` makes it a moving test picture.
 - `pacing.rs`, `setup.rs`, `service.rs`, `update.rs`.
 - `tests/e2e.rs`: the server against `scripts/fake-agent` over real iroh connections.
 
@@ -163,6 +168,8 @@ for tests. `api.rs` is the JSON the client and the core exchange.
 - `pull_request.rs`, `linear.rs`, `ricrac.rs`, `git.rs`, `browse.rs`, `skills.rs`, `snooze.rs`,
   `search.rs`, `markup.rs`, `server_stats.rs`: what those parts of the clients show.
 - `gallery.rs`: a thread's images and videos, for the panel's Media tab.
+- `screen.rs`: a watched server's screen: its state as `screen` events, its frames to the client's
+  decoder by a way of their own (`motile_screen_frames`), not as JSON.
 - `render/`: transcripts as rows ready to draw. `render/openui/` runs the programs and resolves
   them into the trees the clients draw; `canvas/` lays out charts and drawings, `map.rs` the map's
   camera. The golden trees are `fixtures/openui` (`OPENUI_BLESS=1` rewrites them). After changing
@@ -422,6 +429,8 @@ Other stand-ins in the dev apps: `scripts/fake-gh` for `gh` (its pull requests i
 `http://127.0.0.1:<S3_PORT>`), `scripts/fake-linear` and `scripts/fake-ricrac` for Linear and
 Ricrac (`MOTILE_DEV_LINEAR=real` or `MOTILE_DEV_RICRAC=real` after a `--stop` uses the real ones),
 `scripts/fake-cua-driver` for Cua Driver, the computer use driver (`MOTILE_DEV_CUA=real` the real one),
+a moving picture for the server's screen in `build/dev/screen`, which locks while a `locked` file is
+there and writes the input it gets to `input.jsonl` (`MOTILE_DEV_SCREEN=real` shows the Mac's own),
 and `scripts/fake-upstream` for Anthropic, OpenAI and two MCP servers behind the dev gateway. Each
 refuses a code or key with "wrong" in it.
 

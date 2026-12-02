@@ -18,6 +18,7 @@ use motile_protocol::auth_client::{AuthClient, DeviceDescription};
 use motile_protocol::gateway_wire::{GatewayReply, GatewaySignIn, GatewayState, Manage, McpAdding, McpChange};
 use motile_protocol::identity::{DeviceKey, random_token};
 use motile_protocol::now;
+use motile_protocol::screen::ScreenInput;
 use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bucket, ComputerUse, ComputerUseState,
     ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Project,
@@ -59,6 +60,7 @@ use crate::render::highlight::{self, Spans};
 use crate::render::openui::host::{Out, Programs, TimerKey};
 use crate::render::rows::{Row, RowKind, Splice, Transcript, Uncoloured, collapses, short_model_name};
 use crate::ricrac;
+use crate::screen::{ScreenStatus, ScreenView};
 use crate::search;
 use crate::server_stats;
 use crate::skills;
@@ -502,6 +504,13 @@ impl Drop for UiTimers {
     }
 }
 
+/// A server's screen a view shows: what it is shown at and where its input goes.
+struct WatchedScreen {
+    inputs: mpsc::UnboundedSender<ScreenInput>,
+    task: AbortHandle,
+    size: (u32, u32),
+}
+
 struct Core {
     config: Config,
     sink: EventSink,
@@ -585,6 +594,7 @@ struct Core {
     changes_hidden: bool,
     /// The servers whose machine a dropdown shows, and what follows it.
     watched_stats: HashMap<String, AbortHandle>,
+    watched_screens: HashMap<String, WatchedScreen>,
 }
 
 /// The account's gateway, as far as the client knows it.
@@ -738,6 +748,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         gateway: Gateway::default(),
         changes_hidden: false,
         watched_stats: HashMap::new(),
+        watched_screens: HashMap::new(),
     };
     // Loading the syntax definitions takes a moment; better now than at the first code block.
     tokio::task::spawn_blocking(|| highlight::highlight("rust", "fn main() {}"));
@@ -2071,6 +2082,41 @@ impl Core {
         self.watched_stats.insert(key, task.abort_handle());
     }
 
+    /// Shows the server's screen until `WatchScreen` turns it off, or it fails.
+    fn watch_screen(&mut self, server_id: String, size: (u32, u32)) {
+        let sink = self.sink.clone();
+        let (inputs, received) = mpsc::unbounded_channel();
+        let task = match self.link(&server_id) {
+            Err(error) => {
+                sink(Event::Screen { screen: ScreenView::failed(&server_id, error) });
+                tokio::spawn(async {}).abort_handle()
+            }
+            Ok(link) => {
+                let id = server_id.clone();
+                tokio::spawn(async move {
+                    let mut view = ScreenView::connecting(&id);
+                    sink(Event::Screen { screen: view.clone() });
+                    let events = sink.clone();
+                    let watched = link
+                        .watch_screen(size.0, size.1, received, |packet| {
+                            if view.take(packet) {
+                                events(Event::Screen { screen: view.clone() });
+                            }
+                        })
+                        .await;
+                    let Err(error) = watched else { return };
+                    tracing::info!("stopped showing the screen of {id}: {error:#}");
+                    // The server's own reason, when it gave one, is what the client keeps showing.
+                    if view.status != ScreenStatus::Failed {
+                        sink(Event::Screen { screen: ScreenView::failed(&id, error.to_string()) });
+                    }
+                })
+                .abort_handle()
+            }
+        };
+        self.watched_screens.insert(server_id, WatchedScreen { inputs, task, size });
+    }
+
     fn link(&self, server_id: &str) -> Result<Arc<Link>, String> {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
         if let Some(server) = server.filter(|server| server.removed) {
@@ -2692,6 +2738,10 @@ impl Core {
                     // An open dropdown whose server went away follows it again.
                     if self.watched_stats.get(server_id).is_some_and(AbortHandle::is_finished) {
                         self.watch_stats(server_id.to_string());
+                    }
+                    let screen = self.watched_screens.get(server_id).filter(|watched| watched.task.is_finished());
+                    if let Some(size) = screen.map(|watched| watched.size) {
+                        self.watch_screen(server_id.to_string(), size);
                     }
                 }
                 // The server may have been removed from the account, or this device.
@@ -3822,6 +3872,31 @@ impl Core {
                 }
                 if on {
                     self.watch_stats(server_id);
+                }
+                self.reply(id, Ok(json!({})));
+            }
+            Command::WatchScreen { server_id, on, width, height } => {
+                let size = (width.max(64), height.max(64));
+                let watching = self.watched_screens.get_mut(&server_id).filter(|watched| !watched.task.is_finished());
+                match (on, watching) {
+                    (true, Some(watched)) => {
+                        if watched.size != size {
+                            watched.size = size;
+                            let _ = watched.inputs.send(ScreenInput::Resize { width: size.0, height: size.1 });
+                        }
+                    }
+                    (true, None) => self.watch_screen(server_id, size),
+                    (false, _) => {
+                        if let Some(watched) = self.watched_screens.remove(&server_id) {
+                            watched.task.abort();
+                        }
+                    }
+                }
+                self.reply(id, Ok(json!({})));
+            }
+            Command::ScreenInput { server_id, input } => {
+                if let Some(watched) = self.watched_screens.get(&server_id) {
+                    let _ = watched.inputs.send(input);
                 }
                 self.reply(id, Ok(json!({})));
             }

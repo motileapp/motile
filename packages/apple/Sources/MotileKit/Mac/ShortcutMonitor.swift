@@ -47,6 +47,8 @@ final class ShortcutMonitor {
         guard let store, !recording, store.viewing == nil, store.expandedPage == nil, Modals.shared.isEmpty, NSApp.modalWindow == nil else { return false }
         guard let window = event.window, !(window is NSPanel), window.attachedSheet == nil, window.sheetParent == nil else { return false }
         let responder = window.firstResponder
+        // The server's screen takes every key while it has the keyboard.
+        if responder is ScreenPictureView { return false }
         let editing = (responder as? NSTextView)?.isEditable == true
         let composing = (responder as? ComposerNSTextView)?.sends == true
         // The skills' menu takes its own keys.

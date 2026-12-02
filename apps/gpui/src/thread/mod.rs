@@ -62,6 +62,8 @@ pub struct ThreadPane {
     prompts: Entity<prompts::ThreadPrompts>,
     /// The title the window was last given.
     window_title: String,
+    /// The thread's server's screen, floating over the thread.
+    float: Option<Entity<crate::screen::float::ScreenFloat>>,
     _ticks: Task<()>,
 }
 
@@ -115,6 +117,7 @@ impl ThreadPane {
             find_bar,
             prompts,
             window_title: String::new(),
+            float: None,
             _ticks: ticks,
         }
     }
@@ -522,6 +525,7 @@ impl Render for ThreadPane {
         let inset = self.composer_height.get();
         let transcript = if shown_agent.is_some() { self.agent_transcript.clone() } else { self.transcript.clone() };
         transcript.update(cx, |transcript, cx| transcript.set_bottom_inset(inset, cx));
+        let float = self.follow_float(is_start, window, cx);
         let below: AnyElement = match &shown_agent {
             Some(agent) => agent_bar(&self.store, agent, cx).into_any_element(),
             None => self.composer.clone().into_any_element(),
@@ -560,6 +564,7 @@ impl Render for ThreadPane {
                     )
                     .into_any_element()
             })
+            .children(float)
             .child(self.top_bar(cx))
             .when(finding_shown > 0., |pane| pane.child(finding_in_chat::finding_in_chat(finding_shown, cx)))
             .when(finding || toast.is_some(), |pane| {
@@ -595,6 +600,35 @@ impl Render for ThreadPane {
 }
 
 impl ThreadPane {
+    /// The box the thread's server's screen floats in, while the thread has one open.
+    fn follow_float(
+        &mut self,
+        is_start: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<crate::screen::float::ScreenFloat>> {
+        let store = self.store.read(cx);
+        let target =
+            store.panel_target().filter(|target| store.shows_screen() && store.screen_float(&target.key).is_some());
+        let Some(target) = target else {
+            self.float = None;
+            return None;
+        };
+        let float = match &self.float {
+            Some(float) if float.read(cx).shows(&target.key, &target.server_id, cx) => float.clone(),
+            _ => {
+                let store = self.store.clone();
+                let float = cx
+                    .new(|cx| crate::screen::float::ScreenFloat::new(store, target.key, target.server_id, window, cx));
+                self.float = Some(float.clone());
+                float
+            }
+        };
+        let inset = if is_start { 0. } else { self.composer_height.get() - COMPOSER_GAP };
+        float.update(cx, |float, _| float.bottom_inset = inset);
+        Some(float)
+    }
+
     /// The thread's top corner: the find bar, and the toast under it, on one plane. Both cards'
     /// shadows are drawn before either card, so that neither shades the other.
     fn corner(&self, finding: bool, toast: Option<&crate::store::Toast>, toast_shown: f32, cx: &App) -> Div {

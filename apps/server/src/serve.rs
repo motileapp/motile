@@ -167,6 +167,7 @@ impl Server {
             Request::Ping => Ok(Message::Pong),
             Request::WatchStats => return follow_stats(send).await,
             Request::WatchAlerts => return follow_alerts(send, self.alerts.watch()).await,
+            Request::WatchScreen { width, height } => return hub.screen().serve(width, height, send, recv).await,
             Request::Subscribe => {
                 hub.refresh_models_soon();
                 let asked = Instant::now();

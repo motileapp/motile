@@ -41,6 +41,25 @@ usvg = { version = "0.50", default-features = false }
 uuid.workspace = true
 zstd = "0.13"
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+openh264 = "0.9"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.14", features = ["shm", "xfixes", "xtest"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "CFArray"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGSession", "CGError"] }
+objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime", "CMSampleBuffer", "CMFormatDescription", "CMBlockBuffer", "CMSync", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVPixelBuffer", "CVBuffer", "CVImageBuffer", "CVReturn"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSError", "NSString"] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-media", "objc2-core-graphics", "objc2-core-foundation", "SCStream", "SCShareableContent", "SCError"] }
+objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-media", "objc2-core-video", "VTCompressionSession", "VTCompressionProperties", "VTSession", "VTErrors", "VTBase"] }
+vnc-rs = "0.6.1"
+
 [dev-dependencies]
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 tempfile.workspace = true

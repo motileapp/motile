@@ -143,6 +143,9 @@ struct MotileCommands: Commands {
             Button("Show Media") { store.rightPanel.open(.media) }
                 .shortcut("rightPanel.media", in: keys)
                 .disabled(store.panelUnavailable != nil)
+            Button("Show Screen") { store.rightPanel.open(.screen) }
+                .shortcut("rightPanel.screen", in: keys)
+                .disabled(!store.showsScreen)
             Button("New Side Chat") { store.startSideChat() }
                 .shortcut("rightPanel.sideChat", in: keys)
                 .disabled(!store.startsSideChats)

@@ -65,7 +65,7 @@ pub fn set_background(window: &Window, color: Hsla) {
 }
 
 #[cfg(target_os = "macos")]
-fn native(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+pub fn native(window: &Window) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     let handle = HasWindowHandle::window_handle(window).ok()?;

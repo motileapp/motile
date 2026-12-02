@@ -159,6 +159,10 @@ fun AppStore.perform(command: String): Boolean {
                 },
             )
         }
+        "rightPanel.screen" -> {
+            if (!showsScreen) return false
+            rightPanel.open(PanelTab.Screen)
+        }
         "rightPanel.sideChat" -> {
             if (selectedThread?.let(::canHaveSideChats) != true) return false
             sideChats.start()

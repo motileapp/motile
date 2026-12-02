@@ -24,6 +24,7 @@ mod onboarding;
 mod panel;
 mod prefs;
 mod root;
+mod screen;
 mod settings;
 mod sidebar;
 mod sign_in;
