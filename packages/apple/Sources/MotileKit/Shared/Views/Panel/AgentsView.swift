@@ -115,8 +115,7 @@ private struct ParentRow: View {
                 Spacer(minLength: 6)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: ControlSize.regular.height, alignment: .leading)
             .padding(panelRowMargin)
         }
         .buttonStyle(.highlight(inset: panelRowMargin))

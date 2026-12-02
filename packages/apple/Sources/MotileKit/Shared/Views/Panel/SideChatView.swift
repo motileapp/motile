@@ -137,7 +137,7 @@ private struct SideChatList: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 Text("Previous side chats")
-                    .font(.ui(.xs, weight: .semibold))
+                    .font(.ui(.xs, weight: .medium))
                     .foregroundStyle(Color.themeMutedForeground)
                     .padding(.horizontal, 10)
                     .frame(height: ControlSize.regular.height)
@@ -173,8 +173,7 @@ private struct SideChatRow: View {
                     .font(.ui(.xs, weight: .medium))
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: ControlSize.regular.height, alignment: .leading)
             .padding(panelRowMargin)
         }
         .buttonStyle(.highlight(inset: panelRowMargin))

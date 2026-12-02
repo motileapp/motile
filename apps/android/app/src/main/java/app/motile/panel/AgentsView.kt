@@ -137,7 +137,7 @@ private fun ParentRow(thread: ThreadInfo) {
     val palette = LocalPalette.current
     HighlightButton(onClick = { store.openStartedThread(thread.id) }, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), inset = panelRowMargin) {
         Row(
-            Modifier.fillMaxWidth().padding(panelRowMargin).padding(horizontal = 10.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().padding(panelRowMargin).height(ControlSize.Regular.height).padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

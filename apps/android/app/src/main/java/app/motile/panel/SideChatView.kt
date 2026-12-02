@@ -130,7 +130,7 @@ private fun PreviousSideChats(sideChats: List<ThreadInfo>, draft: String, bottom
         item(key = "header") {
             Text(
                 "Previous side chats", Modifier.fillMaxWidth().padding(panelRowMargin).height(ControlSize.Regular.height).padding(horizontal = 10.dp).wrapContentHeight(),
-                size = TextSize.Xs, weight = FontWeight.SemiBold, color = LocalPalette.current.mutedForeground, maxLines = 1,
+                size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground, maxLines = 1,
             )
         }
         items(sideChats, key = { it.id }) { SideChatRow(it, draft) }
@@ -144,7 +144,7 @@ private fun SideChatRow(thread: ThreadInfo, draft: String) {
     val palette = LocalPalette.current
     HighlightButton(onClick = { store.sideChats.switch(draft, thread.id) }, modifier = Modifier.fillMaxWidth(), inset = panelRowMargin) {
         Row(
-            Modifier.fillMaxWidth().padding(panelRowMargin).padding(horizontal = 10.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().padding(panelRowMargin).height(ControlSize.Regular.height).padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
