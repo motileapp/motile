@@ -304,6 +304,8 @@ struct ControlLabel: View {
         .overlay {
             if pending, icon == nil, waitingTitle == nil { Spinner(size: markSize) }
         }
+        // iOS animates a button's release, which would slide and fade its new words in.
+        .animation(nil, value: title)
     }
 
     private var sidePadding: CGFloat { padding ?? size.padding }
