@@ -36,7 +36,7 @@ fn symbol(state: RunState) -> &'static str {
         RunState::Failure | RunState::TimedOut => "circle-x",
         RunState::Cancelled | RunState::Skipped => "ban",
         RunState::Running => "loader",
-        RunState::Queued => "clock",
+        RunState::Queued => "list-end",
         RunState::Waiting => "hourglass",
         RunState::ActionRequired => "circle-alert",
         RunState::Neutral => "circle",
@@ -309,7 +309,6 @@ fn run_row(row: &RunRow, place: &RowPlace, cx: &App) -> Stateful<Div> {
     let open = place.store.clone();
     let (menu_store, target, url, id) = (place.store.clone(), place.target.clone(), row.url.clone(), row.id);
     let (can_cancel, can_rerun) = (row.can_cancel, row.can_rerun);
-    let subline = format!("{} · {} · {}", row.byline, ago_said(row.at), row.duration);
     div()
         .id(group.clone())
         .group(group.clone())
@@ -360,7 +359,25 @@ fn run_row(row: &RunRow, place: &RowPlace, cx: &App) -> Stateful<Div> {
                         .child(div().flex_1().min_w(px(4.)))
                         .child(Chip::new(row.branch.clone()).monospaced(true).max_width(140.)),
                 )
-                .child(middle_truncated(subline).text_size(TextSize::Xs).text_color(c.muted_stronger_foreground)),
+                .child(
+                    div()
+                        .line_clamp(2)
+                        .text_size(TextSize::Xs)
+                        .text_color(c.muted_foreground)
+                        .child(row.byline.clone()),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .mt(px(3.))
+                        .flex()
+                        .justify_between()
+                        .gap(px(24.))
+                        .text_size(TextSize::Xs)
+                        .text_color(c.muted_foreground)
+                        .child(run_fact("calendar", ago_said(row.at)))
+                        .child(run_fact("timer", row.duration.clone())),
+                ),
         )
         .on_click(move |_, _, cx| {
             open.update(cx, |store, cx| {
@@ -1157,6 +1174,18 @@ impl Render for ActionRunView {
 
 /// The room above a log's first line and under its last.
 const LOG_EDGE: f32 = 8.;
+
+/// When a run started or how long it took, after its symbol.
+fn run_fact(symbol: &str, text: String) -> Div {
+    div()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .whitespace_nowrap()
+        .child(icons::symbol(symbol, IconSize::Xs))
+        .child(text)
+}
 
 /// "5m ago", or "just now".
 fn ago_said(at: f64) -> String {

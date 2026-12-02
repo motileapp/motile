@@ -194,9 +194,13 @@ private fun RunListRow(row: WorkflowRunList.Row, target: PanelTarget, acted: () 
                         BranchName(row.branch, Modifier.widthIn(max = 140.dp))
                     }
                     Text(
-                        "${row.byline} · ${agoText(row.at)} · ${row.duration}",
-                        size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                        row.byline,
+                        size = TextSize.Xs, color = palette.mutedForeground, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
+                    Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Box(Modifier.weight(1f)) { RunFact(Symbol.Calendar, agoText(row.at)) }
+                        RunFact(Symbol.Timer, row.duration)
+                    }
                 }
             }
         }
@@ -209,6 +213,16 @@ private fun RunListRow(row: WorkflowRunList.Row, target: PanelTarget, acted: () 
                 item("Copy Link") { Platform.copy(row.url) }
             }
         }
+    }
+}
+
+/** When a run started or how long it took, after its symbol. */
+@Composable
+private fun RunFact(symbol: Symbol, text: String) {
+    val color = LocalPalette.current.mutedForeground
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(symbol, IconSize.Xs, color = color)
+        Text(text, size = TextSize.Xs, color = color, maxLines = 1)
     }
 }
 

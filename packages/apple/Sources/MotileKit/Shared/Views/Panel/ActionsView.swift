@@ -138,11 +138,19 @@ private struct ActionRunListRow: View {
                             .frame(maxWidth: 140, alignment: .trailing)
                             .fixedSize(horizontal: true, vertical: false)
                     }
-                    Text("\(row.byline) · \(ActionsTime.ago(row.at)) · \(row.duration)")
-                        .font(.ui(.xs))
-                        .foregroundStyle(Color.themeMutedStrongerForeground)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    Group {
+                        Text(row.byline)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                        HStack(spacing: 0) {
+                            RunFact(symbol: .calendar, text: ActionsTime.ago(row.at))
+                            Spacer(minLength: 24)
+                            RunFact(symbol: .timer, text: row.duration)
+                        }
+                        .padding(.top, 3)
+                    }
+                    .font(.ui(.xs))
+                    .foregroundStyle(Color.themeMutedForeground)
                 }
             }
             .padding(.horizontal, 10)
@@ -164,6 +172,21 @@ private struct ActionRunListRow: View {
                 Button("Copy Link") { Platform.copy(url.absoluteString) }
             }
         }
+    }
+}
+
+/// When a run started or how long it took, after its symbol.
+private struct RunFact: View {
+    let symbol: Symbol
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(symbol, size: .xs)
+            Text(text)
+                .lineLimit(1)
+        }
+        .fixedSize()
     }
 }
 
