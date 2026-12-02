@@ -328,25 +328,27 @@ struct MainView: View {
     @AppStorage(MainView.sidebarHiddenKey) private var sidebarHidden = false
     @AppStorage(MainView.sidebarWidthKey) private var sidebarWidth = 280.0
     @AppStorage("panel.width") private var panelWidth = 460.0
+    @State private var sidebarDrag: Double?
+    @State private var panelDrag: Double?
 
     var body: some View {
         GeometryReader { window in
             let widths = Self.sidebarWidths(in: Double(window.size.width))
-            let shownWidth = min(widths.upperBound, max(widths.lowerBound, sidebarWidth))
+            let shownWidth = min(widths.upperBound, max(widths.lowerBound, sidebarDrag ?? sidebarWidth))
             let panelOpen = store.rightPanel.isOpen
             let rest = Double(window.size.width) - (sidebarHidden ? 0 : shownWidth + 1)
             let maximized = store.rightPanel.isMaximized
             let fits = panelOpen && rest - 1 - Self.threadBesidePanel >= RightPanel.widths.lowerBound
             let beside = fits && !maximized
             let panelWidths = RightPanel.widths.lowerBound...max(RightPanel.widths.lowerBound, fits ? rest - 1 - Self.threadBesidePanel : rest - 1)
-            let shownPanel = min(panelWidths.upperBound, max(panelWidths.lowerBound, panelWidth))
+            let shownPanel = min(panelWidths.upperBound, max(panelWidths.lowerBound, panelDrag ?? panelWidth))
             HStack(spacing: 0) {
                 SidebarView()
                     .frame(width: shownWidth)
                     .frame(width: sidebarHidden ? 0 : shownWidth, alignment: .leading)
                     .putAway(sidebarHidden)
                 if !sidebarHidden {
-                    PaneDivider(width: $sidebarWidth, widths: widths)
+                    PaneDivider(width: $sidebarWidth, dragging: $sidebarDrag, widths: widths)
                         .zIndex(1)
                 }
                 ThreadPane(titleInset: sidebarHidden ? Self.pastWindowButtons : ThreadPane.besideSidebarInset, besidePanel: beside)
@@ -359,7 +361,7 @@ struct MainView: View {
                         // One panel for all the places it has, so that it is the same one in each.
                         HStack(spacing: 0) {
                             if !maximized {
-                                PaneDivider(width: $panelWidth, widths: panelWidths, growsLeft: true)
+                                PaneDivider(width: $panelWidth, dragging: $panelDrag, widths: panelWidths, growsLeft: true)
                                     .zIndex(1)
                             }
                             RightPanelView(topInset: window.safeAreaInsets.top, tabInset: maximized && sidebarHidden ? Self.pastWindowButtons : nil)
@@ -440,11 +442,13 @@ struct PaneDivider: View {
     private static let threadReach: CGFloat = 8
     private static let paneReach: CGFloat = 4
 
+    /// The saved width, written once the drag ends.
     @Binding var width: Double
+    /// The width while the line is dragged.
+    @Binding var dragging: Double?
     let widths: ClosedRange<Double>
     /// The pane is on the right of the line, so it grows when the line goes left.
     var growsLeft = false
-    @State private var widthAtStart: Double?
 
     var body: some View {
         Rectangle()
@@ -453,10 +457,12 @@ struct PaneDivider: View {
             .ignoresSafeArea()
             .overlay {
                 ResizeGrab(axis: .horizontal) { moved in
-                    guard let moved else { return widthAtStart = nil }
-                    let start = widthAtStart ?? min(widths.upperBound, max(widths.lowerBound, width))
-                    widthAtStart = start
-                    width = min(widths.upperBound, max(widths.lowerBound, start + (growsLeft ? -moved : moved)))
+                    guard let moved else {
+                        if let dragging { width = dragging }
+                        return dragging = nil
+                    }
+                    let start = min(widths.upperBound, max(widths.lowerBound, width))
+                    dragging = min(widths.upperBound, max(widths.lowerBound, start + (growsLeft ? -moved : moved)))
                 }
                 .frame(width: Self.threadReach + 1 + Self.paneReach)
                 .alignmentGuide(HorizontalAlignment.center) { grab in

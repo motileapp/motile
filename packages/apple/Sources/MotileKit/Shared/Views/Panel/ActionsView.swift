@@ -134,7 +134,7 @@ private struct ActionRunListRow: View {
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                         Spacer(minLength: 4)
-                        BranchName(name: row.branch)
+                        BranchName(name: row.branch, selectable: false)
                             .frame(maxWidth: 140, alignment: .trailing)
                             .fixedSize(horizontal: true, vertical: false)
                     }

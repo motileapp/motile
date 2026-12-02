@@ -13,11 +13,20 @@ extension ButtonVariant {
 
 struct BranchName: View {
     let name: String
+    /// Off in a list's rows: a selectable text costs more to lay out, and the row is a button.
+    var selectable = true
 
     var body: some View {
+        if selectable {
+            chip.textSelection(.enabled)
+        } else {
+            chip
+        }
+    }
+
+    private var chip: some View {
         Chip(name, monospaced: true)
             .truncationMode(.middle)
-            .textSelection(.enabled)
     }
 }
 
