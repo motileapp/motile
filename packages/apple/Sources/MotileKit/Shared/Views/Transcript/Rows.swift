@@ -268,24 +268,35 @@ struct UiContent {
         limited = json.bool("limited")
     }
 
-    /// The content after a patch, whose tree and errors the store has, in the cache's generation
-    /// of that patch: a later patch's boxes are never laid out from this tree.
-    init(_ content: UiContent, tree: JSON?, errors: [String], cache: ProgramCache, generation: Int) {
+    /// The content after a patch, with its tree read and laid out by `UiContent.prepare`, in the
+    /// cache's generation of that patch: a later patch's boxes are never laid out from this tree.
+    init(_ content: UiContent, tree: UiNode?, errors: [String], cache: ProgramCache, generation: Int) {
         rowID = content.rowID
         code = content.code
         complete = content.complete
         limited = content.limited
         self.cache = cache
         self.generation = generation
-        self.tree = tree.flatMap(UiNode.init(json:))
+        self.tree = tree
         self.errors = errors
     }
 
     /// The program laid out in a column `width` wide.
     func box(width: CGFloat) -> ProgramBox? {
-        guard let tree else { return nil }
+        tree.map { Self.box($0, width: width, rowID: rowID, cache: cache, generation: generation) }
+    }
+
+    private static func box(_ tree: UiNode, width: CGFloat, rowID: String, cache: ProgramCache, generation: Int) -> ProgramBox {
         let env = ProgramEnv(column: width, window: TranscriptColumn.window, row: rowID, cache: cache, generation: generation)
         return ProgramLayout.layout(tree, width: width, env: env)
+    }
+
+    /// Reads a patched tree and lays it out in a column `width` wide, off the main thread: the
+    /// cache keeps the boxes, so measuring the row on the main thread takes them as they are.
+    static func prepare(_ tree: JSON?, width: CGFloat, rowID: String, cache: ProgramCache, generation: Int) -> UiNode? {
+        let node = tree.flatMap(UiNode.init(json:))
+        if let node, width > 0 { _ = box(node, width: width, rowID: rowID, cache: cache, generation: generation) }
+        return node
     }
 }
 

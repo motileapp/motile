@@ -839,9 +839,10 @@ final class AppStore {
             let (threadID, rowID) = (event.string("thread_id"), event.string("row_id"))
             guard let patched = ProgramStore.patch(rowID: rowID, ops: event.objects("ops")) else { return nil }
             let width = TranscriptColumn.width
+            let tree = UiContent.prepare(patched.tree, width: width, rowID: rowID, cache: patched.cache, generation: patched.generation)
             let remake = { (row: RowModel) -> RowModel? in
                 guard case .ui(let content) = row.kind else { return nil }
-                let changed = UiContent(content, tree: patched.tree, errors: patched.errors, cache: patched.cache, generation: patched.generation)
+                let changed = UiContent(content, tree: tree, errors: patched.errors, cache: patched.cache, generation: patched.generation)
                 let measured = width > 0 ? (width, ProgramRowView.height(changed, width: width)) : nil
                 return RowModel(row, kind: .ui(changed), measured: measured)
             }
