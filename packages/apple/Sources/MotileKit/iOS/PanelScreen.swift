@@ -8,6 +8,8 @@ struct PanelScreen: View {
     @Environment(AppStore.self) private var store
     /// The panel is a pane beside the thread, with its own buttons to cover the thread and to close.
     var beside = false
+    /// The side chat's composer, in the window, where a tap keeps the keyboard up.
+    @State private var composer: CGRect?
 
     var body: some View {
         let tabs = store.rightPanel.tabs
@@ -24,7 +26,14 @@ struct PanelScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .gesture(KeyboardTap())
+        .backgroundPreferenceValue(ComposerPlace.self) { place in
+            GeometryReader { proxy in
+                let origin = proxy.frame(in: .global).origin
+                let box = place.box.map { proxy[$0].offsetBy(dx: origin.x, dy: origin.y) }
+                Color.clear.onChange(of: box, initial: true) { composer = box }
+            }
+        }
+        .gesture(KeyboardTap(sparing: composer))
         .scrollDismissesKeyboard(.immediately)
         .background(Color.themeBackground.ignoresSafeArea())
         .navigationTitle(store.panelTarget?.name ?? "Files")
@@ -59,17 +68,36 @@ struct PanelScreen: View {
 }
 
 /// A tap that puts the keyboard away and still reaches the views under it, which a SwiftUI tap
-/// would take from the panel's lists.
+/// would take from the panel's lists. A tap on the composer is left to it, as on the thread's, so
+/// that the keyboard doesn't drop the composer from under the finger before its send button fires.
 private struct KeyboardTap: UIGestureRecognizerRepresentable {
+    let sparing: CGRect?
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
     func makeUIGestureRecognizer(context: Context) -> UITapGestureRecognizer {
         let tap = UITapGestureRecognizer()
         tap.cancelsTouchesInView = false
+        tap.delegate = context.coordinator
         return tap
+    }
+
+    func updateUIGestureRecognizer(_ tap: UITapGestureRecognizer, context: Context) {
+        context.coordinator.sparing = sparing
     }
 
     func handleUIGestureRecognizerAction(_ tap: UITapGestureRecognizer, context: Context) {
         guard tap.state == .ended else { return }
         Platform.endEditing()
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var sparing: CGRect?
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let sparing else { return true }
+            return !sparing.contains(touch.location(in: nil))
+        }
     }
 }
 #endif
