@@ -172,5 +172,6 @@ private struct PictureButtonStyle: ButtonStyle {
         configuration.label
             .contentShape(Rectangle())
             .opacity(.litPicture, when: hovering || configuration.isPressed)
+            .lightsAtOnce(configuration)
     }
 }

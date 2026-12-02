@@ -111,6 +111,7 @@ struct HighlightButtonStyle: ButtonStyle {
                 radius: radius, selected: selected, lit: lit || configuration.isPressed, inset: inset, faded: faded, hovered: hovered,
                 small: small, opaque: opaque
             )
+            .lightsAtOnce(configuration, selected: selected || lit)
     }
 }
 
@@ -121,6 +122,7 @@ struct DimButtonStyle: ButtonStyle {
         configuration.label
             .contentShape(Rectangle())
             .opacity(.litPicture, when: configuration.isPressed)
+            .lightsAtOnce(configuration)
     }
 }
 
@@ -136,6 +138,13 @@ extension ButtonStyle where Self == HighlightButtonStyle {
 }
 
 extension View {
+    /// Lights and unlights at once as it is pressed or selected, where iOS would fade what a tap
+    /// changes into the button's next look.
+    func lightsAtOnce(_ configuration: ButtonStyleConfiguration, selected: Bool = false) -> some View {
+        animation(nil, value: configuration.isPressed)
+            .animation(nil, value: selected)
+    }
+
     /// Makes the view a button, with that light unless it has another style.
     func button(_ style: some ButtonStyle = .highlight(), action: @escaping () -> Void) -> some View {
         Button(action: action) { self }

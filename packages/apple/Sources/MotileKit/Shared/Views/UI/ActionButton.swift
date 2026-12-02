@@ -408,7 +408,9 @@ struct ControlButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         ControlBody(
-            label: configuration.label, pressed: configuration.isPressed, look: look, pending: pending, signals: signals, margin: margin)
+            label: configuration.label, pressed: configuration.isPressed, look: look, pending: pending, signals: signals, margin: margin
+        )
+        .lightsAtOnce(configuration, selected: look.selected || look.lit)
     }
 }
 
@@ -929,6 +931,7 @@ private struct PressedMenuLabel: ButtonStyle {
         return configuration.label
             .foregroundStyle(look.foreground)
             .background { look.background.padding(margin) }
+            .lightsAtOnce(configuration, selected: look.selected)
     }
 }
 #endif

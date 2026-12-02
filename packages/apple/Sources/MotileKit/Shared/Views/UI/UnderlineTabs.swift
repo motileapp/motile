@@ -57,6 +57,7 @@ private struct UnderlineTabStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         UnderlineTabBody(label: configuration.label, pressed: configuration.isPressed, selected: selected, size: size, margin: margin)
+            .lightsAtOnce(configuration, selected: selected)
     }
 }
 
