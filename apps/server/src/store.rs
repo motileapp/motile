@@ -930,6 +930,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                     tool_id: row.get(28).ok().flatten(),
                     side: row.get(34).unwrap_or(false),
                 }),
+                terminals: Vec::new(),
                 rev: rev as u64,
             },
             session_id: row.get(9)?,

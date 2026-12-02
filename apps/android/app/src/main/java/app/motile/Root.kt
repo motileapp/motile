@@ -178,7 +178,7 @@ fun Root(store: AppStore) {
                 .background(palette.background)
                 .watchingSceneTaps()
                 .releasingScreenKeys(store)
-                .onPreviewKeyEvent { store.screen.typed(it.nativeKeyEvent) || store.handleShortcut(it) }
+                .onPreviewKeyEvent { store.screen.typed(it.nativeKeyEvent) || store.terminals.typed(it.nativeKeyEvent) || store.handleShortcut(it) }
                 .focusRequester(keys)
                 .focusTarget(),
         ) {
@@ -227,6 +227,12 @@ fun Root(store: AppStore) {
         }
         Asking(store.uiConfirm, onDismiss = { store.dismissUiConfirm() }) { asked ->
             Confirmation("Run this command?", asked.command, listOf(Answer("Run") { store.allowUiConfirm(asked) }), dismissal = "Don't Run")
+        }
+        Asking(store.terminals.closing, onDismiss = { store.terminals.closing = null }) { closing ->
+            Confirmation(
+                "Close the terminal?", "“${closing.program}” is still running in it.",
+                listOf(Answer("Close", ButtonVariant.Danger) { store.terminals.closeAnyway(closing) }),
+            )
         }
         Asking(store.stopping, onDismiss = { store.stopping = null }) { stopping ->
             Confirmation(

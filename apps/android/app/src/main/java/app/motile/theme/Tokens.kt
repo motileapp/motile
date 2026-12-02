@@ -4,350 +4,405 @@ package app.motile.theme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-/** Every colour of the design, in one appearance. */
-class Palette(
-    val background: Color,
-    val backgroundAccent: Color,
-    val backgroundAccentStronger: Color,
-    val backgroundAccentStrongest: Color,
-    val backgroundAccentLarger: Color,
-    val backgroundAccentLargerStronger: Color,
-    val inlineCode: Color,
-    val backgroundSecondary: Color,
-    val backgroundSecondaryAccent: Color,
-    val backgroundSecondaryAccentStronger: Color,
-    val checkerLight: Color,
-    val checkerLightAlternate: Color,
-    val checkerDark: Color,
-    val checkerDarkAlternate: Color,
-    val checkerLightFrame: Color,
-    val checkerDarkFrame: Color,
-    val card: Color,
-    val cardAccent: Color,
-    val popover: Color,
-    val popoverAccent: Color,
-    val popoverAccentStronger: Color,
-    val overlayButton: Color,
-    val overlayButtonAccent: Color,
-    val foreground: Color,
-    val emphasizedForeground: Color,
-    val mutedForeground: Color,
-    val mutedStrongerForeground: Color,
-    val mutedStrongestForeground: Color,
-    val mutedStrongestPlusForeground: Color,
-    val primary: Color,
-    val primaryForeground: Color,
-    val destructive: Color,
-    val destructiveForeground: Color,
-    val success: Color,
-    val successForeground: Color,
-    val warning: Color,
-    val warningForeground: Color,
-    val pending: Color,
-    val pendingForeground: Color,
-    val process: Color,
-    val processForeground: Color,
-    val merged: Color,
-    val mergedForeground: Color,
-    val pink: Color,
-    val skill: Color,
-    val findMatch: Color,
-    val findCurrent: Color,
-    val findCurrentForeground: Color,
-    val border: Color,
-    val borderCard: Color,
-    val borderInput: Color,
-    val borderPopover: Color,
-    val borderOverlayButton: Color,
-    val input: Color,
-    val segment: Color,
-    val segmentAccent: Color,
-    val segmentSelected: Color,
-    val composer: Color,
-    val composerAccentWeaker: Color,
-    val composerAccent: Color,
-    val composerAccentStronger: Color,
-    val glassAccentWeaker: Color,
-    val glassAccent: Color,
-    val glassAccentStronger: Color,
-    val glass: Color,
-    val accentWithOpacity: Color,
-    val accentTinted: Color,
-    val borderComposer: Color,
-    val borderComposerStronger: Color,
-    val borderAccent: Color,
-    val ring: Color,
-    val overlay: Color,
-    val shadow: Color,
-    val chart1: Color,
-    val chart2: Color,
-    val chart3: Color,
-    val chart4: Color,
-    val chart5: Color,
-    val chart6: Color,
-    val mapLand: Color,
-    val mapGreen: Color,
-    val mapPark: Color,
-    val mapCampus: Color,
-    val mapWater: Color,
-    val mapWaterway: Color,
-    val mapBuilding: Color,
-    val mapStreet: Color,
-    val mapRoad: Color,
-    val mapFerry: Color,
-    val markupRed: Color,
-    val markupYellow: Color,
-    val markupGreen: Color,
-    val markupBlue: Color,
-    val markupWhite: Color,
-    val markupInk: Color,
-    val claude: Color,
-    val openai: Color,
-    val googleBlue: Color,
-    val googleRed: Color,
-    val googleYellow: Color,
-    val googleGreen: Color,
-    val linear: Color,
-    val windowClose: Color,
-    val windowMinimize: Color,
-    val windowZoom: Color,
-    val syntaxComment: Color,
-    val syntaxKeyword: Color,
-    val syntaxString: Color,
-    val syntaxConstant: Color,
-    val syntaxFunction: Color,
-    val syntaxType: Color,
-    val syntaxTag: Color,
-) {
+/** Every colour of the design, in one appearance, in the order of tokens.json: a list, as there are more than a constructor can take. */
+class Palette private constructor(colors: List<Color>) {
+    val background: Color = colors[0]
+    val backgroundAccent: Color = colors[1]
+    val backgroundAccentStronger: Color = colors[2]
+    val backgroundAccentStrongest: Color = colors[3]
+    val backgroundAccentLarger: Color = colors[4]
+    val backgroundAccentLargerStronger: Color = colors[5]
+    val inlineCode: Color = colors[6]
+    val backgroundSecondary: Color = colors[7]
+    val backgroundSecondaryAccent: Color = colors[8]
+    val backgroundSecondaryAccentStronger: Color = colors[9]
+    val checkerLight: Color = colors[10]
+    val checkerLightAlternate: Color = colors[11]
+    val checkerDark: Color = colors[12]
+    val checkerDarkAlternate: Color = colors[13]
+    val checkerLightFrame: Color = colors[14]
+    val checkerDarkFrame: Color = colors[15]
+    val card: Color = colors[16]
+    val cardAccent: Color = colors[17]
+    val popover: Color = colors[18]
+    val popoverAccent: Color = colors[19]
+    val popoverAccentStronger: Color = colors[20]
+    val overlayButton: Color = colors[21]
+    val overlayButtonAccent: Color = colors[22]
+    val foreground: Color = colors[23]
+    val emphasizedForeground: Color = colors[24]
+    val mutedForeground: Color = colors[25]
+    val mutedStrongerForeground: Color = colors[26]
+    val mutedStrongestForeground: Color = colors[27]
+    val mutedStrongestPlusForeground: Color = colors[28]
+    val primary: Color = colors[29]
+    val primaryForeground: Color = colors[30]
+    val destructive: Color = colors[31]
+    val destructiveForeground: Color = colors[32]
+    val success: Color = colors[33]
+    val successForeground: Color = colors[34]
+    val warning: Color = colors[35]
+    val warningForeground: Color = colors[36]
+    val pending: Color = colors[37]
+    val pendingForeground: Color = colors[38]
+    val process: Color = colors[39]
+    val processForeground: Color = colors[40]
+    val merged: Color = colors[41]
+    val mergedForeground: Color = colors[42]
+    val pink: Color = colors[43]
+    val skill: Color = colors[44]
+    val findMatch: Color = colors[45]
+    val findCurrent: Color = colors[46]
+    val findCurrentForeground: Color = colors[47]
+    val border: Color = colors[48]
+    val borderCard: Color = colors[49]
+    val borderInput: Color = colors[50]
+    val borderPopover: Color = colors[51]
+    val borderOverlayButton: Color = colors[52]
+    val input: Color = colors[53]
+    val segment: Color = colors[54]
+    val segmentAccent: Color = colors[55]
+    val segmentSelected: Color = colors[56]
+    val composer: Color = colors[57]
+    val composerAccentWeaker: Color = colors[58]
+    val composerAccent: Color = colors[59]
+    val composerAccentStronger: Color = colors[60]
+    val glassAccentWeaker: Color = colors[61]
+    val glassAccent: Color = colors[62]
+    val glassAccentStronger: Color = colors[63]
+    val glass: Color = colors[64]
+    val accentWithOpacity: Color = colors[65]
+    val accentTinted: Color = colors[66]
+    val borderComposer: Color = colors[67]
+    val borderComposerStronger: Color = colors[68]
+    val borderAccent: Color = colors[69]
+    val ring: Color = colors[70]
+    val overlay: Color = colors[71]
+    val shadow: Color = colors[72]
+    val chart1: Color = colors[73]
+    val chart2: Color = colors[74]
+    val chart3: Color = colors[75]
+    val chart4: Color = colors[76]
+    val chart5: Color = colors[77]
+    val chart6: Color = colors[78]
+    val mapLand: Color = colors[79]
+    val mapGreen: Color = colors[80]
+    val mapPark: Color = colors[81]
+    val mapCampus: Color = colors[82]
+    val mapWater: Color = colors[83]
+    val mapWaterway: Color = colors[84]
+    val mapBuilding: Color = colors[85]
+    val mapStreet: Color = colors[86]
+    val mapRoad: Color = colors[87]
+    val mapFerry: Color = colors[88]
+    val markupRed: Color = colors[89]
+    val markupYellow: Color = colors[90]
+    val markupGreen: Color = colors[91]
+    val markupBlue: Color = colors[92]
+    val markupWhite: Color = colors[93]
+    val markupInk: Color = colors[94]
+    val claude: Color = colors[95]
+    val openai: Color = colors[96]
+    val googleBlue: Color = colors[97]
+    val googleRed: Color = colors[98]
+    val googleYellow: Color = colors[99]
+    val googleGreen: Color = colors[100]
+    val linear: Color = colors[101]
+    val windowClose: Color = colors[102]
+    val windowMinimize: Color = colors[103]
+    val windowZoom: Color = colors[104]
+    val syntaxComment: Color = colors[105]
+    val syntaxKeyword: Color = colors[106]
+    val syntaxString: Color = colors[107]
+    val syntaxConstant: Color = colors[108]
+    val syntaxFunction: Color = colors[109]
+    val syntaxType: Color = colors[110]
+    val syntaxTag: Color = colors[111]
+    val terminalBlack: Color = colors[112]
+    val terminalRed: Color = colors[113]
+    val terminalGreen: Color = colors[114]
+    val terminalYellow: Color = colors[115]
+    val terminalBlue: Color = colors[116]
+    val terminalMagenta: Color = colors[117]
+    val terminalCyan: Color = colors[118]
+    val terminalWhite: Color = colors[119]
+    val terminalBrightBlack: Color = colors[120]
+    val terminalBrightRed: Color = colors[121]
+    val terminalBrightGreen: Color = colors[122]
+    val terminalBrightYellow: Color = colors[123]
+    val terminalBrightBlue: Color = colors[124]
+    val terminalBrightMagenta: Color = colors[125]
+    val terminalBrightCyan: Color = colors[126]
+    val terminalBrightWhite: Color = colors[127]
+    val terminalSelection: Color = colors[128]
+
     companion object {
         val light = Palette(
-            background = Color(0xFFF6F7F9),
-            backgroundAccent = Color(0xFFE4E6EB),
-            backgroundAccentStronger = Color(0xFFD9DCE3),
-            backgroundAccentStrongest = Color(0xFFCED2DA),
-            backgroundAccentLarger = Color(0xFFE8EAEE),
-            backgroundAccentLargerStronger = Color(0xFFDFE2E8),
-            inlineCode = Color(0xFFDEE1E7),
-            backgroundSecondary = Color(0xFFEAECF0),
-            backgroundSecondaryAccent = Color(0xFFDFE2E8),
-            backgroundSecondaryAccentStronger = Color(0xFFD4D8E0),
-            checkerLight = Color(0xFFF6F7F9),
-            checkerLightAlternate = Color(0xFFE2E3E5),
-            checkerDark = Color(0xFF191A1E),
-            checkerDarkAlternate = Color(0xFF0A0B0F),
-            checkerLightFrame = Color(0xFFADB1BC),
-            checkerDarkFrame = Color(0xFF4A4E5A),
-            card = Color(0xFFFFFFFF),
-            cardAccent = Color(0xFFE6E8EC),
-            popover = Color(0xFFFFFFFF),
-            popoverAccent = Color(0xFFEAECF0),
-            popoverAccentStronger = Color(0xFFDFE2E8),
-            overlayButton = Color(0xFFF6F7F9),
-            overlayButtonAccent = Color(0xFFE4E6EB),
-            foreground = Color(0xFF22242B),
-            emphasizedForeground = Color(0xFF000000),
-            mutedForeground = Color(0xFF606470),
-            mutedStrongerForeground = Color(0xFF8E919D),
-            mutedStrongestForeground = Color(0xFFADB1BC),
-            mutedStrongestPlusForeground = Color(0xFFD0D3DA),
-            primary = Color(0xFF2A5BD7),
-            primaryForeground = Color(0xFFFFFFFF),
-            destructive = Color(0xFFC62828),
-            destructiveForeground = Color(0xFFFFFFFF),
-            success = Color(0xFF047857),
-            successForeground = Color(0xFFFFFFFF),
-            warning = Color(0xFFC74F0A),
-            warningForeground = Color(0xFFFFFFFF),
-            pending = Color(0xFF947100),
-            pendingForeground = Color(0xFFFFFFFF),
-            process = Color(0xFF0284C7),
-            processForeground = Color(0xFFFFFFFF),
-            merged = Color(0xFF8250DF),
-            mergedForeground = Color(0xFFFFFFFF),
-            pink = Color(0xFFB7377C),
-            skill = Color(0xFF47730D),
-            findMatch = Color(0xFFFBE5A0),
-            findCurrent = Color(0xFFF0AD3A),
-            findCurrentForeground = Color(0xFF22242B),
-            border = Color(0xFFE2E3E5),
-            borderCard = Color(0xFFE9EBF0),
-            borderInput = Color(0xFFEAECF0),
-            borderPopover = Color(0xFFE6E8EB),
-            borderOverlayButton = Color(0xFFD9DCE5),
-            input = Color(0xFFE8EAEE),
-            segment = Color(0xFFEAECF0),
-            segmentAccent = Color(0xFFDFE2E8),
-            segmentSelected = Color(0xFFFFFFFF),
-            composer = Color(0xFFFFFFFF),
-            composerAccentWeaker = Color(0xFFEDEDEE),
-            composerAccent = Color(0xFFDDDDDE),
-            composerAccentStronger = Color(0xFFD5D5D7),
-            glassAccentWeaker = Color(0xFFEDEDEE),
-            glassAccent = Color(0xFFDDDDDE),
-            glassAccentStronger = Color(0xFFD5D5D7),
-            glass = Color(0xFFFFFFFF),
-            accentWithOpacity = Color(0xFF22242B),
-            accentTinted = Color(0xFF22242B),
-            borderComposer = Color(0xFFEAECF0),
-            borderComposerStronger = Color(0xFFDFE2E8),
-            borderAccent = Color(0xFFD9DCE5),
-            ring = Color(0xFF22242B),
-            overlay = Color(0xFF000000),
-            shadow = Color(0xFF000000),
-            chart1 = Color(0xFF2A5BD7),
-            chart2 = Color(0xFF047857),
-            chart3 = Color(0xFFC74F0A),
-            chart4 = Color(0xFF8250DF),
-            chart5 = Color(0xFF0284C7),
-            chart6 = Color(0xFFB7377C),
-            mapLand = Color(0xFFEEF0F3),
-            mapGreen = Color(0xFFBCE9B0),
-            mapPark = Color(0xFFB7E7AA),
-            mapCampus = Color(0xFFEDE8D7),
-            mapWater = Color(0xFFA2DFF5),
-            mapWaterway = Color(0xFF91D6EF),
-            mapBuilding = Color(0xFFE3E6EB),
-            mapStreet = Color(0xFFCDD1D9),
-            mapRoad = Color(0xFFB1B9C8),
-            mapFerry = Color(0xFF89CFE9),
-            markupRed = Color(0xFFFF3B30),
-            markupYellow = Color(0xFFFFCC00),
-            markupGreen = Color(0xFF30D158),
-            markupBlue = Color(0xFF0A84FF),
-            markupWhite = Color(0xFFFFFFFF),
-            markupInk = Color(0xFF1C1D22),
-            claude = Color(0xFFD97757),
-            openai = Color(0xFF22242B),
-            googleBlue = Color(0xFF4285F4),
-            googleRed = Color(0xFFEA4335),
-            googleYellow = Color(0xFFFBBC05),
-            googleGreen = Color(0xFF34A853),
-            linear = Color(0xFF22242B),
-            windowClose = Color(0xFFFF5F57),
-            windowMinimize = Color(0xFFFEBC2E),
-            windowZoom = Color(0xFF28C840),
-            syntaxComment = Color(0xFF6E7781),
-            syntaxKeyword = Color(0xFFCF222E),
-            syntaxString = Color(0xFF0A3069),
-            syntaxConstant = Color(0xFF0550AE),
-            syntaxFunction = Color(0xFF8250DF),
-            syntaxType = Color(0xFF953800),
-            syntaxTag = Color(0xFF116329),
+            listOf(
+                Color(0xFFF6F7F9),
+                Color(0xFFE4E6EB),
+                Color(0xFFD9DCE3),
+                Color(0xFFCED2DA),
+                Color(0xFFE8EAEE),
+                Color(0xFFDFE2E8),
+                Color(0xFFDEE1E7),
+                Color(0xFFEAECF0),
+                Color(0xFFDFE2E8),
+                Color(0xFFD4D8E0),
+                Color(0xFFF6F7F9),
+                Color(0xFFE2E3E5),
+                Color(0xFF191A1E),
+                Color(0xFF0A0B0F),
+                Color(0xFFADB1BC),
+                Color(0xFF4A4E5A),
+                Color(0xFFFFFFFF),
+                Color(0xFFE6E8EC),
+                Color(0xFFFFFFFF),
+                Color(0xFFEAECF0),
+                Color(0xFFDFE2E8),
+                Color(0xFFF6F7F9),
+                Color(0xFFE4E6EB),
+                Color(0xFF22242B),
+                Color(0xFF000000),
+                Color(0xFF606470),
+                Color(0xFF8E919D),
+                Color(0xFFADB1BC),
+                Color(0xFFD0D3DA),
+                Color(0xFF2A5BD7),
+                Color(0xFFFFFFFF),
+                Color(0xFFC62828),
+                Color(0xFFFFFFFF),
+                Color(0xFF047857),
+                Color(0xFFFFFFFF),
+                Color(0xFFC74F0A),
+                Color(0xFFFFFFFF),
+                Color(0xFF947100),
+                Color(0xFFFFFFFF),
+                Color(0xFF0284C7),
+                Color(0xFFFFFFFF),
+                Color(0xFF8250DF),
+                Color(0xFFFFFFFF),
+                Color(0xFFB7377C),
+                Color(0xFF47730D),
+                Color(0xFFFBE5A0),
+                Color(0xFFF0AD3A),
+                Color(0xFF22242B),
+                Color(0xFFE2E3E5),
+                Color(0xFFE9EBF0),
+                Color(0xFFEAECF0),
+                Color(0xFFE6E8EB),
+                Color(0xFFD9DCE5),
+                Color(0xFFE8EAEE),
+                Color(0xFFEAECF0),
+                Color(0xFFDFE2E8),
+                Color(0xFFFFFFFF),
+                Color(0xFFFFFFFF),
+                Color(0xFFEDEDEE),
+                Color(0xFFDDDDDE),
+                Color(0xFFD5D5D7),
+                Color(0xFFEDEDEE),
+                Color(0xFFDDDDDE),
+                Color(0xFFD5D5D7),
+                Color(0xFFFFFFFF),
+                Color(0xFF22242B),
+                Color(0xFF22242B),
+                Color(0xFFEAECF0),
+                Color(0xFFDFE2E8),
+                Color(0xFFD9DCE5),
+                Color(0xFF22242B),
+                Color(0xFF000000),
+                Color(0xFF000000),
+                Color(0xFF2A5BD7),
+                Color(0xFF047857),
+                Color(0xFFC74F0A),
+                Color(0xFF8250DF),
+                Color(0xFF0284C7),
+                Color(0xFFB7377C),
+                Color(0xFFEEF0F3),
+                Color(0xFFBCE9B0),
+                Color(0xFFB7E7AA),
+                Color(0xFFEDE8D7),
+                Color(0xFFA2DFF5),
+                Color(0xFF91D6EF),
+                Color(0xFFE3E6EB),
+                Color(0xFFCDD1D9),
+                Color(0xFFB1B9C8),
+                Color(0xFF89CFE9),
+                Color(0xFFFF3B30),
+                Color(0xFFFFCC00),
+                Color(0xFF30D158),
+                Color(0xFF0A84FF),
+                Color(0xFFFFFFFF),
+                Color(0xFF1C1D22),
+                Color(0xFFD97757),
+                Color(0xFF22242B),
+                Color(0xFF4285F4),
+                Color(0xFFEA4335),
+                Color(0xFFFBBC05),
+                Color(0xFF34A853),
+                Color(0xFF22242B),
+                Color(0xFFFF5F57),
+                Color(0xFFFEBC2E),
+                Color(0xFF28C840),
+                Color(0xFF6E7781),
+                Color(0xFFCF222E),
+                Color(0xFF0A3069),
+                Color(0xFF0550AE),
+                Color(0xFF8250DF),
+                Color(0xFF953800),
+                Color(0xFF116329),
+                Color(0xFF24292F),
+                Color(0xFFCF222E),
+                Color(0xFF116329),
+                Color(0xFF4D2D00),
+                Color(0xFF0969DA),
+                Color(0xFF8250DF),
+                Color(0xFF1B7C83),
+                Color(0xFF6E7781),
+                Color(0xFF57606A),
+                Color(0xFFA40E26),
+                Color(0xFF1A7F37),
+                Color(0xFF633C01),
+                Color(0xFF218BFF),
+                Color(0xFFA475F9),
+                Color(0xFF3192AA),
+                Color(0xFF8C959F),
+                Color(0xFFC8D7F5),
+            ),
         )
 
         val dark = Palette(
-            background = Color(0xFF0A0B0F),
-            backgroundAccent = Color(0xFF191A1F),
-            backgroundAccentStronger = Color(0xFF212329),
-            backgroundAccentStrongest = Color(0xFF2B2C32),
-            backgroundAccentLarger = Color(0xFF14151A),
-            backgroundAccentLargerStronger = Color(0xFF191A1F),
-            inlineCode = Color(0xFF212329),
-            backgroundSecondary = Color(0xFF111217),
-            backgroundSecondaryAccent = Color(0xFF191A1F),
-            backgroundSecondaryAccentStronger = Color(0xFF212227),
-            checkerLight = Color(0xFFF6F7F9),
-            checkerLightAlternate = Color(0xFFE2E3E5),
-            checkerDark = Color(0xFF191A1E),
-            checkerDarkAlternate = Color(0xFF0A0B0F),
-            checkerLightFrame = Color(0xFFADB1BC),
-            checkerDarkFrame = Color(0xFF4A4E5A),
-            card = Color(0xFF15161B),
-            cardAccent = Color(0xFF1E1F26),
-            popover = Color(0xFF191A1F),
-            popoverAccent = Color(0xFF212329),
-            popoverAccentStronger = Color(0xFF2B2C32),
-            overlayButton = Color(0xFF191A1F),
-            overlayButtonAccent = Color(0xFF2B2C32),
-            foreground = Color(0xFFD0D2D9),
-            emphasizedForeground = Color(0xFFFFFFFF),
-            mutedForeground = Color(0xFF9A9EAB),
-            mutedStrongerForeground = Color(0xFF646875),
-            mutedStrongestForeground = Color(0xFF4A4E5A),
-            mutedStrongestPlusForeground = Color(0xFF3B3E49),
-            primary = Color(0xFF4F7CFF),
-            primaryForeground = Color(0xFFFFFFFF),
-            destructive = Color(0xFFDF6C6A),
-            destructiveForeground = Color(0xFFFFFFFF),
-            success = Color(0xFF41B76F),
-            successForeground = Color(0xFFFFFFFF),
-            warning = Color(0xFFE98538),
-            warningForeground = Color(0xFFFFFFFF),
-            pending = Color(0xFFD3B142),
-            pendingForeground = Color(0xFFFFFFFF),
-            process = Color(0xFF2AA9E5),
-            processForeground = Color(0xFFFFFFFF),
-            merged = Color(0xFFB480FF),
-            mergedForeground = Color(0xFFFFFFFF),
-            pink = Color(0xFFF28CC0),
-            skill = Color(0xFFA3E635),
-            findMatch = Color(0xFF584816),
-            findCurrent = Color(0xFFE8A23C),
-            findCurrentForeground = Color(0xFF17140C),
-            border = Color(0xFF191A1E),
-            borderCard = Color(0xFF1E1F25),
-            borderInput = Color(0xFF1A1B21),
-            borderPopover = Color(0xFF222228),
-            borderOverlayButton = Color(0xFF2B2C32),
-            input = Color(0xFF14151A),
-            segment = Color(0xFF0A0B0F),
-            segmentAccent = Color(0xFF14151A),
-            segmentSelected = Color(0xFF212329),
-            composer = Color(0xFF111217),
-            composerAccentWeaker = Color(0xFF191A1F),
-            composerAccent = Color(0xFF202126),
-            composerAccentStronger = Color(0xFF27282E),
-            glassAccentWeaker = Color(0xFF212328),
-            glassAccent = Color(0xFF282A2F),
-            glassAccentStronger = Color(0xFF2F3137),
-            glass = Color(0xFF0A0B0F),
-            accentWithOpacity = Color(0xFFD0D2D9),
-            accentTinted = Color(0xFFD0D2D9),
-            borderComposer = Color(0xFF1A1B21),
-            borderComposerStronger = Color(0xFF26272D),
-            borderAccent = Color(0xFF25262C),
-            ring = Color(0xFFD0D2D9),
-            overlay = Color(0xFF000000),
-            shadow = Color(0xFF000000),
-            chart1 = Color(0xFF4F7CFF),
-            chart2 = Color(0xFF41B76F),
-            chart3 = Color(0xFFE98538),
-            chart4 = Color(0xFFB480FF),
-            chart5 = Color(0xFF2AA9E5),
-            chart6 = Color(0xFFF28CC0),
-            mapLand = Color(0xFF18191E),
-            mapGreen = Color(0xFF1F2B22),
-            mapPark = Color(0xFF20301F),
-            mapCampus = Color(0xFF26241F),
-            mapWater = Color(0xFF1D3540),
-            mapWaterway = Color(0xFF23414D),
-            mapBuilding = Color(0xFF24252B),
-            mapStreet = Color(0xFF34363D),
-            mapRoad = Color(0xFF4A4E57),
-            mapFerry = Color(0xFF2B5566),
-            markupRed = Color(0xFFFF3B30),
-            markupYellow = Color(0xFFFFCC00),
-            markupGreen = Color(0xFF30D158),
-            markupBlue = Color(0xFF0A84FF),
-            markupWhite = Color(0xFFFFFFFF),
-            markupInk = Color(0xFF1C1D22),
-            claude = Color(0xFFD97757),
-            openai = Color(0xFFD0D2D9),
-            googleBlue = Color(0xFF4285F4),
-            googleRed = Color(0xFFEA4335),
-            googleYellow = Color(0xFFFBBC05),
-            googleGreen = Color(0xFF34A853),
-            linear = Color(0xFFD0D2D9),
-            windowClose = Color(0xFFFF5F57),
-            windowMinimize = Color(0xFFFEBC2E),
-            windowZoom = Color(0xFF28C840),
-            syntaxComment = Color(0xFF8B949E),
-            syntaxKeyword = Color(0xFFFF7B72),
-            syntaxString = Color(0xFFA5D6FF),
-            syntaxConstant = Color(0xFF79C0FF),
-            syntaxFunction = Color(0xFFD2A8FF),
-            syntaxType = Color(0xFFFFA657),
-            syntaxTag = Color(0xFF7EE787),
+            listOf(
+                Color(0xFF0A0B0F),
+                Color(0xFF191A1F),
+                Color(0xFF212329),
+                Color(0xFF2B2C32),
+                Color(0xFF14151A),
+                Color(0xFF191A1F),
+                Color(0xFF212329),
+                Color(0xFF111217),
+                Color(0xFF191A1F),
+                Color(0xFF212227),
+                Color(0xFFF6F7F9),
+                Color(0xFFE2E3E5),
+                Color(0xFF191A1E),
+                Color(0xFF0A0B0F),
+                Color(0xFFADB1BC),
+                Color(0xFF4A4E5A),
+                Color(0xFF15161B),
+                Color(0xFF1E1F26),
+                Color(0xFF191A1F),
+                Color(0xFF212329),
+                Color(0xFF2B2C32),
+                Color(0xFF191A1F),
+                Color(0xFF2B2C32),
+                Color(0xFFD0D2D9),
+                Color(0xFFFFFFFF),
+                Color(0xFF9A9EAB),
+                Color(0xFF646875),
+                Color(0xFF4A4E5A),
+                Color(0xFF3B3E49),
+                Color(0xFF4F7CFF),
+                Color(0xFFFFFFFF),
+                Color(0xFFDF6C6A),
+                Color(0xFFFFFFFF),
+                Color(0xFF41B76F),
+                Color(0xFFFFFFFF),
+                Color(0xFFE98538),
+                Color(0xFFFFFFFF),
+                Color(0xFFD3B142),
+                Color(0xFFFFFFFF),
+                Color(0xFF2AA9E5),
+                Color(0xFFFFFFFF),
+                Color(0xFFB480FF),
+                Color(0xFFFFFFFF),
+                Color(0xFFF28CC0),
+                Color(0xFFA3E635),
+                Color(0xFF584816),
+                Color(0xFFE8A23C),
+                Color(0xFF17140C),
+                Color(0xFF191A1E),
+                Color(0xFF1E1F25),
+                Color(0xFF1A1B21),
+                Color(0xFF222228),
+                Color(0xFF2B2C32),
+                Color(0xFF14151A),
+                Color(0xFF0A0B0F),
+                Color(0xFF14151A),
+                Color(0xFF212329),
+                Color(0xFF111217),
+                Color(0xFF191A1F),
+                Color(0xFF202126),
+                Color(0xFF27282E),
+                Color(0xFF212328),
+                Color(0xFF282A2F),
+                Color(0xFF2F3137),
+                Color(0xFF0A0B0F),
+                Color(0xFFD0D2D9),
+                Color(0xFFD0D2D9),
+                Color(0xFF1A1B21),
+                Color(0xFF26272D),
+                Color(0xFF25262C),
+                Color(0xFFD0D2D9),
+                Color(0xFF000000),
+                Color(0xFF000000),
+                Color(0xFF4F7CFF),
+                Color(0xFF41B76F),
+                Color(0xFFE98538),
+                Color(0xFFB480FF),
+                Color(0xFF2AA9E5),
+                Color(0xFFF28CC0),
+                Color(0xFF18191E),
+                Color(0xFF1F2B22),
+                Color(0xFF20301F),
+                Color(0xFF26241F),
+                Color(0xFF1D3540),
+                Color(0xFF23414D),
+                Color(0xFF24252B),
+                Color(0xFF34363D),
+                Color(0xFF4A4E57),
+                Color(0xFF2B5566),
+                Color(0xFFFF3B30),
+                Color(0xFFFFCC00),
+                Color(0xFF30D158),
+                Color(0xFF0A84FF),
+                Color(0xFFFFFFFF),
+                Color(0xFF1C1D22),
+                Color(0xFFD97757),
+                Color(0xFFD0D2D9),
+                Color(0xFF4285F4),
+                Color(0xFFEA4335),
+                Color(0xFFFBBC05),
+                Color(0xFF34A853),
+                Color(0xFFD0D2D9),
+                Color(0xFFFF5F57),
+                Color(0xFFFEBC2E),
+                Color(0xFF28C840),
+                Color(0xFF8B949E),
+                Color(0xFFFF7B72),
+                Color(0xFFA5D6FF),
+                Color(0xFF79C0FF),
+                Color(0xFFD2A8FF),
+                Color(0xFFFFA657),
+                Color(0xFF7EE787),
+                Color(0xFF484F58),
+                Color(0xFFFF7B72),
+                Color(0xFF3FB950),
+                Color(0xFFD29922),
+                Color(0xFF58A6FF),
+                Color(0xFFBC8CFF),
+                Color(0xFF39C5CF),
+                Color(0xFFB1BAC4),
+                Color(0xFF6E7681),
+                Color(0xFFFFA198),
+                Color(0xFF56D364),
+                Color(0xFFE3B341),
+                Color(0xFF79C0FF),
+                Color(0xFFD2A8FF),
+                Color(0xFF56D4DD),
+                Color(0xFFFFFFFF),
+                Color(0xFF264F78),
+            ),
         )
     }
 
@@ -465,6 +520,23 @@ class Palette(
         "syntax-function" -> syntaxFunction
         "syntax-type" -> syntaxType
         "syntax-tag" -> syntaxTag
+        "terminal-black" -> terminalBlack
+        "terminal-red" -> terminalRed
+        "terminal-green" -> terminalGreen
+        "terminal-yellow" -> terminalYellow
+        "terminal-blue" -> terminalBlue
+        "terminal-magenta" -> terminalMagenta
+        "terminal-cyan" -> terminalCyan
+        "terminal-white" -> terminalWhite
+        "terminal-bright-black" -> terminalBrightBlack
+        "terminal-bright-red" -> terminalBrightRed
+        "terminal-bright-green" -> terminalBrightGreen
+        "terminal-bright-yellow" -> terminalBrightYellow
+        "terminal-bright-blue" -> terminalBrightBlue
+        "terminal-bright-magenta" -> terminalBrightMagenta
+        "terminal-bright-cyan" -> terminalBrightCyan
+        "terminal-bright-white" -> terminalBrightWhite
+        "terminal-selection" -> terminalSelection
         else -> null
     }
 }

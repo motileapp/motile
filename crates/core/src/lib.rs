@@ -40,4 +40,5 @@ pub mod skills;
 pub mod snooze;
 pub mod svg;
 pub mod sync;
+pub mod terminal;
 pub mod usage;

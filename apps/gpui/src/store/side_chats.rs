@@ -488,6 +488,7 @@ fn settings_of(parent: &ThreadInfo, thread_id: &str) -> ThreadInfo {
         snoozed_until: None,
         pull_request: None,
         git_stage: None,
+        terminals: Vec::new(),
         ..parent.thread.clone()
     };
     ThreadInfo { thread, unread: false, woke: false, deleting: false, children: None, ..parent.clone() }

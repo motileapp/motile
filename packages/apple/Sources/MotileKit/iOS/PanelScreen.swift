@@ -95,6 +95,11 @@ private struct KeyboardTap: UIGestureRecognizerRepresentable {
         var sparing: CGRect?
 
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            var view = touch.view
+            while let shown = view {
+                if shown is KeepsKeyboard { return false }
+                view = shown.superview
+            }
             guard let sparing else { return true }
             return !sparing.contains(touch.location(in: nil))
         }

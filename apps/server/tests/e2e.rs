@@ -1304,6 +1304,88 @@ async fn a_client_watching_the_machine_gets_the_kept_samples_then_each_new_one()
 }
 
 #[tokio::test]
+async fn a_terminal_runs_a_shell_in_the_thread_folder_until_it_is_closed() {
+    use motile_protocol::terminal::{Line, TerminalInput, TerminalUpdate};
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    assert!(server.terminals);
+    let thread_id = send(&connection, None, new_thread, "Hello").await;
+    thread_where(&mut list, |thread| thread.id == thread_id && !thread.running).await;
+
+    let terminal_id = "first".to_string();
+    let open = |create| Request::OpenTerminal {
+        thread_id: thread_id.clone(),
+        terminal_id: terminal_id.clone(),
+        cols: 40,
+        rows: 10,
+        create,
+    };
+    let (mut send, mut recv) = connection.open(&open(true)).await.unwrap();
+    let mut rows: Vec<Line> = Vec::new();
+    let mut next_update = async || {
+        tokio::time::timeout(TIMEOUT, read_frame::<_, TerminalUpdate>(&mut recv))
+            .await
+            .expect("the terminal went quiet")
+            .unwrap()
+            .unwrap()
+    };
+    let TerminalUpdate::Screen(first) = next_update().await else { panic!("the terminal starts with its screen") };
+    assert_eq!(first.size, Some((40, 10)));
+    assert_eq!(first.history, Some(vec![]));
+    rows.resize(10, Line::default());
+    let listed = thread_where(&mut list, |thread| thread.id == thread_id && !thread.terminals.is_empty()).await;
+    assert_eq!(listed.terminals, vec![terminal_id.clone()]);
+
+    write_frame(&mut send, &TerminalInput::Text { text: "echo motile-$((6*7)) && pwd\n".into() }).await.unwrap();
+    let folder = listed.cwd.clone();
+    loop {
+        let TerminalUpdate::Screen(change) = next_update().await else { panic!("the shell ended") };
+        for changed in change.rows {
+            rows[changed.row as usize] = changed.line;
+        }
+        let texts: Vec<String> = rows.iter().map(Line::text).collect();
+        let folder_name = Path::new(&folder).file_name().unwrap().to_string_lossy().into_owned();
+        if texts.iter().any(|text| text == "motile-42") && texts.iter().any(|text| text.ends_with(&folder_name)) {
+            break;
+        }
+    }
+
+    // A terminal that runs a program is only closed when the user insists.
+    write_frame(&mut send, &TerminalInput::Text { text: "sh -c 'echo started; exec sleep 30'\n".into() })
+        .await
+        .unwrap();
+    loop {
+        let TerminalUpdate::Screen(change) = next_update().await else { panic!("the shell ended") };
+        if change.rows.iter().any(|changed| changed.line.text() == "started") {
+            break;
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let close =
+        |force| Request::CloseTerminal { thread_id: thread_id.clone(), terminal_id: terminal_id.clone(), force };
+    let Message::TerminalBusy { program } = connection.request(&close(false)).await.unwrap() else {
+        panic!("a busy terminal was closed")
+    };
+    assert_eq!(program, "sleep");
+    assert_eq!(connection.request(&close(true)).await.unwrap(), Message::Ok);
+    loop {
+        match next_update().await {
+            TerminalUpdate::Exited { .. } => break,
+            TerminalUpdate::Screen(_) => {}
+            other => panic!("unexpected update: {other:?}"),
+        }
+    }
+    thread_where(&mut list, |thread| thread.id == thread_id && thread.terminals.is_empty()).await;
+
+    let (_send, mut recv) = connection.open(&open(false)).await.unwrap();
+    let closed = read_frame::<_, TerminalUpdate>(&mut recv).await.unwrap().unwrap();
+    assert_eq!(closed, TerminalUpdate::Error { message: "This terminal was closed.".into() });
+}
+
+#[tokio::test]
 async fn a_client_watches_the_screen_controls_it_and_unlocks_it_on_its_lock_screen() {
     use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate, read_packet};
     let harness = Harness::start(fixture(Agent::Claude), "0").await;

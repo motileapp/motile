@@ -11,6 +11,7 @@ pub mod pull_request_list;
 pub mod ricrac;
 pub mod side_chat;
 pub mod state;
+pub mod terminal;
 pub mod view;
 
 /// How far what a tab shows when it has nothing to show keeps from the panel's edges.

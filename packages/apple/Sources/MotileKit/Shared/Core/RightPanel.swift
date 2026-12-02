@@ -62,11 +62,16 @@ enum PanelTab: Hashable, Codable, Identifiable {
     /// A side chat of the thread, by its thread: one that started, or one that waits for its first
     /// message. Empty, it is what the launcher offers to start one.
     case sideChat(String)
+    /// A shell in the thread's folder, on its server, by its id there. Empty, it is what the
+    /// launcher offers to start one.
+    case terminal(String)
     /// A tab that offers what there is to open. A thread can have several, told apart by number.
     case blank(Int)
 
     /// What the launcher offers to start a side chat with.
     static let newSideChat = PanelTab.sideChat("")
+    /// What the launcher offers to start a terminal with.
+    static let newTerminal = PanelTab.terminal("")
 
     var id: String {
         switch self {
@@ -88,6 +93,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .file(let path): "file:\(path)"
         case .change(_, let path): "change:\(path)"
         case .sideChat(let threadID): threadID.isEmpty ? "side_chat" : "side_chat:\(threadID)"
+        case .terminal(let id): id.isEmpty ? "terminal" : "terminal:\(id)"
         }
     }
 
@@ -107,7 +113,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         switch self {
         case .file(let path), .change(_, let path): path
         case .diff, .files, .agents, .media, .screen, .pullRequest, .pullRequestNumber, .pullRequests, .actions, .actionRun, .linear, .linearIssue, .ricrac,
-            .ricracIssue, .sideChat, .blank:
+            .ricracIssue, .sideChat, .terminal, .blank:
             nil
         }
     }
@@ -128,6 +134,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .linearIssue(_, _, let identifier), .ricracIssue(_, _, let identifier): identifier
         case .ricrac: "Ricrac"
         case .sideChat: "Side Chat"
+        case .terminal: "Terminal"
         case .blank: "New Tab"
         case .file(let path), .change(_, let path): URL(fileURLWithPath: path).lastPathComponent
         }
@@ -147,6 +154,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .ricrac: "r"
         case .media: "m"
         case .screen: "c"
+        case .newTerminal: "t"
         default: nil
         }
     }
@@ -163,6 +171,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .linear, .linearIssue: .linear
         case .ricrac, .ricracIssue: .ricrac
         case .sideChat: .messageSquareText
+        case .terminal: .squareTerminal
         case .blank: .plus
         case .file(let path): FileSymbol.symbol(for: path)
         }
@@ -186,7 +195,7 @@ struct PanelTabs: Equatable, Codable {
 
 /// The order of what a blank tab offers to open, as it was dragged into on this device.
 enum PanelLauncherOrder {
-    static let defaults: [PanelTab] = [.agents, .newSideChat, .files, .diff, .pullRequest, .pullRequests, .actions, .linear, .ricrac, .media, .screen]
+    static let defaults: [PanelTab] = [.agents, .newSideChat, .files, .newTerminal, .diff, .pullRequest, .pullRequests, .actions, .linear, .ricrac, .media, .screen]
 
     /// The saved order without what isn't offered, and with what is new in its place.
     static func loaded(_ ids: [String]) -> [PanelTab] {
@@ -407,6 +416,9 @@ final class RightPanel {
     var tabs: PanelTabs {
         var tabs = key.flatMap { tabsByKey[$0] } ?? PanelTabs()
         tabs.tabs.removeAll { tab in tab.integration.map { store?.isOn($0) == false } ?? false }
+        if let store, let thread = store.panelTarget?.threadID.flatMap({ store.anyThread($0) }) {
+            tabs.tabs = store.terminals.synced(tabs.tabs, listed: thread.terminals)
+        }
         if let active = tabs.active, !tabs.tabs.contains(active) { tabs.active = nil }
         if tabs.tabs.isEmpty { tabs.tabs = [.blank(0)] }
         if tabs.active == nil { tabs.active = tabs.tabs.first }
@@ -508,8 +520,14 @@ final class RightPanel {
         activate(tabs.tabs[((index + offset) % count + count) % count])
     }
 
-    /// Closes the tab. The one beside it is shown in its place.
+    /// Closes the tab. A terminal's is closed once its terminal is, which may ask the user first.
     func close(_ tab: PanelTab) {
+        guard case .terminal = tab else { return removeTab(tab) }
+        store?.terminals.close(tab)
+    }
+
+    /// Takes the tab away. The one beside it is shown in its place.
+    func removeTab(_ tab: PanelTab) {
         change { tabs in
             guard let index = tabs.tabs.firstIndex(of: tab) else { return }
             tabs.tabs.remove(at: index)
@@ -548,6 +566,7 @@ final class RightPanel {
     }
 
     func closeOthers(_ tab: PanelTab) {
+        closeTerminals(tabs.tabs.filter { $0 != tab })
         change { tabs in
             tabs.tabs = [tab]
             tabs.active = tab
@@ -555,9 +574,18 @@ final class RightPanel {
     }
 
     func closeAll() {
+        closeTerminals(tabs.tabs)
         change { tabs in
             tabs.tabs = []
             tabs.active = nil
+        }
+    }
+
+    /// Closes the terminals of the tabs, whatever runs in them.
+    private func closeTerminals(_ tabs: [PanelTab]) {
+        for tab in tabs {
+            guard case .terminal(let id) = tab, !id.isEmpty else { continue }
+            store?.terminals.close(tab, force: true)
         }
     }
 

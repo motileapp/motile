@@ -37,8 +37,10 @@ struct PanelContent: View {
     let active: PanelTab?
 
     var body: some View {
+        let terminals = store.terminals
         surface
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { store.rightPanel.frame = $0 }
+            .asking(Binding { terminals.closing } set: { terminals.closing = $0 }) { terminals.confirmation(of: $0) }
     }
 
     @ViewBuilder
@@ -74,6 +76,7 @@ struct PanelContent: View {
             case .ricrac: RicracSurface(target: target)
             case .ricracIssue(let workspace, let id, _): RicracIssueSurface(target: target, workspace: workspace, id: id).id(id)
             case .sideChat(let threadID): SideChatSurface(threadID: threadID).id(threadID)
+            case .terminal(let id): TerminalSurface(target: target, terminalID: id).id(id)
             case .blank, nil: PanelLauncher(target: target)
             }
         }
@@ -412,8 +415,8 @@ private struct PanelLauncher: View {
                 let tab = shown.first(where: { $0.launcherKey == letter }), let entry = entry(tab), entry.reason == nil
             else { return .ignored }
             entry.open()
-            // A side chat takes the keyboard for its own composer.
-            if tab != .newSideChat { store.focusComposer() }
+            // A side chat and a terminal take the keyboard for themselves.
+            if tab != .newSideChat, tab != .newTerminal { store.focusComposer() }
             return .handled
         }
         .onChange(of: store.rightPanel.launcherFocus, initial: true) {
@@ -441,6 +444,7 @@ private struct PanelLauncher: View {
         case .pullRequests: store.pullRequestsExtended
         case .newSideChat: store.startsSideChats
         case .screen: store.showsScreen
+        case .newTerminal: store.server(target.serverID)?.terminals == true
         default: tab.integration.map { store.isOn($0) } ?? true
         }
     }
@@ -473,6 +477,11 @@ private struct PanelLauncher: View {
         case .screen:
             let connected = store.server(target.serverID)?.state == .connected
             return Entry(symbol: .monitor, title: "Screen", reason: connected ? nil : "Your server isn't connected.") { panel.open(.screen) }
+        case .newTerminal:
+            let connected = store.server(target.serverID)?.state == .connected
+            let reason =
+                target.threadID == nil ? "Available once the thread has started." : connected ? nil : "Your server isn't connected."
+            return Entry(symbol: .squareTerminal, title: "Terminal", reason: reason) { store.terminals.open(in: panel) }
         case .newSideChat:
             let busy = store.selectedThread.map { store.sideChats(of: $0.id).count(where: \.busy) } ?? 0
             return Entry(symbol: .messageSquareText, title: "Side Chat", count: busy, reason: nil) { store.startSideChat() }

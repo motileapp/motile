@@ -60,7 +60,7 @@ fun PanelScreen(beside: Boolean) {
             .onFocusChanged { panel.focusInside = it.hasFocus }
             .background(palette.background)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .keyboardTap(),
+            .keyboardTap { store.terminals.keys != null && panel.tabs.active is PanelTab.Terminal },
     ) {
         if (!beside) {
             Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
@@ -97,10 +97,10 @@ private fun PaneButtons() {
     }
 }
 
-/** A tap anywhere puts the keyboard away and still reaches the views under it. */
-private fun Modifier.keyboardTap(): Modifier = pointerInput(Unit) {
+/** A tap anywhere puts the keyboard away and still reaches the views under it, unless a terminal that is typed in keeps it. */
+private fun Modifier.keyboardTap(keeps: () -> Boolean): Modifier = pointerInput(Unit) {
     awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        if (waitForUpOrCancellation(PointerEventPass.Initial) != null) Platform.endEditing()
+        if (waitForUpOrCancellation(PointerEventPass.Initial) != null && !keeps()) Platform.endEditing()
     }
 }

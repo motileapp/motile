@@ -27,6 +27,7 @@ pub mod shortcuts;
 pub mod side_chats;
 mod sidebar;
 pub mod skills;
+pub mod terminals;
 mod threads;
 pub mod usage;
 
@@ -348,6 +349,7 @@ pub struct Store {
     server_updates: HashMap<String, ServerUpdate>,
     pub server_stats: server_stats::ServerStats,
     pub screens: screen::Screens,
+    pub terminals: terminals::Terminals,
     /// The folders the user added. "No project" of each server is in `no_projects`.
     pub projects: Vec<Project>,
     /// The project of each server that threads start in without one, in the servers' order.
@@ -492,6 +494,7 @@ impl Store {
         let linear = linear::Linear::kept(&prefs);
         let ricrac = ricrac::Ricrac::kept(&prefs);
         let screens = screen::Screens::new(&prefs, cx);
+        let terminals = terminals::Terminals::new(cx);
         let mut store = Self {
             bridge: None,
             answers: HashMap::new(),
@@ -542,6 +545,7 @@ impl Store {
             server_updates: HashMap::new(),
             server_stats: server_stats::ServerStats::default(),
             screens,
+            terminals,
             projects: Vec::new(),
             no_projects: Vec::new(),
             threads: HashMap::new(),
@@ -666,10 +670,13 @@ impl Store {
                             }
                         }
                         let applied = this.update(cx, |store, cx| {
+                            let mut changed = false;
                             for incoming in batch {
-                                store.receive(incoming, cx);
+                                changed |= store.receive(incoming, cx);
                             }
-                            cx.notify();
+                            if changed {
+                                cx.notify();
+                            }
                         });
                         if applied.is_err() {
                             break;
@@ -779,9 +786,14 @@ impl Store {
 
     // Events
 
-    fn receive(&mut self, incoming: Incoming, cx: &mut Context<Self>) {
+    /// Takes in what the core sent. Whether the window shows something else for it: a terminal's
+    /// lines only change the terminal's own view.
+    fn receive(&mut self, incoming: Incoming, cx: &mut Context<Self>) -> bool {
         match incoming {
-            Incoming::Event(event) => self.apply_event(*event, cx),
+            Incoming::Event(event) => match *event {
+                Event::Terminal { terminal } => return self.apply_terminal(terminal, cx),
+                event => self.apply_event(event, cx),
+            },
             Incoming::Read { id, result } => {
                 if let Some(answer) = self.read_answers.remove(&id) {
                     answer(self, result, cx);
@@ -789,6 +801,7 @@ impl Store {
             }
             Incoming::Rows(prepared) => self.apply_rows(*prepared, cx),
         }
+        true
     }
 
     fn apply_rows(&mut self, prepared: Prepared, cx: &mut Context<Self>) {
@@ -837,9 +850,13 @@ impl Store {
             }
             Event::Servers { servers } => self.apply_servers(servers.into_iter().map(Server::from).collect(), cx),
             Event::Threads { server_id, threads } => {
+                for thread in &threads {
+                    self.note_terminals(&thread.thread.terminals);
+                }
                 self.apply_threads(threads.into_iter().map(ThreadInfo::from).collect(), &server_id, cx)
             }
             Event::ThreadUpsert { thread } => {
+                self.note_terminals(&thread.thread.terminals);
                 self.upsert((*thread).into());
                 self.open_arrived_threads(cx);
             }
@@ -851,6 +868,9 @@ impl Store {
             Event::ServerStats { server_id, stats } => self.apply_server_stats(server_id, stats),
             Event::StatsPlaceholders { .. } => {}
             Event::Screen { screen } => self.apply_screen(screen),
+            Event::Terminal { terminal } => {
+                self.apply_terminal(terminal, cx);
+            }
             Event::ServerUpdate { server_id, received, total, waiting } => {
                 let Some(update) = self.server_updates.get_mut(&server_id) else { return };
                 if waiting {

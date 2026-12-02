@@ -59,6 +59,10 @@ fn handle(store: &Entity<Store>, event: &KeystrokeEvent, window: &mut Window, cx
     if let Some(taken) = crate::screen::picture::take_key(&event.keystroke, window, cx) {
         return taken;
     }
+    // A terminal takes the keys the shell answers while it has the keyboard.
+    if let Some(taken) = crate::panel::terminal::take_key(&event.keystroke, window, cx) {
+        return taken;
+    }
     let state = store.read(cx);
     if state.viewing.is_some() || crate::ui::modal::is_open(cx) || crate::ui::menu::is_open(cx) {
         return false;

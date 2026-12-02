@@ -93,6 +93,9 @@ pub struct Thread {
     /// Set when another thread's agent started this one for a task of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ThreadParent>,
+    /// The ids of the thread's terminals the server keeps, in the order they were opened.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub terminals: Vec<String>,
     /// The transcript's revision; a client whose copy is older has catching up to do.
     pub rev: u64,
 }
@@ -716,6 +719,26 @@ pub enum Request {
     WatchScreen {
         width: u32,
         height: u32,
+    },
+    /// A shell in the thread's folder, `cols` by `rows`, kept by the server until it is closed or
+    /// ends: the stream carries `terminal::TerminalUpdate`s back and `terminal::TerminalInput`s
+    /// on, until either end stops. `create` starts it when the thread has no terminal of that id;
+    /// without it, a terminal that ended is an `Error`.
+    OpenTerminal {
+        thread_id: String,
+        terminal_id: String,
+        cols: u16,
+        rows: u16,
+        #[serde(default)]
+        create: bool,
+    },
+    /// Ends the terminal's shell and what runs in it. Unless `force`, a terminal that runs a
+    /// program is left as it is and `TerminalBusy` answers with its name; otherwise `Ok`.
+    CloseTerminal {
+        thread_id: String,
+        terminal_id: String,
+        #[serde(default)]
+        force: bool,
     },
     /// Keeps the state of the program in the block `block` of an assistant item; `null` forgets
     /// it. `Ok` answers.
@@ -3001,6 +3024,9 @@ pub struct ServerInfo {
     /// None from a server that can't show its screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<crate::screen::ScreenInfo>,
+    /// It keeps terminals for its threads.
+    #[serde(default)]
+    pub terminals: bool,
     /// None from a server that can't keep them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_servers: Option<AllServers>,
@@ -3166,6 +3192,10 @@ pub enum Message {
 
     Ok,
     Pong,
+    /// The terminal wasn't closed: this program runs in it.
+    TerminalBusy {
+        program: String,
+    },
     Stats {
         stats: MachineStats,
     },

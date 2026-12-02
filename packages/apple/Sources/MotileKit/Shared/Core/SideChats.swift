@@ -68,7 +68,8 @@ extension AppStore {
 
     /// The tab's title: the side chat's, once its server named it.
     func title(of tab: PanelTab) -> String {
-        tab.sideChat.flatMap { anyThread($0)?.title } ?? tab.title
+        if case .terminal(let id) = tab, let title = terminals.shown[id]?.title, !title.isEmpty { return title }
+        return tab.sideChat.flatMap { anyThread($0)?.title } ?? tab.title
     }
 
     /// A side chat whose turn ended since it was last shown.

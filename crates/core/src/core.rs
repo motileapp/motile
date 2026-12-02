@@ -19,6 +19,7 @@ use motile_protocol::gateway_wire::{GatewayReply, GatewaySignIn, GatewayState, M
 use motile_protocol::identity::{DeviceKey, random_token};
 use motile_protocol::now;
 use motile_protocol::screen::ScreenInput;
+use motile_protocol::terminal::TerminalInput;
 use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bucket, ComputerUse, ComputerUseState,
     ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Project,
@@ -65,6 +66,7 @@ use crate::search;
 use crate::server_stats;
 use crate::skills;
 use crate::sync::{self as relay, Origin, SYNC_PROTOCOL};
+use crate::terminal::{self, TerminalStatus, TerminalView};
 use crate::{activity, usage};
 use motile_protocol::alerts::{ENDED_WORK_STAYS_SECS, ServerWork, WorkState};
 
@@ -595,6 +597,8 @@ struct Core {
     /// The servers whose machine a dropdown shows, and what follows it.
     watched_stats: HashMap<String, AbortHandle>,
     watched_screens: HashMap<String, WatchedScreen>,
+    /// The terminals views show, by terminal.
+    watched_terminals: HashMap<String, terminal::Watched>,
 }
 
 /// The account's gateway, as far as the client knows it.
@@ -749,6 +753,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         changes_hidden: false,
         watched_stats: HashMap::new(),
         watched_screens: HashMap::new(),
+        watched_terminals: HashMap::new(),
     };
     // Loading the syntax definitions takes a moment; better now than at the first code block.
     tokio::task::spawn_blocking(|| highlight::highlight("rust", "fn main() {}"));
@@ -2122,6 +2127,61 @@ impl Core {
         self.watched_screens.insert(server_id, WatchedScreen { inputs, task, size });
     }
 
+    /// Shows the thread's terminal until `WatchTerminal` turns it off, or it ends.
+    fn watch_terminal(
+        &mut self,
+        server_id: String,
+        thread_id: String,
+        terminal_id: String,
+        size: (u16, u16),
+        create: bool,
+    ) {
+        let sink = self.sink.clone();
+        let (inputs, received) = mpsc::unbounded_channel();
+        let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let task = match self.link(&server_id) {
+            Err(error) => {
+                sink(Event::Terminal {
+                    terminal: TerminalView::status(&terminal_id, TerminalStatus::Failed, Some(error)),
+                });
+                tokio::spawn(async {}).abort_handle()
+            }
+            Ok(link) => {
+                let (id, ended) = (terminal_id.clone(), over.clone());
+                let request = Request::OpenTerminal {
+                    thread_id: thread_id.clone(),
+                    terminal_id: terminal_id.clone(),
+                    cols: size.0,
+                    rows: size.1,
+                    create,
+                };
+                tokio::spawn(async move {
+                    sink(Event::Terminal { terminal: TerminalView::status(&id, TerminalStatus::Connecting, None) });
+                    let events = sink.clone();
+                    let watched = link
+                        .watch_terminal(request, received, |update| {
+                            let Some(view) = TerminalView::of(&id, update) else { return };
+                            if view.status == TerminalStatus::Ended {
+                                ended.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                            events(Event::Terminal { terminal: view });
+                        })
+                        .await;
+                    let Err(error) = watched else { return };
+                    tracing::info!("stopped showing the terminal {id}: {error:#}");
+                    sink(Event::Terminal {
+                        terminal: TerminalView::status(&id, TerminalStatus::Failed, Some(error.to_string())),
+                    });
+                })
+                .abort_handle()
+            }
+        };
+        let watched = terminal::Watched { server_id, thread_id, size, inputs, task, over };
+        if let Some(old) = self.watched_terminals.insert(terminal_id, watched) {
+            old.task.abort();
+        }
+    }
+
     fn link(&self, server_id: &str) -> Result<Arc<Link>, String> {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
         if let Some(server) = server.filter(|server| server.removed) {
@@ -2747,6 +2807,15 @@ impl Core {
                     let screen = self.watched_screens.get(server_id).filter(|watched| watched.task.is_finished());
                     if let Some(size) = screen.map(|watched| watched.size) {
                         self.watch_screen(server_id.to_string(), size);
+                    }
+                    let terminals: Vec<(String, String, (u16, u16))> = self
+                        .watched_terminals
+                        .iter()
+                        .filter(|(_, watched)| watched.resumes(server_id))
+                        .map(|(id, watched)| (id.clone(), watched.thread_id.clone(), watched.size))
+                        .collect();
+                    for (terminal_id, thread_id, size) in terminals {
+                        self.watch_terminal(server_id.to_string(), thread_id, terminal_id, size, false);
                     }
                 }
                 // The server may have been removed from the account, or this device.
@@ -3898,6 +3967,49 @@ impl Core {
                     }
                 }
                 self.reply(id, Ok(json!({})));
+            }
+            Command::WatchTerminal { server_id, thread_id, terminal_id, on, cols, rows, create } => {
+                let size = (cols.max(2), rows.max(1));
+                let watching =
+                    self.watched_terminals.get_mut(&terminal_id).filter(|watched| !watched.task.is_finished());
+                match (on, watching) {
+                    (true, Some(watched)) => {
+                        if watched.size != size {
+                            watched.size = size;
+                            let _ = watched.inputs.send(TerminalInput::Resize { cols: size.0, rows: size.1 });
+                        }
+                    }
+                    (true, None) => self.watch_terminal(server_id, thread_id, terminal_id, size, create),
+                    (false, _) => {
+                        if let Some(watched) = self.watched_terminals.remove(&terminal_id) {
+                            watched.task.abort();
+                        }
+                    }
+                }
+                self.reply(id, Ok(json!({})));
+            }
+            Command::TerminalInput { terminal_id, input } => {
+                if let Some(watched) = self.watched_terminals.get(&terminal_id) {
+                    let _ = watched.inputs.send(input);
+                }
+                self.reply(id, Ok(json!({})));
+            }
+            Command::CloseTerminal { server_id, thread_id, terminal_id, force } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let request = Request::CloseTerminal { thread_id, terminal_id, force };
+                    let result = match link.request(&request).await {
+                        Ok(Message::TerminalBusy { program }) => Ok(json!({ "busy": program })),
+                        Ok(Message::Ok) => Ok(json!({})),
+                        Ok(other) => Err(unexpected(&other)),
+                        Err(error) => Err(error_text(error)),
+                    };
+                    reply(&sink, id, result);
+                });
             }
             Command::ScreenInput { server_id, input } => {
                 if let Some(watched) = self.watched_screens.get(&server_id) {
@@ -5993,6 +6105,7 @@ fn stopped(thread: Thread) -> Thread {
         asking: None,
         agents: 0,
         git_stage: None,
+        terminals: Vec::new(),
         ..thread
     }
 }
@@ -6201,6 +6314,7 @@ mod tests {
             git_stage: None,
             interruption: None,
             parent: None,
+            terminals: Vec::new(),
             rev: 3,
         }
     }

@@ -37,6 +37,7 @@ pub mod sign_in;
 pub mod stats;
 pub mod store;
 pub mod sync;
+pub mod terminal;
 pub mod title;
 pub mod ui;
 pub mod ui_lookups;

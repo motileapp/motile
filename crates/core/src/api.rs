@@ -769,6 +769,35 @@ pub enum Command {
         server_id: String,
         input: motile_protocol::screen::ScreenInput,
     },
+    /// Whether a view shows the thread's terminal, `cols` by `rows`. While one does, `terminal`
+    /// events say how it stands and what changed of it; turning it on again only tells the server
+    /// the new size. `create` starts the terminal when the thread doesn't have it.
+    WatchTerminal {
+        server_id: String,
+        thread_id: String,
+        terminal_id: String,
+        on: bool,
+        #[serde(default)]
+        cols: u16,
+        #[serde(default)]
+        rows: u16,
+        #[serde(default)]
+        create: bool,
+    },
+    /// What the user does to a terminal while it is watched.
+    TerminalInput {
+        terminal_id: String,
+        input: motile_protocol::terminal::TerminalInput,
+    },
+    /// Ends the thread's terminal. Unless `force`, one that runs a program is left as it is, and
+    /// the reply names the program as `busy`.
+    CloseTerminal {
+        server_id: String,
+        thread_id: String,
+        terminal_id: String,
+        #[serde(default)]
+        force: bool,
+    },
     /// Whether a view that shows the account's gateway is open: the Gateway page or the Limits tab.
     /// While one is, the core stays connected to the gateway and `gateway` events follow its state.
     WatchGateway {
@@ -957,6 +986,10 @@ pub enum Event {
     /// How a watched server's screen stands.
     Screen {
         screen: crate::screen::ScreenView,
+    },
+    /// How a watched terminal stands, and what changed of it.
+    Terminal {
+        terminal: crate::terminal::TerminalView,
     },
     /// What a server's dropdown shows before its machine answers, and once it can't, at start.
     StatsPlaceholders {

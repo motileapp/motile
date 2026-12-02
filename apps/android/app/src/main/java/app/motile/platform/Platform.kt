@@ -76,6 +76,13 @@ object Platform {
         clipboard.setPrimaryClip(ClipData.newPlainText("Motile", text))
     }
 
+    /** The text on the clipboard, when there is some. */
+    fun pasted(): String? {
+        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip ?: return null
+        if (clip.itemCount == 0) return null
+        return clip.getItemAt(0).coerceToText(context)?.toString()?.takeIf { it.isNotEmpty() }
+    }
+
     /** Takes the keyboard away from whatever has it. The root view sets what does it. */
     var endEditing: () -> Unit = {}
 

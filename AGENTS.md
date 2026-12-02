@@ -54,6 +54,8 @@ What the programs agree on.
 - `media.rs`, `skills.rs`: naming an agent's files by their contents; `$name` skills in a message.
 - `screen.rs`: the server's screen on a stream of its own: H.264 frames one way, the client's pointer
   and keys the other.
+- `terminal.rs`: a thread's terminal on a stream of its own: what changed of its rows one way, the
+  client's keys, pastes and size the other.
 
 ### crates/openui
 
@@ -145,6 +147,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `access.rs`, `backup.rs`, `gateway.rs`: the account, the S3 backup, the gateway.
 - `computer_use.rs`, `computer_use/`: Cua Driver, which lets the agents see and use the apps on the
   server's screen: its pinned release, the screen it uses on Linux, the macOS permissions it needs.
+- `terminal.rs`, `terminal/`: the threads' terminals: the user's login shell behind a pseudo-terminal,
+  run by `alacritty_terminal` on the server, so a client is sent only the rows that changed.
 - `screen.rs`, `screen/`: the server's screen for the clients. On a Mac, ScreenCaptureKit and
   VideoToolbox, and screenshots of the lock screen while it is locked; on Linux, its X11 screen.
   `MOTILE_SCREEN_STAND_IN` makes it a moving test picture.
@@ -168,6 +172,7 @@ for tests. `api.rs` is the JSON the client and the core exchange.
 - `pull_request.rs`, `linear.rs`, `ricrac.rs`, `git.rs`, `browse.rs`, `skills.rs`, `snooze.rs`,
   `search.rs`, `markup.rs`, `server_stats.rs`: what those parts of the clients show.
 - `gallery.rs`: a thread's images and videos, for the panel's Media tab.
+- `terminal.rs`: a thread's terminal a view shows, as `terminal` events with what changed of it.
 - `screen.rs`: a watched server's screen: its state as `screen` events, its frames to the client's
   decoder by a way of their own (`motile_screen_frames`), not as JSON.
 - `render/`: transcripts as rows ready to draw. `render/openui/` runs the programs and resolves
