@@ -2465,6 +2465,11 @@ final class AppStore {
         }
     }
 
+    /// Says what didn't work, until it is closed.
+    func showFailure(_ title: String, description: String? = nil) {
+        show(Toast(title: title, description: description, failed: true))
+    }
+
     func dismissToast() {
         if let serverID = toast?.serverID { dismissedOutages.insert(serverID) }
         toast = nil

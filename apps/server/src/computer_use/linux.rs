@@ -49,7 +49,8 @@ pub async fn screen(runtime: &Path, path: &str) -> anyhow::Result<Screen> {
 }
 
 /// The variables of a signed-in X11 desktop of this user: the server's own, when it was started
-/// from one, or those of a process of the desktop's.
+/// from one, or those of a process of the desktop's. A process with only a `DISPLAY`, like a browser
+/// another program runs on an Xvfb of its own, is not a desktop's.
 pub fn desktop() -> Option<Vec<(String, String)>> {
     let own: HashMap<String, String> = std::env::vars().collect();
     std::iter::once(own).chain(processes_of_this_user()).find_map(|variables| desktop_of(&variables, x11_display_runs))
@@ -62,8 +63,10 @@ fn desktop_of(variables: &HashMap<String, String>, runs: impl Fn(&str) -> bool) 
     if variables.get("XDG_SESSION_TYPE").is_some_and(|kind| kind == "wayland") {
         return None;
     }
+    let session = variables.get("XDG_SESSION_TYPE").is_some_and(|kind| kind == "x11")
+        || ["XDG_CURRENT_DESKTOP", "DESKTOP_SESSION"].iter().any(|name| variables.contains_key(*name));
     let display = variables.get("DISPLAY")?;
-    if !runs(display) {
+    if !session || !runs(display) {
         return None;
     }
     let taken = DESKTOP_VARIABLES.iter().filter_map(|name| Some((name.to_string(), variables.get(*name)?.clone())));
@@ -215,6 +218,13 @@ mod tests {
             assert_eq!(desktop_of(&variables, |_| true), None);
         }
         assert_eq!(desktop_of(&variables(&[("HOME", "/home/ann")]), |_| true), None);
+    }
+
+    #[test]
+    fn a_display_without_a_signed_in_session_is_not_a_desktop() {
+        assert_eq!(desktop_of(&variables(&[("DISPLAY", ":121")]), |_| true), None);
+        let desktop = variables(&[("DISPLAY", ":1"), ("XDG_CURRENT_DESKTOP", "XFCE")]);
+        assert!(desktop_of(&desktop, |_| true).is_some());
     }
 
     #[test]

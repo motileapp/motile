@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.util.Rational
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,14 +37,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
-import app.motile.core.AppStore
 import app.motile.core.ScreenAvailability
 import app.motile.core.ScreenCredentials
 import app.motile.core.ScreenPlace
 import app.motile.core.ScreenShown
 import app.motile.core.Server
 import app.motile.platform.Symbol
-import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.Opacity
 import app.motile.theme.TextSize
@@ -55,8 +52,6 @@ import app.motile.ui.ActionButton
 import app.motile.ui.ButtonVariant
 import app.motile.ui.Card
 import app.motile.ui.Chip
-import app.motile.ui.GlassButton
-import app.motile.ui.GlassSize
 import app.motile.ui.Icon
 import app.motile.ui.InputField
 import app.motile.ui.Text
@@ -97,18 +92,11 @@ fun ScreenButtons(place: ScreenPlace, serverID: String, control: ScreenControl) 
     val popOut = rememberPictureInPicture(serverID)
     val buttons = buildList<Triple<Symbol, String, () -> Unit>> {
         add(Triple(Symbol.Keyboard, "Keyboard") { control.toggleKeyboard() })
-        if (place == ScreenPlace.Tab) add(Triple(Symbol.PictureInPicture2, "Float") { store.rightPanel.floatScreen() })
-        if (place == ScreenPlace.Float) add(Triple(Symbol.PanelRight, "Back to panel") { store.rightPanel.open(PanelTab.Screen) })
-        if (popOut != null) add(Triple(Symbol.SquareArrowOutUpRight, "Picture in picture", popOut))
-        if (place == ScreenPlace.Float) add(Triple(Symbol.X, "Close") { store.panelTarget?.key?.let(store.screen::closeFloat) })
+        if (popOut != null) add(Triple(Symbol.PictureInPicture, "Picture in picture", popOut))
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         buttons.forEachIndexed { index, (symbol, help, action) ->
-            if (place == ScreenPlace.Float) {
-                GlassButton(symbol, help, action, bare = true, size = GlassSize.Compact, symbolSize = ControlSize.Regular.symbol)
-            } else {
-                ActionButton(icon = symbol, help = help, margin = sharing(panelBarGap, index, buttons.size), onClick = action)
-            }
+            ActionButton(icon = symbol, help = help, margin = sharing(panelBarGap, index, buttons.size), onClick = action)
         }
     }
 }
@@ -175,8 +163,8 @@ fun ScreenStage(serverID: String, place: ScreenPlace, control: ScreenControl) {
         onDispose { screen.unwatch(viewer) }
     }
     val asks = screen.asksToUnlock(serverID) && shown?.status != ScreenShown.Status.Failed
-    val controls = place != ScreenPlace.PictureInPicture && shown?.status == ScreenShown.Status.Showing && !asks
-    val focused = screen.keys == viewer
+    // A float and picture in picture only watch: too small to work in.
+    val controls = place == ScreenPlace.Tab && shown?.status == ScreenShown.Status.Showing && !asks
     Box(
         Modifier
             .fillMaxSize()
@@ -184,7 +172,6 @@ fun ScreenStage(serverID: String, place: ScreenPlace, control: ScreenControl) {
             .onSizeChanged { size = it },
     ) {
         ScreenPicture(serverID, viewer, shown?.size, control, controls)
-        if (focused) Box(Modifier.fillMaxSize().border(2.dp, palette.ring))
         when {
             asks -> BoxWithConstraints(Modifier.fillMaxSize().background(palette.overlay.at(Opacity.Overlay))) {
                 // A float may be shorter than the form, which then scrolls.
@@ -247,10 +234,6 @@ private fun ScreenUnlockForm(serverID: String, refused: Boolean) {
         }
     }
 }
-
-/** Whether the open thread shows its server's screen in a box over the thread. */
-val AppStore.showsScreenFloat: Boolean
-    get() = showsScreen && screen.float(panelTarget?.key) != null
 
 /** All the window shows in the system's picture in picture: the server's screen, only watched. */
 @Composable

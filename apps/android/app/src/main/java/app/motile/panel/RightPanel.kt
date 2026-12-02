@@ -384,7 +384,6 @@ class RightPanel {
                 if (tabs.active?.blankNumber != null) askLauncherFocus()
             }
             if (old && !value && heldKeyboard) store?.focusComposer()
-            if (old && !value && tabs.active == PanelTab.Screen) floatScreen()
         }
 
     /** Something in the panel has the focus. The panel's screen says. */
@@ -474,7 +473,6 @@ class RightPanel {
 
     /** Shows the tab, opening it and the panel when they aren't. It takes the place of the blank tab it is opened from. */
     fun open(tab: PanelTab) {
-        if (tab == PanelTab.Screen) key?.let { store?.screen?.closeFloat(it) }
         change { tabs ->
             val list = tabs.tabs.toMutableList()
             val blank = list.indexOfFirst { it == tabs.active && it.blankNumber != null }.takeIf { it >= 0 }
@@ -486,19 +484,6 @@ class RightPanel {
             tabs.copy(tabs = list, active = tab)
         }
         isOpen = true
-    }
-
-    /** Moves the server's screen from its tab to a box floating over the thread. The panel goes with it when that was all it had. */
-    fun floatScreen() {
-        val key = key ?: return
-        removeScreen()
-        store?.screen?.openFloat(key)
-    }
-
-    /** Takes the server's screen out of the panel, to be shown elsewhere. */
-    fun removeScreen() {
-        close(PanelTab.Screen)
-        if (isOpen && tabs.isBlank) isOpen = false
     }
 
     /** A thread with a pull request is most likely looked into for it, so a panel that opens on its blank tab shows it. */

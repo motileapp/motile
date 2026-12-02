@@ -11,7 +11,6 @@ struct ScreenPicture: UIViewRepresentable {
     let serverID: String
     let screenSize: CGSize?
     let control: ScreenControl
-    @Binding var focused: Bool
     let input: (JSON) -> Void
 
     func makeUIView(context: Context) -> ScreenPictureView {
@@ -22,10 +21,6 @@ struct ScreenPicture: UIViewRepresentable {
         control.picture = view
         view.input = input
         view.screenSize = screenSize
-        view.focusChanged = { focused in
-            guard self.focused != focused else { return }
-            self.focused = focused
-        }
         view.serverID = serverID
     }
 
@@ -39,7 +34,6 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     private let cursor = UIImageView(image: PlatformImage.symbol(.mousePointer2, size: .md).withRenderingMode(.alwaysTemplate))
     private let keyboard = ScreenKeyboard()
     var input: (JSON) -> Void = { _ in }
-    var focusChanged: (Bool) -> Void = { _ in }
     var screenSize: CGSize? {
         didSet { if screenSize != oldValue { setNeedsLayout() } }
     }
@@ -221,21 +215,6 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
 
     override var canBecomeFirstResponder: Bool { true }
 
-    override func becomeFirstResponder() -> Bool {
-        let became = super.becomeFirstResponder()
-        focusChanged(hasKeys)
-        return became
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let resigned = super.resignFirstResponder()
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.focusChanged(self.hasKeys)
-        }
-        return resigned
-    }
-
     /// Shows the screen's keyboard, whose text goes to the server, or puts it away.
     func toggleKeyboard() {
         if keyboard.isFirstResponder {
@@ -243,11 +222,6 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         } else {
             _ = keyboard.becomeFirstResponder()
         }
-        focusChanged(hasKeys)
-    }
-
-    fileprivate func keyboardChanged() {
-        focusChanged(hasKeys)
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -296,16 +270,6 @@ private final class ScreenKeyboard: UIView, UIKeyInput {
     func insertText(_ text: String) { picture?.type(text) }
     func deleteBackward() { picture?.tap("Backspace") }
 
-    override func becomeFirstResponder() -> Bool {
-        defer { picture?.keyboardChanged() }
-        return super.becomeFirstResponder()
-    }
-
-    override func resignFirstResponder() -> Bool {
-        defer { DispatchQueue.main.async { [weak self] in self?.picture?.keyboardChanged() } }
-        return super.resignFirstResponder()
-    }
-
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
         if picture?.press(presses, down: true) != true { super.pressesBegan(presses, with: event) }
     }
@@ -316,7 +280,8 @@ private final class ScreenKeyboard: UIView, UIKeyInput {
 }
 
 /// The server's screen in the system's picture in picture, above other apps and while Motile is in
-/// the background. It only watches.
+/// the background. It only watches. It is made ready while the screen is shown, so that a tap starts
+/// it at once, as iOS wants.
 final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
     static let shared = ScreenPictureInPicture()
 
@@ -326,16 +291,24 @@ final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelega
     private var possible: NSKeyValueObservation?
     private var serverID: String?
     private weak var store: AppStore?
+    /// The views showing the screen it is ready for.
+    private var shownBy: Set<UUID> = []
     private let viewer = UUID()
+    /// The thread it was started from, which its button back to the app opens on the Screen tab.
+    private var threadID: String?
     /// How wide the picture is asked for: what a window of picture in picture shows at most.
     private static let width: CGFloat = 1280
 
-    func start(_ serverID: String, store: AppStore) {
-        stop()
+    private var active: Bool { controller?.isPictureInPictureActive == true }
+
+    /// Gets ready while `view` shows the server's screen, from the frames it is sent.
+    func prepare(_ serverID: String, by view: UUID, store: AppStore) {
+        shownBy.insert(view)
+        guard self.serverID != serverID, !active else { return }
+        tearDown()
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         guard AVPictureInPictureController.isPictureInPictureSupported(), let window else { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        try? AVAudioSession.sharedInstance().setActive(true)
         // The layer has to be in the window for the system to take it, if only as a speck.
         let host = UIView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
         host.isUserInteractionEnabled = false
@@ -347,13 +320,31 @@ final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelega
         self.serverID = serverID
         self.store = store
         ScreenStreams.shared.stream(serverID).attach(display)
-        let size = store.screen.shown[serverID]?.size ?? CGSize(width: 16, height: 10)
-        store.screen.watch(viewer, serverID: serverID, pixels: CGSize(width: Self.width, height: Self.width * size.height / size.width), background: true)
         let controller = AVPictureInPictureController(contentSource: .init(sampleBufferDisplayLayer: display, playbackDelegate: self))
         controller.delegate = self
         controller.requiresLinearPlayback = true
         self.controller = controller
-        possible = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { [weak self] controller, _ in
+    }
+
+    func release(by view: UUID) {
+        shownBy.remove(view)
+        if shownBy.isEmpty, !active { tearDown() }
+    }
+
+    /// Starts at once when it is ready, or as soon as it is.
+    func start(_ serverID: String, store: AppStore) {
+        guard !active else { return }
+        threadID = store.panelTarget?.threadID
+        if self.serverID != serverID || controller == nil {
+            prepare(serverID, by: viewer, store: store)
+            shownBy.remove(viewer)
+        }
+        guard let controller else { return store.showFailure("Picture in picture can't start here.") }
+        try? AVAudioSession.sharedInstance().setActive(true)
+        let size = store.screen.shown[serverID]?.size ?? CGSize(width: 16, height: 10)
+        store.screen.watch(viewer, serverID: serverID, pixels: CGSize(width: Self.width, height: Self.width * size.height / size.width), background: true)
+        if controller.isPictureInPicturePossible { return controller.startPictureInPicture() }
+        possible = controller.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] controller, _ in
             guard controller.isPictureInPicturePossible else { return }
             DispatchQueue.main.async {
                 guard self?.controller === controller, !controller.isPictureInPictureActive else { return }
@@ -363,7 +354,14 @@ final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelega
         }
     }
 
-    func stop() {
+    private func ended() {
+        possible = nil
+        store?.screen.unwatch(viewer)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if shownBy.isEmpty { tearDown() }
+    }
+
+    private func tearDown() {
         possible = nil
         controller?.stopPictureInPicture()
         controller = nil
@@ -377,12 +375,23 @@ final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelega
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         guard controller === self.controller else { return }
-        stop()
+        ended()
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
         guard controller === self.controller else { return }
-        stop()
+        ended()
+        store?.showFailure("Picture in picture didn't start.", description: error.localizedDescription)
+    }
+
+    func pictureInPictureController(
+        _ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+    ) {
+        if let store, let serverID, let threadID, store.selectedThread?.id != threadID {
+            store.openThread(serverId: serverID, threadId: threadID)
+        }
+        store?.rightPanel.open(.screen)
+        completionHandler(true)
     }
 
     func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {}

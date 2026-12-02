@@ -46,7 +46,8 @@ struct ScreenSurface: View {
     }
 }
 
-/// The buttons that take the screen elsewhere, and on iOS the one that shows the keyboard.
+/// The buttons that take the screen elsewhere, and on iOS the one that shows the keyboard. On iOS
+/// it floats only in the system's picture in picture, as a video does.
 struct ScreenButtons: View {
     @Environment(AppStore.self) private var store
     let place: ScreenPlace
@@ -61,7 +62,9 @@ struct ScreenButtons: View {
             #endif
             switch place {
             case .tab:
+                #if os(macOS)
                 button(.pictureInPicture2, help: "Float") { store.rightPanel.floatScreen() }
+                #endif
             case .float:
                 button(.panelRight, help: "Back to panel") { store.rightPanel.open(.screen) }
             case .window:
@@ -72,19 +75,20 @@ struct ScreenButtons: View {
                 button(.squareArrowOutUpRight, help: "Pop out") { store.popOutScreen(from: place) }
                 #else
                 if AVPictureInPictureController.isPictureInPictureSupported() {
-                    button(.squareArrowOutUpRight, help: "Picture in picture") { store.popOutScreen(from: place) }
+                    button(.pictureInPicture, help: "Picture in picture") { store.popOutScreen(from: place) }
                 }
                 #endif
-            }
-            if place == .float, let key = store.panelTarget?.key {
-                button(.x, help: "Close") { store.screen.closeFloat(key) }
             }
         }
     }
 
     private func button(_ symbol: Symbol, help: String, action: @escaping () -> Void) -> some View {
         guard pill else { return ActionButton(icon: symbol, help: help, margin: .beside(leading: panelBarGap), action: action) }
-        return ActionButton(
+        return Self.pillButton(symbol, help: help, action: action)
+    }
+
+    static func pillButton(_ symbol: Symbol, help: String, action: @escaping () -> Void) -> ActionButton {
+        ActionButton(
             icon: symbol, help: help, variant: .overlayGhost, size: PillButton.size, symbolSize: ControlSize.large.smallSymbol, round: true,
             margin: PillButton.margin, action: action)
     }
@@ -132,7 +136,6 @@ struct ScreenStage: View {
     let control: ScreenControl
     @State private var viewer = UUID()
     @State private var size = CGSize.zero
-    @State private var focused = false
 
     private struct Watch: Equatable {
         let serverID: String
@@ -155,17 +158,12 @@ struct ScreenStage: View {
     var body: some View {
         let shown = store.screen.shown[serverID]
         let screen = store.screen
-        ScreenPicture(serverID: serverID, screenSize: shown?.size, control: control, focused: $focused) { input in
+        let watchedOnly = place == .float
+        ScreenPicture(serverID: serverID, screenSize: shown?.size, control: control) { input in
+            guard !watchedOnly else { return }
             screen.input(serverID, input)
         }
-        .allowsHitTesting(shown?.status == .showing && !store.screen.asksToUnlock(serverID))
-        .overlay {
-            if focused {
-                Rectangle()
-                    .strokeBorder(Color.themeRing, lineWidth: 2)
-                    .allowsHitTesting(false)
-            }
-        }
+        .allowsHitTesting(!watchedOnly && shown?.status == .showing && !store.screen.asksToUnlock(serverID))
         .overlay { over(shown) }
         .overlay(alignment: .bottomLeading) {
             if place != .tab, shown?.locked == true, shown?.status == .showing {
@@ -176,10 +174,20 @@ struct ScreenStage: View {
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .task(id: Watch(serverID: serverID, pixels: pixels, inView: visible)) {
-            guard visible, size.width > 0, size.height > 0 else { return store.screen.unwatch(viewer) }
+            guard visible, size.width > 0, size.height > 0 else { return unwatch() }
             store.screen.watch(viewer, serverID: serverID, pixels: pixels)
+            #if os(iOS)
+            ScreenPictureInPicture.shared.prepare(serverID, by: viewer, store: store)
+            #endif
         }
-        .onDisappear { store.screen.unwatch(viewer) }
+        .onDisappear { unwatch() }
+    }
+
+    private func unwatch() {
+        store.screen.unwatch(viewer)
+        #if os(iOS)
+        ScreenPictureInPicture.shared.release(by: viewer)
+        #endif
     }
 
     @ViewBuilder
@@ -259,8 +267,9 @@ private struct ScreenUnlockForm: View {
     }
 }
 
-/// The thread's server's screen in a box over the thread, moved by the handle in its corner and
-/// resized from its edges with the screen's shape kept. It stays inside `room`.
+/// The thread's server's screen in a box over the thread, only to watch: dragged anywhere to move it
+/// and from its edges to resize it, with the screen's shape kept. Its buttons show while the pointer
+/// is over it. It stays inside `room`.
 struct ScreenFloat: View {
     @Environment(AppStore.self) private var store
     let key: String
@@ -269,10 +278,13 @@ struct ScreenFloat: View {
     @State private var control = ScreenControl()
     @State private var moving: CGRect?
     @State private var start: CGRect?
+    @State private var hovering = false
 
     /// How far into and out of the box an edge takes a drag that resizes it.
     private static let edgeReach: CGFloat = 5
     private static let cornerReach: CGFloat = 14
+    /// How far its buttons are from its corners.
+    private static let buttonsInset: CGFloat = 6
 
     var body: some View {
         let aspect = store.screen.shown[serverID]?.size.map { $0.width / $0.height } ?? 16 / 10
@@ -290,8 +302,24 @@ struct ScreenFloat: View {
                     .strokeBorder(Color.themeBorderPopover, lineWidth: 1)
                     .allowsHitTesting(false)
             }
+            .contentShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+            .gesture(moved(frame: frame))
             .overlay { edges(frame: frame, aspect: aspect) }
-            .overlay(alignment: .topLeading) { handle(frame: frame).padding(6) }
+            .overlay(alignment: .topLeading) {
+                if hovering || moving != nil {
+                    ButtonPill { ScreenButtons(place: .float, control: control, pill: true) }
+                        .padding(Self.buttonsInset)
+                        .appearing()
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if hovering || moving != nil {
+                    ButtonPill { ScreenButtons.pillButton(.x, help: "Close") { store.screen.closeFloat(key) } }
+                        .padding(Self.buttonsInset)
+                        .appearing()
+                }
+            }
+            .onHover { inside in withAnimation(.easeOut(duration: 0.15)) { hovering = inside } }
             .position(x: frame.midX, y: frame.midY)
     }
 
@@ -302,24 +330,14 @@ struct ScreenFloat: View {
         return ScreenFloatGeometry.kept(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.width / aspect), in: room)
     }
 
-    private func handle(frame: CGRect) -> some View {
-        ButtonPill {
-            Image(.gripVertical, size: ControlSize.large.smallSymbol)
-                .foregroundStyle(Color.themeForegroundOverPicture)
-                .frame(width: ControlSize.large.height, height: ControlSize.large.height)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
-                        .onChanged { drag in
-                            let from = start ?? frame
-                            start = from
-                            moving = ScreenFloatGeometry.kept(from.offsetBy(dx: drag.translation.width, dy: drag.translation.height), in: room)
-                        }
-                        .onEnded { _ in settle() }
-                )
-                .tooltip("Move")
-            ScreenButtons(place: .float, control: control, pill: true)
-        }
+    private func moved(frame: CGRect) -> some Gesture {
+        DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
+            .onChanged { drag in
+                let from = start ?? frame
+                start = from
+                moving = ScreenFloatGeometry.kept(from.offsetBy(dx: drag.translation.width, dy: drag.translation.height), in: room)
+            }
+            .onEnded { _ in settle() }
     }
 
     private func edges(frame: CGRect, aspect: CGFloat) -> some View {

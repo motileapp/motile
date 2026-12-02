@@ -8,13 +8,9 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.IntSize
-import kotlinx.serialization.json.JsonObject
-import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 /** How a watched server's screen stands, as the core's `screen` event says. */
 data class ScreenShown(
@@ -53,25 +49,11 @@ data class ScreenShown(
 }
 
 /** Where a server's screen is shown in the client. */
-enum class ScreenPlace { Tab, Float, PictureInPicture }
-
-/** A thread's floating box: whether it is open and where it was left, as a part of its room. */
-data class ScreenFloatPlace(val open: Boolean = false, val frame: Rect? = null) {
-    val json: Map<String, Any?>
-        get() = mapOf("open" to open, "frame" to frame?.let { listOf(it.left, it.top, it.width, it.height) })
-
-    companion object {
-        fun of(json: JSON): ScreenFloatPlace {
-            val frame = json.numbers("frame").takeIf { it.size == 4 }?.map { it.toFloat() }
-            return ScreenFloatPlace(json.bool("open"), frame?.let { Rect(Offset(it[0], it[1]), Size(it[2], it[3])) })
-        }
-    }
-}
+enum class ScreenPlace { Tab, PictureInPicture }
 
 /**
  * The servers' screens the views show: what the core says of each, which views watch them and at
- * what size, the floating boxes each thread has, which view has the keys, and what goes to the
- * servers. Used on the main thread.
+ * what size, which view has the keys, and what goes to the servers. Used on the main thread.
  */
 class ScreenModel {
     var store: AppStore? = null
@@ -81,9 +63,6 @@ class ScreenModel {
     private val unlocking = mutableStateMapOf<String, Boolean>()
     /** The servers whose lock screen asks for the Mac's user and password, and whether the last ones were refused. */
     val lockAsks = mutableStateMapOf<String, Boolean>()
-    /** The floating boxes of the threads, by the panel's key, kept where they were left. */
-    var floats by mutableStateOf(loadFloats())
-        private set
     /** The view that takes the keys, while one does: everything typed goes to its server. */
     var keys by mutableStateOf<Any?>(null)
     /** Where each server's pointer was last moved to, as parts of its screen, for every view of it to draw. */
@@ -222,106 +201,4 @@ class ScreenModel {
         input(serverID, mapOf("type" to "key", "code" to code, "down" to down))
         return true
     }
-
-    // Floating
-
-    /** The floating box of the thread, while it has one open. */
-    fun float(key: String?): ScreenFloatPlace? = key?.let { floats[it] }?.takeIf { it.open }
-
-    fun openFloat(key: String) = changeFloat(key) { it.copy(open = true) }
-
-    fun closeFloat(key: String) {
-        if (floats[key]?.open != true) return
-        changeFloat(key) { it.copy(open = false) }
-    }
-
-    /** Keeps where the box was moved to, as a part of the room it has. */
-    fun place(key: String, frame: Rect, room: Rect) {
-        if (room.width <= 0 || room.height <= 0) return
-        changeFloat(key) { it.copy(frame = ScreenFloatGeometry.relative(frame, room)) }
-    }
-
-    private fun changeFloat(key: String, change: (ScreenFloatPlace) -> ScreenFloatPlace) {
-        floats = floats + (key to change(floats[key] ?: ScreenFloatPlace()))
-        Preferences.set(FLOATS, jsonOf(floats.mapValues { it.value.json }).toString())
-    }
-
-    private fun loadFloats(): Map<String, ScreenFloatPlace> {
-        val saved = runCatching { Preferences.string(FLOATS) }.getOrNull()?.let(::parseJSON) ?: return emptyMap()
-        return saved.mapNotNull { (key, value) -> (value as? JsonObject)?.let { key to ScreenFloatPlace.of(it) } }.toMap()
-    }
-
-    private companion object {
-        const val FLOATS = "screen.floats"
-    }
-}
-
-/** The maths of the floating box: kept inside its room, resized with the screen's shape. In dp. */
-object ScreenFloatGeometry {
-    val minimum = Size(240f, 150f)
-    /** How far it keeps from the window's edges and the composer. */
-    const val MARGIN = 12f
-    /** How wide it starts, as a part of the room's width. */
-    private const val START_SHARE = 0.4f
-
-    /** The edges a drag resizes the box from. */
-    data class Edges(val left: Boolean = false, val right: Boolean = false, val top: Boolean = false, val bottom: Boolean = false)
-
-    /** The smallest width a box of the shape may have, at least `minimum` both ways. */
-    fun minimumWidth(aspect: Float): Float = max(minimum.width, minimum.height * aspect)
-
-    /** Where a box starts: in the room's bottom right corner. */
-    fun start(room: Rect, aspect: Float): Rect {
-        val width = max(minimumWidth(aspect), room.width * START_SHARE)
-        val size = fitted(Size(width, width / aspect), room, aspect)
-        return Rect(Offset(room.right - size.width, room.bottom - size.height), size)
-    }
-
-    /** The box `start` resized by dragging its `edges` by `drag`, with its shape kept and the edges across from them in place, then moved inside the room. */
-    fun resized(start: Rect, edges: Edges, drag: Offset, aspect: Float, room: Rect): Rect {
-        val grows = listOfNotNull(
-            drag.x.takeIf { edges.right }, (-drag.x).takeIf { edges.left },
-            (drag.y * aspect).takeIf { edges.bottom }, (-drag.y * aspect).takeIf { edges.top },
-        )
-        val grow = grows.maxByOrNull { abs(it) } ?: 0f
-        val size = fitted(Size(start.width + grow, (start.width + grow) / aspect), room, aspect)
-        val x = when {
-            edges.left -> start.right - size.width
-            edges.right -> start.left
-            else -> start.center.x - size.width / 2
-        }
-        val y = when {
-            edges.top -> start.bottom - size.height
-            edges.bottom -> start.top
-            else -> start.center.y - size.height / 2
-        }
-        return kept(Rect(Offset(x, y), size), room)
-    }
-
-    /** The box moved as little as it takes to be inside the room, and made smaller when it is larger than the room. */
-    fun kept(frame: Rect, room: Rect): Rect {
-        val aspect = if (frame.height > 0) frame.width / frame.height else 16f / 10f
-        val size = fitted(frame.size, room, aspect)
-        val x = min(max(frame.left, room.left), room.right - size.width)
-        val y = min(max(frame.top, room.top), room.bottom - size.height)
-        return Rect(Offset(x, y), size)
-    }
-
-    /** The size of the shape, at least the minimum and at most the room, as far as the room allows. */
-    private fun fitted(size: Size, room: Rect, aspect: Float): Size {
-        val widest = max(1f, min(room.width, room.height * aspect))
-        val width = min(max(size.width, minimumWidth(aspect)), widest)
-        return Size(width, width / aspect)
-    }
-
-    /** A frame as parts of the room, and back. */
-    fun relative(frame: Rect, room: Rect) = Rect(
-        Offset((frame.left - room.left) / room.width, (frame.top - room.top) / room.height),
-        Size(frame.width / room.width, frame.height / room.height),
-    )
-
-    fun absolute(frame: Rect, room: Rect) = Rect(
-        Offset(room.left + frame.left * room.width, room.top + frame.top * room.height),
-        Size(frame.width * room.width, frame.height * room.height),
-    )
 }

@@ -1,6 +1,7 @@
-//! The thread's server's screen in a box over the thread, moved by the handle in its corner and
-//! resized from its edges with the screen's shape kept. It stays inside its room: the pane less
-//! its top bar and the composer, `geometry::MARGIN` from each.
+//! The thread's server's screen in a box over the thread, only to watch: dragged anywhere to move it
+//! and from its edges to resize it, with the screen's shape kept. Its buttons show while the
+//! pointer is over it. It stays inside its room: the pane less its top bar and the composer,
+//! `geometry::MARGIN` from each.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -10,13 +11,13 @@ use super::picture::ScreenPicture;
 use crate::store::Store;
 use crate::store::screen::ScreenPlace;
 use crate::theme::{self, ControlSize, Opacity, Radius, ShadowSize, colors};
-use crate::ui::{ActionButton, PILL_BUTTON, Variant, button_pill, icons, pill_button_margin, tooltip};
+use crate::ui::{ActionButton, PILL_BUTTON, Variant, button_pill, pill_button_margin};
 
 /// How far into and out of the box an edge takes a drag that resizes it.
 const EDGE_REACH: f32 = 5.;
 const CORNER_REACH: f32 = 14.;
-/// How far the handle's pill is from the box's corner.
-const HANDLE_INSET: f32 = 6.;
+/// How far its buttons are from the box's corners.
+const BUTTONS_INSET: f32 = 6.;
 
 #[derive(Clone, Copy)]
 enum Dragging {
@@ -40,6 +41,7 @@ pub struct ScreenFloat {
     /// The box while it is moved or resized.
     moving: Option<Rect>,
     drag: Option<Drag>,
+    hovered: bool,
 }
 
 impl ScreenFloat {
@@ -51,7 +53,7 @@ impl ScreenFloat {
         cx: &mut Context<Self>,
     ) -> Self {
         let picture = cx.new(|cx| ScreenPicture::new(store.clone(), server_id, ScreenPlace::Float, window, cx));
-        Self { store, key, picture, size: None, bottom_inset: 0., moving: None, drag: None }
+        Self { store, key, picture, size: None, bottom_inset: 0., moving: None, drag: None, hovered: false }
     }
 
     pub fn shows(&self, key: &str, server_id: &str, cx: &App) -> bool {
@@ -101,9 +103,9 @@ impl ScreenFloat {
         cx.notify();
     }
 
-    /// The handle that moves the box, and the buttons that take the screen elsewhere.
-    fn handle(&self, frame: Rect, window: &Window, cx: &mut Context<Self>) -> Div {
-        let c = colors(cx);
+    /// The buttons that take the screen elsewhere, at the box's top left, and the one that closes
+    /// it, at its top right.
+    fn buttons(&self, window: &Window, cx: &mut Context<Self>) -> [Div; 2] {
         let button = |id: &'static str, symbol: &'static str, help: &'static str| {
             ActionButton::icon(id, symbol, help)
                 .variant(Variant::OverlayGhost)
@@ -112,25 +114,7 @@ impl ScreenFloat {
                 .symbol_size(ControlSize::Large.small_symbol())
                 .margin(pill_button_margin())
         };
-        let grip = div()
-            .id("screen-float-move")
-            .size(px(ControlSize::Large.height()))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(c.foreground_over_picture)
-            .child(icons::symbol("grip-vertical", ControlSize::Large.small_symbol()))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.begin(Dragging::Move, frame, event.position, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .tooltip(tooltip("Move"));
-        let key = self.key.clone();
-        button_pill(cx)
-            .child(grip)
+        let elsewhere = button_pill(cx)
             .child(button("screen-back", "panel-right", "Back to panel").on_click(cx.listener(|this, _, _, cx| {
                 this.store.update(cx, |store, cx| {
                     store.open_tab(crate::panel::state::PanelTab::Screen);
@@ -146,15 +130,20 @@ impl ScreenFloat {
                         })
                     },
                 )))
-            })
-            .child(button("screen-close", "x", "Close").on_click(cx.listener(move |this, _, _, cx| {
+            });
+        let key = self.key.clone();
+        let close =
+            button_pill(cx).child(button("screen-close", "x", "Close").on_click(cx.listener(move |this, _, _, cx| {
                 this.store.update(cx, |store, cx| {
                     store.close_screen_float(&key);
                     cx.notify();
                 })
-            })))
-            .occlude()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            })));
+        let place = |pill: Div| pill.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        [
+            div().absolute().top(px(BUTTONS_INSET)).left(px(BUTTONS_INSET)).child(place(elsewhere)),
+            div().absolute().top(px(BUTTONS_INSET)).right(px(BUTTONS_INSET)).child(place(close)),
+        ]
     }
 
     /// The strips along the box's edges and the squares at its corners that resize it.
@@ -252,12 +241,21 @@ impl Render for ScreenFloat {
                 .bg(c.background)
                 .shadow(c.shadow(ShadowSize::Lg, Opacity::ShadowStronger))
                 .occlude()
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.hovered = *hovered;
+                    cx.notify();
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.begin(Dragging::Move, frame, event.position, cx);
+                        cx.stop_propagation();
+                    }),
+                )
                 .child(self.picture.clone())
                 .child(div().absolute().inset_0().rounded(px(Radius::LG)).border_1().border_color(c.border_popover))
                 .children(edges)
-                .child(
-                    div().absolute().top(px(HANDLE_INSET)).left(px(HANDLE_INSET)).child(self.handle(frame, window, cx)),
-                ),
+                .when(self.hovered || dragging, |float| float.children(self.buttons(window, cx))),
         )
     }
 }

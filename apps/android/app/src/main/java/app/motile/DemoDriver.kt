@@ -197,7 +197,6 @@ object DemoDriver {
                 "agents" -> store.rightPanel.open(PanelTab.Agents)
                 "media" -> store.rightPanel.open(PanelTab.Media)
                 "screen" -> store.rightPanel.open(PanelTab.Screen)
-                "float" -> store.rightPanel.floatScreen()
                 "pull request" -> store.rightPanel.open(PanelTab.PullRequest)
                 "pull requests" -> store.rightPanel.open(PanelTab.PullRequests)
                 "linear" -> store.rightPanel.open(PanelTab.Linear)

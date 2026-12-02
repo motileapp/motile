@@ -319,7 +319,9 @@ final class RightPanel {
             }
             if !isOpen, keyboardWasHere { store?.focusComposer() }
             keyboardWasHere = false
+            #if os(macOS)
             if !isOpen, oldValue, tabs.active == .screen { floatScreen() }
+            #endif
         }
     }
     /// Where the panel is in the window, with the origin at its top left.
