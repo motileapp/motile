@@ -177,6 +177,7 @@ impl Hub {
             status: ToolStatus::Running,
             agent: None,
             decided_by: Actor::Unknown,
+            cut: false,
         };
         Some(doing(&call, &live.stored.thread.cwd))
     }
@@ -1333,6 +1334,7 @@ mod tests {
             status: ToolStatus::Running,
             agent: None,
             decided_by: Actor::Unknown,
+            cut: false,
         };
         assert_eq!(doing(&call("Bash", json!({"command": "cargo\n  test"})), "/srv"), "Running cargo test");
         assert_eq!(doing(&call("mcp__motile__read_thread", json!({"thread_id": "t"})), "/srv"), "Using read_thread");

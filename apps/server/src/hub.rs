@@ -23,7 +23,7 @@ use motile_protocol::wire::{
     Approval, BackupState, BranchInstructions, CONTINUE_PROMPT, ChangedFile, ContextUsed, ContinueSettings,
     CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage, GitStatus, HandoffEnd, Interruption, Item,
     ItemKind, Media, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL,
-    Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, Request, RunsOn, ServerInfo, ServerReason,
+    PageAt, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, Request, RunsOn, ServerInfo, ServerReason,
     ServerUpdate, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges,
     TurnOutcome, TurnStarter, TurnSummary, Worktree,
 };
@@ -44,6 +44,7 @@ use crate::computer_use::ComputerUse;
 use crate::files::FileBytes;
 use crate::generate::{self, Writer};
 use crate::handoff::{self, Range};
+use crate::history;
 use crate::linear::Linear;
 use crate::mcp::{self, McpAccess};
 use crate::media::{self, MediaStore};
@@ -396,7 +397,10 @@ pub struct ListSubscription {
 pub struct ThreadSubscription {
     pub reset: bool,
     pub activity: Activity,
+    /// Ready to send.
     pub items: Vec<Item>,
+    /// Where `items` start, when the client has no copy and they are only the last turns.
+    pub start: Option<u64>,
     pub rev: u64,
     pub updates: broadcast::Receiver<Message>,
 }
@@ -1403,7 +1407,8 @@ impl Hub {
         }
     }
 
-    /// What changed in the thread after revision `since`, and every change from now on.
+    /// What changed in the thread after revision `since`, or its last turns for a client without a
+    /// copy, and every change from now on.
     pub async fn open(&self, thread_id: &str, since: u64) -> anyhow::Result<ThreadSubscription> {
         let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
         live.flush(&self.store)?;
@@ -1411,8 +1416,34 @@ impl Hub {
         let rev = live.stored.thread.rev;
         // A client ahead of the server has a copy from before the server's data was replaced.
         let reset = since > rev;
-        let items = self.store.items_since(thread_id, if reset { 0 } else { since })?;
-        Ok(ThreadSubscription { reset, activity: live.activity(), items, rev, updates: live.updates.subscribe() })
+        let (items, start) = match since == 0 || reset {
+            true => {
+                let last = history::last(&self.store, thread_id)?;
+                (last.items, Some(last.from).filter(|from| *from > 0))
+            }
+            false => (self.store.items_since(thread_id, since)?.into_iter().map(history::for_client).collect(), None),
+        };
+        let activity = live.activity();
+        Ok(ThreadSubscription { reset, activity, items, start, rev, updates: live.updates.subscribe() })
+    }
+
+    /// A page of the thread's transcript, as clients are sent it.
+    pub async fn history(&self, thread_id: &str, at: &PageAt) -> anyhow::Result<Message> {
+        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
+        live.flush(&self.store)?;
+        let page = match history::page(&self.store, thread_id, at) {
+            Err(rusqlite::Error::QueryReturnedNoRows) => bail!("That message is no longer in the thread."),
+            page => page?,
+        };
+        Ok(Message::History { items: page.items, from: page.from, to: page.to })
+    }
+
+    /// The item of a tool call, its output and input in full.
+    pub async fn tool_call(&self, thread_id: &str, item_id: &str) -> anyhow::Result<Message> {
+        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
+        live.flush(&self.store)?;
+        let item = self.store.item(thread_id, item_id)?.context("That tool call is no longer in the thread.")?;
+        Ok(Message::Item { item })
     }
 
     /// Starts a turn and returns the thread it runs in.
@@ -4907,6 +4938,7 @@ impl Live {
             status,
             agent: None,
             decided_by: Actor::Unknown,
+            cut: false,
         });
         if allow {
             input["answers"] = serde_json::json!(answers);
@@ -5727,6 +5759,7 @@ fn new_tool_call(id: String, name: String) -> ToolCall {
         status: ToolStatus::Running,
         agent: None,
         decided_by: Actor::Unknown,
+        cut: false,
     }
 }
 

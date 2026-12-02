@@ -2230,6 +2230,21 @@ fn handoff_row(
 }
 
 /// Where the agent summarized its conversation: a line across, broken by a symbol and what it came to.
+/// Turns the client doesn't have yet, which it fetches as the row shows.
+fn gap_row(model: &RowModel, ctx: &RowContext, cx: &mut App) -> AnyElement {
+    let (view, row_id) = (ctx.view.clone(), model.row.id.clone());
+    cx.defer(move |cx| {
+        let _ = view.update(cx, |view, cx| view.load_gap(row_id, cx));
+    });
+    div()
+        .h(px(ControlSize::Large.height()))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(crate::ui::Spinner::regular().render(cx))
+        .into_any_element()
+}
+
 fn compaction_row(model: &RowModel, label: &str, ctx: &RowContext, cx: &App) -> AnyElement {
     let c = colors(cx);
     let found = find::in_lines(ctx.found.get(&model.row.id), &[label]).pop().unwrap_or_default();
@@ -2308,6 +2323,7 @@ pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &
         }
         RowKind::Handoff { from, to } => handoff_row(model, from, to, ctx, window, cx),
         RowKind::Compaction { label } => compaction_row(model, label, ctx, cx),
+        RowKind::Gap => gap_row(model, ctx, cx),
         RowKind::Queued { text, skills, attachments, side_chats, status } => {
             let files: Vec<AttachedFile> =
                 attachments.iter().map(AttachedFile::from).chain(AttachedFile::side_chats(side_chats)).collect();

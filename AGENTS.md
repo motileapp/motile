@@ -128,6 +128,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   is told of its thread when it doesn't go on from the thread's session.
 - `actors.rs`: who took each action in a thread, and labelling the ones from before.
 - `store.rs`: SQLite. `sync.rs`: the change log and the copies of other servers' logs.
+- `history.rs`: what a client is sent of a thread: its last turns on opening, earlier pages as it
+  scrolls, and tool calls with their long output and input cut to their start.
 - `activity.rs`, `search.rs`, `pricing.rs`, `limits.rs`: the activity, message search, prices and
   the accounts' limits.
 - `stats.rs`: what the machine does, sampled every few seconds, for a server's dropdown.

@@ -448,6 +448,10 @@ pub struct ToolCall {
     /// Who allowed or refused the call, or answered the question it asks.
     #[serde(default, skip_serializing_if = "Actor::is_unknown")]
     pub decided_by: Actor,
+    /// The call reached the client with its long output and input cut to their start.
+    /// `Request::ToolCall` fetches it whole.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
 }
 
 /// An agent the thread's agent started with a tool call, and how far it is. It can go on after
@@ -660,9 +664,21 @@ pub enum Request {
     /// Server details, the threads and the projects, then every change to them.
     Subscribe,
     /// The transcript items changed after revision `since`, then every change as it happens.
+    /// Without a copy (`since` 0, or a reset) only the last turns come, and `Opened` says where
+    /// they start.
     Open {
         thread_id: String,
         since: u64,
+    },
+    /// A page of the thread's items, whole turns within a budget. `History` answers.
+    History {
+        thread_id: String,
+        page: PageAt,
+    },
+    /// The tool call of the item in full, as `Item` answers.
+    ToolCall {
+        thread_id: String,
+        item_id: String,
     },
     /// Starts a turn, in `thread_id` or in a thread created from `new_thread`. While a turn is
     /// running the message is queued until the turn ends, when it starts the next one. An agent
@@ -1284,6 +1300,27 @@ pub enum Request {
         origin: String,
         thread_id: String,
     },
+}
+
+/// Which page of a thread `History` asks for. `stop` is the item the page goes no further than,
+/// left out.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(tag = "at", rename_all = "snake_case")]
+pub enum PageAt {
+    /// The turns before the item at `seq`.
+    Before {
+        seq: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<u64>,
+    },
+    /// The turns after the item at `seq`.
+    After {
+        seq: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<u64>,
+    },
+    /// The turn the item is in, and those after it.
+    Around { item_id: String },
 }
 
 /// Where a log goes: which log it is, and its last change.
@@ -3085,10 +3122,13 @@ pub enum Message {
     },
 
     /// First answer to `Open`. With `reset` the client's copy can't be caught up and is thrown
-    /// away; every item follows.
+    /// away. With `start`, the items that follow are the thread's from that `seq` on, and
+    /// `History` has the ones before.
     Opened {
         reset: bool,
         activity: Activity,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<u64>,
     },
     /// Adds the items, or replaces the ones with the same ids.
     Items {
@@ -3318,6 +3358,15 @@ pub enum Message {
         projects: Vec<Project>,
         threads: Vec<Thread>,
     },
+    /// Every item with `from <= seq < to`: a page `History` asked for.
+    History {
+        items: Vec<Item>,
+        from: u64,
+        to: u64,
+    },
+    Item {
+        item: Item,
+    },
     UiToolResult {
         result: Value,
     },
@@ -3392,7 +3441,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (5, "3ea85c559b8c63f4".to_string()),
+            (5, "559ea79b48447c14".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

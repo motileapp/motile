@@ -52,7 +52,11 @@ fn tone_color(tone: Tone, cx: &App) -> Hsla {
 pub fn state_icon(state: RunState, tone: Tone, size: IconSize, cx: &App) -> AnyElement {
     let color = tone_color(tone, cx);
     if state == RunState::Running {
-        return div().flex_shrink_0().text_color(color).child(crate::ui::Spinner::new(size).slow().render(cx)).into_any_element();
+        return div()
+            .flex_shrink_0()
+            .text_color(color)
+            .child(crate::ui::Spinner::new(size).slow().render(cx))
+            .into_any_element();
     }
     icons::symbol(symbol(state), size).text_color(color).into_any_element()
 }

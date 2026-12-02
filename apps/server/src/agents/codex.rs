@@ -599,6 +599,7 @@ impl Parser {
                 status,
                 agent: None,
                 decided_by: Actor::Unknown,
+                cut: false,
             };
             vec![AgentEvent::Thinking { active: false }, AgentEvent::Tool { call }]
         };
@@ -692,6 +693,7 @@ impl Parser {
                     status: ToolStatus::Succeeded,
                     agent: Some(agent),
                     decided_by: Actor::Unknown,
+                    cut: false,
                 };
                 vec![AgentEvent::Thinking { active: false }, AgentEvent::Tool { call }]
             }
@@ -800,6 +802,7 @@ fn todo_list(params: &Value) -> Vec<AgentEvent> {
         status: ToolStatus::Succeeded,
         agent: None,
         decided_by: Actor::Unknown,
+        cut: false,
     };
     vec![AgentEvent::Tool { call }]
 }

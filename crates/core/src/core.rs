@@ -20,8 +20,8 @@ use motile_protocol::identity::{DeviceKey, random_token};
 use motile_protocol::now;
 use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bucket, ComputerUse, ComputerUseState,
-    ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, Project, PullRequestSettings,
-    Request, ServerInfo, Skill, Thread, ThreadMatch, ToolStatus, Worktree,
+    ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Project,
+    PullRequestSettings, Request, ServerInfo, Skill, Thread, ThreadMatch, ToolStatus, Worktree,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -37,7 +37,7 @@ use crate::api::{
 use crate::away::{Away, STALE_AFTER};
 use crate::backup::{self, BACKUP_PROTOCOL};
 use crate::browse;
-use crate::cache::{self, Cache, Page};
+use crate::cache::{self, Cache, Held, Page};
 use crate::connection::{NOT_CONNECTED, ServerAddr, bind, leave_relays, offline};
 use crate::engaged::{self, Engagement};
 use crate::find::{self, Find};
@@ -242,6 +242,18 @@ enum Input {
         projects: Vec<Project>,
         threads: Vec<Thread>,
     },
+    /// A page of a thread the server sent, and the commands that wait for it.
+    PageFetched {
+        thread_id: String,
+        at: PageAt,
+        result: Result<(Vec<Item>, u64, u64), String>,
+    },
+    /// A tool call's item in full.
+    ToolCallFetched {
+        thread_id: String,
+        item_id: String,
+        result: Result<Item, String>,
+    },
     /// A server's copy of the transcript of a removed server's thread.
     CopyOpened {
         thread_id: String,
@@ -340,8 +352,18 @@ struct Server {
 struct OpenThread {
     server_id: String,
     transcript: Transcript,
-    /// Whether the thread has turns before the ones in the transcript. They are in the cache.
+    /// Whether the thread has turns before the ones in the transcript, in the cache or on the server.
     earlier: bool,
+    /// What of the thread the cache has every item of. A change to an item outside it is left out:
+    /// the item comes whole with its page.
+    held: Held,
+    /// Set while a thread the cache had no copy of catches up: the copy starts from there once
+    /// synced.
+    copy_from: Option<u64>,
+    /// The item to bring into sight once its page is here.
+    reveal: Option<String>,
+    /// The pages and tool calls being fetched, each with the commands that wait for it.
+    fetching: HashMap<String, Waiting>,
     /// Whether the catch-up is done and updates now arrive in revision order.
     live: bool,
     rev: u64,
@@ -369,8 +391,17 @@ struct OpenThread {
     gallery: Option<Vec<Shown>>,
 }
 
+/// The commands that wait for a fetch, and whether one of them wants every turn back to the first.
+#[derive(Default)]
+struct Waiting {
+    ids: Vec<u64>,
+    all: bool,
+}
+
 /// A place the client left a transcript at, with the item of its row, which the transcript loads
-/// back to when the thread opens again.
+/// back to when the thread opens again. A thread's own is kept in the cache, so that it opens there
+/// after the client quits too.
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Place {
     at: ScrollAt,
     item: String,
@@ -388,13 +419,64 @@ impl Place {
     }
 }
 
-/// Puts the cache's earlier pages in front of the transcript until it has the item at `seq`.
+/// Puts the cache's earlier pages in front of the transcript until it has the item at `seq`, or
+/// the cache has no more before a gap.
 fn load_back_to(cache: &Cache, thread_id: &str, transcript: &mut Transcript, earlier: &mut bool, seq: u64) {
     while *earlier && transcript.first_seq().is_some_and(|first| first > seq) {
         let page = cache.page(thread_id, transcript.first_seq());
         *earlier = page.earlier;
+        if page.items.is_empty() {
+            return;
+        }
         transcript.prepend(page.items);
     }
+}
+
+/// Loads the turns of the cache's run that has the item at `seq` when a gap parts it from the
+/// transcript's, from the run's end back to the item. Says whether there is more before them.
+fn load_run_to(cache: &Cache, thread_id: &str, transcript: &mut Transcript, held: &Held, seq: u64) -> Option<bool> {
+    if transcript.first_seq().is_none_or(|first| first <= seq) {
+        return None;
+    }
+    let range = held.range_of(seq)?;
+    let (mut before, mut earlier) = (range.end, range.start > 0);
+    while before > seq {
+        let page = cache.page(thread_id, Some(before));
+        let Some(first) = page.items.first().map(|item| item.seq) else { break };
+        earlier = page.earlier;
+        transcript.insert(page.items);
+        before = first;
+    }
+    Some(earlier)
+}
+
+/// Shows the gaps between the transcript's items, as the cache has them.
+fn regap(open: &mut OpenThread) -> Option<Splice> {
+    let gaps = match (open.transcript.first_seq(), open.transcript.last_seq()) {
+        (Some(first), Some(last)) => open.held.gaps(first, last),
+        _ => Vec::new(),
+    };
+    open.transcript.set_gaps(gaps)
+}
+
+/// The item, with the whole input and output of the tool call `shown` already has when it came
+/// cut and is otherwise the same.
+fn keep_whole(mut item: Item, shown: Option<&Item>) -> Item {
+    let (ItemKind::Tool { call }, Some(Item { kind: ItemKind::Tool { call: whole }, .. })) = (&mut item.kind, shown)
+    else {
+        return item;
+    };
+    if call.cut && !whole.cut && call.status == whole.status {
+        call.input = whole.input.clone();
+        call.output = whole.output.clone();
+        call.cut = false;
+    }
+    item
+}
+
+/// What a fetch is known by, so that it is asked for once.
+fn fetch_key(at: &PageAt) -> String {
+    serde_json::to_string(at).unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -573,6 +655,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
     let key = DeviceKey::load_or_create(&key_file(&config))?;
     let cache_path = config.data_dir.join("cache.sqlite");
     let cache = Cache::open(&cache_path)?;
+    let places = cache.places().into_iter().map(|(thread_id, place)| ((thread_id, None), place)).collect();
     let media = Arc::new(MediaCache::new(config.data_dir.join("media")));
     let (swept, started) = (media.clone(), SystemTime::now());
     tokio::task::spawn_blocking(move || {
@@ -641,7 +724,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         account_error: None,
         servers: Vec::new(),
         open: HashMap::new(),
-        places: HashMap::new(),
+        places,
         followed: HashMap::new(),
         pending_sign_in: None,
         watch_servers: false,
@@ -947,6 +1030,10 @@ impl Core {
             Input::Relayed(round) => self.relayed(round),
             Input::CopiesFetched { origin, projects, threads } => self.copies_fetched(&origin, projects, threads),
             Input::CopyOpened { thread_id, result } => self.copy_opened(&thread_id, result),
+            Input::PageFetched { thread_id, at, result } => self.page_fetched(&thread_id, at, result),
+            Input::ToolCallFetched { thread_id, item_id, result } => {
+                self.tool_call_fetched(&thread_id, &item_id, result)
+            }
             Input::UiToolDone { thread_id, row_id, serial, call, result } => {
                 self.with_programs(&thread_id, |programs| programs.tool_result(&row_id, serial, call, result))
             }
@@ -2580,7 +2667,7 @@ impl Core {
         let server = self.servers.iter().find(|server| server.device.public_key == open.server_id);
         let rev = server.and_then(|server| server.threads.get(thread_id)).map_or(0, |thread| thread.rev);
         let rev = items.iter().map(|item| item.rev).max().unwrap_or(0).max(rev);
-        self.thread_message(thread_id, Message::Opened { reset: true, activity: Activity::default() });
+        self.thread_message(thread_id, Message::Opened { reset: true, activity: Activity::default(), start: None });
         self.thread_message(thread_id, Message::Items { items });
         self.thread_message(thread_id, Message::Synced { rev });
     }
@@ -2783,8 +2870,9 @@ impl Core {
     fn thread_message(&mut self, thread_id: &str, message: Message) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         match message {
-            Message::Opened { reset, activity } => {
+            Message::Opened { reset, activity, start } => {
                 open.live = false;
+                open.copy_from = (reset || open.rev == 0).then(|| start.unwrap_or(0));
                 let mut cleared = Vec::new();
                 if reset {
                     cleared = open.programs.clear();
@@ -2803,6 +2891,9 @@ impl Core {
                 self.carry_out(thread_id, cleared);
                 if reset {
                     self.cache.clear_items(thread_id);
+                    if let Some(open) = self.open.get_mut(thread_id) {
+                        open.held = Held::default();
+                    }
                     self.emit_rows(thread_id, true, Splice { start: 0, remove: 0, rows: Vec::new() });
                     self.emit_agent_rows(thread_id, true, Splice { start: 0, remove: 0, rows: Vec::new() });
                     self.emit(Event::Agents { thread_id: thread_id.to_string(), agents: Vec::new() });
@@ -2815,6 +2906,18 @@ impl Core {
             }
             Message::Items { items } => {
                 let live = open.live;
+                if live {
+                    open.rev = items.iter().map(|item| item.rev).fold(open.rev, u64::max);
+                }
+                let items: Vec<Item> = items
+                    .into_iter()
+                    .filter(|item| open.copy_from.is_some() || open.held.contains(item.seq))
+                    .map(|item| {
+                        let agent = open.agent.as_ref().and_then(|(_, transcript)| transcript.item(&item.id));
+                        let shown = open.transcript.item(&item.id).or(agent);
+                        keep_whole(item, shown)
+                    })
+                    .collect();
                 let mut splices = Vec::new();
                 let mut agent_splices = Vec::new();
                 let mut agents_changed = false;
@@ -2875,7 +2978,23 @@ impl Core {
                 open.live = true;
                 open.rev = rev;
                 self.cache.save_items(thread_id, &[], Some(rev));
+                let copy_from = open.copy_from.take();
+                if let Some(from) = copy_from {
+                    self.cache.start_copy(thread_id, from);
+                    open.held = self.cache.held(thread_id);
+                    open.earlier |= from > 0;
+                    let dropped = open.transcript.drop_before(from);
+                    let gapped = regap(open);
+                    for splice in dropped.into_iter().chain(gapped) {
+                        self.emit_rows(thread_id, false, splice);
+                    }
+                    self.emit_rows(thread_id, false, Splice { start: 0, remove: 0, rows: Vec::new() });
+                }
                 self.emit(Event::Live { thread_id: thread_id.to_string(), live: true });
+                let reveal = self.open.get_mut(thread_id).and_then(|open| open.reveal.take());
+                if let Some(item_id) = reveal {
+                    self.reveal_item(thread_id, &item_id, None);
+                }
             }
             Message::TextDelta { id, text, rev } => {
                 if !open.transcript.append_text(&id, &text, rev) {
@@ -3067,29 +3186,34 @@ impl Core {
             row_id: hit.row_id.clone(),
             range: Some([hit.start, hit.len]),
         });
-        self.show_row(thread_id, hit.seq, &hit.row_id);
+        self.show_row(thread_id, &hit.item_id, hit.seq, &hit.row_id);
     }
 
-    /// Brings the row into sight, or without one the item's first, told before its rows come.
+    /// Brings the row into sight, or without one the item's first, told before its rows come. An
+    /// item the cache doesn't have comes from the server with the turns around it.
     fn reveal_item(&mut self, thread_id: &str, item_id: &str, row_id: Option<String>) {
         let Some(open) = self.open.get(thread_id) else { return };
-        let item = open.transcript.item(item_id).cloned().or_else(|| self.cache.item(thread_id, item_id));
-        let Some(item) = item else { return };
+        let cached = || self.cache.item(thread_id, item_id).filter(|item| open.held.contains(item.seq));
+        let item = open.transcript.item(item_id).cloned().or_else(cached);
+        let Some(item) = item else { return self.fetch_around(thread_id, item_id) };
         let row_id = row_id
             .or_else(|| crate::render::rows::rendered(&item, open.transcript.cwd()).first().map(|row| row.id.clone()));
         let Some(row_id) = row_id else { return };
         self.emit(Event::Reveal { thread_id: thread_id.to_string(), row_id: row_id.clone(), range: None });
-        self.show_row(thread_id, item.seq, &row_id);
+        self.show_row(thread_id, &item.id, item.seq, &row_id);
     }
 
-    /// Loads the turns back to the item at `seq` and opens the fold the row is in.
-    fn show_row(&mut self, thread_id: &str, seq: u64, row_id: &str) {
+    /// Loads the turns back to the item at `seq` and opens the fold the row is in. Past a gap, the
+    /// turns around the item come from the server.
+    fn show_row(&mut self, thread_id: &str, item_id: &str, seq: u64, row_id: &str) {
         while self
             .open
             .get(thread_id)
             .is_some_and(|open| open.earlier && open.transcript.first_seq().is_some_and(|first| first > seq))
         {
-            self.load_earlier(thread_id);
+            if !self.load_cached_earlier(thread_id) {
+                return self.fetch_around(thread_id, item_id);
+            }
         }
         let splice = self.open.get_mut(thread_id).and_then(|open| open.transcript.show_row(row_id));
         if let Some(splice) = splice {
@@ -4919,11 +5043,13 @@ impl Core {
                 self.reveal_item(&thread_id, &item_id, Some(row_id));
                 self.reply(id, Ok(json!({})));
             }
-            Command::LoadEarlier { thread_id, all } => {
-                self.load_earlier(&thread_id);
-                while all && self.open.get(&thread_id).is_some_and(|open| open.earlier) {
-                    self.load_earlier(&thread_id);
-                }
+            Command::LoadEarlier { thread_id, all } => self.load_earlier(&thread_id, Waiting { ids: vec![id], all }),
+            Command::LoadGap { thread_id, row_id } => {
+                self.load_gap(&thread_id, &row_id);
+                self.reply(id, Ok(json!({})));
+            }
+            Command::LoadToolCall { thread_id, item_id } => {
+                self.load_tool_call(&thread_id, &item_id);
                 self.reply(id, Ok(json!({})));
             }
             Command::Find { thread_id, query, from, item_id } => {
@@ -5049,12 +5175,18 @@ impl Core {
         let key = (thread_id, agent_id);
         let Some(at) = at else {
             self.places.remove(&key);
+            if key.1.is_none() {
+                self.cache.set_place::<Place>(&key.0, None);
+            }
             return;
         };
         let Some(transcript) = transcript else { return };
         let row = transcript.rows().iter().find(|row| row.id == at.row_id);
         let Some(item) = row.and_then(|row| transcript.item(&row.item)) else { return };
         let place = Place { item: item.id.clone(), seq: item.seq, at };
+        if key.1.is_none() {
+            self.cache.set_place(&key.0, Some(&place));
+        }
         self.places.insert(key, place);
     }
 
@@ -5063,15 +5195,228 @@ impl Core {
         save_streamed(&self.cache, thread_id, open);
         let Some(splice) = open.transcript.trim(keep_rows) else { return };
         open.earlier = true;
-        self.emit_rows(thread_id, false, splice);
+        let gapped = regap(open);
+        for splice in [splice].into_iter().chain(gapped) {
+            self.emit_rows(thread_id, false, splice);
+        }
     }
 
-    fn load_earlier(&mut self, thread_id: &str) {
-        let Some(open) = self.open.get_mut(thread_id).filter(|open| open.earlier) else { return };
+    /// Puts the turns before the first row in front of it, from the cache or else from the server,
+    /// and then answers the commands waiting.
+    fn load_earlier(&mut self, thread_id: &str, waiting: Waiting) {
+        while let Some(open) = self.open.get_mut(thread_id).filter(|open| open.earlier) {
+            let first = open.transcript.first_seq();
+            let page = self.cache.page(thread_id, first);
+            if let Some(first) = first.filter(|_| page.items.is_empty() && page.earlier) {
+                // The copy has no more before a gap: the turns before the run it holds come from the server.
+                let held = first.checked_sub(1).and_then(|last| open.held.range_of(last));
+                let seq = held.map_or(first, |range| range.start);
+                let stop = open.held.held_below(seq);
+                return self.fetch_page(thread_id, PageAt::Before { seq, stop }, waiting);
+            }
+            open.earlier = page.earlier && !page.items.is_empty();
+            let splice =
+                open.transcript.prepend(page.items).unwrap_or(Splice { start: 0, remove: 0, rows: Vec::new() });
+            let gapped = regap(open);
+            for splice in [splice].into_iter().chain(gapped) {
+                self.emit_rows(thread_id, false, splice);
+            }
+            if !waiting.all {
+                break;
+            }
+        }
+        for id in waiting.ids {
+            self.reply(id, Ok(json!({})));
+        }
+    }
+
+    /// Puts the cache's turns before the first row in front of it, and says whether it had any.
+    fn load_cached_earlier(&mut self, thread_id: &str) -> bool {
+        let Some(open) = self.open.get_mut(thread_id).filter(|open| open.earlier) else { return false };
         let page = self.cache.page(thread_id, open.transcript.first_seq());
+        if page.items.is_empty() {
+            return false;
+        }
         open.earlier = page.earlier;
-        let splice = open.transcript.prepend(page.items).unwrap_or(Splice { start: 0, remove: 0, rows: Vec::new() });
-        self.emit_rows(thread_id, false, splice);
+        let splice = open.transcript.prepend(page.items);
+        let gapped = regap(open);
+        for splice in splice.into_iter().chain(gapped) {
+            self.emit_rows(thread_id, false, splice);
+        }
+        true
+    }
+
+    /// Asks the server for a page of the thread, once however many wait for it.
+    fn fetch_page(&mut self, thread_id: &str, at: PageAt, waiting: Waiting) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let key = fetch_key(&at);
+        if let Some(fetching) = open.fetching.get_mut(&key) {
+            fetching.ids.extend(waiting.ids);
+            fetching.all |= waiting.all;
+            return;
+        }
+        open.fetching.insert(key, waiting);
+        let server_id = open.server_id.clone();
+        let link = match self.link(&server_id) {
+            Ok(link) => link,
+            Err(error) => return self.page_fetched(thread_id, at, Err(error)),
+        };
+        let (inputs, thread_id) = (self.inputs.clone(), thread_id.to_string());
+        tokio::spawn(async move {
+            let request = Request::History { thread_id: thread_id.clone(), page: at.clone() };
+            let result = match link.request(&request).await {
+                Ok(Message::History { items, from, to }) => Ok((items, from, to)),
+                Ok(other) => Err(format!("Your server gave an unexpected answer: {other:?}")),
+                Err(error) => Err(error_text(error)),
+            };
+            let _ = inputs.send(Input::PageFetched { thread_id, at, result });
+        });
+    }
+
+    /// Keeps a page the server sent and shows its turns among the loaded ones. Without the server,
+    /// the turns before a gap show as far as the cache has them.
+    fn page_fetched(&mut self, thread_id: &str, at: PageAt, result: Result<(Vec<Item>, u64, u64), String>) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let waiting = open.fetching.remove(&fetch_key(&at)).unwrap_or_default();
+        let mut splices = Vec::new();
+        match result {
+            Err(error) => {
+                tracing::debug!(thread_id, "couldn't fetch a page of the thread: {error}");
+                if let PageAt::Before { seq, .. } = at
+                    && open.transcript.first_seq() == Some(seq)
+                {
+                    let page = self.cache.any_page(thread_id, seq);
+                    splices.extend(open.transcript.prepend(page.items));
+                }
+                if matches!(at, PageAt::Around { .. }) {
+                    open.reveal = None;
+                }
+            }
+            Ok((items, from, to)) => {
+                self.cache.save_items(thread_id, &items.iter().collect::<Vec<_>>(), None);
+                self.cache.hold(thread_id, from..to);
+                open.held = self.cache.held(thread_id);
+                let own: Vec<Item> = items.into_iter().filter(|item| item.parent.is_none()).collect();
+                let first = open.transcript.first_seq();
+                match at {
+                    // Below its run the transcript only has a gap, which the page's turns are then apart from.
+                    PageAt::Around { .. } => {
+                        while open.earlier {
+                            let page = self.cache.page(thread_id, open.transcript.first_seq());
+                            if page.items.is_empty() {
+                                break;
+                            }
+                            open.earlier = page.earlier;
+                            splices.extend(open.transcript.prepend(page.items));
+                        }
+                        open.earlier |= from > 0 && first.is_none_or(|first| from < first);
+                        splices.extend(open.transcript.insert(own));
+                    }
+                    // A page that isn't next to the loaded turns stays in the cache until they reach it.
+                    _ if first.is_some_and(|first| first > to) => {}
+                    PageAt::Before { .. } if first.is_none_or(|first| from < first) => {
+                        open.earlier = from > 0;
+                        splices.extend(open.transcript.insert(own));
+                    }
+                    _ => splices.extend(open.transcript.insert(own)),
+                }
+            }
+        }
+        splices.extend(regap(open));
+        splices.push(Splice { start: 0, remove: 0, rows: Vec::new() });
+        for splice in splices {
+            self.emit_rows(thread_id, false, splice);
+        }
+        let reveal = match at {
+            PageAt::Around { .. } => self.open.get_mut(thread_id).and_then(|open| open.reveal.take()),
+            _ => None,
+        };
+        if let Some(item_id) = reveal {
+            self.reveal_item(thread_id, &item_id, None);
+        }
+        if waiting.all && matches!(at, PageAt::Before { .. }) {
+            return self.load_earlier(thread_id, waiting);
+        }
+        for id in waiting.ids {
+            self.reply(id, Ok(json!({})));
+        }
+    }
+
+    /// Fetches the turns of the gap a gap row shows, a page from each side.
+    fn load_gap(&mut self, thread_id: &str, row_id: &str) {
+        let Some(open) = self.open.get(thread_id) else { return };
+        let Some(gap) = open.transcript.gaps().iter().find(|gap| crate::render::rows::gap_row_id(gap) == row_id) else {
+            return;
+        };
+        let (above, below) = (gap.start.saturating_sub(1), gap.end);
+        self.fetch_page(thread_id, PageAt::After { seq: above, stop: Some(below) }, Waiting::default());
+        self.fetch_page(thread_id, PageAt::Before { seq: below, stop: Some(above) }, Waiting::default());
+    }
+
+    /// Brings the turns around the item in from the server, and the item into sight once they are
+    /// here, with a gap between them and the loaded turns.
+    fn fetch_around(&mut self, thread_id: &str, item_id: &str) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        open.reveal = Some(item_id.to_string());
+        // A thread with no copy yet records where its copy starts first.
+        if !open.live {
+            return;
+        }
+        self.fetch_page(thread_id, PageAt::Around { item_id: item_id.to_string() }, Waiting::default());
+    }
+
+    /// Fetches the whole input and output of a tool call that came cut.
+    fn load_tool_call(&mut self, thread_id: &str, item_id: &str) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let agent = open.agent.as_ref().and_then(|(_, transcript)| transcript.item(item_id));
+        let item = open.transcript.item(item_id).or(agent);
+        if !item.is_some_and(|item| matches!(&item.kind, ItemKind::Tool { call } if call.cut)) {
+            return;
+        }
+        let key = format!("tool/{item_id}");
+        if open.fetching.contains_key(&key) {
+            return;
+        }
+        open.fetching.insert(key, Waiting::default());
+        let server_id = open.server_id.clone();
+        let link = match self.link(&server_id) {
+            Ok(link) => link,
+            Err(error) => return self.tool_call_fetched(thread_id, item_id, Err(error)),
+        };
+        let (inputs, thread_id, item_id) = (self.inputs.clone(), thread_id.to_string(), item_id.to_string());
+        tokio::spawn(async move {
+            let request = Request::ToolCall { thread_id: thread_id.clone(), item_id: item_id.clone() };
+            let result = match link.request(&request).await {
+                Ok(Message::Item { item }) => Ok(item),
+                Ok(other) => Err(format!("Your server gave an unexpected answer: {other:?}")),
+                Err(error) => Err(error_text(error)),
+            };
+            let _ = inputs.send(Input::ToolCallFetched { thread_id, item_id, result });
+        });
+    }
+
+    fn tool_call_fetched(&mut self, thread_id: &str, item_id: &str, result: Result<Item, String>) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        open.fetching.remove(&format!("tool/{item_id}"));
+        let item = match result {
+            Ok(item) => item,
+            Err(error) => return tracing::debug!(thread_id, item_id, "couldn't fetch a tool call: {error}"),
+        };
+        self.cache.save_items(thread_id, &[&item], None);
+        let of_agent = open.agent.as_mut().filter(|(id, _)| item.parent.as_ref() == Some(id));
+        if let Some((_, transcript)) = of_agent {
+            let splice = transcript.item(item_id).is_some().then(|| transcript.upsert(item, false)).flatten();
+            if let Some(splice) = splice {
+                self.emit_agent_rows(thread_id, false, splice);
+            }
+            return;
+        }
+        if open.transcript.item(item_id).is_none() {
+            return;
+        }
+        if let Some(splice) = open.transcript.upsert(item, false) {
+            self.emit_rows(thread_id, false, splice);
+        }
     }
 
     /// What the agent was last seen doing, until the server says what it does now.
@@ -5095,6 +5440,10 @@ impl Core {
             open.left = None;
             if let Some(seq) = place {
                 load_back_to(&self.cache, thread_id, &mut open.transcript, &mut open.earlier, seq);
+                if let Some(earlier) = load_run_to(&self.cache, thread_id, &mut open.transcript, &open.held, seq) {
+                    open.earlier = earlier;
+                }
+                regap(open);
             }
             let activity = activity.map(|activity| activity_changed(thread_id, &mut open.transcript, activity).1);
             let rows = open.transcript.rows().to_vec();
@@ -5114,9 +5463,9 @@ impl Core {
         let thread = server.threads.get(thread_id).cloned();
         // A followed thread's stream carries on, and the cache it saves to is where the thread opens from.
         let followed = self.followed.remove(thread_id);
-        let live = followed.is_some_and(|mut followed| {
+        let (live, copy_from) = followed.map_or((false, None), |mut followed| {
             followed.save(&self.cache, thread_id);
-            followed.live
+            (followed.live, followed.copy_from)
         });
         let cwd = thread.as_ref().map(|thread| thread.cwd.clone()).unwrap_or_default();
         let link = server.link.clone();
@@ -5134,8 +5483,15 @@ impl Core {
         transcript.hide_changes(self.changes_hidden);
         transcript.set_agents(&agents, &threads);
         transcript.load(newest);
+        let held = self.cache.held(thread_id);
         if let Some(seq) = place {
             load_back_to(&self.cache, thread_id, &mut transcript, &mut earlier, seq);
+            if let Some(before) = load_run_to(&self.cache, thread_id, &mut transcript, &held, seq) {
+                earlier = before;
+            }
+        }
+        if let (Some(first), Some(last)) = (transcript.first_seq(), transcript.last_seq()) {
+            transcript.set_gaps(held.gaps(first, last));
         }
         let activity = activity.map(|activity| activity_changed(thread_id, &mut transcript, activity).1);
         let rows = transcript.rows().to_vec();
@@ -5146,6 +5502,10 @@ impl Core {
             threads: threads.clone(),
             agent: None,
             earlier,
+            held,
+            copy_from,
+            reveal: None,
+            fetching: HashMap::new(),
             live,
             rev: since,
             unrendered: HashSet::new(),
@@ -5204,7 +5564,8 @@ impl Core {
         let active = server.and_then(|server| server.threads.get(thread_id)).is_some_and(follow::is_active);
         if active {
             let working = self.cache.activity(thread_id).is_some_and(|activity| follow::is_working(&activity));
-            let followed = Followed::new(open.server_id, open.rev, open.live, working);
+            let mut followed = Followed::new(open.server_id, open.rev, open.live, working);
+            followed.copy_from = open.copy_from;
             self.followed.insert(thread_id.to_string(), followed);
             return;
         }

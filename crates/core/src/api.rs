@@ -700,6 +700,17 @@ pub enum Command {
         #[serde(default)]
         all: bool,
     },
+    /// Fetches the turns of a gap row that shows, a page from each side. Its rows come with a new
+    /// gap row while turns are still missing.
+    LoadGap {
+        thread_id: String,
+        row_id: String,
+    },
+    /// Fetches the whole input and output of a tool row that came `cut`, as it opens.
+    LoadToolCall {
+        thread_id: String,
+        item_id: String,
+    },
     /// Lets go of the turns before the one that has the first of the last `keep_rows` rows.
     /// The client asks while it shows the end of a thread; the turns come back with `LoadEarlier`.
     TrimEarlier {

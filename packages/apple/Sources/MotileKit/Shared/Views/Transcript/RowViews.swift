@@ -49,6 +49,8 @@ protocol RowOwner: AnyObject {
     func programEvent(rowID: String, node: String, event: JSON)
     /// The row's height changed without the core: it is measured again.
     func rowResized(id: String)
+    /// A gap row shows: the turns it stands for are fetched.
+    func loadGap(id: String)
 }
 
 /// The base of every row. A row is as wide as the transcript's column; `layout(width:)` places
@@ -104,7 +106,7 @@ class RowView: FlippedView {
             return TextMeasure.height(of: text, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .ui(let content):
             return ProgramRowView.height(content, width: width)
-        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .queued, .unknown:
+        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .queued, .gap, .unknown:
             return estimatedHeight(row, width: width)
         }
     }
@@ -142,6 +144,8 @@ class RowView: FlippedView {
             return HandoffRowView.height
         case .compaction:
             return CompactionRowView.height
+        case .gap:
+            return GapRowView.height
         case .queued(let content):
             let attachments = AttachedFilesView.height(content.attachments, width: width)
             return estimatedTextHeight(content.text.length, width: width * 0.75) + 48 + QueuedRowView.footHeight + attachments
@@ -171,6 +175,7 @@ class RowView: FlippedView {
         case .turnEnd: return TurnEndRowView()
         case .handoff: return HandoffRowView()
         case .compaction: return CompactionRowView()
+        case .gap: return GapRowView()
         case .queued: return QueuedRowView()
         case .unknown: return RowView()
         }
@@ -192,6 +197,7 @@ class RowView: FlippedView {
         case .turnEnd: return "turnEnd"
         case .handoff: return "handoff"
         case .compaction: return "compaction"
+        case .gap: return "gap"
         case .queued: return "queued"
         case .unknown: return "unknown"
         }
@@ -1912,6 +1918,41 @@ final class HandoffRowView: RowView {
 
 /// Where the agent summarized its conversation: a line across, broken by a symbol and how far the
 /// context shrank.
+/// Turns the client doesn't have yet, which it fetches as the row shows. The row comes again with
+/// another id while turns are still missing, and fetches again.
+final class GapRowView: RowView {
+    static let height = ControlSize.large.height
+
+    private static let side = ControlSize.regular.symbolSide
+
+    private let spinner = SpinnerView(size: ControlSize.regular.symbol)
+    private var fetched: String?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(spinner)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func configure(_ row: RowModel) {
+        super.configure(row)
+        guard fetched != row.id else { return }
+        fetched = row.id
+        owner?.loadGap(id: row.id)
+    }
+
+    override func recycled() {
+        fetched = nil
+    }
+
+    override func layout(width: CGFloat) -> CGFloat {
+        let origin = CGPoint(x: ((width - Self.side) / 2).rounded(), y: ((Self.height - Self.side) / 2).rounded())
+        spinner.frame = CGRect(origin: origin, size: CGSize(width: Self.side, height: Self.side))
+        return Self.height
+    }
+}
+
 final class CompactionRowView: RowView {
     static let height = ControlSize.large.height
 

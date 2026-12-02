@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use motile_protocol::wire::{Activity, Item, ItemKind, Message, Thread};
 
-use crate::cache::Cache;
+use crate::cache::{Cache, Held};
 
 pub struct Followed {
     pub server_id: String,
@@ -17,6 +17,12 @@ pub struct Followed {
     unsaved: HashMap<String, Item>,
     /// The revision last recorded in the cache.
     saved_rev: u64,
+    /// Set while a thread the cache had no copy of catches up: the copy starts from there once
+    /// it is synced.
+    pub copy_from: Option<u64>,
+    /// What of the thread the cache has every item of. A change to an item outside it is left
+    /// out: the item comes whole with its page.
+    held: Held,
 }
 
 /// Whether the thread has an agent at work or waiting on the user, by the server's thread list.
@@ -30,7 +36,8 @@ pub fn is_working(activity: &Activity) -> bool {
 
 impl Followed {
     pub fn new(server_id: String, rev: u64, live: bool, working: bool) -> Self {
-        Self { server_id, live, rev, working, unsaved: HashMap::new(), saved_rev: rev }
+        let (unsaved, held) = (HashMap::new(), Held::default());
+        Self { server_id, live, rev, working, unsaved, saved_rev: rev, copy_from: None, held }
     }
 
     /// The stream is caught up and says the agent is done.
@@ -41,7 +48,7 @@ impl Followed {
     /// Takes in a message of the thread's stream. False when the thread can't be followed.
     pub fn take(&mut self, cache: &Cache, thread_id: &str, message: Message) -> bool {
         match message {
-            Message::Opened { reset, activity } => {
+            Message::Opened { reset, activity, start } => {
                 if reset {
                     self.unsaved.clear();
                     self.rev = 0;
@@ -49,6 +56,8 @@ impl Followed {
                     cache.clear_items(thread_id);
                 }
                 self.save(cache, thread_id);
+                self.copy_from = (reset || self.rev == 0).then(|| start.unwrap_or(0));
+                self.held = cache.held(thread_id);
                 self.live = false;
                 self.working = is_working(&activity);
                 cache.set_activity(thread_id, &activity);
@@ -56,6 +65,9 @@ impl Followed {
             Message::Items { items } => {
                 for item in items {
                     self.rev = if self.live { self.rev.max(item.rev) } else { self.rev };
+                    if self.copy_from.is_none() && !self.held.contains(item.seq) {
+                        continue;
+                    }
                     self.unsaved.insert(item.id.clone(), item);
                 }
             }
@@ -84,15 +96,21 @@ impl Followed {
         true
     }
 
-    /// Writes what arrived since the last time, in one step.
+    /// Writes what arrived since the last time, in one step, and where a new copy starts once it is
+    /// synced.
     pub fn save(&mut self, cache: &Cache, thread_id: &str) {
         let synced = self.live.then_some(self.rev);
-        if self.unsaved.is_empty() && synced.is_none_or(|rev| rev == self.saved_rev) {
-            return;
+        if !self.unsaved.is_empty() || synced.is_some_and(|rev| rev != self.saved_rev) {
+            let items: Vec<Item> = self.unsaved.drain().map(|(_, item)| item).collect();
+            cache.save_items(thread_id, &items.iter().collect::<Vec<_>>(), synced);
+            self.saved_rev = synced.unwrap_or(self.saved_rev);
         }
-        let items: Vec<Item> = self.unsaved.drain().map(|(_, item)| item).collect();
-        cache.save_items(thread_id, &items.iter().collect::<Vec<_>>(), synced);
-        self.saved_rev = synced.unwrap_or(self.saved_rev);
+        if self.live
+            && let Some(from) = self.copy_from.take()
+        {
+            cache.start_copy(thread_id, from);
+            self.held = cache.held(thread_id);
+        }
     }
 }
 
@@ -134,7 +152,7 @@ mod tests {
     fn a_followed_thread_reaches_the_cache_with_its_streamed_text_once_saved() {
         let (_dir, cache) = thread_cache();
         let mut followed = Followed::new("s".into(), 0, false, true);
-        followed.take(&cache, "t", Message::Opened { reset: false, activity: working() });
+        followed.take(&cache, "t", Message::Opened { reset: false, activity: working(), start: None });
         followed.take(&cache, "t", Message::Items { items: vec![reply("a", 0, 4, "Hel")] });
         followed.take(&cache, "t", Message::Synced { rev: 4 });
         followed.take(&cache, "t", Message::TextDelta { id: "a".into(), text: "lo".into(), rev: 5 });
@@ -154,7 +172,7 @@ mod tests {
     fn a_catch_up_cut_short_records_no_revision() {
         let (_dir, cache) = thread_cache();
         let mut followed = Followed::new("s".into(), 0, false, true);
-        followed.take(&cache, "t", Message::Opened { reset: false, activity: working() });
+        followed.take(&cache, "t", Message::Opened { reset: false, activity: working(), start: None });
         followed.take(&cache, "t", Message::Items { items: vec![reply("a", 0, 9, "Hi")] });
         followed.save(&cache, "t");
 
@@ -166,7 +184,7 @@ mod tests {
     fn a_thread_is_done_once_caught_up_with_its_agent_idle() {
         let (_dir, cache) = thread_cache();
         let mut followed = Followed::new("s".into(), 0, false, true);
-        followed.take(&cache, "t", Message::Opened { reset: false, activity: Activity::default() });
+        followed.take(&cache, "t", Message::Opened { reset: false, activity: Activity::default(), start: None });
         assert!(!followed.is_done());
 
         followed.take(&cache, "t", Message::Synced { rev: 2 });

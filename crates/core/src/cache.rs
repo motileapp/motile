@@ -2,6 +2,7 @@
 //! it has connected to anything.
 
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -42,6 +43,16 @@ CREATE TABLE IF NOT EXISTS items (
     PRIMARY KEY (thread_id, id)
 );
 CREATE INDEX IF NOT EXISTS items_by_seq ON items(thread_id, seq);
+-- The ranges of seq a thread's copy has every item of, `end` left out. A thread without any has
+-- whatever it has, as copies made before threads came in pages do.
+CREATE TABLE IF NOT EXISTS held (
+    thread_id TEXT NOT NULL,
+    start INTEGER NOT NULL,
+    end INTEGER NOT NULL,
+    PRIMARY KEY (thread_id, start)
+);
+-- Where the client last left each thread's transcript, which it opens at again.
+CREATE TABLE IF NOT EXISTS places (thread_id TEXT PRIMARY KEY, payload TEXT NOT NULL);
 ";
 
 const MEDIA_SWEPT: &str = "media_swept";
@@ -60,6 +71,52 @@ const PAGE_BYTES: usize = 1 << 20;
 pub struct Page {
     pub items: Vec<Item>,
     pub earlier: bool,
+}
+
+/// The ranges of `seq` a thread's copy has every item of, in order and apart.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Held(Vec<Range<u64>>);
+
+impl Default for Held {
+    fn default() -> Self {
+        Self(std::iter::once(0..u64::MAX).collect())
+    }
+}
+
+impl Held {
+    pub fn new(mut ranges: Vec<Range<u64>>) -> Self {
+        ranges.retain(|range| !range.is_empty());
+        ranges.sort_by_key(|range| range.start);
+        let mut merged: Vec<Range<u64>> = Vec::new();
+        for range in ranges {
+            match merged.last_mut() {
+                Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+                _ => merged.push(range),
+            }
+        }
+        Self(merged)
+    }
+
+    pub fn contains(&self, seq: u64) -> bool {
+        self.range_of(seq).is_some()
+    }
+
+    pub fn range_of(&self, seq: u64) -> Option<&Range<u64>> {
+        self.0.iter().find(|range| range.contains(&seq))
+    }
+
+    /// The last item held below `seq`, which a page fetched for the gap before `seq` goes no
+    /// further than.
+    pub fn held_below(&self, seq: u64) -> Option<u64> {
+        self.0.iter().rev().find(|range| range.end <= seq).map(|range| range.end - 1)
+    }
+
+    /// The ranges not held between the items at `first` and `last`.
+    pub fn gaps(&self, first: u64, last: u64) -> Vec<Range<u64>> {
+        let ends = self.0.iter().map(|range| range.end);
+        let starts = self.0.iter().skip(1).map(|range| range.start);
+        ends.zip(starts).filter(|(end, start)| *end > first && *start <= last).map(|(end, start)| end..start).collect()
+    }
 }
 
 pub struct CachedThread {
@@ -133,7 +190,8 @@ impl Cache {
     /// Forgets everything, as signing out does.
     pub fn clear(&self) {
         let _ = self.connection().execute_batch(
-            "DELETE FROM kv; DELETE FROM servers; DELETE FROM projects; DELETE FROM threads; DELETE FROM items;",
+            "DELETE FROM kv; DELETE FROM servers; DELETE FROM projects; DELETE FROM threads; DELETE FROM items;
+             DELETE FROM held; DELETE FROM places;",
         );
     }
 
@@ -279,17 +337,34 @@ impl Cache {
         rev.unwrap_or(0) as u64
     }
 
-    /// The turns right before the item at `before`, or the thread's last ones.
+    /// The turns right before the item at `before`, or the thread's last ones, as far back as the
+    /// copy has every item. `earlier` says there is more before them, here or on the server.
     pub fn page(&self, thread_id: &str, before: Option<u64>) -> Page {
+        let before = before.unwrap_or(u64::MAX);
+        let Some(last) = before.checked_sub(1) else { return Page::default() };
+        let held = self.held(thread_id);
+        let Some(range) = held.range_of(last) else { return Page { items: Vec::new(), earlier: true } };
+        let mut page = self.read_page(thread_id, before, range.start);
+        page.earlier |= range.start > 0;
+        page
+    }
+
+    /// The turns before the item at `before` that the copy has, whether or not it has all of them:
+    /// what can be read while the server can't be asked.
+    pub fn any_page(&self, thread_id: &str, before: u64) -> Page {
+        let mut page = self.read_page(thread_id, before, 0);
+        page.earlier |= page.items.first().is_none_or(|first| first.seq > 0);
+        page
+    }
+
+    fn read_page(&self, thread_id: &str, before: u64, from: u64) -> Page {
         let connection = self.connection();
         let query = "SELECT payload FROM items
-                     WHERE thread_id = ?1 AND seq < ?2 AND json_extract(payload, '$.parent') IS NULL
+                     WHERE thread_id = ?1 AND seq < ?2 AND seq >= ?3 AND json_extract(payload, '$.parent') IS NULL
                      ORDER BY seq DESC";
         let Ok(mut statement) = connection.prepare(query) else { return Page::default() };
-        let before = before.map_or(i64::MAX, |seq| seq as i64);
-        let Ok(rows) = statement.query_map(params![thread_id, before], |row| row.get::<_, String>(0)) else {
-            return Page::default();
-        };
+        let rows = statement.query_map(params![thread_id, to_sql(before), to_sql(from)], |row| row.get::<_, String>(0));
+        let Ok(rows) = rows else { return Page::default() };
         let mut page = Page::default();
         let mut bytes = 0;
         for text in rows.flatten() {
@@ -305,6 +380,70 @@ impl Cache {
         }
         page.items.reverse();
         page
+    }
+
+    /// Where the client left each thread, by the thread's id.
+    pub fn places<T: DeserializeOwned>(&self) -> Vec<(String, T)> {
+        let connection = self.connection();
+        let Ok(mut statement) = connection.prepare("SELECT thread_id, payload FROM places") else { return Vec::new() };
+        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)));
+        let Ok(rows) = rows else { return Vec::new() };
+        rows.flatten().filter_map(|(thread_id, text)| Some((thread_id, serde_json::from_str(&text).ok()?))).collect()
+    }
+
+    /// Keeps where the client left the thread, or without a place, that it left it at the end.
+    pub fn set_place<T: Serialize>(&self, thread_id: &str, place: Option<&T>) {
+        let connection = self.connection();
+        let _ = match place {
+            Some(place) => connection.execute(
+                "INSERT INTO places (thread_id, payload) VALUES (?1, ?2)
+                 ON CONFLICT(thread_id) DO UPDATE SET payload = excluded.payload",
+                params![thread_id, serde_json::to_string(place).unwrap_or_default()],
+            ),
+            None => connection.execute("DELETE FROM places WHERE thread_id = ?1", [thread_id]),
+        };
+    }
+
+    /// What of the thread the copy has every item of.
+    pub fn held(&self, thread_id: &str) -> Held {
+        let connection = self.connection();
+        let Ok(mut statement) = connection.prepare("SELECT start, end FROM held WHERE thread_id = ?1") else {
+            return Held::default();
+        };
+        let rows = statement.query_map([thread_id], |row| Ok(from_sql(row.get(0)?)..from_sql(row.get(1)?)));
+        let ranges: Vec<Range<u64>> = rows.map(|rows| rows.flatten().collect()).unwrap_or_default();
+        if ranges.is_empty() { Held::default() } else { Held::new(ranges) }
+    }
+
+    /// Records that the copy now has every item in `range`.
+    pub fn hold(&self, thread_id: &str, range: Range<u64>) {
+        let held = self.held(thread_id);
+        if held == Held::default() {
+            return;
+        }
+        let mut ranges = held.0;
+        ranges.push(range);
+        self.set_held(thread_id, Held::new(ranges));
+    }
+
+    /// Starts the copy again from the thread's items from `from` on.
+    pub fn start_copy(&self, thread_id: &str, from: u64) {
+        self.set_held(thread_id, Held::new(std::iter::once(from..u64::MAX).collect()));
+    }
+
+    fn set_held(&self, thread_id: &str, held: Held) {
+        let mut connection = self.connection();
+        let Ok(transaction) = connection.transaction() else { return };
+        let _ = transaction.execute("DELETE FROM held WHERE thread_id = ?1", [thread_id]);
+        if held != Held::default() {
+            for range in &held.0 {
+                let _ = transaction.execute(
+                    "INSERT INTO held (thread_id, start, end) VALUES (?1, ?2, ?3)",
+                    params![thread_id, to_sql(range.start), to_sql(range.end)],
+                );
+            }
+        }
+        let _ = transaction.commit();
     }
 
     /// The tool calls of the thread that started an agent, in order.
@@ -367,8 +506,18 @@ impl Cache {
     pub fn clear_items(&self, thread_id: &str) {
         let connection = self.connection();
         let _ = connection.execute("DELETE FROM items WHERE thread_id = ?1", [thread_id]);
+        let _ = connection.execute("DELETE FROM held WHERE thread_id = ?1", [thread_id]);
         let _ = connection.execute("UPDATE threads SET synced_rev = 0 WHERE id = ?1", [thread_id]);
     }
+}
+
+/// A `seq` as SQLite keeps it: the end of what goes on is its largest integer.
+fn to_sql(seq: u64) -> i64 {
+    seq.min(i64::MAX as u64) as i64
+}
+
+fn from_sql(seq: i64) -> u64 {
+    if seq == i64::MAX { u64::MAX } else { seq as u64 }
 }
 
 /// Has every thread read again from the start the next time it opens or works, when its items were
@@ -406,6 +555,8 @@ pub fn sweep_media_once(path: &Path, sweep: impl FnOnce(&HashSet<String>)) -> ru
 /// items show.
 fn drop_items<P: Params + Clone>(connection: &Connection, threads: &str, parameters: P) -> Vec<String> {
     let dropped = shown_media(connection, &format!("thread_id IN ({threads})"), parameters.clone());
+    let _ = connection.execute(&format!("DELETE FROM held WHERE thread_id IN ({threads})"), parameters.clone());
+    let _ = connection.execute(&format!("DELETE FROM places WHERE thread_id IN ({threads})"), parameters.clone());
     let _ = connection.execute(&format!("DELETE FROM items WHERE thread_id IN ({threads})"), parameters);
     if dropped.is_empty() {
         return Vec::new();
@@ -676,6 +827,7 @@ mod tests {
             status: ToolStatus::Running,
             agent,
             decided_by: Actor::Unknown,
+            cut: false,
         };
         let item = |id: &str, seq, parent: Option<&str>, kind| Item {
             id: id.into(),
@@ -793,5 +945,44 @@ mod tests {
 
         let first = cache.page("t", Some(101));
         assert_eq!((seqs(&first), first.earlier), ((Some(0), Some(100)), false));
+    }
+
+    #[test]
+    fn a_copy_that_starts_at_the_end_reads_back_to_its_start_and_then_says_the_server_has_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::open(&dir.path().join("cache.sqlite")).unwrap();
+        let item = |seq: u64| Item {
+            id: seq.to_string(),
+            seq,
+            rev: seq + 1,
+            created_at: 0.0,
+            media: Vec::new(),
+            parent: None,
+            ui: Default::default(),
+            kind: ItemKind::Assistant { text: "Done".into() },
+        };
+        let items: Vec<Item> = [0, 1, 2, 3, 8, 9].into_iter().map(item).collect();
+        cache.save_items("t", &items.iter().collect::<Vec<_>>(), None);
+        let seqs = |page: Page| (page.items.iter().map(|item| item.seq).collect::<Vec<_>>(), page.earlier);
+
+        // A copy made whole, before threads came in pages, has whatever it has.
+        assert_eq!(seqs(cache.page("t", None)), (vec![0, 1, 2, 3, 8, 9], false));
+
+        cache.start_copy("t", 8);
+        assert_eq!(seqs(cache.page("t", None)), (vec![8, 9], true));
+        assert_eq!(seqs(cache.page("t", Some(8))), (vec![], true));
+        assert_eq!(seqs(cache.any_page("t", 8)), (vec![0, 1, 2, 3], false));
+
+        cache.hold("t", 2..4);
+        let held = cache.held("t");
+        assert_eq!(
+            (held.gaps(2, 9), held.held_below(8), held.contains(5)),
+            (std::iter::once(4..8).collect(), Some(3), false)
+        );
+        assert_eq!(seqs(cache.page("t", Some(4))), (vec![2, 3], true));
+
+        cache.hold("t", 0..8);
+        assert_eq!(seqs(cache.page("t", None)), (vec![0, 1, 2, 3, 8, 9], false));
+        assert_eq!(cache.held("t"), Held::default());
     }
 }

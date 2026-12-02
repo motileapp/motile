@@ -35,6 +35,10 @@ final class TranscriptView: FlippedView, RowOwner {
     var onNeedAll: ((@escaping () -> Void) -> Void)?
     /// Lets go of the turns before the last rows, that many, and is called back once they are gone.
     var onTrimEarlier: ((Int, @escaping () -> Void) -> Void)?
+    /// Fetches the turns of the gap row with the id.
+    var onLoadGap: ((String) -> Void)?
+    /// Fetches the whole input and output of the item's tool call, which came cut.
+    var onLoadToolCall: ((String) -> Void)?
     /// The diff of the turn that ended with the item is to be shown, with a file in view.
     var onOpenDiff: ((String, String?) -> Void)?
     var onSignIn: ((String) -> Void)?
@@ -587,6 +591,7 @@ final class TranscriptView: FlippedView, RowOwner {
             fresh.formUnion(new.filter { known[$0.id] == nil && !$0.isSentMessage }.map(\.id))
         }
         rows.replaceSubrange(range, with: new)
+        new.forEach(loadWholeIfOpen)
         if activity.running, let last = rows.last, case .turnEnd = last.kind, kept.contains(last.id) {
             endOfRunningTurn = last.id
         }
@@ -1135,6 +1140,7 @@ final class TranscriptView: FlippedView, RowOwner {
     func rowToggledExpansion(id: String) {
         if !expanded.insert(id).inserted { expanded.remove(id) }
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        loadWholeIfOpen(rows[index])
         measured[index] = false
         // Opening a row shouldn't drag the view to the end.
         let anchor = currentAnchor() ?? Anchor(id: id, delta: scroller.offsetY - topPadding - offsets[index])
@@ -1159,6 +1165,16 @@ final class TranscriptView: FlippedView, RowOwner {
     }
 
     func isExpanded(id: String) -> Bool { expanded.contains(id) }
+
+    func loadGap(id: String) {
+        onLoadGap?(id)
+    }
+
+    /// An open tool row that only has the start of its input and output fetches the rest.
+    private func loadWholeIfOpen(_ row: RowModel) {
+        guard expanded.contains(row.id), case .tool(let tool) = row.kind, tool.cut else { return }
+        onLoadToolCall?(row.itemID)
+    }
 
     func media(id: String, done: @escaping (URL?) -> Void) {
         guard let onNeedMedia else { return done(nil) }

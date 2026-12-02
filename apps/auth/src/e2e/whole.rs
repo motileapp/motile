@@ -7,13 +7,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use motile_core::api::{AccountView, Command, Config, Event, ProjectView, ServerView, ThreadView};
+use motile_core::api::{AccountView, Command, Config, Event, ProjectView, ScrollAt, ServerView, ThreadView};
 use motile_core::core::{Handle, start};
 use motile_core::link::State;
 use motile_core::render::rows::{Row, RowKind};
 use motile_core::search::{MatchView, Part};
 use motile_protocol::identity::DeviceKey;
-use motile_protocol::wire::{Access as AgentAccess, Agent, NewThread, Request, Speaker, ToolStatus};
+use motile_protocol::wire::{
+    Access as AgentAccess, Actor, Agent, Item, ItemKind, NewThread, Request, Speaker, ToolCall, ToolStatus, TurnSummary,
+};
 use motile_server::access::{Access, AccountSource};
 use motile_server::agents::environment::Environment;
 use motile_server::alerts::Alerts;
@@ -47,6 +49,10 @@ struct Client {
     /// Every server's projects, "No project" too.
     projects_of: HashMap<String, Vec<ProjectView>>,
     rows: Vec<Row>,
+    /// The thread has turns before the rows.
+    earlier: bool,
+    /// Where the rows were last opened at.
+    at: Option<ScrollAt>,
     running: bool,
     live: bool,
     /// The search through the messages: what was searched for, whether servers may still answer,
@@ -90,6 +96,8 @@ impl Client {
             projects: Vec::new(),
             projects_of: HashMap::new(),
             rows: Vec::new(),
+            earlier: false,
+            at: None,
             running: false,
             live: false,
             search: Default::default(),
@@ -114,11 +122,13 @@ impl Client {
                 self.projects = projects.iter().filter(|view| !view.project.no_project).cloned().collect();
                 self.projects_of.insert(server_id, projects);
             }
-            Event::Rows { reset, start, remove, rows, .. } => {
+            Event::Rows { reset, start, remove, rows, earlier, at, .. } => {
                 if reset {
                     self.rows.clear();
+                    self.at = at;
                 }
                 self.rows.splice(start..start + remove, rows);
+                self.earlier = earlier;
             }
             Event::Spans { row_id, spans, .. } => {
                 let row = self.rows.iter_mut().find(|row| row.id == row_id);
@@ -248,6 +258,7 @@ fn kinds(client: &Client) -> Vec<&'static str> {
         RowKind::Changes { .. } => "changes",
         RowKind::TurnEnd { .. } => "turn_end",
         RowKind::Queued { .. } => "queued",
+        RowKind::Gap => "gap",
         RowKind::Handoff { .. } => "handoff",
         RowKind::Compaction { .. } => "compaction",
         RowKind::Agent { .. } => "agent",
@@ -724,4 +735,205 @@ async fn a_removed_servers_threads_stay_readable_from_the_copies_until_it_is_del
         })
         .await;
     assert!(client.threads.contains_key(&continued));
+}
+
+/// Adds `turns` long turns to the thread in the server's store, each a message, tool calls with
+/// long output, a reply and an end, and says where the message of each is.
+fn lengthen(store: &Store, thread_id: &str, turns: u64) -> Vec<u64> {
+    let kept = store.items_since(thread_id, 0).unwrap();
+    let mut seq = kept.iter().map(|item| item.seq).max().unwrap() + 1;
+    let rev = kept.iter().map(|item| item.rev).max().unwrap() + 1;
+    let mut messages = Vec::new();
+    for turn in 0..turns {
+        messages.push(seq);
+        let message = ItemKind::User {
+            text: format!("Turn {turn}"),
+            attachments: Vec::new(),
+            skills: Vec::new(),
+            context: None,
+            programs: Vec::new(),
+            by: Actor::Unknown,
+            side_chats: Vec::new(),
+        };
+        let mut kinds = vec![message];
+        for call in 0..8 {
+            kinds.push(ItemKind::Tool {
+                call: ToolCall {
+                    id: format!("call-{turn}-{call}"),
+                    name: "Bash".into(),
+                    input: serde_json::json!({ "command": "cat notes.txt" }).to_string(),
+                    output: Some("line of output\n".repeat(1500)),
+                    status: ToolStatus::Succeeded,
+                    agent: None,
+                    decided_by: Actor::Unknown,
+                    cut: false,
+                },
+            });
+        }
+        kinds.push(ItemKind::Assistant { text: "Done.".into() });
+        kinds.push(ItemKind::TurnEnd { summary: TurnSummary::default() });
+        for kind in kinds {
+            let (id, media, ui) = (format!("long-{seq}"), Vec::new(), Default::default());
+            let item = Item { id, seq, rev: rev + seq, created_at: 0.0, media, parent: None, ui, kind };
+            store.save_item(thread_id, &item).unwrap();
+            seq += 1;
+        }
+    }
+    messages
+}
+
+fn messages(client: &Client) -> Vec<String> {
+    let texts = client.rows.iter().filter_map(|row| match &row.kind {
+        RowKind::User { text, .. } => Some(text.clone()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+fn gap(client: &Client) -> Option<String> {
+    client.rows.iter().find(|row| matches!(row.kind, RowKind::Gap)).map(|row| row.id.clone())
+}
+
+#[sqlx::test]
+async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as_it_is_reached(db: PgPool) {
+    let auth = Auth::start(db).await;
+    let folder = tempfile::tempdir().unwrap();
+    let server_data = DataDir::new(Some(folder.path().join("server"))).unwrap();
+    let server_key = server_data.device_key().unwrap();
+    let options = BindOptions { local_only: true, port: None };
+    let endpoint = bind(&server_key, &options).await.unwrap();
+    let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+
+    let mut first = Client::start(&folder.path().join("first"), &auth.base, port);
+    first.until("the account is known", |client| !client.account.device_key.is_empty()).await;
+    first.ask(Command::DevSignIn { email: "ann@example.com".into() }).await.unwrap();
+    first.ask(Command::WatchServers { on: true }).await.unwrap();
+    let token = first.ask(Command::CreateEnrollToken).await.unwrap();
+    let setup_options = setup::Options {
+        token: Some(token["token"].as_str().unwrap().to_string()),
+        auth_url: auth.base.clone(),
+        name: Some("build-box".into()),
+        assume_defaults: true,
+        skip_service: true,
+    };
+    setup::setup(&server_data, setup_options).await.unwrap();
+    run_server(&server_data, endpoint.clone(), server_data.device_key().unwrap()).await;
+    first.until("the server is connected", Client::connected).await;
+    let server_id = first.servers[0].id.clone();
+    let project_folder = folder.path().join("api");
+    std::fs::create_dir_all(&project_folder).unwrap();
+    let add = Request::AddProject { path: project_folder.to_string_lossy().into_owned() };
+    first.ask(Command::Request { server_id: server_id.clone(), request: add }).await.unwrap();
+    first.until("the project is listed", |client| client.projects.len() == 1).await;
+    let new_thread = NewThread {
+        id: None,
+        project_id: first.projects[0].project.id.clone(),
+        agent: Agent::Claude,
+        agent_account: None,
+        model: None,
+        effort: None,
+        access: AgentAccess::Full,
+        worktree: None,
+        from: None,
+        side_chat_of: None,
+    };
+    let send = Command::Send {
+        server_id: server_id.clone(),
+        thread_id: None,
+        new_thread: Some(new_thread),
+        text: "Add a rate limiter to the API".into(),
+        attachments: Vec::new(),
+        now: false,
+        shown: serde_json::Value::Null,
+        side_chat_of: None,
+        side_chats: Vec::new(),
+    };
+    let thread_id = first.ask(send).await.unwrap()["thread_id"].as_str().unwrap().to_string();
+    first
+        .until("the thread is at rest", |client| {
+            client
+                .threads
+                .get(&thread_id)
+                .is_some_and(|view| !view.thread.running && view.thread.turn_ended_at.is_some())
+        })
+        .await;
+    let turns = 120;
+    let starts = lengthen(&Store::open(&server_data.database()).unwrap(), &thread_id, turns);
+
+    // Another device has no copy: it opens with the last turns, and earlier ones are there to load.
+    let mut second = Client::start(&folder.path().join("second"), &auth.base, port);
+    second.until("the account is known", |client| !client.account.device_key.is_empty()).await;
+    second.ask(Command::DevSignIn { email: "ann@example.com".into() }).await.unwrap();
+    second.until("the server is connected", Client::connected).await;
+    second.until("the thread is listed", |client| client.threads.contains_key(&thread_id)).await;
+    second.ask(Command::OpenThread { server_id: server_id.clone(), thread_id: thread_id.clone() }).await.unwrap();
+    second.until("the last turns are shown", |client| client.live && client.earlier).await;
+    let shown = messages(&second);
+    assert!(!shown.is_empty() && shown.len() < 20, "{} messages at first", shown.len());
+    assert_eq!(shown.last().map(String::as_str), Some("Turn 119"));
+
+    // A tool call comes with the start of its output, and whole once its row opens.
+    let fold =
+        second.rows.iter().rfind(|row| matches!(row.kind, RowKind::Fold { open: false, .. })).unwrap().id.clone();
+    second.ask(Command::ToggleRow { thread_id: thread_id.clone(), row_id: fold }).await.unwrap();
+    second
+        .until("the fold opens", |client| client.rows.iter().any(|row| matches!(row.kind, RowKind::Group { .. })))
+        .await;
+    let group = second.rows.iter().rfind(|row| matches!(row.kind, RowKind::Group { .. })).unwrap().id.clone();
+    second.ask(Command::ToggleRow { thread_id: thread_id.clone(), row_id: group }).await.unwrap();
+    let cut = |client: &Client| {
+        client.rows.iter().rev().find_map(|row| match &row.kind {
+            RowKind::Tool { tool } => Some((row.item.clone(), tool.cut, tool.output.as_ref().map_or(0, String::len))),
+            _ => None,
+        })
+    };
+    second.until("the group opens", |client| cut(client).is_some()).await;
+    let (item_id, was_cut, length) = cut(&second).unwrap();
+    assert!(was_cut && length < 1000, "the call came with {length} bytes of output");
+    second.ask(Command::LoadToolCall { thread_id: thread_id.clone(), item_id: item_id.clone() }).await.unwrap();
+    second
+        .until("the call is whole", |client| {
+            cut(client).is_some_and(|(id, cut, length)| id == item_id && !cut && length > 10_000)
+        })
+        .await;
+
+    // The turns before come from the server as they are scrolled to.
+    second.ask(Command::LoadEarlier { thread_id: thread_id.clone(), all: false }).await.unwrap();
+    assert!(messages(&second).len() > shown.len());
+
+    // A message far back opens with the turns around it, and a gap to the ones loaded.
+    let far = format!("long-{}", starts[3]);
+    let find = Command::Find { thread_id: thread_id.clone(), query: "Turn 3".into(), from: None, item_id: Some(far) };
+    second.ask(find).await.unwrap();
+    let reached = |client: &Client| messages(client).contains(&"Turn 3".to_string()) && gap(client).is_some();
+    second.until("the message far back is here, with a gap below", reached).await;
+    assert!(!messages(&second).contains(&"Turn 60".to_string()));
+
+    // Left there, the thread opens there again after the client quits, at once and past the gap.
+    let user_row = |client: &Client, wanted: &str| {
+        let row = client.rows.iter().find(|row| matches!(&row.kind, RowKind::User { text, .. } if text == wanted));
+        row.map(|row| row.id.clone())
+    };
+    let place = ScrollAt { row_id: user_row(&second, "Turn 3").unwrap(), delta: 12.0 };
+    let keep = Command::KeepPlace { thread_id: thread_id.clone(), agent_id: None, at: Some(place.clone()) };
+    second.ask(keep).await.unwrap();
+    second.handle.stop();
+    let mut second = Client::start(&folder.path().join("second"), &auth.base, port);
+    second.until("the cached thread is listed", |client| client.threads.contains_key(&thread_id)).await;
+    second.ask(Command::OpenThread { server_id: server_id.clone(), thread_id: thread_id.clone() }).await.unwrap();
+    assert_eq!(second.at, Some(place));
+    assert!(gap(&second).is_some() && user_row(&second, "Turn 119").is_some());
+    second.until("the server is connected", Client::connected).await;
+    second.until("the thread has caught up", |client| client.live).await;
+
+    while let Some(row_id) = gap(&second) {
+        second.ask(Command::LoadGap { thread_id: thread_id.clone(), row_id: row_id.clone() }).await.unwrap();
+        second.until("the gap shrinks", |client| gap(client) != Some(row_id.clone())).await;
+    }
+    second.ask(Command::LoadEarlier { thread_id: thread_id.clone(), all: true }).await.unwrap();
+    assert!(!second.earlier);
+    let wanted: Vec<String> = std::iter::once("Add a rate limiter to the API".to_string())
+        .chain((0..turns).map(|turn| format!("Turn {turn}")))
+        .collect();
+    assert_eq!(messages(&second), wanted);
 }
