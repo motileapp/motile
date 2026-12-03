@@ -29,6 +29,7 @@ pub enum ScreenPlace {
     Tab,
     Float,
     Window,
+    FullScreen,
 }
 
 /// The latest picture of each watched server's screen, which only the views that draw it watch.
@@ -85,6 +86,8 @@ pub struct Screens {
     stopping: Option<Task<()>>,
     /// The windows the servers' screens are popped out in.
     pub windows: HashMap<String, AnyWindowHandle>,
+    /// The server whose screen covers the window, while one does.
+    pub full_screen: Option<String>,
     notes: Option<Task<()>>,
 }
 
@@ -102,6 +105,7 @@ impl Screens {
             watched: HashMap::new(),
             stopping: None,
             windows: HashMap::new(),
+            full_screen: None,
             notes: None,
         }
     }
@@ -347,6 +351,11 @@ impl Store {
         });
     }
 
+    /// Shows the open thread's server's screen over the whole window, to work in.
+    pub fn open_full_screen(&mut self) {
+        self.screens.full_screen = self.panel_target().map(|target| target.server_id);
+    }
+
     /// Takes the server's screen out of the panel, to be shown elsewhere.
     pub fn remove_screen_tab(&mut self) {
         self.close_tab(&PanelTab::Screen);
@@ -362,7 +371,7 @@ impl Store {
         match from {
             ScreenPlace::Tab => self.remove_screen_tab(),
             ScreenPlace::Float => self.close_screen_float(&target.key),
-            ScreenPlace::Window => {}
+            ScreenPlace::Window | ScreenPlace::FullScreen => {}
         }
         let store = cx.entity();
         cx.defer(move |cx| crate::screen::window::open(store, target.server_id, cx));

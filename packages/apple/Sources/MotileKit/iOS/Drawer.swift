@@ -62,6 +62,8 @@ final class DrawerController: UIViewController, UIGestureRecognizerDelegate {
 
     private let panel = UIHostingController(rootView: AnyView(EmptyView()))
     private var panelShown = false
+    /// The panel's right edge holds nothing: the phone is on its side with its island on the left.
+    private var panelEdgeEmpty = false
 
     private let card = UIView()
     /// The card's left and right edges, lined while it is aside; its top and bottom reach the
@@ -150,6 +152,21 @@ final class DrawerController: UIViewController, UIGestureRecognizerDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         place()
+        followIsland()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.followIsland() }
+    }
+
+    /// A phone on its side keeps the same margin at both of its long edges, but only the island's
+    /// needs it, so the panel reaches the right edge while the island is on the left.
+    private func followIsland() {
+        let empty = view.window?.windowScene?.effectiveGeometry.interfaceOrientation == .landscapeRight
+        guard empty != panelEdgeEmpty else { return }
+        panelEdgeEmpty = empty
+        showPanelContent()
     }
 
     private func place() {
@@ -182,7 +199,7 @@ final class DrawerController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     private func showPanelContent() {
-        panel.rootView = AnyView(panelContent.environment(\.panelInView, panelShown))
+        panel.rootView = AnyView(panelContent.environment(\.panelInView, panelShown).environment(\.reachesTrailingEdge, panelEdgeEmpty))
     }
 
     /// The shadow goes as the card leaves the screen, so it doesn't fall on the side that opened.
@@ -340,5 +357,10 @@ final class DrawerController: UIViewController, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
         other is UIPanGestureRecognizer && other.view is UIScrollView
     }
+}
+
+extension EnvironmentValues {
+    /// The right edge's margin holds nothing, so the panel lays itself out under it.
+    @Entry var reachesTrailingEdge = false
 }
 #endif

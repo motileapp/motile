@@ -15,6 +15,7 @@ import UserNotifications
 ///     send                              sends what is written
 ///     panel diff|files|agents|screen|terminal|close  opens a tab of the panel, or closes the panel
 ///     panel pip                         shows the server's screen in picture in picture
+///     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
 ///     agent <n>                         opens the nth agent of the agents tab, counting from 0
 ///     child                             opens the first agent's thread that waits for the user
 ///     parent                            goes back from an agent to the thread that started it
@@ -26,6 +27,7 @@ import UserNotifications
 ///     relay <url>|off                   sets the account's relay, or goes back to iroh's
 ///     settings <section>|search <text>|pick <group>|close
 ///     appearance light|dark|system
+///     rotate left|right|portrait        turns the phone to the left, its island then on the left, or the right
 ///     usage activity|cost|tokens|limits  picks a tab of the usage sheet: cost and tokens are Spend
 ///     answer <allow|refuse>             answers the first approval
 ///     gateway sign-in claude|codex        starts signing an account in on the gateway
@@ -153,6 +155,8 @@ enum DemoDriver {
             case "media": store.rightPanel.open(.media)
             case "screen": store.rightPanel.open(.screen)
             case "pip": store.popOutScreen(from: .tab)
+            case "full screen": store.screen.fullScreen = store.panelTarget?.serverID
+            case "exit full screen": store.screen.fullScreen = nil
             case "pull request": store.rightPanel.open(.pullRequest)
             case "pull requests": store.rightPanel.open(.pullRequests)
             case "actions": store.rightPanel.open(.actions)
@@ -236,6 +240,10 @@ enum DemoDriver {
         case "appearance":
             UserDefaults.standard.set(rest, forKey: "appearance")
             (Appearance(rawValue: rest) ?? .system).apply()
+        case "rotate":
+            let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+            let orientations: UIInterfaceOrientationMask = rest == "portrait" ? .portrait : rest == "right" ? .landscapeLeft : .landscapeRight
+            scene?.requestGeometryUpdate(.iOS(interfaceOrientations: orientations))
         case "answer":
             guard let approval = store.activity.approvals.first else { return }
             store.answer(approval, allow: rest == "allow")

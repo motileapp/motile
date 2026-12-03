@@ -1747,16 +1747,20 @@ impl RightPanelView {
             .child(div().flex_1())
             .when(available, |content| {
                 content
-                    .child(
-                        ActionButton::icon("screen-float", "picture-in-picture-2", "Float")
-                            .on_click(act(|store, _| store.float_screen())),
-                    )
                     .when(crate::screen::window::can_pop_out(window), |content| {
                         content.child(
                             ActionButton::icon("screen-pop-out", "square-arrow-out-up-right", "Pop out")
                                 .on_click(act(|store, cx| store.pop_out_screen(ScreenPlace::Tab, cx))),
                         )
                     })
+                    .child(
+                        ActionButton::icon("screen-float", "picture-in-picture-2", "Float")
+                            .on_click(act(|store, _| store.float_screen())),
+                    )
+                    .child(
+                        ActionButton::icon("screen-full-screen", "expand", "Full screen")
+                            .on_click(act(|store, _| store.open_full_screen())),
+                    )
             });
         div()
             .size_full()

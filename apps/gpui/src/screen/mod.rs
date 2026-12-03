@@ -1,8 +1,9 @@
-//! The thread's server's screen, live: in the panel's Screen tab, in a box floating over the
-//! thread, and in a window of its own above the other apps. Its pointer, scroll and keys go to
+//! The thread's server's screen, live: in the panel's Screen tab, over the whole window, in a box
+//! floating over the thread, and in a window of its own above the other apps. Its pointer, scroll and keys go to
 //! the server, as in Screen Sharing.
 
 pub mod float;
+pub mod full_screen;
 pub mod geometry;
 pub mod keys;
 pub mod picture;

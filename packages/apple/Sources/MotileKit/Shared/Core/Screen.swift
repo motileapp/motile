@@ -43,7 +43,7 @@ struct ScreenShown: Equatable {
 
 /// Where a server's screen is shown in the client.
 enum ScreenPlace: Equatable {
-    case tab, float, window
+    case tab, float, window, fullScreen
 }
 
 /// The servers' screens the views show: what the core says of each, which views watch them and
@@ -61,6 +61,8 @@ final class ScreenModel {
     private var floats: Set<String> {
         didSet { defaults.set(Array(floats), forKey: "screen.floats") }
     }
+    /// The server whose screen covers the window, or the whole screen on iOS.
+    var fullScreen: String?
     /// Where the floating box was left, the same for every thread on this client.
     private(set) var floatSpot: ScreenFloatSpot? {
         didSet { defaults.set(try? JSONEncoder().encode(floatSpot), forKey: "screen.floatSpot") }

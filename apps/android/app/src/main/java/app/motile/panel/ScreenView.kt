@@ -9,13 +9,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,12 +33,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import app.motile.LocalStore
 import app.motile.core.ScreenAvailability
 import app.motile.core.ScreenCredentials
@@ -60,6 +71,7 @@ import app.motile.ui.Icon
 import app.motile.ui.InputField
 import app.motile.ui.Spinner
 import app.motile.ui.Text
+import app.motile.ui.beside
 import app.motile.ui.sharing
 import kotlin.math.ceil
 
@@ -98,6 +110,7 @@ fun ScreenButtons(place: ScreenPlace, serverID: String, control: ScreenControl) 
     val buttons = buildList<Triple<Symbol, String, () -> Unit>> {
         add(Triple(Symbol.Keyboard, "Keyboard") { control.toggleKeyboard() })
         if (popOut != null) add(Triple(Symbol.PictureInPicture2, "Picture in picture", popOut))
+        add(Triple(Symbol.Expand, "Full screen") { store.screen.fullScreen = serverID })
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         buttons.forEachIndexed { index, (symbol, help, action) ->
@@ -184,7 +197,8 @@ fun ScreenStage(serverID: String, place: ScreenPlace, control: ScreenControl) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     // In steps, so a view being resized doesn't ask for every size it passes.
     val pixels = IntSize(ceil(size.width / STEP).toInt() * STEP.toInt(), ceil(size.height / STEP).toInt() * STEP.toInt())
-    val visible = place != ScreenPlace.Tab || store.rightPanel.isOpen
+    // The full screen covers the tab.
+    val visible = place != ScreenPlace.Tab || store.rightPanel.isOpen && screen.fullScreen == null
     DisposableEffect(serverID, pixels, visible) {
         if (visible && pixels.width > 0 && pixels.height > 0) {
             screen.watch(viewer, serverID, pixels, background = place == ScreenPlace.PictureInPicture)
@@ -194,8 +208,8 @@ fun ScreenStage(serverID: String, place: ScreenPlace, control: ScreenControl) {
         onDispose { screen.unwatch(viewer) }
     }
     val asks = screen.asksToUnlock(serverID) && shown?.status != ScreenShown.Status.Failed
-    // A float and picture in picture only watch: too small to work in.
-    val controls = place == ScreenPlace.Tab && shown?.status == ScreenShown.Status.Showing && !asks
+    // Picture in picture only watches: too small to work in.
+    val controls = place != ScreenPlace.PictureInPicture && shown?.status == ScreenShown.Status.Showing && !asks
     Box(
         Modifier
             .fillMaxSize()
@@ -291,3 +305,68 @@ fun ScreenPictureInPicture(serverID: String) {
     val control = remember { ScreenControl() }
     ScreenBody(serverID, ScreenPlace.PictureInPicture, control)
 }
+
+/**
+ * The server's screen over the whole screen, to work in, with the system's bars hidden and the
+ * keyboard's button and the one that leaves it under the picture, or beside it where the room is
+ * wider than the screen, as far from the screen's edge as from the picture. Back leaves it too. A keyboard with keys types on the server once the
+ * picture is touched, as in the tab.
+ */
+@Composable
+fun ScreenFullScreen(serverID: String) {
+    val store = LocalStore.current
+    val control = remember { ScreenControl() }
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = (view.parent as? DialogWindowProvider)?.window
+        window?.setWindowAnimations(0)
+        window?.let { WindowCompat.getInsetsController(it, view) }?.apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {}
+    }
+    val keys = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { keys.requestFocus() } }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(LocalPalette.current.background)
+            .safeDrawingPadding()
+            .onPreviewKeyEvent { store.screen.typed(it.nativeKeyEvent) }
+            .focusRequester(keys)
+            .focusTarget(),
+    ) {
+        val aspect = store.screen.shown[serverID]?.size?.let { it.width / it.height } ?: (16f / 10f)
+        val aside = maxWidth > maxHeight * aspect
+        val shows = ScreenBody.unavailable(store.server(serverID)) == null
+        val exit = { store.screen.fullScreen = null }
+        val buttons = @Composable {
+            if (shows) {
+                val margin = if (aside) PaddingValues(bottom = FULL_SCREEN_GAP) else beside(end = FULL_SCREEN_GAP)
+                ActionButton(
+                    icon = Symbol.Keyboard, help = "Keyboard", variant = ButtonVariant.Outline, size = FULL_SCREEN_BUTTON,
+                    symbolSize = FULL_SCREEN_BUTTON.smallSymbol, round = true, margin = margin,
+                ) { control.toggleKeyboard() }
+            }
+            ActionButton(
+                title = if (aside) null else "Exit full screen", icon = Symbol.Shrink, help = "Exit full screen", variant = ButtonVariant.Outline,
+                size = FULL_SCREEN_BUTTON, symbolSize = FULL_SCREEN_BUTTON.smallSymbol, round = true, onClick = exit,
+            )
+        }
+        if (aside) {
+            Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(FULL_SCREEN_GAP), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).fillMaxHeight()) { ScreenBody(serverID, ScreenPlace.FullScreen, control) }
+                Column(Modifier.padding(end = FULL_SCREEN_GAP), horizontalAlignment = Alignment.CenterHorizontally) { buttons() }
+            }
+        } else {
+            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(FULL_SCREEN_GAP), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.weight(1f).fillMaxWidth()) { ScreenBody(serverID, ScreenPlace.FullScreen, control) }
+                Row(Modifier.padding(bottom = FULL_SCREEN_GAP), verticalAlignment = Alignment.CenterVertically) { buttons() }
+            }
+        }
+    }
+}
+
+private val FULL_SCREEN_BUTTON = ControlSize.Large
+private val FULL_SCREEN_GAP = 12.dp

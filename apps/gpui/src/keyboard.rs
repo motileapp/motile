@@ -33,9 +33,13 @@ pub fn install(store: &Entity<Store>, cx: &mut App) {
     })
     .detach();
     let escaping = store.clone();
-    cx.observe_keystrokes(move |event, _, cx| {
+    cx.observe_keystrokes(move |event, window, cx| {
         let keystroke = &event.keystroke;
         if event.action.is_some() || keystroke.key != "escape" || keystroke.modifiers.modified() {
+            return;
+        }
+        // The server's screen takes Esc while it has the keyboard.
+        if crate::screen::picture::has_keyboard(window, cx) {
             return;
         }
         escaping.update(cx, |store, cx| {

@@ -35,6 +35,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import app.motile.panel.ScreenFullScreen
 import app.motile.panel.ScreenPictureInPicture
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
@@ -213,6 +214,14 @@ fun Root(store: AppStore) {
                 properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
             ) {
                 EngagedWindow { key(page) { ExpandedPageCover(page) } }
+            }
+        }
+        store.screen.fullScreen?.let { serverID ->
+            Dialog(
+                onDismissRequest = { store.screen.fullScreen = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+            ) {
+                EngagedWindow { key(serverID) { ScreenFullScreen(serverID) } }
             }
         }
         store.errorMessage?.let {

@@ -1423,7 +1423,7 @@ final class AppStore {
         switch place {
         case .tab: rightPanel.removeScreen()
         case .float: screen.closeFloat(target.key)
-        case .window: break
+        case .window, .fullScreen: break
         }
         #else
         ScreenPictureInPicture.shared.start(target.serverID, store: self)
