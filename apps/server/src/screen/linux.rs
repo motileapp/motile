@@ -1,6 +1,6 @@
 //! An X11 screen: the desktop's, or the one computer use runs the agents' apps on. It is captured
 //! through MIT-SHM, or GetImage where the X server can't share memory, with the pointer drawn in,
-//! and controlled through XTEST.
+//! and controlled through XTEST. The agents' own screen also says whether any app is open on it.
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -13,19 +13,24 @@ use motile_protocol::screen::ScreenInput;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::errors::{ReplyError, ReplyOrIdError};
 use x11rb::protocol::xfixes::{self, GetCursorImageReply};
-use x11rb::protocol::xproto::{self, ConnectionExt as _, ImageFormat, ImageOrder, Keycode, Keysym, Window};
+use x11rb::protocol::xproto::{
+    self, Atom, AtomEnum, ConnectionExt as _, ImageFormat, ImageOrder, Keycode, Keysym, Window,
+};
 use x11rb::protocol::{shm, xtest};
 use x11rb::reexports::x11rb_protocol::parse_display::parse_display;
 use x11rb::reexports::x11rb_protocol::xauth::Family;
 use x11rb::rust_connection::{DefaultStream, RustConnection};
 
 use super::{Backend, Feed, Raw, keys};
+use crate::computer_use::OWN_SCREEN;
 
 pub const NO_SCREEN: &str = "This server has no desktop to show. Turn on computer use to give it a screen of its own.";
 const EVERY: Duration = Duration::from_millis(33);
 /// An unchanged screen is sent again this often, so a client that asked for a keyframe or a new
 /// size gets one.
 const SHOWN_AGAIN: Duration = Duration::from_secs(1);
+/// How often the agents' own screen is checked for an open app.
+const CHECKED_EVERY: Duration = Duration::from_millis(500);
 /// The points of a scroll that make one turn of a wheel's notch.
 const SCROLL_STEP: f64 = 40.0;
 const MAX_NOTCHES: f64 = 50.0;
@@ -61,7 +66,7 @@ pub fn start(variables: Vec<(String, String)>, feed: Arc<Feed>) -> anyhow::Resul
     let root_screen = &conn.setup().roots[screen];
     let root = root_screen.root;
     let size = Arc::new(AtomicU32::new(pack(root_screen.width_in_pixels, root_screen.height_in_pixels)));
-    let capture = Capture::new(conn.clone(), screen)?;
+    let capture = Capture::new(conn.clone(), screen, value(OWN_SCREEN).is_some())?;
     let stop = Arc::new(AtomicBool::new(false));
     let captured = (size.clone(), stop.clone());
     std::thread::Builder::new()
@@ -229,10 +234,12 @@ struct Capture {
     shares_memory: bool,
     segment: Option<Segment>,
     draws_pointer: bool,
+    /// The window manager's list of the apps' windows, on the agents' own screen.
+    client_list: Option<Atom>,
 }
 
 impl Capture {
-    fn new(conn: Arc<RustConnection>, screen: usize) -> anyhow::Result<Self> {
+    fn new(conn: Arc<RustConnection>, screen: usize, own_screen: bool) -> anyhow::Result<Self> {
         let format = Format::of(&conn, screen)?;
         let shares_memory = conn.extension_information(shm::X11_EXTENSION_NAME)?.is_some()
             && shm::query_version(&*conn)?
@@ -241,7 +248,9 @@ impl Capture {
         let draws_pointer = conn.extension_information(xfixes::X11_EXTENSION_NAME)?.is_some()
             && xfixes::query_version(&*conn, 4, 0)?.reply().is_ok();
         let root = conn.setup().roots[screen].root;
-        Ok(Self { conn, root, format, shares_memory, segment: None, draws_pointer })
+        let client_list =
+            if own_screen { Some(conn.intern_atom(false, b"_NET_CLIENT_LIST")?.reply()?.atom) } else { None };
+        Ok(Self { conn, root, format, shares_memory, segment: None, draws_pointer, client_list })
     }
 
     /// Captures the screen about 30 times a second, and hands on what changed, until the session
@@ -250,6 +259,7 @@ impl Capture {
         let (mut fresh, mut last) = (Vec::new(), Vec::new());
         let mut shown = None;
         let mut pushed: Option<Instant> = None;
+        let mut checked: Option<Instant> = None;
         let mut next = Instant::now();
         while !stop.load(Ordering::Relaxed) && !feed.is_closed() {
             next += EVERY;
@@ -259,6 +269,12 @@ impl Capture {
                     let pointer = self.pointer();
                     let seen = (width, height, pointer.as_ref().map(|it| (it.x, it.y, it.cursor_serial)));
                     let due = pushed.is_none_or(|at| at.elapsed() >= SHOWN_AGAIN);
+                    if checked.is_none_or(|at| at.elapsed() >= CHECKED_EVERY) {
+                        checked = Some(Instant::now());
+                        if let Some(empty) = self.nothing_open() {
+                            feed.set_empty(empty);
+                        }
+                    }
                     if fresh != last || shown != Some(seen) || due {
                         std::mem::swap(&mut fresh, &mut last);
                         let mut data = last.clone();
@@ -324,6 +340,13 @@ impl Capture {
             self.shares_memory = false;
         }
         Ok(())
+    }
+
+    /// Whether the window manager lists no app's window, on the agents' own screen.
+    fn nothing_open(&self) -> Option<bool> {
+        let atom = self.client_list?;
+        let reply = self.conn.get_property(false, self.root, atom, AtomEnum::WINDOW, 0, 1).ok()?.reply().ok()?;
+        Some(reply.value_len == 0)
     }
 
     fn pointer(&self) -> Option<GetCursorImageReply> {
@@ -606,9 +629,16 @@ mod tests {
         error: Option<String>,
     }
 
-    struct Xvfb(std::process::Child);
+    /// A program the test started, stopped when it is dropped.
+    struct Running(std::process::Child);
 
-    impl Drop for Xvfb {
+    impl Running {
+        fn start(program: &str, arguments: &[&str], display: &str) -> Self {
+            Self(std::process::Command::new(program).args(arguments).env("DISPLAY", display).spawn().unwrap())
+        }
+    }
+
+    impl Drop for Running {
         fn drop(&mut self) {
             let _ = std::process::Command::new("kill").arg(self.0.id().to_string()).status();
             let _ = self.0.wait();
@@ -666,7 +696,7 @@ mod tests {
         let socket = PathBuf::from(format!("/tmp/.X11-unix/X{}", &DISPLAY[1..]));
         let mut xvfb = (!socket.exists()).then(|| {
             let arguments = [DISPLAY, "-screen", "0", "1280x720x24", "-nolisten", "tcp"];
-            Xvfb(std::process::Command::new("Xvfb").args(arguments).spawn().unwrap())
+            Running(std::process::Command::new("Xvfb").args(arguments).spawn().unwrap())
         });
         while !socket.exists() {
             std::thread::sleep(Duration::from_millis(50));
@@ -751,5 +781,44 @@ mod tests {
         if ours {
             assert!(taken.error.expect("an error once the display went away").contains("closed"));
         }
+    }
+
+    /// Run on Linux with Xvfb, Openbox and xmessage:
+    /// `cargo test -p motile-server --lib screen::linux -- --ignored`.
+    #[test]
+    #[ignore = "needs Xvfb, Openbox and xmessage"]
+    fn the_agents_own_screen_has_the_wallpaper_and_says_whether_an_app_is_open() {
+        let display = ":56";
+        let socket = PathBuf::from("/tmp/.X11-unix/X56");
+        let _xvfb = Running::start("Xvfb", &[display, "-screen", "0", "1280x720x24", "-nolisten", "tcp"], display);
+        while !socket.exists() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _openbox = Running::start("openbox", &[], display);
+        super::super::wallpaper::paint(display).unwrap();
+
+        let feed = Feed::new(1280, 720);
+        let variables = vec![("DISPLAY".into(), display.into()), (OWN_SCREEN.into(), "1".into())];
+        let backend = start(variables, feed.clone()).unwrap();
+        let mut corner = None;
+        let mut said = |wanted: bool| loop {
+            match feed.next() {
+                Next::Update(ScreenUpdate::Empty { empty }) if empty == wanted => return,
+                Next::Picture { raw: Raw::Pixels { data, width, .. }, .. } => {
+                    corner = Some(data[(width as usize - 1) * 4..width as usize * 4].to_vec());
+                }
+                Next::Closed => panic!("the screen closed"),
+                _ => {}
+            }
+        };
+        said(true);
+        let app = Running::start("xmessage", &["An app"], display);
+        said(false);
+        drop(app);
+        said(true);
+        feed.close();
+        drop(backend);
+        let corner = corner.expect("a picture");
+        assert!(corner[0] > corner[2] && corner[0] > 20, "the wallpaper's top right corner is blue: {corner:?}");
     }
 }

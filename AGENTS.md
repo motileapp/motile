@@ -435,7 +435,8 @@ Other stand-ins in the dev apps: `scripts/fake-gh` for `gh` (its pull requests i
 Ricrac (`MOTILE_DEV_LINEAR=real` or `MOTILE_DEV_RICRAC=real` after a `--stop` uses the real ones),
 `scripts/fake-cua-driver` for Cua Driver, the computer use driver (`MOTILE_DEV_CUA=real` the real one),
 a moving picture for the server's screen in `build/dev/screen`, which locks while a `locked` file is
-there and writes the input it gets to `input.jsonl` (`MOTILE_DEV_SCREEN=real` shows the Mac's own),
+there, is the agents' empty screen while an `empty` file is, and writes the input it gets to
+`input.jsonl` (`MOTILE_DEV_SCREEN=real` shows the Mac's own),
 and `scripts/fake-upstream` for Anthropic, OpenAI and two MCP servers behind the dev gateway. Each
 refuses a code or key with "wrong" in it.
 

@@ -142,7 +142,7 @@ fun TerminalSurface(target: PanelTarget, terminalID: String) {
                 screen.status == TerminalStatus.Failed -> PanelNote(message ?: "The terminal can't be shown now.")
             }
         }
-        if (focused && WindowInsets.isImeVisible) TerminalKeyBar(keys)
+        if (focused && WindowInsets.isImeVisible) TerminalKeyBar(keys, hideKeyboard = { input.value?.hideKeyboard() })
     }
 }
 
@@ -464,26 +464,29 @@ class TerminalKeys(private val terminals: TerminalModel, private val terminalID:
     }
 }
 
-/** The keys a screen's keyboard lacks, in a row above it. Ctrl and Alt hold for the next key; the arrows repeat while held. */
+/** The keys a screen's keyboard lacks, in a row above it that scrolls, and one at its end that puts the keyboard away. Ctrl and Alt hold for the next key; the arrows repeat while held. */
 @Composable
-private fun TerminalKeyBar(keys: TerminalKeys) {
+private fun TerminalKeyBar(keys: TerminalKeys, hideKeyboard: () -> Unit) {
     val palette = LocalPalette.current
     Column(Modifier.fillMaxWidth().background(palette.backgroundSecondary)) {
         PanelLine()
-        Row(
-            Modifier.fillMaxWidth().height(pressable(40f)).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BarKey("Esc") { keys.key("Escape") }
-            BarKey("Tab") { keys.key("Tab") }
-            BarKey("Ctrl", selected = keys.control) { keys.control = !keys.control }
-            BarKey("Alt", selected = keys.alt) { keys.alt = !keys.alt }
-            BarKey(icon = Symbol.ArrowLeft, help = "Left", repeats = true) { keys.key("ArrowLeft") }
-            BarKey(icon = Symbol.ArrowUp, help = "Up", repeats = true) { keys.key("ArrowUp") }
-            BarKey(icon = Symbol.ArrowDown, help = "Down", repeats = true) { keys.key("ArrowDown") }
-            BarKey(icon = Symbol.ArrowRight, help = "Right", repeats = true) { keys.key("ArrowRight") }
-            for (character in listOf("~", "|", "/", "-")) BarKey(character) { keys.text(character) }
-            BarKey("Paste") { keys.paste() }
+        Row(Modifier.fillMaxWidth().height(pressable(40f)), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BarKey("Esc") { keys.key("Escape") }
+                BarKey("Tab") { keys.key("Tab") }
+                BarKey("Ctrl", selected = keys.control) { keys.control = !keys.control }
+                BarKey("Alt", selected = keys.alt) { keys.alt = !keys.alt }
+                BarKey(icon = Symbol.ArrowLeft, help = "Left", repeats = true) { keys.key("ArrowLeft") }
+                BarKey(icon = Symbol.ArrowUp, help = "Up", repeats = true) { keys.key("ArrowUp") }
+                BarKey(icon = Symbol.ArrowDown, help = "Down", repeats = true) { keys.key("ArrowDown") }
+                BarKey(icon = Symbol.ArrowRight, help = "Right", repeats = true) { keys.key("ArrowRight") }
+                for (character in listOf("~", "|")) BarKey(character) { keys.text(character) }
+                BarKey("Paste") { keys.paste() }
+            }
+            Box(Modifier.padding(horizontal = 4.dp)) { BarKey(icon = Symbol.KeyboardOff, help = "Hide the keyboard", press = hideKeyboard) }
         }
     }
 }
@@ -536,6 +539,11 @@ class TerminalInputView(context: Context) : View(context) {
     fun showKeyboard() {
         requestFocus()
         keyboards.showSoftInput(this, 0)
+    }
+
+    fun hideKeyboard() {
+        keyboards.hideSoftInputFromWindow(windowToken, 0)
+        clearFocus()
     }
 
     override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: android.graphics.Rect?) {

@@ -9,6 +9,7 @@ enum class Symbol(val character: String?) {
     Activity("\uE038"),
     AlarmClock("\uE03A"),
     AlarmClockOff("\uE23B"),
+    AppWindow("\uE426"),
     Archive("\uE041"),
     ArchiveRestore("\uE2CD"),
     ArrowDown("\uE042"),
@@ -95,6 +96,7 @@ enum class Symbol(val character: String?) {
     Info("\uE0F9"),
     KeyRound("\uE4A3"),
     Keyboard("\uE284"),
+    KeyboardOff("\uE5DE"),
     Laptop("\uE1CD"),
     Layers("\uE529"),
     /** Linear's logo, which Lucide doesn't have. */

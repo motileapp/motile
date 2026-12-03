@@ -10,6 +10,7 @@ pub mod keys;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod wallpaper;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -68,6 +69,7 @@ pub struct Feed {
 struct FeedState {
     latest: Option<Raw>,
     locked: bool,
+    empty: bool,
     keyframe: bool,
     target: (u32, u32),
     updates: VecDeque<ScreenUpdate>,
@@ -85,6 +87,7 @@ impl Feed {
         let state = FeedState {
             latest: None,
             locked: false,
+            empty: false,
             keyframe: true,
             target: clamp_target(width, height),
             updates: VecDeque::new(),
@@ -114,6 +117,19 @@ impl Feed {
 
     pub fn locked(&self) -> bool {
         self.lock().locked
+    }
+
+    /// Whether no app is open on the screen computer use gives the agents: the client is told when
+    /// it changes.
+    pub fn set_empty(&self, empty: bool) {
+        let mut state = self.lock();
+        if state.empty == empty {
+            return;
+        }
+        state.empty = empty;
+        state.updates.push_back(ScreenUpdate::Empty { empty });
+        drop(state);
+        self.changed.notify_all();
     }
 
     /// The screen can't be shown any more: the client is told why, and the session ends.

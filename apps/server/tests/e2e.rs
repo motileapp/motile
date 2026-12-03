@@ -1386,12 +1386,13 @@ async fn a_terminal_runs_a_shell_in_the_thread_folder_until_it_is_closed() {
 }
 
 #[tokio::test]
-async fn a_client_watches_the_screen_controls_it_and_unlocks_it_on_its_lock_screen() {
+async fn a_client_watches_the_screen_controls_it_unlocks_it_and_hears_when_nothing_is_open() {
     use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate, read_packet};
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     let connection = harness.connect().await;
     let folder = screen_folder();
     let _ = std::fs::remove_file(folder.join("locked"));
+    let _ = std::fs::remove_file(folder.join("empty"));
     let (mut send, mut recv) = connection.open(&Request::WatchScreen { width: 640, height: 640 }).await.unwrap();
     let mut next_packet = async || {
         tokio::time::timeout(TIMEOUT, read_packet(&mut recv)).await.expect("the screen went quiet").unwrap().unwrap()
@@ -1436,6 +1437,11 @@ async fn a_client_watches_the_screen_controls_it_and_unlocks_it_on_its_lock_scre
         write_frame(&mut send, &typed).await.unwrap();
     }
     until(picture(320, 180, false)).await;
+
+    std::fs::write(folder.join("empty"), "").unwrap();
+    until(Packet::Update(ScreenUpdate::Empty { empty: true })).await;
+    std::fs::remove_file(folder.join("empty")).unwrap();
+    until(Packet::Update(ScreenUpdate::Empty { empty: false })).await;
 }
 
 #[tokio::test]
