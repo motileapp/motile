@@ -14,6 +14,12 @@ let sidebarRowPadding: CGFloat = 8
 /// How far everything the sidebar shows stays from its sides, a row's content as well as a line's.
 let sidebarEdge = sidebarRowInset + sidebarRowPadding
 let doneRowHeight = Double(ControlSize.regular.height)
+/// How tall a one-line row of a list is, the gap around its highlight included.
+#if os(macOS)
+let slimRowHeight = CGFloat(doneRowHeight + rowGap)
+#else
+let slimRowHeight: CGFloat = 44
+#endif
 /// How far an Update button on a server's line reaches past the rows' edge, to look in line with it.
 let serverButtonOutset: CGFloat = 4
 /// One clock for every "5m" in the sidebar, so that they all change at once.

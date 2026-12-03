@@ -140,7 +140,7 @@ private struct SideChatList: View {
                     .font(.ui(.xs, weight: .medium))
                     .foregroundStyle(Color.themeMutedForeground)
                     .padding(.horizontal, 10)
-                    .frame(height: ControlSize.regular.height)
+                    .frame(height: SideChatRow.height)
                     .padding(panelRowMargin)
                 ForEach(sideChats) { SideChatRow(thread: $0, draftID: draftID) }
             }
@@ -165,30 +165,32 @@ private struct SideChatRow: View {
                 Image(.messageSquareText, size: .md)
                     .foregroundStyle(Color.themeMutedForeground)
                 Text(thread.title)
-                    .font(.ui(.sm, weight: .medium))
+                    .font(.ui(.sm))
                     .foregroundStyle(Color.themeForeground)
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 status
-                    .font(.ui(.xs, weight: .medium))
             }
             .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: ControlSize.regular.height, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .leading)
             .padding(panelRowMargin)
         }
         .buttonStyle(.highlight(inset: panelRowMargin))
     }
 
+    /// As tall as the sidebar's rows, without the margin around the highlight.
+    static let height = slimRowHeight - panelRowMargin.top - panelRowMargin.bottom
+
     @ViewBuilder
     private var status: some View {
         if thread.needsApproval {
-            Text("Waiting").foregroundStyle(Color.themeWarning)
+            Text("Waiting").font(.ui(.xs, weight: .medium)).foregroundStyle(Color.themeWarning)
         } else if thread.busy {
-            Text("Working").foregroundStyle(Color.themeProcess)
+            Text("Working").font(.ui(.xs, weight: .medium)).foregroundStyle(Color.themeProcess)
         } else if thread.unread {
-            Text("Finished").foregroundStyle(Color.themeSuccess)
+            Text("Finished").font(.ui(.xs, weight: .medium)).foregroundStyle(Color.themeSuccess)
         } else {
-            Text(Time.ago(thread.updatedAt)).foregroundStyle(Color.themeMutedForeground)
+            Text(Time.ago(thread.updatedAt)).font(.ui(.xs)).foregroundStyle(Color.themeMutedStrongerForeground)
         }
     }
 }

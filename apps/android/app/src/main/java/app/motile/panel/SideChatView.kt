@@ -38,7 +38,7 @@ import app.motile.core.ThreadInfo
 import app.motile.core.Time
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
-import app.motile.theme.ControlSize
+import app.motile.sidebar.lineHeight
 import app.motile.theme.LocalPalette
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
@@ -116,6 +116,9 @@ private fun SideChatBar(id: String, parent: ThreadInfo, thread: ThreadInfo?) {
     }
 }
 
+/** As tall as the sidebar's rows, without the margin around the highlight. */
+private val sideChatRowHeight = lineHeight - panelRowMargin.calculateTopPadding() - panelRowMargin.calculateBottomPadding()
+
 /** The thread's side chats, the newest first, over the composer of a new one, `draft`. A tap shows one in the tab in its place. */
 @Composable
 private fun PreviousSideChats(sideChats: List<ThreadInfo>, draft: String, bottom: Dp) {
@@ -129,7 +132,7 @@ private fun PreviousSideChats(sideChats: List<ThreadInfo>, draft: String, bottom
     ) {
         item(key = "header") {
             Text(
-                "Previous side chats", Modifier.fillMaxWidth().padding(panelRowMargin).height(ControlSize.Regular.height).padding(horizontal = 10.dp).wrapContentHeight(),
+                "Previous side chats", Modifier.fillMaxWidth().padding(panelRowMargin).height(sideChatRowHeight).padding(horizontal = 10.dp).wrapContentHeight(),
                 size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground, maxLines = 1,
             )
         }
@@ -144,19 +147,19 @@ private fun SideChatRow(thread: ThreadInfo, draft: String) {
     val palette = LocalPalette.current
     HighlightButton(onClick = { store.sideChats.switch(draft, thread.id) }, modifier = Modifier.fillMaxWidth(), inset = panelRowMargin) {
         Row(
-            Modifier.fillMaxWidth().padding(panelRowMargin).height(ControlSize.Regular.height).padding(horizontal = 10.dp),
+            Modifier.fillMaxWidth().padding(panelRowMargin).height(sideChatRowHeight).padding(horizontal = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Symbol.MessageSquareText, iconSize(text = TextSize.Md), color = palette.mutedForeground)
-            Text(store.sideChats.title(thread.id), Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
+            Text(store.sideChats.title(thread.id), Modifier.weight(1f), size = TextSize.Sm, color = palette.foreground, maxLines = 1)
             val (word, color) = when {
                 thread.needsApproval -> "Waiting" to palette.warning
                 thread.busy -> "Working" to palette.process
                 thread.unread -> "Finished" to palette.success
-                else -> Time.ago(thread.updatedAt) to palette.mutedForeground
+                else -> null to palette.mutedStrongerForeground
             }
-            Text(word, size = TextSize.Xs, weight = FontWeight.Medium, color = color, maxLines = 1)
+            Text(word ?: Time.ago(thread.updatedAt), size = TextSize.Xs, weight = if (word == null) FontWeight.Normal else FontWeight.Medium, color = color, maxLines = 1)
         }
     }
 }
