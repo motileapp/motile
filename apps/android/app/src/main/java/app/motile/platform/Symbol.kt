@@ -96,6 +96,7 @@ enum class Symbol(val character: String?) {
     Info("\uE0F9"),
     KeyRound("\uE4A3"),
     Keyboard("\uE284"),
+    KeyboardOff("\uE5DE"),
     Laptop("\uE1CD"),
     Layers("\uE529"),
     /** Linear's logo, which Lucide doesn't have. */

@@ -21,11 +21,18 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -54,13 +61,14 @@ fun PanelScreen(beside: Boolean) {
     val keyboardWithKeys = LocalConfiguration.current.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
     SideEffect { panel.keyboardWithKeys = keyboardWithKeys }
     DisposableEffect(Unit) { onDispose { panel.focusInside = false } }
+    var contentTop by remember { mutableFloatStateOf(0f) }
     Column(
         Modifier
             .fillMaxSize()
             .onFocusChanged { panel.focusInside = it.hasFocus }
             .background(palette.background)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .keyboardTap { store.terminals.keys != null && panel.tabs.active is PanelTab.Terminal },
+            .keyboardTap { at -> at.y >= contentTop && store.terminals.keys != null && panel.tabs.active is PanelTab.Terminal },
     ) {
         if (!beside) {
             Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
@@ -76,7 +84,12 @@ fun PanelScreen(beside: Boolean) {
             if (beside) PaneButtons()
         }
         PanelLine()
-        Box(Modifier.weight(1f).windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) {
+        Box(
+            Modifier
+                .weight(1f)
+                .onPlaced { contentTop = it.positionInParent().y }
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)),
+        ) {
             PanelTabContent(tabs.active)
         }
     }
@@ -97,10 +110,10 @@ private fun PaneButtons() {
     }
 }
 
-/** A tap anywhere puts the keyboard away and still reaches the views under it, unless a terminal that is typed in keeps it. */
-private fun Modifier.keyboardTap(keeps: () -> Boolean): Modifier = pointerInput(Unit) {
+/** A tap anywhere puts the keyboard away and still reaches the views under it, unless it lands on a terminal that is typed in. */
+private fun Modifier.keyboardTap(keeps: (Offset) -> Boolean): Modifier = pointerInput(Unit) {
     awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        if (waitForUpOrCancellation(PointerEventPass.Initial) != null && !keeps()) Platform.endEditing()
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (waitForUpOrCancellation(PointerEventPass.Initial) != null && !keeps(down.position)) Platform.endEditing()
     }
 }

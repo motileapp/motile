@@ -93,6 +93,7 @@ enum Symbol: String {
     case info = "\u{e0f9}"
     case keyRound = "\u{e4a3}"
     case keyboard = "\u{e284}"
+    case keyboardOff = "\u{e5de}"
     case layers = "\u{e529}"
     /// Linear's logo, which Lucide doesn't have.
     case linear = "linear"

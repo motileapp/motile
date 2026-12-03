@@ -34,6 +34,7 @@ struct PanelScreen: View {
             }
         }
         .gesture(KeyboardTap(sparing: composer))
+        .background { if !beside { NavigationBarKeyboardTap() } }
         .scrollDismissesKeyboard(.immediately)
         .background(Color.themeBackground.ignoresSafeArea())
         .navigationTitle(store.panelTarget?.name ?? "Files")
@@ -42,6 +43,7 @@ struct PanelScreen: View {
             if !beside {
                 GlassToolbarItem(placement: .topBarLeading) {
                     Button {
+                        Platform.endEditing()
                         store.rightPanel.isOpen = false
                     } label: {
                         Image(.chevronLeft, size: .lg)
@@ -102,6 +104,42 @@ private struct KeyboardTap: UIGestureRecognizerRepresentable {
             }
             guard let sparing else { return true }
             return !sparing.contains(touch.location(in: nil))
+        }
+    }
+}
+/// Puts the keyboard away on a tap on the navigation bar above the panel, whose buttons still take
+/// the tap as it happens.
+private struct NavigationBarKeyboardTap: UIViewRepresentable {
+    func makeUIView(context: Context) -> Finder { Finder() }
+
+    func updateUIView(_ view: Finder, context: Context) {}
+
+    final class Finder: UIView {
+        private lazy var tap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            tap.cancelsTouchesInView = false
+            tap.delaysTouchesEnded = false
+            return tap
+        }()
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else {
+                tap.view?.removeGestureRecognizer(tap)
+                return
+            }
+            guard tap.view == nil else { return }
+            var responder = next
+            while let found = responder {
+                if let bar = (found as? UIViewController)?.navigationController?.navigationBar {
+                    return bar.addGestureRecognizer(tap)
+                }
+                responder = found.next
+            }
+        }
+
+        @objc private func tapped() {
+            Platform.endEditing()
         }
     }
 }

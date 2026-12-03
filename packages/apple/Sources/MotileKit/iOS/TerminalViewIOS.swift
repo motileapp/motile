@@ -386,34 +386,45 @@ final class TerminalKeys {
 }
 
 /// The keys a phone's keyboard lacks, over it: escape, tab, control and alt, the arrows, the
-/// characters a shell needs most, and paste.
+/// characters a shell needs most and paste, which scroll, and one at the end that puts the keyboard away.
 private struct TerminalKeyBar: View {
     let keys: TerminalKeys
 
     var body: some View {
+        VStack(spacing: 0) {
+            PanelLine()
+            HStack(spacing: 0) {
+                keyRow
+                ActionButton(icon: .keyboardOff, help: "Hide the keyboard", variant: .secondary, size: .regular) { Platform.endEditing() }
+                    .padding(.horizontal, 6)
+            }
+        }
+        .background(Color.themeBackgroundSecondary)
+        .environment(\.surface, .secondary)
+    }
+
+    private var keyRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ActionButton("esc", size: .small) { keys.send(.code("Escape")) }
-                ActionButton("tab", size: .small) { keys.send(.code("Tab")) }
-                ActionButton("ctrl", size: .small, selected: keys.control) { keys.control.toggle() }
-                ActionButton("alt", size: .small, selected: keys.alt) { keys.alt.toggle() }
+                ActionButton("esc", size: .regular) { keys.send(.code("Escape")) }
+                ActionButton("tab", size: .regular) { keys.send(.code("Tab")) }
+                ActionButton("ctrl", size: .regular, selected: keys.control) { keys.control.toggle() }
+                ActionButton("alt", size: .regular, selected: keys.alt) { keys.alt.toggle() }
                 arrow(.arrowLeft, "Left", "ArrowLeft")
                 arrow(.arrowUp, "Up", "ArrowUp")
                 arrow(.arrowDown, "Down", "ArrowDown")
                 arrow(.arrowRight, "Right", "ArrowRight")
-                ForEach(["~", "|", "/", "-"], id: \.self) { character in
-                    ActionButton(character, size: .small) { keys.send(.text(character)) }
+                ForEach(["~", "|"], id: \.self) { character in
+                    ActionButton(character, size: .regular) { keys.send(.text(character)) }
                 }
-                ActionButton("Paste", size: .small) { keys.send(.paste) }
+                ActionButton("Paste", size: .regular) { keys.send(.paste) }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .padding(6)
         }
-        .background(Color.themeBackgroundSecondary)
     }
 
     private func arrow(_ symbol: Symbol, _ help: String, _ code: String) -> some View {
-        ActionButton(icon: symbol, help: help, variant: .secondary, size: .small) { keys.send(.code(code)) }
+        ActionButton(icon: symbol, help: help, variant: .secondary, size: .regular) { keys.send(.code(code)) }
             .repeating { keys.send(.code(code)) }
     }
 }
