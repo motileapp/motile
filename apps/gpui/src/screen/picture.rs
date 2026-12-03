@@ -545,15 +545,22 @@ fn button_bit(button: MouseButton) -> Option<u8> {
 /// it: `None` when no picture has it, `Some(false)` for a modifier pressed alone, which the
 /// picture hears of as a change of the modifiers.
 pub fn take_key(keystroke: &Keystroke, window: &Window, cx: &mut App) -> Option<bool> {
-    let picture = FOCUSED.with_borrow(|focused| focused.as_ref().and_then(WeakEntity::upgrade))?;
-    if !picture.read(cx).focus.is_focused(window) {
-        return None;
-    }
+    let picture = focused(window, cx)?;
     if matches!(keystroke.key.as_str(), "shift" | "control" | "alt" | "platform" | "function") {
         return Some(false);
     }
     picture.update(cx, |picture, cx| picture.key_down(keystroke, cx));
     Some(true)
+}
+
+/// The picture that has the keyboard, while one does.
+fn focused(window: &Window, cx: &App) -> Option<Entity<ScreenPicture>> {
+    let picture = FOCUSED.with_borrow(|focused| focused.as_ref().and_then(WeakEntity::upgrade))?;
+    picture.read(cx).focus.is_focused(window).then_some(picture)
+}
+
+pub fn has_keyboard(window: &Window, cx: &App) -> bool {
+    focused(window, cx).is_some()
 }
 
 /// Asks for the Mac's user and password to unlock its lock screen.

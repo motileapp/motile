@@ -404,19 +404,22 @@ impl Store {
         self.settings.section.is_some() || self.shows_usage || self.panel_maximized()
     }
 
-    /// What Esc does when the focused view claims nothing: leaves a route, restores the
-    /// maximized right panel, or hides a right panel that only has its blank tab. Nothing while
-    /// the command panel, the viewer or the branches have it. Whether it did anything.
     /// Whether finding in the thread can open: a thread shows, with nothing over it.
     pub fn finds(&self) -> bool {
         self.selected_thread().is_some() && self.panel.is_none() && self.settings.section.is_none() && !self.shows_usage
     }
 
+    /// What Esc does when the focused view claims nothing: leaves the screen's full screen or a
+    /// route, restores the maximized right panel, or hides a right panel that only has its blank
+    /// tab. Nothing while the command panel, the viewer or the branches have it. Whether it did
+    /// anything.
     pub fn escape(&mut self, cx: &mut Context<Self>) -> bool {
         if self.panel.is_some() || self.viewing.is_some() || self.shows_branches || self.composer_picker.is_some() {
             return false;
         }
-        if self.settings.section.is_some() || self.shows_usage {
+        if self.screens.full_screen.is_some() {
+            self.screens.full_screen = None;
+        } else if self.settings.section.is_some() || self.shows_usage {
             self.close_route();
         } else if self.find.active {
             self.close_find(cx);

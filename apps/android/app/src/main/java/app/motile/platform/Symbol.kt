@@ -77,6 +77,8 @@ enum class Symbol(val character: String?) {
     Folder("\uE0D7"),
     FolderGit2("\uE40A"),
     FolderPlus("\uE0D9"),
+    Expand("\uE21A"),
+    Shrink("\uE220"),
     Gauge("\uE1BF"),
     GitBranch("\uE0E2"),
     GitCommitHorizontal("\uE0E3"),

@@ -104,8 +104,8 @@ impl ScreenFloat {
         cx.notify();
     }
 
-    /// The buttons that take the screen elsewhere, at the box's top left, and the one that closes
-    /// it, at its top right.
+    /// The buttons that take the screen elsewhere and over the whole window, at the box's top left,
+    /// and the one that closes it, at its top right.
     fn buttons(&self, window: &Window, cx: &mut Context<Self>) -> [Div; 2] {
         let button = |id: &'static str, symbol: &'static str, help: &'static str, first: bool, last: bool| {
             ActionButton::icon(id, symbol, help)
@@ -117,16 +117,16 @@ impl ScreenFloat {
         };
         let pops_out = super::window::can_pop_out(window);
         let elsewhere = button_pill(cx)
-            .child(button("screen-back", "panel-right", "Back to panel", true, !pops_out).on_click(cx.listener(
+            .child(button("screen-full-screen", "expand", "Full screen", true, false).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.store.update(cx, |store, cx| {
-                        store.open_tab(crate::panel::state::PanelTab::Screen);
+                        store.open_full_screen();
                         cx.notify();
                     })
                 },
             )))
             .when(pops_out, |pill| {
-                pill.child(button("screen-pop-out", "square-arrow-out-up-right", "Pop out", false, true).on_click(
+                pill.child(button("screen-pop-out", "square-arrow-out-up-right", "Pop out", false, false).on_click(
                     cx.listener(|this, _, _, cx| {
                         this.store.update(cx, |store, cx| {
                             store.pop_out_screen(ScreenPlace::Float, cx);
@@ -134,7 +134,15 @@ impl ScreenFloat {
                         })
                     }),
                 ))
-            });
+            })
+            .child(button("screen-back", "panel-right", "Back to panel", false, true).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        store.open_tab(crate::panel::state::PanelTab::Screen);
+                        cx.notify();
+                    })
+                },
+            )));
         let key = self.key.clone();
         let close = div().child(
             ActionButton::icon("screen-close", "x", "Close")

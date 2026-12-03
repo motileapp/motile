@@ -42,6 +42,7 @@ import java.util.concurrent.Executors
  *     type <text>                       writes in the composer
  *     send                              sends what is written
  *     panel diff|files|agents|media|close   opens a tab of the panel, or closes the panel
+ *     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
  *     agent <n>                         opens the nth agent of the agents tab, counting from 0
  *     child                             opens the first agent's thread that waits for the user
  *     parent                            goes back from an agent to the thread that started it
@@ -197,6 +198,8 @@ object DemoDriver {
                 "agents" -> store.rightPanel.open(PanelTab.Agents)
                 "media" -> store.rightPanel.open(PanelTab.Media)
                 "screen" -> store.rightPanel.open(PanelTab.Screen)
+                "full screen" -> store.screen.fullScreen = store.panelTarget?.serverID
+                "exit full screen" -> store.screen.fullScreen = null
                 "pull request" -> store.rightPanel.open(PanelTab.PullRequest)
                 "pull requests" -> store.rightPanel.open(PanelTab.PullRequests)
                 "linear" -> store.rightPanel.open(PanelTab.Linear)

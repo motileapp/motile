@@ -62,25 +62,38 @@ struct ScreenButtons: View {
             #endif
             switch place {
             case .tab:
+                popOut(last: false)
                 #if os(macOS)
                 button(.pictureInPicture2, help: "Float") { store.rightPanel.floatScreen() }
                 #endif
+                fullScreen(first: false, last: true)
             case .float:
-                button(.panelRight, help: "Back to panel", first: Self.leadsFloat, last: !popsOut) { store.rightPanel.open(.screen) }
-            case .window:
+                fullScreen(first: Self.leadsFloat, last: false)
+                popOut(last: false)
+                button(.panelRight, help: "Back to panel", last: true) { store.rightPanel.open(.screen) }
+            case .window, .fullScreen:
                 EmptyView()
-            }
-            if popsOut {
-                #if os(macOS)
-                button(.squareArrowOutUpRight, help: "Pop out", last: true) { store.popOutScreen(from: place) }
-                #else
-                button(.pictureInPicture2, help: "Picture in picture", last: true) { store.popOutScreen(from: place) }
-                #endif
             }
         }
     }
 
-    /// "Back to panel" leads the floating screen's buttons where no keyboard comes before it.
+    private func fullScreen(first: Bool, last: Bool) -> some View {
+        button(.expand, help: "Full screen", first: first, last: last) { store.screen.fullScreen = store.panelTarget?.serverID }
+    }
+
+    /// Pop out on the Mac, the system's picture in picture on iOS.
+    @ViewBuilder
+    private func popOut(last: Bool) -> some View {
+        if popsOut {
+            #if os(macOS)
+            button(.squareArrowOutUpRight, help: "Pop out", last: last) { store.popOutScreen(from: place) }
+            #else
+            button(.pictureInPicture2, help: "Picture in picture", last: last) { store.popOutScreen(from: place) }
+            #endif
+        }
+    }
+
+    /// Full screen leads the floating screen's buttons where no keyboard comes before it.
     #if os(macOS)
     private static let leadsFloat = true
     #else
@@ -88,7 +101,7 @@ struct ScreenButtons: View {
     #endif
 
     private var popsOut: Bool {
-        guard place != .window else { return false }
+        guard place == .tab || place == .float else { return false }
         #if os(macOS)
         return true
         #else
@@ -194,9 +207,11 @@ struct ScreenStage: View {
         return CGSize(width: (size.width * scale / step).rounded(.up) * step, height: (size.height * scale / step).rounded(.up) * step)
     }
 
-    /// It can be seen: a phone keeps its panel built while it is out of sight.
+    /// It can be seen: a phone keeps its panel built while it is out of sight, and the full screen
+    /// covers the tab and the float.
     private var visible: Bool {
-        inView && (place != .tab || store.rightPanel.isOpen)
+        let covered = store.screen.fullScreen != nil && (place == .tab || place == .float)
+        return inView && !covered && (place != .tab || store.rightPanel.isOpen)
     }
 
     var body: some View {

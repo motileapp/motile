@@ -52,7 +52,7 @@ data class ScreenShown(
 }
 
 /** Where a server's screen is shown in the client. */
-enum class ScreenPlace { Tab, PictureInPicture }
+enum class ScreenPlace { Tab, PictureInPicture, FullScreen }
 
 /**
  * The servers' screens the views show: what the core says of each, which views watch them and at
@@ -72,6 +72,8 @@ class ScreenModel {
     val pointers = mutableStateMapOf<String, Offset>()
     /** The server whose screen the system's picture in picture shows, while it does. */
     var pictureInPicture by mutableStateOf<String?>(null)
+    /** The server whose screen covers the whole screen, while it does. */
+    var fullScreen by mutableStateOf<String?>(null)
 
     private class Viewer(val serverID: String, val pixels: IntSize, val background: Boolean)
 

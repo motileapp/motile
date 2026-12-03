@@ -74,6 +74,8 @@ enum Symbol: String {
     case folder = "\u{e0d7}"
     case folderGit2 = "\u{e40a}"
     case folderPlus = "\u{e0d9}"
+    case expand = "\u{e21a}"
+    case shrink = "\u{e220}"
     case gauge = "\u{e1bf}"
     case gitBranch = "\u{e0e2}"
     case gitCommitHorizontal = "\u{e0e3}"

@@ -328,6 +328,13 @@ private final class Demo {
         await shoot("07-screen-float")
         store.rightPanel.open(.screen)
         await expect("the floating screen goes back to the panel") { !store.screen.isFloating(store.panelTarget?.key) }
+        let framesInTab = ScreenStreams.shared.stream(screenServer).shownFrames
+        store.screen.fullScreen = screenServer
+        await expect("the screen covers the window, decoded") {
+            store.screen.shown[screenServer]?.status == .showing && ScreenStreams.shared.stream(screenServer).shownFrames > framesInTab + 10
+        }
+        await shoot("07-screen-full")
+        store.screen.fullScreen = nil
         store.rightPanel.close(.screen)
         store.rightPanel.isOpen = panelOpen
 

@@ -19,6 +19,8 @@ pub struct Root {
     connect: Option<Entity<ConnectServer>>,
     main: Option<Entity<MainView>>,
     viewer: Option<Entity<crate::media::viewer::MediaViewer>>,
+    /// The server's screen over the whole window, while it is.
+    full_screen: Option<Entity<crate::screen::picture::ScreenPicture>>,
     panel: Option<Entity<crate::command_panel::CommandPanel>>,
     settings: Option<Entity<crate::settings::SettingsRoute>>,
     custom_snooze: Option<Entity<crate::snooze::CustomSnoozeSheet>>,
@@ -62,6 +64,7 @@ impl Root {
             connect: None,
             main: None,
             viewer: None,
+            full_screen: None,
             panel: None,
             settings: None,
             custom_snooze: None,
@@ -152,6 +155,24 @@ impl Root {
             self.viewer = Some(cx.new(|cx| crate::media::viewer::MediaViewer::new(store, window, cx)));
         } else if !wants_viewer {
             self.viewer = None;
+        }
+        let full_screen = self.store.read(cx).screens.full_screen.clone();
+        let shown = self.full_screen.as_ref().map(|picture| picture.read(cx).server_id().to_string());
+        if full_screen != shown {
+            // The tab's picture gives back the keyboard, which Esc then leaves with.
+            window.blur(cx);
+            let store = self.store.clone();
+            self.full_screen = full_screen.map(|server_id| {
+                cx.new(|cx| {
+                    crate::screen::picture::ScreenPicture::new(
+                        store,
+                        server_id,
+                        crate::store::screen::ScreenPlace::FullScreen,
+                        window,
+                        cx,
+                    )
+                })
+            });
         }
         let store = self.store.read(cx);
         let signed_in = store.ready && store.account.signed_in;
@@ -311,6 +332,11 @@ impl Render for Root {
             .children(self.panel.clone())
             .children(self.viewer.clone())
             .children(crate::transcript::openui::full_screen_page(&self.moving, window, cx))
+            .children(
+                self.full_screen
+                    .as_ref()
+                    .map(|picture| crate::screen::full_screen::cover(picture, &self.store, &self.moving, window, cx)),
+            )
             .children(crate::ui::menu::layer(window, cx))
             .when_some(error, |root, (error, leaving)| {
                 let (title, message) = error_alert(&error);

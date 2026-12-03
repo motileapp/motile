@@ -237,7 +237,7 @@ struct RootView: View {
             }
         }
         // The viewer's top bar lets clicks through, to move the window.
-        .allowsHitTesting(store.viewing == nil && store.expandedPage == nil)
+        .allowsHitTesting(store.viewing == nil && store.expandedPage == nil && store.screen.fullScreen == nil)
         .overlay { EscapeKey() }
         .dropdowns()
         .toolbar {
@@ -273,6 +273,11 @@ struct RootView: View {
         .overlay {
             if let page = store.expandedPage {
                 ExpandedPageOverlay(page: page)
+            }
+        }
+        .overlay {
+            if let serverID = store.screen.fullScreen {
+                ScreenFullScreenOverlay(serverID: serverID)
             }
         }
         .modal(isPresented: $store.showsAddServer) {
@@ -400,12 +405,14 @@ struct MainView: View {
             .toolbar {
                 if store.settings == nil {
                     ToolbarItem(placement: .navigation) {
-                        // Kept in place under an expanded page, as the toolbar would shrink without it.
+                        // Kept in place under an expanded page or the screen's full screen, as the
+                        // toolbar would shrink without it.
+                        let covered = store.expandedPage != nil || store.screen.fullScreen != nil
                         ToolbarButton(symbol: .panelLeft, help: store.shortcuts.help(sidebarHidden ? "Show the sidebar" : "Hide the sidebar", "sidebar.toggle")) {
                             sidebarHidden.toggle()
                         }
-                        .opacity(store.expandedPage == nil ? 1 : 0)
-                        .allowsHitTesting(store.expandedPage == nil)
+                        .opacity(covered ? 0 : 1)
+                        .allowsHitTesting(!covered)
                     }
                     .withoutSystemGlass()
                 }

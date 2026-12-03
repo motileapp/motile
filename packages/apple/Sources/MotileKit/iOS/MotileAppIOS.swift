@@ -298,6 +298,12 @@ struct RootView: View {
                     .environment(store)
             }
         }
+        .fullScreenCover(isPresented: Binding(get: { store.screen.fullScreen != nil }, set: { if !$0 { store.screen.fullScreen = nil } })) {
+            if let serverID = store.screen.fullScreen {
+                ScreenFullScreenCover(serverID: serverID)
+                    .environment(store)
+            }
+        }
         .alert(
             store.errorAlert.title,
             isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })
