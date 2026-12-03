@@ -543,6 +543,14 @@ extension NSView {
         hoverAgain(at: location, over: window.contentView?.hitTest(location))
     }
 
+    /// The same for views of one window, which looks for what is under the pointer once for all.
+    static func hoverAgainInside(_ views: [NSView]) {
+        guard let window = views.first?.window, window.isKeyWindow else { return }
+        let location = window.mouseLocationOutsideOfEventStream
+        let hit = window.contentView?.hitTest(location)
+        for view in views { view.hoverAgain(at: location, over: hit) }
+    }
+
     private func hoverAgain(at location: CGPoint, over hit: NSView?) {
         if let view = self as? FlippedView, let onHover = view.onHover {
             onHover(hit?.isDescendant(of: view) == true ? view.convert(location, from: nil) : nil)

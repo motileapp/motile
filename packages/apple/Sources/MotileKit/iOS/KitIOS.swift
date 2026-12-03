@@ -26,6 +26,10 @@ extension UIView {
         for view in subviews { view.hoverAgainInside() }
     }
 
+    static func hoverAgainInside(_ views: [UIView]) {
+        for view in views { view.hoverAgainInside() }
+    }
+
     /// What the Mac says about a view under the pointer. Nothing is said here.
     var tip: String? {
         get { nil }

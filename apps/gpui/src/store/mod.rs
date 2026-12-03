@@ -66,6 +66,9 @@ use crate::prefs::Prefs;
 use crate::transcript::model::{Prepared, Transcript};
 use crate::updater::Updater;
 
+/// How long the core's events are applied in one update before the window gets to draw.
+const APPLIED_FOR: std::time::Duration = std::time::Duration::from_millis(8);
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Selection {
     Draft(String),
@@ -660,19 +663,25 @@ impl Store {
                 self.notifier = crate::notifier::Notifier::start(cx);
                 self.start_screens(cx);
                 self._events = Some(cx.spawn(async move |this, cx| {
-                    while let Some(first) = events.next().await {
-                        // Whatever else has arrived by now is applied in the same update.
-                        let mut batch = vec![first];
+                    let mut queued = std::collections::VecDeque::new();
+                    loop {
+                        if queued.is_empty() {
+                            let Some(first) = events.next().await else { break };
+                            queued.push_back(first);
+                        }
+                        // Whatever else has arrived by now is applied in the same update, for at
+                        // most `APPLIED_FOR`; the rest after the window has drawn.
                         while let Ok(more) = events.try_recv() {
-                            batch.push(more);
-                            if batch.len() >= 256 {
-                                break;
-                            }
+                            queued.push_back(more);
                         }
                         let applied = this.update(cx, |store, cx| {
+                            let started = std::time::Instant::now();
                             let mut changed = false;
-                            for incoming in batch {
+                            while let Some(incoming) = queued.pop_front() {
                                 changed |= store.receive(incoming, cx);
+                                if started.elapsed() >= APPLIED_FOR {
+                                    break;
+                                }
                             }
                             if changed {
                                 cx.notify();
@@ -680,6 +689,9 @@ impl Store {
                         });
                         if applied.is_err() {
                             break;
+                        }
+                        if !queued.is_empty() {
+                            cx.background_executor().timer(std::time::Duration::ZERO).await;
                         }
                     }
                 }));

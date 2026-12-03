@@ -261,6 +261,8 @@ final class TranscriptView: FlippedView, RowOwner {
     private var placed: Anchor?
     /// Rows that just arrived in a streaming reply; they fade in.
     private var fresh: Set<String> = []
+    /// The anchor and the first row of the splices waiting to be laid out.
+    private var spliced: (anchor: Anchor?, start: Int)?
     /// The group or fold that was just clicked. It stays where it is while its rows come and go.
     private var toggled: Anchor?
     private var layoutWidth: CGFloat = 0
@@ -615,21 +617,34 @@ final class TranscriptView: FlippedView, RowOwner {
         }
         if opening != nil {
             // Opening a row shouldn't drag the view to the end.
+            spliced = nil
             toggled = nil
             let wasPinned = pinned
             pinned = false
             updateVisible(anchor: anchor)
             pinned = wasPinned && contentHeight - (scroller.offsetY + viewportHeight) < Self.pinDistance
             updateJumpButton()
-        } else {
-            updateVisible(anchor: anchor)
+            showSpliced(anchor: anchor, start: start)
+        } else if spliced == nil {
+            // Many splices come at once while a thread streams: the rows are laid out once after them.
+            spliced = (anchor, start)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let (anchor, start) = self.spliced else { return }
+                self.spliced = nil
+                self.updateVisible(anchor: anchor)
+                self.showSpliced(anchor: anchor, start: start)
+            }
         }
+        guard new.contains(where: { $0.measured?.width != columnWidth }) else { return }
+        measureRows()
+    }
+
+    /// What follows laying the rows out after a splice.
+    private func showSpliced(anchor: Anchor?, start: Int) {
         // Only what came into view fades in; the rest is simply there when it is scrolled to.
         fresh.removeAll()
         if start == 0, anchor != nil, scroller.offsetY < -0.5 { heldAnchor = anchor }
         trimEarlierIfFar()
-        guard new.contains(where: { $0.measured?.width != columnWidth }) else { return }
-        measureRows()
     }
 
     func setEarlier(_ earlier: Bool) {
@@ -937,7 +952,7 @@ final class TranscriptView: FlippedView, RowOwner {
         updateMetaRow()
         for view in views.values { view.viewportMoved() }
         // A row laid out again starts unlit, though the pointer may still be over it.
-        for id in laidOut { views[id]?.hoverAgainInside() }
+        PlatformView.hoverAgainInside(laidOut.compactMap { views[$0] })
         if !pendingHighlight.isEmpty {
             let ids = pendingHighlight
             pendingHighlight.removeAll()

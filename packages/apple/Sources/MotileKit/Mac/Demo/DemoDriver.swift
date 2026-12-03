@@ -722,8 +722,10 @@ final class StallMonitor: @unchecked Sendable {
         let stack: String?
     }
 
-    /// How long the main thread is held before its stack is sampled, once, while it still is.
-    private static let sampledAfter: TimeInterval = 0.5
+    /// How long the main thread is held before its stack is sampled, once, while it still is: only
+    /// with `MOTILE_DEMO_SAMPLE_AFTER`, in seconds. On a busy runner `sample` attaches late and
+    /// holds the app itself, so CI never sets it.
+    private static let sampledAfter = ProcessInfo.processInfo.environment["MOTILE_DEMO_SAMPLE_AFTER"].flatMap(Double.init)
     private let lock = NSLock()
     private var waits: [Double] = []
     private var stopped = false
@@ -741,10 +743,10 @@ final class StallMonitor: @unchecked Sendable {
                     reached = Date()
                     ran.signal()
                 }
-                if ran.wait(timeout: .now() + Self.sampledAfter) == .timedOut {
+                if let after = Self.sampledAfter, ran.wait(timeout: .now() + after) == .timedOut {
                     self.sample(into: folder)
-                    ran.wait()
                 }
+                ran.wait()
                 self.record(reached.timeIntervalSince(asked))
                 Thread.sleep(forTimeInterval: 0.01)
             }

@@ -32,6 +32,7 @@ final class CoreBridge {
     private var tookDecoded: TimeInterval = 0
     private let decodedLock = NSLock()
     private static let frame: TimeInterval = 1.0 / 60
+    private static let budget: TimeInterval = 0.008
 
     func start(config: [String: Any]) -> Bool {
         guard let json = Self.json(config) else { return false }
@@ -101,14 +102,28 @@ final class CoreBridge {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.takeDecoded() }
     }
 
+    /// Applies what the core sent for at most `budget`, and the rest on the next turn of the run
+    /// loop, after the window has drawn: a flood of events never holds the main thread.
     private func takeDecoded() {
         let work = decodedLock.withLock {
-            takesDecoded = false
-            tookDecoded = ProcessInfo.processInfo.systemUptime
             defer { decoded = [] }
             return decoded
         }
-        work.forEach { $0() }
+        let started = ProcessInfo.processInfo.systemUptime
+        var done = 0
+        while done < work.count {
+            work[done]()
+            done += 1
+            if ProcessInfo.processInfo.systemUptime - started > Self.budget { break }
+        }
+        let more = decodedLock.withLock {
+            if done < work.count { decoded = Array(work[done...]) + decoded }
+            guard decoded.isEmpty else { return true }
+            takesDecoded = false
+            tookDecoded = ProcessInfo.processInfo.systemUptime
+            return false
+        }
+        if more { DispatchQueue.main.async { [weak self] in self?.takeDecoded() } }
     }
 
     private func answer(id: UInt64, ok: Bool, value: [String: Any], read: Any?) {
