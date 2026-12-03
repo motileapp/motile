@@ -566,6 +566,12 @@ class RightPanel {
         closedSideChats(listOf(tab))
     }
 
+    /** Takes the server's screen out of the panel, to be shown elsewhere. The panel goes with it when that was all it had. */
+    fun removeScreen() {
+        close(PanelTab.Screen)
+        if (isOpen && tabs.isBlank) isOpen = false
+    }
+
     /** Shows `new` in the place of `old`, or only shows it where it is already open. */
     fun replace(old: PanelTab, new: PanelTab) {
         change { it.replacing(old, new) }

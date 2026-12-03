@@ -1,13 +1,13 @@
 //! The maths of the box the screen floats in over the thread: kept inside its room, resized from
-//! its edges with the screen's shape kept, and kept per thread as a part of its room.
+//! its edges with the screen's shape kept, and kept per thread by its size and its nearest corner.
 
 use serde::{Deserialize, Serialize};
 
 pub const MINIMUM: (f32, f32) = (240., 150.);
 /// How far it keeps from the window's edges and the composer.
 pub const MARGIN: f32 = 12.;
-/// How wide it starts, as a part of the room's width.
-const START_SHARE: f32 = 0.4;
+/// How wide it starts.
+const START_WIDTH: f32 = 360.;
 /// The shape of a screen that hasn't said its size yet.
 pub const DEFAULT_ASPECT: f32 = 16. / 10.;
 
@@ -35,24 +35,35 @@ impl Rect {
     pub fn offset(&self, dx: f32, dy: f32) -> Self {
         Self { x: self.x + dx, y: self.y + dy, ..*self }
     }
+}
 
-    /// The rect as parts of the room, and back.
-    pub fn relative_to(&self, room: Rect) -> Rect {
-        Rect::new(
-            (self.x - room.x) / room.width,
-            (self.y - room.y) / room.height,
-            self.width / room.width,
-            self.height / room.height,
-        )
+/// Where a box was left: its width, and how far it is from the corner of its room nearest to it, so
+/// that it keeps its size and its corner as the window changes.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Spot {
+    pub width: f32,
+    pub right: bool,
+    pub bottom: bool,
+    pub inset: (f32, f32),
+}
+
+impl Spot {
+    pub fn new(frame: Rect, room: Rect) -> Self {
+        let right = frame.x + frame.width / 2. > room.x + room.width / 2.;
+        let bottom = frame.y + frame.height / 2. > room.y + room.height / 2.;
+        let inset = (
+            if right { room.right() - frame.right() } else { frame.x - room.x },
+            if bottom { room.bottom() - frame.bottom() } else { frame.y - room.y },
+        );
+        Self { width: frame.width, right, bottom, inset }
     }
 
-    pub fn absolute_in(&self, room: Rect) -> Rect {
-        Rect::new(
-            room.x + self.x * room.width,
-            room.y + self.y * room.height,
-            self.width * room.width,
-            self.height * room.height,
-        )
+    /// The box in the room as it is now, in the screen's shape.
+    pub fn frame(&self, room: Rect, aspect: f32) -> Rect {
+        let (width, height) = fitted(self.width, room, aspect);
+        let x = if self.right { room.right() - self.inset.0 - width } else { room.x + self.inset.0 };
+        let y = if self.bottom { room.bottom() - self.inset.1 - height } else { room.y + self.inset.1 };
+        kept(Rect::new(x, y, width, height), room)
     }
 }
 
@@ -96,7 +107,7 @@ fn fitted(width: f32, room: Rect, aspect: f32) -> (f32, f32) {
 
 /// Where a box starts: in the room's bottom right corner.
 pub fn start(room: Rect, aspect: f32) -> Rect {
-    let (width, height) = fitted(minimum_width(aspect).max(room.width * START_SHARE), room, aspect);
+    let (width, height) = fitted(START_WIDTH, room, aspect);
     Rect::new(room.right() - width, room.bottom() - height, width, height)
 }
 
@@ -139,10 +150,9 @@ pub fn resized(start: Rect, edges: Edges, (dx, dy): (f32, f32), aspect: f32, roo
 }
 
 /// Where a box was left, in the screen's shape, inside the room as it is now.
-pub fn placed(saved: Option<Rect>, room: Rect, aspect: f32) -> Rect {
+pub fn placed(saved: Option<Spot>, room: Rect, aspect: f32) -> Rect {
     let Some(saved) = saved else { return start(room, aspect) };
-    let frame = saved.absolute_in(room);
-    kept(Rect::new(frame.x, frame.y, frame.width, frame.width / aspect), room)
+    saved.frame(room, aspect)
 }
 
 #[cfg(test)]
@@ -158,7 +168,7 @@ mod tests {
     #[test]
     fn a_box_starts_in_the_room_s_bottom_right_corner_in_the_screen_s_shape() {
         let frame = start(ROOM, 16. / 9.);
-        assert!(close(frame, Rect::new(492., 372., 320., 180.)), "{frame:?}");
+        assert!(close(frame, Rect::new(452., 349.5, 360., 202.5)), "{frame:?}");
     }
 
     #[test]
@@ -187,11 +197,13 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_place_follows_its_room_when_the_window_changes() {
-        let frame = Rect::new(412., 252., 320., 200.);
-        let saved = frame.relative_to(ROOM);
+    fn a_box_keeps_its_size_and_its_corner_as_the_window_changes() {
+        let spot = Spot::new(Rect::new(432., 302., 320., 200.), ROOM);
         let wider = Rect::new(12., 52., 1600., 500.);
-        let placed = placed(Some(saved), wider, 1.6);
-        assert!(close(placed, Rect::new(812., 152., 640., 400.)), "{placed:?}");
+        let placed = placed(Some(spot), wider, 1.6);
+        assert!(close(placed, Rect::new(1232., 302., 320., 200.)), "{placed:?}");
+        let narrower = Rect::new(12., 52., 300., 500.);
+        let placed = spot.frame(narrower, 1.6);
+        assert!(close(placed, Rect::new(12., 314.5, 300., 187.5)), "{placed:?}");
     }
 }

@@ -34,7 +34,15 @@ final class ScreenTests: XCTestCase {
 
     func testABoxStartsInTheRoomsBottomRightCorner() {
         let box = ScreenFloatGeometry.start(in: room, aspect: 16 / 10)
-        XCTAssertEqual(box, CGRect(x: 492, y: 312, width: 320, height: 200))
+        XCTAssertEqual(box, CGRect(x: 452, y: 287, width: 360, height: 225))
+    }
+
+    func testABoxKeepsItsSizeAndItsCornerAsTheWindowChanges() {
+        let spot = ScreenFloatSpot(CGRect(x: 432, y: 262, width: 320, height: 200), in: room)
+        let wider = CGRect(x: 12, y: 12, width: 1600, height: 500)
+        XCTAssertEqual(spot.frame(in: wider, aspect: 1.6), CGRect(x: 1232, y: 262, width: 320, height: 200))
+        let narrower = CGRect(x: 12, y: 12, width: 300, height: 500)
+        XCTAssertEqual(spot.frame(in: narrower, aspect: 1.6), CGRect(x: 12, y: 274.5, width: 300, height: 187.5))
     }
 
     func testResizingFromACornerKeepsTheShapeAndTheCornerAcross() {

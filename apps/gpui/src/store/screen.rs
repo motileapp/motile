@@ -11,14 +11,14 @@ use gpui_kit::*;
 use motile_core::api::Command;
 use motile_core::screen::{ScreenStatus, ScreenView};
 use motile_protocol::screen::{ScreenInput, ScreenState};
-use serde::{Deserialize, Serialize};
 
 use super::Store;
 use crate::panel::state::PanelTab;
-use crate::screen::geometry::Rect;
+use crate::screen::geometry::{Rect, Spot};
 use crate::screen::stream::{self, Note};
 
 const FLOATS_KEY: &str = "screen.floats";
+const FLOAT_SPOT_KEY: &str = "screen.floatSpot";
 /// How long a screen no view shows keeps going, so that one moving from a place to another
 /// doesn't start it again.
 const STOP_AFTER: Duration = Duration::from_millis(400);
@@ -29,13 +29,6 @@ pub enum ScreenPlace {
     Tab,
     Float,
     Window,
-}
-
-/// A thread's floating box: whether it is open and where it was left, as a part of its room.
-#[derive(Clone, Copy, PartialEq, Debug, Default, Serialize, Deserialize)]
-pub struct FloatPlace {
-    pub open: bool,
-    pub frame: Option<Rect>,
 }
 
 /// The latest picture of each watched server's screen, which only the views that draw it watch.
@@ -81,7 +74,10 @@ pub struct Screens {
     lock_asks: HashMap<String, bool>,
     /// Kept for as long as the app runs: it has no keychain of its own to keep them in.
     credentials: HashMap<String, Credentials>,
-    floats: HashMap<String, FloatPlace>,
+    /// The threads with the screen floating over them, by the panel's key.
+    floats: HashSet<String>,
+    /// Where the floating box was left, the same for every thread on this client.
+    float_spot: Option<Spot>,
     /// The views that show a screen, with its server and the most pixels they show of it.
     viewers: HashMap<EntityId, (String, (u32, u32))>,
     /// What each server was last told to show.
@@ -101,6 +97,7 @@ impl Screens {
             lock_asks: HashMap::new(),
             credentials: HashMap::new(),
             floats: prefs.get(FLOATS_KEY).unwrap_or_default(),
+            float_spot: prefs.get(FLOAT_SPOT_KEY),
             viewers: HashMap::new(),
             watched: HashMap::new(),
             stopping: None,
@@ -306,35 +303,38 @@ impl Store {
         }
     }
 
-    /// The thread's floating box, while it has one open.
-    pub fn screen_float(&self, key: &str) -> Option<FloatPlace> {
-        self.screens.floats.get(key).filter(|place| place.open).copied()
+    /// Whether the screen floats over the thread.
+    pub fn is_screen_floating(&self, key: &str) -> bool {
+        self.screens.floats.contains(key)
     }
 
-    fn change_floats(&mut self, change: impl FnOnce(&mut HashMap<String, FloatPlace>)) {
+    pub fn screen_float_spot(&self) -> Option<Spot> {
+        self.screens.float_spot
+    }
+
+    fn change_floats(&mut self, change: impl FnOnce(&mut HashSet<String>)) {
         change(&mut self.screens.floats);
-        self.screens.floats.retain(|_, place| place.open || place.frame.is_some());
         let saved = self.screens.floats.clone();
         self.prefs.set(FLOATS_KEY, saved);
     }
 
     pub fn close_screen_float(&mut self, key: &str) {
-        if self.screen_float(key).is_none() {
+        if !self.is_screen_floating(key) {
             return;
         }
         self.change_floats(|floats| {
-            if let Some(place) = floats.get_mut(key) {
-                place.open = false;
-            }
+            floats.remove(key);
         });
     }
 
-    /// Keeps where the box was moved to, as a part of the room it has.
-    pub fn place_screen_float(&mut self, key: &str, frame: Rect, room: Rect) {
+    /// Keeps where the box was moved to: its size, and how far it is from the room's nearest corner.
+    pub fn place_screen_float(&mut self, frame: Rect, room: Rect) {
         if room.width <= 0. || room.height <= 0. {
             return;
         }
-        self.change_floats(|floats| floats.entry(key.to_string()).or_default().frame = Some(frame.relative_to(room)));
+        let spot = Spot::new(frame, room);
+        self.screens.float_spot = Some(spot);
+        self.prefs.set(FLOAT_SPOT_KEY, spot);
     }
 
     /// Moves the server's screen from its tab to a box floating over the thread. The panel goes
@@ -342,7 +342,9 @@ impl Store {
     pub fn float_screen(&mut self) {
         let Some(key) = self.panel_target().map(|target| target.key) else { return };
         self.remove_screen_tab();
-        self.change_floats(|floats| floats.entry(key).or_default().open = true);
+        self.change_floats(|floats| {
+            floats.insert(key);
+        });
     }
 
     /// Takes the server's screen out of the panel, to be shown elsewhere.

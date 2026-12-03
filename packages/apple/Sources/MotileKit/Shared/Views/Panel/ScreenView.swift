@@ -63,7 +63,7 @@ struct ScreenButtons: View {
             switch place {
             case .tab:
                 #if os(macOS)
-                button(.pictureInPicture2, help: "Float") { store.rightPanel.floatScreen() }
+                button(.pictureInPicture, help: "Float") { store.rightPanel.floatScreen() }
                 #endif
             case .float:
                 button(.panelRight, help: "Back to panel", first: Self.leadsFloat, last: !popsOut) { store.rightPanel.open(.screen) }
@@ -371,9 +371,8 @@ struct ScreenFloat: View {
 
     /// Where the box was left, in the shape of the screen, inside the room as it is now.
     private func placed(aspect: CGFloat) -> CGRect {
-        guard let saved = store.screen.floats[key]?.frame else { return ScreenFloatGeometry.start(in: room, aspect: aspect) }
-        let frame = ScreenFloatGeometry.absolute(saved, in: room)
-        return ScreenFloatGeometry.kept(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: frame.width / aspect), in: room)
+        guard let spot = store.screen.floatSpot else { return ScreenFloatGeometry.start(in: room, aspect: aspect) }
+        return spot.frame(in: room, aspect: aspect)
     }
 
     private func moved(frame: CGRect) -> some Gesture {
@@ -404,26 +403,29 @@ struct ScreenFloat: View {
         let corner = edges.rawValue.nonzeroBitCount == 2
         let across = edges.contains(.left) || edges.contains(.right)
         let along = edges.contains(.top) || edges.contains(.bottom)
-        return Color.clear
-            .frame(
-                width: corner || across ? (corner ? Self.cornerReach : 2 * Self.edgeReach) : nil,
-                height: corner || along ? (corner ? Self.cornerReach : 2 * Self.edgeReach) : nil
-            )
-            .contentShape(Rectangle())
-            .resizeCursor(edges)
-            .gesture(
-                DragGesture(minimumDistance: 1, coordinateSpace: .named(Self.space))
-                    .onChanged { drag in
-                        let from = start ?? frame
-                        start = from
-                        moving = ScreenFloatGeometry.resized(from, edges: edges, by: drag.translation, aspect: aspect, in: room)
-                    }
-                    .onEnded { _ in settle() }
-            )
+        return grab(edges) { drag in
+            guard let drag else { return settle() }
+            let from = start ?? frame
+            start = from
+            moving = ScreenFloatGeometry.resized(from, edges: edges, by: drag, aspect: aspect, in: room)
+        }
+        .frame(
+            width: corner || across ? (corner ? Self.cornerReach : 2 * Self.edgeReach) : nil,
+            height: corner || along ? (corner ? Self.cornerReach : 2 * Self.edgeReach) : nil
+        )
+    }
+
+    @ViewBuilder
+    private func grab(_ edges: ScreenFloatGeometry.Edges, dragged: @escaping (CGSize?) -> Void) -> some View {
+        #if os(macOS)
+        EdgeGrab(edges: edges, dragged: dragged)
+        #else
+        Color.clear
+        #endif
     }
 
     private func settle() {
-        if let moving { store.screen.place(key, at: moving, in: room) }
+        if let moving { store.screen.place(at: moving, in: room) }
         moving = nil
         start = nil
     }
@@ -438,7 +440,7 @@ extension View {
     func floatingScreen(_ store: AppStore) -> some View {
         overlayPreferenceValue(ComposerPlace.self) { place in
             GeometryReader { proxy in
-                if let target = store.panelTarget, store.screen.float(of: target.key) != nil, store.showsScreen {
+                if let target = store.panelTarget, store.screen.isFloating(target.key), store.showsScreen {
                     let bounds = CGRect(origin: .zero, size: proxy.size).insetBy(dx: ScreenFloatGeometry.margin, dy: ScreenFloatGeometry.margin)
                     let composerTop = place.box.map { proxy[$0].minY - ScreenFloatGeometry.margin } ?? bounds.maxY
                     let room = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: max(0, min(bounds.maxY, composerTop) - bounds.minY))
@@ -448,29 +450,5 @@ extension View {
             }
             .coordinateSpace(.named(ScreenFloat.space))
         }
-    }
-
-    @ViewBuilder
-    fileprivate func resizeCursor(_ edges: ScreenFloatGeometry.Edges) -> some View {
-        #if os(macOS)
-        onHover { inside in
-            guard inside else { return NSCursor.pop() }
-            let cursor: NSCursor
-            if edges == .left || edges == .right {
-                cursor = .resizeLeftRight
-            } else if edges == .top || edges == .bottom {
-                cursor = .resizeUpDown
-            } else if #available(macOS 15, *) {
-                let position: NSCursor.FrameResizePosition =
-                    edges == [.top, .left] ? .topLeft : edges == [.top, .right] ? .topRight : edges == [.bottom, .left] ? .bottomLeft : .bottomRight
-                cursor = .frameResize(position: position, directions: .all)
-            } else {
-                cursor = .crosshair
-            }
-            cursor.push()
-        }
-        #else
-        self
-        #endif
     }
 }
