@@ -334,7 +334,7 @@ struct SidebarScreen: View {
                 .padding(.leading, sidebarEdge)
                 .padding(.trailing, sidebarEdge - serverButtonOutset)
                 .frame(height: ServerLines.lineHeight)
-                .button(.highlight(radius: 0)) { store.statsServerID = servers[0].id }
+                .button(.highlight(radius: 0, selected: store.statsServerID == servers[0].id)) { store.statsServerID = servers[0].id }
         } else if servers.count > 1 {
             Button {
                 // Out of the tap's update, which the button animates.
@@ -422,15 +422,33 @@ private struct ServerLines: View {
                         .padding(.leading, sidebarEdge)
                         .padding(.trailing, sidebarEdge - serverButtonOutset)
                         .frame(height: Self.lineHeight)
-                        .button(.highlight(radius: 0)) { store.statsServerID = server.id }
+                        .button(.highlight(radius: 0, selected: store.statsServerID == server.id)) { store.statsServerID = server.id }
                 }
             }
             .scrollTargetLayout()
+            .background(ImmediateTouches())
         }
         .scrollTargetBehavior(.viewAligned)
         .scrollBounceBehavior(.basedOnSize)
         .fadesHiddenEdges()
         .frame(height: CGFloat(min(servers.count, Self.mostShown)) * Self.lineHeight)
+    }
+}
+
+/// Has the scroll view it lies in pass a touch on at once, as the sidebar's list does, so that a
+/// server's line lights the moment a finger lands on it rather than as the finger lifts.
+private struct ImmediateTouches: UIViewRepresentable {
+    func makeUIView(context: Context) -> Finder { Finder() }
+
+    func updateUIView(_ view: Finder, context: Context) {}
+
+    final class Finder: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            isUserInteractionEnabled = false
+            let scroll = sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? UIScrollView }.first
+            scroll?.delaysContentTouches = false
+        }
     }
 }
 
