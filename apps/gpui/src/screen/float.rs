@@ -10,14 +10,16 @@ use super::geometry::{self, DEFAULT_ASPECT, Edges, MARGIN, Rect};
 use super::picture::ScreenPicture;
 use crate::store::Store;
 use crate::store::screen::ScreenPlace;
-use crate::theme::{self, ControlSize, Opacity, Radius, ShadowSize, colors};
+use crate::theme::{self, ControlSize, Opacity, ShadowSize, colors};
 use crate::ui::{ActionButton, PILL_BUTTON, Variant, button_pill, pill_button_margin};
 
 /// How far into and out of the box an edge takes a drag that resizes it.
 const EDGE_REACH: f32 = 5.;
 const CORNER_REACH: f32 = 14.;
 /// How far its buttons are from the box's corners.
-const BUTTONS_INSET: f32 = 6.;
+const BUTTONS_INSET: f32 = 4.;
+/// Its corners, around its round buttons'.
+pub const RADIUS: f32 = ControlSize::Large.height() / 2. + BUTTONS_INSET;
 
 #[derive(Clone, Copy)]
 enum Dragging {
@@ -245,7 +247,7 @@ impl Render for ScreenFloat {
                 .top(px(frame.y))
                 .w(px(frame.width))
                 .h(px(frame.height))
-                .rounded(px(Radius::LG))
+                .rounded(px(RADIUS))
                 .bg(c.background)
                 .shadow(c.shadow(ShadowSize::Lg, Opacity::ShadowStronger))
                 .occlude()
@@ -261,7 +263,7 @@ impl Render for ScreenFloat {
                     }),
                 )
                 .child(self.picture.clone())
-                .child(div().absolute().inset_0().rounded(px(Radius::LG)).border_1().border_color(c.border_popover))
+                .child(div().absolute().inset_0().rounded(px(RADIUS)).border_1().border_color(c.border_popover))
                 .children(edges)
                 .when(self.hovered || dragging, |float| float.children(self.buttons(window, cx))),
         )
