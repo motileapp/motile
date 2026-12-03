@@ -609,7 +609,7 @@ impl ThreadPane {
     ) -> Option<Entity<crate::screen::float::ScreenFloat>> {
         let store = self.store.read(cx);
         let target =
-            store.panel_target().filter(|target| store.shows_screen() && store.screen_float(&target.key).is_some());
+            store.panel_target().filter(|target| store.shows_screen() && store.is_screen_floating(&target.key));
         let Some(target) = target else {
             self.float = None;
             return None;

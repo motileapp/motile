@@ -105,7 +105,7 @@ fun ScreenButtons(place: ScreenPlace, serverID: String, control: ScreenControl) 
     }
 }
 
-/** Puts the server's screen in the system's picture in picture, above other apps, when the device has it. */
+/** Puts the server's screen in the system's picture in picture, above other apps, when the device has it, and takes it out of the panel. */
 @Composable
 private fun rememberPictureInPicture(serverID: String): (() -> Unit)? {
     val store = LocalStore.current
@@ -117,7 +117,11 @@ private fun rememberPictureInPicture(serverID: String): (() -> Unit)? {
         val ratio = size?.let { (it.width / it.height).coerceIn(1 / 2.39f, 2.39f) } ?: (16f / 10f)
         val params = PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).toInt(), 1000)).build()
         store.screen.pictureInPicture = serverID
-        if (!runCatching { activity.enterPictureInPictureMode(params) }.getOrDefault(false)) store.screen.pictureInPicture = null
+        if (runCatching { activity.enterPictureInPictureMode(params) }.getOrDefault(false)) {
+            store.rightPanel.removeScreen()
+        } else {
+            store.screen.pictureInPicture = null
+        }
     }
 }
 

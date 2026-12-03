@@ -322,12 +322,12 @@ private final class Demo {
         await shoot("07-screen")
         store.rightPanel.floatScreen()
         await expect("the screen floats over the thread") {
-            store.screen.float(of: store.panelTarget?.key) != nil && store.screen.shown[screenServer]?.status == .showing
+            store.screen.isFloating(store.panelTarget?.key) && store.screen.shown[screenServer]?.status == .showing
         }
         await wait(1)
         await shoot("07-screen-float")
         store.rightPanel.open(.screen)
-        await expect("the floating screen goes back to the panel") { store.screen.float(of: store.panelTarget?.key) == nil }
+        await expect("the floating screen goes back to the panel") { !store.screen.isFloating(store.panelTarget?.key) }
         store.rightPanel.close(.screen)
         store.rightPanel.isOpen = panelOpen
 

@@ -373,6 +373,11 @@ final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelega
         serverID = nil
     }
 
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        guard controller === self.controller else { return }
+        store?.rightPanel.removeScreen()
+    }
+
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         guard controller === self.controller else { return }
         ended()

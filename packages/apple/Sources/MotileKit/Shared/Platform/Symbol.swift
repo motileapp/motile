@@ -126,7 +126,6 @@ enum Symbol: String {
     case pencil = "\u{e1f9}"
     case pencilLine = "\u{e4f0}"
     case pictureInPicture = "\u{e3ae}"
-    case pictureInPicture2 = "\u{e3af}"
     case pin = "\u{e259}"
     case play = "\u{e13c}"
     case plug = "\u{e37f}"

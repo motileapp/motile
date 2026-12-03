@@ -94,9 +94,8 @@ impl ScreenFloat {
     fn settle(&mut self, cx: &mut Context<Self>) {
         self.drag = None;
         if let (Some(moving), Some(room)) = (self.moving.take(), self.room()) {
-            let key = self.key.clone();
             self.store.update(cx, |store, cx| {
-                store.place_screen_float(&key, moving, room);
+                store.place_screen_float(moving, room);
                 cx.notify();
             });
         }
@@ -226,7 +225,7 @@ impl Render for ScreenFloat {
         .inset_0();
         let container = div().absolute().inset_0().child(measure);
         let Some(room) = self.room() else { return container };
-        let saved = self.store.read(cx).screen_float(&self.key).and_then(|place| place.frame);
+        let saved = self.store.read(cx).screen_float_spot();
         let frame = self.moving.unwrap_or_else(|| geometry::placed(saved, room, self.aspect(cx)));
         let edges = self.edges(frame, cx);
         container.child(

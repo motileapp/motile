@@ -44,7 +44,7 @@ enum ScreenPlace: Equatable {
 }
 
 /// The servers' screens the views show: what the core says of each, which views watch them and
-/// at what size, the floating boxes each thread has, and what goes to the servers.
+/// at what size, the threads with the screen floating over them, and what goes to the servers.
 @Observable
 final class ScreenModel {
     @ObservationIgnored weak var store: AppStore?
@@ -54,9 +54,13 @@ final class ScreenModel {
     /// The servers whose lock screen asks for the Mac's user and password, and whether the last
     /// ones were refused. It asks until the screen is unlocked, while its picture shows.
     private(set) var lockAsks: [String: Bool] = [:]
-    /// The floating boxes of the threads, by the panel's key, kept where they were left.
-    private(set) var floats: [String: ScreenFloatPlace] {
-        didSet { defaults.set(try? JSONEncoder().encode(floats), forKey: "screen.floats") }
+    /// The threads with the screen floating over them, by the panel's key.
+    private var floats: Set<String> {
+        didSet { defaults.set(Array(floats), forKey: "screen.floats") }
+    }
+    /// Where the floating box was left, the same for every thread on this client.
+    private(set) var floatSpot: ScreenFloatSpot? {
+        didSet { defaults.set(try? JSONEncoder().encode(floatSpot), forKey: "screen.floatSpot") }
     }
 
     private struct Viewer {
@@ -74,8 +78,8 @@ final class ScreenModel {
     @ObservationIgnored private let defaults = UserDefaults.standard
 
     init() {
-        let saved = defaults.data(forKey: "screen.floats").flatMap { try? JSONDecoder().decode([String: ScreenFloatPlace].self, from: $0) }
-        floats = saved ?? [:]
+        floats = Set(defaults.stringArray(forKey: "screen.floats") ?? [])
+        floatSpot = defaults.data(forKey: "screen.floatSpot").flatMap { try? JSONDecoder().decode(ScreenFloatSpot.self, from: $0) }
         ScreenStreams.shared.askKeyframe = { [weak self] serverID in self?.input(serverID, ["type": "keyframe"]) }
         #if os(iOS)
         let center = NotificationCenter.default
@@ -188,32 +192,52 @@ final class ScreenModel {
 
     // MARK: Floating
 
-    /// The floating box of the thread, while it has one open.
-    func float(of key: String?) -> ScreenFloatPlace? {
-        guard let key, let place = floats[key], place.open else { return nil }
-        return place
+    /// Whether the screen floats over the thread.
+    func isFloating(_ key: String?) -> Bool {
+        guard let key else { return false }
+        return floats.contains(key)
     }
 
     func openFloat(_ key: String) {
-        floats[key, default: ScreenFloatPlace()].open = true
+        floats.insert(key)
     }
 
     func closeFloat(_ key: String) {
-        guard floats[key]?.open == true else { return }
-        floats[key]?.open = false
+        guard floats.contains(key) else { return }
+        floats.remove(key)
     }
 
-    /// Keeps where the box was moved to, as a part of the room it has.
-    func place(_ key: String, at frame: CGRect, in room: CGRect) {
+    /// Keeps where the box was moved to: its size, and how far it is from the room's nearest corner.
+    func place(at frame: CGRect, in room: CGRect) {
         guard room.width > 0, room.height > 0 else { return }
-        floats[key, default: ScreenFloatPlace()].frame = ScreenFloatGeometry.relative(frame, in: room)
+        floatSpot = ScreenFloatSpot(frame, in: room)
     }
 }
 
-/// A thread's floating box: whether it is open and where it was left, as a part of its room.
-struct ScreenFloatPlace: Codable, Equatable {
-    var open = false
-    var frame: CGRect?
+/// Where a box was left: its width, and how far it is from the corner of its room nearest to it, so
+/// that it keeps its size and its corner as the window changes.
+struct ScreenFloatSpot: Codable, Equatable {
+    var width: CGFloat
+    var right: Bool
+    var bottom: Bool
+    var inset: CGSize
+
+    init(_ frame: CGRect, in room: CGRect) {
+        width = frame.width
+        right = frame.midX > room.midX
+        bottom = frame.midY > room.midY
+        inset = CGSize(
+            width: right ? room.maxX - frame.maxX : frame.minX - room.minX,
+            height: bottom ? room.maxY - frame.maxY : frame.minY - room.minY)
+    }
+
+    /// The box in the room as it is now, in the screen's shape.
+    func frame(in room: CGRect, aspect: CGFloat) -> CGRect {
+        let size = ScreenFloatGeometry.kept(CGRect(origin: room.origin, size: CGSize(width: width, height: width / aspect)), in: room).size
+        let x = right ? room.maxX - inset.width - size.width : room.minX + inset.width
+        let y = bottom ? room.maxY - inset.height - size.height : room.minY + inset.height
+        return ScreenFloatGeometry.kept(CGRect(origin: CGPoint(x: x, y: y), size: size), in: room)
+    }
 }
 
 /// The maths of the floating box: kept inside its room, resized with the screen's shape.
@@ -221,8 +245,8 @@ enum ScreenFloatGeometry {
     static let minimum = CGSize(width: 240, height: 150)
     /// How far it keeps from the window's edges and the composer.
     static let margin: CGFloat = 12
-    /// How wide it starts, as a part of the room's width.
-    static let startShare: CGFloat = 0.4
+    /// How wide it starts.
+    static let startWidth: CGFloat = 360
 
     /// The edges a drag resizes the box from.
     struct Edges: OptionSet, Hashable {
@@ -240,8 +264,7 @@ enum ScreenFloatGeometry {
 
     /// Where a box starts: in the room's bottom right corner.
     static func start(in room: CGRect, aspect: CGFloat) -> CGRect {
-        let width = max(minimumWidth(aspect: aspect), room.width * startShare)
-        let size = fitted(CGSize(width: width, height: width / aspect), in: room, aspect: aspect)
+        let size = fitted(CGSize(width: startWidth, height: startWidth / aspect), in: room, aspect: aspect)
         return CGRect(x: room.maxX - size.width, y: room.maxY - size.height, width: size.width, height: size.height)
     }
 
@@ -277,18 +300,5 @@ enum ScreenFloatGeometry {
         let widest = max(1, min(room.width, room.height * aspect))
         let width = min(max(size.width, minimumWidth(aspect: aspect)), widest)
         return CGSize(width: width, height: width / aspect)
-    }
-
-    /// A frame as parts of the room, and back.
-    static func relative(_ frame: CGRect, in room: CGRect) -> CGRect {
-        CGRect(
-            x: (frame.minX - room.minX) / room.width, y: (frame.minY - room.minY) / room.height, width: frame.width / room.width,
-            height: frame.height / room.height)
-    }
-
-    static func absolute(_ frame: CGRect, in room: CGRect) -> CGRect {
-        CGRect(
-            x: room.minX + frame.minX * room.width, y: room.minY + frame.minY * room.height, width: frame.width * room.width,
-            height: frame.height * room.height)
     }
 }

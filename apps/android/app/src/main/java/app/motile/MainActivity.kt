@@ -6,9 +6,11 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.Lifecycle
 import app.motile.core.SignInSession
 import app.motile.core.ThreadLink
 import app.motile.notifications.AlertNotifications
+import app.motile.panel.PanelTab
 import app.motile.platform.Platform
 
 /**
@@ -65,7 +67,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        if (!isInPictureInPictureMode) (application as MotileApplication).store.screen.pictureInPicture = null
+        if (isInPictureInPictureMode) return
+        val store = (application as MotileApplication).store
+        store.screen.pictureInPicture = null
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) store.rightPanel.open(PanelTab.Screen)
     }
 
     override fun onUserInteraction() {
