@@ -1,7 +1,8 @@
 //! The stand-in screen: a moving picture in which a dot follows the pointer, turns red while a button
 //! is down and leaves a mark for each key, for the tests and the dev apps. It writes each input to
 //! `input.jsonl` and shows a lock screen while `locked` exists, until a password without "wrong" in
-//! it is typed on it, then Return, as on the Mac.
+//! it is typed on it, then Return, as on the Mac. While `empty` exists it is the agents' own screen
+//! with nothing open: the wallpaper, and the client told so.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -16,6 +17,7 @@ const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 const EVERY: Duration = Duration::from_millis(33);
 pub const LOCKED: &str = "locked";
+pub const EMPTY: &str = "empty";
 pub const INPUT: &str = "input.jsonl";
 
 #[derive(Default)]
@@ -80,9 +82,15 @@ impl Backend for Fake {
 
 fn draw_loop(feed: &Feed, pointer: &Mutex<Pointer>, folder: &std::path::Path) {
     let started = Instant::now();
+    let mut wallpaper = None;
     while !feed.is_closed() {
         let locked = folder.join(LOCKED).exists();
         feed.set_locked(locked);
+        let empty = folder.join(EMPTY).exists();
+        feed.set_empty(empty);
+        if empty && wallpaper.is_none() {
+            wallpaper = super::wallpaper::render(WIDTH, HEIGHT).ok();
+        }
         let pointer = {
             let kept = pointer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             Pointer {
@@ -94,17 +102,19 @@ fn draw_loop(feed: &Feed, pointer: &Mutex<Pointer>, folder: &std::path::Path) {
                 scrolled: kept.scrolled,
             }
         };
-        feed.push(draw(started.elapsed().as_secs_f64(), &pointer, locked));
+        let background = wallpaper.as_deref().filter(|_| empty && !locked);
+        feed.push(draw(started.elapsed().as_secs_f64(), &pointer, locked, background));
         std::thread::sleep(EVERY);
     }
 }
 
-fn draw(seconds: f64, pointer: &Pointer, locked: bool) -> Raw {
+/// The moving picture, or `background` with only the pointer's dot and the keys' marks over it.
+fn draw(seconds: f64, pointer: &Pointer, locked: bool, background: Option<&[u8]>) -> Raw {
     let (width, height) = (WIDTH as usize, HEIGHT as usize);
-    let mut data = vec![0u8; width * height * 4];
+    let mut data = background.map_or_else(|| vec![0u8; width * height * 4], <[u8]>::to_vec);
     let shift = (seconds * 40.0 + pointer.scrolled) as usize;
     let bar = (seconds * 200.0) as usize % width;
-    for y in 0..height {
+    for y in (0..height).filter(|_| background.is_none()) {
         for x in 0..width {
             let at = (y * width + x) * 4;
             let (blue, green, red) =

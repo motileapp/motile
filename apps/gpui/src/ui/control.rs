@@ -307,8 +307,9 @@ pub struct ControlLabel {
     pub spread: bool,
     /// Its symbol stands after its words, as an Expand button's.
     pub symbol_after: bool,
-    /// Its symbol stands as far from its side as its words do, which a pill's round ends want.
-    pub centered: bool,
+    /// It is a pill, whose round ends want its symbol as far from its side as its words, and its
+    /// words further from its sides.
+    pub round: bool,
     /// Its words are the prose's, as the text it stands under.
     pub prose: bool,
     /// Its chevron points up, at what it hides again.
@@ -340,7 +341,7 @@ impl ControlLabel {
             placeholder: false,
             spread: false,
             symbol_after: false,
-            centered: false,
+            round: false,
             prose: false,
             chevron_up: false,
             chevron_turn: 0.,
@@ -384,11 +385,16 @@ impl ControlLabel {
         self.symbol_size.unwrap_or(fitting)
     }
 
+    /// The room between its words and its sides.
+    fn side_padding(&self) -> f32 {
+        self.padding.unwrap_or(self.size.padding() + if self.round { ROUND_END_ROOM } else { 0. })
+    }
+
     /// How wide it is drawn when nothing cuts its words short, as `render` lays it out.
     pub fn natural_width(&self, window: &mut Window) -> f32 {
         let size = self.size;
         let wordless = self.wordless();
-        let padding = self.padding.unwrap_or(size.padding());
+        let padding = self.side_padding();
         let (leading, trailing) = self.outsets();
         let (leading, trailing) = if wordless { (0., 0.) } else { (padding - leading, padding - trailing) };
         let mark = self.icon.as_ref().map(|icon| match icon {
@@ -417,7 +423,7 @@ impl ControlLabel {
 
     /// How much nearer its sides its symbol and its chevron stand than its words would.
     fn outsets(&self) -> (f32, f32) {
-        let symbol = if self.icon.is_some() && !self.centered { self.size.symbol_outset() } else { 0. };
+        let symbol = if self.icon.is_some() && !self.round { self.size.symbol_outset() } else { 0. };
         let chevron = if self.chevron { self.size.chevron_outset() } else { 0. };
         if self.symbol_after { (0., symbol.max(chevron)) } else { (symbol, chevron) }
     }
@@ -436,7 +442,7 @@ impl ControlLabel {
         let wordless = self.wordless();
         let has_icon = self.icon.is_some();
         let mark_size = self.mark_size();
-        let side_padding = self.padding.unwrap_or(size.padding());
+        let side_padding = self.side_padding();
         let picture_inset = self.picture_inset();
         let gap = self.gap.unwrap_or(size.gap());
         let waiting_title = if self.pending { self.pending_title.clone() } else { None };
@@ -641,6 +647,8 @@ const CHEVRON_TURN: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// How far an inline button's light reaches above and below its words.
 const INLINE_LIGHT_ROOM: f32 = 3.;
+/// How much further a pill's words stand from its round ends than a control's from its sides.
+const ROUND_END_ROOM: f32 = 2.;
 
 /// The button. It says what it does with words, a symbol or both, in one of three sizes. While
 /// `pending` it shows the spinner and takes no presses. `margin` is room around it that is its
@@ -827,7 +835,7 @@ impl ActionButton {
 
     pub fn round(mut self, round: bool) -> Self {
         self.look.round = round;
-        self.label.centered = round;
+        self.label.round = round;
         self
     }
 
@@ -952,8 +960,8 @@ impl ActionButton {
         let leading = match self.label.wordless() {
             true => (size.height() - self.label.symbol_size.unwrap_or(size.wordless_symbol()).side()) / 2.,
             false => {
-                self.label.padding.unwrap_or(size.padding())
-                    - if self.label.icon.is_some() && !self.label.centered { size.symbol_outset() } else { 0. }
+                self.label.side_padding()
+                    - if self.label.icon.is_some() && !self.label.round { size.symbol_outset() } else { 0. }
             }
         };
         (leading, vertical.max(0.))

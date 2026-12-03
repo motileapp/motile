@@ -154,14 +154,14 @@ impl SideChatView {
     fn row(&self, side_chat: &ThreadInfo, cx: &App) -> Stateful<Div> {
         let c = colors(cx);
         let group: SharedString = format!("previous-side-chat-{}", side_chat.id).into();
-        let (status, color) = if side_chat.needs_approval {
-            ("Waiting".to_string(), c.warning)
+        let (status, color, weight) = if side_chat.needs_approval {
+            ("Waiting".to_string(), c.warning, FontWeight::MEDIUM)
         } else if side_chat.busy() {
-            ("Working".to_string(), c.process)
+            ("Working".to_string(), c.process, FontWeight::MEDIUM)
         } else if side_chat.unread {
-            ("Finished".to_string(), c.success)
+            ("Finished".to_string(), c.success, FontWeight::MEDIUM)
         } else {
-            (ago(side_chat.updated_at), c.muted_foreground)
+            (ago(side_chat.updated_at), c.muted_stronger_foreground, FontWeight::NORMAL)
         };
         let (store, from, to) = (self.store.clone(), self.thread_id.clone(), side_chat.id.clone());
         let inset = edges(super::ROW_MARGIN, 0., super::ROW_MARGIN, 0.);
@@ -189,7 +189,6 @@ impl SideChatView {
                             .flex_1()
                             .min_w_0()
                             .text_size(TextSize::Sm)
-                            .font_weight(FontWeight::MEDIUM)
                             .text_color(c.foreground)
                             .truncate()
                             .child(side_chat.title.clone()),
@@ -198,7 +197,7 @@ impl SideChatView {
                         div()
                             .flex_shrink_0()
                             .text_size(TextSize::Xs)
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(weight)
                             .text_color(color)
                             .child(status),
                     ),

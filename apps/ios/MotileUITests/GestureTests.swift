@@ -111,6 +111,38 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.buttons["Threads"].isHittable)
     }
 
+    /// A terminal's keyboard goes away on a tap on the bar above the panel, on the key bar's
+    /// button and with the back button.
+    func testTheTerminalsKeyboardGoesOnATapOnTheBarAboveTheKeyBarsButtonAndBack() {
+        app.terminate()
+        app.launchArguments = ["-panel.tabs", "{}"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Threads"].waitForExistence(timeout: 30))
+        app.swipeRight()
+        guard let thread = row("Use an F-String") else { return XCTFail("no row") }
+        thread.tap()
+        app.buttons["Files and changes"].tap()
+        let back = app.navigationBars.buttons["Back"]
+        XCTAssertTrue(shown(back))
+        guard let terminal = panelButton("Terminal") else { return XCTFail("no terminal") }
+        terminal.tap()
+        let keyboard = app.keyboards.firstMatch
+        let typeIn = {
+            self.app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        }
+        typeIn()
+        back.coordinate(withNormalizedOffset: CGVector(dx: 4, dy: 0.5)).tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 3))
+        typeIn()
+        app.buttons["Hide the keyboard"].tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 3))
+        typeIn()
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 1), "the terminal hidden with the panel doesn't keep the keyboard")
+    }
+
     func testATapOnALinearIssueOpensIt() {
         app.swipeRight()
         guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }

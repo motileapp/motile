@@ -51,6 +51,8 @@ pub enum ScreenUpdate {
     NeedsUnlock { refused: bool },
     /// The screen can't be shown any more.
     Error { message: String },
+    /// Whether no app is open on the screen computer use gives the agents. Only that screen says.
+    Empty { empty: bool },
     /// One a newer server sends.
     #[serde(other)]
     Other,
@@ -158,6 +160,7 @@ mod tests {
             Packet::Update(ScreenUpdate::Picture { width: 1280, height: 720, locked: false }),
             Packet::Frame(Frame { timestamp_us: 33_333, keyframe: true, data: vec![0, 0, 0, 1, 0x67, 1, 2] }),
             Packet::Update(ScreenUpdate::NeedsUnlock { refused: true }),
+            Packet::Update(ScreenUpdate::Empty { empty: true }),
         ];
         let mut written = Vec::new();
         for packet in &packets {

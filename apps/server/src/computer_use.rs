@@ -8,6 +8,9 @@ mod linux;
 pub mod macos;
 mod release;
 
+#[cfg(target_os = "linux")]
+pub use linux::OWN_SCREEN;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

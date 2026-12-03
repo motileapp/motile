@@ -26,6 +26,7 @@ thread_local! {
 /// How far a wheel's line scrolls, in points of this screen.
 const LINE_HEIGHT: f32 = 12.;
 const UNLOCK_WIDTH: f32 = 260.;
+const EMPTY_NOTE_WIDTH: f32 = 320.;
 
 pub struct ScreenPicture {
     store: Entity<Store>,
@@ -467,6 +468,7 @@ impl Render for ScreenPicture {
         let locked = showing && screen.as_ref().is_some_and(|screen| screen.locked);
         // A float is only watched.
         let interactive = showing && !asks && self.place != ScreenPlace::Float;
+        let empty = interactive && screen.as_ref().is_some_and(|screen| screen.empty);
         let radius = self.radius();
         let over = self.over(screen.as_ref(), asks, window, cx);
         div()
@@ -486,7 +488,43 @@ impl Render for ScreenPicture {
             .when(locked && self.place != ScreenPlace::Tab, |picture| {
                 picture.child(div().absolute().left(px(8.)).bottom(px(8.)).child(locked_chip(c.warning)))
             })
+            .when(empty, |picture| {
+                picture.child(
+                    div().absolute().inset_0().p(px(16.)).flex().items_center().justify_center().child(empty_note(cx)),
+                )
+            })
     }
+}
+
+/// Says over the wallpaper that no app is open on the screen computer use gives the agents.
+fn empty_note(cx: &App) -> Div {
+    let c = colors(cx);
+    let text = div()
+        .flex()
+        .flex_col()
+        .gap(px(3.))
+        .child(
+            div()
+                .text_size(TextSize::Sm)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c.foreground)
+                .child("Nothing is open yet"),
+        )
+        .child(
+            div()
+                .text_size(TextSize::Xs)
+                .text_color(c.muted_foreground)
+                .child("This is the screen computer use gives agents. The apps they open show up here."),
+        );
+    let note = div()
+        .max_w(px(EMPTY_NOTE_WIDTH))
+        .p(px(12.))
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .child(div().pt(px(1.)).text_color(c.muted_foreground).child(icons::symbol("app-window", IconSize::Md)))
+        .child(text);
+    popover_card(note, Radius::LG, cx)
 }
 
 /// The chip that says the picture is of the lock screen.

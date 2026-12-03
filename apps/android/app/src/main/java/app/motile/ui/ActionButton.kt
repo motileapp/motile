@@ -369,17 +369,17 @@ fun ControlLabel(
     chevronUp: Boolean = false,
     /** Its words are the prose's, as the text it stands under. */
     prose: Boolean = false,
-    /** Its symbol stands as far from its side as its words do, which a pill's round ends want. */
-    centered: Boolean = false,
+    /** It is a pill, whose round ends want its symbol as far from its side as its words, and its words further from its sides. */
+    round: Boolean = false,
 ) {
     val font = if (prose) Theme.proseFont else size.font
     val (wordsShift, chevronShift) = if (prose) proseShifts(size.height) else 0.dp to 0.dp
     val wordless = title == null && !chevron
     val markSize = symbolSize ?: if (wordless && icon is ControlIcon.Glyph) size.wordlessSymbol else size.symbol
     val waitingTitle = if (pending) pendingTitle else null
-    val sidePadding = padding ?: size.padding
+    val sidePadding = padding ?: (size.padding + if (round) ROUND_END_ROOM else 0.dp)
     val pictureInset = if (icon is ControlIcon.Picture && symbolSize != null) (size.symbolSide - symbolSide(symbolSize)) / 2 else 0.dp
-    val leading = if (wordless) 0.dp else sidePadding - (if (icon == null || centered) 0.dp else size.symbolOutset) + pictureInset
+    val leading = if (wordless) 0.dp else sidePadding - (if (icon == null || round) 0.dp else size.symbolOutset) + pictureInset
     val trailing = if (wordless) 0.dp else sidePadding - (if (chevron) size.chevronOutset else 0.dp)
     val width = if (fills) Modifier.fillMaxWidth() else Modifier
     val pictureSide = symbolSide(markSize)
@@ -436,6 +436,7 @@ private fun proseShifts(height: Dp): Pair<Dp, Dp> {
 }
 
 private const val DETAIL_MARK_GAP = 3f
+private val ROUND_END_ROOM = 2.dp
 
 @Composable
 private fun ControlWords(
@@ -704,7 +705,7 @@ fun ActionButton(
             chevronColor = look.chevronColor(LocalPalette.current, alone = words == null && icon == null && picture == null && pictures == null), pending = pending, pendingTitle = pendingTitle, fills = fills,
             alignment = alignment, symbolSize = symbolSize, gap = gap, padding = padding, detail = detail, detailMark = detailMark, place = place,
             tinted = tinted?.let { tail -> tint?.let { tail to it } }, proxied = proxied, pinned = pinned, chevronUp = expanded == true, prose = prose,
-            centered = round,
+            round = round,
         )
     }
     if (!inline) {

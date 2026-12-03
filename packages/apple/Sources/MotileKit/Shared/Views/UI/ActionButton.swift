@@ -264,10 +264,12 @@ struct ControlLabel: View {
     var proxied = false
     /// What the words name is pinned to one of the gateway's accounts, which a pin after its symbol says.
     var pinned = false
-    /// Its symbol stands as far from its side as its words do, which a pill's round ends want.
-    var centered = false
+    /// It is a pill, whose round ends want its symbol as far from its side as its words, and its
+    /// words further from its sides.
+    var round = false
 
     private static let detailMarkGap: CGFloat = 3
+    private static let roundEndRoom: CGFloat = 2
 
     private var wordless: Bool { title == nil && !chevron }
     private var markSize: IconSize {
@@ -298,7 +300,7 @@ struct ControlLabel: View {
             }
         }
         .frame(maxWidth: fills ? .infinity : nil, alignment: Alignment(horizontal: alignment, vertical: .center))
-        .padding(.leading, wordless ? 0 : sidePadding - (icon == nil || centered ? 0 : size.symbolOutset) + pictureInset)
+        .padding(.leading, wordless ? 0 : sidePadding - (icon == nil || round ? 0 : size.symbolOutset) + pictureInset)
         .padding(.trailing, wordless ? 0 : sidePadding - (chevron ? size.chevronOutset : 0))
         .frame(minWidth: size.height)
         .frame(height: size.height)
@@ -309,7 +311,7 @@ struct ControlLabel: View {
         .animation(nil, value: title)
     }
 
-    private var sidePadding: CGFloat { padding ?? size.padding }
+    private var sidePadding: CGFloat { padding ?? size.padding + (round ? Self.roundEndRoom : 0) }
 
     /// A picture smaller than the square stays centred where the square would be.
     private var pictureInset: CGFloat {
@@ -697,7 +699,7 @@ struct ActionButton: View {
             pendingTitle: pendingTitle, fills: fills,
             alignment: alignment, symbolSize: symbolSize, gap: gap, padding: padding, detail: detail, detailMark: detailMark, place: place,
             tinted: look.tint.flatMap { tint in tinted.map { (words: $0, color: tint) } }, proxied: proxied,
-            pinned: pinned, centered: look.round
+            pinned: pinned, round: look.round
         )
         return pressable(label, room: reach.around, style: ControlButtonStyle(look: look, pending: pending, signals: signals, margin: light))
             .padding(reach.outset)
@@ -891,7 +893,7 @@ struct ActionMenu<Content: View>: View {
             content
         } label: {
             ControlLabel(title: title, icon: icon, size: look.size, chevron: chevron, chevronColor: look.chevronColor(menu: true, alone: title == nil && icon == nil),
-                pending: pending, symbolSize: symbolSize, gap: gap, padding: padding)
+                pending: pending, symbolSize: symbolSize, gap: gap, padding: padding, round: look.round)
                 #if os(macOS)
                 .foregroundStyle(look.foreground)
                 #endif
