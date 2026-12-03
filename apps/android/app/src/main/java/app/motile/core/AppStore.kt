@@ -1355,10 +1355,14 @@ class AppStore(private val context: Context) {
         }
 
     /** What the server does with pull requests by itself. */
-    fun setPullRequestSettings(server: Server, doneOnMerge: Boolean? = null, removeMergedWorktrees: Boolean? = null, pullDefaultBranch: Boolean? = null) {
+    fun setPullRequestSettings(
+        server: Server, doneOnMerge: Boolean? = null, cleanMergedWorktrees: WorktreeCleanup? = null, pullDefaultBranch: Boolean? = null,
+    ) {
+        val cleanup = cleanMergedWorktrees ?: server.cleanMergedWorktrees
         val settings = mapOf(
             "done_on_merge" to (doneOnMerge ?: server.doneOnMerge),
-            "remove_merged_worktrees" to (removeMergedWorktrees ?: server.removeMergedWorktrees),
+            "remove_merged_worktrees" to (cleanup == WorktreeCleanup.Delete),
+            "clean_merged_worktrees" to cleanup.wire,
             "pull_default_branch" to (pullDefaultBranch ?: server.pullDefaultBranch),
         )
         core.send("set_pull_request_settings", mapOf("server_id" to server.id, "settings" to settings)) { alert(it) }

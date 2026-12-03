@@ -23,7 +23,7 @@ use motile_protocol::terminal::TerminalInput;
 use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bucket, ComputerUse, ComputerUseState,
     ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Project,
-    PullRequestSettings, Request, ServerInfo, Skill, Thread, ThreadMatch, ToolStatus, Worktree,
+    PullRequestSettings, Request, ServerInfo, Skill, Thread, ThreadMatch, ToolStatus, Worktree, WorktreeCleanup,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -4455,7 +4455,8 @@ impl Core {
                 tokio::spawn(async move {
                     let request = Request::SetPullRequestSettings {
                         done_on_merge: Some(settings.done_on_merge),
-                        remove_merged_worktrees: Some(settings.remove_merged_worktrees),
+                        remove_merged_worktrees: Some(settings.clean_merged_worktrees == WorktreeCleanup::Delete),
+                        clean_merged_worktrees: Some(settings.clean_merged_worktrees),
                         pull_default_branch: Some(settings.pull_default_branch),
                     };
                     let set = link.request(&request).await;

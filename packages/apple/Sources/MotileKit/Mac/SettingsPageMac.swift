@@ -443,14 +443,16 @@ struct SettingsPage: View {
                     if server.id != servers.last?.id { ThemeDivider() }
                 }
             }
-            SettingsGroup("worktrees", "Remove the thread's worktree after merge") {
+            SettingsGroup("worktrees", "Clean up worktree after merge") {
                 ForEach(servers) { server in
-                    SettingsRow(control: Switch.height) {
+                    SettingsRow {
                         serverName(server)
                     } trailing: {
-                        Switch(isOn: Binding { server.removeMergedWorktrees } set: {
-                            store.setPullRequestSettings(removeMergedWorktrees: $0, on: server)
-                        })
+                        ActionMenu(server.cleanMergedWorktrees.title, variant: .outline, size: .large) {
+                            ForEach(server.worktreeCleanups) { cleanup in
+                                Button(cleanup.title) { store.setPullRequestSettings(cleanMergedWorktrees: cleanup, on: server) }
+                            }
+                        }
                     }
                     if server.id != servers.last?.id { ThemeDivider() }
                 }

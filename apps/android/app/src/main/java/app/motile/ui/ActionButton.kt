@@ -180,8 +180,8 @@ data class ControlLook(
         }
     }
 
-    /** Its chevron's colour: its words' on a fill of a colour of its own, a step quieter otherwise. */
-    fun chevronColor(palette: Palette): Color = when (variant) {
+    /** Its chevron's colour: its words' on a fill of a colour of its own or when it stands alone, a step quieter otherwise. */
+    fun chevronColor(palette: Palette, alone: Boolean): Color = if (alone) foreground(palette) else when (variant) {
         ButtonVariant.Primary, ButtonVariant.Danger, ButtonVariant.Success, ButtonVariant.Warning, ButtonVariant.Waiting -> foreground(palette)
         else -> palette.mutedStrongerForeground
     }
@@ -701,7 +701,7 @@ fun ActionButton(
     val label = @Composable {
         ControlLabel(
             words, ControlIcon.of(icon, picture, pictures), size, chevron = opens || expanded != null,
-            chevronColor = look.chevronColor(LocalPalette.current), pending = pending, pendingTitle = pendingTitle, fills = fills,
+            chevronColor = look.chevronColor(LocalPalette.current, alone = words == null && icon == null && picture == null && pictures == null), pending = pending, pendingTitle = pendingTitle, fills = fills,
             alignment = alignment, symbolSize = symbolSize, gap = gap, padding = padding, detail = detail, detailMark = detailMark, place = place,
             tinted = tinted?.let { tail -> tint?.let { tail to it } }, proxied = proxied, pinned = pinned, chevronUp = expanded == true, prose = prose,
             centered = round,

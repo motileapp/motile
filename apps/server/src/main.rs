@@ -159,6 +159,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     motile_server::activity::backfill_soon(&hub);
     hub.keep_parents_told();
     hub.keep_pull_requests_current(PULL_REQUEST_FRESH);
+    hub.clean_up_merged_worktrees();
     hub.watch_pull_requests(PULL_REQUEST_WATCH);
     hub.pull_default_branches();
     hub.keep_limits_continued(LIMITS_CHECK);

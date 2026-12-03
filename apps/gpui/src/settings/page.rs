@@ -10,7 +10,7 @@ use motile_core::alerts::{Mode, Settings as NotificationSettings};
 use motile_core::all_servers::AllServersView;
 use motile_core::api::{SyncState, SyncView};
 use motile_core::link::State;
-use motile_protocol::wire::{Agent, AgentAccount, ContinueSettings, PullRequestSettings};
+use motile_protocol::wire::{Agent, AgentAccount, ContinueSettings, PullRequestSettings, WorktreeCleanup};
 
 use super::account_sheet::AccountSheet;
 use super::agent_gateway::AgentGatewayPage;
@@ -1059,20 +1059,29 @@ impl SettingsPage {
             },
             cx,
         );
-        let worktrees = self.switch_rows(
-            "remove-merged-worktrees",
-            &servers,
-            false,
-            |server| server.pull_request_settings.remove_merged_worktrees,
-            |store, server, on| {
-                let settings = PullRequestSettings { remove_merged_worktrees: on, ..server.pull_request_settings };
-                store.set_pull_request_settings(settings, server)
-            },
-            cx,
-        );
+        let mut worktrees = Vec::new();
+        for (index, server) in servers.iter().enumerate() {
+            let chosen = cleanup_title(server.pull_request_settings.clean_merged_worktrees);
+            let (store, menu_server) = (self.store.clone(), server.clone());
+            let menu = ActionMenu::new(("clean-merged-worktrees", index), chosen, move |_, _| {
+                menu_server.worktree_cleanups().iter().fold(Menu::new(), |menu, &cleanup| {
+                    let (store, server) = (store.clone(), menu_server.clone());
+                    menu.item(cleanup_title(cleanup), move |_, cx| {
+                        let settings =
+                            PullRequestSettings { clean_merged_worktrees: cleanup, ..server.pull_request_settings };
+                        store.update(cx, |store, _| store.set_pull_request_settings(settings, &server))
+                    })
+                })
+            })
+            .button(outline);
+            worktrees.push(row(vec![server_label(server, cx)], vec![menu.into_any_element()]).into_any_element());
+            if index + 1 < servers.len() {
+                worktrees.push(divider_on(Surface::Card, cx).into_any_element());
+            }
+        }
         let mut groups = vec![
             group("merged", "Archive the thread after merge or close", None, true, merged, cx),
-            group("worktrees", "Remove the thread's worktree after merge", None, true, worktrees, cx),
+            group("worktrees", "Clean up worktree after merge", None, true, worktrees, cx),
         ];
         let pulling: Vec<Server> = servers.into_iter().filter(Server::pulls_default_branch).collect();
         if !pulling.is_empty() {
@@ -1302,6 +1311,14 @@ fn mode_label(mode: Mode) -> &'static str {
         Mode::Notifications => "Notifications only",
         Mode::Sound => "Sound only",
         Mode::NotificationsAndSound => "Notifications with sound",
+    }
+}
+
+fn cleanup_title(cleanup: WorktreeCleanup) -> &'static str {
+    match cleanup {
+        WorktreeCleanup::Off => "Off",
+        WorktreeCleanup::BuildFiles => "Build files only",
+        WorktreeCleanup::Delete => "Whole worktree",
     }
 }
 

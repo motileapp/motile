@@ -1057,6 +1057,48 @@ pub async fn remove_worktree(repository: &str, environment: &Environment, path: 
     git(repository, environment, &["worktree", "remove", path]).await.map(|_| ())
 }
 
+/// The folders build tools and package managers fill, which a setup script or a build makes again.
+const BUILD_FOLDERS: &[&str] = &[
+    "target",
+    "node_modules",
+    "dist",
+    "build",
+    ".build",
+    ".next",
+    ".nuxt",
+    ".svelte-kit",
+    ".turbo",
+    ".gradle",
+    ".dart_tool",
+    "DerivedData",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".venv",
+    "coverage",
+    ".cache",
+];
+
+/// Deletes the build folders git ignores in `folder`, and nothing else: ignored files such as
+/// `.env` and other ignored folders stay. How many were deleted.
+pub async fn clear_build_files(folder: &str, environment: &Environment) -> anyhow::Result<usize> {
+    let arguments = ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"];
+    let ignored = git(folder, environment, &arguments).await?;
+    let build_folders = ignored
+        .split('\0')
+        .filter_map(|path| path.strip_suffix('/'))
+        .filter(|path| path.rsplit('/').next().is_some_and(|name| BUILD_FOLDERS.contains(&name)));
+    let mut cleared = 0;
+    for path in build_folders {
+        match tokio::fs::remove_dir_all(Path::new(folder).join(path)).await {
+            Ok(()) => cleared += 1,
+            Err(error) => tracing::warn!(folder, path, "couldn't delete a build folder: {error}"),
+        }
+    }
+    Ok(cleared)
+}
+
 /// Forgets the worktrees whose folders have gone.
 pub async fn prune_worktrees(repository: &str, environment: &Environment) {
     let _ = git(repository, environment, &["worktree", "prune"]).await;

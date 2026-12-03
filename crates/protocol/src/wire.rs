@@ -1107,8 +1107,11 @@ pub enum Request {
     SetPullRequestSettings {
         #[serde(default)]
         done_on_merge: Option<bool>,
+        /// What clients before `clean_merged_worktrees` send: whether to delete the worktree.
         #[serde(default)]
         remove_merged_worktrees: Option<bool>,
+        #[serde(default)]
+        clean_merged_worktrees: Option<WorktreeCleanup>,
         #[serde(default)]
         pull_default_branch: Option<bool>,
     },
@@ -2447,15 +2450,62 @@ pub enum ComputerUseState {
 
 /// What the server does with pull requests by itself.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(from = "PullRequestSettingsJson", into = "PullRequestSettingsJson")]
 pub struct PullRequestSettings {
     /// A thread is archived when its pull request merges or closes.
     pub done_on_merge: bool,
-    /// A thread's worktree is removed once its pull request merges, when nothing in it is lost.
-    pub remove_merged_worktrees: bool,
+    /// What becomes of a thread's worktree once its pull request merges.
+    pub clean_merged_worktrees: WorktreeCleanup,
     /// A project's folder on its default branch, with nothing of its own, is fast-forwarded to
     /// the remote's after a fetch and once a thread's pull request merges.
-    #[serde(default)]
     pub pull_default_branch: bool,
+}
+
+/// `PullRequestSettings` with the bool that servers and clients before `WorktreeCleanup` know.
+#[derive(Serialize, Deserialize)]
+struct PullRequestSettingsJson {
+    done_on_merge: bool,
+    remove_merged_worktrees: bool,
+    #[serde(default)]
+    clean_merged_worktrees: Option<WorktreeCleanup>,
+    #[serde(default)]
+    pull_default_branch: bool,
+}
+
+impl From<PullRequestSettingsJson> for PullRequestSettings {
+    fn from(json: PullRequestSettingsJson) -> Self {
+        let removes = if json.remove_merged_worktrees { WorktreeCleanup::Delete } else { WorktreeCleanup::Off };
+        PullRequestSettings {
+            done_on_merge: json.done_on_merge,
+            clean_merged_worktrees: json.clean_merged_worktrees.unwrap_or(removes),
+            pull_default_branch: json.pull_default_branch,
+        }
+    }
+}
+
+impl From<PullRequestSettings> for PullRequestSettingsJson {
+    fn from(settings: PullRequestSettings) -> Self {
+        PullRequestSettingsJson {
+            done_on_merge: settings.done_on_merge,
+            remove_merged_worktrees: settings.clean_merged_worktrees == WorktreeCleanup::Delete,
+            clean_merged_worktrees: Some(settings.clean_merged_worktrees),
+            pull_default_branch: settings.pull_default_branch,
+        }
+    }
+}
+
+/// What becomes of a thread's worktree once its pull request merges.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WorktreeCleanup {
+    #[default]
+    Off,
+    /// Its build output and installed dependencies are deleted; the setup script runs again
+    /// before its next turn.
+    BuildFiles,
+    /// The whole worktree is deleted, when all in it is committed and pushed. Its next turn
+    /// makes it again.
+    Delete,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -3491,6 +3541,21 @@ mod tests {
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );
+    }
+
+    #[test]
+    fn worktree_cleanup_is_read_from_older_servers_and_told_to_older_clients() {
+        let older = serde_json::json!({"done_on_merge": false, "remove_merged_worktrees": true});
+        let settings: PullRequestSettings = serde_json::from_value(older).unwrap();
+        assert_eq!(settings.clean_merged_worktrees, WorktreeCleanup::Delete);
+
+        let clears = PullRequestSettings { clean_merged_worktrees: WorktreeCleanup::BuildFiles, ..settings };
+        let json = serde_json::to_value(clears).unwrap();
+        assert_eq!(
+            (&json["remove_merged_worktrees"], &json["clean_merged_worktrees"]),
+            (&false.into(), &"build_files".into())
+        );
+        assert_eq!(serde_json::from_value::<PullRequestSettings>(json).unwrap(), clears);
     }
 
     #[test]

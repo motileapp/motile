@@ -25,7 +25,7 @@ use motile_protocol::wire::{
     PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind, Request, RestartWhen, ReviewVerdict,
     RunFilter, RunState, ServerInfo, ServerReason, ServerUpdate, Side, Skill, SkillMention, SkillSource, Thread,
     ThreadChange, Tokens, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket,
-    Variable, WorkflowRunAction,
+    Variable, WorkflowRunAction, WorktreeCleanup,
 };
 use motile_server::access::Access;
 use motile_server::agents::environment::Environment;
@@ -243,6 +243,7 @@ async fn serve(
     hub.serve_mcp().await.unwrap();
     hub.refresh_models().await;
     hub.keep_pull_requests_current(Duration::from_millis(200));
+    hub.clean_up_merged_worktrees();
     hub.watch_pull_requests(Duration::from_millis(300));
     hub.keep_limits_continued(Duration::from_millis(200));
     hub.keep_snoozes_woken(Duration::from_millis(100));
@@ -3507,6 +3508,7 @@ async fn a_linked_pull_request_is_watched_for_the_agent_until_it_merges_and_sett
     let settings = Request::SetPullRequestSettings {
         done_on_merge: Some(true),
         remove_merged_worktrees: None,
+        clean_merged_worktrees: None,
         pull_default_branch: None,
     };
     assert_eq!(connection.request(&settings).await.unwrap(), Message::Ok);
@@ -3556,12 +3558,14 @@ async fn a_linked_pull_request_is_watched_for_the_agent_until_it_merges_and_sett
     let settings = Request::SetPullRequestSettings {
         done_on_merge: Some(false),
         remove_merged_worktrees: Some(true),
+        clean_merged_worktrees: None,
         pull_default_branch: None,
     };
     assert_eq!(connection.request(&settings).await.unwrap(), Message::Ok);
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
-    assert!(!server.pull_request_settings.done_on_merge && server.pull_request_settings.remove_merged_worktrees);
+    assert!(!server.pull_request_settings.done_on_merge);
+    assert_eq!(server.pull_request_settings.clean_merged_worktrees, WorktreeCleanup::Delete);
 }
 
 #[tokio::test]
@@ -3631,7 +3635,7 @@ async fn a_branch_a_threads_worktree_took_is_given_back_when_the_project_switche
 }
 
 #[tokio::test]
-async fn a_worktree_whose_pull_request_merged_is_removed_when_nothing_in_it_is_lost() {
+async fn a_merged_worktree_is_removed_once_archived_when_nothing_in_it_is_lost() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;
     let (project, _) = project_with_a_branch(&harness, &connection).await;
@@ -3642,6 +3646,7 @@ async fn a_worktree_whose_pull_request_merged_is_removed_when_nothing_in_it_is_l
     let settings = Request::SetPullRequestSettings {
         done_on_merge: None,
         remove_merged_worktrees: Some(true),
+        clean_merged_worktrees: None,
         pull_default_branch: None,
     };
     assert_eq!(connection.request(&settings).await.unwrap(), Message::Ok);
@@ -3691,17 +3696,129 @@ async fn a_worktree_whose_pull_request_merged_is_removed_when_nothing_in_it_is_l
     };
     assert!(matches!(connection.request(&merge).await.unwrap(), Message::PullRequestDone { .. }));
     let merged = thread_where(&mut list, |thread| thread.pull_request.as_ref().is_some_and(|found| found.merged)).await;
-    assert_eq!((merged.id, merged.archived_at), (thread_id, None));
-    for _ in 0..50 {
-        if !worktree.exists() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert!(!worktree.exists(), "the merged worktree is still there");
+    assert_eq!((merged.id, merged.archived_at), (thread_id.clone(), None));
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(worktree.is_dir(), "a thread that isn't archived keeps its worktree");
+
+    archive(&connection, &thread_id).await;
+    assert!(eventually(|| !worktree.exists()).await, "the merged worktree is still there");
     // Its branch stays, for the thread to work on again.
     let branch = git_says(&repository, &["branch", "--list", "--format=%(refname:short)"]);
     assert!(branch.lines().count() > 2, "{branch}");
+}
+
+#[tokio::test]
+async fn a_merged_worktree_loses_only_its_build_folders_and_is_set_up_again() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let (project, _) = project_with_a_branch(&harness, &connection).await;
+    let repository = harness.dir.path().join("repository");
+    git(&repository, &["config", "user.name", "Test"]);
+    git(&repository, &["config", "user.email", "test@example.com"]);
+    git(&repository, &["switch", "-q", "main"]);
+    std::fs::write(repository.join(".gitignore"), "target/\nnode_modules/\n.env\n.idea/\n").unwrap();
+    git(&repository, &["add", "."]);
+    git(&repository, &["commit", "-q", "-m", "Ignore what is built"]);
+    git(&repository, &["push", "-q"]);
+    let script = "mkdir -p node_modules && echo installed >> node_modules/installed; echo ready".to_string();
+    let setup = Request::SetProjectSetup { project_id: project.id.clone(), script: Some(script) };
+    assert_eq!(connection.request(&setup).await.unwrap(), Message::Ok);
+    let settings = |cleanup| Request::SetPullRequestSettings {
+        done_on_merge: Some(true),
+        remove_merged_worktrees: None,
+        clean_merged_worktrees: Some(cleanup),
+        pull_default_branch: None,
+    };
+    assert_eq!(connection.request(&settings(WorktreeCleanup::Off)).await.unwrap(), Message::Ok);
+
+    let new_thread = NewThread {
+        id: None,
+        project_id: project.id.clone(),
+        agent: Agent::Claude,
+        agent_account: None,
+        model: None,
+        effort: None,
+        access: AgentAccess::Full,
+        worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
+        from: None,
+        side_chat_of: None,
+    };
+    let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
+    finished_transcript(&connection, &thread_id).await;
+    let opened = GitRun { thread_id: Some(&thread_id), ..run(GitAction::CommitPushPr) };
+    let (_, end) = git_run(&connection, &project.id, opened).await;
+    assert!(done(end).0.starts_with("Created PR #"));
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { threads, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let worktree = PathBuf::from(&threads.iter().find(|thread| thread.id == thread_id).unwrap().cwd);
+    let installed = worktree.join("node_modules/installed");
+    let setups = || std::fs::read_to_string(&installed).map_or(0, |text| text.lines().count());
+    assert_eq!(setups(), 1);
+    let build = || {
+        std::fs::create_dir_all(worktree.join("target/debug")).unwrap();
+        std::fs::write(worktree.join("target/debug/app"), "built").unwrap();
+    };
+    build();
+    for (path, text) in [(".env", "SECRET=1"), (".idea/workspace.xml", "<x/>"), ("notes.txt", "not committed")] {
+        std::fs::create_dir_all(worktree.join(path).parent().unwrap()).unwrap();
+        std::fs::write(worktree.join(path), text).unwrap();
+    }
+
+    // Merged and archived while the setting is off, nothing is cleared.
+    let merge = Request::PullRequestAction {
+        project_id: project.id.clone(),
+        thread_id: Some(thread_id.clone()),
+        number: 7,
+        action: PullRequestAction::Merge,
+        method: Some(MergeMethod::Squash),
+        text: None,
+    };
+    assert!(matches!(connection.request(&merge).await.unwrap(), Message::PullRequestDone { .. }));
+    thread_where(&mut list, |thread| thread.id == thread_id && thread.archived_at.is_some()).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(worktree.join("target").is_dir());
+
+    // Turning it on clears the threads archived before.
+    assert_eq!(connection.request(&settings(WorktreeCleanup::BuildFiles)).await.unwrap(), Message::Ok);
+    assert!(eventually(|| !worktree.join("target").exists()).await, "the build files are still there");
+    assert!(!worktree.join("node_modules").exists());
+    for kept in [".env", ".idea/workspace.xml", "notes.txt", "greet.py"] {
+        assert!(worktree.join(kept).is_file(), "{kept} was deleted");
+    }
+
+    // The next turn runs the setup script again, and the one after doesn't.
+    send(&connection, Some(thread_id.clone()), None, "Look around").await;
+    finished_transcript(&connection, &thread_id).await;
+    assert_eq!(setups(), 1);
+    send(&connection, Some(thread_id.clone()), None, "Look around").await;
+    finished_transcript(&connection, &thread_id).await;
+    assert_eq!(setups(), 1);
+
+    // Archived again after it went on, it is cleared again.
+    build();
+    archive(&connection, &thread_id).await;
+    assert!(eventually(|| !worktree.join("target").exists()).await, "the build files are still there");
+    assert!(!worktree.join("node_modules").exists());
+    send(&connection, Some(thread_id.clone()), None, "Look around").await;
+    finished_transcript(&connection, &thread_id).await;
+    assert_eq!(setups(), 1);
+}
+
+async fn archive(connection: &Connection, thread_id: &str) {
+    let change = ThreadChange { archived: Some(true), ..Default::default() };
+    let update = Request::Update { thread_id: thread_id.to_string(), change };
+    assert_eq!(connection.request(&update).await.unwrap(), Message::Ok);
+}
+
+/// Whether `holds` comes to hold within five seconds.
+async fn eventually(holds: impl Fn() -> bool) -> bool {
+    for _ in 0..50 {
+        if holds() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    holds()
 }
 
 /// Changes what `scripts/fake-gh` in `bin` says of the first pull request it opened.
@@ -3746,6 +3863,7 @@ async fn the_default_branch_is_pulled_unless_turned_off_and_only_when_nothing_of
         let settings = Request::SetPullRequestSettings {
             done_on_merge: None,
             remove_merged_worktrees: None,
+            clean_merged_worktrees: None,
             pull_default_branch: Some(on),
         };
         assert_eq!(connection.request(&settings).await.unwrap(), Message::Ok);

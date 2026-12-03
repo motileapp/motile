@@ -307,7 +307,7 @@ enum class ControlSize {
     val symbolSide: Dp get() = symbolSide(symbol)
 
     /** How much nearer its side a symbol stands than words do, so that both look as far from it. */
-    val symbolOutset: Dp get() = ((symbolSide.value / 5 * 2).roundToInt() / 2f).dp
+    val symbolOutset: Dp get() = if (this == Regular) 2.dp else ((symbolSide.value / 5 * 2).roundToInt() / 2f).dp
 
     companion object {
         /** How far an [Inset] control stands from the edges of what it is inside. */

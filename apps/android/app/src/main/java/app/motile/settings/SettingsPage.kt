@@ -391,14 +391,14 @@ private fun SettingsGroups.pullRequests(store: AppStore) {
     val servers = store.servers.filter { it.state == Server.State.Connected && it.protocolVersion >= 9 }
     if (servers.isEmpty()) return note("What your servers do once a thread's pull request merges is set on each of them, once one is connected.")
     val merged = "Archive the thread after merge or close"
-    val worktrees = "Remove the thread's worktree after merge"
+    val worktrees = "Clean up worktree after merge"
     val pull = "Automatically pull"
     val only = servers.singleOrNull()
     if (only != null) {
-        group("merged", also = listOf("worktrees")) {
+        group("merged") {
             row { SettingsToggle(merged, only.doneOnMerge) { store.setPullRequestSettings(only, doneOnMerge = it) } }
-            row { SettingsToggle(worktrees, only.removeMergedWorktrees) { store.setPullRequestSettings(only, removeMergedWorktrees = it) } }
         }
+        cleansMergedWorktrees(store, servers, worktrees)
         if (only.pullsDefaultBranch) {
             group("pull", footer = pullDefaultBranchCaption) {
                 row { SettingsToggle(pull, only.pullDefaultBranch) { store.setPullRequestSettings(only, pullDefaultBranch = it) } }
@@ -407,11 +407,20 @@ private fun SettingsGroups.pullRequests(store: AppStore) {
         return
     }
     toggles("merged", merged, servers, isOn = { it.doneOnMerge }) { server, on -> store.setPullRequestSettings(server, doneOnMerge = on) }
-    toggles("worktrees", worktrees, servers, isOn = { it.removeMergedWorktrees }) { server, on -> store.setPullRequestSettings(server, removeMergedWorktrees = on) }
+    cleansMergedWorktrees(store, servers, worktrees)
     val pulling = servers.filter { it.pullsDefaultBranch }
     if (pulling.isEmpty()) return
     toggles("pull", pull, pulling, caption = pullDefaultBranchCaption, isOn = { it.pullDefaultBranch }) { server, on ->
         store.setPullRequestSettings(server, pullDefaultBranch = on)
+    }
+}
+
+private fun SettingsGroups.cleansMergedWorktrees(store: AppStore, servers: List<Server>, title: String) {
+    group("worktrees", header = title) {
+        for (server in servers) row {
+            val options = server.worktreeCleanups.map { it.title to it }
+            SettingsPicker(server.name, options, server.cleanMergedWorktrees) { store.setPullRequestSettings(server, cleanMergedWorktrees = it) }
+        }
     }
 }
 

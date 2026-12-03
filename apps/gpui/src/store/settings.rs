@@ -185,9 +185,9 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 33] = [
     ),
     (
         "worktrees",
-        "Remove the thread's worktree after merge",
+        "Clean up worktree after merge",
         SettingsSection::PullRequests,
-        "merge pushed branch clean up",
+        "merge pushed branch remove delete build files disk space",
     ),
     ("pull", "Automatically pull", SettingsSection::PullRequests, "default branch main merge sync fetch fast-forward"),
     (

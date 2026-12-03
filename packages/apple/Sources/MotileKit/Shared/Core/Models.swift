@@ -328,7 +328,7 @@ struct Server: Equatable, Identifiable {
     let textModel: String?
     /// What the server does with pull requests by itself.
     let doneOnMerge: Bool
-    let removeMergedWorktrees: Bool
+    let cleanMergedWorktrees: WorktreeCleanup
     let pullDefaultBranch: Bool
     /// What the server goes on with by itself: threads whose usage limit reset, and threads whose
     /// agents worked when it restarted.
@@ -398,7 +398,7 @@ struct Server: Equatable, Identifiable {
         textModel = info?.optionalString("text_model")
         let settings = info?.object("pull_request_settings")
         doneOnMerge = settings?.bool("done_on_merge") ?? false
-        removeMergedWorktrees = settings?.bool("remove_merged_worktrees") ?? false
+        cleanMergedWorktrees = WorktreeCleanup(rawValue: settings?.string("clean_merged_worktrees") ?? "") ?? .off
         pullDefaultBranch = settings?.bool("pull_default_branch") ?? false
         let continues = info?.object("continue_settings")
         continueAfterLimits = continues?.bool("after_limits") ?? false
@@ -449,6 +449,9 @@ struct Server: Equatable, Identifiable {
 
     /// Whether the server can keep its projects' folders pulled on their default branch.
     var pullsDefaultBranch: Bool { protocolVersion >= 25 }
+
+    /// What the server can do with a worktree once its pull request merges.
+    var worktreeCleanups: [WorktreeCleanup] { protocolVersion >= 47 ? WorktreeCleanup.allCases : [.off, .delete] }
 
     /// The agent's accounts a person picks from: all but those pinned to one of the gateway's
     /// accounts, which only agents pick.
@@ -2161,5 +2164,22 @@ struct ServerStats: Equatable {
     init(json: JSON) {
         uptime = json.string("uptime")
         rows = json.objects("rows").map(Row.init(json:))
+    }
+}
+
+/// What becomes of a thread's worktree once its pull request merges.
+enum WorktreeCleanup: String, CaseIterable, Identifiable {
+    case off
+    case buildFiles = "build_files"
+    case delete
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .buildFiles: "Build files only"
+        case .delete: "Whole worktree"
+        }
     }
 }

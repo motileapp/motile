@@ -92,11 +92,12 @@ impl Look {
         }
     }
 
-    /// Its chevron's colour: its words' on a fill of a colour of its own, a step quieter otherwise,
-    /// and quieter still on a menu.
-    pub fn chevron_color(&self, menu: bool, c: &Colors) -> Hsla {
+    /// Its chevron's colour: its words' on a fill of a colour of its own or when it stands alone,
+    /// a step quieter otherwise, and quieter still on a menu.
+    pub fn chevron_color(&self, menu: bool, alone: bool, c: &Colors) -> Hsla {
         let words = self.foreground(false, c);
         match self.variant {
+            _ if alone => words,
             Variant::Primary | Variant::Danger | Variant::Success | Variant::Warning | Variant::Waiting => words,
             _ if !menu && words == c.foreground => c.muted_foreground,
             _ => c.muted_stronger_foreground,
@@ -1077,7 +1078,8 @@ impl RenderOnce for ActionButton {
         // An outline button's line lies inside its size, as the other buttons' fill does.
         let inset = if border.is_some() { 1. } else { 0. };
         if self.label.chevron {
-            self.label.chevron_color = Some(look.chevron_color(self.menu, c));
+            let alone = self.label.title.is_none() && self.label.icon.is_none();
+            self.label.chevron_color = Some(look.chevron_color(self.menu, alone, c));
         }
         if self.label.chevron && !self.menu {
             let turn = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "chevron".into());
