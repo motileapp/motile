@@ -97,7 +97,7 @@ fun ScreenButtons(place: ScreenPlace, serverID: String, control: ScreenControl) 
     val popOut = rememberPictureInPicture(serverID)
     val buttons = buildList<Triple<Symbol, String, () -> Unit>> {
         add(Triple(Symbol.Keyboard, "Keyboard") { control.toggleKeyboard() })
-        if (popOut != null) add(Triple(Symbol.PictureInPicture, "Picture in picture", popOut))
+        if (popOut != null) add(Triple(Symbol.PictureInPicture2, "Picture in picture", popOut))
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         buttons.forEachIndexed { index, (symbol, help, action) ->
