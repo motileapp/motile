@@ -1748,7 +1748,7 @@ impl RightPanelView {
             .when(available, |content| {
                 content
                     .child(
-                        ActionButton::icon("screen-float", "picture-in-picture", "Float")
+                        ActionButton::icon("screen-float", "picture-in-picture-2", "Float")
                             .on_click(act(|store, _| store.float_screen())),
                     )
                     .when(crate::screen::window::can_pop_out(window), |content| {

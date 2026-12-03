@@ -127,7 +127,7 @@ enum class Symbol(val character: String?) {
     PanelRight("\uE431"),
     Paperclip("\uE12D"),
     Pencil("\uE1F9"),
-    PictureInPicture("\uE3AE"),
+    PictureInPicture2("\uE3AF"),
     PencilLine("\uE4F0"),
     Pin("\uE259"),
     Play("\uE13C"),

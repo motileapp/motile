@@ -63,7 +63,7 @@ struct ScreenButtons: View {
             switch place {
             case .tab:
                 #if os(macOS)
-                button(.pictureInPicture, help: "Float") { store.rightPanel.floatScreen() }
+                button(.pictureInPicture2, help: "Float") { store.rightPanel.floatScreen() }
                 #endif
             case .float:
                 button(.panelRight, help: "Back to panel", first: Self.leadsFloat, last: !popsOut) { store.rightPanel.open(.screen) }
@@ -74,7 +74,7 @@ struct ScreenButtons: View {
                 #if os(macOS)
                 button(.squareArrowOutUpRight, help: "Pop out", last: true) { store.popOutScreen(from: place) }
                 #else
-                button(.pictureInPicture, help: "Picture in picture", last: true) { store.popOutScreen(from: place) }
+                button(.pictureInPicture2, help: "Picture in picture", last: true) { store.popOutScreen(from: place) }
                 #endif
             }
         }
