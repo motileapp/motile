@@ -58,7 +58,7 @@ struct ScreenButtons: View {
     var body: some View {
         HStack(spacing: 0) {
             #if os(iOS)
-            button(.keyboard, help: "Keyboard") { control.toggleKeyboard() }
+            button(.keyboard, help: "Keyboard", first: true) { control.toggleKeyboard() }
             #endif
             switch place {
             case .tab:
@@ -66,31 +66,43 @@ struct ScreenButtons: View {
                 button(.pictureInPicture2, help: "Float") { store.rightPanel.floatScreen() }
                 #endif
             case .float:
-                button(.panelRight, help: "Back to panel") { store.rightPanel.open(.screen) }
+                button(.panelRight, help: "Back to panel", first: Self.leadsFloat, last: !popsOut) { store.rightPanel.open(.screen) }
             case .window:
                 EmptyView()
             }
-            if place != .window {
+            if popsOut {
                 #if os(macOS)
-                button(.squareArrowOutUpRight, help: "Pop out") { store.popOutScreen(from: place) }
+                button(.squareArrowOutUpRight, help: "Pop out", last: true) { store.popOutScreen(from: place) }
                 #else
-                if AVPictureInPictureController.isPictureInPictureSupported() {
-                    button(.pictureInPicture, help: "Picture in picture") { store.popOutScreen(from: place) }
-                }
+                button(.pictureInPicture, help: "Picture in picture", last: true) { store.popOutScreen(from: place) }
                 #endif
             }
         }
     }
 
-    private func button(_ symbol: Symbol, help: String, action: @escaping () -> Void) -> some View {
-        guard pill else { return ActionButton(icon: symbol, help: help, margin: .beside(leading: panelBarGap), action: action) }
-        return Self.pillButton(symbol, help: help, action: action)
+    /// "Back to panel" leads the floating screen's buttons where no keyboard comes before it.
+    #if os(macOS)
+    private static let leadsFloat = true
+    #else
+    private static let leadsFloat = false
+    #endif
+
+    private var popsOut: Bool {
+        guard place != .window else { return false }
+        #if os(macOS)
+        return true
+        #else
+        return AVPictureInPictureController.isPictureInPictureSupported()
+        #endif
     }
 
-    static func pillButton(_ symbol: Symbol, help: String, action: @escaping () -> Void) -> ActionButton {
-        ActionButton(
+    private func button(
+        _ symbol: Symbol, help: String, first: Bool = false, last: Bool = false, action: @escaping () -> Void
+    ) -> some View {
+        guard pill else { return ActionButton(icon: symbol, help: help, margin: .beside(leading: panelBarGap), action: action) }
+        return ActionButton(
             icon: symbol, help: help, variant: .overlayGhost, size: PillButton.size, symbolSize: ControlSize.large.smallSymbol, round: true,
-            margin: PillButton.margin, action: action)
+            margin: PillButton.margin(first: first, last: last), action: action)
     }
 }
 
@@ -346,7 +358,9 @@ struct ScreenFloat: View {
             }
             .overlay(alignment: .topTrailing) {
                 if hovering || moving != nil {
-                    ButtonPill { ScreenButtons.pillButton(.x, help: "Close") { store.screen.closeFloat(key) } }
+                    ActionButton(
+                        icon: .x, help: "Close", variant: .overlay, size: .large, symbolSize: ControlSize.large.smallSymbol, round: true
+                    ) { store.screen.closeFloat(key) }
                         .padding(Self.buttonsInset)
                         .appearing()
                 }

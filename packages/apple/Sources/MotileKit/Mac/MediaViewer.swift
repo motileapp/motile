@@ -163,13 +163,14 @@ struct MediaViewer: View {
     @ViewBuilder private func pillButtons(_ item: ViewedMedia) -> some View {
         if let file {
             if markable {
-                pillButton(.pencilLine, help: help("Mark Up", "viewer.markUp")) { startMarkup() }
+                pillButton(.pencilLine, help: help("Mark Up", "viewer.markUp"), first: true) { startMarkup() }
             }
             CopyButton(
                 help: help(Self.copyTitle(item), "viewer.copy"), variant: .overlayGhost, size: PillButton.size,
-                symbolSize: ControlSize.large.smallSymbol, round: true, copies: copies, margin: PillButton.margin
+                symbolSize: ControlSize.large.smallSymbol, round: true, copies: copies,
+                margin: PillButton.margin(first: !markable, last: false)
             ) { MediaFiles.copy(file, video: item.video, named: item.name) }
-            pillButton(.download, help: help("Save As", "viewer.save")) { MediaFiles.save(file, named: item.name) }
+            pillButton(.download, help: help("Save As", "viewer.save"), last: item.shownIn == nil) { MediaFiles.save(file, named: item.name) }
         }
         if let shownIn = item.shownIn {
             moreMenu(item, shownIn: shownIn)
@@ -411,7 +412,7 @@ struct MediaViewer: View {
         }
         return EndMenu(
             icon: .ellipsis, help: "More", variant: .overlayGhost, size: PillButton.size,
-            symbolSize: ControlSize.large.smallSymbol, round: true, margin: PillButton.margin, items: items)
+            symbolSize: ControlSize.large.smallSymbol, round: true, margin: PillButton.margin(first: file == nil, last: true), items: items)
     }
 
     private func roundButton(_ symbol: Symbol, help: String, margin: EdgeInsets = EdgeInsets(), action: @escaping () -> Void) -> some View {
@@ -421,10 +422,12 @@ struct MediaViewer: View {
         )
     }
 
-    private func pillButton(_ symbol: Symbol, help: String, action: @escaping () -> Void) -> some View {
+    private func pillButton(
+        _ symbol: Symbol, help: String, first: Bool = false, last: Bool = false, action: @escaping () -> Void
+    ) -> some View {
         ActionButton(
             icon: symbol, help: help, variant: .overlayGhost, size: PillButton.size,
-            symbolSize: ControlSize.large.smallSymbol, round: true, margin: PillButton.margin, action: action
+            symbolSize: ControlSize.large.smallSymbol, round: true, margin: PillButton.margin(first: first, last: last), action: action
         )
     }
 
