@@ -711,7 +711,7 @@ private fun ServerLines(store: AppStore) {
 /** A server's line, which opens the sheet of what its machine does. */
 @Composable
 private fun ServerStatsLine(store: AppStore, server: Server) {
-    HighlightButton(onClick = { store.statsServerID = server.id }, radius = 0.dp) {
+    HighlightButton(onClick = { store.statsServerID = server.id }, radius = 0.dp, selected = store.statsServerID == server.id) {
         ServerLine(server, Modifier.fillMaxWidth().height(lineHeight).padding(start = sidebarEdge, end = sidebarEdge - serverButtonOutset))
     }
 }

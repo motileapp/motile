@@ -597,7 +597,7 @@ impl Sidebar {
         self.shelf(Shelf::Servers, &layout, max, expanded, header, rows, cx)
     }
 
-    /// A server's line as the button that opens what its machine does, lit while it is open. The
+    /// A server's line as the button that opens what its machine does, selected while it is open. The
     /// dropdown hangs from its light.
     fn stats_button(&self, server: &Server, light: Highlight, cx: &App) -> Stateful<Div> {
         let group = SharedString::from(format!("server-button-{}", server.id));
@@ -607,7 +607,7 @@ impl Sidebar {
             .id(group.clone())
             .group(group.clone())
             .relative()
-            .child(light.lit(open).render(group, cx).child(self.track_bounds(&stats::line_key(&server.id))))
+            .child(light.selected(open).render(group, cx).child(self.track_bounds(&stats::line_key(&server.id))))
             .on_click(move |_, _, cx| {
                 store.update(cx, |store, cx| {
                     if open {
