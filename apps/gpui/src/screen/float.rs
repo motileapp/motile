@@ -17,7 +17,7 @@ use crate::ui::{ActionButton, PILL_BUTTON, Variant, button_pill, pill_button_mar
 const EDGE_REACH: f32 = 5.;
 const CORNER_REACH: f32 = 14.;
 /// How far its buttons are from the box's corners.
-const BUTTONS_INSET: f32 = 4.;
+const BUTTONS_INSET: f32 = 5.;
 /// Its corners, around its round buttons'.
 pub const RADIUS: f32 = ControlSize::Large.height() / 2. + BUTTONS_INSET;
 

@@ -364,7 +364,7 @@ struct ScreenFloat: View {
     private static let edgeReach: CGFloat = 5
     private static let cornerReach: CGFloat = 14
     /// How far its buttons are from its corners.
-    private static let buttonsInset: CGFloat = 4
+    private static let buttonsInset: CGFloat = 5
     /// Its corners, around its round buttons'.
     static let radius = ControlSize.large.height / 2 + buttonsInset
 
