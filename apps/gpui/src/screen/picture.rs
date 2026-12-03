@@ -225,7 +225,7 @@ impl ScreenPicture {
 
     /// The corners of the box it floats in, which it is drawn inside.
     fn radius(&self) -> f32 {
-        if self.place == ScreenPlace::Float { Radius::LG } else { 0. }
+        if self.place == ScreenPlace::Float { super::float::RADIUS } else { 0. }
     }
 
     /// The picture, fitted into `bounds` with the screen's shape.

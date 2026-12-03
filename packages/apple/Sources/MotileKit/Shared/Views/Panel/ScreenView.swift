@@ -364,25 +364,27 @@ struct ScreenFloat: View {
     private static let edgeReach: CGFloat = 5
     private static let cornerReach: CGFloat = 14
     /// How far its buttons are from its corners.
-    private static let buttonsInset: CGFloat = 6
+    private static let buttonsInset: CGFloat = 4
+    /// Its corners, around its round buttons'.
+    static let radius = ControlSize.large.height / 2 + buttonsInset
 
     var body: some View {
         let aspect = store.screen.shown[serverID]?.size.map { $0.width / $0.height } ?? 16 / 10
         let frame = moving ?? placed(aspect: aspect)
         ScreenBody(serverID: serverID, place: .float, control: control)
             .frame(width: frame.width, height: frame.height)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
             .background {
-                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                     .fill(Color.themeBackground)
                     .shadow(.lg, .shadowStronger)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
                     .strokeBorder(Color.themeBorderPopover, lineWidth: 1)
                     .allowsHitTesting(false)
             }
-            .contentShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
             .gesture(moved(frame: frame))
             .overlay { edges(frame: frame, aspect: aspect) }
             .overlay(alignment: .topLeading) {
