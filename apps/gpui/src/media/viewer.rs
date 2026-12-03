@@ -599,6 +599,7 @@ impl MediaViewer {
         id: &'static str,
         symbol: &'static str,
         help: impl Into<SharedString>,
+        margin: Edges<f32>,
         on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Div {
         div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(
@@ -607,7 +608,7 @@ impl MediaViewer {
                 .size(PILL_BUTTON)
                 .round(true)
                 .symbol_size(ControlSize::Large.small_symbol())
-                .margin(pill_button_margin())
+                .margin(margin)
                 .on_click(on_click),
         )
     }
@@ -621,6 +622,7 @@ impl MediaViewer {
                     "mark-up",
                     "pencil.line",
                     self.help("Mark Up", "viewer.markUp", cx),
+                    pill_button_margin(true, false),
                     cx.listener(|this, _, window, cx| this.start_markup(window, cx)),
                 ))
             })
@@ -639,13 +641,14 @@ impl MediaViewer {
                         .symbol_size(ControlSize::Large.small_symbol())
                         .round(true)
                         .copies(self.copies)
-                        .margin(pill_button_margin()),
+                        .margin(pill_button_margin(!markable, false)),
                     ),
                 )
                 .child(Self::pill_button(
                     "save-viewed",
                     "download",
                     self.help(SAVE_TITLE, "viewer.save", cx),
+                    pill_button_margin(false, item.shown_in.is_none()),
                     cx.listener(|this, _, _, cx| this.save(cx)),
                 ))
             })
@@ -680,7 +683,7 @@ impl MediaViewer {
                 .round(true)
                 .symbol_size(ControlSize::Large.small_symbol())
         })
-        .margin(pill_button_margin())
+        .margin(pill_button_margin(self.file.is_none(), true))
         .end();
         div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(menu)
     }

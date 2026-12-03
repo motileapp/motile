@@ -106,39 +106,48 @@ impl ScreenFloat {
     /// The buttons that take the screen elsewhere, at the box's top left, and the one that closes
     /// it, at its top right.
     fn buttons(&self, window: &Window, cx: &mut Context<Self>) -> [Div; 2] {
-        let button = |id: &'static str, symbol: &'static str, help: &'static str| {
+        let button = |id: &'static str, symbol: &'static str, help: &'static str, first: bool, last: bool| {
             ActionButton::icon(id, symbol, help)
                 .variant(Variant::OverlayGhost)
                 .size(PILL_BUTTON)
                 .round(true)
                 .symbol_size(ControlSize::Large.small_symbol())
-                .margin(pill_button_margin())
+                .margin(pill_button_margin(first, last))
         };
+        let pops_out = super::window::can_pop_out(window);
         let elsewhere = button_pill(cx)
-            .child(button("screen-back", "panel-right", "Back to panel").on_click(cx.listener(|this, _, _, cx| {
-                this.store.update(cx, |store, cx| {
-                    store.open_tab(crate::panel::state::PanelTab::Screen);
-                    cx.notify();
-                })
-            })))
-            .when(super::window::can_pop_out(window), |pill| {
-                pill.child(button("screen-pop-out", "square-arrow-out-up-right", "Pop out").on_click(cx.listener(
-                    |this, _, _, cx| {
+            .child(button("screen-back", "panel-right", "Back to panel", true, !pops_out).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        store.open_tab(crate::panel::state::PanelTab::Screen);
+                        cx.notify();
+                    })
+                },
+            )))
+            .when(pops_out, |pill| {
+                pill.child(button("screen-pop-out", "square-arrow-out-up-right", "Pop out", false, true).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.store.update(cx, |store, cx| {
                             store.pop_out_screen(ScreenPlace::Float, cx);
                             cx.notify();
                         })
-                    },
-                )))
+                    }),
+                ))
             });
         let key = self.key.clone();
-        let close =
-            button_pill(cx).child(button("screen-close", "x", "Close").on_click(cx.listener(move |this, _, _, cx| {
-                this.store.update(cx, |store, cx| {
-                    store.close_screen_float(&key);
-                    cx.notify();
-                })
-            })));
+        let close = div().child(
+            ActionButton::icon("screen-close", "x", "Close")
+                .overlay()
+                .large()
+                .round(true)
+                .symbol_size(ControlSize::Large.small_symbol())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        store.close_screen_float(&key);
+                        cx.notify();
+                    })
+                })),
+        );
         let place = |pill: Div| pill.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         [
             div().absolute().top(px(BUTTONS_INSET)).left(px(BUTTONS_INSET)).child(place(elsewhere)),

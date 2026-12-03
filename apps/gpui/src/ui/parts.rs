@@ -711,15 +711,16 @@ pub const PILL_BUTTON: ControlSize = ControlSize::Regular;
 /// around it.
 pub const PILL_LIGHT_INSET: f32 = 1.;
 
-/// The room of a button inside a `button_pill` around its light: out to the pill's edges and
-/// halfway to its neighbours.
-pub fn pill_button_margin() -> Edges<f32> {
-    crate::ui::even((ControlSize::Large.height() - PILL_BUTTON.height()) / 2.)
+/// The room of a button inside a `button_pill` around its light: out to the pill's edges. Toward a
+/// neighbour it has none, so that the two touch.
+pub fn pill_button_margin(first: bool, last: bool) -> Edges<f32> {
+    let room = (ControlSize::Large.height() - PILL_BUTTON.height()) / 2.;
+    crate::ui::edges(room, if first { room } else { 0. }, room, if last { room } else { 0. })
 }
 
 /// Buttons over a picture held in one overlay pill, as tall as a large overlay button: the Mac's
 /// `ButtonPill`. Each is an `OverlayGhost` button of `PILL_BUTTON` with `pill_button_margin` as its
-/// own room, so that it lights inside the pill and its neighbours leave no gap to miss.
+/// own room, so that it lights inside the pill and leaves no gap to miss.
 pub fn button_pill(cx: &App) -> Div {
     let c = colors(cx);
     let edge = div().absolute().inset_0().rounded_full().border_1().border_color(c.border_overlay_button);
