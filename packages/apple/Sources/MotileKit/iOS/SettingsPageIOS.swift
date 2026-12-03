@@ -611,11 +611,21 @@ struct SettingsPage: View {
                     store.setPullRequestSettings(doneOnMerge: $0, on: server)
                 }
             }
-            let removesWorktrees = { (server: Server) in
-                Binding { server.removeMergedWorktrees } set: {
-                    store.setPullRequestSettings(removeMergedWorktrees: $0, on: server)
+            let cleansWorktrees = { (server: Server) in
+                Binding { server.cleanMergedWorktrees } set: {
+                    store.setPullRequestSettings(cleanMergedWorktrees: $0, on: server)
                 }
             }
+            let cleansMergedWorktrees = Section {
+                ForEach(servers) { server in
+                    Picker(server.name, selection: cleansWorktrees(server)) {
+                        ForEach(server.worktreeCleanups) { Text($0.title).tag($0) }
+                    }
+                }
+            } header: {
+                Text("Clean up worktree after merge")
+            }
+            .id("worktrees")
             let pullsDefaultBranch = { (server: Server) in
                 Binding { server.pullDefaultBranch } set: { store.setPullRequestSettings(pullDefaultBranch: $0, on: server) }
             }
@@ -623,10 +633,9 @@ struct SettingsPage: View {
             if servers.count == 1, let server = servers.first {
                 Section {
                     Toggle("Archive the thread after merge or close", isOn: doneOnMerge(server))
-                        .id("merged")
-                    Toggle("Remove the thread's worktree after merge", isOn: removesWorktrees(server))
-                        .id("worktrees")
                 }
+                .id("merged")
+                cleansMergedWorktrees
                 if server.pullsDefaultBranch {
                     Section {
                         Toggle("Automatically pull", isOn: pullsDefaultBranch(server))
@@ -638,8 +647,7 @@ struct SettingsPage: View {
             } else {
                 SettingsToggles("Archive the thread after merge or close", servers: servers, isOn: doneOnMerge)
                     .id("merged")
-                SettingsToggles("Remove the thread's worktree after merge", servers: servers, isOn: removesWorktrees)
-                    .id("worktrees")
+                cleansMergedWorktrees
                 if !pulling.isEmpty {
                     SettingsToggles("Automatically pull", servers: pulling, caption: pullDefaultBranchCaption, isOn: pullsDefaultBranch)
                         .id("pull")

@@ -1365,11 +1365,14 @@ final class AppStore {
 
     /// What the server does with pull requests by itself.
     func setPullRequestSettings(
-        doneOnMerge: Bool? = nil, removeMergedWorktrees: Bool? = nil, pullDefaultBranch: Bool? = nil, on server: Server
+        doneOnMerge: Bool? = nil, cleanMergedWorktrees: WorktreeCleanup? = nil, pullDefaultBranch: Bool? = nil,
+        on server: Server
     ) {
+        let cleanup = cleanMergedWorktrees ?? server.cleanMergedWorktrees
         let settings: JSON = [
             "done_on_merge": doneOnMerge ?? server.doneOnMerge,
-            "remove_merged_worktrees": removeMergedWorktrees ?? server.removeMergedWorktrees,
+            "remove_merged_worktrees": cleanup == .delete,
+            "clean_merged_worktrees": cleanup.rawValue,
             "pull_default_branch": pullDefaultBranch ?? server.pullDefaultBranch,
         ]
         core.send("set_pull_request_settings", ["server_id": server.id, "settings": settings]) { [weak self] result in

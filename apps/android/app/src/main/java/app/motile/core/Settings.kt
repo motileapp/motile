@@ -93,7 +93,7 @@ data class SettingsEntry(
             SettingsEntry("mcp-activity", "Activity", SettingsSection.McpGateway, "calls tools log errors"),
             SettingsEntry("projects", "Projects", SettingsSection.Projects, "add remove folder icon setup worktree script"),
             SettingsEntry("merged", "Archive the thread after merge or close", SettingsSection.PullRequests, "merge close finished archive"),
-            SettingsEntry("worktrees", "Remove the thread's worktree after merge", SettingsSection.PullRequests, "merge pushed branch clean up"),
+            SettingsEntry("worktrees", "Clean up worktree after merge", SettingsSection.PullRequests, "merge pushed branch remove delete build files disk space"),
             SettingsEntry("pull", "Automatically pull", SettingsSection.PullRequests, "default branch main merge sync fetch fast-forward"),
             SettingsEntry("text-model", "Model", SettingsSection.TextGeneration, "titles branch names commit messages pull requests writer"),
             SettingsEntry("branch-names", "Branch names", SettingsSection.TextGeneration, "instructions prefix naming"),

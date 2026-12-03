@@ -42,6 +42,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0030_usage_by_thread.sql"),
     include_str!("../migrations/0031_working_positions.sql"),
     include_str!("../migrations/0032_side_chats.sql"),
+    include_str!("../migrations/0033_worktree_setup_due.sql"),
 ];
 
 pub struct Store {
@@ -147,6 +148,8 @@ pub struct StoredWorktree {
     pub branch: String,
     /// The branch that one started from.
     pub base: String,
+    /// Its build files were cleared, so the setup script runs again before its next turn.
+    pub setup_due: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -218,9 +221,9 @@ impl Store {
                                   created_at, updated_at, done_at, needs_approval, turn_ended_at, position,
                                   worktree_branch, worktree_base, pull_request, watching, running, monitoring,
                                   interruption, agent_account, parent_thread, parent_tool, reports, snoozed_until,
-                                  woke_at, started_by, working_position, parent_side)
+                                  woke_at, started_by, working_position, parent_side, worktree_setup_due)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)
+                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)
              ON CONFLICT(id) DO UPDATE SET
                  title = excluded.title,
                  title_source = excluded.title_source,
@@ -236,6 +239,7 @@ impl Store {
                  position = excluded.position,
                  working_position = excluded.working_position,
                  worktree_branch = excluded.worktree_branch,
+                 worktree_setup_due = excluded.worktree_setup_due,
                  pull_request = excluded.pull_request,
                  watching = excluded.watching,
                  running = excluded.running,
@@ -277,6 +281,7 @@ impl Store {
                 stored.started_by,
                 thread.working_position,
                 thread.parent.as_ref().is_some_and(|parent| parent.side),
+                stored.worktree.as_ref().is_some_and(|worktree| worktree.setup_due),
             ],
         )?;
         Ok(())
@@ -884,7 +889,8 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 COALESCE((SELECT MAX(seq) FROM items WHERE thread_id = t.id) + 1, 0), t.worktree_branch, t.worktree_base,
                 t.pull_request, t.watching, t.running, t.monitoring, t.interruption, t.agent_account, t.change,
                 t.parent_thread, t.parent_tool, t.reports, t.snoozed_until, t.woke_at,
-                t.started_by, COALESCE(NULLIF(t.working_position, 0), t.created_at), t.parent_side
+                t.started_by, COALESCE(NULLIF(t.working_position, 0), t.created_at), t.parent_side,
+                t.worktree_setup_due
          FROM threads t
          {filter}
          {tail}"
@@ -937,7 +943,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
             title_source: TitleSource::parse(&row.get::<_, String>(2)?),
             next_seq: next_seq as u64,
             worktree: match worktree {
-                (Some(branch), Some(base)) => Some(StoredWorktree { branch, base }),
+                (Some(branch), Some(base)) => Some(StoredWorktree { branch, base, setup_due: row.get(35)? }),
                 _ => None,
             },
             reports: row.get(29)?,

@@ -374,7 +374,7 @@ impl ControlSize {
 
     /// How much nearer its side a symbol stands than words do, so that both look as far from it.
     pub fn symbol_outset(self) -> f32 {
-        (self.symbol().side() / 5. * 2.).round() / 2.
+        if self == ControlSize::Regular { 2. } else { (self.symbol().side() / 5. * 2.).round() / 2. }
     }
 }
 

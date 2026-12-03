@@ -101,7 +101,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "mcp-activity", title: "Activity", section: .mcpGateway, keywords: "calls tools log errors"),
         SettingsEntry(id: "projects", title: "Projects", section: .projects, keywords: "add remove folder icon setup worktree script"),
         SettingsEntry(id: "merged", title: "Archive the thread after merge or close", section: .pullRequests, keywords: "merge close finished archive"),
-        SettingsEntry(id: "worktrees", title: "Remove the thread's worktree after merge", section: .pullRequests, keywords: "merge pushed branch clean up"),
+        SettingsEntry(id: "worktrees", title: "Clean up worktree after merge", section: .pullRequests, keywords: "merge pushed branch remove delete build files disk space"),
         SettingsEntry(id: "pull", title: "Automatically pull", section: .pullRequests, keywords: "default branch main merge sync fetch fast-forward"),
         SettingsEntry(id: "text-model", title: "Model", section: .textGeneration, keywords: "titles branch names commit messages pull requests writer"),
         SettingsEntry(id: "branch-names", title: "Branch names", section: .textGeneration, keywords: "instructions prefix naming"),

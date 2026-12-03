@@ -14,7 +14,7 @@ use motile_core::render::rows::Waiting;
 use motile_protocol::screen::ScreenState;
 use motile_protocol::wire::{
     Access, Agent, AgentAccount, Ask, ContinueSettings, GitStatus, Interruption, ModelContext, ModelInfo, PullRequest,
-    PullRequestSettings, Queued, Thread,
+    PullRequestSettings, Queued, Thread, WorktreeCleanup,
 };
 use serde::{Deserialize, Serialize};
 
@@ -353,6 +353,14 @@ impl Server {
     /// Whether the server can keep its projects' folders pulled on their default branch.
     pub fn pulls_default_branch(&self) -> bool {
         self.protocol_version >= 25
+    }
+
+    /// What the server can do with a worktree once its pull request merges.
+    pub fn worktree_cleanups(&self) -> &'static [WorktreeCleanup] {
+        match self.protocol_version >= 47 {
+            true => &[WorktreeCleanup::Off, WorktreeCleanup::BuildFiles, WorktreeCleanup::Delete],
+            false => &[WorktreeCleanup::Off, WorktreeCleanup::Delete],
+        }
     }
 
     /// The model's name without its maker, for the model picker.

@@ -66,7 +66,7 @@ mod threads;
 pub use children::{LONGEST_WAIT, WAIT};
 use motile_protocol::wire::{
     CheckStatus, EventKind, Mergeable, PullRequestDetail, PullRequestEdit, PullRequestSettings, PullRequestState,
-    RunFilter, WorkflowRunAction,
+    RunFilter, WorkflowRunAction, WorktreeCleanup,
 };
 
 const UPDATES_BUFFER: usize = 4096;
@@ -179,6 +179,8 @@ pub struct Hub {
     /// How the user wants branches named.
     branch_instructions: std::sync::Mutex<Option<String>>,
     pull_request_settings: std::sync::Mutex<PullRequestSettings>,
+    /// Wakes the task that cleans up the worktrees of archived threads whose pull requests merged.
+    merged_cleanups: tokio::sync::Notify,
     continue_settings: std::sync::Mutex<ContinueSettings>,
     /// The threads whose agents the last restart cut off that go on once the server serves.
     to_continue: std::sync::Mutex<Vec<String>>,
@@ -362,10 +364,18 @@ struct StartedTurn {
 }
 
 /// What happens before a turn's agent starts: the thread's worktree is made when it isn't
-/// there, and the folder is kept as the turn finds it.
+/// there, or set up again when its build files were cleared, and the folder is kept as the turn
+/// finds it.
 struct Preparing {
     task: AbortHandle,
     makes_worktree: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Preparation {
+    Snapshot,
+    MakeWorktree,
+    SetUpAgain,
 }
 
 struct Run {
@@ -492,9 +502,14 @@ impl Hub {
             branch_instructions: std::sync::Mutex::new(store.setting(BRANCH_INSTRUCTIONS)),
             pull_request_settings: std::sync::Mutex::new(PullRequestSettings {
                 done_on_merge: store.setting(DONE_ON_MERGE).is_some_and(|value| value == "true"),
-                remove_merged_worktrees: store.setting(REMOVE_MERGED_WORKTREES).is_some_and(|value| value == "true"),
+                clean_merged_worktrees: match store.setting(REMOVE_MERGED_WORKTREES).as_deref() {
+                    Some("true") => WorktreeCleanup::Delete,
+                    Some("build_files") => WorktreeCleanup::BuildFiles,
+                    _ => WorktreeCleanup::Off,
+                },
                 pull_default_branch: store.setting(PULL_DEFAULT_BRANCH).is_none_or(|value| value == "true"),
             }),
+            merged_cleanups: tokio::sync::Notify::new(),
             continue_settings: std::sync::Mutex::new(continue_settings),
             to_continue: std::sync::Mutex::new(to_continue),
             closing: AtomicBool::new(false),
@@ -1397,6 +1412,7 @@ impl Hub {
         self: &Arc<Self>,
         done_on_merge: Option<bool>,
         remove_merged_worktrees: Option<bool>,
+        clean_merged_worktrees: Option<WorktreeCleanup>,
         pull_default_branch: Option<bool>,
     ) -> anyhow::Result<()> {
         let mut settings = self.pull_request_settings();
@@ -1404,15 +1420,29 @@ impl Hub {
             self.store.set_setting(DONE_ON_MERGE, Some(if on { "true" } else { "false" }))?;
             settings.done_on_merge = on;
         }
-        if let Some(on) = remove_merged_worktrees {
-            self.store.set_setting(REMOVE_MERGED_WORKTREES, Some(if on { "true" } else { "false" }))?;
-            settings.remove_merged_worktrees = on;
+        // A client that only knows deleting turns off deleting, not clearing build files.
+        let cleanup = clean_merged_worktrees.or(match remove_merged_worktrees {
+            Some(true) => Some(WorktreeCleanup::Delete),
+            Some(false) if settings.clean_merged_worktrees == WorktreeCleanup::Delete => Some(WorktreeCleanup::Off),
+            _ => None,
+        });
+        if let Some(cleanup) = cleanup {
+            let value = match cleanup {
+                WorktreeCleanup::Off => "false",
+                WorktreeCleanup::BuildFiles => "build_files",
+                WorktreeCleanup::Delete => "true",
+            };
+            self.store.set_setting(REMOVE_MERGED_WORKTREES, Some(value))?;
+            settings.clean_merged_worktrees = cleanup;
         }
         if let Some(on) = pull_default_branch {
             self.store.set_setting(PULL_DEFAULT_BRANCH, Some(if on { "true" } else { "false" }))?;
             settings.pull_default_branch = on;
         }
         *self.pull_request_settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+        if cleanup.is_some() {
+            self.merged_cleanups.notify_one();
+        }
         if pull_default_branch == Some(true) {
             self.pull_default_branches();
         }
@@ -1794,7 +1824,8 @@ impl Hub {
                     Some(wanted) => git::free_branch_name(&project.path, &self.environment, &wanted).await,
                     None => temporary_branch(&folder.to_string_lossy()),
                 };
-                Some((folder.to_string_lossy().into_owned(), StoredWorktree { branch, base: new.base }))
+                let worktree = StoredWorktree { branch, base: new.base, setup_due: false };
+                Some((folder.to_string_lossy().into_owned(), worktree))
             }
             None => None,
         };
@@ -2157,8 +2188,11 @@ impl Hub {
         if archives && was_archived != archived {
             self.archive_side_chats(thread_id, was_archived, archived).await;
         }
-        if was_archived.is_none() && archived.is_some() && self.terminals.close_all(thread_id) {
-            self.announce_terminals(thread_id).await;
+        if was_archived.is_none() && archived.is_some() {
+            self.merged_cleanups.notify_one();
+            if self.terminals.close_all(thread_id) {
+                self.announce_terminals(thread_id).await;
+            }
         }
         Ok(())
     }
@@ -3382,12 +3416,10 @@ impl Hub {
             tracing::error!("couldn't save the thread's pull request: {error:#}");
         }
         self.announce(&live.stored.thread);
-        let removes =
-            merged && settings.remove_merged_worktrees && live.stored.worktree.is_some() && !live.stored.thread.running;
-        let (cwd, project_id) = (live.stored.thread.cwd.clone(), live.stored.thread.project_id.clone());
+        let project_id = live.stored.thread.project_id.clone();
         drop(live);
-        if removes {
-            self.remove_merged_worktree(&cwd, &project_id).await;
+        if merged {
+            self.merged_cleanups.notify_one();
         }
         if merged && settings.pull_default_branch {
             self.fetch_default_branch(&project_id).await;
@@ -3437,6 +3469,60 @@ impl Hub {
             return;
         }
         Box::pin(self.read_git(&path, false)).await;
+    }
+
+    /// Cleans up the worktrees of the archived threads whose pull requests merged, as the setting
+    /// says, whenever one is archived or merges and when the setting changes. A thread archived
+    /// again after it went on is cleaned up again.
+    pub fn clean_up_merged_worktrees(self: &Arc<Self>) {
+        let hub = self.clone();
+        tokio::spawn(async move {
+            loop {
+                hub.clean_merged_worktrees().await;
+                hub.merged_cleanups.notified().await;
+            }
+        });
+    }
+
+    async fn clean_merged_worktrees(&self) {
+        let cleanup = self.pull_request_settings().clean_merged_worktrees;
+        if cleanup == WorktreeCleanup::Off {
+            return;
+        }
+        let due =
+            self.each_thread(|live| merged_cleanup_due(live, cleanup).then(|| live.stored.thread.id.clone())).await;
+        for thread_id in due {
+            // It may have been brought back meanwhile.
+            let Some(live) = self.live(&thread_id).await else { continue };
+            if !merged_cleanup_due(&live, cleanup) {
+                continue;
+            }
+            let (path, project_id) = (live.stored.thread.cwd.clone(), live.stored.thread.project_id.clone());
+            drop(live);
+            match cleanup {
+                WorktreeCleanup::BuildFiles => self.clear_build_files(&thread_id, &path).await,
+                WorktreeCleanup::Delete => self.remove_merged_worktree(&path, &project_id).await,
+                WorktreeCleanup::Off => {}
+            }
+        }
+    }
+
+    /// Deletes the build output and installed dependencies in the worktree of a thread whose pull
+    /// request merged. Its next turn runs the setup script again.
+    async fn clear_build_files(&self, thread_id: &str, path: &str) {
+        let cleared = match git::clear_build_files(path, &self.environment).await {
+            Ok(cleared) => cleared,
+            Err(error) => return tracing::warn!(path, "couldn't clear the merged worktree's build files: {error:#}"),
+        };
+        if cleared == 0 {
+            return;
+        }
+        let Some(mut live) = self.live(thread_id).await else { return };
+        let Some(worktree) = live.stored.worktree.as_mut() else { return };
+        worktree.setup_due = true;
+        if let Err(error) = self.store.save_thread(&live.stored) {
+            tracing::error!(thread_id, "couldn't save a thread: {error:#}");
+        }
     }
 
     /// Removes the worktree of a thread whose pull request merged, when all it has is pushed and
@@ -3771,18 +3857,19 @@ impl Hub {
         self.worktrees.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Makes the thread's worktree when it isn't there, which takes a while, keeps the folder as
-    /// the turn finds it, and starts the agent.
+    /// Makes the thread's worktree when it isn't there, or sets it up again, which takes a while,
+    /// keeps the folder as the turn finds it, and starts the agent.
     async fn prepare_and_start(
         self: Arc<Self>,
         thread_id: String,
         folder: String,
         prompt: String,
-        makes_worktree: bool,
+        preparation: Preparation,
     ) {
-        let made = match makes_worktree {
-            true => self.make_worktree(&thread_id, &prompt).await,
-            false => Ok(()),
+        let made = match preparation {
+            Preparation::MakeWorktree => self.make_worktree(&thread_id, &prompt).await,
+            Preparation::SetUpAgain => self.set_up_again(&thread_id, &folder).await,
+            Preparation::Snapshot => Ok(()),
         };
         if made.is_ok() {
             self.snapshot(&thread_id, &folder).await;
@@ -3876,6 +3963,27 @@ impl Hub {
         if let Some(script) = setup {
             self.run_setup(thread_id, &repository, &path, &script).await;
         }
+        Ok(())
+    }
+
+    /// Runs the project's setup script again in the worktree whose build files were cleared.
+    async fn set_up_again(&self, thread_id: &str, worktree: &str) -> anyhow::Result<()> {
+        let project_id =
+            self.live_or(thread_id, "That thread no longer exists.").await?.stored.thread.project_id.clone();
+        let (repository, setup) = {
+            let projects = self.projects.lock().await;
+            let project = projects.iter().find(|project| project.id == project_id);
+            let project = project.context("That project is no longer on your server.")?;
+            (project.path.clone(), project.setup.clone())
+        };
+        if let Some(script) = setup {
+            self.run_setup(thread_id, &repository, worktree, &script).await;
+        }
+        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
+        if let Some(own) = live.stored.worktree.as_mut() {
+            own.setup_due = false;
+        }
+        self.store.save_thread(&live.stored)?;
         Ok(())
     }
 
@@ -4043,13 +4151,27 @@ impl Hub {
             live.let_go();
         }
         let thread = &live.stored.thread;
-        let makes_worktree = live.stored.worktree.is_some() && !Path::new(&thread.cwd).is_dir();
+        let preparation = match &live.stored.worktree {
+            Some(_) if !Path::new(&thread.cwd).is_dir() => Preparation::MakeWorktree,
+            Some(own) if own.setup_due => Preparation::SetUpAgain,
+            _ => Preparation::Snapshot,
+        };
+        // A worktree made again runs the setup script as it is made.
+        if preparation == Preparation::MakeWorktree
+            && let Some(own) = live.stored.worktree.as_mut().filter(|own| own.setup_due)
+        {
+            own.setup_due = false;
+            self.store.save_thread(&live.stored)?;
+        }
+        let thread = &live.stored.thread;
         // A side chat keeps no snapshots: they would hold what its parent does in the same folder.
-        if !makes_worktree && (!git::in_repository(&thread.cwd) || thread.side_chat_of().is_some()) {
+        let snapshots = git::in_repository(&thread.cwd) && thread.side_chat_of().is_none();
+        if preparation == Preparation::Snapshot && !snapshots {
             return self.start_agent(live, prompt, false);
         }
-        let preparing = self.clone().prepare_and_start(thread.id.clone(), thread.cwd.clone(), prompt, makes_worktree);
+        let preparing = self.clone().prepare_and_start(thread.id.clone(), thread.cwd.clone(), prompt, preparation);
         self.announce_working(live)?;
+        let makes_worktree = preparation == Preparation::MakeWorktree;
         live.preparing = Some(Preparing { task: tokio::spawn(preparing).abort_handle(), makes_worktree });
         Ok(())
     }
@@ -5835,6 +5957,16 @@ fn thread_worktree(stored: &StoredThread) -> Option<(String, ThreadWorktree)> {
         branch: worktree.branch.clone(),
     };
     Some((thread.id.clone(), own))
+}
+
+/// Whether the thread is archived, its pull request merged, and its worktree is there with what
+/// `cleanup` takes away: build files not cleared since its last turn, or the worktree itself.
+fn merged_cleanup_due(live: &Live, cleanup: WorktreeCleanup) -> bool {
+    let thread = &live.stored.thread;
+    let Some(worktree) = &live.stored.worktree else { return false };
+    let merged = thread.pull_request.as_ref().is_some_and(|found| found.merged);
+    let cleared = cleanup == WorktreeCleanup::BuildFiles && worktree.setup_due;
+    merged && thread.archived_at.is_some() && !thread.running && !cleared && Path::new(&thread.cwd).is_dir()
 }
 
 /// The branch a worktree is made on, named after its folder until the writer names it.

@@ -74,7 +74,8 @@ struct GitButton: View {
     }
 
     private var menuButton: some View {
-        ActionButton.chevron(help: "Commit, push or open a pull request", joined: .all, action: showMenu)
+        let tint = tint(of: control.quick, at: store.gitStage(in: project))
+        return ActionButton.chevron(help: "Commit, push or open a pull request", joined: .all, tint: tint, action: showMenu)
     }
 
     /// Opens the menu under the button, its right edge on the button's. An item that can't run

@@ -316,7 +316,7 @@ fun ActionMenu(
     Box(modifier) {
         ControlButton(look, onClick = { menu.open() }, pending = pending, disabled = disabled, margin = margin, help = help ?: title) {
             ControlLabel(
-                title, ControlIcon.of(icon, picture), size, chevron = chevron, chevronColor = look.chevronColor(LocalPalette.current), pending = pending, symbolSize = symbolSize, gap = gap, padding = padding, round = round,
+                title, ControlIcon.of(icon, picture), size, chevron = chevron, chevronColor = look.chevronColor(LocalPalette.current, alone = title == null && icon == null && picture == null), pending = pending, symbolSize = symbolSize, gap = gap, padding = padding, round = round,
             )
         }
         MenuPopup(menu, items)

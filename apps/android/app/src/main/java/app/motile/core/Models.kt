@@ -198,7 +198,7 @@ data class Server(
     /** The model picked to write titles, commit messages and pull requests there. */
     val textModel: String?,
     val doneOnMerge: Boolean,
-    val removeMergedWorktrees: Boolean,
+    val cleanMergedWorktrees: WorktreeCleanup,
     val pullDefaultBranch: Boolean,
     val continueAfterLimits: Boolean,
     val continueAfterRestarts: Boolean,
@@ -262,6 +262,10 @@ data class Server(
 
     /** Whether the server can keep its projects' folders pulled on their default branch. */
     val pullsDefaultBranch: Boolean get() = protocolVersion >= 25
+
+    /** What the server can do with a worktree once its pull request merges. */
+    val worktreeCleanups: List<WorktreeCleanup>
+        get() = if (protocolVersion >= 47) WorktreeCleanup.entries else listOf(WorktreeCleanup.Off, WorktreeCleanup.Delete)
 
     /** The agent's accounts a person picks from: all but those pinned to one of the gateway's accounts, which only agents pick. */
     fun accounts(of: Agent): List<AgentAccount> = agentAccounts.filter { it.agent == of && it.pin == null }
@@ -336,7 +340,7 @@ data class Server(
                 models = (info?.objects("models") ?: emptyList()).map { ModelInfo(it, json.obj("short_model_names")) },
                 textModel = info?.optionalString("text_model"),
                 doneOnMerge = settings?.bool("done_on_merge") ?: false,
-                removeMergedWorktrees = settings?.bool("remove_merged_worktrees") ?: false,
+                cleanMergedWorktrees = WorktreeCleanup.of(settings?.optionalString("clean_merged_worktrees")),
                 pullDefaultBranch = settings?.bool("pull_default_branch") ?: false,
                 continueAfterLimits = continues?.bool("after_limits") ?: false,
                 continueAfterRestarts = continues?.bool("after_restarts") ?: false,
@@ -2082,5 +2086,16 @@ data class ServerStats(
     companion object {
         /** What a `server_stats` event says: the stats, or that they can't be shown. */
         fun shown(event: JSON): Shown = event.obj("stats")?.let { Shown.Showing(ServerStats(it)) } ?: Shown.Unknown
+    }
+}
+
+/** What becomes of a thread's worktree once its pull request merges. */
+enum class WorktreeCleanup(val wire: String, val title: String) {
+    Off("off", "Off"),
+    BuildFiles("build_files", "Build files only"),
+    Delete("delete", "Whole worktree");
+
+    companion object {
+        fun of(wire: String?): WorktreeCleanup = entries.firstOrNull { it.wire == wire } ?: Off
     }
 }

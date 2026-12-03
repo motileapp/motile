@@ -166,10 +166,11 @@ extension ControlLook {
     /// Whether a tint colours its words and symbol.
     var takesTint: Bool { variant == .ghost || variant == .secondary || variant == .outline }
 
-    /// Its chevron's colour: its words' on a fill of a colour of its own, a step quieter otherwise,
-    /// and quieter still on a menu.
-    func chevronColor(menu: Bool) -> Color {
-        switch variant {
+    /// Its chevron's colour: its words' on a fill of a colour of its own or when it stands alone,
+    /// a step quieter otherwise, and quieter still on a menu.
+    func chevronColor(menu: Bool, alone: Bool) -> Color {
+        if alone { return foreground }
+        return switch variant {
         case .primary, .danger, .success, .warning, .waiting: foreground
         default: !menu && foreground == .themeForeground ? .themeMutedForeground : .themeMutedStrongerForeground
         }
@@ -668,9 +669,9 @@ struct ActionButton: View {
     /// The half of a split button that opens what the other half doesn't do: only a chevron.
     static func chevron(
         help: String, variant: ButtonVariant = .ghost, size: ControlSize = .regular, joined: HorizontalEdge.Set = [],
-        action: @escaping () -> Void
+        tint: Color? = nil, action: @escaping () -> Void
     ) -> ActionButton {
-        var button = ActionButton("", help: help, variant: variant, size: size, joined: joined, action: action)
+        var button = ActionButton("", help: help, variant: variant, size: size, joined: joined, tint: tint, action: action)
         button.chevron = true
         return button
     }
@@ -694,7 +695,7 @@ struct ActionButton: View {
         }
         let label = ControlLabel(
             title: words, icon: icon, size: look.size, chevron: chevron, chevronTurned: open,
-            chevronColor: look.chevronColor(menu: false), pending: pending,
+            chevronColor: look.chevronColor(menu: false, alone: words == nil && icon == nil), pending: pending,
             pendingTitle: pendingTitle, fills: fills,
             alignment: alignment, symbolSize: symbolSize, gap: gap, padding: padding, detail: detail, detailMark: detailMark, place: place,
             tinted: look.tint.flatMap { tint in tinted.map { (words: $0, color: tint) } }, proxied: proxied,
@@ -891,7 +892,7 @@ struct ActionMenu<Content: View>: View {
         return Menu {
             content
         } label: {
-            ControlLabel(title: title, icon: icon, size: look.size, chevron: chevron, chevronColor: look.chevronColor(menu: true),
+            ControlLabel(title: title, icon: icon, size: look.size, chevron: chevron, chevronColor: look.chevronColor(menu: true, alone: title == nil && icon == nil),
                 pending: pending, symbolSize: symbolSize, gap: gap, padding: padding, round: look.round)
                 #if os(macOS)
                 .foregroundStyle(look.foreground)
