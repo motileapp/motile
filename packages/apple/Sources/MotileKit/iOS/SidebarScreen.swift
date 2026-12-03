@@ -216,7 +216,7 @@ struct SidebarScreen: View {
             .padding(.vertical, 10)
         case .newThread:
             NewThreadRow()
-                .frame(height: 44)
+                .frame(height: slimRowHeight)
         case .gap:
             GeometryReader { geometry in
                 if geometry.size.height <= ListDivider.closest {
@@ -234,7 +234,7 @@ struct SidebarScreen: View {
                 rename: beginRename, delete: { deleting = $0 }, open: open
             )
             .equatable()
-            .frame(height: 44)
+            .frame(height: slimRowHeight)
             let actions = swipeActions(thread)
             if store.onRemovedServer(thread) || actions.isEmpty {
                 row
@@ -243,7 +243,7 @@ struct SidebarScreen: View {
             }
         case .starting(let listed):
             StartingRow(listed: listed, open: open)
-                .frame(height: 44)
+                .frame(height: slimRowHeight)
         }
     }
 
@@ -275,7 +275,7 @@ struct SidebarScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(rowMargin)
             .button(.highlight(radius: Radius.md, inset: rowMargin, opaque: true)) { expanded.wrappedValue.toggle() }
-            .frame(height: 44)
+            .frame(height: slimRowHeight)
     }
 
     /// The servers and how the client reaches them, and under them the account, which leads to the
