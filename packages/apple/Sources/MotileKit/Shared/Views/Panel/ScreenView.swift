@@ -197,6 +197,11 @@ struct ScreenStage: View {
         }
         .allowsHitTesting(!watchedOnly && shown?.status == .showing && !store.screen.asksToUnlock(serverID))
         .overlay { over(shown) }
+        .overlay {
+            if place != .float, shown?.status == .showing, shown?.empty == true, !store.screen.asksToUnlock(serverID) {
+                ScreenEmptyNote()
+            }
+        }
         .overlay(alignment: .bottomLeading) {
             if place != .tab, shown?.locked == true, shown?.status == .showing {
                 Chip("Locked", icon: .lock, tone: .themeWarning, compact: true)
@@ -246,6 +251,37 @@ struct ScreenStage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.themeBackground)
         }
+    }
+}
+
+/// Says over the wallpaper that no app is open on the screen computer use gives the agents.
+private struct ScreenEmptyNote: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(.appWindow, size: .md)
+                .foregroundStyle(Color.themeMutedForeground)
+                .padding(.top, 1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Nothing is open yet")
+                    .font(.ui(.sm, weight: .semibold))
+                    .foregroundStyle(Color.themeForeground)
+                Text("This is the screen computer use gives agents. The apps they open show up here.")
+                    .font(.ui(.xs))
+                    .foregroundStyle(Color.themeMutedForeground)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: 320, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                .fill(Color.themePopover)
+                .overlay { RoundedRectangle(cornerRadius: Radius.lg, style: .continuous).strokeBorder(Color.themeBorderPopover, lineWidth: 1) }
+                .shadow(.md)
+        }
+        .environment(\.surface, .popover)
+        .padding(16)
+        .allowsHitTesting(false)
     }
 }
 

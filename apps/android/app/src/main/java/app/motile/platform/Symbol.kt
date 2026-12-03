@@ -9,6 +9,7 @@ enum class Symbol(val character: String?) {
     Activity("\uE038"),
     AlarmClock("\uE03A"),
     AlarmClockOff("\uE23B"),
+    AppWindow("\uE426"),
     Archive("\uE041"),
     ArchiveRestore("\uE2CD"),
     ArrowDown("\uE042"),

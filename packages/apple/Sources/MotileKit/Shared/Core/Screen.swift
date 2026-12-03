@@ -20,6 +20,8 @@ struct ScreenShown: Equatable {
     let locked: Bool
     /// The user and password sent for the lock screen were wrong.
     let refused: Bool
+    /// No app is open on it: it is the screen computer use gives the agents.
+    let empty: Bool
     let message: String?
 
     init(json: JSON) {
@@ -29,6 +31,7 @@ struct ScreenShown: Equatable {
         height = json.int("height")
         locked = json.bool("locked")
         refused = json.bool("refused")
+        empty = json.bool("empty")
         message = json.optionalString("message")
     }
 

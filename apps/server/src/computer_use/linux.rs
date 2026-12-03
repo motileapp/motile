@@ -1,5 +1,5 @@
 //! The screen the driver uses on Linux: the X11 desktop of the server's user when one is signed in,
-//! or else one of the server's own. A Wayland desktop gets one of the server's own too: its
+//! or else one of the server's own, with Motile's wallpaper. A Wayland desktop gets one of the server's own too: its
 //! screenshot prompt asks a service like the server on every capture, at a screen nobody watches.
 
 use std::collections::HashMap;
@@ -12,7 +12,7 @@ use anyhow::{Context, bail};
 use tokio::process::{Child, Command};
 
 /// Set on whatever runs on the server's own screen, so it is never taken for a desktop.
-const OWN_SCREEN: &str = "MOTILE_VIRTUAL_SCREEN";
+pub const OWN_SCREEN: &str = "MOTILE_VIRTUAL_SCREEN";
 /// What a desktop's processes say that the driver and the agents' apps need.
 const DESKTOP_VARIABLES: [&str; 8] = [
     "DISPLAY",
@@ -130,6 +130,10 @@ async fn own_screen(runtime: &Path, path: &str) -> anyhow::Result<Screen> {
     processes.push(start("dbus-daemon", session.into_iter().chain([bus_argument.as_str()]), path, &[])?);
     wait_for(&bus, &mut processes[1]).await?;
     processes.push(start("openbox", std::iter::empty(), path, &variables)?);
+    let painted = display.clone();
+    if let Ok(Err(error)) = tokio::task::spawn_blocking(move || crate::screen::wallpaper::paint(&painted)).await {
+        tracing::warn!("The screen's wallpaper wasn't set: {error:#}");
+    }
     let accessible = ["set", "org.gnome.desktop.interface", "toolkit-accessibility", "true"];
     let set = Command::new("gsettings").args(accessible).envs(variables.clone()).env("PATH", path).status().await;
     if !set.is_ok_and(|status| status.success()) {

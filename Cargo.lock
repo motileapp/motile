@@ -2814,6 +2814,7 @@ dependencies = [
  "pulldown-cmark",
  "rand 0.10.3",
  "reqwest",
+ "resvg",
  "rmcp",
  "rusqlite",
  "rustix-openpty",

@@ -45,6 +45,7 @@ import app.motile.core.ScreenShown
 import app.motile.core.Server
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
+import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.Opacity
 import app.motile.theme.TextSize
@@ -218,6 +219,7 @@ fun ScreenStage(serverID: String, place: ScreenPlace, control: ScreenControl) {
                 if (place != ScreenPlace.PictureInPicture) ActionButton("Try again", Symbol.RotateCw) { screen.retry(serverID) }
             }
         }
+        if (controls && shown?.empty == true) ScreenEmptyNote(Modifier.align(Alignment.Center))
         if (place != ScreenPlace.Tab && shown?.locked == true && shown.status == ScreenShown.Status.Showing) {
             Chip("Locked", Modifier.align(Alignment.BottomStart).padding(8.dp), icon = Symbol.Lock, tone = palette.warning, compact = true)
         }
@@ -225,6 +227,24 @@ fun ScreenStage(serverID: String, place: ScreenPlace, control: ScreenControl) {
 }
 
 private const val STEP = 64f
+
+/** Says over the wallpaper that no app is open on the screen computer use gives the agents. */
+@Composable
+private fun ScreenEmptyNote(modifier: Modifier) {
+    val palette = LocalPalette.current
+    Card(modifier.padding(16.dp).widthIn(max = 320.dp)) {
+        Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Symbol.AppWindow, IconSize.Md, Modifier.padding(top = 1.dp), color = palette.mutedForeground)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text("Nothing is open yet", size = TextSize.Sm, weight = FontWeight.SemiBold)
+                Text(
+                    "This is the screen computer use gives agents. The apps they open show up here.",
+                    size = TextSize.Xs, color = palette.mutedForeground,
+                )
+            }
+        }
+    }
+}
 
 /** Asks for the Mac's user and password to unlock its lock screen. */
 @Composable

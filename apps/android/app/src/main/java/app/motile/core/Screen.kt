@@ -23,6 +23,8 @@ data class ScreenShown(
     val locked: Boolean,
     /** The user and password sent for the lock screen were wrong. */
     val refused: Boolean,
+    /** No app is open on it: it is the screen computer use gives the agents. */
+    val empty: Boolean,
     val message: String?,
 ) {
     enum class Status(val raw: String) {
@@ -43,6 +45,7 @@ data class ScreenShown(
             height = json.int("height"),
             locked = json.bool("locked"),
             refused = json.bool("refused"),
+            empty = json.bool("empty"),
             message = json.optionalString("message"),
         )
     }

@@ -45,6 +45,8 @@ pub struct ScreenView {
     pub locked: bool,
     /// The user and password sent for the lock screen were wrong.
     pub refused: bool,
+    /// No app is open on it: it is the screen computer use gives the agents.
+    pub empty: bool,
     pub message: Option<String>,
 }
 
@@ -57,6 +59,7 @@ impl ScreenView {
             height: 0,
             locked: false,
             refused: false,
+            empty: false,
             message: None,
         }
     }
@@ -82,6 +85,7 @@ impl ScreenView {
                     height,
                     locked,
                     refused: false,
+                    empty: self.empty,
                     message: None,
                     server_id: std::mem::take(&mut self.server_id),
                 };
@@ -95,6 +99,10 @@ impl ScreenView {
             Packet::Update(ScreenUpdate::Error { message }) => {
                 self.status = ScreenStatus::Failed;
                 self.message = Some(message);
+                true
+            }
+            Packet::Update(ScreenUpdate::Empty { empty }) => {
+                self.empty = empty;
                 true
             }
             Packet::Update(ScreenUpdate::Other) => false,
@@ -130,5 +138,10 @@ mod tests {
         );
         assert!(view.take(Packet::Update(ScreenUpdate::Picture { width: 640, height: 360, locked: false })));
         assert_eq!((view.status, view.locked), (ScreenStatus::Showing, false));
+        assert!(view.take(Packet::Update(ScreenUpdate::Empty { empty: true })));
+        assert!(view.take(Packet::Update(ScreenUpdate::Picture { width: 1280, height: 720, locked: false })));
+        assert!(view.empty, "a new size keeps that nothing is open");
+        assert!(view.take(Packet::Update(ScreenUpdate::Empty { empty: false })));
+        assert!(!view.empty);
     }
 }
