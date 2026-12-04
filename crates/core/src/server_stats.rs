@@ -1,5 +1,6 @@
-//! A server's machine as its dropdown shows it: how long it has been up, and a row for
-//! its CPU, memory, traffic and disk, each with the last minutes as bars or how full it is.
+//! A server's machine as its dropdown shows it: how long it has been up, a row for its CPU,
+//! memory, traffic and disk, each with the last minutes as bars or how full it is, and one for its
+//! system.
 
 use motile_protocol::wire::{MachineStats, StatsSample};
 use serde::Serialize;
@@ -35,9 +36,54 @@ pub struct StatsRow {
     /// What is used of the total, before the value: "2.2 GB".
     pub used: Option<String>,
     pub value: String,
-    /// `SLOTS` bars, the newest last; a row without them shows `fill`.
+    /// `SLOTS` bars, the newest last; a row without them shows `fill`, and one with neither no chart.
     pub bars: Vec<Bar>,
     pub fill: Option<Bar>,
+    /// The system's mark, before the value.
+    pub mark: Option<OsMark>,
+}
+
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum OsMark {
+    Macos,
+    Ubuntu,
+    Debian,
+    Fedora,
+    Centos,
+    Rhel,
+    Rocky,
+    Alma,
+    Arch,
+    Opensuse,
+    Alpine,
+    Nixos,
+    Linux,
+}
+
+/// The systems whose own mark is drawn, by how their names start; any other is Linux's.
+const MARKS: [(&str, OsMark); 12] = [
+    ("macOS", OsMark::Macos),
+    ("Ubuntu", OsMark::Ubuntu),
+    ("Debian", OsMark::Debian),
+    ("Fedora", OsMark::Fedora),
+    ("CentOS", OsMark::Centos),
+    ("RHEL", OsMark::Rhel),
+    ("Rocky", OsMark::Rocky),
+    ("AlmaLinux", OsMark::Alma),
+    ("Arch", OsMark::Arch),
+    ("openSUSE", OsMark::Opensuse),
+    ("Alpine", OsMark::Alpine),
+    ("NixOS", OsMark::Nixos),
+];
+
+impl OsMark {
+    fn of(os: &str) -> Option<OsMark> {
+        if os.is_empty() {
+            return None;
+        }
+        Some(MARKS.iter().find(|(name, _)| os.starts_with(name)).map_or(OsMark::Linux, |(_, mark)| *mark))
+    }
 }
 
 /// How tall a bar is, or how full a meter, from 0 to 1, and its colour.
@@ -67,6 +113,7 @@ pub enum StatsKind {
     Download,
     Upload,
     Disk,
+    Os,
 }
 
 /// Adds what a server sent to what it sent before: all it keeps at first, then one sample each.
@@ -98,6 +145,7 @@ pub fn view(stats: &MachineStats) -> StatsView {
             value: percent(f64::from(latest.cpu)),
             bars: bars(&stats.samples, TONES, |sample| f64::from(sample.cpu) / 100.0),
             fill: None,
+            mark: None,
         },
         StatsRow {
             kind: StatsKind::Memory,
@@ -107,6 +155,7 @@ pub fn view(stats: &MachineStats) -> StatsView {
             value: percent(latest.memory_used as f64 / memory_total * 100.0),
             bars: bars(&stats.samples, TONES, |sample| sample.memory_used as f64 / memory_total),
             fill: None,
+            mark: None,
         },
         StatsRow {
             kind: StatsKind::Download,
@@ -116,6 +165,7 @@ pub fn view(stats: &MachineStats) -> StatsView {
             value: rate(latest.received),
             bars: bars(&stats.samples, CALM, |sample| sample.received as f64 / received_peak),
             fill: None,
+            mark: None,
         },
         StatsRow {
             kind: StatsKind::Upload,
@@ -125,6 +175,7 @@ pub fn view(stats: &MachineStats) -> StatsView {
             value: rate(latest.sent),
             bars: bars(&stats.samples, CALM, |sample| sample.sent as f64 / sent_peak),
             fill: None,
+            mark: None,
         },
         StatsRow {
             kind: StatsKind::Disk,
@@ -134,6 +185,17 @@ pub fn view(stats: &MachineStats) -> StatsView {
             value: percent(disk_share * 100.0),
             bars: Vec::new(),
             fill: Some(Bar::of(disk_share, TONES)),
+            mark: None,
+        },
+        StatsRow {
+            kind: StatsKind::Os,
+            label: "OS".into(),
+            detail: None,
+            used: None,
+            value: if stats.os.is_empty() { "Unknown".into() } else { stats.os.clone() },
+            bars: Vec::new(),
+            fill: None,
+            mark: OsMark::of(&stats.os),
         },
     ];
     StatsView { uptime: uptime(stats.uptime_secs), rows }
@@ -148,6 +210,7 @@ pub fn placeholder(value: &str) -> StatsView {
     for row in &mut view.rows {
         row.detail = None;
         row.used = None;
+        row.mark = None;
         row.value = value.to_string();
     }
     view
@@ -210,6 +273,7 @@ mod tests {
             disk_used: 9_663_676_416,
             disk_total: 26_306_674_688,
             uptime_secs: 2 * 86_400 + 10 * 3600 + 120,
+            os: "Ubuntu 26.04".into(),
             every_secs: 3.0,
             samples,
         }
@@ -232,9 +296,11 @@ mod tests {
                 ("Download", None, None, "1.4 KB/s"),
                 ("Upload", None, None, "285 B/s"),
                 ("Disk", Some("26.3 GB"), Some("9.7 GB"), "37%"),
+                ("OS", None, None, "Ubuntu 26.04"),
             ]
         );
         assert_eq!(view.rows[4].fill, Some(Bar { height: 0.36734694, tone: Tone::Success }));
+        assert_eq!((view.rows[5].bars.len(), view.rows[5].fill, view.rows[5].mark), (0, None, Some(OsMark::Ubuntu)));
     }
 
     #[test]
@@ -271,6 +337,7 @@ mod tests {
                 ("Download", None, "Loading"),
                 ("Upload", None, "Loading"),
                 ("Disk", None, "Loading"),
+                ("OS", None, "Loading"),
             ]
         );
         assert!(
@@ -294,6 +361,19 @@ mod tests {
         assert_eq!(bytes(999_653_638_144, STEP), "1.0 TB");
         assert_eq!(bytes(999, STEP), "999 B");
         assert_eq!(bytes(17_179_869_184, MEMORY_STEP), "16.0 GB");
+    }
+
+    #[test]
+    fn a_system_reads_with_its_mark_or_unknown_from_a_server_too_old_to_name_it() {
+        let os = |name: &str| {
+            let row = view(&MachineStats { os: name.into(), ..MachineStats::default() }).rows.pop().unwrap();
+            (row.value, row.mark)
+        };
+        assert_eq!(os("macOS 27.2"), ("macOS 27.2".into(), Some(OsMark::Macos)));
+        assert_eq!(os("Ubuntu 26.04"), ("Ubuntu 26.04".into(), Some(OsMark::Ubuntu)));
+        assert_eq!(os("RHEL 9.4"), ("RHEL 9.4".into(), Some(OsMark::Rhel)));
+        assert_eq!(os("Kali 2025.1"), ("Kali 2025.1".into(), Some(OsMark::Linux)));
+        assert_eq!(os(""), ("Unknown".into(), None));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// What a server's machine does: how long it has been up, then its CPU, memory and traffic over
-/// the last minutes as bars and how full its disk is, scrolling where the window is too short. It
-/// follows the machine while it is shown.
+/// the last minutes as bars, how full its disk is and its system, scrolling where the window is too
+/// short. It follows the machine while it is shown.
 struct ServerStatsCard: View {
     static let width: CGFloat = 300
     static let edge: CGFloat = 14
@@ -184,7 +184,7 @@ struct ServerStatsRows: View {
 }
 
 /// A part of the machine: its symbol, its name and amounts, how much it is now, and under them the
-/// last minutes as bars or how full it is.
+/// last minutes as bars or how full it is. The system has neither, and its mark before its value.
 struct ServerStatsRow: View {
     private static let symbolGap: CGFloat = 5
     /// Between a part's name and its chart, so that they read as one. iOS's larger text needs more.
@@ -214,6 +214,11 @@ struct ServerStatsRow: View {
                     .padding(.trailing, Self.symbolGap)
                 label
                 Spacer(minLength: 8)
+                if let mark {
+                    Image(mark, size: Self.symbolSize)
+                        .foregroundStyle(Color.themeForeground)
+                        .padding(.trailing, Self.symbolGap)
+                }
                 value
                     .fontWeight(.medium)
             }
@@ -223,7 +228,7 @@ struct ServerStatsRow: View {
             if let fill = row.fill {
                 LimitPill(usedPercent: fill.height * 100, color: fill.tone.color)
                     .padding(.top, Self.meterGap - Self.chartGap)
-            } else {
+            } else if !row.bars.isEmpty {
                 StatsBars(bars: row.bars)
             }
         }
@@ -233,8 +238,9 @@ struct ServerStatsRow: View {
     /// How tall it is when its line is `line` tall.
     static func height(of row: ServerStats.Row, line: CGFloat) -> CGFloat {
         let text = max(line, scaled(symbolSize.rawValue))
-        guard row.fill != nil else { return text + chartGap + StatsBars.height }
-        return text + meterGap + LimitPill.height
+        if row.fill != nil { return text + meterGap + LimitPill.height }
+        guard !row.bars.isEmpty else { return text }
+        return text + chartGap + StatsBars.height
     }
     #endif
 
@@ -256,6 +262,26 @@ struct ServerStatsRow: View {
         case .download: .arrowDown
         case .upload: .arrowUp
         case .disk: .hardDrive
+        case .os: .monitor
+        }
+    }
+
+    private var mark: Symbol? {
+        switch row.mark {
+        case .macos: .macOS
+        case .ubuntu: .ubuntu
+        case .debian: .debian
+        case .fedora: .fedora
+        case .centos: .centOS
+        case .rhel: .redHat
+        case .rocky: .rockyLinux
+        case .alma: .almaLinux
+        case .arch: .archLinux
+        case .opensuse: .openSUSE
+        case .alpine: .alpineLinux
+        case .nixos: .nixOS
+        case .linux: .linux
+        case nil: nil
         }
     }
 }

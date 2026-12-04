@@ -133,7 +133,7 @@ private val chartGap = 8.dp
 /** A meter is a thin line, so it stands further from its name than a chart's bars do. */
 private val meterGap = chartGap + 4.dp
 
-/** A part of the machine: its symbol, its name and amounts, how much it is now, and under them the last minutes as bars or how full it is. */
+/** A part of the machine: its symbol, its name and amounts, how much it is now, and under them the last minutes as bars or how full it is. The system has neither, and its mark before its value. */
 @Composable
 fun ServerStatsRow(row: ServerStats.Row, modifier: Modifier = Modifier) {
     val colors = Theme.colors
@@ -142,12 +142,13 @@ fun ServerStatsRow(row: ServerStats.Row, modifier: Modifier = Modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Icon(row.symbol, IconSize.Md, Modifier.padding(end = symbolGap), color = colors.mutedForeground)
             Text(label(row, colors.mutedForeground, colors.mutedStrongerForeground), Modifier.weight(1f).padding(end = 8.dp), style = style, maxLines = 1)
+            row.markSymbol?.let { Icon(it, IconSize.Md, Modifier.padding(end = symbolGap), color = colors.foreground) }
             Text(value(row, colors.mutedForeground, colors.mutedStrongerForeground, colors.foreground), style = Theme.uiDigits(rowText, FontWeight.Medium), maxLines = 1)
         }
         val fill = row.fill
         if (fill != null) {
             LimitBar(fill.height * 100, fill.tone, Modifier.padding(top = meterGap - chartGap))
-        } else {
+        } else if (row.bars.isNotEmpty()) {
             StatsBars(row.bars)
         }
     }
@@ -183,6 +184,25 @@ private val ServerStats.Row.symbol: Symbol
         ServerStats.Row.Kind.Download -> Symbol.ArrowDown
         ServerStats.Row.Kind.Upload -> Symbol.ArrowUp
         ServerStats.Row.Kind.Disk -> Symbol.HardDrive
+        ServerStats.Row.Kind.Os -> Symbol.Monitor
+    }
+
+private val ServerStats.Row.markSymbol: Symbol?
+    get() = when (mark) {
+        ServerStats.Row.Mark.Macos -> Symbol.MacOS
+        ServerStats.Row.Mark.Ubuntu -> Symbol.Ubuntu
+        ServerStats.Row.Mark.Debian -> Symbol.Debian
+        ServerStats.Row.Mark.Fedora -> Symbol.Fedora
+        ServerStats.Row.Mark.CentOS -> Symbol.CentOS
+        ServerStats.Row.Mark.RedHat -> Symbol.RedHat
+        ServerStats.Row.Mark.RockyLinux -> Symbol.RockyLinux
+        ServerStats.Row.Mark.AlmaLinux -> Symbol.AlmaLinux
+        ServerStats.Row.Mark.ArchLinux -> Symbol.ArchLinux
+        ServerStats.Row.Mark.OpenSUSE -> Symbol.OpenSUSE
+        ServerStats.Row.Mark.AlpineLinux -> Symbol.AlpineLinux
+        ServerStats.Row.Mark.NixOS -> Symbol.NixOS
+        ServerStats.Row.Mark.Linux -> Symbol.Linux
+        null -> null
     }
 
 private const val BARS_HEIGHT = 12
