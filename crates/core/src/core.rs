@@ -5648,14 +5648,15 @@ impl Core {
         }
     }
 
-    /// What the agent was last seen doing, until the server says what it does now.
-    fn last_activity(&self, server_id: &str, thread_id: &str) -> Option<Activity> {
+    /// What the agent was last seen doing, until the server says what it does now. `streamed` when
+    /// the thread's stream is caught up, which then has the last word.
+    fn last_activity(&self, server_id: &str, thread_id: &str, streamed: bool) -> Option<Activity> {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id)?;
         let thread = server.threads.get(thread_id)?;
         Some(if server.removed {
             Activity::default()
         } else {
-            restored_activity(thread, self.cache.activity(thread_id))
+            restored_activity(thread, self.cache.activity(thread_id), streamed)
         })
     }
 
@@ -5663,8 +5664,8 @@ impl Core {
     /// first so that the client shows them with the rows, not a moment after.
     fn open_thread(&mut self, server_id: &str, thread_id: &str) -> Result<(), String> {
         let place = self.places.get(&(thread_id.to_string(), None)).map(|place| place.seq);
-        if self.open.contains_key(thread_id) {
-            let activity = self.last_activity(server_id, thread_id);
+        if let Some(streamed) = self.open.get(thread_id).map(|open| open.live) {
+            let activity = self.last_activity(server_id, thread_id, streamed);
             let open = self.open.get_mut(thread_id).ok_or("The thread closed.")?;
             open.left = None;
             if let Some(seq) = place {
@@ -5686,7 +5687,8 @@ impl Core {
             self.emit(Event::Live { thread_id: thread_id.to_string(), live });
             return Ok(());
         }
-        let activity = self.last_activity(server_id, thread_id);
+        let streamed = self.followed.get(thread_id).is_some_and(|followed| followed.live);
+        let activity = self.last_activity(server_id, thread_id, streamed);
         let server =
             self.servers.iter().find(|server| server.device.public_key == server_id).ok_or("That server is gone.")?;
         let thread = server.threads.get(thread_id).cloned();
@@ -6120,9 +6122,13 @@ fn reply(sink: &EventSink, id: u64, result: Result<Value, String>) {
     sink(Event::Reply { id, ok, value });
 }
 
-/// What to show before the server answers. The cached activity dates from when the thread was
-/// last open here, so the thread's flags, which the list keeps current, have the last word.
-fn restored_activity(thread: &Thread, cached: Option<Activity>) -> Activity {
+/// What to show before the server answers. A thread whose stream is caught up has its latest
+/// activity cached, which the list, a separate stream, may still be behind. Otherwise the cached
+/// activity dates from when the thread was last open here, and the thread's flags have the last word.
+fn restored_activity(thread: &Thread, cached: Option<Activity>, streamed: bool) -> Activity {
+    if streamed {
+        return cached.unwrap_or_default();
+    }
     if !thread.running && !thread.monitoring {
         return Activity { context: cached.and_then(|cached| cached.context), ..Activity::default() };
     }
@@ -6439,7 +6445,7 @@ mod tests {
         let context = Some(motile_protocol::wire::ContextUsed { tokens: 15_040, window: Some(258_400) });
         let cached = Activity { running: true, started_at: Some(5.0), context, ..Activity::default() };
         assert_eq!(
-            restored_activity(&thread(false, false, false), Some(cached)),
+            restored_activity(&thread(false, false, false), Some(cached), false),
             Activity { context, ..Activity::default() }
         );
     }
@@ -6448,14 +6454,23 @@ mod tests {
     fn a_working_thread_restores_its_start_and_the_approval_still_waiting() {
         let cached =
             Activity { running: true, started_at: Some(5.0), approvals: vec![approval()], ..Activity::default() };
-        let restored = restored_activity(&thread(true, false, true), Some(cached.clone()));
+        let restored = restored_activity(&thread(true, false, true), Some(cached.clone()), false);
         assert_eq!(restored, cached);
+    }
+
+    #[test]
+    fn a_caught_up_stream_that_saw_the_turn_end_outweighs_a_list_still_saying_it_runs() {
+        let ended = Activity {
+            context: Some(motile_protocol::wire::ContextUsed { tokens: 9, window: None }),
+            ..Activity::default()
+        };
+        assert_eq!(restored_activity(&thread(true, false, false), Some(ended.clone()), true), ended);
     }
 
     #[test]
     fn an_approval_answered_since_no_longer_waits() {
         let cached = Activity { running: true, approvals: vec![approval()], ..Activity::default() };
-        assert!(restored_activity(&thread(true, false, false), Some(cached)).approvals.is_empty());
+        assert!(restored_activity(&thread(true, false, false), Some(cached), false).approvals.is_empty());
     }
 
     #[test]
@@ -6509,7 +6524,7 @@ mod tests {
 
     #[test]
     fn a_monitoring_thread_never_opened_here_restores_from_its_flags() {
-        let restored = restored_activity(&thread(false, true, false), None);
+        let restored = restored_activity(&thread(false, true, false), None, false);
         assert_eq!(restored, Activity { monitoring: true, ..Activity::default() });
     }
 }
