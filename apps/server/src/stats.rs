@@ -59,6 +59,7 @@ fn sample(stats: &watch::Sender<MachineStats>, home: &Path) {
     let mut networks = Networks::new_with_refreshed_list().ok();
     let mut disks = Disks::new_with_refreshed_list().ok();
     system.refresh_cpu_usage();
+    let os = os();
     let mut samples = VecDeque::with_capacity(KEPT);
     let mut last = Instant::now();
     loop {
@@ -80,9 +81,34 @@ fn sample(stats: &watch::Sender<MachineStats>, home: &Path) {
             disk_used,
             disk_total,
             uptime_secs: System::uptime().unwrap_or_default(),
+            os: os.clone(),
             every_secs: EVERY.as_secs_f64(),
             samples: samples.iter().copied().collect(),
         });
+    }
+}
+
+/// Short, as the machine's own settings name it: "macOS 27.2", "Ubuntu 26.04".
+fn os() -> String {
+    let name = if cfg!(target_os = "macos") { Ok("macOS".to_string()) } else { System::name() };
+    short_os(&name.unwrap_or_default(), System::os_version().ok().as_deref())
+}
+
+/// Linux's name as people say it, and no version where it only counts the days of a rolling one.
+const SHORT_NAMES: [(&str, &str); 4] = [
+    ("Debian GNU/Linux", "Debian"),
+    ("Fedora Linux", "Fedora"),
+    ("Red Hat Enterprise Linux", "RHEL"),
+    ("Alpine Linux", "Alpine"),
+];
+const ROLLING: [&str; 1] = ["openSUSE Tumbleweed"];
+
+fn short_os(name: &str, version: Option<&str>) -> String {
+    let name = SHORT_NAMES.iter().find(|(long, _)| *long == name).map_or(name, |(_, short)| short);
+    let name = name.trim_end_matches(" GNU/Linux");
+    match version {
+        Some(version) if !name.is_empty() && !ROLLING.contains(&name) => format!("{name} {version}"),
+        _ => name.to_string(),
     }
 }
 
@@ -124,7 +150,19 @@ fn disk_of(disks: &mut Disks, home: &Path) -> Option<(u64, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::counts;
+    use super::{counts, short_os};
+
+    #[test]
+    fn a_system_is_named_short() {
+        assert_eq!(short_os("macOS", Some("27.2")), "macOS 27.2");
+        assert_eq!(short_os("Ubuntu", Some("26.04")), "Ubuntu 26.04");
+        assert_eq!(short_os("Debian GNU/Linux", Some("12")), "Debian 12");
+        assert_eq!(short_os("Red Hat Enterprise Linux", Some("9.4")), "RHEL 9.4");
+        assert_eq!(short_os("Kali GNU/Linux", Some("2025.1")), "Kali 2025.1");
+        assert_eq!(short_os("openSUSE Tumbleweed", Some("20261201")), "openSUSE Tumbleweed");
+        assert_eq!(short_os("Arch Linux", None), "Arch Linux");
+        assert_eq!(short_os("", Some("1")), "");
+    }
 
     #[test]
     fn only_the_interfaces_that_carry_traffic_once_count() {

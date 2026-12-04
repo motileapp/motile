@@ -2119,7 +2119,12 @@ struct ServerStats: Equatable {
 
     struct Row: Equatable, Identifiable {
         enum Kind: String {
-            case cpu, memory, download, upload, disk
+            case cpu, memory, download, upload, disk, os
+        }
+
+        /// The system whose mark goes before the value.
+        enum Mark: String {
+            case macos, ubuntu, debian, fedora, centos, rhel, rocky, alma, arch, opensuse, alpine, nixos, linux
         }
 
         let kind: Kind
@@ -2132,6 +2137,7 @@ struct ServerStats: Equatable {
         /// The newest last.
         let bars: [Bar]
         let fill: Bar?
+        let mark: Mark?
 
         var id: String { kind.rawValue }
 
@@ -2143,6 +2149,7 @@ struct ServerStats: Equatable {
             value = json.string("value")
             bars = json.objects("bars").map(Bar.init(json:))
             fill = json.object("fill").map(Bar.init(json:))
+            mark = json.optionalString("mark").flatMap(Mark.init(rawValue:))
         }
     }
 

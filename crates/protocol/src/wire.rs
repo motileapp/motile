@@ -3094,6 +3094,9 @@ pub struct MachineStats {
     pub disk_used: u64,
     pub disk_total: u64,
     pub uptime_secs: u64,
+    /// Its system and version: "macOS 27.2", "Ubuntu 26.04".
+    #[serde(default)]
+    pub os: String,
     /// How many seconds apart the samples are.
     pub every_secs: f64,
     pub samples: Vec<StatsSample>,
