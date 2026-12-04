@@ -80,15 +80,17 @@ struct ComposerTextView: UIViewRepresentable {
             context.coordinator.pressed = pressed
             DispatchQueue.main.async { view.becomeFirstResponder() }
         }
+        if view.written != text {
+            view.text = text
+            context.coordinator.chipify(atEnd: true)
+            view.showPlaceholder()
+            context.coordinator.measure()
+        }
         if let pick = skills?.pick, pick.id != context.coordinator.picked {
             context.coordinator.picked = pick.id
-            context.coordinator.put(pick)
+            // Out of the view update, so that the text and the height it writes are taken.
+            DispatchQueue.main.async { context.coordinator.put(pick) }
         }
-        guard view.written != text else { return }
-        view.text = text
-        context.coordinator.chipify(atEnd: true)
-        view.showPlaceholder()
-        context.coordinator.measure()
     }
 
     /// Takes the width it is given: a text view that doesn't scroll asks for its text on one line.
