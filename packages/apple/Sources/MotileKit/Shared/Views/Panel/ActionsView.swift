@@ -143,9 +143,9 @@ private struct ActionRunListRow: View {
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
                         HStack(spacing: 0) {
-                            RunFact(symbol: .calendar, text: ActionsTime.ago(row.at))
-                            Spacer(minLength: 24)
                             RunFact(symbol: .timer, text: row.duration)
+                            Spacer(minLength: 24)
+                            RunFact(symbol: .calendar, text: ActionsTime.ago(row.at))
                         }
                         .padding(.top, 3)
                     }
