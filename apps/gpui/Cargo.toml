@@ -89,6 +89,26 @@ gpui-pre-wgpu = "=0.3.9"
 strip = true
 lto = "thin"
 
+# What the tests paint, encode and highlight, optimized in debug builds too.
+[profile.dev.package]
+tiny-skia.opt-level = 3
+tiny-skia-path.opt-level = 3
+png.opt-level = 3
+fdeflate.opt-level = 3
+miniz_oxide.opt-level = 3
+crc32fast.opt-level = 3
+flate2.opt-level = 3
+image.opt-level = 3
+zune-jpeg.opt-level = 3
+image-webp.opt-level = 3
+resvg.opt-level = 3
+usvg.opt-level = 3
+ttf-parser.opt-level = 3
+harfrust.opt-level = 3
+syntect.opt-level = 3
+fancy-regex.opt-level = 3
+regex-automata.opt-level = 3
+
 # Partial redraws on Linux, presented with damage, and painting scaled, for a lifted copy. Applied
 # by scripts/patch-crates.sh.
 [patch.crates-io]

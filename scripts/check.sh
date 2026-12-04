@@ -27,6 +27,10 @@ step() {
 database() {
     [ -n "${DATABASE_URL:-}" ] && return
     if command -v docker >/dev/null; then
+        # Stopped again at the end if this started it: the port is one for the whole machine.
+        if [ -z "$(docker compose ps -q --status running postgres)" ]; then
+            trap 'docker compose stop postgres >/dev/null 2>&1' EXIT
+        fi
         step docker compose up -d --wait postgres
         export DATABASE_URL=postgres://motile:motile@localhost:5435/motile
         return
@@ -49,7 +53,11 @@ if touches "$shared|^apps/(server|auth|gateway)/|^scripts/fake-|^Cargo\.(toml|lo
     database
     step cargo fmt --all --check
     step cargo clippy --workspace --all-targets -- -D warnings
-    step cargo test --workspace
+    if command -v cargo-nextest >/dev/null; then
+        step cargo nextest run --workspace --no-fail-fast
+    else
+        step cargo test --workspace
+    fi
     step cargo run -q -p motile-core --example compare_frames -- crates/core/fixtures/frames/mac crates/core/fixtures/frames/mac
     step cargo run -q -p motile-core --example compare_frames -- crates/core/fixtures/frames/ios crates/core/fixtures/frames/ios --mobile
 fi
@@ -76,7 +84,7 @@ if touches "$shared|^packages/apple/|^apps/(macos|ios)/"; then
     ran+=(apple)
     step packages/apple/scripts/check-ui.sh
     if [ "$(uname)" = Darwin ]; then
-        step cargo build --release -p motile-core --lib
+        step apps/macos/scripts/build-core.sh
         (cd apps/macos && step swift build --target Motile)
         step swift test --package-path packages/apple
     fi

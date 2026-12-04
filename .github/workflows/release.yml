@@ -137,9 +137,12 @@ jobs:
         run: |
           rustup update stable --no-self-update && rustup default stable
           rustup target add aarch64-linux-android x86_64-linux-android
-          cargo install cargo-ndk --locked
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platforms;android-37.0" >/dev/null
+      - uses: taiki-e/install-action@v2
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        with:
+          tool: cargo-ndk
       - uses: Swatinem/rust-cache@v2
         if: env.ANDROID_KEYSTORE_BASE64 != ''
         with:
