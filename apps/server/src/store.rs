@@ -4,7 +4,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
 
-use motile_protocol::wire::{Access, Agent, Item, ItemKind, Media, Queued, Thread, ThreadParent, Tokens, UsageBucket};
+use motile_protocol::link::LinkRequest;
+use motile_protocol::wire::{
+    Access, Agent, Item, ItemKind, Media, Queued, Thread, ThreadAt, ThreadParent, Tokens, UsageBucket,
+};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::agents::ModelUsage;
@@ -43,6 +46,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0031_working_positions.sql"),
     include_str!("../migrations/0032_side_chats.sql"),
     include_str!("../migrations/0033_worktree_setup_due.sql"),
+    include_str!("../migrations/0034_links.sql"),
 ];
 
 pub struct Store {
@@ -114,6 +118,8 @@ pub struct StoredThread {
     /// The thread whose agent started this one, with start_agent or create_thread, which never
     /// changes. The user's threads have none, wherever they sit.
     pub started_by: Option<String>,
+    /// The server that thread is on, by key, when it is another one, linked to this one.
+    pub started_on: Option<String>,
 }
 
 /// An agent and the folder it keeps its sessions in. Accounts that share one take over each
@@ -221,9 +227,10 @@ impl Store {
                                   created_at, updated_at, done_at, needs_approval, turn_ended_at, position,
                                   worktree_branch, worktree_base, pull_request, watching, running, monitoring,
                                   interruption, agent_account, parent_thread, parent_tool, reports, snoozed_until,
-                                  woke_at, started_by, working_position, parent_side, worktree_setup_due)
+                                  woke_at, started_by, working_position, parent_side, worktree_setup_due, parent_server,
+                                  started_on, moved_to, moved_from)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32)
+                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)
              ON CONFLICT(id) DO UPDATE SET
                  title = excluded.title,
                  title_source = excluded.title_source,
@@ -248,7 +255,8 @@ impl Store {
                  parent_tool = excluded.parent_tool,
                  reports = excluded.reports,
                  snoozed_until = excluded.snoozed_until,
-                 woke_at = excluded.woke_at",
+                 woke_at = excluded.woke_at,
+                 moved_to = excluded.moved_to",
             params![
                 thread.id,
                 thread.title,
@@ -282,6 +290,10 @@ impl Store {
                 thread.working_position,
                 thread.parent.as_ref().is_some_and(|parent| parent.side),
                 stored.worktree.as_ref().is_some_and(|worktree| worktree.setup_due),
+                thread.parent.as_ref().and_then(|parent| parent.server.as_ref()),
+                stored.started_on,
+                thread.moved_to.as_ref().and_then(|at| serde_json::to_string(at).ok()),
+                thread.moved_from.as_ref().and_then(|at| serde_json::to_string(at).ok()),
             ],
         )?;
         Ok(())
@@ -871,6 +883,33 @@ impl Store {
         )?;
         Ok(())
     }
+
+    /// Keeps a request for `server` until it reaches it.
+    pub fn save_link_notice(&self, server: &str, request: &LinkRequest) -> rusqlite::Result<()> {
+        let request = serde_json::to_string(request).unwrap_or_default();
+        self.connection().execute(
+            "INSERT INTO link_notices (server, request, created_at) VALUES (?1, ?2, ?3)",
+            params![server, request, motile_protocol::now()],
+        )?;
+        Ok(())
+    }
+
+    /// The requests that wait to reach other servers, oldest first, each with its id and server.
+    pub fn link_notices(&self) -> rusqlite::Result<Vec<(i64, String, LinkRequest)>> {
+        let connection = self.connection();
+        let mut statement = connection.prepare("SELECT id, server, request FROM link_notices ORDER BY id")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?)))?;
+        let rows = rows.collect::<rusqlite::Result<Vec<(i64, String, String)>>>()?;
+        let read = rows
+            .into_iter()
+            .filter_map(|(id, server, request)| Some((id, server, serde_json::from_str(&request).ok()?)));
+        Ok(read.collect())
+    }
+
+    pub fn forget_link_notice(&self, id: i64) -> rusqlite::Result<()> {
+        self.connection().execute("DELETE FROM link_notices WHERE id = ?1", [id])?;
+        Ok(())
+    }
 }
 
 /// The threads, with `filter` after their `WHERE` and `tail` after it, each with the change that
@@ -890,7 +929,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 t.pull_request, t.watching, t.running, t.monitoring, t.interruption, t.agent_account, t.change,
                 t.parent_thread, t.parent_tool, t.reports, t.snoozed_until, t.woke_at,
                 t.started_by, COALESCE(NULLIF(t.working_position, 0), t.created_at), t.parent_side,
-                t.worktree_setup_due
+                t.worktree_setup_due, t.parent_server, t.started_on, t.moved_to, t.moved_from
          FROM threads t
          {filter}
          {tail}"
@@ -903,6 +942,10 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
         let interruption: Option<String> = row.get(24)?;
         let change: i64 = row.get(26)?;
         let parent: Option<String> = row.get(27)?;
+        let at = |index| -> rusqlite::Result<Option<ThreadAt>> {
+            let json: Option<String> = row.get(index)?;
+            Ok(json.and_then(|json| serde_json::from_str(&json).ok()))
+        };
         let stored = StoredThread {
             thread: Thread {
                 id: row.get(0)?,
@@ -933,9 +976,12 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 interruption: interruption.and_then(|json| serde_json::from_str(&json).ok()),
                 parent: parent.map(|thread_id| ThreadParent {
                     thread_id,
+                    server: row.get(36).ok().flatten(),
                     tool_id: row.get(28).ok().flatten(),
                     side: row.get(34).unwrap_or(false),
                 }),
+                moved_to: at(38)?,
+                moved_from: at(39)?,
                 terminals: Vec::new(),
                 rev: rev as u64,
             },
@@ -948,6 +994,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
             },
             reports: row.get(29)?,
             started_by: row.get(32)?,
+            started_on: row.get(37)?,
         };
         Ok((stored, change as u64))
     })?;

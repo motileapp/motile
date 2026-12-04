@@ -54,6 +54,13 @@ reply made up on the spot instead:
   and finish a step every FAKE_AGENT_STEP seconds, and the last one fails.
 - "ask another account": a turn that starts Codex through your server's `motile` MCP server to
   look over greet.py, waits for it, and says what it found.
+- "ask another server": a turn that lists the account's servers with `list_servers`, starts an agent
+  that looks over greet.py on the first one this server links to, waits for it, and says what it found.
+- "list the other server's projects": a turn that lists the projects of the first other server.
+- "ask an unlinked server": a turn that lists the projects of the first server this one doesn't link
+  to, which has the user asked to link them first.
+- "move to the other server": a turn that asks to move its thread to the first other server with
+  `move_thread`, and ends.
 - "ask agents in the background": a turn that starts two agents through it, Codex and Claude Code,
   and ends. Told one finished, it says what that one found.
 - "ask three agents": the same with a third agent, which fails.
@@ -603,6 +610,10 @@ def title_answer():
         title = "Review greet.py With Codex"
     if "ask agents in the background" in message:
         title = "Review in the Background"
+    if "ask another server" in message:
+        title = "Review greet.py on Another Server"
+    if "move to the other server" in message:
+        title = "Move to the Other Server"
     if "ask three agents" in message:
         title = "Three Agents at Once"
     if "ask sixty agents" in message:
@@ -1002,6 +1013,70 @@ def ask_another_account():
     turn.done()
 
 
+def other_servers(turn):
+    """The account's servers but this one, as `list_servers` lists them."""
+    listed = call_motile(turn, "list_servers", {}).get("servers", [])
+    return [server for server in listed if not server.get("this")]
+
+
+def ask_another_server():
+    turn = Turn("00000000-0000-4000-8000-0000000a5e7e")
+    linked = [server for server in other_servers(turn) if server.get("linked")]
+    if not linked:
+        turn.text("This server doesn't link to any other.")
+        return turn.done()
+    name = linked[0]["name"]
+    turn.text(f"I'll have an agent on {name} look over `greet.py`.")
+    found = call_motile(turn, "start_agent", {
+        "prompt": "Look over greet.py and say what you would change.", "title": "Review greet.py",
+        "server": name, "wait": True})
+    turn.text(f"The agent on {name} looked it over: {found.get('reply', found.get('error', ''))}")
+    turn.done()
+
+
+def list_the_other_servers_projects():
+    turn = Turn("00000000-0000-4000-8000-0000000a5e7f")
+    others = other_servers(turn)
+    if not others:
+        turn.text("Your account has no other server.")
+        return turn.done()
+    listed = call_motile(turn, "list_projects", {"server": others[0]["name"]})
+    names = ", ".join(project["name"] for project in listed.get("projects", [])) or listed.get("error", "none")
+    turn.text(f"{others[0]['name']} has these projects: {names}.")
+    turn.done()
+
+
+def ask_an_unlinked_server():
+    turn = Turn("00000000-0000-4000-8000-0000000a5e80")
+    unlinked = [server for server in other_servers(turn) if not server.get("linked")]
+    if not unlinked:
+        turn.text("This server links to every other already.")
+        return turn.done()
+    name = unlinked[0]["name"]
+    listed = call_motile(turn, "list_projects", {"server": name})
+    if "error" in listed:
+        turn.text(f"I couldn't reach {name}: {listed['error']}")
+    else:
+        names = ", ".join(project["name"] for project in listed.get("projects", []))
+        turn.text(f"{name} has these projects: {names}.")
+    turn.done()
+
+
+def move_to_the_other_server():
+    turn = Turn("00000000-0000-4000-8000-0000000a5e81")
+    others = other_servers(turn)
+    if not others:
+        turn.text("Your account has no other server.")
+        return turn.done()
+    name = others[0]["name"]
+    moved = call_motile(turn, "move_thread", {"server": name, "reason": f"{name} has the GPU the tests need."})
+    if "error" in moved:
+        turn.text(f"I'll stay here: {moved['error']}")
+    else:
+        turn.text(f"I'll go on on {name}.")
+    turn.done()
+
+
 def ask_agents_in_the_background():
     start_agents_in_the_background(Turn("00000000-0000-4000-8000-0000000ba6c0"))
 
@@ -1107,15 +1182,17 @@ def hear_from_an_agent():
     said = message_of(prompt_now[0])
     named = re.match(r'Agent "(.*?)" \((\S+?),', said)
     title, child = (named.group(1), named.group(2)) if named else ("", "")
+    on = re.search(r'give `server` "(.*?)"', said)
+    elsewhere = {"server": on.group(1)} if on else {}
     if ") failed: " in said or "was stopped before it finished" in said:
         turn.text(f"{title} didn't finish. I'll carry on without it.")
     elif " waits for this to be allowed:\n" in said:
         approval = re.search(r"approval_id (\S+), ", said)
-        call_motile(turn, "approve_agent", {"id": child, "approval_id": approval.group(1), "allow": True})
+        call_motile(turn, "approve_agent", {"id": child, "approval_id": approval.group(1), "allow": True, **elsewhere})
         turn.text(f"I allowed what {title} asked.")
     elif " asks:\n" in said:
         question = re.search(r"- (.*?)(?: Options:|$)", said, re.M)
-        call_motile(turn, "answer_agent", {"id": child, "answers": {question.group(1): "Blue"}})
+        call_motile(turn, "answer_agent", {"id": child, "answers": {question.group(1): "Blue"}, **elsewhere})
         turn.text(f"I told {title} to make it blue.")
     else:
         reply = said.split("Its reply:\n\n", 1)[-1] if "Its reply:" in said else said
@@ -1980,6 +2057,10 @@ SCRIPTED = {
     "show a broken ui": show_a_broken_ui,
     "can't draw all of what you showed": fix_the_ui,
     "ask another account": ask_another_account,
+    "ask another server": ask_another_server,
+    "list the other server's projects": list_the_other_servers_projects,
+    "ask an unlinked server": ask_an_unlinked_server,
+    "move to the other server": move_to_the_other_server,
     "ask agents in the background": ask_agents_in_the_background,
     "ask three agents": ask_three_agents,
     "ask sixty agents": ask_sixty_agents,

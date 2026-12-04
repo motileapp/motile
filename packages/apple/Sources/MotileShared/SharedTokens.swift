@@ -73,6 +73,7 @@ public enum SharedTokens {
     public static let borderComposer: (light: UInt32, dark: UInt32) = (0xeaecf0, 0x1a1b21)
     public static let borderComposerStronger: (light: UInt32, dark: UInt32) = (0xdfe2e8, 0x26272d)
     public static let borderAccent: (light: UInt32, dark: UInt32) = (0xd9dce5, 0x25262c)
+    public static let canvasDot: (light: UInt32, dark: UInt32) = (0xd3d6dd, 0x25272e)
     public static let ring: (light: UInt32, dark: UInt32) = (0x22242b, 0xd0d2d9)
     public static let overlay: (light: UInt32, dark: UInt32) = (0x000000, 0x000000)
     public static let shadow: (light: UInt32, dark: UInt32) = (0x000000, 0x000000)

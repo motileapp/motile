@@ -957,6 +957,7 @@ mod tests {
             worktree: None,
             reports: false,
             started_by: started_by.map(str::to_string),
+            started_on: None,
         }
     }
 

@@ -522,9 +522,20 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             val thread = store.selectedThread
             val find = if (thread == null || store.shownAgent != null) emptyList() else listOf(
                 PanelItem("find", "Search in thread", thread.title, PanelIcon.Glyph(Symbol.Search)) { store.openFind() }.keyed("find.open"),
-            )
+            ) + moveItems(thread)
             return find + serverUpdates + always + settings + usage
         }
+
+    /** A move of the thread to each server it can go to; one that can't be reached is shown, and can't be chosen. */
+    private fun moveItems(thread: ThreadInfo): List<PanelItem> {
+        if (!store.canMove(thread)) return emptyList()
+        return store.moveTargets(thread.serverID).map { server ->
+            val reached = server.state == Server.State.Connected
+            PanelItem("move-${server.id}", "Move to ${server.shortName}", if (reached) thread.title else "Offline", PanelIcon.Glyph(Symbol.ArrowRightLeft)) {
+                store.chooseMove(thread, server.id)
+            }.apply { off = !reached }
+        }
+    }
 
     private companion object {
         val repoName = Regex("""[\w.-]+/[\w.-]+""")

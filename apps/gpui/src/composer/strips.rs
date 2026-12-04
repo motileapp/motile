@@ -10,7 +10,8 @@ use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Children;
-use motile_core::render::rows::Waiting;
+use motile_core::render::rows::{AskCard, Waiting};
+use motile_protocol::link::BOTH_WAYS;
 use motile_protocol::wire::{Branch, Interruption};
 
 use crate::composer::questions::questions;
@@ -373,10 +374,10 @@ const TARGET_HEIGHT: f32 = theme::CODE_LINE_HEIGHT * 8. + TARGET_INSET_VERTICAL 
 /// The tool call the agent waits with, above the composer: it is allowed or refused, and one
 /// that asks questions is answered. The calls behind it wait their turn.
 pub fn waiting_strip(store: &Entity<Store>, approval: &Waiting, count: usize, room: StripRoom, cx: &App) -> Div {
-    let content = if approval.questions.is_empty() {
-        waiting_call(store, approval, count, room, cx)
-    } else {
-        div().p(px(PADDING)).child(questions(store, approval, room, cx))
+    let content = match &approval.card {
+        Some(card) => ask_card(store, approval, card, count, cx),
+        None if approval.questions.is_empty() => waiting_call(store, approval, count, room, cx),
+        None => div().p(px(PADDING)).child(questions(store, approval, room, cx)),
     };
     strip(true, None, cx).child(div().w_full().min_w_0().text_size(TextSize::Xs).child(content))
 }
@@ -475,6 +476,82 @@ fn waiting_call(store: &Entity<Store>, approval: &Waiting, count: usize, room: S
                         }),
                 ),
         )
+}
+
+/// The agent asks to link its server to another, or to move its thread there: what it is for, and
+/// the ways to answer. A link is made both ways or one; a move links the servers first when it must.
+fn ask_card(store: &Entity<Store>, approval: &Waiting, card: &AskCard, count: usize, cx: &App) -> Div {
+    let c = colors(cx);
+    let place = (count > 1).then(|| format!("1 of {count}"));
+    let symbol = match card {
+        AskCard::Link { .. } => "link",
+        AskCard::Move { .. } => "arrow-right-left",
+    };
+    let (reason, note) = match card {
+        AskCard::Link { reason, .. } => (reason.clone(), None),
+        AskCard::Move { reason, links_first, .. } => (reason.clone(), links_first.clone()),
+    };
+    let id = approval.id.clone();
+    let refuse = {
+        let (store, id) = (store.clone(), id.clone());
+        let link = matches!(card, AskCard::Link { .. });
+        ActionButton::new("refuse", approval.refuse).surface(Surface::Composer).on_click(move |_, _, cx| {
+            store.update(cx, |store, cx| {
+                match link {
+                    true => store.answer_link(&id, None),
+                    false => store.answer_move(&id, false),
+                }
+                cx.notify();
+            })
+        })
+    };
+    let mut buttons = vec![refuse];
+    match card {
+        AskCard::Link { choices, .. } => {
+            for (index, choice) in choices.iter().enumerate().rev() {
+                let (store, id, direction) = (store.clone(), id.clone(), choice.direction);
+                let symbol = if direction == BOTH_WAYS { "arrow-right-left" } else { "arrow-right" };
+                let button = ActionButton::new(SharedString::from(format!("link-{direction}")), choice.label.clone())
+                    .symbol(symbol)
+                    .help(choice.detail.clone())
+                    .surface(Surface::Composer)
+                    .when(index == 0, |button| button.variant(Variant::Warning))
+                    .on_click(move |_, _, cx| {
+                        store.update(cx, |store, cx| {
+                            store.answer_link(&id, Some(direction));
+                            cx.notify();
+                        })
+                    });
+                buttons.push(button);
+            }
+        }
+        AskCard::Move { .. } => {
+            let store = store.clone();
+            buttons.push(
+                ActionButton::new("allow", approval.allow)
+                    .variant(Variant::Warning)
+                    .surface(Surface::Composer)
+                    .on_click(move |_, _, cx| {
+                        store.update(cx, |store, cx| {
+                            store.answer_move(&id, true);
+                            cx.notify();
+                        })
+                    }),
+            );
+        }
+    }
+    let count = buttons.len();
+    let buttons = buttons.into_iter().enumerate().map(|(index, button)| button.margin(sharing(GAP, index, count)));
+    let line = |text: String, color: Hsla| div().text_size(TextSize::Xs).text_color(color).child(text);
+    div()
+        .p(px(PADDING))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .child(waiting_title(approval.title.clone(), symbol, place, cx).text_color(c.warning))
+        .when_some(reason, |card, reason| card.child(line(reason, c.foreground)))
+        .when_some(note, |card, note| card.child(line(note, c.muted_foreground)))
+        .child(div().flex().flex_wrap().justify_end().items_center().children(buttons))
 }
 
 /// The command in the colours the core gave its stretches: their start, their length and the

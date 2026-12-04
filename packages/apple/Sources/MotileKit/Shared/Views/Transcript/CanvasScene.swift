@@ -22,6 +22,8 @@ struct CanvasScene {
     let hits: [CanvasHit]
     let legend: CanvasLegend?
     let motion: CanvasMotion?
+    /// Dots under every item.
+    var grid: CanvasGrid?
 
     var size: CGSize { CGSize(width: width, height: height) }
 
@@ -34,6 +36,26 @@ struct CanvasScene {
 enum CanvasItem {
     case shape(path: CGPath, paint: CanvasPaint)
     case text(CanvasText)
+    /// A Lucide glyph's outline, already placed, filled in `color`.
+    case icon(path: CGPath, color: CanvasColor, opacity: CGFloat)
+}
+
+/// A dot of radius `r` at every (`x` + i·`spacing`, `y` + j·`spacing`) inside the scene.
+struct CanvasGrid {
+    let x: CGFloat
+    let y: CGFloat
+    let spacing: CGFloat
+    let r: CGFloat
+    let color: CanvasColor
+    let opacity: CGFloat
+}
+
+/// A blurred copy of a shape's fill, `y` points lower, under it.
+struct CanvasShadow {
+    let color: CanvasColor
+    let opacity: CGFloat
+    let y: CGFloat
+    let blur: CGFloat
 }
 
 struct CanvasPaint {
@@ -42,6 +64,7 @@ struct CanvasPaint {
     var fillOpacity: CGFloat = 1
     var stroke: CanvasStroke?
     var opacity: CGFloat = 1
+    var shadow: CanvasShadow?
 }
 
 struct CanvasStroke {
@@ -50,6 +73,8 @@ struct CanvasStroke {
     let cap: CGLineCap
     let join: CGLineJoin
     let dash: [CGFloat]
+    /// How far into the dash pattern the path starts.
+    var dashOffset: CGFloat = 0
 }
 
 struct CanvasGradient {
@@ -282,12 +307,30 @@ private struct RawScene: Decodable {
     let hits: [RawHit]?
     let legend: RawLegend?
     let motion: RawMotion?
+    let grid: RawGrid?
 
     var scene: CanvasScene {
         CanvasScene(
             width: width, height: height, baseline: baseline, label: label, items: items.compactMap(\.item),
-            hits: (hits ?? []).map(\.hit), legend: legend?.legend, motion: motion?.motion)
+            hits: (hits ?? []).map(\.hit), legend: legend?.legend, motion: motion?.motion, grid: grid?.grid)
     }
+}
+
+private struct RawGrid: Decodable {
+    let x, y, spacing, r: CGFloat
+    let color: CanvasColor
+    let opacity: CGFloat?
+
+    var grid: CanvasGrid { CanvasGrid(x: x, y: y, spacing: spacing, r: r, color: color, opacity: opacity ?? 1) }
+}
+
+private struct RawShadow: Decodable {
+    let color: CanvasColor
+    let opacity: CGFloat
+    let y: CGFloat
+    let blur: CGFloat
+
+    var shadow: CanvasShadow { CanvasShadow(color: color, opacity: opacity, y: y, blur: blur) }
 }
 
 private struct RawStroke: Decodable {
@@ -296,11 +339,12 @@ private struct RawStroke: Decodable {
     let cap: String?
     let join: String?
     let dash: [CGFloat]?
+    let dashOffset: CGFloat?
 
     var stroke: CanvasStroke {
         let cap: CGLineCap = self.cap == "round" ? .round : self.cap == "square" ? .square : .butt
         let join: CGLineJoin = self.join == "round" ? .round : self.join == "bevel" ? .bevel : .miter
-        return CanvasStroke(color: color, width: width, cap: cap, join: join, dash: dash ?? [])
+        return CanvasStroke(color: color, width: width, cap: cap, join: join, dash: dash ?? [], dashOffset: dashOffset ?? 0)
     }
 }
 
@@ -337,6 +381,9 @@ private struct RawItem: Decodable {
     let size: CGFloat?
     let weight: String?
     let color: CanvasColor?
+    let shadow: RawShadow?
+    let maxWidth: CGFloat?
+    let glyph: String?
 
     var item: CanvasItem? {
         switch kind {
@@ -352,13 +399,24 @@ private struct RawItem: Decodable {
             let box = CGRect(x: (cx ?? 0) - radius, y: (cy ?? 0) - radius, width: radius * 2, height: radius * 2)
             return shape(CGPath(ellipseIn: box, transform: nil))
         case "text": return textItem.map(CanvasItem.text)
+        case "icon": return iconItem
         default: return nil
         }
     }
 
     private func shape(_ path: CGPath) -> CanvasItem {
-        let paint = CanvasPaint(fill: fill, gradient: gradient?.gradient, fillOpacity: fillOpacity ?? 1, stroke: stroke?.stroke, opacity: opacity ?? 1)
+        let paint = CanvasPaint(
+            fill: fill, gradient: gradient?.gradient, fillOpacity: fillOpacity ?? 1, stroke: stroke?.stroke, opacity: opacity ?? 1,
+            shadow: shadow?.shadow)
         return .shape(path: path, paint: paint)
+    }
+
+    /// The glyph `size` tall, centred on (`x`, `y`), turned for drawing with y running down.
+    private var iconItem: CanvasItem? {
+        guard let glyph, let size, size > 0, let outline = PlatformImage.lucidePath(glyph, side: size) else { return nil }
+        var placed = CGAffineTransform(translationX: (x ?? 0) - size / 2, y: (y ?? 0) + size / 2).scaledBy(x: 1, y: -1)
+        guard let path = outline.copy(using: &placed) else { return nil }
+        return .icon(path: path, color: color ?? .current, opacity: opacity ?? 1)
     }
 
     private var font: CanvasFont {
@@ -376,12 +434,19 @@ private struct RawItem: Decodable {
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font.font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
         ]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+        let line = fitted(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes)), attributes: attributes)
         let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         let x = x ?? 0
         let start = anchor == "middle" ? x - advance / 2 : anchor == "end" ? x - advance : x
         return CanvasText(
             origin: CGPoint(x: start, y: y ?? 0), line: line, color: color ?? .current, opacity: opacity ?? 1)
+    }
+
+    /// The line cut short with a trailing "…" when it is wider than `maxWidth`.
+    private func fitted(_ line: CTLine, attributes: [NSAttributedString.Key: Any]) -> CTLine {
+        guard let maxWidth, CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) > maxWidth else { return line }
+        let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+        return CTLineCreateTruncatedLine(line, Double(max(0, maxWidth)), .end, ellipsis) ?? line
     }
 
     static func path(verbs: String, points: [CGFloat]) -> CGPath {

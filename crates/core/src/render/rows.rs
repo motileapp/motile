@@ -9,10 +9,11 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use motile_protocol::link::{BOTH_WAYS, LINK_ASK_TOOL, LinkAsk, MOVE_ASK_TOOL, MoveAsk, ONE_WAY};
 use motile_protocol::wire::{
     Actor, Agent, Approval, Ask, CONTINUE_PROMPT, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, PLAN_TOOL,
-    QUESTION_TOOL, Queued, ServerReason, SideChatMention, SkillMention, ToolCall, ToolStatus, TurnChanges,
-    is_pull_request_news,
+    QUESTION_TOOL, Queued, ServerReason, SideChatMention, SkillMention, Thread, ThreadAt, ToolCall, ToolStatus,
+    TurnChanges, is_pull_request_news,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -107,17 +108,25 @@ pub struct MessageSender {
     /// The message tells the agent that the thread's pull request changed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pull_request: bool,
+    /// The server the sending thread is on, when it is another one: its id, which the thread is
+    /// opened on, and its name.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub server_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub server: String,
 }
 
 impl MessageSender {
     pub fn of(by: &Actor, text: &str, first: bool) -> Self {
         match by {
-            Actor::Agent { thread_id, account, model, .. } => Self {
+            Actor::Agent { thread_id, account, model, server, .. } => Self {
                 thread_id: thread_id.clone(),
                 account: account.clone(),
                 model: model.clone(),
                 note: if first { "Started this thread".to_string() } else { String::new() },
                 pull_request: false,
+                server_id: server.clone().unwrap_or_default(),
+                server: String::new(),
             },
             Actor::Server { reason } => {
                 let pull_request = *reason == ServerReason::PullRequest || is_pull_request_news(text);
@@ -290,6 +299,12 @@ pub enum RowKind {
         duration_ms: Option<u64>,
         open: bool,
     },
+    /// The thread went on on another server, at its end, or came from one, above what it did
+    /// since. The row opens it there.
+    Moved {
+        #[serde(flatten)]
+        moved: Moved,
+    },
     /// Turns the client doesn't have yet between those above and below it, which `load_gap` fetches
     /// while the row shows. The row's item is the first below it, and its id changes as it shrinks.
     Gap,
@@ -343,6 +358,11 @@ pub struct AgentRow {
     /// The thread it works in, which the row opens. Without one, the row opens what it did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// The other server `thread` is on, by id, and its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// Where it is in the card of an open group.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<CardPlace>,
@@ -366,6 +386,8 @@ impl AgentRow {
             duration_ms: view.duration_ms,
             at,
             thread: view.thread_id,
+            server_id: view.server_id,
+            server: view.server,
             card: None,
         }
     }
@@ -408,6 +430,159 @@ pub struct HandoffLabel {
     /// The account is pinned to one of the gateway's, which a pin after the gateway's symbol says.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+}
+
+/// Where a moved thread went on, or came from, which opens it there.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Moved {
+    /// "Moved to workshop", "Moved from studio".
+    pub label: String,
+    /// It went on on the other server; else it came from there.
+    pub to: bool,
+    pub server_id: String,
+    pub server: String,
+    pub thread_id: String,
+}
+
+impl Moved {
+    pub fn new(to: bool, at: &ThreadAt, server: String) -> Self {
+        Self {
+            label: format!("Moved {} {server}", if to { "to" } else { "from" }),
+            to,
+            server_id: at.server.clone(),
+            server,
+            thread_id: at.thread_id.clone(),
+        }
+    }
+
+    /// Where the thread went on, or else where it came from.
+    pub fn of(thread: &Thread, server_name: impl Fn(&str) -> String) -> Option<Self> {
+        match (&thread.moved_to, &thread.moved_from) {
+            (Some(at), _) => Some(Self::new(true, at, server_name(&at.server))),
+            (None, Some(at)) => Some(Self::new(false, at, server_name(&at.server))),
+            (None, None) => None,
+        }
+    }
+}
+
+/// The servers a transcript names, and where its thread went on or came from.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Places {
+    /// The thread's own server, by id.
+    pub server_id: String,
+    /// The account's servers' names, by id.
+    pub names: HashMap<String, String>,
+    pub moved_to: Option<Moved>,
+    /// Where it came from, and when: its rows from then on follow the row that says so.
+    pub moved_from: Option<(Moved, f64)>,
+}
+
+impl Places {
+    pub fn of(server_id: &str, thread: Option<&Thread>, names: HashMap<String, String>) -> Self {
+        let name = |at: &ThreadAt| names.get(&at.server).cloned().unwrap_or_else(|| OTHER_SERVER.to_string());
+        let moved_to = thread.and_then(|thread| thread.moved_to.as_ref());
+        let moved_from = thread.and_then(|thread| Some((thread.moved_from.as_ref()?, thread.created_at)));
+        Self {
+            server_id: server_id.to_string(),
+            moved_to: moved_to.map(|at| Moved::new(true, at, name(at))),
+            moved_from: moved_from.map(|(at, since)| (Moved::new(false, at, name(at)), since)),
+            names,
+        }
+    }
+
+    pub fn name(&self, server_id: &str) -> String {
+        self.names.get(server_id).cloned().unwrap_or_else(|| OTHER_SERVER.to_string())
+    }
+}
+
+/// What a server the client doesn't know is called.
+pub const OTHER_SERVER: &str = "another server";
+
+/// What allowing a link's or a move's ask does, for the card that answers it.
+#[derive(Serialize, Clone, PartialEq, Debug)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AskCard {
+    /// The agent asks the user to let its server command another.
+    Link {
+        from: String,
+        from_name: String,
+        to: String,
+        to_name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        /// The ways to link them, both ways first, each answered with its `direction`.
+        choices: Vec<LinkChoice>,
+    },
+    /// The agent asks the user to move its thread to another server.
+    Move {
+        from: String,
+        from_name: String,
+        to: String,
+        to_name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        /// The servers aren't linked yet; allowing links them both ways first, as this says.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        links_first: Option<String>,
+    },
+}
+
+#[derive(Serialize, Clone, PartialEq, Debug)]
+pub struct LinkChoice {
+    /// What `AnswerLink` takes: `"both"` or `"one_way"`.
+    pub direction: &'static str,
+    /// "studio ⇄ workshop".
+    pub label: String,
+    /// "Each commands the other".
+    pub detail: String,
+}
+
+impl AskCard {
+    fn of(approval: &Approval, input: &Value, places: &Places) -> Option<Self> {
+        let reason = input["reason"].as_str().map(str::trim).filter(|reason| !reason.is_empty()).map(str::to_string);
+        match approval.tool_name.as_str() {
+            LINK_ASK_TOOL => {
+                let ask: LinkAsk = serde_json::from_value(input.clone()).ok()?;
+                let (from_name, to_name) = (places.name(&ask.from), places.name(&ask.to));
+                let choices = vec![
+                    LinkChoice {
+                        direction: BOTH_WAYS,
+                        label: "Both ways".to_string(),
+                        detail: "Each commands the other".to_string(),
+                    },
+                    LinkChoice {
+                        direction: ONE_WAY,
+                        label: "One way".to_string(),
+                        detail: format!("Only {from_name} commands {to_name}"),
+                    },
+                ];
+                Some(Self::Link { from: ask.from, from_name, to: ask.to, to_name, reason, choices })
+            }
+            MOVE_ASK_TOOL => {
+                let ask: MoveAsk = serde_json::from_value(input.clone()).ok()?;
+                let (from_name, to_name) = (places.name(&places.server_id), places.name(&ask.to));
+                let links_first =
+                    (!ask.linked).then(|| format!("{from_name} and {to_name} will be linked both ways first."));
+                let from = places.server_id.clone();
+                Some(Self::Move { from, from_name, to: ask.to, to_name, reason, links_first })
+            }
+            _ => None,
+        }
+    }
+
+    /// The card's title, and what its buttons say.
+    fn words(&self) -> (String, &'static str, &'static str) {
+        match self {
+            Self::Link { from_name, to_name, .. } => (format!("Link {from_name} to {to_name}"), "Link", "Refuse"),
+            Self::Move { to_name, .. } => (format!("Move to {to_name}"), "Move", "Keep here"),
+        }
+    }
+
+    fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Link { reason, .. } | Self::Move { reason, .. } => reason.as_deref(),
+        }
+    }
 }
 
 /// The name servers give their Gateway account, which a handoff written before `HandoffEnd.gateway`
@@ -586,6 +761,10 @@ pub struct Waiting {
     pub refuse: &'static str,
     /// The questions the agent asks with it; allowing it takes an answer to each.
     pub questions: Vec<Question>,
+    /// Set for an ask to link servers or to move the thread, which `AnswerLink` and `AnswerMove`
+    /// answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<AskCard>,
 }
 
 #[derive(Serialize, Clone, PartialEq, Debug)]
@@ -646,6 +825,7 @@ pub struct Transcript {
     changes_hidden: bool,
     /// The agents the thread's agent started, as they are now.
     agents: Started,
+    places: Places,
     /// Each patch's program, by its row: the program it was merged over, the patch, and the two
     /// merged.
     merged: HashMap<String, (String, String, String)>,
@@ -706,12 +886,26 @@ impl Transcript {
 
     /// An empty transcript for something else that happened in the same folder.
     pub fn beside(&self) -> Self {
-        Self { changes_hidden: self.changes_hidden, ..Self::new(&self.cwd) }
+        let places = Places { moved_to: None, moved_from: None, ..self.places.clone() };
+        Self { changes_hidden: self.changes_hidden, places, ..Self::new(&self.cwd) }
     }
 
     /// Lets go of every item.
     pub fn clear(&mut self) {
-        *self = self.beside();
+        *self = Self { places: self.places.clone(), ..self.beside() };
+    }
+
+    pub fn places(&self) -> &Places {
+        &self.places
+    }
+
+    /// Takes the servers the rows name, and where the thread went on or came from.
+    pub fn set_places(&mut self, places: Places) -> Option<Splice> {
+        if places == self.places {
+            return None;
+        }
+        self.places = places;
+        self.show()
     }
 
     pub fn changes_hidden(&self) -> bool {
@@ -736,18 +930,25 @@ impl Transcript {
         };
         let tool = describe(&call, &self.cwd, 0.0);
         let ask = approval.ask();
-        let (title, target, spans, allow, refuse) = match ask {
-            Ask::Plan => {
-                ("The plan is ready".to_string(), String::new(), Spans::default(), "Implement", "Keep planning")
-            }
-            Ask::Question => ("Question".to_string(), String::new(), Spans::default(), "Answer", "Skip"),
-            Ask::Approval if tool.input_language == "bash" => {
-                let spans = highlight::highlight("bash", &tool.input);
-                (tool.name, tool.input, spans, "Allow", "Refuse")
-            }
-            _ => (tool.name, tool.target, Spans::default(), "Allow", "Refuse"),
-        };
         let input: Value = serde_json::from_str(&approval.input).unwrap_or_default();
+        let card = AskCard::of(approval, &input, &self.places);
+        let (title, target, spans, allow, refuse) = match (ask, &card) {
+            (_, Some(card)) => {
+                let (title, allow, refuse) = card.words();
+                (title, card.reason().unwrap_or_default().to_string(), Spans::default(), allow, refuse)
+            }
+            (ask, None) => match ask {
+                Ask::Plan => {
+                    ("The plan is ready".to_string(), String::new(), Spans::default(), "Implement", "Keep planning")
+                }
+                Ask::Question => ("Question".to_string(), String::new(), Spans::default(), "Answer", "Skip"),
+                Ask::Approval if tool.input_language == "bash" => {
+                    let spans = highlight::highlight("bash", &tool.input);
+                    (tool.name, tool.input, spans, "Allow", "Refuse")
+                }
+                _ => (tool.name, tool.target, Spans::default(), "Allow", "Refuse"),
+            },
+        };
         Waiting {
             id: approval.id.clone(),
             ask,
@@ -758,6 +959,7 @@ impl Transcript {
             allow,
             refuse,
             questions: questions(&input),
+            card,
         }
     }
 
@@ -925,7 +1127,14 @@ impl Transcript {
             shown.retain(|row| !matches!(row.kind, RowKind::Changes { .. }));
         }
         put_gaps(&mut shown, &self.items, &self.gaps);
+        put_moved_from(&mut shown, &self.items, self.places.moved_from.as_ref());
         shown.extend(queued_rows(&self.queued).into_iter().map(Cow::Owned));
+        if let Some(moved) = &self.places.moved_to {
+            let item = self.items.last().map(|item| item.id.clone()).unwrap_or_default();
+            let kind = RowKind::Moved { moved: moved.clone() };
+            shown.push(Cow::Owned(Row { id: "moved/to".to_string(), item, nested: false, kind, after: None }));
+        }
+        name_servers(&mut shown, &self.places);
         let same_start = self.rows.iter().zip(&shown).take_while(|(before, after)| *before == after.as_ref()).count();
         if same_start == self.rows.len() && same_start == shown.len() {
             return None;
@@ -1080,6 +1289,36 @@ pub fn gap_row_id(gap: &Range<u64>) -> String {
 }
 
 /// Puts a row for each gap before the first row below it, when there are rows above it.
+/// Puts the row that says where the thread came from above the first row made since it came.
+fn put_moved_from(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], moved: Option<&(Moved, f64)>) {
+    let Some((moved, at)) = moved else { return };
+    let made: HashMap<&str, f64> = items.iter().map(|item| (item.id.as_str(), item.created_at)).collect();
+    let index = rows.iter().position(|row| made.get(row.item.as_str()).is_some_and(|made| made >= at));
+    let index = index.unwrap_or(rows.len());
+    let item = rows.get(index).map(|row| row.item.clone()).unwrap_or_default();
+    let kind = RowKind::Moved { moved: moved.clone() };
+    rows.insert(index, Cow::Owned(Row { id: "moved/from".to_string(), item, nested: false, kind, after: None }));
+}
+
+/// Names the other servers the rows' agents are on.
+fn name_servers(rows: &mut [Cow<'_, Row>], places: &Places) {
+    for row in rows {
+        let named = match &row.kind {
+            RowKind::User { sender, .. } => !sender.server_id.is_empty(),
+            RowKind::Agent { agent } => agent.server_id.is_some(),
+            _ => false,
+        };
+        if !named {
+            continue;
+        }
+        match &mut row.to_mut().kind {
+            RowKind::User { sender, .. } => sender.server = places.name(&sender.server_id),
+            RowKind::Agent { agent } => agent.server = agent.server_id.as_deref().map(|id| places.name(id)),
+            _ => {}
+        }
+    }
+}
+
 fn put_gaps(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], gaps: &[Range<u64>]) {
     let seqs: HashMap<&str, u64> = items.iter().map(|item| (item.id.as_str(), item.seq)).collect();
     for gap in gaps.iter().rev() {
@@ -1996,7 +2235,13 @@ mod tests {
             }
             message
         };
-        let agent = |agent| Actor::Agent { thread_id: "lead".into(), agent, account: "a".into(), model: "opus".into() };
+        let agent = |agent| Actor::Agent {
+            thread_id: "lead".into(),
+            agent,
+            account: "a".into(),
+            model: "opus".into(),
+            server: None,
+        };
         let mut transcript = Transcript::new("/srv/api");
         transcript.load(vec![
             sent("a", 0, agent(Agent::Codex)),
@@ -2612,6 +2857,7 @@ mod tests {
             gateway: true,
             pinned: true,
             thread_id: Some("c".into()),
+            server: None,
         }));
         let mut transcript = Transcript::new("");
         transcript.load(vec![item]);
@@ -2637,6 +2883,7 @@ mod tests {
             gateway: false,
             pinned: false,
             thread_id: Some("c".into()),
+            server: None,
         }));
         let started = [item.clone()];
         let mut transcript = Transcript::new("");
@@ -2663,6 +2910,7 @@ mod tests {
                 gateway: false,
                 pinned: false,
                 thread_id: Some("c".into()),
+                server: None,
             }));
             item
         };
@@ -2673,6 +2921,7 @@ mod tests {
             agent: Agent::Claude,
             summary: Some("It compiles.".into()),
             repair: false,
+            server: None,
         };
         let notice = Item { created_at: 12.0, ..item("n", 5, ItemKind::Notice { notice, text: String::new() }) };
         let mut transcript = Transcript::new("");
@@ -3203,6 +3452,128 @@ mod tests {
             (waiting.title.as_str(), waiting.allow, waiting.refuse),
             ("The plan is ready", "Implement", "Keep planning")
         );
+    }
+
+    fn places(moved_to: Option<&str>, moved_from: Option<(&str, f64)>) -> Places {
+        let at = |server: &str| ThreadAt { server: server.into(), thread_id: format!("on-{server}") };
+        let names = [("s".to_string(), "studio".to_string()), ("w".to_string(), "workshop".to_string())];
+        Places {
+            server_id: "s".into(),
+            names: names.into_iter().collect(),
+            moved_to: moved_to.map(|server| Moved::new(true, &at(server), "workshop".into())),
+            moved_from: moved_from.map(|(server, since)| (Moved::new(false, &at(server), "studio".into()), since)),
+        }
+    }
+
+    fn moved_rows(transcript: &Transcript) -> Vec<(usize, Value)> {
+        let rows = transcript.rows().iter().enumerate();
+        rows.filter(|(_, row)| matches!(row.kind, RowKind::Moved { .. }))
+            .map(|(index, row)| (index, serde_json::to_value(row).unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn a_moved_thread_says_where_it_went_at_its_end_and_where_it_came_from_above_what_it_did_since() {
+        let at = |mut item: Item, created_at: f64| {
+            item.created_at = created_at;
+            item
+        };
+        let mut transcript = Transcript::new("/srv/api");
+        transcript.load(vec![
+            at(item("a", 0, said("Fix the deploy")), 1.0),
+            at(assistant("b", 1, "Fixed."), 2.0),
+            at(item("c", 2, said("Now the tests")), 5.0),
+        ]);
+
+        assert!(transcript.set_places(places(None, Some(("s", 4.0)))).is_some());
+        let [(index, row)] = &moved_rows(&transcript)[..] else { panic!("one moved row") };
+        let below = &transcript.rows()[index + 1];
+        assert!(
+            below.item == "c" && matches!(below.kind, RowKind::User { .. }) && transcript.rows()[index - 1].item == "b"
+        );
+        assert_eq!(
+            (&row["kind"], &row["label"], &row["to"], &row["server_id"], &row["thread_id"]),
+            (&"moved".into(), &"Moved from studio".into(), &false.into(), &"s".into(), &"on-s".into())
+        );
+
+        transcript.set_places(places(Some("w"), None));
+        let [(index, row)] = &moved_rows(&transcript)[..] else { panic!("one moved row") };
+        assert_eq!((*index, &row["label"]), (transcript.rows().len() - 1, &"Moved to workshop".into()));
+        assert!(transcript.set_places(places(Some("w"), None)).is_none());
+    }
+
+    #[test]
+    fn an_agent_of_another_server_is_named_with_its_server() {
+        let mut message = item("a", 0, said("Look over greet.py"));
+        if let ItemKind::User { by, .. } = &mut message.kind {
+            *by = Actor::Agent {
+                thread_id: "lead".into(),
+                agent: Agent::Claude,
+                account: "a".into(),
+                model: String::new(),
+                server: Some("w".into()),
+            };
+        }
+        let mut remote = agent_call("t1", 1, "Review", Some("Reading a.rs"), ToolStatus::Running);
+        let ItemKind::Tool { call } = &mut remote.kind else { unreachable!() };
+        call.agent.as_mut().unwrap().runs_on = Some(Box::new(motile_protocol::wire::RunsOn {
+            agent: Agent::Codex,
+            model: None,
+            account: None,
+            gateway: false,
+            pinned: false,
+            thread_id: Some("child".into()),
+            server: Some("w".into()),
+        }));
+        let mut transcript = Transcript::new("/srv/api");
+        transcript.set_places(places(None, None));
+        transcript.load(vec![message, remote]);
+
+        let sender = serde_json::to_value(&transcript.rows()[0]).unwrap()["sender"].clone();
+        assert_eq!(
+            (&sender["thread_id"], &sender["server_id"], &sender["server"]),
+            (&"lead".into(), &"w".into(), &"workshop".into())
+        );
+        let agent = agent_row(&transcript, 1);
+        assert_eq!(
+            (agent.thread.as_deref(), agent.server_id.as_deref(), agent.server.as_deref()),
+            (Some("child"), Some("w"), Some("workshop"))
+        );
+    }
+
+    #[test]
+    fn asks_to_link_servers_and_to_move_the_thread_have_cards_of_their_own() {
+        let mut transcript = Transcript::new("/srv/api");
+        transcript.set_places(places(None, None));
+        let input = serde_json::json!({"from": "s", "to": "w", "reason": "Run the tests on the GPU"});
+        let approval = Approval { id: "r1".into(), tool_name: LINK_ASK_TOOL.into(), input: input.to_string() };
+        let waiting = transcript.waiting(&approval);
+        assert_eq!(
+            (waiting.title.as_str(), waiting.target.as_str(), waiting.allow, waiting.refuse),
+            ("Link studio to workshop", "Run the tests on the GPU", "Link", "Refuse")
+        );
+        let card = serde_json::to_value(&waiting.card).unwrap();
+        assert_eq!((&card["kind"], &card["to_name"]), (&"link".into(), &"workshop".into()));
+        assert_eq!(
+            card["choices"],
+            serde_json::json!([
+                {"direction": "both", "label": "Both ways", "detail": "Each commands the other"},
+                {"direction": "one_way", "label": "One way", "detail": "Only studio commands workshop"},
+            ])
+        );
+
+        let input = serde_json::json!({"to": "w", "linked": false});
+        let approval = Approval { id: "r2".into(), tool_name: MOVE_ASK_TOOL.into(), input: input.to_string() };
+        let waiting = transcript.waiting(&approval);
+        assert_eq!((waiting.title.as_str(), waiting.allow, waiting.refuse), ("Move to workshop", "Move", "Keep here"));
+        let card = serde_json::to_value(&waiting.card).unwrap();
+        assert_eq!(
+            (&card["kind"], &card["from_name"], &card["links_first"]),
+            (&"move".into(), &"studio".into(), &"studio and workshop will be linked both ways first.".into())
+        );
+
+        let approval = Approval { id: "r3".into(), tool_name: "Edit".into(), input: "{}".into() };
+        assert_eq!(transcript.waiting(&approval).card, None);
     }
 
     #[test]

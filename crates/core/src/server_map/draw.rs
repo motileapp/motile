@@ -1,0 +1,770 @@
+//! The canvas as a scene in view points: the grid, a lane a way along each pair's route with
+//! dots travelling from its output to its input, the lines being drawn, the cards with their lanes'
+//! sockets and the handle to draw from, the drop zones, the marquee and the cut's trail.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+use kurbo::{Affine, Point, Rect, Vec2};
+use serde_json::Value;
+
+use super::canvas::{
+    BOTH_WAYS, BOTH_WAYS_ICON, CAPTION_SIZE, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, Gesture, HANDLE_AWAY,
+    HANDLE_RADIUS, Hit, LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, SOCKET_RADIUS, Server,
+    TRAIL_FADE, Target,
+};
+use super::geometry::Side;
+use super::geometry::{self, Route, ease_out};
+use super::logos;
+use crate::render::openui::canvas::{
+    Anchor, Color, Font, Grid, Item, Paint, PathBuilder, Scene, Shadow, Stroke, Text, Weight, round,
+};
+use crate::render::openui::tree::icons;
+
+const GRID: f64 = 20.0;
+const LINK_WIDTH: f64 = 1.5;
+/// A card's layout, in points from its top left corner: padding on every side, the icon's tile and
+/// the gap after it, the name's and status's baselines, how far in the status dot sits and the room
+/// kept for it, the hairline and the specs' baseline.
+const PAD: f64 = 12.0;
+const TILE: f64 = 32.0;
+const TILE_GAP: f64 = 10.0;
+const NAME_BASELINE: f64 = PAD + 14.0;
+const STATUS_BASELINE: f64 = PAD + 16.0 + 2.0 + 11.0;
+const DOT_INSET: f64 = 12.0;
+const DOT_ROOM: f64 = 12.0;
+const HAIRLINE: f64 = PAD + TILE + PAD;
+const SPECS_BASELINE: f64 = HAIRLINE + 8.0 + 11.0;
+/// The system's mark before the specs: its size, the gap after it, and the middle of the specs' capitals
+/// above their baseline, which it is centred on.
+const MARK: f64 = 11.0;
+const MARK_GAP: f64 = 5.0;
+const CAP_MIDDLE: f64 = 11.0 * 0.36;
+/// The marks' own box, 24 × 24.
+const LOGO_BOX: f64 = 24.0;
+
+/// A travelling dot: its radius, how far from a lane's ends it keeps (past the ring and the head),
+/// and over how much of the lane it fades in and out.
+const DOT_RADIUS: f64 = 2.0;
+const DOT_CLEAR: f64 = 6.0 + SOCKET_RADIUS;
+const DOT_FADE: f64 = 8.0;
+/// The arrowhead where a lane arrives: its length along the lane and its width across.
+const HEAD_LENGTH: f64 = 6.0;
+const HEAD_WIDTH: f64 = 7.0;
+
+/// How the dots go along a lane: apart and fast (in world points, a second), and how strong.
+#[derive(Clone, Copy)]
+pub struct Dots {
+    pub spacing: f64,
+    pub speed: f64,
+    pub opacity: f64,
+}
+
+pub const IDLE: Dots = Dots { spacing: 28.0, speed: 24.0, opacity: 0.55 };
+pub const BUSY: Dots = Dots { spacing: 18.0, speed: 70.0, opacity: 0.95 };
+
+pub fn scene(canvas: &Canvas, lines: &[Line]) -> Scene {
+    let mut scene =
+        Scene { label: Some("Links between your servers".to_owned()), ..Scene::empty(canvas.size.x, canvas.size.y) };
+    if canvas.cards.len() < 2 {
+        return scene;
+    }
+    let mut painter = Painter {
+        canvas,
+        camera: Affine::translate(canvas.pan.value().to_vec2()) * Affine::scale(canvas.zoom.value),
+        zoom: canvas.zoom.value,
+        time: canvas.time,
+        items: Vec::new(),
+        ends: Vec::new(),
+    };
+    painter.ghost();
+    painter.fades();
+    painter.links(lines);
+    painter.lines();
+    painter.cards();
+    painter.lane_ends();
+    painter.handles_to_draw_from();
+    painter.drop_zones();
+    painter.marquee();
+    painter.trail();
+    scene.items = painter.items;
+    scene.grid = Some(grid(canvas));
+    scene
+}
+
+fn grid(canvas: &Canvas) -> Grid {
+    let zoom = canvas.zoom.value;
+    let spacing = if GRID * zoom < 12.0 { GRID * 2.0 * zoom } else { GRID * zoom };
+    let pan = canvas.pan.value();
+    Grid {
+        x: round(pan.x.rem_euclid(spacing)),
+        y: round(pan.y.rem_euclid(spacing)),
+        spacing: round(spacing),
+        r: round(zoom.clamp(0.75, 1.25)),
+        color: Color::token("canvas-dot"),
+        opacity: 1.0,
+    }
+}
+
+/// How a link is stroked.
+#[derive(Clone)]
+struct Look {
+    color: Color,
+    width: f64,
+    opacity: f64,
+    dash: Option<(Vec<f64>, f64)>,
+}
+
+impl Look {
+    fn new(color: &'static str, width: f64) -> Look {
+        Look { color: Color::token(color), width, opacity: 1.0, dash: None }
+    }
+}
+
+struct Painter<'a> {
+    canvas: &'a Canvas,
+    camera: Affine,
+    zoom: f64,
+    time: f64,
+    items: Vec<Item>,
+    /// Where lanes leave cards (filled) and arrive (rings), in their colours, painted over the cards.
+    ends: Vec<LaneEnd>,
+}
+
+/// What a lane has at its ends, in its colour: a ring where it leaves its card, an arrowhead where
+/// it arrives.
+enum LaneEnd {
+    Ring { at: Point, color: &'static str },
+    Head { tip: Point, way: Vec2, color: &'static str },
+}
+
+impl Painter<'_> {
+    fn view(&self, world: Point) -> Point {
+        self.camera * world
+    }
+
+    /// A length on the device's pixel grid, so that what meets lines up to the pixel.
+    fn snap(&self, value: f64) -> f64 {
+        let scale = self.canvas.scale.max(1.0);
+        (value * scale).round() / scale
+    }
+
+    fn snapped(&self, rect: Rect) -> Rect {
+        Rect::new(self.snap(rect.x0), self.snap(rect.y0), self.snap(rect.x1), self.snap(rect.y1))
+    }
+
+    fn stroke_of(&self, look: &Look) -> Stroke {
+        let mut stroke = Stroke::new(look.color.clone(), look.width * self.zoom).round();
+        if let Some((dash, offset)) = &look.dash {
+            stroke = stroke.dashed(&dash.iter().map(|length| length * self.zoom).collect::<Vec<_>>());
+            stroke.dash_offset = round(offset * self.zoom);
+        }
+        stroke
+    }
+
+    fn path(&mut self, build: impl FnOnce(&mut PathBuilder), paint: Paint) {
+        let mut path = PathBuilder::new(self.camera);
+        build(&mut path);
+        self.items.extend(path.finish().map(|path| Item::Path { path, paint }));
+    }
+
+    /// `route` on the screen: its points through the camera onto the pixel grid, its bends scaled,
+    /// so that a lane, its ends and its dots all sit on the same line.
+    fn on_screen(&self, route: &Route) -> Route {
+        let points = route
+            .points
+            .iter()
+            .map(|point| {
+                let at = self.view(*point);
+                Point::new(self.snap(at.x), self.snap(at.y))
+            })
+            .collect();
+        Route { points, radii: route.radii.iter().map(|radius| radius * self.zoom).collect() }
+    }
+
+    fn route(&mut self, route: &Route, look: &Look) {
+        let on_screen = self.on_screen(route);
+        self.screen_route(&on_screen, look);
+    }
+
+    fn screen_route(&mut self, route: &Route, look: &Look) {
+        let paint = Paint { opacity: look.opacity as f32, ..Paint::stroke(self.stroke_of(look)) };
+        let mut path = PathBuilder::new(Affine::IDENTITY);
+        route.append(&mut path);
+        self.items.extend(path.finish().map(|path| Item::Path { path, paint }));
+    }
+
+    /// Dots travelling along `route` as it is drawn, bends rounded, from its start, on its first
+    /// `until` share: none near its ends, fading in after the start and out before the end, standing
+    /// still with reduced motion.
+    fn dots(&mut self, route: &Route, color: &'static str, dots: Dots, until: f64) {
+        let on_screen = self.on_screen(route);
+        self.screen_dots(&on_screen, color, dots, until);
+    }
+
+    /// `dots` on a route already on the screen.
+    fn screen_dots(&mut self, route: &Route, color: &'static str, dots: Dots, until: f64) {
+        let z = self.zoom;
+        let (clear, fading, spacing) = (DOT_CLEAR * z, DOT_FADE * z, dots.spacing * z);
+        let length = route.drawn_length();
+        if length < 2.0 * clear {
+            return;
+        }
+        let travelled = if self.canvas.reduce_motion { 0.0 } else { self.time * dots.speed * z };
+        let mut along = travelled.rem_euclid(spacing);
+        let r = round(DOT_RADIUS * z);
+        while along <= (length * until).min(length - clear) {
+            if along >= clear {
+                let fade = ((along - clear) / fading).min((length - clear - along) / fading).clamp(0.0, 1.0);
+                let (at, _) = route.drawn_at(along);
+                let paint = Paint { opacity: round(dots.opacity * fade), ..Paint::fill(Color::token(color)) };
+                self.items.push(Item::Circle { cx: round(at.x), cy: round(at.y), r, paint });
+            }
+            along += spacing;
+        }
+    }
+
+    fn ghost(&mut self) {
+        let Some((a, b)) = self.canvas.ghost() else { return };
+        let route = self.canvas.route_between(a, b);
+        let phase = self.time.rem_euclid(GHOST_LOOP);
+        let drawn = ease_out(phase / 1.2).max(0.001);
+        let opacity = if phase < 2.0 { 1.0 } else { 1.0 - (phase - 2.0) / (GHOST_LOOP - 2.0) };
+        let look =
+            Look { opacity, dash: Some((vec![5.0, 6.0], 0.0)), ..Look::new("muted-strongest-foreground", LINK_WIDTH) };
+        self.route(&route.trimmed(0.0, drawn), &look);
+        self.dots(&route, "muted-stronger-foreground", Dots { opacity: IDLE.opacity * opacity, ..IDLE }, drawn);
+    }
+
+    fn fades(&mut self) {
+        for fade in &self.canvas.fades {
+            let opacity = 1.0 - (self.time - fade.start) / FADE;
+            self.route(&fade.route, &Look { opacity, ..Look::new("muted-strongest-foreground", LINK_WIDTH) });
+        }
+    }
+
+    fn links(&mut self, lines: &[Line]) {
+        let canvas = self.canvas;
+        let (lit, moving) = match &canvas.gesture {
+            Some(Gesture::Cut { lit, .. }) => (lit.clone(), None),
+            Some(Gesture::Reconnect { dir, moved: true, .. }) => (Default::default(), Some(dir.clone())),
+            _ => (Default::default(), None),
+        };
+        let hovered = match &canvas.hover {
+            Some(Hit::Link(dir) | Hit::End { dir, .. }) if canvas.gesture.is_none() => Some(dir.clone()),
+            _ => None,
+        };
+        let mut lines: Vec<&Line> = lines.iter().filter(|line| Some(line.dir()) != moving).collect();
+        lines.sort_by_key(|line| {
+            let dir = line.dir();
+            (Some(&dir) == canvas.selected_link.as_ref(), Some(&dir) == hovered.as_ref())
+        });
+        for line in lines {
+            let dir = line.dir();
+            let used = canvas.in_use(&line.from, &line.to);
+            let selected = canvas.selected_link.as_ref() == Some(&dir);
+            let hover = hovered.as_ref() == Some(&dir);
+            let speed = if used { BUSY } else { IDLE };
+            let (look, dot, end, pace) = match () {
+                _ if lit.contains(&dir) => (Look::new("destructive", LINK_WIDTH), "destructive", "destructive", IDLE),
+                _ if selected => (Look::new("primary", LINK_WIDTH), "primary", "primary", speed),
+                _ if hover => (Look::new("muted-foreground", LINK_WIDTH), "foreground", "muted-foreground", speed),
+                _ if used => (Look { opacity: 0.5, ..Look::new("primary", LINK_WIDTH) }, "primary", "primary", BUSY),
+                _ => (
+                    Look::new("muted-strongest-foreground", LINK_WIDTH),
+                    "muted-foreground",
+                    "muted-stronger-foreground",
+                    IDLE,
+                ),
+            };
+            let drawn = match canvas.draws.iter().find(|draw| draw.dir == dir) {
+                Some(draw) if self.time < draw.start => continue,
+                Some(draw) => ease_out((self.time - draw.start) / DRAW_IN).max(0.001),
+                None => 1.0,
+            };
+            let lane = self.on_screen(&line.route);
+            let (r, head) = (SOCKET_RADIUS * self.zoom, HEAD_LENGTH * self.zoom);
+            let length = lane.length();
+            if length <= 2.0 * r + head {
+                continue;
+            }
+            let visible = lane.trimmed(2.0 * r / length, 1.0 - head / length);
+            self.screen_route(&visible.trimmed(0.0, drawn), &look);
+            self.screen_dots(&visible, dot, pace, drawn);
+            let out = (lane.points[1] - lane.start()).normalize();
+            self.ends.push(LaneEnd::Ring { at: lane.start() + out * r, color: end });
+            if drawn >= 1.0 {
+                let way = (lane.end() - lane.points[lane.points.len() - 2]).normalize();
+                self.ends.push(LaneEnd::Head { tip: lane.end(), way, color: end });
+            }
+            if selected || hover {
+                self.handles(&line.route, &dir, &look);
+            }
+        }
+    }
+
+    /// Rings near a hovered or selected line's ends, which drag its ends to other cards.
+    fn handles(&mut self, route: &Route, dir: &(String, String), look: &Look) {
+        let under = match &self.canvas.hover {
+            Some(Hit::End { dir: hovered, input }) if hovered == dir => Some(*input),
+            _ => None,
+        };
+        for input in [false, true] {
+            let at = self.view(Canvas::end_handle(route, input));
+            let r = if under == Some(input) { 5.0 } else { 3.5 } * self.zoom.max(0.8);
+            let paint =
+                Paint { stroke: Some(Stroke::new(look.color.clone(), 1.5)), ..Paint::fill(Color::token("card")) };
+            self.items.push(Item::Circle { cx: round(at.x), cy: round(at.y), r: round(r), paint });
+        }
+    }
+
+    /// The lines being drawn, moved, made from the keyboard or springing back.
+    fn lines(&mut self) {
+        let canvas = self.canvas;
+        let look = Look::new("primary", LINK_WIDTH);
+        match &canvas.gesture {
+            Some(Gesture::Connect { sources, end, target, .. }) => {
+                let to = target.as_ref().and_then(|target| canvas.card(&target.card));
+                for source in sources.iter().filter_map(|id| canvas.card(id)) {
+                    let route = match to {
+                        Some(to) => Some(canvas.route_between(source, to)),
+                        None => canvas.route_to_point(source, end.value()),
+                    };
+                    let Some(route) = route else { continue };
+                    self.route(&route, &look);
+                    self.dots(&route, "primary", BUSY, 1.0);
+                }
+            }
+            Some(Gesture::Reconnect { dir, input, moved: true, end, target, .. }) => {
+                let fixed = if *input { &dir.0 } else { &dir.1 };
+                let (Some(fixed), to) = (canvas.card(fixed), target.as_deref().and_then(|id| canvas.card(id))) else {
+                    return;
+                };
+                let route = match (to, *input) {
+                    (Some(to), true) => Some(canvas.route_between(fixed, to)),
+                    (Some(to), false) => Some(canvas.route_between(to, fixed)),
+                    (None, true) => canvas.route_to_point(fixed, end.value()),
+                    (None, false) => canvas.route_to_point(fixed, end.value()).map(|route| route.reversed()),
+                };
+                let Some(route) = route else { return };
+                let (look, mark) = match target {
+                    Some(_) => (look.clone(), "primary"),
+                    None => (Look { opacity: 0.6, ..Look::new("destructive", LINK_WIDTH) }, "destructive"),
+                };
+                self.route(&route, &look);
+                self.dots(&route, mark, BUSY, 1.0);
+            }
+            _ => {}
+        }
+        if let Some(keyboard) = &canvas.keyboard
+            && let (Some(from), Some(to)) =
+                (canvas.card(&keyboard.from), keyboard.to.as_deref().and_then(|id| canvas.card(id)))
+        {
+            let route = canvas.route_between(from, to);
+            self.route(&route, &look);
+            self.dots(&route, "primary", BUSY, 1.0);
+        }
+        if let Some(retract) = &canvas.retract {
+            for source in retract.sources.iter().filter_map(|id| canvas.card(id)) {
+                let Some(route) = canvas.route_to_point(source, retract.end.value()) else { continue };
+                self.route(&route, &Look { opacity: 0.7, ..look.clone() });
+            }
+        }
+    }
+
+    fn cards(&mut self) {
+        let canvas = self.canvas;
+        let mut order: Vec<&Card> = canvas.cards.iter().collect();
+        order.sort_by(|a, b| (a.lift.value + a.ring.value).total_cmp(&(b.lift.value + b.ring.value)));
+        for card in order {
+            self.card(card);
+        }
+    }
+
+    fn card(&mut self, card: &Card) {
+        let canvas = self.canvas;
+        let z = self.zoom;
+        let server = &card.server;
+        let dim = if server.online && server.capable { 1.0 } else { opacity(canvas.dark, "disabled") };
+        let rect = self.snapped(view_rect(self, card.shape(0.0).rect()));
+        let grow = card.grow();
+        let radius = geometry::CARD_RADIUS * grow * z;
+        let lift = card.lift.value.clamp(0.0, 1.0);
+        let shadow = Shadow {
+            color: Color::token("shadow"),
+            opacity: round(lerp(opacity(canvas.dark, "shadow"), opacity(canvas.dark, "shadow-stronger"), lift)),
+            y: round((1.5 + 4.5 * lift) * z),
+            blur: round((6.0 + 12.0 * lift) * z),
+        };
+        let selected = canvas.selected.contains(&server.id);
+        let border = if selected { "primary" } else { "border-card" };
+        self.items.push(rounded(
+            rect,
+            radius,
+            Paint {
+                stroke: Some(Stroke::new(Color::token(border), if selected { 1.5 } else { 1.0 })),
+                shadow: Some(shadow),
+                ..Paint::fill(Color::token("card"))
+            },
+        ));
+        if card.ring.value > 0.01 {
+            let ring = Paint {
+                opacity: round(card.ring.value.min(1.0)),
+                ..Paint::stroke(Stroke::new(Color::token("primary"), 2.5))
+            };
+            self.items.push(rounded(rect.inflate(4.0, 4.0), radius + 4.0, ring));
+        }
+        if canvas.focus.as_deref() == Some(&server.id) {
+            let ring = Paint::stroke(Stroke::new(Color::token("ring"), 2.0));
+            self.items.push(rounded(rect.inflate(4.0, 4.0), radius + 4.0, ring));
+        }
+        let unit = z * grow;
+        let (left, top, right) = (rect.x0, rect.y0, rect.x1);
+        let pad = PAD * unit;
+        let tile = Rect::from_origin_size((left + pad, top + pad), (TILE * unit, TILE * unit));
+        let paint = Paint { opacity: dim as f32, ..Paint::fill(Color::token("card-accent")) };
+        self.items.push(rounded(tile, 8.0 * unit, paint));
+        if let Some(glyph) = icons::glyph(platform_icon(&server.platform)) {
+            let center = tile.center();
+            self.items.push(Item::Icon {
+                glyph: glyph.glyph,
+                x: round(center.x),
+                y: round(center.y),
+                size: round(16.0 * unit),
+                color: Color::token("foreground"),
+                opacity: dim as f32,
+            });
+        }
+        let text_left = tile.x1 + TILE_GAP * unit;
+        let status_color = if server.capable || !server.online { "muted-foreground" } else { "warning" };
+        let lines = [
+            (server.name.clone(), NAME_BASELINE, 13.0, Weight::Semibold, "foreground", right - (pad + DOT_ROOM * unit)),
+            (canvas.status(card), STATUS_BASELINE, 11.0, Weight::Regular, status_color, right - pad),
+        ];
+        for (words, baseline, size, weight, color, end) in lines {
+            let room = Some((end - text_left).max(0.0));
+            let mut line =
+                text(words, text_left, top + baseline * unit, size * unit, weight, color, Anchor::Start, room);
+            if let Item::Text(text) = &mut line {
+                text.opacity = dim as f32;
+            }
+            self.items.push(line);
+        }
+        self.status_dot(server, right - DOT_INSET * unit, top + DOT_INSET * unit, unit);
+        if server.told() {
+            self.machine(card, rect, unit, dim);
+        }
+    }
+
+    /// The online dot near the card's top right corner, pulsing while agents work.
+    fn status_dot(&mut self, server: &Server, cx: f64, cy: f64, unit: f64) {
+        let dot = if server.online { "success" } else { "muted-strongest-foreground" };
+        if server.online && server.agents > 0 {
+            let phase = self.time.rem_euclid(PULSE) / PULSE;
+            let paint = Paint { opacity: round(0.5 * (1.0 - phase)), ..Paint::fill(Color::token(dot)) };
+            let r = round((3.5 + 6.0 * ease_out(phase)) * unit);
+            self.items.push(Item::Circle { cx: round(cx), cy: round(cy), r, paint });
+        }
+        let paint = Paint::fill(Color::token(dot));
+        self.items.push(Item::Circle { cx: round(cx), cy: round(cy), r: round(3.5 * unit), paint });
+    }
+
+    /// Under a card's top row: a hairline and its machine's specs.
+    fn machine(&mut self, card: &Card, rect: Rect, unit: f64, dim: f64) {
+        let server = &card.server;
+        let (left, top, pad) = (rect.x0, rect.y0, PAD * unit);
+        let hairline = 1.0 / self.canvas.scale.max(1.0);
+        let line_y = self.snap(top + HAIRLINE * unit);
+        let line = Rect::new(left + pad, line_y, rect.x1 - pad, line_y + hairline);
+        self.items.push(Item::Rect {
+            x: round(line.x0),
+            y: round(line.y0),
+            width: round(line.width()),
+            height: round(line.height()).max(0.01),
+            rx: 0.0,
+            ry: 0.0,
+            paint: Paint::fill(Color::token("border")),
+        });
+        let specs = super::text::specs(server.os.as_deref(), server.cores, server.memory);
+        if specs.is_empty() {
+            return;
+        }
+        let baseline = top + SPECS_BASELINE * unit;
+        let mark = Rect::from_origin_size(
+            (left + pad, baseline - (CAP_MIDDLE + MARK / 2.0) * unit),
+            (MARK * unit, MARK * unit),
+        );
+        self.system_mark(&server.platform, mark, dim);
+        let indent = (MARK + MARK_GAP) * unit;
+        let room = Some(rect.width() - 2.0 * pad - indent);
+        let mut line = text(
+            specs,
+            left + pad + indent,
+            baseline,
+            11.0 * unit,
+            Weight::Regular,
+            "muted-foreground",
+            Anchor::Start,
+            room,
+        );
+        if let Item::Text(text) = &mut line {
+            text.opacity = dim as f32;
+        }
+        self.items.push(line);
+    }
+
+    /// The mark of the server's system in `place`: Apple's, Linux's or Windows's from Simple Icons,
+    /// else Lucide's server; filled in the specs' colour.
+    fn system_mark(&mut self, platform: &str, place: Rect, dim: f64) {
+        let path = logos::of(platform).and_then(|data| kurbo::BezPath::from_svg(data).ok());
+        let Some(path) = path else {
+            let Some(glyph) = icons::glyph("server") else { return };
+            let center = place.center();
+            self.items.push(Item::Icon {
+                glyph: glyph.glyph,
+                x: round(center.x),
+                y: round(center.y),
+                size: round(place.height()),
+                color: Color::token("muted-foreground"),
+                opacity: dim as f32,
+            });
+            return;
+        };
+        let mut builder =
+            PathBuilder::new(Affine::translate(place.origin().to_vec2()) * Affine::scale(place.height() / LOGO_BOX));
+        for element in path.elements() {
+            match *element {
+                kurbo::PathEl::MoveTo(p) => builder.move_to(p.x, p.y),
+                kurbo::PathEl::LineTo(p) => builder.line_to(p.x, p.y),
+                kurbo::PathEl::QuadTo(c, p) => builder.quad_to(c.x, c.y, p.x, p.y),
+                kurbo::PathEl::CurveTo(c1, c2, p) => builder.cubic_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y),
+                kurbo::PathEl::ClosePath => builder.close(),
+            }
+        }
+        let paint = Paint { opacity: dim as f32, ..Paint::fill(Color::token("muted-foreground")) };
+        self.items.extend(builder.finish().map(|path| Item::Path { path, paint }));
+    }
+
+    /// Each lane's ends just outside its cards: the ring it starts from, touching the card it
+    /// leaves, and the arrowhead it ends in, its tip on the border of the card it arrives at.
+    fn lane_ends(&mut self) {
+        let (r, length, half) = (SOCKET_RADIUS * self.zoom, HEAD_LENGTH * self.zoom, HEAD_WIDTH / 2.0 * self.zoom);
+        for end in std::mem::take(&mut self.ends) {
+            match end {
+                LaneEnd::Ring { at, color } => {
+                    let paint = Paint {
+                        stroke: Some(Stroke::new(Color::token(color), 1.25)),
+                        ..Paint::fill(Color::token("card"))
+                    };
+                    self.items.push(Item::Circle { cx: round(at.x), cy: round(at.y), r: round(r), paint });
+                }
+                LaneEnd::Head { tip, way, color } => {
+                    let (base, across) = (tip - way * length, Vec2::new(-way.y, way.x) * half);
+                    let mut path = PathBuilder::new(Affine::IDENTITY);
+                    path.move_to(tip.x, tip.y);
+                    path.line_to((base + across).x, (base + across).y);
+                    path.line_to((base - across).x, (base - across).y);
+                    path.close();
+                    let paint = Paint::fill(Color::token(color));
+                    self.items.extend(path.finish().map(|path| Item::Path { path, paint }));
+                }
+            }
+        }
+    }
+
+    /// The handle to draw a line from: on a pointer, on the side of the hovered card nearest it; on
+    /// touch, on the four sides of each selected card.
+    fn handles_to_draw_from(&mut self) {
+        let canvas = self.canvas;
+        let idle = matches!(canvas.gesture, None | Some(Gesture::Press { .. })) && canvas.keyboard.is_none();
+        if !idle {
+            return;
+        }
+        let away = HANDLE_AWAY / self.zoom;
+        if canvas.touch {
+            let selected =
+                canvas.cards.iter().filter(|card| card.linkable() && canvas.selected.contains(&card.server.id));
+            for card in selected {
+                for side in Side::ALL {
+                    self.handle(self.view(card.handle(side, away)), HANDLE_RADIUS + 1.0);
+                }
+            }
+            return;
+        }
+        let (Some(pointer), Some(Hit::Card(id) | Hit::Handle { card: id })) = (canvas.pointer, &canvas.hover) else {
+            return;
+        };
+        let Some(card) = canvas.card(id).filter(|card| card.linkable()) else { return };
+        let at = card.handle(card.nearest_side(canvas.world_of(pointer)), away);
+        let on = matches!(canvas.hover, Some(Hit::Handle { .. }));
+        self.handle(self.view(at), if on { HANDLE_RADIUS + 1.5 } else { HANDLE_RADIUS });
+    }
+
+    fn handle(&mut self, at: Point, r: f64) {
+        let shadow = Shadow {
+            color: Color::token("shadow"),
+            opacity: round(opacity(self.canvas.dark, "shadow-stronger")),
+            y: 1.0,
+            blur: 3.0,
+        };
+        let paint = Paint {
+            shadow: Some(shadow),
+            stroke: Some(Stroke::new(Color::token("card"), 1.5)),
+            ..Paint::fill(Color::token("primary"))
+        };
+        self.items.push(Item::Circle { cx: round(at.x), cy: round(at.y), r: round(r), paint });
+    }
+
+    /// While a line snaps to a card: "Both ways" beside it, the default, and the "Only this way"
+    /// pill beside its facing side.
+    fn drop_zones(&mut self) {
+        let canvas = self.canvas;
+        let Some(Gesture::Connect { sources, target: Some(Target { card, one_way }), .. }) = &canvas.gesture else {
+            return;
+        };
+        let (Some(source), Some(card)) = (sources.first().and_then(|id| canvas.card(id)), canvas.card(card)) else {
+            return;
+        };
+        let zones = canvas.drop_zones(source, card);
+        let (caption, pill) = (view_rect(self, zones.caption), view_rect(self, zones.pill));
+        let both = if *one_way { "muted-foreground" } else { "primary" };
+        self.label(BOTH_WAYS_ICON, BOTH_WAYS, caption.center(), CAPTION_SIZE * self.zoom, both, None);
+        let (fill, stroke, words) = match one_way {
+            true => (Color::token("primary"), Color::token("primary"), "primary-foreground"),
+            false => (Color::Wash("primary".into()), Color::token("primary"), "primary"),
+        };
+        let paint = Paint { stroke: Some(Stroke::new(stroke, 1.0)), ..Paint::fill(fill) };
+        self.items.push(rounded(pill, pill.height() / 2.0, paint));
+        self.label(ONE_WAY_ICON, ONE_WAY, pill.center(), PILL_SIZE * self.zoom, words, Some(pill.width()));
+    }
+
+    /// A Lucide icon and words after it, `size` tall, centred together on `center`.
+    fn label(&mut self, icon: &str, words: &str, center: Point, size: f64, color: &'static str, room: Option<f64>) {
+        let gap = LABEL_ICON_GAP * self.zoom;
+        let width = size + gap + super::text::width(words, size, true);
+        let left = center.x - width / 2.0;
+        if let Some(glyph) = icons::glyph(icon) {
+            self.items.push(Item::Icon {
+                glyph: glyph.glyph,
+                x: round(left + size / 2.0),
+                y: round(center.y),
+                size: round(size),
+                color: Color::token(color),
+                opacity: 1.0,
+            });
+        }
+        let room = room.map(|room| room - size - gap);
+        let baseline = center.y + size * 0.36;
+        self.items.push(text(
+            words.to_owned(),
+            left + size + gap,
+            baseline,
+            size,
+            Weight::Semibold,
+            color,
+            Anchor::Start,
+            room,
+        ));
+    }
+
+    fn marquee(&mut self) {
+        let Some(Gesture::Marquee { start, current, .. }) = &self.canvas.gesture else { return };
+        let rect = Rect::from_points(self.view(*start), self.view(*current));
+        let paint = Paint {
+            stroke: Some(Stroke::new(Color::token("primary"), 1.0)),
+            ..Paint::fill(Color::Wash("primary".into()))
+        };
+        self.items.push(rounded(rect, 2.0, paint));
+    }
+
+    fn trail(&mut self) {
+        let (points, opacity) = match (&self.canvas.gesture, &self.canvas.trail) {
+            (Some(Gesture::Cut { trail, .. }), _) => (trail, 1.0),
+            (_, Some((trail, start))) => (trail, 1.0 - (self.time - start) / TRAIL_FADE),
+            _ => return,
+        };
+        let [first, rest @ ..] = points.as_slice() else { return };
+        if rest.is_empty() {
+            return;
+        }
+        let stroke = Stroke::new(Color::token("destructive"), 2.0).round();
+        let paint = Paint { opacity: round(opacity.clamp(0.0, 1.0)), ..Paint::stroke(stroke) };
+        self.path(
+            |path| {
+                path.move_to(first.x, first.y);
+                rest.iter().for_each(|p| path.line_to(p.x, p.y));
+            },
+            paint,
+        );
+    }
+}
+
+fn view_rect(painter: &Painter, rect: Rect) -> Rect {
+    Rect::from_points(painter.view(rect.origin()), painter.view(Point::new(rect.x1, rect.y1)))
+}
+
+fn rounded(rect: Rect, radius: f64, paint: Paint) -> Item {
+    let r = round(radius.min(rect.width() / 2.0).min(rect.height() / 2.0));
+    Item::Rect {
+        x: round(rect.x0),
+        y: round(rect.y0),
+        width: round(rect.width()),
+        height: round(rect.height()),
+        rx: r,
+        ry: r,
+        paint,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn text(
+    text: String,
+    x: f64,
+    y: f64,
+    size: f64,
+    weight: Weight,
+    color: &'static str,
+    anchor: Anchor,
+    max_width: Option<f64>,
+) -> Item {
+    Item::Text(Text {
+        text,
+        x: round(x),
+        y: round(y),
+        anchor,
+        font: Font::Ui { size: round(size), weight },
+        color: Color::token(color),
+        opacity: 1.0,
+        max_width: max_width.map(round),
+    })
+}
+
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+/// The Lucide icon of a server's system.
+pub fn platform_icon(platform: &str) -> &'static str {
+    match platform {
+        "macos" => "laptop",
+        "windows" => "monitor",
+        _ => "server",
+    }
+}
+
+/// An opacity token of `packages/theme/tokens.json` in the appearance.
+fn opacity(dark: bool, name: &str) -> f64 {
+    static OPACITIES: OnceLock<[HashMap<String, f64>; 2]> = OnceLock::new();
+    let tables = OPACITIES.get_or_init(|| {
+        let tokens: Value =
+            serde_json::from_str(include_str!("../../../../packages/theme/tokens.json")).unwrap_or_default();
+        let table = |appearance: &str| -> HashMap<String, f64> {
+            tokens["opacity"][appearance]
+                .as_object()
+                .map(|table| table.iter().filter_map(|(name, value)| Some((name.clone(), value.as_f64()?))).collect())
+                .unwrap_or_default()
+        };
+        [table("light"), table("dark")]
+    });
+    tables[usize::from(dark)].get(name).copied().unwrap_or(1.0)
+}

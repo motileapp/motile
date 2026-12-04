@@ -46,6 +46,9 @@ import UserNotifications
 ///     press <label>                     presses the program's button, or a transcript row's, with that label
 ///     page close                        puts a program's page open over the screen back in its row
 ///     notifications quiet               lets Motile notify quietly, without the system's prompt
+///     links open|full|close             shows Settings > Servers' links, over the whole screen, or closes them
+///     links <step>                      a step of `LinksDemo` on the canvas shown
+///     move [server]                     opens the sheet that moves the open thread, on that server
 enum DemoDriver {
     private static var watcher: Timer?
     private static var done = 0
@@ -216,6 +219,16 @@ enum DemoDriver {
                 store.showsThreadSettings = false
                 store.committingProject = nil
             }
+        case "links":
+            switch rest {
+            case "open": store.openSettings(.servers, target: "links")
+            case "full": store.linksFullScreen = true
+            case "close": store.linksFullScreen = false
+            default: MainActor.assumeIsolated { LinksDemo.run(rest, store: store) }
+            }
+        case "move":
+            guard let thread = store.selectedThread else { return }
+            store.chooseMove(thread, to: store.linkableServers.first { $0.shortName == rest }?.id)
         case "settings":
             let words = rest.split(separator: " ", maxSplits: 1).map(String.init)
             let (verb, text) = (words.first ?? "", words.count > 1 ? words[1] : "")

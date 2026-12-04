@@ -1,5 +1,6 @@
 //! The iroh endpoint clients connect to. A connection is accepted only from a device linked to the
-//! server's account; every stream on it carries one request.
+//! server's account; every stream on it carries one request. The account's other servers connect on
+//! `LINK_ALPN`, for what their agents do here and this server's agents do there.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,6 +13,7 @@ use iroh::{Endpoint, SecretKey};
 use motile_protocol::activity;
 use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::identity::DeviceKey;
+use motile_protocol::link::{LINK_ALPN, LinkReply, LinkRequest};
 use motile_protocol::wire::{Actor, ClientRecord, ConnectionPath, Message, Request, RestartWhen, ServerUpdate};
 use motile_protocol::{ALPN, error_text, now};
 use tokio::io::AsyncReadExt;
@@ -49,7 +51,8 @@ pub async fn bind(key: &DeviceKey, options: &BindOptions) -> anyhow::Result<Endp
         true => Endpoint::builder(presets::Minimal),
         false => Endpoint::builder(presets::N0),
     };
-    let mut builder = builder.secret_key(SecretKey::from_bytes(&key.to_bytes())).alpns(vec![ALPN.to_vec()]);
+    let mut builder =
+        builder.secret_key(SecretKey::from_bytes(&key.to_bytes())).alpns(vec![ALPN.to_vec(), LINK_ALPN.to_vec()]);
     if let Some(port) = options.port {
         builder = builder.bind_addr(format!("0.0.0.0:{port}"))?;
     }
@@ -114,6 +117,9 @@ impl Server {
     }
 
     async fn handle_connection(self, connection: Connection) {
+        if connection.alpn() == LINK_ALPN {
+            return self.handle_link(connection).await;
+        }
         let device = connection.remote_id().to_string();
         if !self.access.allows(&device).await {
             tracing::warn!(device, "refused a device that isn't linked");
@@ -149,6 +155,37 @@ impl Server {
         };
         tracing::info!(device, reason, "client disconnected");
         self.hub.client_disconnected(&device);
+    }
+
+    /// Serves another server of the account, which says what it wants on a stream for each request.
+    async fn handle_link(self, connection: Connection) {
+        let server = connection.remote_id().to_string();
+        let is_me = self.hub.links().is_some_and(|links| links.me() == server);
+        if is_me || !self.access.allows_server(&server).await {
+            tracing::warn!(server, "refused a link from a device that isn't another server of the account");
+            connection.close(NOT_LINKED.into(), b"This device isn't another server of the account.");
+            return;
+        }
+        let mut recheck = tokio::time::interval(RECHECK_ACCESS_EVERY);
+        loop {
+            tokio::select! {
+                stream = connection.accept_bi() => {
+                    let Ok((send, recv)) = stream else { return };
+                    let (hub, server) = (self.hub.clone(), server.clone());
+                    tokio::spawn(async move {
+                        if let Err(error) = answer_link(hub, &server, send, recv).await {
+                            tracing::debug!("a link's stream ended: {error:#}");
+                        }
+                    });
+                }
+                _ = recheck.tick() => {
+                    if !self.access.account_servers().await.contains_key(&server) {
+                        connection.close(NOT_LINKED.into(), b"This server is no longer in the account.");
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     async fn handle_stream(self, caller: &Caller, mut send: SendStream, mut recv: RecvStream) -> anyhow::Result<()> {
@@ -395,6 +432,15 @@ impl Server {
             }
             Request::SetComputerUse { enabled } => hub.set_computer_use(enabled).map(|_| Message::Ok),
             Request::SetAllServers { settings } => hub.set_all_servers(settings).map(|_| Message::Ok),
+            Request::SetServerMap { map } => hub.set_server_map(map).map(|_| Message::Ok),
+            Request::RefreshAccess => {
+                self.access.refresh().await;
+                Ok(Message::Ok)
+            }
+            Request::MoveThread { thread_id, to } => {
+                let by = Actor::device(&caller.device);
+                hub.move_thread(&thread_id, &to, by).await.map(|thread_id| Message::Sent { thread_id })
+            }
             Request::SetBranchInstructions { instructions } => {
                 hub.set_branch_instructions(instructions).map(|_| Message::Ok)
             }
@@ -499,6 +545,15 @@ impl Server {
         send.finish()?;
         Ok(())
     }
+}
+
+/// Answers one request of another server of the account.
+async fn answer_link(hub: Arc<Hub>, server: &str, mut send: SendStream, mut recv: RecvStream) -> anyhow::Result<()> {
+    let request: LinkRequest = read_frame(&mut recv).await?.context("The stream ended before a request.")?;
+    let reply: LinkReply = hub.answer_link(server, request, &mut recv).await;
+    write_frame(&mut send, &reply).await?;
+    send.finish()?;
+    Ok(())
 }
 
 /// The name a request goes by on the wire, for the log.

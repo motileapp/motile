@@ -343,6 +343,16 @@ class AppStore(private val context: Context) {
     /** The settings every server has on, those linked later too. */
     var allServers by mutableStateOf(AllServers())
         private set
+    /** Which servers' agents command which, where the servers sit on the links canvas, and what is done over each link. */
+    var serverLinks by mutableStateOf(ServerLinks())
+        private set
+    /** The thread whose sheet that moves it to another server is open, and the server picked in it. */
+    var movingThread by mutableStateOf<MoveChoice?>(null)
+    /** The thread a move went on as, opened once the client has it. */
+    private var awaitedMove: String? = null
+    /** The approvals with a card whose answer waits for the auth server and the servers, by their ids. */
+    var answeringCards by mutableStateOf(setOf<String>())
+        private set
     private val serverUpdates = mutableStateMapOf<String, ServerUpdate>()
     /** What each server's machine does, as its sheet last showed it. */
     val serverStats = mutableStateMapOf<String, ServerStats.Shown>()
@@ -670,6 +680,10 @@ class AppStore(private val context: Context) {
             "all_servers" -> {
                 val allServers = AllServers(event.obj("all_servers") ?: EmptyJSON)
                 return { this.allServers = allServers }
+            }
+            "server_links" -> {
+                val links = ServerLinks.of(event.obj("links") ?: EmptyJSON)
+                return { if (serverLinks != links) serverLinks = links }
             }
             "threads" -> {
                 val serverID = event.string("server_id")
@@ -1942,6 +1956,69 @@ class AppStore(private val context: Context) {
         core.send("set_all_servers", json) { alert(it) }
     }
 
+    // Linked servers
+
+    /** Has the servers command each other as `links` say, the whole set: shown at once, and the links as they were come back if the auth server refuses. */
+    fun setServerLinks(links: List<ServerLink>) {
+        core.send("set_server_links", mapOf("links" to links.map { it.json })) { alert(it) }
+    }
+
+    /** Keeps where the servers sit on the links canvas, on every server. One that can't be reached gets it once it can. */
+    fun setServerMap(map: JSON) {
+        core.send("set_server_map", mapOf("map" to map))
+    }
+
+    /** The servers a thread of `serverID` can move to: the account's others, new enough to link. */
+    fun moveTargets(serverID: String): List<Server> =
+        servers.filter { it.id != serverID && !it.removed && it.id in serverLinks.capable }
+
+    /** Whether the thread can move to another server: an idle one of its server's own that went on nowhere else, on a server new enough. */
+    fun canMove(thread: ThreadInfo): Boolean {
+        if (thread.readOnly || thread.side || thread.deleting || thread.unfinished || onRemovedServer(thread)) return false
+        if (thread.serverID !in serverLinks.capable) return false
+        return moveTargets(thread.serverID).isNotEmpty()
+    }
+
+    /** Opens the sheet that moves the thread, with `to` picked when it can be reached. */
+    fun chooseMove(thread: ThreadInfo, to: String? = null) {
+        movingThread = MoveChoice(thread.id, to)
+    }
+
+    /** Moves an idle thread to the server `to`, linking the two both ways first where they aren't, and opens it there once it has come. `done` gets the error, or null. */
+    fun moveThread(thread: ThreadInfo, to: String, done: (CoreError?) -> Unit) {
+        core.send("move_thread", mapOf("server_id" to thread.serverID, "thread_id" to thread.id, "to" to to)) { result ->
+            result.onSuccess { answer ->
+                awaitedMove = answer.string("thread_id").takeIf { it.isNotEmpty() }
+                openArrivedThreads()
+            }
+            done(result.coreError)
+        }
+    }
+
+    /** Answers an agent's ask to link its server to another: links them `direction`, "both" or "one_way", then allows it; none refuses it. */
+    fun answerLink(approval: Approval, direction: String?) {
+        val thread = asker(approval) ?: return
+        answerCard(approval, "answer_link", mapOf("server_id" to thread.serverID, "thread_id" to thread.id, "approval_id" to approval.id, "direction" to direction))
+    }
+
+    /** Answers an agent's ask to move its thread to another server, linking the two both ways first where they aren't. */
+    fun answerMove(approval: Approval, allow: Boolean) {
+        val thread = asker(approval) ?: return
+        answerCard(approval, "answer_move", mapOf("server_id" to thread.serverID, "thread_id" to thread.id, "approval_id" to approval.id, "allow" to allow))
+    }
+
+    private fun answerCard(approval: Approval, type: String, fields: Map<String, Any?>) {
+        if (approval.id in answeringCards) return
+        answeringCards = answeringCards + approval.id
+        core.send(type, fields) { result ->
+            answeringCards = answeringCards - approval.id
+            alert(result)
+        }
+    }
+
+    /** Opens a thread of another server, now or once the client has it. */
+    fun openThreadOn(serverID: String, threadID: String) = openThread(ThreadLink(serverID, threadID))
+
     fun setContinueSettings(afterLimits: Boolean, afterRestarts: Boolean, server: Server) {
         val settings = mapOf("after_limits" to afterLimits, "after_restarts" to afterRestarts)
         core.send("set_continue_settings", mapOf("server_id" to server.id, "settings" to settings)) { alert(it) }
@@ -2785,6 +2862,7 @@ class AppStore(private val context: Context) {
 
     fun canSend(scope: ComposerScope): Boolean {
         val server = composerServer(scope) ?: return false
+        if (composerThread(scope)?.readOnly == true) return false
         asking(scope)?.let { return server.state == Server.State.Connected && canGoOn(it) }
         if (server.state != Server.State.Connected) return false
         val key = composerKey(scope)
@@ -3026,6 +3104,10 @@ class AppStore(private val context: Context) {
 
     /** Replaces the drafts whose threads the client now has with them. */
     private fun openArrivedThreads() {
+        awaitedMove?.takeIf { anyThread(it) != null }?.let {
+            awaitedMove = null
+            reveal(it)
+        }
         for (draft in threadDrafts) {
             val awaited = awaitedThreads.entries.firstOrNull { it.value == draft.id }?.key
             val thread = anyThread(draft.id) ?: awaited?.let(::anyThread) ?: continue
@@ -3116,10 +3198,13 @@ class AppStore(private val context: Context) {
     val shownAgent: AgentInfo?
         get() = rightPanel.shownAgent?.let { id -> agents.firstOrNull { it.id == id } }
 
+    /** The thread whose agent waits with the tool call: the shown side chat's, or the open thread's. */
+    private fun asker(approval: Approval): ThreadInfo? =
+        (if (sideChats.owns(approval)) sideChats.transcript.threadID?.let(::anyThread) else selectedThread)?.takeIf { !onRemovedServer(it) }
+
     /** Allows or refuses a tool call the agent waits with. `answers` is what was chosen, by question, when the call asks questions. */
     fun answer(approval: Approval, allow: Boolean, answers: Map<String, String> = emptyMap()) {
-        val thread = (if (sideChats.owns(approval)) sideChats.transcript.threadID?.let(::anyThread) else selectedThread) ?: return
-        if (onRemovedServer(thread)) return
+        val thread = asker(approval) ?: return
         request(thread.serverID, mapOf("type" to "answer", "thread_id" to thread.id, "approval_id" to approval.id, "allow" to allow, "answers" to answers))
         questionAnswers = questionAnswers - approval.id
     }

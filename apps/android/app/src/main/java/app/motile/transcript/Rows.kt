@@ -15,6 +15,7 @@ import app.motile.core.FoundMarks
 import app.motile.core.FoundSpan
 import app.motile.composer.SkillChip
 import app.motile.core.JSON
+import app.motile.core.MovedThread
 import app.motile.core.SkillSpan
 import app.motile.core.Time
 import app.motile.core.ViewedMedia
@@ -83,6 +84,8 @@ class RowModel(
         /** Agents started one after the other, as one row that opens into a card of them. */
         class Agents(val content: AgentsContent) : Kind
         class Queued(val content: QueuedContent) : Kind
+        /** The thread moved to another server, at its end, or came from one, where it arrived: a line that opens it there. */
+        class Moved(val moved: MovedThread) : Kind
         /** Turns this client doesn't have yet, between the rows above and below it. */
         object Gap : Kind
         /** A row this client doesn't know how to show, which takes no room. */
@@ -153,6 +156,7 @@ class RowModel(
                 "agent" -> Kind.Agent(AgentContent(json))
                 "agents" -> Kind.Agents(AgentsContent(json))
                 "queued" -> Kind.Queued(QueuedContent(MessageText(json, muted = true), attached(json), json.string("status")))
+                "moved" -> MovedThread.of(json)?.let(Kind::Moved) ?: Kind.Unknown
                 "gap" -> Kind.Gap
                 else -> Kind.Unknown
             }
@@ -185,10 +189,13 @@ class MessageSender(
     val threadID: String = "", val account: String = "", val model: String? = null, val note: String = "",
     /** The message tells the agent that the thread's pull request changed. */
     val pullRequest: Boolean = false,
+    /** The other server the sending agent's thread is on, and its name, for an agent of another server. */
+    val serverID: String = "",
+    val server: String = "",
 ) {
     constructor(json: JSON?) : this(
         json?.string("thread_id") ?: "", json?.string("account") ?: "", json?.optionalString("model"),
-        json?.string("note") ?: "", json?.bool("pull_request") ?: false,
+        json?.string("note") ?: "", json?.bool("pull_request") ?: false, json?.string("server_id") ?: "", json?.string("server") ?: "",
     )
 }
 
@@ -515,6 +522,8 @@ data class AgentContent(
     val thread: String?,
     /** Where the row is in the card of an open group. */
     val card: Card?,
+    /** The name of the other server its thread is on. */
+    val server: String? = null,
 ) {
     enum class Card { First, Middle, Last }
 
@@ -534,16 +543,18 @@ data class AgentContent(
         at = json.optionalDouble("at"),
         thread = json.optionalString("thread"),
         card = Card.entries.firstOrNull { it.name.lowercase() == json.optionalString("card") },
+        server = json.optionalString("server"),
     )
 
     /** What the second line says after what it runs on: what it does or said. */
     val said: String get() = if (detail.isEmpty() && runsOn.isEmpty()) label else detail
 
-    /** The second line: what it runs on, with the gateway's symbol after the model where it runs through the gateway, then what it does or said. */
+    /** The second line: what it runs on, with the gateway's symbol after the model where it runs through the gateway, and the other server it is on, then what it does or said. */
     val line: AnnotatedString
         get() = buildAnnotatedString {
             append(AnnotatedString(runsOn).proxied(gateway, pinned))
-            if (said.isNotEmpty()) append(if (runsOn.isEmpty() && !gateway) said else " · $said")
+            val parts = listOfNotNull(server?.let { "on $it" }, said.takeIf { it.isNotEmpty() }).joinToString(" · ")
+            if (parts.isNotEmpty()) append(if (runsOn.isEmpty() && !gateway) parts else " · $parts")
         }
 }
 

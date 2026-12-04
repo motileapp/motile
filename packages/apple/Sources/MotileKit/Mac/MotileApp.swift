@@ -280,11 +280,17 @@ struct RootView: View {
                 ScreenFullScreenOverlay(serverID: serverID)
             }
         }
+        .overlay {
+            if store.linksFullScreen {
+                LinksFullScreenOverlay()
+            }
+        }
         .modal(isPresented: $store.showsAddServer) {
             ConnectServerView(isFirst: false)
                 .frame(width: 620)
         }
         .modal(item: $store.customSnooze) { CustomSnoozeSheet(snooze: $0) }
+        .modal(item: $store.movingThread) { MoveThreadSheet(choice: $0) }
         .modal(item: $store.signingInThread) { SignInAgainSheet(request: $0) }
         .modal(item: $store.updatingByHand) { UpdateByHandSheet(request: $0) }
         .asking(shownError) { _ in

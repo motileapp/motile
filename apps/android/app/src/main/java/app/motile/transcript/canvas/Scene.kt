@@ -30,6 +30,8 @@ class Scene(
     val hits: List<SceneHit>,
     val legend: SceneLegend?,
     val motion: SceneMotion?,
+    /** Dots under all the items. */
+    val grid: SceneGrid? = null,
 ) {
     constructor(json: JSON) : this(
         width = json.float("width"),
@@ -40,6 +42,7 @@ class Scene(
         hits = json.objects("hits").mapNotNull(SceneHit::of),
         legend = json.obj("legend")?.let(::SceneLegend),
         motion = json.obj("motion")?.let(SceneMotion::of),
+        grid = json.obj("grid")?.let(::SceneGrid),
     )
 
     /** The hit whose region holds the point, the last of them when several do. */
@@ -50,6 +53,13 @@ class Scene(
     }
 }
 
+/** A dot of radius `r` at every (`x` + i·`spacing`, `y` + j·`spacing`) inside the scene, `x` and `y` within the first step. */
+class SceneGrid(val x: Float, val y: Float, val spacing: Float, val r: Float, val color: SceneColor, val opacity: Float) {
+    constructor(json: JSON) : this(
+        json.float("x"), json.float("y"), json.float("spacing"), json.float("r"), SceneColor.of(json["color"]), json.float("opacity", 1f),
+    )
+}
+
 sealed interface SceneItem {
     class Path(val verbs: String, val points: FloatArray, val paint: ScenePaint) : SceneItem
 
@@ -58,8 +68,14 @@ sealed interface SceneItem {
 
     class Circle(val cx: Float, val cy: Float, val r: Float, val paint: ScenePaint) : SceneItem
 
-    /** A line of text whose baseline starts, centres or ends at (`x`, `y`), by `anchor`. */
-    class Label(val text: String, val x: Float, val y: Float, val anchor: Anchor, val font: SceneFont, val color: SceneColor, val opacity: Float) : SceneItem
+    /** A line of text whose baseline starts, centres or ends at (`x`, `y`), by `anchor`, cut short with "…" past `maxWidth`. */
+    class Label(
+        val text: String, val x: Float, val y: Float, val anchor: Anchor, val font: SceneFont, val color: SceneColor, val opacity: Float,
+        val maxWidth: Float? = null,
+    ) : SceneItem
+
+    /** A character of Lucide's font, `size` tall, centred on (`x`, `y`). */
+    class Icon(val glyph: String, val x: Float, val y: Float, val size: Float, val color: SceneColor, val opacity: Float) : SceneItem
 
     enum class Anchor { Start, Middle, End }
 
@@ -75,26 +91,36 @@ sealed interface SceneItem {
                     "end" -> Anchor.End
                     else -> Anchor.Start
                 },
-                SceneFont(json), SceneColor.of(json["color"]), json.float("opacity", 1f),
+                SceneFont(json), SceneColor.of(json["color"]), json.float("opacity", 1f), json.optionalDouble("max_width")?.toFloat(),
             )
+            "icon" -> Icon(json.string("glyph"), json.float("x"), json.float("y"), json.float("size"), SceneColor.of(json["color"]), json.float("opacity", 1f))
             else -> null
         }
     }
 }
 
-/** How a shape is painted: its fill (a colour or a gradient), then its stroke, both at `opacity`. */
-class ScenePaint(val fill: SceneColor?, val gradient: SceneGradient?, val fillOpacity: Float, val stroke: SceneStroke?, val opacity: Float) {
+/** How a shape is painted: the shadow its fill casts, its fill (a colour or a gradient), then its stroke, all at `opacity`. */
+class ScenePaint(
+    val fill: SceneColor?, val gradient: SceneGradient?, val fillOpacity: Float, val stroke: SceneStroke?, val opacity: Float,
+    val shadow: SceneShadow? = null,
+) {
     constructor(json: JSON) : this(
         fill = json["fill"]?.let(SceneColor::of),
         gradient = json.obj("gradient")?.let(::SceneGradient),
         fillOpacity = json.float("fill_opacity", 1f),
         stroke = json.obj("stroke")?.let(::SceneStroke),
         opacity = json.float("opacity", 1f),
+        shadow = json.obj("shadow")?.let(::SceneShadow),
     )
 }
 
-/** Miters are limited at 4, as in SVG. `dash` is dash and gap lengths, starting with a dash. */
-class SceneStroke(val color: SceneColor, val width: Float, val cap: Cap, val join: Join, val dash: FloatArray) {
+/** The shape again under it, `y` lower and blurred by the radius `blur`. */
+class SceneShadow(val color: SceneColor, val opacity: Float, val y: Float, val blur: Float) {
+    constructor(json: JSON) : this(SceneColor.of(json["color"]), json.float("opacity", 1f), json.float("y"), json.float("blur"))
+}
+
+/** Miters are limited at 4, as in SVG. `dash` is dash and gap lengths, starting with a dash, `dashOffset` into it, as SVG's `stroke-dashoffset`. */
+class SceneStroke(val color: SceneColor, val width: Float, val cap: Cap, val join: Join, val dash: FloatArray, val dashOffset: Float = 0f) {
     constructor(json: JSON) : this(
         color = SceneColor.of(json["color"]),
         width = json.float("width"),
@@ -109,6 +135,7 @@ class SceneStroke(val color: SceneColor, val width: Float, val cap: Cap, val joi
             else -> Join.Miter
         },
         dash = json.floats("dash"),
+        dashOffset = json.float("dash_offset"),
     )
 
     enum class Cap { Butt, Round, Square }

@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use motile_protocol::now;
-use motile_protocol::wire::{MachineStats, StatsSample};
+use motile_protocol::wire::{Machine, MachineStats, StatsSample};
 use sysinfo::{DiskRefreshKind, Disks, Networks, System};
 use tokio::sync::watch;
 
@@ -43,8 +43,22 @@ static STATS: LazyLock<watch::Sender<MachineStats>> = LazyLock::new(|| {
     sender
 });
 
+static MACHINE: LazyLock<Machine> = LazyLock::new(|| {
+    let os = os_name(System::name().ok(), System::os_version().ok());
+    let Ok(mut system) = System::new() else { return Machine { os, ..Machine::default() } };
+    system.refresh_cpu_usage();
+    system.refresh_memory();
+    Machine { os, cores: system.cpus().len() as u32, memory_total: memory(&system).1 }
+});
+
+/// What the machine has: its system, cores and memory.
+pub fn machine() -> Machine {
+    MACHINE.clone()
+}
+
 /// Starts sampling, so that the first client to look sees the last minutes.
 pub fn start() {
+    LazyLock::force(&MACHINE);
     LazyLock::force(&STATS);
 }
 
@@ -97,6 +111,18 @@ fn memory(system: &System) -> (u64, u64) {
     }
 }
 
+/// The system and its version, short: "macOS 15.1", "Ubuntu 24.04", "Windows 11".
+fn os_name(name: Option<String>, version: Option<String>) -> String {
+    let Some(name) = name.filter(|name| !name.is_empty()) else { return String::new() };
+    let name = if name == "Darwin" { "macOS".to_string() } else { name };
+    let version = version.unwrap_or_default();
+    let version = version.split(" (").next().unwrap_or_default().trim();
+    match version {
+        "" => name,
+        version => format!("{name} {version}"),
+    }
+}
+
 /// Bytes per second received and sent since the last refresh, on the interfaces that count.
 fn traffic(networks: &mut Networks, elapsed: f64) -> (u64, u64) {
     networks.refresh(true);
@@ -124,7 +150,17 @@ fn disk_of(disks: &mut Disks, home: &Path) -> Option<(u64, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::counts;
+    use super::{counts, os_name};
+
+    #[test]
+    fn the_system_is_named_as_people_say_it() {
+        let named = |name: &str, version: &str| os_name(Some(name.into()), Some(version.into()));
+        assert_eq!(named("Darwin", "27.2"), "macOS 27.2");
+        assert_eq!(named("Ubuntu", "24.04"), "Ubuntu 24.04");
+        assert_eq!(named("Windows", "11 (26100)"), "Windows 11");
+        assert_eq!(os_name(Some("Arch Linux".into()), None), "Arch Linux");
+        assert_eq!(os_name(None, Some("1".into())), "");
+    }
 
     #[test]
     fn only_the_interfaces_that_carry_traffic_once_count() {

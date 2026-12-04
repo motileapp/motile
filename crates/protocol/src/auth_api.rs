@@ -50,6 +50,23 @@ pub struct Me {
     /// The account's own iroh relay, which its devices use in place of iroh's public ones.
     #[serde(default)]
     pub relay: Option<String>,
+    /// Which of the account's servers may command which: the agents of `from` use `to` over
+    /// `LINK_ALPN`. Two ways are two links.
+    #[serde(default)]
+    pub links: Vec<ServerLink>,
+}
+
+/// One server's agents may command another's: start agents and threads there, read and change them.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Hash, Debug)]
+pub struct ServerLink {
+    pub from: String,
+    pub to: String,
+}
+
+/// Replaces the account's links, which only a client sets; both ends of each are its servers.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct ServerLinksRequest {
+    pub links: Vec<ServerLink>,
 }
 
 /// Sets the account's relay; `None` goes back to iroh's public relays.

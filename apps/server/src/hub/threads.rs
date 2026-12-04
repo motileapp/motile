@@ -11,7 +11,7 @@ use motile_protocol::wire::{Ask, Interruption, Message, NewThread, NewWorktree, 
 use serde_json::{Value, json};
 
 use super::children::{agent_key, live_status, parse_agent, pick_access};
-use super::{Hub, NewMessage};
+use super::{Caller, Hub, NewMessage};
 use crate::git;
 use crate::mcp::{
     AddProject, CreateThread, LinkPullRequest, ListThreads, QueueAction, ReadPullRequest, ThreadQueue, UpdateThread,
@@ -45,7 +45,7 @@ impl Hub {
         match &found[..] {
             [id] => Ok(id.clone()),
             [] if self.store.copies_thread(given)? => {
-                bail!("That thread is on another of your servers. Agents only reach the threads of their own server.")
+                bail!("That thread is on another of your servers. Give `server` to reach it there.")
             }
             [] => bail!("Your server has no thread whose id is or starts with {given}."),
             _ => bail!("{} threads' ids start with {given}. Give more of the id.", found.len()),
@@ -53,18 +53,26 @@ impl Hub {
     }
 
     /// Starts a thread of its own, which the sidebar lists, as the user starts one.
-    pub async fn create_thread(self: &Arc<Self>, caller: &str, create: CreateThread) -> anyhow::Result<Value> {
+    pub async fn create_thread(self: &Arc<Self>, caller: &Caller, create: CreateThread) -> anyhow::Result<Value> {
         let text = create.prompt.trim().to_string();
         if text.is_empty() {
             bail!("Give the thread a prompt. Its agent knows nothing of your conversation.");
         }
-        let request = create.request_id.clone().filter(|id| !id.is_empty()).map(|id| (caller.to_string(), id));
+        let request = create.request_id.clone().filter(|id| !id.is_empty()).map(|id| (caller.key(), id));
         if let Some(created) = request.as_ref().and_then(|request| self.lock_started().get(request).cloned()) {
             return self.thread_json_of(&created).await;
         }
-        let own = self.thread(caller).await.context("Your thread is no longer on your server.")?;
+        let own = match create.project {
+            Some(_) => self.own_thread(caller).await?,
+            None => self.own_thread_in_project(caller).await?,
+        };
         let project = match create.project.as_deref() {
             Some(named) => self.project_named(named).await?,
+            None if own.project_id.is_empty() => {
+                bail!(
+                    "This server has no project with your repository. Name one with `project`: list_projects lists them."
+                )
+            }
             None => self.project_named(&own.project_id).await?,
         };
         let agent = create.agent.as_deref().map(parse_agent).transpose()?;
@@ -95,7 +103,7 @@ impl Hub {
             side_chat_of: None,
         };
         let message = NewMessage::text(text, self.agent_actor(caller).await);
-        let thread_id = self.send_started_by(None, Some(new_thread), message, Some(caller.to_string())).await?;
+        let thread_id = self.send_started_by(None, Some(new_thread), message, Some(caller)).await?;
         if let Some(request) = request {
             self.lock_started().insert(request, thread_id.clone());
         }
@@ -154,9 +162,9 @@ impl Hub {
 
     /// Changes a thread's title, model, account, access, archive or snooze: the caller's own, or one
     /// it may drive.
-    pub async fn update_thread(&self, caller: &str, update: UpdateThread) -> anyhow::Result<Value> {
+    pub async fn update_thread(&self, caller: &Caller, update: UpdateThread) -> anyhow::Result<Value> {
         let thread_id = self.own_or_reached(caller, update.thread_id).await?;
-        let own = self.thread(caller).await.context("Your thread is no longer on your server.")?;
+        let own = self.own_thread(caller).await?;
         let thread = self.thread(&thread_id).await.context("That thread is no longer on your server.")?;
         let mut change = ThreadChange { title: update.title, archived: update.archived, ..ThreadChange::default() };
         if let Some(access) = update.access.as_deref() {
@@ -187,7 +195,7 @@ impl Hub {
     }
 
     /// The messages that wait for a thread's agent, after sending one now or taking one back.
-    pub async fn thread_queue(self: &Arc<Self>, caller: &str, queue: ThreadQueue) -> anyhow::Result<Value> {
+    pub async fn thread_queue(self: &Arc<Self>, caller: &Caller, queue: ThreadQueue) -> anyhow::Result<Value> {
         if queue.action != QueueAction::List {
             self.reach(caller, &queue.thread_id).await?;
             let message_id = queue.message_id.as_deref().filter(|id| !id.is_empty());
@@ -227,8 +235,8 @@ impl Hub {
     }
 
     /// What GitHub says of a thread's pull request, or of another of its repository's.
-    pub async fn pull_request_for(&self, caller: &str, read: ReadPullRequest) -> anyhow::Result<Value> {
-        let thread_id = read.thread_id.filter(|id| !id.is_empty()).unwrap_or_else(|| caller.to_string());
+    pub async fn pull_request_for(&self, caller: &Caller, read: ReadPullRequest) -> anyhow::Result<Value> {
+        let thread_id = own_or_named(caller, read.thread_id)?;
         let thread = self.thread(&thread_id).await.context("Your server has no thread with that id.")?;
         let linked = thread.pull_request.as_ref().map(|pull_request| pull_request.number);
         let number = read.number.or(linked).context("That thread has no pull request. Give its number.")?;
@@ -254,7 +262,7 @@ impl Hub {
 
     /// Links a pull request to a thread or unlinks its own, and has its agent told what happens
     /// on it, or no longer.
-    pub async fn link_pull_request_for(&self, caller: &str, link: LinkPullRequest) -> anyhow::Result<Value> {
+    pub async fn link_pull_request_for(&self, caller: &Caller, link: LinkPullRequest) -> anyhow::Result<Value> {
         let thread_id = self.own_or_reached(caller, link.thread_id).await?;
         if link.unlink {
             self.link_pull_request(&thread_id, None).await?;
@@ -268,8 +276,13 @@ impl Hub {
     }
 
     /// What git says about the folder a thread works in.
-    pub async fn git_status_for(&self, caller: &str, thread_id: Option<String>, fetch: bool) -> anyhow::Result<Value> {
-        let thread_id = thread_id.filter(|id| !id.is_empty()).unwrap_or_else(|| caller.to_string());
+    pub async fn git_status_for(
+        &self,
+        caller: &Caller,
+        thread_id: Option<String>,
+        fetch: bool,
+    ) -> anyhow::Result<Value> {
+        let thread_id = own_or_named(caller, thread_id)?;
         let thread = self.thread(&thread_id).await.context("Your server has no thread with that id.")?;
         let Message::GitStatus { status, mut files, problem } =
             self.git_status(&thread.project_id, Some(&thread_id), fetch).await?
@@ -290,16 +303,18 @@ impl Hub {
     }
 
     /// The thread to change: the caller's own when none is named, or another it may drive.
-    async fn own_or_reached(&self, caller: &str, thread_id: Option<String>) -> anyhow::Result<String> {
-        let Some(thread_id) = thread_id.filter(|id| !id.is_empty() && id != caller) else {
-            return Ok(caller.to_string());
-        };
+    async fn own_or_reached(&self, caller: &Caller, thread_id: Option<String>) -> anyhow::Result<String> {
+        let thread_id = thread_id.filter(|id| !id.is_empty());
+        if caller.remote.is_none() && thread_id.as_ref().is_none_or(|id| *id == caller.thread_id) {
+            return Ok(caller.thread_id.clone());
+        }
+        let thread_id = own_or_named(caller, thread_id)?;
         self.reach(caller, &thread_id).await?;
         Ok(thread_id)
     }
 
     /// A project by its id, its name or its folder.
-    async fn project_named(&self, named: &str) -> anyhow::Result<Project> {
+    pub(super) async fn project_named(&self, named: &str) -> anyhow::Result<Project> {
         let named = named.trim();
         let projects = self.projects_of(&self.projects.lock().await);
         let by_id = projects.iter().find(|project| project.id == named || project.path == named);
@@ -344,7 +359,22 @@ impl Hub {
         if let Some(parent) = thread.side_chat_of() {
             read["side_chat_of"] = json!(parent);
         }
+        if let Some(at) = &thread.moved_to {
+            read["moved_to"] = json!(at);
+        }
+        if let Some(at) = &thread.moved_from {
+            read["moved_from"] = json!(at);
+        }
         read
+    }
+}
+
+/// The thread named, or the caller's own when none is and it is on this server.
+fn own_or_named(caller: &Caller, thread_id: Option<String>) -> anyhow::Result<String> {
+    match thread_id.filter(|id| !id.is_empty()) {
+        Some(thread_id) => Ok(thread_id),
+        None if caller.remote.is_some() => bail!("Name the thread with thread_id: yours is on another server."),
+        None => Ok(caller.thread_id.clone()),
     }
 }
 

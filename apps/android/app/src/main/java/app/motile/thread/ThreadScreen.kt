@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.composer.AgentBar
 import app.motile.composer.ComposerView
+import app.motile.composer.MovedThreadBar
 import app.motile.composer.UnlinkedThreadBar
 import app.motile.core.AppStore
 import app.motile.core.Toast
@@ -122,6 +123,8 @@ fun ThreadScreen(overSidebar: Boolean = true) {
     val agent = store.shownAgent?.takeIf { !isStart }
     // A thread whose server was unlinked has a bar in the composer's place that says so.
     val removedServer = store.openThreadRemovedServer.takeIf { agent == null }
+    // A thread that moved on to another server is only read here, with a bar that opens it there.
+    val movedOn = store.selectedThread?.takeIf { it.readOnly && agent == null }?.moved?.takeIf { it.to }
     val below = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + barHeight
     FileDrop(Modifier.fillMaxSize()) {
@@ -150,6 +153,8 @@ fun ThreadScreen(overSidebar: Boolean = true) {
                         Box(composerPlace, contentAlignment = Alignment.BottomCenter) { AgentBar(agent) }
                     } else if (removedServer != null) {
                         Box(composerPlace, contentAlignment = Alignment.BottomCenter) { UnlinkedThreadBar(removedServer) }
+                    } else if (movedOn != null) {
+                        Box(composerPlace, contentAlignment = Alignment.BottomCenter) { MovedThreadBar(movedOn) }
                     } else if (!isStart || store.projects.isNotEmpty() || store.noProjects.isNotEmpty()) {
                         ComposerView(composerPlace)
                     }

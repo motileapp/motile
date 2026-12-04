@@ -46,6 +46,7 @@ enum CanvasPainter {
         context.setShouldAntialias(true)
         context.setAllowsAntialiasing(true)
         context.setShouldSmoothFonts(false)
+        if let grid = scene.grid { dots(grid, size: scene.size, in: context, palette: palette) }
         let hit = lit.flatMap { scene.hits.indices.contains($0) ? scene.hits[$0] : nil }
         for (index, item) in scene.items.enumerated() {
             if let hit, hit.at == index { hit.lit.forEach { draw($0, in: context, palette: palette) } }
@@ -59,16 +60,43 @@ enum CanvasPainter {
         switch item {
         case .shape(let path, let paint): shape(path, paint: paint, in: context, palette: palette)
         case .text(let text): self.text(text, in: context, palette: palette)
+        case .icon(let path, let color, let opacity):
+            context.setFillColor(palette.color(color, opacity: opacity))
+            context.addPath(path)
+            context.fillPath(using: .winding)
         }
+    }
+
+    /// Every dot of the grid inside the scene, filled as one path.
+    private static func dots(_ grid: CanvasGrid, size: CGSize, in context: CGContext, palette: CanvasPalette) {
+        guard grid.spacing >= 1, grid.r > 0 else { return }
+        let path = CGMutablePath()
+        let side = grid.r * 2
+        var y = grid.y
+        while y <= size.height + grid.r {
+            var x = grid.x
+            while x <= size.width + grid.r {
+                path.addEllipse(in: CGRect(x: x - grid.r, y: y - grid.r, width: side, height: side))
+                x += grid.spacing
+            }
+            y += grid.spacing
+        }
+        context.setFillColor(palette.color(grid.color, opacity: grid.opacity))
+        context.addPath(path)
+        context.fillPath()
     }
 
     private static func shape(_ path: CGPath, paint: CanvasPaint, in context: CGContext, palette: CanvasPalette) {
         if let gradient = paint.gradient {
+            if let shadow = paint.shadow { cast(shadow, of: path, color: .current, opacity: paint.opacity, in: context, palette: palette) }
             fill(path, with: gradient, opacity: paint.opacity, in: context, palette: palette)
         } else if let fill = paint.fill {
+            context.saveGState()
+            if let shadow = paint.shadow { setShadow(shadow, opacity: paint.opacity, in: context, palette: palette) }
             context.setFillColor(palette.color(fill, opacity: paint.fillOpacity * paint.opacity))
             context.addPath(path)
             context.fillPath(using: .winding)
+            context.restoreGState()
         }
         guard let stroke = paint.stroke else { return }
         context.setStrokeColor(palette.color(stroke.color, opacity: paint.opacity))
@@ -76,10 +104,30 @@ enum CanvasPainter {
         context.setLineCap(stroke.cap)
         context.setLineJoin(stroke.join)
         context.setMiterLimit(4)
-        context.setLineDash(phase: 0, lengths: stroke.dash)
+        context.setLineDash(phase: stroke.dash.isEmpty ? 0 : stroke.dashOffset, lengths: stroke.dash)
         context.addPath(path)
         context.strokePath()
         context.setLineDash(phase: 0, lengths: [])
+    }
+
+    /// A shadow's offset and blur are in the device's pixels, whatever the context's matrix, so
+    /// they are scaled to it, and turned where the device's y runs the other way.
+    private static func setShadow(_ shadow: CanvasShadow, opacity: CGFloat, in context: CGContext, palette: CanvasPalette) {
+        let device = context.userSpaceToDeviceSpaceTransform
+        let scale = abs(device.d)
+        context.setShadow(
+            offset: CGSize(width: 0, height: shadow.y * device.d), blur: shadow.blur * scale,
+            color: palette.color(shadow.color, opacity: shadow.opacity * opacity))
+    }
+
+    /// The shadow alone, under what a gradient then paints over it.
+    private static func cast(_ shadow: CanvasShadow, of path: CGPath, color: CanvasColor, opacity: CGFloat, in context: CGContext, palette: CanvasPalette) {
+        context.saveGState()
+        defer { context.restoreGState() }
+        setShadow(shadow, opacity: opacity, in: context, palette: palette)
+        context.setFillColor(palette.color(color, opacity: opacity))
+        context.addPath(path)
+        context.fillPath(using: .winding)
     }
 
     private static func fill(_ path: CGPath, with gradient: CanvasGradient, opacity: CGFloat, in context: CGContext, palette: CanvasPalette) {

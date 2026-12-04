@@ -473,7 +473,7 @@ impl Store {
 
 /// What a side chat starts with until its server has it: its parent's settings, under its own id.
 fn settings_of(parent: &ThreadInfo, thread_id: &str) -> ThreadInfo {
-    let parent_link = ThreadParent { thread_id: parent.id.clone(), tool_id: None, side: true };
+    let parent_link = ThreadParent { thread_id: parent.id.clone(), server: None, tool_id: None, side: true };
     let thread = Thread {
         id: thread_id.to_string(),
         title: "Side chat".into(),
@@ -491,5 +491,14 @@ fn settings_of(parent: &ThreadInfo, thread_id: &str) -> ThreadInfo {
         terminals: Vec::new(),
         ..parent.thread.clone()
     };
-    ThreadInfo { thread, unread: false, woke: false, deleting: false, children: None, ..parent.clone() }
+    ThreadInfo {
+        thread,
+        unread: false,
+        woke: false,
+        deleting: false,
+        children: None,
+        moved: None,
+        read_only: false,
+        ..parent.clone()
+    }
 }

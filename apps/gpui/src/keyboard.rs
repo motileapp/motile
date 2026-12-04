@@ -38,8 +38,8 @@ pub fn install(store: &Entity<Store>, cx: &mut App) {
         if event.action.is_some() || keystroke.key != "escape" || keystroke.modifiers.modified() {
             return;
         }
-        // The server's screen takes Esc while it has the keyboard.
-        if crate::screen::picture::has_keyboard(window, cx) {
+        // The server's screen takes Esc while it has the keyboard, and the links canvas when it used it.
+        if crate::screen::picture::has_keyboard(window, cx) || crate::settings::links::took_escape() {
             return;
         }
         escaping.update(cx, |store, cx| {
@@ -67,8 +67,15 @@ fn handle(store: &Entity<Store>, event: &KeystrokeEvent, window: &mut Window, cx
     if let Some(taken) = crate::panel::terminal::take_key(&event.keystroke, window, cx) {
         return taken;
     }
+    if crate::ui::modal::is_open(cx) || crate::ui::menu::is_open(cx) {
+        return false;
+    }
+    // The links canvas takes the keys it knows while it has the keyboard.
+    if let Some(taken) = crate::settings::links::take_key(&event.keystroke, window, cx) {
+        return taken;
+    }
     let state = store.read(cx);
-    if state.viewing.is_some() || crate::ui::modal::is_open(cx) || crate::ui::menu::is_open(cx) {
+    if state.viewing.is_some() {
         return false;
     }
     let Some(press) = press_of(&event.keystroke) else { return false };

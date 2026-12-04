@@ -143,6 +143,7 @@ impl Client {
             Event::ThreadSearch { query, searching, matches } => self.search = (query, searching, matches),
             Event::Restored
             | Event::Backup { .. }
+            | Event::ServerLinks { .. }
             | Event::Keybindings { .. }
             | Event::Reply { .. }
             | Event::ServerUpdate { .. }
@@ -265,6 +266,7 @@ fn kinds(client: &Client) -> Vec<&'static str> {
         RowKind::Compaction { .. } => "compaction",
         RowKind::Agent { .. } => "agent",
         RowKind::Agents { .. } => "agents",
+        RowKind::Moved { .. } => "moved",
     });
     kinds.collect()
 }

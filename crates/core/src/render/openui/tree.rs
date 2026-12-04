@@ -15,7 +15,7 @@ use crate::render::markdown::{Link, Prose};
 
 mod color;
 mod controls;
-mod icons;
+pub(crate) mod icons;
 mod lucide;
 mod media;
 mod resolve;

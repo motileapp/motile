@@ -2271,12 +2271,13 @@ fn agent_row(
     let group: SharedString = format!("agent-{}", agent.id).into();
     let stoppable = agent.working() && agent.thread_id.is_some();
     let open = {
-        let (id, thread) = (agent.id.clone(), agent.thread_id.clone());
+        let (id, thread, server_id) = (agent.id.clone(), agent.thread_id.clone(), agent.server_id.clone());
         move |store: &mut Store, cx: &mut Context<Store>| {
             store.visit_agent(id.clone());
-            match &thread {
-                Some(thread) => store.open_started_thread(thread, cx),
-                None => store.show_agent(id.clone(), cx),
+            match (&thread, &server_id) {
+                (Some(thread), Some(server_id)) => store.open_thread_on(server_id, thread, cx),
+                (Some(thread), None) => store.open_started_thread(thread, cx),
+                (None, _) => store.show_agent(id.clone(), cx),
             }
         }
     };

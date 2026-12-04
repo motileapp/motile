@@ -185,6 +185,9 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** Opens the thread an agent the thread's agent started works in. */
     fun openThread(id: String) = store.openStartedThread(id)
 
+    /** Opens a thread on another server: where the thread moved, or where it came from. */
+    fun openThread(serverID: String, threadID: String) = store.openThreadOn(serverID, threadID)
+
     fun openSideChat(id: String) = store.openSideChat(id)
 
     /** Gives the agent the queued message now, in the turn that runs. */

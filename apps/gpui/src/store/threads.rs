@@ -634,14 +634,7 @@ impl Store {
     /// Allows or refuses a tool call the agent waits with. `answers` is what was chosen, by
     /// question, when the call asks questions.
     pub fn answer(&mut self, approval_id: &str, allow: bool, answers: HashMap<String, String>) {
-        let of_side_chat = self
-            .side_chat
-            .as_ref()
-            .filter(|side_chat| side_chat.activity.approvals.iter().any(|approval| approval.id == approval_id))
-            .and_then(|side_chat| self.threads.get(&side_chat.thread_id))
-            .filter(|thread| !self.on_removed_server(thread));
-        let Some(thread) = of_side_chat.or(self.changeable_thread()) else { return };
-        let (server_id, thread_id) = (thread.server_id.clone(), thread.id.clone());
+        let Some((server_id, thread_id)) = self.asked_in(approval_id) else { return };
         self.request(&server_id, Request::Answer { thread_id, approval_id: approval_id.to_string(), allow, answers });
         self.question_answers.remove(approval_id);
     }

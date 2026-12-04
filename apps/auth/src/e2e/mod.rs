@@ -2,6 +2,7 @@
 //! server that answers the token request; everything else is the real thing.
 
 mod devices;
+mod links;
 mod push;
 mod sign_in;
 mod web;

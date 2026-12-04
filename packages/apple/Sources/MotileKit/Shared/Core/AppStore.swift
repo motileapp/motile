@@ -367,6 +367,16 @@ final class AppStore {
     private(set) var backup = Backup()
     /// The settings every server has on, those linked later too.
     private(set) var allServers = AllServers()
+    /// Which servers command which, and where they sit on the links canvas.
+    private(set) var serverLinks = ServerLinks()
+    /// The thread whose move to another server is being chosen.
+    var movingThread: MoveThreadChoice?
+    /// The links canvas is shown over the whole screen, or the Mac's window.
+    var linksFullScreen = false
+    #if os(macOS)
+    /// The Mac's links canvas, which the settings and the full screen show in turn.
+    @ObservationIgnored private(set) lazy var linksCanvas = MainActor.assumeIsolated { LinksCanvasModel() }
+    #endif
     private var serverUpdates: [String: ServerUpdate] = [:]
     /// What each server's machine does, as its dropdown last showed it.
     private(set) var serverStats: [String: ServerStats.Shown] = [:]
@@ -708,6 +718,12 @@ final class AppStore {
             return { [weak self] in
                 guard let self, self.allServers != allServers else { return }
                 self.allServers = allServers
+            }
+        case "server_links":
+            let links = ServerLinks(json: event.object("links") ?? [:])
+            return { [weak self] in
+                guard let self, self.serverLinks != links else { return }
+                self.serverLinks = links
             }
         case "threads":
             let serverID = event.string("server_id")
@@ -1063,8 +1079,8 @@ final class AppStore {
     private func setThreads(_ new: [String: ThreadInfo]) {
         defer { openSideChatThread() }
         let new = new.mapValues(shelved)
-        threads = new.filter { $0.value.parentID == nil }
-        startedThreads = new.filter { $0.value.parentID != nil }
+        threads = new.filter { $0.value.inSidebar }
+        startedThreads = new.filter { !$0.value.inSidebar }
         let listed = Array(threads.values).sorted(by: ThreadInfo.listed)
         activeThreads = listed.filter { $0.section == .active }
         workingThreads = listed.filter { $0.section == .working }
@@ -1081,7 +1097,7 @@ final class AppStore {
             showSelectedThread()
             if sideChat?.threadID == id { openSideChatThread() }
         }
-        guard (thread ?? before)?.parentID == nil else {
+        guard (thread ?? before)?.inSidebar ?? true else {
             startedThreads[id] = thread
             return
         }
@@ -3100,11 +3116,17 @@ final class AppStore {
     /// Allows or refuses a tool call the agent waits with. `answers` is what was chosen, by
     /// question, when the call asks questions.
     func answer(_ approval: Approval, allow: Bool, answers: [String: String] = [:]) {
-        let ofSideChat = sideChat.flatMap { $0.activity.approvals.contains { $0.id == approval.id } ? anyThread($0.threadID) : nil }
-        guard let thread = ofSideChat ?? selectedThread, !onRemovedServer(thread) else { return }
+        guard let thread = approvalThread(approval) else { return }
         let answer: JSON = ["type": "answer", "thread_id": thread.id, "approval_id": approval.id, "allow": allow, "answers": answers]
         request(thread.serverID, answer)
         questionAnswers[approval.id] = nil
+    }
+
+    /// The thread that waits with the approval: the side chat's that shows it, or the open one.
+    func approvalThread(_ approval: Approval) -> ThreadInfo? {
+        let ofSideChat = sideChat.flatMap { $0.activity.approvals.contains { $0.id == approval.id } ? anyThread($0.threadID) : nil }
+        guard let thread = ofSideChat ?? selectedThread, !onRemovedServer(thread) else { return nil }
+        return thread
     }
 
     /// Tells the core what the user did to a node of a program in the thread's transcript.

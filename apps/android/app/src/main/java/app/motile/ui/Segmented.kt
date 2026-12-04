@@ -20,7 +20,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.LocalSurface
@@ -41,7 +44,7 @@ object Segmented {
     val border = 1.dp
 }
 
-/** With `fills`, the choices share the whole width they are given. */
+/** With `fills`, the choices share the whole width they are given. A choice `symbols` gives a symbol shows it in place of its title, which then only names it. */
 @Composable
 fun <T> Segmented(
     options: List<Pair<String, T>>,
@@ -50,6 +53,7 @@ fun <T> Segmented(
     modifier: Modifier = Modifier,
     size: ControlSize = ControlSize.Regular,
     fills: Boolean = false,
+    symbols: (T) -> Symbol? = { null },
 ) {
     val palette = LocalPalette.current
     val enabled = LocalEnabled.current
@@ -71,7 +75,7 @@ fun <T> Segmented(
                     end = if (index == options.lastIndex) edge else half,
                     bottom = edge,
                 )
-                Segment(title, value == selection, size, margin, fills, if (fills) Modifier.weight(1f) else Modifier) { onSelect(value) }
+                Segment(title, symbols(value), value == selection, size, margin, fills, if (fills) Modifier.weight(1f) else Modifier) { onSelect(value) }
             }
         }
     }
@@ -83,7 +87,7 @@ fun <T> Segmented(
  * then, and muted else.
  */
 @Composable
-private fun Segment(title: String, selected: Boolean, size: ControlSize, margin: PaddingValues, fills: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun Segment(title: String, symbol: Symbol?, selected: Boolean, size: ControlSize, margin: PaddingValues, fills: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val enabled = LocalEnabled.current
     val interaction = remember { MutableInteractionSource() }
@@ -97,7 +101,11 @@ private fun Segment(title: String, selected: Boolean, size: ControlSize, margin:
         else -> palette.mutedForeground
     }
     Box(
-        modifier.arrowPointer().pressesAtOnce(interaction, enabled).clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick),
+        modifier
+            .arrowPointer()
+            .pressesAtOnce(interaction, enabled)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(if (symbol == null) Modifier else Modifier.semantics { contentDescription = title }),
         contentAlignment = Alignment.Center,
     ) {
         when {
@@ -106,7 +114,7 @@ private fun Segment(title: String, selected: Boolean, size: ControlSize, margin:
         }
         // Choices that share the width stretch anyway, so their words keep less room to their sides.
         Box(Modifier.padding(margin).height(size.height).padding(horizontal = if (fills) size.padding / 2 else size.padding), contentAlignment = Alignment.Center) {
-            Text(title, style = size.font, color = color, maxLines = 1)
+            if (symbol != null) Icon(symbol, size.wordlessSymbol, color = color) else Text(title, style = size.font, color = color, maxLines = 1)
         }
     }
 }

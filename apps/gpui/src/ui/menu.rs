@@ -15,7 +15,7 @@ type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The image in front of an item: a symbol, or an image file on this device.
 pub enum MenuIcon {
-    Symbol(&'static str),
+    Symbol(SharedString),
     File(SharedString),
 }
 
@@ -144,6 +144,19 @@ impl Menu {
         })
     }
 
+    /// An item as a menu that comes from elsewhere describes it: its symbol, if it has one, and
+    /// whether it can be picked, is checked or can't be taken back.
+    pub fn described_item(
+        self,
+        label: impl Into<SharedString>,
+        icon: Option<MenuIcon>,
+        (enabled, checked, danger): (bool, bool, bool),
+        run: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        let label = label.into();
+        self.push(Entry::Item { label, enabled, checked, danger, icon, tooltip: None, detail: None, run: Rc::new(run) })
+    }
+
     /// One of the things to choose from, with a check mark when it is the one in use.
     pub fn choice(
         self,
@@ -172,7 +185,7 @@ impl Menu {
         symbol: &'static str,
         run: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        self.icon_item(label, MenuIcon::Symbol(symbol), true, None, run)
+        self.icon_item(label, MenuIcon::Symbol(symbol.into()), true, None, run)
     }
 
     /// An item with a symbol in front, for what can't be taken back, in the danger colour.
@@ -187,7 +200,7 @@ impl Menu {
             enabled: true,
             checked: false,
             danger: true,
-            icon: Some(MenuIcon::Symbol(symbol)),
+            icon: Some(MenuIcon::Symbol(symbol.into())),
             tooltip: None,
             detail: None,
             run: Rc::new(run),
@@ -912,7 +925,7 @@ fn card(menu: &Menu, level: Level, highlighted: Option<usize>, open_submenu: Opt
                 .when(any_checked, |row| row.child(check_column(*checked)))
                 .when_some(icon.as_ref(), |row, icon| {
                     row.child(div().flex_shrink_0().flex().items_center().child(match icon {
-                        MenuIcon::Symbol(name) => icons::symbol(*name, IconSize::Sm).into_any_element(),
+                        MenuIcon::Symbol(name) => icons::symbol(name, IconSize::Sm).into_any_element(),
                         MenuIcon::File(path) => crate::ui::logos::icon_file(path.to_string(), IconSize::Sm, cx),
                     }))
                 })

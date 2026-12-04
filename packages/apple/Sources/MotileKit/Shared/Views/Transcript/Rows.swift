@@ -65,6 +65,9 @@ struct MessageSender {
     let note: String
     /// The message tells the agent that the thread's pull request changed.
     let pullRequest: Bool
+    /// The server the sending thread is on, when it is another one, by id, and its name.
+    let serverID: String?
+    let server: String?
 
     init(json: JSON) {
         threadID = json.string("thread_id")
@@ -72,6 +75,8 @@ struct MessageSender {
         model = json.optionalString("model")
         note = json.string("note")
         pullRequest = json.bool("pull_request")
+        serverID = json.optionalString("server_id")
+        server = json.optionalString("server")
     }
 }
 
@@ -99,6 +104,8 @@ final class RowModel {
         case handoff(HandoffContent)
         /// The agent summarized its conversation; the core's label says how far the context shrank.
         case compaction(String)
+        /// The thread went on on another server, or came from one; the row opens it there.
+        case moved(MovedThread)
         /// An agent the thread's agent started, or what it was told of one.
         case agent(AgentContent)
         /// Agents started one after the other, as one row that opens into a card of them.
@@ -179,6 +186,8 @@ final class RowModel {
             kind = .handoff(HandoffContent(json: json))
         case "compaction":
             kind = .compaction(json.string("label"))
+        case "moved":
+            kind = .moved(MovedThread(json: json))
         case "agent":
             kind = .agent(AgentContent(json: json))
         case "agents":
@@ -601,6 +610,9 @@ struct AgentContent {
     let at: Double?
     /// The thread it works in, which the row opens. Without one the row shows what it did.
     let thread: String?
+    /// The other server `thread` is on, by id, and its name.
+    let serverID: String?
+    let server: String?
     let card: Card?
 
     init(json: JSON) {
@@ -618,6 +630,8 @@ struct AgentContent {
         durationMs = (json["duration_ms"] as? NSNumber)?.intValue
         at = json.optionalDouble("at")
         thread = json.optionalString("thread")
+        serverID = json.optionalString("server_id")
+        server = json.optionalString("server")
         card = json.optionalString("card").flatMap(Card.init(rawValue:))
     }
 
@@ -630,7 +644,7 @@ struct AgentContent {
     /// through the gateway, then what it does or said.
     func line(font: PlatformFont, color: PlatformColor) -> NSAttributedString {
         let words = { (text: String) in NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color]) }
-        let parts = runsOn.isEmpty ? [] : runsOn.components(separatedBy: " · ")
+        let parts = (runsOn.isEmpty ? [] : runsOn.components(separatedBy: " · ")) + (server.map { ["on \($0)"] } ?? [])
         let named = gateway ? Array(parts.prefix(1)) : parts
         let rest = (gateway ? Array(parts.dropFirst()) : []) + (said.isEmpty ? [] : [said])
         let line = NSMutableAttributedString(attributedString: words(named.joined(separator: " · ")))

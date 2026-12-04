@@ -37,6 +37,14 @@ struct SenderCard: View {
             if !sender.note.isEmpty {
                 CardLine(text: sender.note, wraps: true) { Image(.messageSquareText, size: ThreadCard.iconSize) }
             }
+            if let serverID = sender.serverID, let server = sender.server {
+                CardLine(text: "\(agent.name) in \(sending?.title ?? "a thread") on \(server)", wraps: true) {
+                    Image(.server, size: ThreadCard.iconSize)
+                }
+                ActionButton("Open Thread", icon: .squareArrowOutUpRight, size: .small) {
+                    store.openThread(sender.threadID, on: serverID)
+                }
+            }
             if let sending {
                 let project = store.project(sending.projectID)?.seen(from: sending)
                 CardLine(text: project?.name ?? URL(fileURLWithPath: sending.cwd).lastPathComponent, wraps: true) {

@@ -60,10 +60,13 @@ use crate::{
 };
 
 mod children;
+mod linked;
+mod moves;
 mod side_chats;
 mod threads;
 
 pub use children::{LONGEST_WAIT, WAIT};
+pub use linked::Caller;
 use motile_protocol::wire::{
     CheckStatus, EventKind, Mergeable, PullRequestDetail, PullRequestEdit, PullRequestSettings, PullRequestState,
     RunFilter, WorkflowRunAction, WorktreeCleanup,
@@ -216,8 +219,14 @@ pub struct Hub {
     children_told: broadcast::Sender<String>,
     /// How many of an agent's calls wait for each thread it started, by thread.
     waiting_on: std::sync::Mutex<HashMap<String, usize>>,
-    /// The threads agents started, by the thread that started each and the id it gave the request.
+    /// The threads agents started, by the agent that started each and the id it gave the request.
     started: std::sync::Mutex<HashMap<(String, String), String>>,
+    /// The way to the account's other servers, once it is served.
+    links: std::sync::OnceLock<Arc<crate::links::Links>>,
+    /// What this server's agents do on the servers it links to.
+    link_use: std::sync::Mutex<linked::LinkUse>,
+    /// Wakes the task that delivers the notices other servers wait for.
+    notices_due: tokio::sync::Notify,
 }
 
 struct GatewayWay {
@@ -254,13 +263,16 @@ struct Slot {
     parent: Option<ThreadParent>,
     /// The thread whose agent started it, which never changes either.
     started_by: Option<String>,
+    /// The server that thread is on, when it is another one.
+    started_on: Option<String>,
 }
 
 impl Slot {
     fn new(live: Live) -> Self {
         let parent = live.stored.thread.parent.clone();
         let started_by = live.stored.started_by.clone();
-        Self { live: Arc::new(Mutex::new(live)), parent, started_by }
+        let started_on = live.stored.started_on.clone();
+        Self { live: Arc::new(Mutex::new(live)), parent, started_by, started_on }
     }
 }
 
@@ -287,6 +299,9 @@ struct GitRead {
     head: String,
     pull_request_read: Instant,
 }
+
+/// Whether the user allowed what the server asked, and what they chose.
+type UserAnswer = (bool, HashMap<String, String>);
 
 struct Live {
     stored: StoredThread,
@@ -348,9 +363,14 @@ struct Live {
     tools: Option<u64>,
     /// The thread was deleted while this waited for its lock.
     deleted: bool,
-    /// The approvals the server asks for itself, of calls to the gateway's MCP servers, by id: told
-    /// the user's answer, or dropped as a refusal.
-    server_asks: HashMap<String, oneshot::Sender<bool>>,
+    /// The approvals the server asks for itself, of calls to the gateway's MCP servers, to link
+    /// servers and to move the thread, by id: told the user's answer and what the user chose, or
+    /// dropped as a refusal.
+    server_asks: HashMap<String, oneshot::Sender<UserAnswer>>,
+    /// The thread is on its way to another server, and takes no messages meanwhile.
+    moving: bool,
+    /// The server the thread moves to once its turn ends, as its agent asked and the user allowed.
+    move_after_turn: Option<String>,
     /// What the turn that runs has done, kept once it ends.
     tally: Option<Tally>,
 }
@@ -492,6 +512,9 @@ impl Hub {
             children_changes: std::sync::Mutex::new(Some(children_changes)),
             waiting_on: std::sync::Mutex::default(),
             started: std::sync::Mutex::default(),
+            links: std::sync::OnceLock::new(),
+            link_use: std::sync::Mutex::new(linked::LinkUse::read(&store)),
+            notices_due: tokio::sync::Notify::new(),
             agent_accounts: std::sync::Mutex::new(accounts),
             models: std::sync::Mutex::new(
                 store.setting(MODELS).and_then(|models| serde_json::from_str(&models).ok()).unwrap_or_default(),
@@ -785,10 +808,19 @@ impl Hub {
     }
 
     /// The agent of a thread, as it acts in another one.
-    pub(crate) async fn agent_actor(&self, thread_id: &str) -> Actor {
-        let Some(thread) = self.thread(thread_id).await else { return Actor::Unknown };
+    pub(crate) async fn agent_actor(&self, caller: &Caller) -> Actor {
+        if let Some((server, remote)) = &caller.remote {
+            return Actor::Agent {
+                thread_id: remote.thread_id.clone(),
+                agent: remote.agent,
+                account: remote.account.clone(),
+                model: remote.model.clone(),
+                server: Some(server.clone()),
+            };
+        }
+        let Some(thread) = self.thread(&caller.thread_id).await else { return Actor::Unknown };
         let model = thread.model.unwrap_or_default();
-        Actor::Agent { thread_id: thread.id, agent: thread.agent, account: thread.agent_account, model }
+        Actor::Agent { thread_id: thread.id, agent: thread.agent, account: thread.agent_account, model, server: None }
     }
 
     /// The projects' names, by id.
@@ -820,6 +852,9 @@ impl Hub {
             screen: self.screen.info(),
             terminals: true,
             all_servers: Some(self.all_servers()),
+            server_map: Some(self.server_map()),
+            link_activity: self.link_activity(),
+            machine: Some(crate::stats::machine()),
         }
     }
 
@@ -1518,7 +1553,7 @@ impl Hub {
         thread_id: Option<String>,
         new_thread: Option<NewThread>,
         message: NewMessage,
-        started_by: Option<String>,
+        started_by: Option<&Caller>,
     ) -> anyhow::Result<String> {
         let NewMessage { text, attachments, now, context, message_id, by, sender, side_chats } = message;
         let uses = activity_uses(&thread_id, &new_thread, now, &context, &side_chats);
@@ -1569,10 +1604,15 @@ impl Hub {
                 };
                 let folder = side_chat.as_ref().map(|start| start.folder.clone());
                 let mut stored = self.new_thread(new_thread, &text, &attachments, folder).await?;
-                stored.started_by = started_by;
+                stored.started_by = started_by.map(|caller| caller.thread_id.clone());
+                stored.started_on = started_by.and_then(|caller| caller.server().map(str::to_string));
                 if let Some(start) = &side_chat {
-                    stored.thread.parent =
-                        Some(ThreadParent { thread_id: start.parent_id.clone(), tool_id: None, side: true });
+                    stored.thread.parent = Some(ThreadParent {
+                        thread_id: start.parent_id.clone(),
+                        server: None,
+                        tool_id: None,
+                        side: true,
+                    });
                 }
                 if let Some((copied, _)) = &from {
                     stored.thread.title = copied.title.clone();
@@ -1603,6 +1643,7 @@ impl Hub {
         if compacts && self.saved_session(&live.stored.thread)?.is_none() {
             bail!("{NOTHING_TO_COMPACT}");
         }
+        linked::refuse_if_moved(&live)?;
         let live = &mut *live;
         // A message goes on with the thread, so it no longer waits to be continued.
         live.stored.thread.interruption = None;
@@ -1863,6 +1904,8 @@ impl Hub {
             git_stage: None,
             interruption: None,
             parent: None,
+            moved_to: None,
+            moved_from: None,
             terminals: Vec::new(),
             rev: 0,
         };
@@ -1875,6 +1918,7 @@ impl Hub {
             worktree,
             reports: false,
             started_by: None,
+            started_on: None,
         })
     }
 
@@ -2008,7 +2052,7 @@ impl Hub {
         let waiting = live.activity.approvals.iter().position(|approval| approval.id == approval_id);
         let approval = live.activity.approvals.remove(waiting.context("The agent no longer waits for that answer.")?);
         if let Some(asked) = live.server_asks.remove(approval_id) {
-            let _ = asked.send(allow);
+            let _ = asked.send((allow, answers));
             return self.announce_approvals(live);
         }
         let thread = &live.stored.thread;
@@ -2074,8 +2118,14 @@ impl Hub {
     /// Asks the user whether the thread's agent may make `call` of a tool of the gateway's MCP servers,
     /// and waits for the answer: refused when the thread is gone or its turn ends first.
     pub async fn ask_for_mcp_call(&self, thread_id: &str, tool_name: String, input: String) -> bool {
+        self.ask_user(thread_id, tool_name, input).await.is_some()
+    }
+
+    /// Has the thread wait on an approval the server asks for itself, of `tool_name` with `input`,
+    /// and answers with what the user chose once allowed, or `None` once refused.
+    async fn ask_user(&self, thread_id: &str, tool_name: String, input: String) -> Option<HashMap<String, String>> {
         let answered = {
-            let Some(mut live) = self.live(thread_id).await else { return false };
+            let mut live = self.live(thread_id).await?;
             let live = &mut *live;
             let id = format!("mcp:{}", hex::encode(rand::random::<[u8; 8]>()));
             let (asked, answered) = oneshot::channel();
@@ -2090,7 +2140,8 @@ impl Hub {
             }
             answered
         };
-        answered.await.unwrap_or(false)
+        let (allowed, answers) = answered.await.ok()?;
+        allowed.then_some(answers)
     }
 
     fn announce_approvals(&self, live: &mut Live) -> anyhow::Result<()> {
@@ -2116,6 +2167,8 @@ impl Hub {
             live.queued.retain(|queued| queued.notice.is_none());
         }
         let children = self.started_descendants(thread_id);
+        let parents: Vec<String> = children.iter().cloned().chain([thread_id.to_string()]).collect();
+        self.stop_agents_elsewhere(&parents);
         for id in &children {
             let Some(mut child) = self.live(id).await else { continue };
             child.stored.reports = false;
@@ -4842,14 +4895,15 @@ impl Hub {
         Ok(())
     }
 
-    /// Tells the clients how many of the agents the thread's agent started in its own session
-    /// still work. Those started through the server work in threads of their own.
+    /// Tells the clients how many of the agents the thread's agent started in its own session, or
+    /// on other servers, still work. Those started through this server work in threads of their own.
     fn count_agents(&self, live: &mut Live) {
         let working = |item: &&Item| {
             matches!(&item.kind, ItemKind::Tool { call } if !children::starts_agent(call)
                 && call.agent.as_ref().is_some_and(|agent| agent.status == ToolStatus::Running))
         };
-        let agents = live.open.values().filter(working).count() as u32;
+        let elsewhere = self.agents_elsewhere(&live.stored.thread.id);
+        let agents = live.open.values().filter(working).count() as u32 + elsewhere;
         if live.stored.thread.agents == agents {
             return;
         }
@@ -4909,13 +4963,13 @@ impl Hub {
         thread.monitoring = false;
         thread.needs_approval = false;
         thread.asking = None;
-        thread.agents = 0;
+        thread.agents = self.agents_elsewhere(thread_id);
         thread.updated_at = now();
         finish(thread, worked);
         if interrupted {
             thread.interruption = None;
         }
-        live.activity = Activity::default();
+        live.activity = Activity { agents: live.stored.thread.agents, ..Activity::default() };
         live.server_asks.clear();
         live.open.clear();
 
@@ -5039,6 +5093,9 @@ impl Hub {
     }
 
     async fn after_turn(self: &Arc<Self>, live: &mut Live) {
+        if let Some(to) = live.move_after_turn.take() {
+            tokio::spawn(self.clone().move_once_idle(live.stored.thread.id.clone(), to));
+        }
         if let Err(error) = self.send_back_programs(live) {
             tracing::error!(thread_id = live.stored.thread.id, "couldn't send programs back to be fixed: {error:#}");
         }
@@ -5072,6 +5129,7 @@ impl Hub {
             agent: thread.agent,
             summary: Some(repair.summary),
             repair: true,
+            server: None,
         };
         self.tell(live, notice, repair.text)
     }
@@ -5112,6 +5170,8 @@ impl Live {
             tools: None,
             deleted: false,
             server_asks: HashMap::new(),
+            moving: false,
+            move_after_turn: None,
             tally: None,
             session_model: None,
             handoff_item: None,

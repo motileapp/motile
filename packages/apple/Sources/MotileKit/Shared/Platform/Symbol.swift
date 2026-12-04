@@ -12,6 +12,7 @@ enum Symbol: String {
     case arrowDown = "\u{e042}"
     case arrowLeft = "\u{e048}"
     case arrowRight = "\u{e049}"
+    case arrowRightLeft = "\u{e417}"
     case arrowUp = "\u{e04a}"
     case ban = "\u{e051}"
     case bell = "\u{e059}"
@@ -100,6 +101,7 @@ enum Symbol: String {
     /// Linear's logo, which Lucide doesn't have.
     case linear = "linear"
     case link = "\u{e102}"
+    case link2 = "\u{e103}"
     case list = "\u{e106}"
     case listChecks = "\u{e1d0}"
     case listEnd = "\u{e2df}"
@@ -113,6 +115,7 @@ enum Symbol: String {
     case mapPin = "\u{e111}"
     case memoryStick = "\u{e445}"
     case maximize2 = "\u{e113}"
+    case maximize = "\u{e112}"
     case menu = "\u{e115}"
     case messageCircleQuestionMark = "\u{e568}"
     case messageSquareDashed = "\u{e40b}"
@@ -123,6 +126,7 @@ enum Symbol: String {
     case monitorSmartphone = "\u{e3a2}"
     case mousePointer2 = "\u{e1c3}"
     case moveUpRight = "\u{e493}"
+    case layoutGrid = "\u{e0ff}"
     case panelLeft = "\u{e12a}"
     case panelRight = "\u{e431}"
     case paperclip = "\u{e12d}"
@@ -141,6 +145,7 @@ enum Symbol: String {
     case rocket = "\u{e286}"
     case rotateCw = "\u{e149}"
     case scrollText = "\u{e45f}"
+    case scissors = "\u{e14e}"
     case search = "\u{e151}"
     case server = "\u{e153}"
     case settings = "\u{e154}"
@@ -159,6 +164,7 @@ enum Symbol: String {
     case square = "\u{e167}"
     case squareArrowOutUpRight = "\u{e5a4}"
     case squareCheck = "\u{e559}"
+    case squareDashedMousePointer = "\u{e509}"
     case squarePen = "\u{e172}"
     case squarePlus = "\u{e173}"
     case squareTerminal = "\u{e20a}"
@@ -179,6 +185,8 @@ enum Symbol: String {
     case wrench = "\u{e1b1}"
     case x = "\u{e1b2}"
     case zap = "\u{e1b4}"
+    case zoomIn = "\u{e1b6}"
+    case zoomOut = "\u{e1b7}"
 
     /// An arrow that goes round, which turns in place of the spinner while it waits.
     var turns: Bool { self == .refreshCw || self == .rotateCw }
@@ -224,6 +232,19 @@ extension PlatformImage {
     /// left, for a layer that draws it itself.
     static func symbolPath(_ symbol: Symbol, side: CGFloat) -> CGPath? {
         glyph(symbol, side: side)
+    }
+
+    private static var lucidePaths: [String: CGPath] = [:]
+
+    /// Any of Lucide's icons by its character in the font, as `symbolPath` has it. Each is made once.
+    static func lucidePath(_ character: String, side: CGFloat) -> CGPath? {
+        let key = "\(character)/\(side)"
+        symbolLock.lock()
+        defer { symbolLock.unlock() }
+        if let made = lucidePaths[key] { return made }
+        let made = glyph(character: character, side: side)
+        lucidePaths[key] = made
+        return made
     }
 
     private static func glyph(_ symbol: Symbol, side: CGFloat) -> CGPath? {

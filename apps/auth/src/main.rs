@@ -52,6 +52,7 @@ fn router(state: AppState) -> Router {
         .route("/api/devices/{public_key}", delete(api::remove_device))
         .route("/api/servers/{public_key}", delete(api::delete_server_completely))
         .route("/api/relay", put(api::set_relay))
+        .route("/api/server-links", put(api::set_server_links))
         .route("/api/push", put(api::set_push).delete(api::remove_push))
         .route("/api/push/targets", get(api::push_targets))
         .route("/api/push/alerts", post(api::push_alerts))

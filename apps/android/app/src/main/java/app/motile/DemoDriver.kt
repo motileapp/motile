@@ -11,6 +11,9 @@ import app.motile.core.CoreError
 import app.motile.core.AppStore
 import app.motile.core.Appearance
 import app.motile.core.InstallCommand
+import app.motile.core.LinksCanvas
+import app.motile.core.LinksFrame
+import app.motile.core.json
 import app.motile.core.PanelPage
 import app.motile.core.Preferences
 import app.motile.core.Selection
@@ -56,6 +59,15 @@ import java.util.concurrent.Executors
  *     appearance light|dark|system
  *     usage activity|cost|tokens|limits  picks a tab of the usage sheet: cost and tokens are Spend
  *     answer <allow|refuse>             answers the first approval
+ *     answer link both|one_way|refuse   answers the first approval's link card
+ *     answer move allow|refuse          answers the first approval's move card
+ *     move sheet | move <server>        opens the sheet that moves the open thread, or moves it to the server with that short name
+ *     links card|full                   opens Settings > Servers at the links, as a card or over the whole screen
+ *     links press <x> <y> [<x> <y>…] [hold]   a finger through points of the canvas, lifted at the end unless held
+ *     links direction <a> <b> <way>     links two servers by their short names: a_to_b, both, b_to_a or off
+ *     links select <a> <b>              selects the link of two servers, which shows its bar
+ *     links tool pointer|cut|select     picks the canvas's tool
+ *     links <command>                   any other command of the canvas without fields: link_all, unlink_all, arrange, fit, undo…
  *     gateway sign-in claude|codex      starts signing an account in on the gateway
  *     gateway code <code>               finishes Claude's sign-in with the code
  *     mcp add [search]|activity|call    has the MCP Gateway page add an MCP server, open its activity or its latest call
@@ -154,6 +166,39 @@ object DemoDriver {
                 store.rightPanel.isOpen = false
                 store.focusComposer()
             }
+        }
+    }
+
+    /** What is done on the links canvas: see `links` above. */
+    private fun linksStep(step: String, store: AppStore) {
+        val words = step.split(' ').filter { it.isNotEmpty() }
+        fun key(name: String?) = store.servers.firstOrNull { it.shortName == name }?.id
+        if (words.firstOrNull() == "card" || words.firstOrNull() == "full") {
+            store.openSettings(SettingsSection.Servers, "links")
+            main.postDelayed({ DemoHooks.links?.fullScreen = words.first() == "full" }, 500)
+            return
+        }
+        val canvas = DemoHooks.links ?: return
+        when (words.firstOrNull()) {
+            "press" -> {
+                val hold = words.last() == "hold"
+                val points = words.drop(1).filter { it != "hold" }.mapNotNull { it.toFloatOrNull() }.chunked(2).filter { it.size == 2 }
+                points.forEachIndexed { index, (x, y) ->
+                    main.postDelayed({
+                        val time = LinksCanvas.now()
+                        canvas.pointer(if (index == 0) "down" else "move", x, y, touch = true, time = time)
+                        if (index == points.lastIndex && !hold) canvas.pointer("up", x, y, touch = true, time = time)
+                    }, index * 60L)
+                }
+            }
+            "direction" -> {
+                val (a, b) = key(words.getOrNull(1)) to key(words.getOrNull(2))
+                canvas.command(LinksFrame.setDirection(a ?: return, b ?: return, words.getOrNull(3) ?: return))
+            }
+            "select" -> canvas.command(json("name" to "select_link", "a" to (key(words.getOrNull(1)) ?: return), "b" to (key(words.getOrNull(2)) ?: return)))
+            "tool" -> canvas.command(json("name" to "tool", "tool" to (words.getOrNull(1) ?: return)))
+            null -> return
+            else -> canvas.command(json("name" to words.first()))
         }
     }
 
@@ -278,8 +323,23 @@ object DemoDriver {
             "appearance" -> Appearance.choose(Appearance.of(rest))
             "answer" -> {
                 val approval = store.activity.approvals.firstOrNull() ?: return
-                store.answer(approval, allow = rest == "allow")
+                val words = rest.split(' ')
+                when (words.first()) {
+                    "link" -> store.answerLink(approval, words.getOrNull(1)?.takeIf { it != "refuse" })
+                    "move" -> store.answerMove(approval, allow = words.getOrNull(1) == "allow")
+                    else -> store.answer(approval, allow = rest == "allow")
+                }
             }
+            "move" -> {
+                val thread = store.selectedThread ?: return
+                if (rest == "sheet") {
+                    store.chooseMove(thread)
+                    return
+                }
+                val server = store.servers.firstOrNull { it.shortName == rest } ?: return
+                store.moveThread(thread, server.id) { error -> error?.let(store::alert) }
+            }
+            "links" -> linksStep(rest, store)
             "done" -> store.toggleArchived()
             "swipe" -> store.swipeStep = store.allThreads.firstOrNull { it.title == rest }?.id
             "expand" -> store.expandStep = rest

@@ -105,6 +105,7 @@ impl Store {
                     agent: continuation.agent,
                     account: account.clone(),
                     model: session.model.clone().unwrap_or_default(),
+                    server: None,
                 },
                 None => Actor::Unknown,
             },
@@ -433,6 +434,7 @@ mod tests {
             agent: Agent::Claude,
             account: "lead-account".into(),
             model: String::new(),
+            server: None,
         };
         add_thread(&store, "lead", None);
         add_thread(&store, "work", None);

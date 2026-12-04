@@ -182,6 +182,7 @@ fn text(props: &Map, transform: Affine, opacity: f64) -> Option<Item> {
         font: Font::Ui { size: round(size), weight },
         color,
         opacity: opacity as f32,
+        max_width: None,
     }))
 }
 

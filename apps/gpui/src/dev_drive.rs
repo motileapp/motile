@@ -17,6 +17,8 @@
 //!   stats <short name>                                  opens that server's dropdown of what its machine does
 //!   slide <label> <share> | press <label>               drags the latest program's slider with that label
 //!                                                       to a share of its track, or presses its button
+//!   links {"name": "link_all"}                          sends the links canvas in Settings > Servers a command
+//!   moveto <short name>                                 asks to move the open thread to that server
 
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -289,6 +291,26 @@ fn act(verb: &str, rest: &str, store: &Entity<Store>, window: &mut Window, cx: &
                     return tracing::warn!("the dev driver found no thread {title}");
                 };
                 store.select(crate::store::Selection::Thread(id), cx);
+                cx.notify();
+            });
+        }
+        "links" => {
+            let Ok(command) = serde_json::from_str(rest.trim()) else {
+                return tracing::warn!("the dev driver can't read the links command {rest}");
+            };
+            if !crate::settings::links::drive(command, window, cx) {
+                tracing::warn!("the dev driver found no links canvas");
+            }
+        }
+        "moveto" => {
+            store.update(cx, |store, cx| {
+                let name = rest.trim();
+                let to = store.live_servers().find(|server| server.short_name == name).map(|server| server.id.clone());
+                let thread = store.selected_thread().map(|thread| thread.id.clone());
+                let (Some(to), Some(thread)) = (to, thread) else {
+                    return tracing::warn!("the dev driver can't move the open thread to {name}");
+                };
+                store.ask_to_move(&thread, &to);
                 cx.notify();
             });
         }

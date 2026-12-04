@@ -1463,7 +1463,7 @@ fn states_menu(states: &[RicracState], current: Option<&str>, offer: Offer, pick
     let mut menu = Menu::new();
     for state in states {
         let (pick, id) = (pick.clone(), state.id.clone());
-        let symbol = (offer == Offer::WithSymbols).then(|| MenuIcon::Symbol(state_symbol(state.kind)));
+        let symbol = (offer == Offer::WithSymbols).then(|| MenuIcon::Symbol(state_symbol(state.kind).into()));
         let chosen = Some(state.id.as_str()) == current;
         menu = menu.choice(chosen, state.name.clone(), symbol, None, move |_, cx| pick(id.clone(), cx));
     }
@@ -1474,7 +1474,7 @@ fn priorities_menu(current: u8, offer: Offer, pick: Pick<u8>) -> Menu {
     let mut menu = Menu::new();
     for (value, name) in PRIORITIES {
         let pick = pick.clone();
-        let symbol = (offer == Offer::WithSymbols).then(|| MenuIcon::Symbol(priority_symbol(value)));
+        let symbol = (offer == Offer::WithSymbols).then(|| MenuIcon::Symbol(priority_symbol(value).into()));
         menu = menu.choice(value == current, name, symbol, None, move |_, cx| pick(value, cx));
     }
     menu

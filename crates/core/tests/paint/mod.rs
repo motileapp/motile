@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use motile_core::render::openui::canvas::{
-    Anchor, Cap, Color, Font, Item, Join, Layer, Paint, Path, Scene, Text, Weight,
+    Anchor, Cap, Color, Font, Grid, Item, Join, Layer, Paint, Path, Scene, Text, Weight,
 };
 use tiny_skia::{
     FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint as SkPaint, PathBuilder, Pixmap, Point, Shader,
@@ -95,6 +95,9 @@ pub fn paint(scene: &Scene, theme: Theme, scale: f32, hover: Option<usize>) -> P
     let mut pixmap = Pixmap::new(width, height).unwrap();
     pixmap.fill(palette.resolve(&Color::Surface(Layer::Base), 1.0));
     let transform = Transform::from_scale(scale, scale);
+    if let Some(grid) = &scene.grid {
+        dots(&mut pixmap, grid, scene, &palette, transform);
+    }
     let hit = hover.and_then(|index| scene.hits.get(index));
     for (index, item) in scene.items.iter().enumerate() {
         if let Some(hit) = hit.filter(|hit| hit.at as usize == index) {
@@ -119,6 +122,7 @@ fn draw(pixmap: &mut Pixmap, item: &Item, palette: &Palette, transform: Transfor
         Item::Circle { cx, cy, r, paint } => {
             shape(pixmap, PathBuilder::from_circle(*cx, *cy, *r), paint, palette, transform)
         }
+        Item::Icon { .. } => {}
         Item::Text(text) => {
             let (size, weight) = font_of(&text.font);
             let face = face(weight);
@@ -135,16 +139,27 @@ fn draw(pixmap: &mut Pixmap, item: &Item, palette: &Palette, transform: Transfor
                 face.outline_glyph(glyph, &mut Glyph { builder: &mut builder, k, x, y: text.y });
                 x += face.glyph_hor_advance(glyph).unwrap_or(0) as f32 * k;
             }
-            let paint = Paint {
-                fill: Some(text.color.clone()),
-                gradient: None,
-                fill_opacity: 1.0,
-                stroke: None,
-                opacity: text.opacity,
-            };
+            let paint = Paint { fill: Some(text.color.clone()), opacity: text.opacity, ..Paint::default() };
             shape(pixmap, builder.finish(), &paint, palette, transform);
         }
     }
+}
+
+fn dots(pixmap: &mut Pixmap, grid: &Grid, scene: &Scene, palette: &Palette, transform: Transform) {
+    let Some(first_x) = (grid.spacing > 0.0).then(|| grid.x.rem_euclid(grid.spacing)) else { return };
+    let first_y = grid.y.rem_euclid(grid.spacing);
+    let mut builder = PathBuilder::new();
+    let mut y = first_y;
+    while y <= scene.height {
+        let mut x = first_x;
+        while x <= scene.width {
+            builder.push_circle(x, y, grid.r);
+            x += grid.spacing;
+        }
+        y += grid.spacing;
+    }
+    let paint = Paint { fill: Some(grid.color.clone()), opacity: grid.opacity, ..Paint::default() };
+    shape(pixmap, builder.finish(), &paint, palette, transform);
 }
 
 /// Where a label could lie in any client's typeface: its box in DM Sans, widened by a fifth and
@@ -234,7 +249,7 @@ fn shape(pixmap: &mut Pixmap, path: Option<tiny_skia::Path>, paint: &Paint, pale
             Join::Round => LineJoin::Round,
             Join::Bevel => LineJoin::Bevel,
         },
-        dash: StrokeDash::new(stroke.dash.clone(), 0.0),
+        dash: StrokeDash::new(stroke.dash.clone(), stroke.dash_offset),
     };
     pixmap.stroke_path(&path, &sk, &line, transform, None);
 }

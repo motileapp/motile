@@ -418,7 +418,18 @@ extension AppStore {
             ? RowAction(title: "Unarchive") { self.setArchived([thread.id], archived: false) }
             : RowAction(title: "Archive", disabled: thread.unfinished) { self.setArchived([thread.id], archived: true, fromSidebar: true) }
         let snooze = snoozeAction(for: thread).map { [$0] } ?? []
-        return [[archive] + snooze + [RowAction(title: "Rename") { rename(thread) }], [RowAction(title: "Delete", destructive: true) { delete(thread) }]]
+        let move = moveAction(for: thread).map { [$0] } ?? []
+        return [[archive] + snooze + move + [RowAction(title: "Rename") { rename(thread) }], [RowAction(title: "Delete", destructive: true) { delete(thread) }]]
+    }
+
+    /// Moves an idle thread to another server, picked here and confirmed in the sheet.
+    func moveAction(for thread: ThreadInfo) -> RowAction? {
+        guard movable(thread) else { return nil }
+        let servers = moveTargets(for: thread).map { server in
+            let online = server.state == .connected
+            return RowAction(title: online ? server.name : "\(server.name) · Offline", disabled: !online) { self.chooseMove(thread, to: server.id) }
+        }
+        return RowAction(title: "Move to Server", children: [servers])
     }
 
     /// Wakes a snoozed thread, or snoozes one until a time the presets offer or the user picks.
@@ -460,7 +471,7 @@ struct RowActionItems: View {
                     Menu(action.title) {
                         ForEach(action.children.indices, id: \.self) { index in
                             if index > 0 { Divider() }
-                            ForEach(action.children[index], id: \.title) { Button($0.title, action: $0.perform) }
+                            ForEach(action.children[index], id: \.title) { Button($0.title, action: $0.perform).disabled($0.disabled) }
                         }
                     }
                 }

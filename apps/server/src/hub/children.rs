@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
-use super::{Hub, Live, NewMessage, Slot, TitleSource, agent_name, new_id, plain_message, thread_worktree};
+use super::{Caller, Hub, Live, NewMessage, Slot, TitleSource, agent_name, new_id, plain_message, thread_worktree};
 use crate::git;
 use crate::mcp::StartAgent;
 
@@ -112,7 +112,8 @@ impl Status {
 fn descendants_in(threads: &HashMap<String, Slot>, thread_id: &str, side_chats: bool) -> Vec<String> {
     let mut found = Vec::new();
     for (id, slot) in threads {
-        if slot.parent.as_ref().is_some_and(|parent| parent.thread_id == thread_id && (side_chats || !parent.side)) {
+        let under = |parent: &ThreadParent| parent.thread_id == thread_id && parent.server.is_none();
+        if slot.parent.as_ref().is_some_and(|parent| under(parent) && (side_chats || !parent.side)) {
             found.extend(descendants_in(threads, id, side_chats));
             found.push(id.clone());
         }
@@ -195,14 +196,14 @@ impl Hub {
 
     /// Whether the caller's agent may drive the thread: one it started, or another of your server's
     /// with no more access than it has.
-    pub(super) async fn reach(&self, caller: &str, thread_id: &str) -> anyhow::Result<()> {
-        if self.descends_from(thread_id, caller) {
+    pub(super) async fn reach(&self, caller: &Caller, thread_id: &str) -> anyhow::Result<()> {
+        if self.descends_from_caller(thread_id, caller) {
             return Ok(());
         }
-        if thread_id == caller {
+        if caller.remote.is_none() && thread_id == caller.thread_id {
             bail!("That is your own thread.");
         }
-        let own = self.thread(caller).await.context("Your thread is no longer on your server.")?;
+        let own = self.own_thread(caller).await?;
         let thread = self.thread(thread_id).await.context("Your server has no thread with that id.")?;
         if rank(thread.access) > rank(own.access) {
             bail!("That thread has more access than you have, so only the user can drive it.");
@@ -210,12 +211,13 @@ impl Hub {
         Ok(())
     }
 
-    pub(super) fn descends_from(&self, thread_id: &str, ancestor: &str) -> bool {
+    /// Whether the caller's agent started the thread, or started one that did, at any depth.
+    pub(super) fn descends_from_caller(&self, thread_id: &str, caller: &Caller) -> bool {
         let threads = self.lock_threads();
         let mut seen = HashSet::new();
         let mut parent = threads.get(thread_id).and_then(|slot| slot.parent.as_ref());
         while let Some(found) = parent {
-            if found.thread_id == ancestor {
+            if found.thread_id == caller.thread_id && found.server.as_deref() == caller.server() {
                 return true;
             }
             if !seen.insert(found.thread_id.clone()) {
@@ -226,17 +228,23 @@ impl Hub {
         false
     }
 
-    /// Whether the agent of `ancestor` started the thread, with start_agent or create_thread, or
+    /// Whether the caller's agent started the thread, with start_agent or create_thread, or
     /// started one that did, at any depth. Where a thread sits (`parent`) doesn't say: the user's
     /// threads, subthreads or not, no agent started.
-    fn started_under(&self, thread_id: &str, ancestor: &str) -> bool {
+    fn started_under(&self, thread_id: &str, caller: &Caller) -> bool {
         let threads = self.lock_threads();
-        let starter = |id: &str| threads.get(id)?.started_by.clone();
+        let starter = |id: &str| {
+            let slot = threads.get(id)?;
+            Some((slot.started_by.clone()?, slot.started_on.clone()))
+        };
         let mut seen = HashSet::new();
         let mut found = starter(thread_id);
-        while let Some(id) = found {
-            if id == ancestor {
+        while let Some((id, on)) = found {
+            if id == caller.thread_id && on.as_deref() == caller.server() {
                 return true;
+            }
+            if on.is_some() {
+                return false;
             }
             if !seen.insert(id.clone()) {
                 return false;
@@ -267,6 +275,7 @@ impl Hub {
             gateway,
             pinned,
             thread_id: None,
+            server: None,
         };
         if !account.gateway {
             return shown(self.account_name(account), false, false);
@@ -287,9 +296,9 @@ impl Hub {
 
     /// Your server's accounts an agent can start agents on, with their models and how much of
     /// their plans they have used.
-    pub async fn accounts_for(self: &Arc<Self>, caller: &str) -> anyhow::Result<Value> {
+    pub async fn accounts_for(self: &Arc<Self>, caller: &Caller) -> anyhow::Result<Value> {
         self.follow_gateway().await;
-        let own = self.thread(caller).await.context("Your thread is no longer on your server.")?;
+        let own = self.own_thread(caller).await?;
         let own = self.account_of(&own).id;
         let limits = match self.limits().await {
             Message::Limits { agents } => agents,
@@ -315,7 +324,7 @@ impl Hub {
                     "id": account.id,
                     "name": account.name,
                     "agent": agent_key(account.agent),
-                    "yours": account.id == own,
+                    "yours": caller.remote.is_none() && account.id == own,
                     "signed_in_as": account.email,
                     "plan": account.plan,
                     "installed": self.environment.executable(account.agent).is_some(),
@@ -369,12 +378,12 @@ impl Hub {
 
     /// Starts an agent in a thread of its own for the caller's agent, which goes on meanwhile
     /// unless it waits.
-    pub async fn start_child(self: &Arc<Self>, caller: &str, start: StartAgent) -> anyhow::Result<ChildState> {
+    pub async fn start_child(self: &Arc<Self>, caller: &Caller, start: StartAgent) -> anyhow::Result<ChildState> {
         let text = start.prompt.trim().to_string();
         if text.is_empty() {
             bail!("Give the agent a prompt. It knows nothing of your conversation.");
         }
-        let request = start.request_id.clone().filter(|id| !id.is_empty()).map(|id| (caller.to_string(), id));
+        let request = start.request_id.clone().filter(|id| !id.is_empty()).map(|id| (caller.key(), id));
         let started = request.as_ref().and_then(|request| self.lock_started().get(request).cloned());
         let wait = start.wait.then(|| wait_for(start.timeout_seconds));
         if let Some(child) = started {
@@ -382,7 +391,18 @@ impl Hub {
         }
         let agent = start.agent.as_deref().map(parse_agent).transpose()?;
         self.wait_for_start_call(caller, &text).await;
-        let own = self.thread(caller).await.context("Your thread is no longer on your server.")?;
+        let own = match start.project.as_deref().filter(|_| caller.remote.is_some()) {
+            Some(named) => {
+                let project = self.project_named(named).await?;
+                Thread { project_id: project.id, cwd: project.path, ..self.own_thread(caller).await? }
+            }
+            None => self.own_thread_in_project(caller).await?,
+        };
+        if own.project_id.is_empty() {
+            bail!(
+                "This server has no project with your repository. Name one with `project`: list_projects lists them."
+            );
+        }
         let account = self.pick_account(&own, start.account.as_deref(), agent)?;
         let (model, effort) = self.pick_model(&own, &account, start.model, start.effort)?;
         let access = pick_access(own.access, start.access.as_deref())?;
@@ -417,8 +437,11 @@ impl Hub {
         let model = stored.thread.model.clone().map(|model| self.model_name(account.agent, &model).unwrap_or(model));
         let runs_on = RunsOn { model, thread_id: Some(child_id.clone()), ..self.shown_account(&child_id, &account) };
         let tool_id = self.show_started(caller, &text, role, runs_on).await?;
-        stored.thread.parent = Some(ThreadParent { thread_id: caller.to_string(), tool_id, side: false });
-        stored.started_by = Some(caller.to_string());
+        let server = caller.server().map(str::to_string);
+        stored.thread.parent =
+            Some(ThreadParent { thread_id: caller.thread_id.clone(), server: server.clone(), tool_id, side: false });
+        stored.started_by = Some(caller.thread_id.clone());
+        stored.started_on = server;
         stored.reports = true;
         let title = start.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty());
         if let Some(title) = &title {
@@ -446,10 +469,13 @@ impl Hub {
 
     /// Gives the agent's own tool call a moment to show in its transcript, so that the agent it
     /// starts is shown there.
-    async fn wait_for_start_call(&self, caller: &str, prompt: &str) {
+    pub(super) async fn wait_for_start_call(&self, caller: &Caller, prompt: &str) {
+        if caller.remote.is_some() {
+            return;
+        }
         let started = Instant::now();
         while started.elapsed() < LINK_WITHIN {
-            if self.live(caller).await.is_none_or(|live| start_call(&live, prompt).is_some()) {
+            if self.live(&caller.thread_id).await.is_none_or(|live| start_call(&live, prompt).is_some()) {
                 return;
             }
             tokio::time::sleep(LINK_EVERY).await;
@@ -458,14 +484,17 @@ impl Hub {
 
     /// Shows the agent in the caller's tool call that started it, which no other agent can take
     /// then, and answers with that call's id.
-    async fn show_started(
+    pub(super) async fn show_started(
         &self,
-        caller: &str,
+        caller: &Caller,
         prompt: &str,
         kind: Option<String>,
         runs_on: RunsOn,
     ) -> anyhow::Result<Option<String>> {
-        let mut parent = self.live_or(caller, "Your thread is no longer on your server.").await?;
+        if caller.remote.is_some() {
+            return Ok(None);
+        }
+        let mut parent = self.live_or(&caller.thread_id, "Your thread is no longer on your server.").await?;
         let Some(tool_id) = start_call(&parent, prompt) else { return Ok(None) };
         let agent = Subagent {
             kind,
@@ -567,7 +596,7 @@ impl Hub {
     /// answered here of an agent it started, it isn't told again.
     pub async fn child_states(
         self: &Arc<Self>,
-        caller: &str,
+        caller: &Caller,
         ids: &[String],
         wait: Option<Duration>,
     ) -> anyhow::Result<Vec<ChildState>> {
@@ -575,7 +604,7 @@ impl Hub {
             bail!("Name the threads by their ids.");
         }
         let (own, others): (Vec<String>, Vec<String>) =
-            ids.iter().cloned().partition(|id| self.descends_from(id, caller));
+            ids.iter().cloned().partition(|id| self.descends_from_caller(id, caller));
         let deadline = wait.map(|wait| Instant::now() + wait);
         let _waiting = Waiting::new(self, &own);
         let mut told = self.children_told.subscribe();
@@ -629,9 +658,14 @@ impl Hub {
     }
 
     /// Gives a thread another message. An agent the caller started tells it when that turn ends.
-    pub async fn message_child(self: &Arc<Self>, caller: &str, id: &str, text: String) -> anyhow::Result<ChildState> {
+    pub async fn message_child(
+        self: &Arc<Self>,
+        caller: &Caller,
+        id: &str,
+        text: String,
+    ) -> anyhow::Result<ChildState> {
         self.reach(caller, id).await?;
-        if self.descends_from(id, caller) {
+        if self.descends_from_caller(id, caller) {
             let mut live = self.live_or(id, "That agent's thread is gone.").await?;
             live.stored.reports = true;
             self.store.save_thread(&live.stored)?;
@@ -645,7 +679,7 @@ impl Hub {
     /// Answers the questions a thread's agent asks, by question.
     pub async fn answer_child(
         self: &Arc<Self>,
-        caller: &str,
+        caller: &Caller,
         id: &str,
         answers: HashMap<String, String>,
     ) -> anyhow::Result<ChildState> {
@@ -663,7 +697,7 @@ impl Hub {
     /// full access allows one, and only in a thread with full access, whose agent asks of itself.
     pub async fn approve_child(
         self: &Arc<Self>,
-        caller: &str,
+        caller: &Caller,
         id: &str,
         approval_id: &str,
         allow: bool,
@@ -683,7 +717,7 @@ impl Hub {
                 bail!("That is a question. Answer it with answer_agent.");
             }
         }
-        let own = self.thread(caller).await.context("Your thread is no longer on your server.")?;
+        let own = self.own_thread(caller).await?;
         let thread = self.thread(id).await.context("That agent's thread is gone.")?;
         if allow && (own.access != Access::Full || thread.access != Access::Full) {
             bail!(
@@ -696,9 +730,9 @@ impl Hub {
     }
 
     /// Stops a thread's agent, and the agents it started.
-    pub async fn stop_child(self: &Arc<Self>, caller: &str, id: &str) -> anyhow::Result<ChildState> {
+    pub async fn stop_child(self: &Arc<Self>, caller: &Caller, id: &str) -> anyhow::Result<ChildState> {
         self.reach(caller, id).await?;
-        if self.descends_from(id, caller) {
+        if self.descends_from_caller(id, caller) {
             let mut live = self.live_or(id, "That agent's thread is gone.").await?;
             live.stored.reports = false;
             self.store.save_thread(&live.stored)?;
@@ -808,6 +842,13 @@ impl Hub {
             let notice = if waited_on { None } else { self.notice_due(&mut child, &state)? };
             (agent, notice)
         };
+        if let Some(server) = &parent.server {
+            if let Some((notice, text)) = notice {
+                let text = text + &self.reached_here().await;
+                self.send_link_notice(server, &parent.thread_id, notice, text)?;
+            }
+            return Ok(());
+        }
         let Some(mut live) = self.live(&parent.thread_id).await else { return Ok(()) };
         if let Some(tool_id) = &parent.tool_id {
             live.change_tool(&self.store, tool_id, |call| shows(call, agent))?;
@@ -1016,6 +1057,7 @@ impl Hub {
             agent: thread.agent,
             summary,
             repair: false,
+            server: None,
         };
         Ok(Some((notice, text)))
     }
@@ -1124,7 +1166,7 @@ pub(super) fn starts_agent(call: &ToolCall) -> bool {
     call.name.ends_with(START_TOOL)
 }
 
-fn start_call(live: &Live, prompt: &str) -> Option<String> {
+pub(super) fn start_call(live: &Live, prompt: &str) -> Option<String> {
     let mut calls: Vec<_> = live
         .open
         .values()

@@ -14,6 +14,7 @@ enum class Symbol(val character: String?) {
     ArchiveRestore("\uE2CD"),
     ArrowDown("\uE042"),
     ArrowLeft("\uE048"),
+    ArrowRightLeft("\uE417"),
     ArrowRight("\uE049"),
     ArrowUp("\uE04A"),
     ArrowUpRight("\uE04D"),
@@ -104,6 +105,7 @@ enum class Symbol(val character: String?) {
     /** Linear's logo, which Lucide doesn't have. */
     Linear(null),
     Link("\uE102"),
+    Link2("\uE103"),
     List("\uE106"),
     ListChecks("\uE1D0"),
     ListEnd("\uE2DF"),
@@ -116,6 +118,7 @@ enum class Symbol(val character: String?) {
     MapPin("\uE111"),
     MemoryStick("\uE445"),
     Maximize2("\uE113"),
+    Maximize("\uE112"),
     Menu("\uE115"),
     MessageCircleQuestionMark("\uE568"),
     MessageSquareDashed("\uE40B"),
@@ -124,6 +127,7 @@ enum class Symbol(val character: String?) {
     Monitor("\uE11D"),
     MonitorSmartphone("\uE3A2"),
     MousePointer2("\uE1C3"),
+    LayoutGrid("\uE0FF"),
     MoveUpRight("\uE493"),
     PanelLeft("\uE12A"),
     PanelRight("\uE431"),
@@ -143,6 +147,7 @@ enum class Symbol(val character: String?) {
     Rocket("\uE286"),
     RotateCw("\uE149"),
     ScrollText("\uE45F"),
+    Scissors("\uE14E"),
     Search("\uE151"),
     Server("\uE153"),
     Settings("\uE154"),
@@ -160,6 +165,7 @@ enum class Symbol(val character: String?) {
     Square("\uE167"),
     SquareArrowOutUpRight("\uE5A4"),
     SquareCheck("\uE559"),
+    SquareDashedMousePointer("\uE509"),
     SquarePen("\uE172"),
     SquarePlus("\uE173"),
     SquareTerminal("\uE20A"),
@@ -180,6 +186,8 @@ enum class Symbol(val character: String?) {
     Wrench("\uE1B1"),
     X("\uE1B2"),
     Zap("\uE1B4"),
+    ZoomIn("\uE1B6"),
+    ZoomOut("\uE1B7"),
     /** An arrow that goes round, which turns in place of the spinner while it waits. */;
 
     /** An arrow that goes round, which turns in place of the spinner while it waits. */
@@ -193,6 +201,22 @@ enum class Symbol(val character: String?) {
             "blocks" -> Blocks
             "box" -> Box
             "message-square-text" -> MessageSquareText
+            "link" -> Link
+            "arrow-right" -> ArrowRight
+            "arrow-left" -> ArrowLeft
+            "arrow-right-left" -> ArrowRightLeft
+            "settings" -> Settings
+            "link-2" -> Link2
+            "unlink" -> Unlink
+            "layout-grid" -> LayoutGrid
+            "zoom-in" -> ZoomIn
+            "zoom-out" -> ZoomOut
+            "maximize" -> Maximize
+            "scissors" -> Scissors
+            "square-dashed-mouse-pointer" -> SquareDashedMousePointer
+            "undo-2" -> Undo2
+            "redo-2" -> Redo2
+            "trash-2" -> Trash2
             else -> null
         }
     }

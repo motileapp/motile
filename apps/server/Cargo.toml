@@ -34,6 +34,7 @@ rusqlite.workspace = true
 rustix-openpty = "0.2"
 serde.workspace = true
 serde_json.workspace = true
+tar = "0.4"
 sysinfo = { version = "0.40", default-features = false, features = ["system", "disk", "network"] }
 sha2.workspace = true
 tokio.workspace = true

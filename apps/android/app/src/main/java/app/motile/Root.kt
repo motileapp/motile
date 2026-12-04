@@ -51,6 +51,7 @@ import app.motile.core.CustomSnooze
 import app.motile.core.PanelPage
 import app.motile.core.Project
 import app.motile.core.Server
+import app.motile.core.ThreadInfo
 import app.motile.core.ThreadSignIn
 import app.motile.core.UpdateByHand
 import app.motile.layout.Drawer
@@ -75,6 +76,7 @@ import app.motile.sidebar.CustomSnoozeSheet
 import app.motile.sidebar.ServerStatsSheet
 import app.motile.sidebar.UpdateByHandSheet
 import app.motile.thread.CommitSheet
+import app.motile.thread.MoveThreadSheet
 import app.motile.thread.ThreadSettingsSheet
 import app.motile.transcript.canvas.ConfettiLayer
 import app.motile.transcript.canvas.watchingSceneTaps
@@ -101,6 +103,7 @@ private sealed interface RootSheet {
     data class SignIn(val request: ThreadSignIn) : RootSheet
     data class Update(val request: UpdateByHand) : RootSheet
     data class ServerStats(val server: Server) : RootSheet
+    data class MoveThread(val thread: ThreadInfo, val to: String?) : RootSheet
 }
 
 private val AppStore.sheet: RootSheet?
@@ -115,6 +118,7 @@ private val AppStore.sheet: RootSheet?
         signingInThread?.let { return RootSheet.SignIn(it) }
         updatingByHand?.let { return RootSheet.Update(it) }
         server(statsServerID)?.let { return RootSheet.ServerStats(it) }
+        movingThread?.let { choice -> anyThread(choice.threadID)?.let { return RootSheet.MoveThread(it, choice.to) } }
         return null
     }
 
@@ -129,6 +133,7 @@ private fun AppStore.closeSheet() {
         signingInThread != null -> signingInThread = null
         updatingByHand != null -> updatingByHand = null
         statsServerID != null -> statsServerID = null
+        movingThread != null -> movingThread = null
         else -> {
             showsThreadSettings = false
             showsBranches = false
@@ -285,6 +290,7 @@ private fun Sheets(store: AppStore) {
                     is RootSheet.SignIn -> SignInAgainSheet(sheet.request)
                     is RootSheet.Update -> UpdateByHandSheet(sheet.request)
                     is RootSheet.ServerStats -> ServerStatsSheet(sheet.server)
+                    is RootSheet.MoveThread -> MoveThreadSheet(sheet.thread, sheet.to)
                 }
             }
         }

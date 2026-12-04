@@ -33,6 +33,7 @@ import app.motile.core.AllServers
 import app.motile.core.AppStore
 import app.motile.core.Appearance
 import app.motile.core.Integration
+import app.motile.core.LinksCanvas
 import app.motile.core.Preferences
 import app.motile.core.Server
 import app.motile.core.SettingsSection
@@ -82,6 +83,7 @@ fun SettingsPage(section: SettingsSection) {
     var removal by remember { mutableStateOf<Removal?>(null) }
     var steers by remember { mutableStateOf(Preferences.optionalBool(AppStore.STEERS_KEY) ?: AppStore.STEERS_BY_DEFAULT) }
     var managesNewThreads by remember { mutableStateOf(Preferences.managesNewThreads) }
+    val links = if (section == SettingsSection.Servers) rememberLinksCanvas() else null
     LaunchedEffect(Unit) { store.refreshMediaStorage() }
     SettingsList(target = store.settingsTarget, reached = { store.settingsTarget = null }) {
         when (section) {
@@ -92,7 +94,7 @@ fun SettingsPage(section: SettingsSection) {
                 managesNewThreads = it
                 Preferences.managesNewThreads = it
             }
-            SettingsSection.Servers -> servers(store, navigator) { removal = it }
+            SettingsSection.Servers -> servers(store, navigator, links) { removal = it }
             SettingsSection.Accounts -> agentAccounts(store, edit = { server, account -> edited = EditedAccount(server, account) }) { removal = it }
             SettingsSection.TextGeneration -> textGeneration(store, navigator)
             SettingsSection.PullRequests -> pullRequests(store)
@@ -101,6 +103,7 @@ fun SettingsPage(section: SettingsSection) {
         }
     }
     ConfirmsRemoval(removal) { removal = null }
+    links?.let { LinksFullScreen(it) }
     Modal(edited, onDismiss = { edited = null }) { AgentAccountSheet(it.server, it.account) }
 }
 
@@ -167,7 +170,7 @@ private fun SettingsGroups.general(
     }
 }
 
-private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator, remove: (Removal) -> Unit) {
+private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator, links: LinksCanvas?, remove: (Removal) -> Unit) {
     group("servers") {
         row { SettingsLink({ navigator.push(SettingsRoute.AddServer) }) { SettingsActionLabel("Add a Server", Symbol.Plus) } }
         for (server in store.servers) row {
@@ -177,6 +180,7 @@ private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator
             }
         }
     }
+    links?.let { links(it) }
     backup(store, navigator, remove)
     relay(store, navigator, remove)
     continuing(store)

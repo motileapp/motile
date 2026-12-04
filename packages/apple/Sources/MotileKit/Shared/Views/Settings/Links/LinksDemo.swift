@@ -1,0 +1,73 @@
+import Foundation
+
+/// Steps the demo drivers take on the links canvas shown last, to reach each of its states:
+///
+///     link <a> <b>          links two servers, by their names, both ways
+///     one-way <a> <b>       leaves only a → b
+///     select <a> <b>        selects their link, which shows its bar
+///     drag <a> <b>          drags a line from a's card and holds it snapped to b's
+///     cut <a> <b>           cuts across their link with the scissors and holds the trail
+///     release               lets go of what is held
+///     all | unlink | arrange | fit | undo | clear   the toolbar's commands
+@MainActor
+enum LinksDemo {
+    private static var held: CGPoint?
+
+    static func run(_ step: String, store: AppStore) {
+        guard let model = LinksCanvasModel.shown else { return }
+        let words = step.split(separator: " ").map(String.init)
+        guard let verb = words.first else { return }
+        let named = words.dropFirst().compactMap { name in store.linkableServers.first { $0.shortName == name || $0.name == name }?.id }
+        let pair = named.count == 2 ? (named[0], named[1]) : nil
+        switch verb {
+        case "link":
+            guard let (a, b) = pair else { return }
+            model.command("link_to", ["from": a, "to": b])
+        case "one-way":
+            guard let (a, b) = pair, let row = row(a, b, in: model) else { return }
+            model.command("set_direction", ["a": row.a, "b": row.b, "direction": row.a == a ? "a_to_b" : "b_to_a"])
+        case "select":
+            guard let (a, b) = pair, let row = row(a, b, in: model) else { return }
+            model.command("select_link", ["a": row.a, "b": row.b])
+        case "drag":
+            guard let (a, b) = pair, let from = frame("server:\(a)", in: model), let to = frame("server:\(b)", in: model) else { return }
+            let start = CGPoint(x: from.maxX - 1, y: from.midY)
+            let end = CGPoint(x: to.minX - 14, y: to.midY + 6)
+            if !model.touch { model.pointer("hover", at: start) }
+            model.pointer("down", at: start, touch: model.touch)
+            model.pointer("move", at: CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2), touch: model.touch)
+            model.pointer("move", at: end, touch: model.touch)
+            held = end
+        case "cut":
+            guard let (a, b) = pair, let link = frame("link:\(a):\(b)", in: model) ?? frame("link:\(b):\(a)", in: model) else { return }
+            if model.tool != "cut" { model.command("tool", ["tool": "cut"]) }
+            let start = CGPoint(x: link.midX - 30, y: link.midY - 60)
+            let end = CGPoint(x: link.midX + 30, y: link.midY + 60)
+            model.pointer("down", at: start, touch: model.touch)
+            model.pointer("move", at: CGPoint(x: link.midX, y: link.midY), touch: model.touch)
+            model.pointer("move", at: end, touch: model.touch)
+            held = end
+        case "release":
+            guard let held else { return }
+            model.pointer("up", at: held, touch: model.touch)
+            self.held = nil
+            if model.tool == "cut" { model.command("tool", ["tool": "cut"]) }
+        case "all": model.command("link_all")
+        case "unlink": model.command("unlink_all")
+        case "arrange": model.command("arrange")
+        case "fit": model.command("fit")
+        case "undo": model.command("undo")
+        case "clear": model.command("clear")
+        default: break
+        }
+    }
+
+    /// The phone list's row of the two servers, which says which of them is `a`.
+    private static func row(_ one: String, _ other: String, in model: LinksCanvasModel) -> LinksFrame.Pair? {
+        model.pairs.first { Set([$0.a, $0.b]) == Set([one, other]) }
+    }
+
+    private static func frame(_ id: String, in model: LinksCanvasModel) -> CGRect? {
+        model.elements.first { $0.id == id }?.rect
+    }
+}

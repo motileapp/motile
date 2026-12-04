@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use motile_core::api::{Children, ProjectView, Section, ServerView, SyncState, SyncView, ThreadView};
+use motile_core::api::{Children, Moved, ProjectView, Section, ServerView, SyncState, SyncView, ThreadView};
 use motile_core::computer_use::{ComputerUseView, ScreenSetupView};
 use motile_core::connection::PathKind;
 use motile_core::git::Control;
@@ -42,6 +42,8 @@ pub struct Server {
     /// "relay" or "direct".
     pub path: Option<String>,
     pub rtt_ms: Option<u64>,
+    /// Since when this client has lost its connection to it, in seconds since 1970.
+    pub offline_since: Option<f64>,
     pub home: String,
     /// The version of the server's program.
     pub version: String,
@@ -109,6 +111,7 @@ impl From<ServerView> for Server {
             error: view.error,
             path,
             rtt_ms: view.rtt_ms,
+            offline_since: view.offline_since,
             known: info.is_some(),
             home: info.as_ref().map(|info| info.home.clone()).unwrap_or_default(),
             update: info.as_ref().and_then(|info| info.update).map(|update| ServerUpdate::reported(update, &version)),
@@ -602,6 +605,10 @@ pub struct ThreadInfo {
     pub deleting: bool,
     /// How the agents its agent started are doing, theirs too.
     pub children: Option<Children>,
+    /// It went on on another server, or came from one.
+    pub moved: Option<Moved>,
+    /// It went on on another server and is kept here to read.
+    pub read_only: bool,
 }
 
 impl From<ThreadView> for ThreadInfo {
@@ -614,6 +621,8 @@ impl From<ThreadView> for ThreadInfo {
             section: view.section,
             deleting: view.deleting,
             children: view.children,
+            moved: view.moved,
+            read_only: view.read_only,
         }
     }
 }
@@ -839,6 +848,15 @@ impl Activity {
     }
 }
 
+/// What an agent runs on, then the other server it works on: "Opus 5.5 · on workshop".
+pub fn on_server(runs_on: &str, server: Option<&str>) -> String {
+    match (runs_on.is_empty(), server) {
+        (_, None) => runs_on.to_string(),
+        (true, Some(server)) => format!("on {server}"),
+        (false, Some(server)) => format!("{runs_on} · on {server}"),
+    }
+}
+
 pub trait AgentViewExt {
     fn working(&self) -> bool;
     fn usage(&self) -> Option<String>;
@@ -859,10 +877,11 @@ impl AgentViewExt for AgentView {
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
-    /// "6.1-Sol · work", as far as either is known.
+    /// "6.1-Sol · work", as far as either is known, and "on workshop" for an agent of another server.
     fn runs_on(&self) -> Option<String> {
         let parts: Vec<String> = [self.model.clone(), self.account.clone()].into_iter().flatten().collect();
-        (!parts.is_empty()).then(|| parts.join(" · "))
+        let runs_on = on_server(&parts.join(" · "), self.server.as_deref());
+        (!runs_on.is_empty()).then_some(runs_on)
     }
 
     /// "6.1-Sol · work · 21.4K context · $4.2", as far as each is known.
@@ -1358,6 +1377,7 @@ mod tests {
             error: None,
             path: None,
             rtt_ms: None,
+            offline_since: None,
             info: None,
             short_model_names: HashMap::new(),
             roomier_accounts: HashMap::new(),
@@ -1438,6 +1458,7 @@ mod tests {
             error: None,
             path: None,
             rtt_ms: None,
+            offline_since: None,
             info: None,
             short_model_names: HashMap::new(),
             roomier_accounts: HashMap::new(),

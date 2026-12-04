@@ -20,6 +20,7 @@ pub mod hub;
 pub mod icons;
 pub mod limits;
 pub mod linear;
+pub mod links;
 pub mod mcp;
 pub mod media;
 pub mod pacing;

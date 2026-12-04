@@ -32,7 +32,7 @@ use self::search::RESULT_ROW_HEIGHT;
 pub use self::stats::show_stats;
 pub use self::update_by_hand::UpdateByHandSheet;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};
-use crate::models::ThreadInfo;
+use crate::models::{Server, ThreadInfo};
 use crate::store::{ComposerScope, ListedDraft, SearchResult, Store, UndoNotice, snooze_presets};
 use crate::theme::{self, ControlSize, Layer, colors};
 use crate::thread::prompts::ThreadPrompts;
@@ -134,15 +134,38 @@ pub fn thread_menu(store: &Entity<Store>, prompts: &Entity<ThreadPrompts>, threa
     };
     let (rename, delete) = (prompts.downgrade(), prompts.downgrade());
     let (rename_id, delete_id) = (thread_id.to_string(), thread_id.to_string());
+    let targets = state.move_targets(thread);
+    let idle = !unfinished;
     let menu = menu
         .item("Rename", move |window, cx| {
             let _ = rename.update(cx, |prompts, cx| prompts.rename(rename_id.clone(), window, cx));
         })
+        .when(!targets.is_empty(), |menu| menu.submenu("Move to Server", move_menu(store, thread_id, &targets, idle)))
         .separator()
         .danger_item("Delete", move |_, cx| {
             let _ = delete.update(cx, |prompts, cx| prompts.delete(delete_id.clone(), cx));
         });
     Some(menu)
+}
+
+/// The servers a thread can move to, each asking first. A thread moves only while its agents rest,
+/// and only to a server that is online; an offline one is listed, and can't be picked.
+fn move_menu(store: &Entity<Store>, thread_id: &str, targets: &[Server], idle: bool) -> Menu {
+    let mut menu = Menu::new();
+    for server in targets {
+        let (store, thread_id, to) = (store.clone(), thread_id.to_string(), server.id.clone());
+        let ask = move |_: &mut Window, cx: &mut App| {
+            store.update(cx, |store, cx| {
+                store.ask_to_move(&thread_id, &to);
+                cx.notify();
+            })
+        };
+        menu = match server.connected() {
+            true => menu.item_if(idle, server.short_name.clone(), ask),
+            false => menu.detailed_item(false, server.short_name.clone(), "Offline", ask),
+        };
+    }
+    menu
 }
 
 /// The light a row's buttons lie on while the pointer is over them: the row's.

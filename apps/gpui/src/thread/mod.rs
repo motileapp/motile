@@ -378,7 +378,7 @@ impl ThreadPane {
                             let (store, id) = (handle.clone(), id.clone());
                             let icon = match icon {
                                 Some(path) => MenuIcon::File(path.clone().into()),
-                                None => MenuIcon::Symbol(symbol),
+                                None => MenuIcon::Symbol((*symbol).into()),
                             };
                             menu = menu.icon_item(name.clone(), icon, true, None, move |_, cx| {
                                 store.update(cx, |store, cx| {

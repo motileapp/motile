@@ -45,6 +45,8 @@ What the programs agree on.
 - `auth_api.rs`, `auth_client.rs`: the auth server's JSON and the client for it.
 - `identity.rs`: the device key and request signing.
 - `gateway_wire.rs`: what servers and clients say to the gateway.
+- `link.rs`: what linked servers say to each other: a server's agents use another's `motile` tools,
+  hear of the agents they started there, and move threads to it.
 - `activity.rs`: the features the Activity tab counts.
 - `alerts.rs`: what a server tells the devices of its threads (an agent finished, failed, needs the
   user), what its agents do, and sealing a push to a phone's own device key, converted to X25519, so
@@ -122,8 +124,11 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `hub.rs`, `hub/`: the live state of every thread. `hub/children.rs` is the agents an agent
   starts, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
   side chats the user starts beside a thread, and `side_chats.rs` what a message pointing at one
-  tells its agent.
+  tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
+  one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server.
 - `mcp.rs`: the `motile` MCP server the agents call.
+- `links.rs`: dialing the account's other servers. The account's links, on the auth server, say
+  which may command which; a link goes one way and doesn't chain.
 - `alerts.rs`: which changes of a thread alert the user, sent to the connected clients and pushed
   to the phones, and what its agents do, for the Live Activities.
 - `agents/`: running Claude Code and Codex and parsing what they say.
@@ -172,6 +177,9 @@ for tests. `api.rs` is the JSON the client and the core exchange.
 - `pull_request.rs`, `linear.rs`, `ricrac.rs`, `git.rs`, `browse.rs`, `skills.rs`, `snooze.rs`,
   `search.rs`, `markup.rs`, `server_stats.rs`: what those parts of the clients show.
 - `gallery.rs`: a thread's images and videos, for the panel's Media tab.
+- `server_links.rs`: the links between the account's servers and where the canvas places them.
+  `server_map/` is the canvas the links are drawn and changed on: a client passes the pointer in
+  and paints the scene that comes back, as with `markup.rs`.
 - `terminal.rs`: a thread's terminal a view shows, as `terminal` events with what changed of it.
 - `screen.rs`: a watched server's screen: its state as `screen` events, its frames to the client's
   decoder by a way of their own (`motile_screen_frames`), not as JSON.
@@ -400,6 +408,10 @@ clients. It replays the recorded output in `fixtures/` or makes up a turn, depen
 | "ask two agents" (Claude Code), "ask an agent" (Codex) | Starts agents that say what they do and report |
 | "ask another account" | Starts Codex through `start_agent` to look over greet.py and waits for it (Claude Code) |
 | "ask agents in the background" | Starts Codex and Claude Code through `start_agent` and ends; told one finished, says what it found (Claude Code) |
+| "ask another server" | Lists the servers with `list_servers`, starts an agent on the first one its server links to that looks over greet.py, waits for it and says what it found (Claude Code) |
+| "list the other server's projects" | Lists the projects of the first other server (Claude Code) |
+| "ask an unlinked server" | Lists the projects of the first server its server doesn't link to, which asks the user to link them first (Claude Code) |
+| "move to the other server" | Asks to move its thread to the first other server with `move_thread`, and ends (Claude Code) |
 | "ask three agents" | Starts three agents through `start_agent`, the last of which fails (Claude Code) |
 | "ask sixty agents" | Starts fifty-four agents that say hello and six that look over greet.py slowly, through `start_agent` (Claude Code) |
 | "ask a supervised agent" | Starts a supervised agent that runs greet.py, which waits for the user's approval (Claude Code) |

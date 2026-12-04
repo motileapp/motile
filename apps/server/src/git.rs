@@ -1124,6 +1124,99 @@ pub async fn origin(folder: &str, environment: &Environment) -> Option<String> {
     git(folder, environment, &["remote", "get-url", "origin"]).await.ok().map(|url| url.trim().to_string())
 }
 
+/// The commit checked out in the folder, in full.
+pub async fn head_commit(folder: &str, environment: &Environment) -> Option<String> {
+    commit_named(folder, environment, "HEAD").await
+}
+
+/// The branch checked out in the folder, or `None` when it is at a commit of none.
+pub async fn branch_of(folder: &str, environment: &Environment) -> Option<String> {
+    let name = git(folder, environment, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await.ok()?;
+    Some(name.trim().to_string()).filter(|name| !name.is_empty())
+}
+
+/// What the folder has that its remote doesn't, written into `into`: `commits.bundle`, the commits
+/// of `HEAD` no remote branch has, when it has any; `changes.patch`, what isn't committed, binary
+/// files too; and `files/`, the files git neither knows nor ignores.
+pub async fn pack_work(folder: &str, environment: &Environment, into: &Path) -> anyhow::Result<()> {
+    if has_commit(folder, environment).await {
+        let ahead = git(folder, environment, &["rev-list", "--count", "HEAD", "--not", "--remotes"]).await?;
+        if ahead.trim() != "0" {
+            let bundle = into.join("commits.bundle").to_string_lossy().into_owned();
+            let arguments = ["bundle", "create", "--quiet", &bundle, "HEAD", "--not", "--remotes"];
+            run(command("git", folder, environment, &arguments), None, NETWORK_TIMEOUT).await?;
+        }
+        let patch = format!("--output={}", into.join("changes.patch").display());
+        let arguments =
+            ["-c", "core.quotePath=false", "diff", "--binary", "--no-color", "--no-ext-diff", &patch, "HEAD"];
+        run(command("git", folder, environment, &arguments), None, SNAPSHOT_TIMEOUT).await?;
+    }
+    let listed = git(folder, environment, &["ls-files", "--others", "--exclude-standard", "-z"]).await?;
+    for path in listed.split('\0').filter(|path| !path.is_empty()) {
+        let copy = into.join("files").join(path);
+        if let Some(parent) = copy.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(Path::new(folder).join(path), copy)?;
+    }
+    Ok(())
+}
+
+/// Takes in the commits of a bundle, which changes no branch.
+pub async fn unbundle(repository: &str, environment: &Environment, bundle: &Path) -> anyhow::Result<()> {
+    let bundle = bundle.to_string_lossy();
+    run(command("git", repository, environment, &["bundle", "unbundle", &bundle]), None, NETWORK_TIMEOUT).await?;
+    Ok(())
+}
+
+pub async fn has_commit_named(repository: &str, environment: &Environment, name: &str) -> bool {
+    commit_named(repository, environment, name).await.is_some()
+}
+
+/// Whether `ancestor` is `commit` or comes before it.
+pub async fn is_ancestor(repository: &str, environment: &Environment, ancestor: &str, commit: &str) -> bool {
+    git(repository, environment, &["merge-base", "--is-ancestor", ancestor, commit]).await.is_ok()
+}
+
+/// Where `branch` is checked out: the repository's own folder, or one of its worktrees.
+pub async fn checked_out_at(repository: &str, environment: &Environment, branch: &str) -> Option<String> {
+    if current_branch(repository).as_deref() == Some(branch) {
+        return Some(repository.to_string());
+    }
+    worktree_holding(repository, environment, branch).await
+}
+
+/// Makes the worktree at `path` at `commit`: on `branch`, which is made there or moved there, or at
+/// the commit alone without one.
+pub async fn add_worktree_at(
+    repository: &str,
+    environment: &Environment,
+    path: &str,
+    branch: Option<&str>,
+    commit: &str,
+) -> anyhow::Result<()> {
+    prune_worktrees(repository, environment).await;
+    let arguments = match branch {
+        Some(branch) => vec!["worktree", "add", "--quiet", "--no-track", "-B", branch, path, commit],
+        None => vec!["worktree", "add", "--quiet", "--detach", path, commit],
+    };
+    run(command("git", repository, environment, &arguments), None, WORKTREE_TIMEOUT).await?;
+    Ok(())
+}
+
+/// Applies a patch `git diff --binary` wrote to the files of the folder.
+pub async fn apply_patch(folder: &str, environment: &Environment, patch: &Path) -> anyhow::Result<()> {
+    let patch = patch.to_string_lossy();
+    git(folder, environment, &["apply", "--binary", "--whitespace=nowarn", &patch]).await.map(|_| ())
+}
+
+/// Clones the repository at `url` into `into`.
+pub async fn clone(url: &str, into: &str, environment: &Environment) -> anyhow::Result<()> {
+    let home = environment.variables.get("HOME").map(String::as_str).unwrap_or("/");
+    run(command("git", home, environment, &["clone", "--quiet", url, into]), None, NETWORK_TIMEOUT).await?;
+    Ok(())
+}
+
 async fn git(folder: &str, environment: &Environment, arguments: &[&str]) -> anyhow::Result<String> {
     run(command("git", folder, environment, arguments), None, QUICK).await
 }

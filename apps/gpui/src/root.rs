@@ -206,12 +206,14 @@ impl Render for Root {
         let first_server = store.account.signed_in && store.servers.is_empty();
         let error = store.error_message.clone();
         let stopping = store.stopping.clone();
+        let moving = store.moving.clone();
         let ui_confirm = store.ui_confirm.clone();
         let closing_terminal = store.terminals.closing.clone();
         let asked_reset = store.usage.asked_reset.clone();
         let updating_by_hand = store.updating_by_hand.clone();
         let error = crate::ui::modal::presented("error", error, window, cx);
         let stopping = crate::ui::modal::presented("stop", stopping, window, cx);
+        let moving = crate::ui::modal::presented("move-thread", moving, window, cx);
         let ui_confirm = crate::ui::modal::presented("ui-confirm", ui_confirm, window, cx);
         let closing_terminal = crate::ui::modal::presented("close-terminal", closing_terminal, window, cx);
         let asked_reset = crate::ui::modal::presented("use-reset", asked_reset, window, cx);
@@ -373,6 +375,25 @@ impl Render for Root {
                     })
                 };
                 root.child(confirmation("stop", shown, close, cx).leaving(leaving))
+            })
+            .when_some(moving, |root, (moving, leaving)| {
+                let (moves, closes) = (self.store.clone(), self.store.clone());
+                let shown = Confirmation::new(moving.question()).message(moving.message()).answer(Answer::new(
+                    moving.answer(),
+                    move |_, cx| {
+                        moves.update(cx, |store, cx| {
+                            store.move_to_server(moving.clone());
+                            cx.notify();
+                        })
+                    },
+                ));
+                let close = move |_: &mut Window, cx: &mut App| {
+                    closes.update(cx, |store, cx| {
+                        store.moving = None;
+                        cx.notify();
+                    })
+                };
+                root.child(confirmation("move-thread", shown, close, cx).leaving(leaving))
             })
             .when_some(closing_terminal, |root, (closing, leaving)| {
                 let (closes, cancels) = (self.store.clone(), self.store.clone());

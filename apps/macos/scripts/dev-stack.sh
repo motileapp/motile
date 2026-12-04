@@ -1,7 +1,7 @@
 # The account the dev apps are signed in to, which only exists on this Mac: PostgreSQL, an auth
 # server with the dev login, and a server whose agent is scripts/fake-agent, whose GitHub is
 # scripts/fake-gh, whose Linear is scripts/fake-linear and whose Ricrac is scripts/fake-ricrac, with
-# a project and a few threads, and the account's gateway, whose Anthropic and OpenAI are
+# a project and a few threads, a second server, workshop, to link it to, and the account's gateway, whose Anthropic and OpenAI are
 # scripts/fake-upstream, and a bucket to back up to on scripts/fake-s3. Its computer use driver is
 # scripts/fake-cua-driver. MOTILE_DEV_LINEAR=real leaves Linear the real one, MOTILE_DEV_RICRAC=real
 # Ricrac, to connect a workspace of yours, MOTILE_DEV_CUA=real downloads the real driver, and its screen
@@ -29,14 +29,14 @@ source "$STACK_HOME/scripts/claims.sh"
 # claimed them; then the stack restarts on new ones.
 # shellcheck disable=SC1091
 [ ! -f "$DEV/ports" ] || source "$DEV/ports"
-KEPT="PG_PORT=${PG_PORT:-} AUTH_PORT=${AUTH_PORT:-} SERVER_PORT=${SERVER_PORT:-} LINEAR_PORT=${LINEAR_PORT:-} RICRAC_PORT=${RICRAC_PORT:-} GATEWAY_PORT=${GATEWAY_PORT:-} UPSTREAM_PORT=${UPSTREAM_PORT:-} S3_PORT=${S3_PORT:-}"
-PORTS="PG_PORT=$(claim_port TCP "${PG_PORT:-5436}") AUTH_PORT=$(claim_port TCP "${AUTH_PORT:-3112}") SERVER_PORT=$(claim_port UDP "${SERVER_PORT:-47614}") LINEAR_PORT=$(claim_port TCP "${LINEAR_PORT:-3212}") RICRAC_PORT=$(claim_port TCP "${RICRAC_PORT:-3213}") GATEWAY_PORT=$(claim_port UDP "${GATEWAY_PORT:-47714}") UPSTREAM_PORT=$(claim_port TCP "${UPSTREAM_PORT:-3214}") S3_PORT=$(claim_port TCP "${S3_PORT:-3215}")"
+KEPT="PG_PORT=${PG_PORT:-} AUTH_PORT=${AUTH_PORT:-} SERVER_PORT=${SERVER_PORT:-} LINEAR_PORT=${LINEAR_PORT:-} RICRAC_PORT=${RICRAC_PORT:-} GATEWAY_PORT=${GATEWAY_PORT:-} UPSTREAM_PORT=${UPSTREAM_PORT:-} S3_PORT=${S3_PORT:-} WORKSHOP_PORT=${WORKSHOP_PORT:-}"
+PORTS="PG_PORT=$(claim_port TCP "${PG_PORT:-5436}") AUTH_PORT=$(claim_port TCP "${AUTH_PORT:-3112}") SERVER_PORT=$(claim_port UDP "${SERVER_PORT:-47614}") LINEAR_PORT=$(claim_port TCP "${LINEAR_PORT:-3212}") RICRAC_PORT=$(claim_port TCP "${RICRAC_PORT:-3213}") GATEWAY_PORT=$(claim_port UDP "${GATEWAY_PORT:-47714}") UPSTREAM_PORT=$(claim_port TCP "${UPSTREAM_PORT:-3214}") S3_PORT=$(claim_port TCP "${S3_PORT:-3215}") WORKSHOP_PORT=$(claim_port UDP "${WORKSHOP_PORT:-47615}")"
 PORTS_MOVED=0
 if [ -n "${PG_PORT:-}" ] && [ "$PORTS" != "$KEPT" ]; then PORTS_MOVED=1; fi
 echo "$PORTS" > "$DEV/ports"
 # shellcheck disable=SC1091
 source "$DEV/ports"
-release_ports "$PG_PORT" "$AUTH_PORT" "$SERVER_PORT" "$LINEAR_PORT" "$RICRAC_PORT" "$GATEWAY_PORT" "$UPSTREAM_PORT" "$S3_PORT"
+release_ports "$PG_PORT" "$AUTH_PORT" "$SERVER_PORT" "$LINEAR_PORT" "$RICRAC_PORT" "$GATEWAY_PORT" "$UPSTREAM_PORT" "$S3_PORT" "$WORKSHOP_PORT"
 AUTH_URL="http://127.0.0.1:$AUTH_PORT"
 
 # A pid file holds the process and the version of the program it runs.
@@ -114,11 +114,22 @@ start_gateway() {
         done
     fi
     export MOTILE_GATEWAY_ADDR="127.0.0.1:$GATEWAY_PORT"
-    export MOTILE_SERVER_ADDRS="$(cat "$DEV/gateway.key" 2>/dev/null)=$MOTILE_GATEWAY_ADDR"
+}
+
+# A server's key, as `motile status` shows it.
+server_key() { MOTILE_DATA_DIR="$1" "$BIN/motile" status 2>/dev/null | sed -n 's/^Key: *//p'; }
+
+# Every device at its own address, for the clients and for the servers, which dial each other over
+# their links: the gateway, studio and workshop.
+export_addresses() {
+    [ -f "$DEV/server.key" ] || server_key "$DEV/server" > "$DEV/server.key"
+    [ -f "$DEV/workshop.key" ] || server_key "$DEV/workshop" > "$DEV/workshop.key"
+    export MOTILE_SERVER_ADDRS="$(cat "$DEV/gateway.key" 2>/dev/null)=$MOTILE_GATEWAY_ADDR,$(cat "$DEV/server.key")=127.0.0.1:$SERVER_PORT,$(cat "$DEV/workshop.key")=127.0.0.1:$WORKSHOP_PORT"
 }
 
 stop_stack() {
     stop server
+    stop workshop
     stop gateway
     stop upstream
     stop linear
@@ -166,8 +177,15 @@ start_stack() {
         MOTILE_DATA_DIR="$DEV/server.new" "$BIN/motile" setup "$token" --name studio --no-service --yes
         mv "$DEV/server.new" "$DEV/server"
     fi
+    if [ ! -d "$DEV/workshop" ]; then
+        echo "▸ Setting up workshop…"
+        token="$(post /api/enroll-tokens -X POST -H "authorization: Bearer $(dev_session)" | field token)"
+        MOTILE_DATA_DIR="$DEV/workshop.new" "$BIN/motile" setup "$token" --name workshop --no-service --yes
+        mv "$DEV/workshop.new" "$DEV/workshop"
+    fi
 
     start_gateway
+    export_addresses
 
     local linear_url=""
     if [ "${MOTILE_DEV_LINEAR:-}" != real ]; then
@@ -215,6 +233,15 @@ start_stack() {
             MOTILE_ANTHROPIC_URL="http://127.0.0.1:$UPSTREAM_PORT" CLAUDE_CONFIG_DIR="$DEV/claude" FAKE_AGENT_RESETS_FILE="$DEV/codex-reset" FAKE_AGENT_LIMIT_FILE="$DEV/limited" \
             nohup "$BIN/motile" run --local --port "$SERVER_PORT" > "$DEV/server.log" 2>&1 &
         started server $! "$BIN/motile"
+    fi
+    if ! current workshop "$BIN/motile"; then
+        echo "▸ Starting workshop…"
+        stop workshop
+        MOTILE_DATA_DIR="$DEV/workshop" MOTILE_CLAUDE_PATH="$ROOT/scripts/fake-agent" MOTILE_CODEX_PATH="$ROOT/scripts/fake-agent" \
+            MOTILE_GH_PATH="$ROOT/scripts/fake-gh" FAKE_GH_STATE="$DEV/github.json" FAKE_AGENT_DELAY=0.03 \
+            CLAUDE_CONFIG_DIR="$DEV/claude" MOTILE_ANTHROPIC_URL="http://127.0.0.1:$UPSTREAM_PORT" \
+            nohup "$BIN/motile" run --local --port "$WORKSHOP_PORT" > "$DEV/workshop.log" 2>&1 &
+        started workshop $! "$BIN/motile"
     fi
 
     # The server starts out connected to the stand-ins' workspaces.

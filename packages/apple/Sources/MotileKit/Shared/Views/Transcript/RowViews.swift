@@ -39,6 +39,8 @@ protocol RowOwner: AnyObject {
     func openAgent(itemID: String)
     /// Opens the thread an agent the thread's agent started works in.
     func openThread(id: String)
+    /// Opens a thread on another server, which the client may not have yet.
+    func openThread(id: String, on serverID: String)
     /// Opens a side chat of the thread beside it.
     func openSideChat(id: String)
     /// What the avatar beside a message the user didn't write opens.
@@ -106,7 +108,7 @@ class RowView: FlippedView {
             return TextMeasure.height(of: text, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .ui(let content):
             return ProgramRowView.height(content, width: width)
-        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .queued, .gap, .unknown:
+        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .moved, .queued, .gap, .unknown:
             return estimatedHeight(row, width: width)
         }
     }
@@ -144,6 +146,8 @@ class RowView: FlippedView {
             return HandoffRowView.height
         case .compaction:
             return CompactionRowView.height
+        case .moved:
+            return MovedRowView.height
         case .gap:
             return GapRowView.height
         case .queued(let content):
@@ -175,6 +179,7 @@ class RowView: FlippedView {
         case .turnEnd: return TurnEndRowView()
         case .handoff: return HandoffRowView()
         case .compaction: return CompactionRowView()
+        case .moved: return MovedRowView()
         case .gap: return GapRowView()
         case .queued: return QueuedRowView()
         case .unknown: return RowView()
@@ -197,6 +202,7 @@ class RowView: FlippedView {
         case .turnEnd: return "turnEnd"
         case .handoff: return "handoff"
         case .compaction: return "compaction"
+        case .moved: return "moved"
         case .gap: return "gap"
         case .queued: return "queued"
         case .unknown: return "unknown"
@@ -1458,6 +1464,7 @@ final class AgentRowView: RowView {
         }
         onPress = { [weak self] _ in
             guard let self, let content = self.content else { return }
+            if let thread = content.thread, let server = content.serverID { return self.owner?.openThread(id: thread, on: server) ?? () }
             if let thread = content.thread { return self.owner?.openThread(id: thread) ?? () }
             self.owner?.openAgent(itemID: self.itemID)
         }
@@ -1999,6 +2006,79 @@ final class CompactionRowView: RowView {
         TintedSymbol.draw(.scrollText, size: Self.symbolSize, color: Theme.mutedStrongerForeground, in: symbol)
         let found = marks?.split([text.length]).first ?? []
         FoundLabel.draw(text, found: found, in: CGRect(x: x + fixed, y: ((bounds.height - height) / 2).rounded(), width: width, height: height))
+    }
+}
+
+/// Where the thread went on on another server, or came from: a line across, broken by the place,
+/// which opens the thread there.
+final class MovedRowView: RowView {
+    static let height = ControlSize.large.height
+
+    private static let lineGap = ControlSize.regular.padding
+    private static let symbolSize = ControlSize.regular.symbol
+    private static let symbolGap = ControlSize.regular.gap
+
+    private var moved: MovedThread?
+    private var marks: FoundMarks?
+    private var lit = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        pointer = .hand
+        onHover = { [weak self] point in
+            guard let self, self.lit != (point != nil) else { return }
+            self.lit = point != nil
+            self.redraw()
+        }
+        onPress = { [weak self] _ in
+            guard let self, let moved = self.moved else { return }
+            self.owner?.openThread(id: moved.threadID, on: moved.serverID)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func configure(_ row: RowModel) {
+        super.configure(row)
+        guard case .moved(let moved) = row.kind else { return }
+        self.moved = moved
+        describe("\(moved.label). Open it there", button: true)
+        redraw()
+    }
+
+    override func mark(_ marks: FoundMarks?) {
+        guard marks != self.marks else { return }
+        self.marks = marks
+        redraw()
+    }
+
+    override func layout(width: CGFloat) -> CGFloat { Self.height }
+
+    override func draw(_ dirtyRect: CGRect) {
+        guard let moved else { return }
+        let color = lit ? Theme.primary : Theme.mutedForeground
+        let text = NSAttributedString(string: moved.label, attributes: [.font: Theme.smallFont, .foregroundColor: color])
+        let symbolSide = PlatformImage.symbolSide(Self.symbolSize)
+        let fixed = (symbolSide + Self.symbolGap) * 2
+        let room = max(0, bounds.width - Self.lineGap * 4 - fixed)
+        let size = text.size()
+        let width = min(ceil(size.width), room)
+        let height = ceil(size.height)
+        let x = ((bounds.width - fixed - width) / 2).rounded()
+
+        Theme.border.setFill()
+        let lineY = (bounds.height / 2).rounded()
+        CGRect(x: 0, y: lineY, width: max(0, x - Self.lineGap), height: 1).fillCurrent()
+        let rightLine = x + fixed + width + Self.lineGap
+        CGRect(x: rightLine, y: lineY, width: max(0, bounds.width - rightLine), height: 1).fillCurrent()
+
+        let symbol = CGRect(x: x, y: 0, width: symbolSide, height: bounds.height)
+        TintedSymbol.draw(.arrowRightLeft, size: Self.symbolSize, color: color, in: symbol)
+        let textX = x + symbolSide + Self.symbolGap
+        let found = marks?.split([text.length]).first ?? []
+        FoundLabel.draw(text, found: found, in: CGRect(x: textX, y: ((bounds.height - height) / 2).rounded(), width: width, height: height))
+        let chevron = CGRect(x: textX + width + Self.symbolGap, y: 0, width: symbolSide, height: bounds.height)
+        TintedSymbol.draw(.chevronRight, size: Self.symbolSize, color: color, in: chevron)
     }
 }
 
