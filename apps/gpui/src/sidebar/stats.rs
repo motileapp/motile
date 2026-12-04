@@ -1,10 +1,10 @@
 //! What a server's machine does, in the dropdown its line in the sidebar opens: how long it has
-//! been up, then its CPU, memory and traffic over the last minutes as bars and how full its disk
-//! is, scrolling where the window is too short. The Mac app's `ServerStatsCard.swift`.
+//! been up, then its CPU, memory and traffic over the last minutes as bars, how full its disk is
+//! and its system, scrolling where the window is too short. The Mac app's `ServerStatsCard.swift`.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_core::server_stats::{StatsKind, StatsRow};
+use motile_core::server_stats::{OsMark, StatsKind, StatsRow};
 
 use super::updates::{ServerUpdateStatus, update_note};
 use super::{Shelf, Sidebar};
@@ -193,7 +193,7 @@ fn stats_rows(shown: &ShownStats, cx: &App) -> Div {
 }
 
 /// A part of the machine: its symbol, its name and amounts, how much it is now, and under them the
-/// last minutes as bars or how full it is.
+/// last minutes as bars or how full it is. The system has neither, and its mark before its value.
 fn stats_row(row: &StatsRow, cx: &App) -> Div {
     let c = colors(cx);
     let muted = |text: &str| div().text_color(c.muted_foreground).child(text.to_string());
@@ -207,7 +207,16 @@ fn stats_row(row: &StatsRow, cx: &App) -> Div {
     let value = div()
         .flex_shrink_0()
         .flex()
+        .items_center()
         .font_weight(FontWeight::MEDIUM)
+        .when_some(row.mark, |value, mark| {
+            value.child(
+                div()
+                    .mr(px(SYMBOL_GAP))
+                    .flex()
+                    .child(icons::symbol(mark_symbol(mark), IconSize::Sm).text_color(c.foreground)),
+            )
+        })
         .when_some(row.used.as_deref(), |value, used| value.child(muted(used)).child(separator()))
         .child(div().text_color(c.foreground).child(row.value.clone()));
     let line = div()
@@ -228,11 +237,12 @@ fn stats_row(row: &StatsRow, cx: &App) -> Div {
         .child(value);
     let chart = match row.fill {
         Some(fill) => {
-            limit_pill(fill.height as f64 * 100., fill.tone, cx).mt(px(METER_GAP - CHART_GAP)).into_any_element()
+            Some(limit_pill(fill.height as f64 * 100., fill.tone, cx).mt(px(METER_GAP - CHART_GAP)).into_any_element())
         }
-        None => stats_bars(row, cx).into_any_element(),
+        None if row.bars.is_empty() => None,
+        None => Some(stats_bars(row, cx).into_any_element()),
     };
-    div().flex().flex_col().gap(px(CHART_GAP)).child(line).child(chart)
+    div().flex().flex_col().gap(px(CHART_GAP)).child(line).children(chart)
 }
 
 fn symbol(kind: StatsKind) -> &'static str {
@@ -242,6 +252,25 @@ fn symbol(kind: StatsKind) -> &'static str {
         StatsKind::Download => "arrow-down",
         StatsKind::Upload => "arrow-up",
         StatsKind::Disk => "hard-drive",
+        StatsKind::Os => "monitor",
+    }
+}
+
+fn mark_symbol(mark: OsMark) -> &'static str {
+    match mark {
+        OsMark::Macos => "macos",
+        OsMark::Ubuntu => "ubuntu",
+        OsMark::Debian => "debian",
+        OsMark::Fedora => "fedora",
+        OsMark::Centos => "centos",
+        OsMark::Rhel => "rhel",
+        OsMark::Rocky => "rocky",
+        OsMark::Alma => "alma",
+        OsMark::Arch => "arch",
+        OsMark::Opensuse => "opensuse",
+        OsMark::Alpine => "alpine",
+        OsMark::Nixos => "nixos",
+        OsMark::Linux => "linux",
     }
 }
 

@@ -9,6 +9,7 @@ struct MenuState: Equatable {
     var panelMaximized = false
     var panelCanMaximize = false
     var panelUnavailable = true
+    var folderUnavailable = true
     var startsSideChats = false
     var showsScreen = false
     var panelRepository = false
@@ -45,6 +46,7 @@ struct MenuState: Equatable {
         panelMaximized = panel.isMaximized
         panelCanMaximize = panel.canMaximize
         panelUnavailable = store.panelUnavailable != nil
+        folderUnavailable = store.folderUnavailable != nil
         startsSideChats = store.startsSideChats
         showsScreen = store.showsScreen
         panelRepository = store.panelTarget?.repository == true

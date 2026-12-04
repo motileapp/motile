@@ -2076,8 +2076,12 @@ data class ServerStats(
         /** The newest last. */
         val bars: List<Bar>,
         val fill: Bar?,
+        /** The system whose mark goes before the value. */
+        val mark: Mark?,
     ) {
-        enum class Kind(val raw: String) { Cpu("cpu"), Memory("memory"), Download("download"), Upload("upload"), Disk("disk") }
+        enum class Kind(val raw: String) { Cpu("cpu"), Memory("memory"), Download("download"), Upload("upload"), Disk("disk"), Os("os") }
+
+        enum class Mark(val raw: String) { Macos("macos"), Ubuntu("ubuntu"), Debian("debian"), Fedora("fedora"), CentOS("centos"), RedHat("rhel"), RockyLinux("rocky"), AlmaLinux("alma"), ArchLinux("arch"), OpenSUSE("opensuse"), AlpineLinux("alpine"), NixOS("nixos"), Linux("linux") }
 
         constructor(json: JSON) : this(
             kind = Kind.entries.firstOrNull { it.raw == json.string("kind") } ?: Kind.Cpu,
@@ -2087,6 +2091,7 @@ data class ServerStats(
             value = json.string("value"),
             bars = json.objects("bars").map(::Bar),
             fill = json.obj("fill")?.let(::Bar),
+            mark = Mark.entries.firstOrNull { it.raw == json.optionalString("mark") },
         )
     }
 

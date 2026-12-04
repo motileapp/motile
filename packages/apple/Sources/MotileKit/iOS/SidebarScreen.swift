@@ -334,7 +334,7 @@ struct SidebarScreen: View {
                 .padding(.leading, sidebarEdge)
                 .padding(.trailing, sidebarEdge - serverButtonOutset)
                 .frame(height: ServerLines.lineHeight)
-                .button(.highlight(radius: 0, selected: store.statsServerID == servers[0].id)) { store.statsServerID = servers[0].id }
+                .button(.highlight(radius: 0, lit: store.statsServerID == servers[0].id)) { store.statsServerID = servers[0].id }
         } else if servers.count > 1 {
             Button {
                 // Out of the tap's update, which the button animates.
@@ -422,7 +422,7 @@ private struct ServerLines: View {
                         .padding(.leading, sidebarEdge)
                         .padding(.trailing, sidebarEdge - serverButtonOutset)
                         .frame(height: Self.lineHeight)
-                        .button(.highlight(radius: 0, selected: store.statsServerID == server.id)) { store.statsServerID = server.id }
+                        .button(.highlight(radius: 0, lit: store.statsServerID == server.id)) { store.statsServerID = server.id }
                 }
             }
             .scrollTargetLayout()

@@ -271,6 +271,7 @@ fn launch_rows(store: &Store, target: &PanelTarget) -> Vec<LaunchRow> {
         .as_ref()
         .map_or(0, |thread_id| store.side_chats_of(thread_id).iter().filter(|side_chat| side_chat.busy()).count());
     let side_chat_unavailable = store.side_chat_unavailable();
+    let folder_unavailable = store.folder_unavailable();
     store
         .launcher_rows()
         .into_iter()
@@ -280,9 +281,11 @@ fn launch_rows(store: &Store, target: &PanelTarget) -> Vec<LaunchRow> {
                 PanelTab::SideChat(_) => {
                     ("message-square-text", "Side Chat", side_chats_working, side_chat_unavailable.clone())
                 }
-                PanelTab::Files => ("folder", "Files", 0, None),
+                PanelTab::Files => ("folder", "Files", 0, folder_unavailable.clone()),
                 PanelTab::Diff => {
-                    let reason = (!target.repository).then(|| "Available in git repositories.".to_string());
+                    let reason = folder_unavailable
+                        .clone()
+                        .or_else(|| (!target.repository).then(|| "Available in git repositories.".to_string()));
                     ("diff", "Diff", 0, reason)
                 }
                 PanelTab::PullRequest => ("git-pull-request", "Pull Request", 0, pull_requests_unavailable.clone()),
@@ -2481,9 +2484,13 @@ impl Render for RightPanelView {
         ZoomableImage::take_keys(None, cx);
         let line_comment = line_comment::follow(&mut self.line_comment, &self.store, window, cx);
         let store = self.store.read(cx);
-        let unavailable = store.panel_unavailable();
         let target = store.panel_target();
         let active = store.panel_tabs().active;
+        let unavailable = if active.as_ref().is_some_and(PanelTab::looks_in_folder) {
+            store.folder_unavailable()
+        } else {
+            store.panel_unavailable()
+        };
         // The agents, the side chats and the media are the thread's own, kept with it, so they show
         // while the server is away too.
         let side_chat = active.as_ref().and_then(PanelTab::side_chat).map(str::to_string);

@@ -18,6 +18,8 @@ use crate::store::Store;
 use crate::transcript::model::TurnChange;
 
 pub const WIDTHS: (f32, f32) = (340., 900.);
+/// Why a draft without a project has no files, changes or pull requests to show yet.
+pub const NO_FOLDER_YET: &str = "A thread without a project gets its folder once you send its first message.";
 
 /// A tab of the panel beside the thread.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -108,6 +110,11 @@ impl PanelTab {
             PanelTab::File(path) => format!("file:{path}"),
             PanelTab::Change { path, .. } => format!("change:{path}"),
         }
+    }
+
+    /// It shows what is in the folder, which a thread without a project only has once it starts.
+    pub fn looks_in_folder(&self) -> bool {
+        matches!(self, PanelTab::Diff | PanelTab::Files | PanelTab::File(_) | PanelTab::Change { .. })
     }
 
     /// The side chat the tab shows.
@@ -295,6 +302,8 @@ pub struct PanelTarget {
     pub project_id: String,
     pub thread_id: Option<String>,
     pub name: String,
+    /// It has a folder to look into: a draft without a project has none until its thread starts.
+    pub has_folder: bool,
     pub repository: bool,
     /// The thread works in a worktree of its own.
     pub worktree: bool,
@@ -302,6 +311,14 @@ pub struct PanelTarget {
     pub awaits_worktree: bool,
     /// The number of the pull request of the branch it works on, when there is one.
     pub pull_request: Option<u64>,
+}
+
+impl PanelTarget {
+    /// What the server keeps the terminals under: the thread, or the draft whose thread takes them
+    /// once it starts.
+    pub fn terminal_owner(&self) -> String {
+        self.thread_id.clone().unwrap_or_else(|| self.key.clone())
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1002,6 +1019,12 @@ impl Store {
         self.right_panel.tabs_by_key.remove(key);
     }
 
+    /// The terminals open in the tabs kept under the key.
+    pub fn terminals_of(&self, key: &str) -> Vec<String> {
+        let tabs = self.right_panel.tabs_by_key.get(key).map(|tabs| tabs.tabs.as_slice()).unwrap_or_default();
+        tabs.iter().filter_map(PanelTab::terminal).map(str::to_string).collect()
+    }
+
     // What the panel can show here
 
     /// Why no pull request can be shown here, when none can.
@@ -1010,6 +1033,9 @@ impl Store {
         let server = self.server(Some(&target.server_id))?;
         if let Some(note) = self.removed_note(&server.id) {
             return Some(note);
+        }
+        if !target.has_folder {
+            return Some(NO_FOLDER_YET.into());
         }
         if server.protocol_version < 8 {
             return Some(format!("Update {} to see pull requests here.", server.short_name));

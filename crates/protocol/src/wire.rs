@@ -748,7 +748,8 @@ pub enum Request {
     /// A shell in the thread's folder, `cols` by `rows`, kept by the server until it is closed or
     /// ends: the stream carries `terminal::TerminalUpdate`s back and `terminal::TerminalInput`s
     /// on, until either end stops. `create` starts it when the thread has no terminal of that id;
-    /// without it, a terminal that ended is an `Error`.
+    /// without it, a terminal that ended is an `Error`. A thread that hasn't started yet starts it
+    /// in `project_id`'s folder, or the home folder for no project, and has it once it starts.
     OpenTerminal {
         thread_id: String,
         terminal_id: String,
@@ -756,6 +757,8 @@ pub enum Request {
         rows: u16,
         #[serde(default)]
         create: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_id: Option<String>,
     },
     /// Ends the terminal's shell and what runs in it. Unless `force`, a terminal that runs a
     /// program is left as it is and `TerminalBusy` answers with its name; otherwise `Ok`.
@@ -3170,6 +3173,9 @@ pub struct MachineStats {
     pub disk_used: u64,
     pub disk_total: u64,
     pub uptime_secs: u64,
+    /// Its system and version: "macOS 27.2", "Ubuntu 26.04".
+    #[serde(default)]
+    pub os: String,
     /// How many seconds apart the samples are.
     pub every_secs: f64,
     pub samples: Vec<StatsSample>,

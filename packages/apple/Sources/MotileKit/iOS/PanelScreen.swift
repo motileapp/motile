@@ -6,8 +6,6 @@ import SwiftUI
 /// is under the thread, which a swipe to the left slides aside; in a wide window it is beside it.
 struct PanelScreen: View {
     @Environment(AppStore.self) private var store
-    /// Its screen takes its margins from UIKit, inside the `NavigationStack`.
-    @Environment(\.reachesTrailingEdge) private var reachesTrailingEdge
     /// The panel is a pane beside the thread, with its own buttons to cover the thread and to close.
     var beside = false
     /// The side chat's composer, in the window, where a tap keeps the keyboard up.
@@ -27,7 +25,6 @@ struct PanelScreen: View {
             PanelContent(active: tabs.active)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .ignoresSafeArea(.container, edges: reachesTrailingEdge ? .trailing : [])
         .contentShape(Rectangle())
         .backgroundPreferenceValue(ComposerPlace.self) { place in
             GeometryReader { proxy in

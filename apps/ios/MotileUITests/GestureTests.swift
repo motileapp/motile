@@ -785,6 +785,24 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 10))
     }
 
+    /// On its side with the island on the left, the panel reaches the right edge, and the screen's
+    /// buttons there still take taps, again after the full screen is left.
+    func testTheScreenGoesFullScreenAgainAfterLeavingItOnItsSide() {
+        openBlankPanel()
+        guard let screen = panelButton("Screen") else { return XCTFail("no screen tab") }
+        screen.tap()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        for time in 1...2 {
+            guard let enter = panelButton("Full screen") else { return XCTFail("no full screen button") }
+            enter.tap()
+            let exit = app.buttons["Exit full screen"]
+            XCTAssertTrue(shown(exit), "full screen \(time)")
+            exit.tap()
+            XCTAssertTrue(exit.waitForNonExistence(timeout: 3))
+        }
+    }
+
     func testATapBesideTheComposersTextBringsTheKeyboard() {
         let text = app.textViews.firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 10))

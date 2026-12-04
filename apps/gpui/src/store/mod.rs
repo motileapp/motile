@@ -62,7 +62,7 @@ pub use self::threads::snooze_presets;
 pub use crate::bridge::CoreError;
 use crate::bridge::{Bridge, Incoming, Read};
 use crate::models::*;
-use crate::panel::state::{PanelTabs, PanelTarget, RightPanel};
+use crate::panel::state::{NO_FOLDER_YET, PanelTabs, PanelTarget, RightPanel};
 use crate::prefs::Prefs;
 use crate::transcript::model::{Prepared, Transcript};
 use crate::updater::Updater;
@@ -1367,9 +1367,7 @@ impl Store {
         let project =
             self.thread_project().or_else(|| self.project(self.selected_draft()?.project_id.as_deref()).cloned())?;
         // A thread without a project has no folder until it starts.
-        if project.no_project && thread.is_none() {
-            return None;
-        }
+        let has_folder = !project.no_project || thread.is_some();
         let folder = if project.no_project {
             thread.map(|thread| thread.cwd.clone())
         } else {
@@ -1390,8 +1388,9 @@ impl Store {
             server_id: project.server_id.clone(),
             project_id: project.id.clone(),
             thread_id: self.selected_thread().map(|thread| thread.id.clone()),
-            name: last_component(&folder),
-            repository: project.branch.is_some(),
+            name: if has_folder { last_component(&folder) } else { project.name.clone() },
+            has_folder,
+            repository: has_folder && project.branch.is_some(),
             worktree: project.worktree.is_some(),
             awaits_worktree,
             pull_request,
@@ -1414,6 +1413,14 @@ impl Store {
             return Some("Your server isn't connected.".into());
         };
         (server.protocol_version < 7).then(|| format!("Update {} to see files and changes.", server.short_name))
+    }
+
+    /// Why the files and the changes can't be shown here, when they can't.
+    pub fn folder_unavailable(&self) -> Option<String> {
+        if let Some(reason) = self.panel_unavailable() {
+            return Some(reason);
+        }
+        self.panel_target().filter(|target| !target.has_folder).map(|_| NO_FOLDER_YET.into())
     }
 
     /// The server a draft starts its thread on: its project's, or the first one.
@@ -1462,7 +1469,11 @@ impl Store {
         let last = self.last_selection.clone();
         self.thread_drafts = saved
             .into_iter()
-            .filter(|draft| self.preview(draft).is_some() || Some(&draft.id) == last.as_ref())
+            .filter(|draft| {
+                self.preview(draft).is_some()
+                    || Some(&draft.id) == last.as_ref()
+                    || !self.terminals_of(&draft.id).is_empty()
+            })
             .collect();
         let restored = self.thread_drafts.iter().find(|draft| Some(&draft.id) == last.as_ref()).cloned();
         let restored_preview = self.prefs.string("openedDraftPreview");
@@ -1634,6 +1645,13 @@ impl Store {
     }
 
     fn remove_draft(&mut self, id: &str) {
+        let draft = self.thread_drafts.iter().find(|draft| draft.id == id);
+        let server_id =
+            self.project(draft.and_then(|draft| draft.project_id.as_deref())).map(|project| project.server_id.clone());
+        if let Some(server_id) = server_id {
+            self.close_draft_terminals(id, &server_id);
+        }
+        self.forget_tabs(id);
         self.thread_drafts.retain(|draft| draft.id != id);
         self.attachments_by_key.remove(id);
         self.set_text(String::new(), id);

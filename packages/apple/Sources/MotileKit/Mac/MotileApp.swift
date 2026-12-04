@@ -77,10 +77,10 @@ struct MotileApp: App {
                     .disabled(!menu.panelCanMaximize)
                 Button("Show Changes") { store.rightPanel.showDiff() }
                     .shortcut("rightPanel.diff", in: keys)
-                    .disabled(menu.panelUnavailable || !menu.panelRepository)
+                    .disabled(menu.folderUnavailable || !menu.panelRepository)
                 Button("Show Files") { store.rightPanel.open(.files) }
                     .shortcut("rightPanel.files", in: keys)
-                    .disabled(menu.panelUnavailable)
+                    .disabled(menu.folderUnavailable)
                 Button("Show Agents") { store.rightPanel.open(.agents) }
                     .shortcut("rightPanel.agents", in: keys)
                     .disabled(menu.panelUnavailable)

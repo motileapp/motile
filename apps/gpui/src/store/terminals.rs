@@ -184,11 +184,17 @@ impl Store {
     /// Why a terminal can't be opened here, when it can't.
     pub fn terminal_unavailable(&self) -> Option<String> {
         let target = self.panel_target()?;
-        if target.thread_id.is_none() {
-            return Some("Available once the thread has started.".into());
+        let server = self.server(Some(&target.server_id))?;
+        if !server.connected() {
+            return Some("Your server isn't connected.".into());
         }
-        let connected = self.server(Some(&target.server_id)).is_some_and(|server| server.connected());
-        (!connected).then(|| "Your server isn't connected.".into())
+        if target.thread_id.is_some() {
+            return None;
+        }
+        if server.protocol_version < 48 {
+            return Some(format!("Update {} to open a terminal before the thread starts.", server.short_name));
+        }
+        target.awaits_worktree.then(|| "Available once the thread's worktree is made.".into())
     }
 
     /// The thread's tabs as its terminals are now.
@@ -231,7 +237,7 @@ impl Store {
     /// The view shows the open thread's terminal `size` large.
     pub fn watch_terminal(&mut self, viewer: EntityId, terminal_id: &str, size: (u16, u16)) {
         let Some(target) = self.panel_target() else { return };
-        let Some(thread_id) = target.thread_id else { return };
+        let thread_id = target.terminal_owner();
         if let Some(watched) = self.terminals.watched.get_mut(terminal_id) {
             watched.viewer = viewer;
             if watched.size == size {
@@ -256,6 +262,7 @@ impl Store {
             cols: size.0,
             rows: size.1,
             create: self.terminals.created.contains(terminal_id),
+            project_id: target.thread_id.is_none().then_some(target.project_id),
         });
     }
 
@@ -273,6 +280,7 @@ impl Store {
             cols: 0,
             rows: 0,
             create: false,
+            project_id: None,
         });
         self.terminals.book.update(cx, |book, cx| {
             book.screens.remove(terminal_id);
@@ -325,12 +333,10 @@ impl Store {
     /// Closes the terminal's tab and ends its shell. One that runs a program asks first.
     pub fn close_terminal_tab(&mut self, terminal_id: &str) {
         let Some(target) = self.panel_target() else { return };
-        let tab = PanelTab::Terminal(terminal_id.to_string());
-        let Some(thread_id) = target.thread_id else { return self.close_tab(&tab) };
         let closing = ClosingTerminal {
+            thread_id: target.terminal_owner(),
             key: target.key,
             server_id: target.server_id,
-            thread_id,
             terminal_id: terminal_id.to_string(),
             program: String::new(),
         };
@@ -366,12 +372,23 @@ impl Store {
     /// Ends the terminals of the tabs that close all at once, whatever runs in them.
     pub(crate) fn end_terminals(&mut self, closed: &[PanelTab]) {
         let Some(target) = self.panel_target() else { return };
-        let Some(thread_id) = target.thread_id else { return };
         for terminal_id in closed.iter().filter_map(PanelTab::terminal) {
             self.send(Command::CloseTerminal {
                 server_id: target.server_id.clone(),
-                thread_id: thread_id.clone(),
+                thread_id: target.terminal_owner(),
                 terminal_id: terminal_id.to_string(),
+                force: true,
+            });
+        }
+    }
+
+    /// Ends the terminals a draft opened, which its thread would have had.
+    pub(super) fn close_draft_terminals(&mut self, key: &str, server_id: &str) {
+        for terminal_id in self.terminals_of(key) {
+            self.send(Command::CloseTerminal {
+                server_id: server_id.to_string(),
+                thread_id: key.to_string(),
+                terminal_id,
                 force: true,
             });
         }

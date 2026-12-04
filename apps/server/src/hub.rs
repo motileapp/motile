@@ -1876,6 +1876,7 @@ impl Hub {
             (None, None) if no_project => (self.make_no_project_folder(&id, text, created_at)?, None),
             (None, None) => (project.path.clone(), None),
         };
+        let terminals = self.terminals.of(&id);
         let thread = Thread {
             id,
             title: title::placeholder(text, attachments),
@@ -1906,7 +1907,7 @@ impl Hub {
             parent: None,
             moved_to: None,
             moved_from: None,
-            terminals: Vec::new(),
+            terminals,
             rev: 0,
         };
         let title_source = TitleSource::Placeholder;
@@ -2250,14 +2251,15 @@ impl Hub {
         Ok(())
     }
 
-    /// Shows the thread's terminal to a client, started first when `create` asks and the thread
-    /// doesn't have it.
+    /// Shows the thread's terminal to a client, started first when `start` asks and the thread
+    /// doesn't have it. A thread that hasn't started yet starts it in the folder of the project
+    /// `start` names, or in the home folder.
     pub async fn open_terminal<W, R>(
         self: &Arc<Self>,
         thread_id: &str,
         terminal_id: &str,
         size: (u16, u16),
-        create: bool,
+        start: Option<Option<String>>,
         mut send: W,
         recv: R,
     ) -> anyhow::Result<()>
@@ -2265,10 +2267,10 @@ impl Hub {
         W: tokio::io::AsyncWrite + Unpin,
         R: tokio::io::AsyncRead + Unpin,
     {
-        let session = match self.terminals.get(thread_id, terminal_id) {
-            Some(session) => session,
-            None if !create => return refuse_terminal(&mut send, "This terminal was closed.").await,
-            None => match self.start_terminal(thread_id, terminal_id, size).await {
+        let session = match (self.terminals.get(thread_id, terminal_id), start) {
+            (Some(session), _) => session,
+            (None, None) => return refuse_terminal(&mut send, "This terminal was closed.").await,
+            (None, Some(project_id)) => match self.start_terminal(thread_id, terminal_id, project_id, size).await {
                 Ok(session) => session,
                 Err(error) => return refuse_terminal(&mut send, &error.to_string()).await,
             },
@@ -2280,14 +2282,13 @@ impl Hub {
         self: &Arc<Self>,
         thread_id: &str,
         terminal_id: &str,
+        project_id: Option<String>,
         size: (u16, u16),
     ) -> anyhow::Result<Arc<TerminalSession>> {
-        let live = self.live_or(thread_id, "This thread was deleted.").await?;
-        let folder = PathBuf::from(&live.stored.thread.cwd);
+        let folder = self.terminal_folder(thread_id, project_id).await?;
         if !folder.is_dir() {
             bail!("The thread's folder isn't there yet. It is made when its agent starts.");
         }
-        drop(live);
         let variables = &self.environment.variables;
         let start = || TerminalSession::start(&folder, variables, size.0, size.1);
         let (session, started) =
@@ -2305,6 +2306,24 @@ impl Hub {
             });
         }
         Ok(session)
+    }
+
+    /// Where a thread's terminal starts: in the thread's folder, or before the thread starts, in
+    /// its project's folder or the home folder.
+    async fn terminal_folder(&self, thread_id: &str, project_id: Option<String>) -> anyhow::Result<PathBuf> {
+        if let Some(live) = self.live(thread_id).await {
+            return Ok(PathBuf::from(&live.stored.thread.cwd));
+        }
+        let project_id = project_id.context("This thread was deleted.")?;
+        let projects = self.projects.lock().await;
+        let project = projects
+            .iter()
+            .find(|project| project.id == project_id)
+            .context("That project is no longer on your server.")?;
+        if self.is_no_project(project) {
+            return crate::agents::environment::home_dir();
+        }
+        Ok(PathBuf::from(&project.path))
     }
 
     /// Ends the thread's terminal. One that runs a program is left as it is unless `force`.

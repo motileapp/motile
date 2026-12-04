@@ -4,9 +4,11 @@ import {
   CpuIcon,
   HardDriveIcon,
   MemoryStickIcon,
+  MonitorIcon,
   type LucideIcon,
 } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
+import { OSIcon } from "@/components/os-icon"
 import type { Server } from "./threads"
 
 /** Five minutes of samples three seconds apart, as the server keeps them. */
@@ -21,6 +23,7 @@ const GIB = 1024 ** 3
 type Machine = {
   seed: number
   uptime: string
+  os: { name: string; mark: "macos" | "ubuntu" | "linux" }
   cores: number
   memoryTotal: number
   memoryShare: number
@@ -34,6 +37,7 @@ const MACHINES: Record<string, Machine> = {
   studio: {
     seed: 17,
     uptime: "11d 4h",
+    os: { name: "macOS 27.2", mark: "macos" },
     cores: 12,
     memoryTotal: 16 * GIB,
     memoryShare: 0.5,
@@ -45,6 +49,7 @@ const MACHINES: Record<string, Machine> = {
   "build-box": {
     seed: 63,
     uptime: "3d 19h",
+    os: { name: "Ubuntu 26.04", mark: "ubuntu" },
     cores: 16,
     memoryTotal: 32 * GIB,
     memoryShare: 0.38,
@@ -215,6 +220,17 @@ export function ServerStatsCard({ server }: { server: Server }) {
             />
           </div>
         </StatsRow>
+        <StatsRow
+          icon={MonitorIcon}
+          label="OS"
+          mark={
+            <OSIcon
+              os={machine.os.mark}
+              className="mr-[5px] size-3.5 translate-y-0 text-foreground"
+            />
+          }
+          value={machine.os.name}
+        />
       </div>
     </div>
   )
@@ -227,6 +243,7 @@ function StatsRow({
   used,
   value,
   meter = false,
+  mark,
   children,
 }: {
   icon: LucideIcon
@@ -235,7 +252,8 @@ function StatsRow({
   used?: string
   value: string
   meter?: boolean
-  children: ReactNode
+  mark?: ReactNode
+  children?: ReactNode
 }) {
   return (
     <div className={`flex flex-col ${meter ? "gap-2.5" : "gap-1.5"}`}>
@@ -250,7 +268,8 @@ function StatsRow({
             </>
           )}
         </span>
-        <span className="ml-auto pl-2 font-medium">
+        <span className="ml-auto flex items-center pl-2 font-medium">
+          {mark}
           {used && (
             <>
               <span className="text-muted-foreground">{used}</span>

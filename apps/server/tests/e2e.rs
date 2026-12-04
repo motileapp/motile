@@ -1343,6 +1343,7 @@ async fn a_terminal_runs_a_shell_in_the_thread_folder_until_it_is_closed() {
         cols: 40,
         rows: 10,
         create,
+        project_id: None,
     };
     let (mut send, mut recv) = connection.open(&open(true)).await.unwrap();
     let mut rows: Vec<Line> = Vec::new();
@@ -1404,6 +1405,50 @@ async fn a_terminal_runs_a_shell_in_the_thread_folder_until_it_is_closed() {
     let (_send, mut recv) = connection.open(&open(false)).await.unwrap();
     let closed = read_frame::<_, TerminalUpdate>(&mut recv).await.unwrap().unwrap();
     assert_eq!(closed, TerminalUpdate::Error { message: "This terminal was closed.".into() });
+}
+
+#[tokio::test]
+async fn a_terminal_opened_before_its_thread_starts_runs_in_the_project_and_is_the_threads() {
+    use motile_protocol::terminal::{Line, TerminalInput, TerminalUpdate};
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let mut new_thread = harness.new_thread(&connection, Agent::Claude).await.unwrap();
+    let draft_id = uuid::Uuid::new_v4().to_string();
+    new_thread.id = Some(draft_id.clone());
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    assert!(matches!(next(&mut list).await, Message::Welcome { .. }));
+
+    let open = Request::OpenTerminal {
+        thread_id: draft_id.clone(),
+        terminal_id: "early".into(),
+        cols: 40,
+        rows: 10,
+        create: true,
+        project_id: Some(new_thread.project_id.clone()),
+    };
+    let (mut send_input, mut recv) = connection.open(&open).await.unwrap();
+    write_frame(&mut send_input, &TerminalInput::Text { text: "pwd\n".into() }).await.unwrap();
+    let folder_name = Path::new(&harness.folder("project")).file_name().unwrap().to_string_lossy().into_owned();
+    let mut rows = vec![Line::default(); 10];
+    loop {
+        let update = tokio::time::timeout(TIMEOUT, read_frame::<_, TerminalUpdate>(&mut recv))
+            .await
+            .expect("the terminal went quiet")
+            .unwrap()
+            .unwrap();
+        let TerminalUpdate::Screen(change) = update else { panic!("the shell ended") };
+        for changed in change.rows {
+            rows[changed.row as usize] = changed.line;
+        }
+        if rows.iter().any(|line| line.text().ends_with(&folder_name)) {
+            break;
+        }
+    }
+
+    let thread_id = send(&connection, None, Some(new_thread), "Hello").await;
+    assert_eq!(thread_id, draft_id);
+    let started = thread_where(&mut list, |thread| thread.id == thread_id).await;
+    assert_eq!(started.terminals, vec!["early".to_string()]);
 }
 
 #[tokio::test]

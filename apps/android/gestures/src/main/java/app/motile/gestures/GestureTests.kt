@@ -154,6 +154,30 @@ class GestureTests {
         assertTrue(shown(By.desc("Threads")))
     }
 
+    /** On its side, the Screen tab's full screen opens again after it is left. */
+    @Test
+    fun theScreenGoesFullScreenAgainAfterLeavingItOnItsSide() {
+        openSidebar()
+        (row("Add API Rate Limiting") ?: return fail("no row")).click()
+        device.wait(Until.findObject(By.desc("Files and changes")), 3_000).click()
+        assertTrue(shown(By.desc("Back")))
+        if (!shown(By.desc("Full screen"), 1_000)) {
+            if (!device.hasObject(By.text("Open"))) device.findObject(By.desc("New tab")).click()
+            (device.wait(Until.findObject(By.text("Screen")), 3_000) ?: return fail("no screen tab")).click()
+        }
+        device.setOrientationLeft()
+        try {
+            for (time in 1..2) {
+                (device.wait(Until.findObject(By.desc("Full screen")), 5_000) ?: return fail("no full screen button $time")).click()
+                assertTrue("full screen $time", shown(By.desc("Exit full screen"), 5_000))
+                device.findObject(By.desc("Exit full screen")).click()
+                assertTrue(gone(By.desc("Exit full screen")))
+            }
+        } finally {
+            device.setOrientationNatural()
+        }
+    }
+
     @Test
     fun theSystemBackHidesThePanel() {
         device.findObject(By.desc("Files and changes")).click()

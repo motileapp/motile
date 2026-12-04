@@ -806,7 +806,8 @@ pub enum Command {
     },
     /// Whether a view shows the thread's terminal, `cols` by `rows`. While one does, `terminal`
     /// events say how it stands and what changed of it; turning it on again only tells the server
-    /// the new size. `create` starts the terminal when the thread doesn't have it.
+    /// the new size. `create` starts the terminal when the thread doesn't have it; a draft's, whose
+    /// thread hasn't started, starts in `project_id`'s folder.
     WatchTerminal {
         server_id: String,
         thread_id: String,
@@ -818,6 +819,8 @@ pub enum Command {
         rows: u16,
         #[serde(default)]
         create: bool,
+        #[serde(default)]
+        project_id: Option<String>,
     },
     /// What the user does to a terminal while it is watched.
     TerminalInput {

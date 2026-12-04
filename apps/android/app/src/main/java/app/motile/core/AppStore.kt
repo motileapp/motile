@@ -1325,14 +1325,14 @@ class AppStore(private val context: Context) {
     val panelTarget: PanelTarget?
         get() {
             val project = threadProject ?: project(selectedDraft?.projectID) ?: return null
-            // A thread without a project has no folder until it starts.
-            if (project.noProject && selectedThread == null) return null
             val folder = if (project.noProject) selectedThread?.cwd else project.worktree?.path
             val awaitsWorktree = selectedThread == null && draftUsesWorktree
+            // A thread without a project has no folder until it starts.
+            val hasFolder = !project.noProject || selectedThread != null
             return PanelTarget(
                 key = draftKey, serverID = project.serverID, projectID = project.id, threadID = selectedThread?.id,
-                name = (folder ?: project.path).trimEnd('/').substringAfterLast('/'),
-                repository = project.branch != null, worktree = project.worktree != null, awaitsWorktree = awaitsWorktree,
+                name = if (hasFolder) (folder ?: project.path).trimEnd('/').substringAfterLast('/') else project.name, hasFolder = hasFolder,
+                repository = hasFolder && project.branch != null, worktree = project.worktree != null, awaitsWorktree = awaitsWorktree,
                 pullRequest = if (awaitsWorktree) null else (selectedThread?.pullRequest ?: project.git?.pullRequest)?.number,
             )
         }
@@ -1343,6 +1343,7 @@ class AppStore(private val context: Context) {
             val target = panelTarget ?: return null
             val server = server(target.serverID) ?: return null
             removedNote(server.id)?.let { return it }
+            if (!target.hasFolder) return NO_FOLDER_YET
             if (server.protocolVersion < 8) return "Update ${server.shortName} to see pull requests here."
             return if (target.repository) null else "This folder isn't a git repository."
         }
@@ -1414,8 +1415,11 @@ class AppStore(private val context: Context) {
     val terminalUnavailable: String?
         get() {
             val target = panelTarget ?: return null
-            if (target.threadID == null) return "Available once the thread has started."
-            return if (server(target.serverID)?.state == Server.State.Connected) null else "Your server isn't connected."
+            val server = server(target.serverID) ?: return null
+            if (server.state != Server.State.Connected) return "Your server isn't connected."
+            if (target.threadID != null) return null
+            if (server.protocolVersion < 48) return "Update ${server.shortName} to open a terminal before the thread starts."
+            return if (target.awaitsWorktree) "Available once the thread's worktree is made." else null
         }
 
     /** The open thread's server keeps terminals, for the panel's Terminal tab. */
@@ -1435,6 +1439,10 @@ class AppStore(private val context: Context) {
             if (server == null || server.state != Server.State.Connected) return "Your server isn't connected."
             return if (server.protocolVersion >= 7) null else "Update ${server.shortName} to see files and changes."
         }
+
+    /** Why the files and the changes can't be shown here, when they can't. */
+    val folderUnavailable: String?
+        get() = panelUnavailable ?: if (panelTarget?.hasFolder == false) NO_FOLDER_YET else null
 
     /** The thread the composer writes in. A side chat that hasn't started has its parent's settings, as its composer changed them. */
     fun composerThread(scope: ComposerScope): ThreadInfo? = when (scope) {
@@ -1732,6 +1740,8 @@ class AppStore(private val context: Context) {
     }
 
     private fun removeDraft(id: String) {
+        project(threadDrafts.firstOrNull { it.id == id }?.projectID)?.let { terminals.closeAll(id, it.serverID) }
+        rightPanel.forget(id)
         threadDrafts = threadDrafts.filter { it.id != id }
         attachmentsByKey = attachmentsByKey - id
         setText("", id)
@@ -2678,7 +2688,8 @@ class AppStore(private val context: Context) {
         val left = selectedDraft
         selection = new
         if (new != revealedThreadID?.let { Selection.Thread(it) }) revealedThreadID = null
-        if (left != null && preview(left) == null && !isSending(left)) removeDraft(left.id)
+        // A draft that only has a terminal open keeps it, for the next new thread to take up.
+        if (left != null && preview(left) == null && !isSending(left) && rightPanel.terminals(left.id).isEmpty()) removeDraft(left.id)
         openedDraftPreview = selectedDraft?.let(::preview)
         activity = Activity()
         transcriptIsEmpty = true
@@ -3658,6 +3669,7 @@ class AppStore(private val context: Context) {
         private const val PUSH_REGISTERED_KEY = "push.registered"
         /** It steers until the setting says otherwise. */
         const val STEERS_BY_DEFAULT = true
+        const val NO_FOLDER_YET = "A thread without a project gets its folder once you send its first message."
 
         fun preview(text: String, attachments: Int): String? {
             val trimmed = text.trim()

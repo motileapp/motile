@@ -101,9 +101,11 @@ impl Store {
         if self.sidebar.revealed_thread_id.as_ref().map(|id| Selection::Thread(id.clone())) != Some(new.clone()) {
             self.sidebar.revealed_thread_id = None;
         }
+        // A draft that only has a terminal open keeps it, for the next new thread to take up.
         if let Some(left) = left
             && !self.is_sending(&left.id)
             && self.preview(&left).is_none()
+            && self.terminals_of(&left.id).is_empty()
         {
             self.remove_draft(&left.id);
         }
