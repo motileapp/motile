@@ -72,6 +72,7 @@ extension Theme {
     static let borderComposer = tone(0xeaecf0, 0x1a1b21)
     static let borderComposerStronger = tone(0xdfe2e8, 0x26272d)
     static let borderAccent = tone(0xd9dce5, 0x25262c)
+    static let canvasDot = tone(0xd3d6dd, 0x25272e)
     static let ring = tone(0x22242b, 0xd0d2d9)
     static let overlay = tone(0x000000, 0x000000)
     static let shadow = tone(0x000000, 0x000000)
@@ -207,6 +208,7 @@ extension Theme {
         case "border-composer": borderComposer
         case "border-composer-stronger": borderComposerStronger
         case "border-accent": borderAccent
+        case "canvas-dot": canvasDot
         case "ring": ring
         case "overlay": overlay
         case "shadow": shadow
@@ -342,6 +344,7 @@ extension Color {
     static let themeBorderComposer = Color(platform: Theme.borderComposer)
     static let themeBorderComposerStronger = Color(platform: Theme.borderComposerStronger)
     static let themeBorderAccent = Color(platform: Theme.borderAccent)
+    static let themeCanvasDot = Color(platform: Theme.canvasDot)
     static let themeRing = Color(platform: Theme.ring)
     static let themeOverlay = Color(platform: Theme.overlay)
     static let themeShadow = Color(platform: Theme.shadow)

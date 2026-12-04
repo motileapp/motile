@@ -1,0 +1,1030 @@
+//! The links between the account's servers, in Settings > Servers: a canvas of their cards and the
+//! arcs between them. The core's engine (`server_map`) owns its geometry, gestures, springs and
+//! history; this view hands it the pointer, the wheel, pinches and keys, ticks it while it moves,
+//! paints its scene and draws what it asks for beside it from the UI kit: the toolbar, the bar of a
+//! selected link, menus, tips and the toast. What the user commits goes to the core.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use motile_core::render::openui::canvas::Scene;
+use motile_core::server_map::server_map_json;
+use motile_protocol::auth_api::ServerLink;
+use motile_protocol::wire::ServerMap;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::store::Store;
+use crate::store::settings::SettingsSection;
+use crate::theme::{self, ControlSize, Radius, Surface, TextSize, colors};
+use crate::transcript::canvas::{Palette, Prepared, learn_icons, paint_scene};
+use crate::ui::control::Segmented;
+use crate::ui::menu::{Menu, MenuIcon};
+use crate::ui::{ActionButton, popover_card};
+
+/// How tall the canvas is, and the line that stands in for it with fewer than two servers.
+const HEIGHT: f32 = 420.;
+const EMPTY_HEIGHT: f32 = 96.;
+/// The room around the controls of a floating bar, and between the bars and the canvas's edge.
+const BAR_INSET: f32 = 4.;
+const BAR_MARGIN: f32 = 12.;
+const BAR_RADIUS: f32 = Radius::LG;
+/// The toolbar's height: a regular control, the room around it and its border.
+const TOOLBAR_HEIGHT: f32 = ControlSize::Regular.height() + BAR_INSET * 2. + 2.;
+/// As wide as the bar of a link may be, which is laid out centred in this room.
+const LINK_BAR_ROOM: f32 = 520.;
+/// How wide a server's name in the bar of a link may be before it is cut short.
+const LINK_BAR_NAME: f32 = 140.;
+/// A tip's height, which the engine places it by.
+const TIP_HEIGHT: f32 = 26.;
+/// Wheel lines in points.
+const LINE: f32 = 20.;
+
+thread_local! {
+    /// The canvas on screen, which takes the keys while it has the keyboard.
+    static SHOWN: RefCell<Option<WeakEntity<LinksCanvas>>> = const { RefCell::new(None) };
+    /// The canvas took the last Esc, so it doesn't also close the settings.
+    static TOOK_ESCAPE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// What the engine answers, as far as this view uses it.
+#[derive(Deserialize, Default)]
+struct Frame {
+    id: u64,
+    #[serde(default)]
+    scene: Scene,
+    #[serde(default)]
+    animating: bool,
+    #[serde(default)]
+    cursor: String,
+    #[serde(default)]
+    toolbar: Toolbar,
+    #[serde(default)]
+    menu: Option<FrameMenu>,
+    #[serde(default)]
+    tip: Option<Tip>,
+    #[serde(default)]
+    toast: Option<Toast>,
+    #[serde(default)]
+    changes: Option<Changes>,
+    #[serde(default)]
+    hint: Option<Hint>,
+    #[serde(default)]
+    open_server: Option<String>,
+    #[serde(default)]
+    handled: bool,
+    #[serde(default)]
+    accessibility: Vec<Element>,
+}
+
+/// A card or a link as assistive technologies see it.
+#[derive(Deserialize, Clone)]
+struct Element {
+    id: String,
+    label: String,
+    value: String,
+    frame: [f32; 4],
+    #[serde(default)]
+    actions: Vec<ElementAction>,
+}
+
+#[derive(Deserialize, Clone)]
+struct ElementAction {
+    title: String,
+}
+
+#[derive(Deserialize, Clone, Default)]
+struct Toolbar {
+    #[serde(default)]
+    items: Vec<ToolbarItem>,
+    #[serde(default)]
+    link: Option<LinkBar>,
+}
+
+#[derive(Deserialize, Clone)]
+struct ToolbarItem {
+    command: Value,
+    title: String,
+    symbol: String,
+    enabled: bool,
+    selected: Option<bool>,
+    group: u8,
+}
+
+#[derive(Deserialize, Clone)]
+struct LinkBar {
+    x: f32,
+    y: f32,
+    #[serde(default)]
+    a_name: String,
+    #[serde(default)]
+    b_name: String,
+    direction: String,
+    choices: Vec<Choice>,
+    remove: Value,
+}
+
+#[derive(Deserialize, Clone)]
+struct Choice {
+    direction: String,
+    title: String,
+    command: Value,
+}
+
+#[derive(Deserialize)]
+struct FrameMenu {
+    x: f32,
+    y: f32,
+    items: Vec<MenuEntry>,
+}
+
+#[derive(Deserialize)]
+struct MenuEntry {
+    #[serde(default)]
+    title: String,
+    /// A Lucide icon's name, shown beside the title.
+    #[serde(default)]
+    symbol: Option<String>,
+    #[serde(default)]
+    command: Option<Value>,
+    #[serde(default)]
+    disabled: bool,
+    #[serde(default)]
+    checked: bool,
+    #[serde(default)]
+    destructive: bool,
+    #[serde(default)]
+    separator: bool,
+    #[serde(default)]
+    children: Vec<MenuEntry>,
+}
+
+#[derive(Deserialize, Clone)]
+struct Tip {
+    x: f32,
+    y: f32,
+    text: String,
+}
+
+#[derive(Deserialize, Clone)]
+struct Toast {
+    id: u64,
+    text: String,
+    undo: bool,
+    seconds: f64,
+}
+
+#[derive(Deserialize)]
+struct Changes {
+    #[serde(default)]
+    links: Option<Vec<ServerLink>>,
+    #[serde(default)]
+    map: Option<ServerMap>,
+}
+
+#[derive(Deserialize, Clone)]
+struct Hint {
+    text: String,
+    empty: bool,
+}
+
+/// What the last frame asked to be shown until the next one.
+#[derive(Default)]
+struct Shown {
+    animating: bool,
+    cursor: CursorStyle,
+    toolbar: Toolbar,
+    tip: Option<Tip>,
+    hint: Option<Hint>,
+    accessibility: Vec<Element>,
+}
+
+/// What the canvas was last given: the size of its view, the appearance, whether the system asks
+/// for less motion, and the servers, links, places and activity, each as the engine takes it.
+#[derive(Default, PartialEq)]
+struct Given {
+    size: (f32, f32),
+    scale: f32,
+    dark: bool,
+    still: bool,
+    servers: Value,
+    links: Value,
+    map: Value,
+    activity: Value,
+}
+
+pub struct LinksCanvas {
+    store: Entity<Store>,
+    /// The engine's canvas, once it is open.
+    id: Option<u64>,
+    clock: Instant,
+    focus: FocusHandle,
+    /// Where the canvas was painted last, in the window.
+    bounds: Rc<Cell<Bounds<Pixels>>>,
+    /// Some of it was on screen when it was painted last.
+    visible: Rc<Cell<bool>>,
+    given: Given,
+    shown: Shown,
+    prepared: Option<Arc<Prepared>>,
+    pressed: bool,
+    hovering: bool,
+    /// It lies over the whole window.
+    full_screen: bool,
+    /// A press in the full screen canvas's top bar that moves the window once it drags.
+    moving: Rc<Cell<bool>>,
+    toast: Option<Toast>,
+    toast_id: u64,
+    _toast_timer: Option<Task<()>>,
+    _subscription: Subscription,
+}
+
+impl LinksCanvas {
+    pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
+        cx.background_spawn(async { learn_icons() }).detach();
+        let subscription = cx.observe(&store, |canvas, _, cx| canvas.follow(cx));
+        let canvas = Self {
+            store,
+            id: None,
+            clock: Instant::now(),
+            focus: cx.focus_handle(),
+            bounds: Rc::default(),
+            visible: Rc::new(Cell::new(true)),
+            given: Given::default(),
+            shown: Shown::default(),
+            prepared: None,
+            pressed: false,
+            hovering: false,
+            full_screen: false,
+            moving: Rc::default(),
+            toast: None,
+            toast_id: 0,
+            _toast_timer: None,
+            _subscription: subscription,
+        };
+        let weak = cx.weak_entity();
+        SHOWN.with_borrow_mut(|shown| *shown = Some(weak));
+        canvas
+    }
+
+    /// Asks the engine, the canvas's id and the clock added to `op`.
+    fn ask(&self, mut op: Value) -> Option<Frame> {
+        op["time"] = json!(self.clock.elapsed().as_secs_f64());
+        if let Some(id) = self.id {
+            op["id"] = json!(id);
+        }
+        let answer = server_map_json(&op.to_string());
+        serde_json::from_str::<Frame>(&answer).ok().filter(|frame| frame.id != 0)
+    }
+
+    /// Asks the engine and shows what it answers.
+    fn run(&mut self, op: Value, window: Option<&mut Window>, cx: &mut Context<Self>) -> bool {
+        let Some(frame) = self.ask(op) else { return false };
+        self.apply(frame, window, cx)
+    }
+
+    /// Sends the engine a command a bar, a menu or the toast carries.
+    fn command(&mut self, command: Value, window: &mut Window, cx: &mut Context<Self>) {
+        self.run(json!({ "op": "command", "command": command }), Some(window), cx);
+    }
+
+    /// Takes in a frame: what it commits goes to the core, what it shows once is shown, and its
+    /// scene is made ready to paint. Whether the canvas used what it answered, for a key.
+    fn apply(&mut self, frame: Frame, window: Option<&mut Window>, cx: &mut Context<Self>) -> bool {
+        self.id = Some(frame.id);
+        if let Some(changes) = frame.changes {
+            self.store.update(cx, |store, _| {
+                if let Some(links) = changes.links {
+                    store.set_server_links(links);
+                }
+                if let Some(map) = changes.map {
+                    store.set_server_map(map);
+                }
+            });
+        }
+        if let Some(server) = frame.open_server {
+            self.store.update(cx, |store, cx| {
+                store.open_settings(SettingsSection::Servers, Some(server_target(&server)));
+                cx.notify();
+            });
+        }
+        if let (Some(menu), Some(window)) = (frame.menu, window) {
+            let at = self.bounds.get().origin + point(px(menu.x), px(menu.y));
+            menu_of(&menu.items, cx.weak_entity()).show(at, window, cx);
+        }
+        self.show_toast(frame.toast, cx);
+        self.shown = Shown {
+            animating: frame.animating,
+            cursor: cursor(&frame.cursor),
+            toolbar: frame.toolbar,
+            tip: frame.tip,
+            hint: frame.hint,
+            accessibility: frame.accessibility,
+        };
+        self.prepared = Some(Arc::new(Prepared::new(frame.scene)));
+        cx.notify();
+        frame.handled
+    }
+
+    /// Shows a toast that is new for its time; it goes, and the engine is told, once it is up.
+    fn show_toast(&mut self, toast: Option<Toast>, cx: &mut Context<Self>) {
+        let Some(toast) = toast else {
+            self.toast = None;
+            return;
+        };
+        if toast.id == self.toast_id {
+            return;
+        }
+        let (id, seconds) = (toast.id, toast.seconds.max(1.));
+        self.toast_id = id;
+        self.toast = Some(toast);
+        self._toast_timer = Some(cx.spawn(async move |canvas, cx| {
+            cx.background_executor().timer(Duration::from_secs_f64(seconds)).await;
+            let _ = canvas.update(cx, |canvas, cx| {
+                if canvas.toast.as_ref().is_some_and(|toast| toast.id == id) {
+                    canvas.toast = None;
+                    canvas.run(json!({ "op": "command", "command": { "name": "dismiss_toast" } }), None, cx);
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Gives the open canvas what changed of the servers and their links.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        if self.id.is_none() {
+            return;
+        }
+        let (size, scale, dark, still) = (self.given.size, self.given.scale, self.given.dark, self.given.still);
+        let given = Given { size, scale, dark, still, ..given(&self.store, cx) };
+        let mut update = json!({ "op": "update" });
+        let mut changed = false;
+        for (key, now, before) in [
+            ("servers", &given.servers, &self.given.servers),
+            ("links", &given.links, &self.given.links),
+            ("map", &given.map, &self.given.map),
+            ("activity", &given.activity, &self.given.activity),
+        ] {
+            if now != before {
+                update[key] = now.clone();
+                changed = true;
+            }
+        }
+        self.given = given;
+        if changed {
+            self.run(update, None, cx);
+        }
+    }
+
+    /// Opens the canvas once its size is known, and tells it when its view changed.
+    fn open_or_resize(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let size = self.bounds.get().size;
+        let size = (f32::from(size.width), f32::from(size.height));
+        if size.0 < 1. || size.1 < 1. {
+            return;
+        }
+        let (scale, dark, still) = (window.scale_factor(), theme::is_dark(cx), crate::media::native::reduces_motion());
+        let insets = json!({ "top": 0, "right": 0, "bottom": TOOLBAR_HEIGHT + BAR_MARGIN * 2., "left": 0 });
+        let appearance = if dark { "dark" } else { "light" };
+        if self.id.is_none() {
+            let given = Given { size, scale, dark, still, ..given(&self.store, cx) };
+            let mut open = json!({
+                "op": "open", "width": size.0, "height": size.1, "scale": scale, "appearance": appearance,
+                "touch": false, "insets": insets, "servers": given.servers, "links": given.links,
+                "map": given.map, "activity": given.activity,
+            });
+            open["reduce_motion"] = json!(still);
+            self.given = given;
+            self.run(open, Some(window), cx);
+            return;
+        }
+        let view = (size, scale, dark, still);
+        if view == (self.given.size, self.given.scale, self.given.dark, self.given.still) {
+            return;
+        }
+        (self.given.size, self.given.scale, self.given.dark, self.given.still) = view;
+        let update = json!({
+            "op": "update", "width": size.0, "height": size.1, "scale": scale, "appearance": appearance,
+            "insets": insets, "reduce_motion": still,
+        });
+        self.run(update, Some(window), cx);
+    }
+
+    fn pointer(
+        &mut self,
+        phase: &str,
+        at: Point<Pixels>,
+        button: &str,
+        modifiers: Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let origin = self.bounds.get().origin;
+        let op = json!({
+            "op": "pointer", "phase": phase, "x": f32::from(at.x - origin.x), "y": f32::from(at.y - origin.y),
+            "button": button, "modifiers": keys_held(modifiers), "touch": false,
+        });
+        self.run(op, Some(window), cx);
+    }
+
+    /// Hands a key to the canvas. Whether it used it.
+    fn key(&mut self, keystroke: &Keystroke, down: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(key) = key_name(&keystroke.key) else { return false };
+        let op = json!({ "op": "key", "key": key, "modifiers": keys_held(keystroke.modifiers), "down": down });
+        let Some(frame) = self.ask(op) else { return false };
+        let mut handled = self.apply(frame, Some(window), cx);
+        if !handled && down && key == "escape" && self.full_screen {
+            self.set_full_screen(false, window, cx);
+            handled = true;
+        }
+        if handled && key == "escape" {
+            TOOK_ESCAPE.set(true);
+        }
+        handled
+    }
+
+    /// Lays the canvas over the whole window, or back in its place, its keys still its own.
+    fn set_full_screen(&mut self, full_screen: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.full_screen = full_screen;
+        self.pressed = false;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    /// The button in the corner that lays the canvas over the whole window.
+    fn expand_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let expand = ActionButton::icon("links-expand", "expand", "Full screen")
+            .surface(Surface::Popover)
+            .on_click(cx.listener(|canvas, _, window, cx| canvas.set_full_screen(true, window, cx)));
+        let card = popover_card(div().p(px(BAR_INSET)).child(expand), BAR_RADIUS, cx).id("links-expand-card").occlude();
+        div().absolute().top(px(BAR_MARGIN)).right(px(BAR_MARGIN)).child(card).into_any_element()
+    }
+
+    /// The canvas over the whole window, under a top bar that moves the window and has the way back
+    /// at its end, as the server's screen lies in full screen.
+    fn cover(&self, canvas: Stateful<Div>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let area = crate::window_frame::content_bounds(window);
+        let exit_size = ControlSize::Large;
+        let inset = (theme::TOP_BAR - exit_size.height()) / 2.;
+        let trailing = inset + crate::window_frame::trailing_room(window, cx);
+        let exit = ActionButton::new("links-exit-full-screen", "Exit full screen")
+            .symbol("shrink")
+            .symbol_size(exit_size.small_symbol())
+            .size(exit_size)
+            .outline()
+            .round(true)
+            .help("Exit full screen (Esc)")
+            .on_click(cx.listener(|canvas, _, window, cx| canvas.set_full_screen(false, window, cx)));
+        let cover = div()
+            .id("links-full-screen")
+            .occlude()
+            .relative()
+            .w(area.size.width)
+            .h(area.size.height)
+            .bg(c.background)
+            .child(crate::ui::window_drag_strip("links-full-screen-top-bar", theme::TOP_BAR, &self.moving))
+            .child(div().absolute().top(px(theme::TOP_BAR)).left_0().right_0().bottom_0().child(canvas))
+            .child(div().absolute().top_0().right(px(trailing)).h(px(theme::TOP_BAR)).flex().items_center().child(exit))
+            .children(crate::window_frame::buttons(window, cx));
+        deferred(anchored().position(area.origin).child(cover)).with_priority(4).into_any_element()
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let items = &self.shown.toolbar.items;
+        if items.is_empty() {
+            return None;
+        }
+        let c = colors(cx);
+        let mut bar = div().flex().items_center().p(px(BAR_INSET));
+        for (index, item) in items.iter().enumerate() {
+            if index > 0 && items[index - 1].group != item.group {
+                bar = bar.child(div().mx(px(4.)).w(px(1.)).h(px(ControlSize::Regular.height() - 8.)).bg(c.border));
+            }
+            let command = item.command.clone();
+            let id = SharedString::from(format!("links-tool-{}", item.symbol));
+            let button = ActionButton::icon(id, item.symbol.clone(), item.title.clone())
+                .surface(Surface::Popover)
+                .disabled(!item.enabled)
+                .selected(item.selected.unwrap_or(false))
+                .on_click(cx.listener(move |canvas, _, window, cx| canvas.command(command.clone(), window, cx)));
+            bar = bar.child(button);
+        }
+        let bar = popover_card(bar, BAR_RADIUS, cx).id("links-toolbar").occlude();
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(BAR_MARGIN))
+                .flex()
+                .justify_center()
+                .child(bar)
+                .into_any_element(),
+        )
+    }
+
+    /// Centred where the engine placed it, clear of the cards: which way the link goes, and removing it.
+    fn link_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let link = self.shown.toolbar.link.clone()?;
+        let selected = link.choices.iter().position(|choice| choice.direction == link.direction).unwrap_or(1);
+        let options = link
+            .choices
+            .iter()
+            .map(|choice| {
+                (SharedString::from(choice.title.clone()), SharedString::from(direction_symbol(&choice.direction)))
+            })
+            .collect();
+        let commands: Vec<Value> = link.choices.iter().map(|choice| choice.command.clone()).collect();
+        let segmented = Segmented::symbols("links-direction", options, selected).size(ControlSize::Small).on_select({
+            let canvas = cx.weak_entity();
+            move |index, window, cx| {
+                let Some(command) = commands.get(index).cloned() else { return };
+                let _ = canvas.update(cx, |canvas, cx| canvas.command(command, window, cx));
+            }
+        });
+        let remove = link.remove.clone();
+        let remove = ActionButton::icon("links-remove", "unlink", "Remove link")
+            .size(ControlSize::Small)
+            .margin(crate::ui::beside(BAR_INSET, 0.))
+            .surface(Surface::Popover)
+            .on_click(cx.listener(move |canvas, _, window, cx| canvas.command(remove.clone(), window, cx)));
+        let c = colors(cx);
+        let name = |name: String| {
+            (!name.is_empty()).then(|| {
+                let text = div().max_w(px(LINK_BAR_NAME)).truncate().text_size(TextSize::Xs).text_color(c.foreground);
+                text.mx(px(8.)).child(name)
+            })
+        };
+        let bar = div()
+            .flex()
+            .items_center()
+            .p(px(BAR_INSET))
+            .children(name(link.a_name))
+            .child(segmented)
+            .children(name(link.b_name))
+            .child(remove);
+        let bar = popover_card(bar, BAR_RADIUS, cx).id("links-link-bar").occlude();
+        let height = Segmented::height(ControlSize::Small) + BAR_INSET * 2. + 2.;
+        Some(
+            div()
+                .absolute()
+                .left(px(link.x - LINK_BAR_ROOM / 2.))
+                .top(px(link.y - height / 2.))
+                .w(px(LINK_BAR_ROOM))
+                .h(px(height))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(bar)
+                .into_any_element(),
+        )
+    }
+
+    /// Where the engine put it, clear of the cards: its top left corner at (`x`, `y`).
+    fn tip(&self, cx: &App) -> Option<AnyElement> {
+        let tip = self.shown.tip.clone()?;
+        let c = colors(cx);
+        let text =
+            div().h(px(TIP_HEIGHT)).px(px(8.)).flex().items_center().text_size(TextSize::Xs).text_color(c.foreground);
+        let text = text.whitespace_nowrap().child(tip.text);
+        Some(
+            div()
+                .absolute()
+                .left(px(tip.x))
+                .top(px(tip.y))
+                .child(popover_card(text, Radius::MD, cx))
+                .into_any_element(),
+        )
+    }
+
+    fn toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let toast = self.toast.clone()?;
+        let c = colors(cx);
+        let undo = toast.undo.then(|| {
+            ActionButton::new("links-undo", "Undo")
+                .size(ControlSize::Small)
+                .surface(Surface::Popover)
+                .on_click(cx.listener(|canvas, _, window, cx| canvas.command(json!({ "name": "undo" }), window, cx)))
+        });
+        let card = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(12.))
+            .pr(px(if undo.is_some() { BAR_INSET } else { 12. }))
+            .py(px(BAR_INSET))
+            .min_h(px(ControlSize::Small.height() + BAR_INSET * 2.))
+            .child(div().text_size(TextSize::Sm).text_color(c.foreground).child(toast.text))
+            .children(undo);
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(BAR_MARGIN * 2. + TOOLBAR_HEIGHT))
+                .flex()
+                .justify_center()
+                .child(popover_card(card, BAR_RADIUS, cx).id("links-toast").occlude())
+                .into_any_element(),
+        )
+    }
+
+    /// Each card and link where it lies, named, for assistive technologies; what can be done
+    /// with it is said, and done with the keys or the menu.
+    fn accessible(&self) -> Vec<AnyElement> {
+        let element = |element: &Element| {
+            let [x, y, width, height] = element.frame;
+            let actions: Vec<&str> = element.actions.iter().map(|action| action.title.as_str()).collect();
+            div()
+                .id(SharedString::from(format!("links-{}", element.id)))
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(width))
+                .h(px(height))
+                .role(Role::Button)
+                .aria_label(element.label.clone())
+                .aria_value(element.value.clone())
+                .aria_description(actions.join(", "))
+                .into_any_element()
+        };
+        self.shown.accessibility.iter().map(element).collect()
+    }
+
+    /// The caption over the canvas, or in its place with fewer than two servers.
+    fn hint(&self, empty: bool, cx: &App) -> Option<AnyElement> {
+        let hint = self.shown.hint.clone()?;
+        let c = colors(cx);
+        let text = div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(hint.text);
+        let line = div().absolute().left_0().right_0().flex().justify_center().px(px(BAR_MARGIN));
+        Some(match empty {
+            true => line.top_0().bottom_0().items_center().child(text).into_any_element(),
+            false => line.top(px(BAR_MARGIN)).child(text).into_any_element(),
+        })
+    }
+
+    /// Where the canvas paints and takes the pointer.
+    fn surface(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let canvas = cx.weak_entity();
+        let (bounds, visible) = (self.bounds.clone(), self.visible.clone());
+        let prepared = self.prepared.clone().filter(|_| !self.empty());
+        let palette = Palette::new(colors(cx), Surface::Background);
+        let style = self.shown.cursor;
+        let focus = self.focus.clone();
+        gpui_kit::canvas(
+            move |placed, window, _| {
+                if bounds.get().size != placed.size {
+                    window.refresh();
+                }
+                bounds.set(placed);
+                window.insert_hitbox(placed, HitboxBehavior::Normal)
+            },
+            move |placed, hitbox, window, cx| {
+                visible.set(placed.intersects(&window.content_mask().bounds));
+                if let Some(prepared) = &prepared {
+                    window.with_content_mask(Some(ContentMask { bounds: placed }), |window| {
+                        paint_scene(prepared, placed.origin, &palette, None, window, cx)
+                    });
+                }
+                window.set_cursor_style(style, &hitbox);
+                listen(&canvas, &hitbox, &focus, window);
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
+    fn empty(&self) -> bool {
+        self.shown.hint.as_ref().is_some_and(|hint| hint.empty)
+    }
+}
+
+/// Hands the pointer, the zooming wheel and pinches over the canvas to it; a press on it goes on
+/// to it wherever it is let go. Only the bars' cards take the pointer over it, never the room
+/// around them.
+fn listen(canvas: &WeakEntity<LinksCanvas>, hitbox: &Hitbox, focus: &FocusHandle, window: &mut Window) {
+    let (down, moved, up, wheel, pinch) =
+        (canvas.clone(), canvas.clone(), canvas.clone(), canvas.clone(), canvas.clone());
+    let (over_down, over_move, over_wheel, over_pinch) =
+        (hitbox.clone(), hitbox.clone(), hitbox.clone(), hitbox.clone());
+    let focus = focus.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || !over_down.is_hovered(window) {
+            return;
+        }
+        let button = match event.button {
+            MouseButton::Left => "primary",
+            MouseButton::Right => "secondary",
+            _ => return,
+        };
+        window.focus(&focus, cx);
+        let _ = down.update(cx, |canvas, cx| {
+            canvas.pressed = button == "primary";
+            canvas.pointer("down", event.position, button, event.modifiers, window, cx);
+            if button == "secondary" {
+                canvas.pointer("up", event.position, button, event.modifiers, window, cx);
+            }
+        });
+        cx.stop_propagation();
+    });
+    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+        let inside = over_move.is_hovered(window);
+        let _ = moved.update(cx, |canvas, cx| {
+            if canvas.pressed {
+                canvas.pointer("move", event.position, "primary", event.modifiers, window, cx);
+            } else if inside {
+                canvas.hovering = true;
+                canvas.pointer("hover", event.position, "primary", event.modifiers, window, cx);
+            } else if canvas.hovering {
+                canvas.hovering = false;
+                canvas.pointer("exit", event.position, "primary", event.modifiers, window, cx);
+            }
+        });
+    });
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+            return;
+        }
+        let _ = up.update(cx, |canvas, cx| {
+            if canvas.pressed {
+                canvas.pressed = false;
+                canvas.pointer("up", event.position, "primary", event.modifiers, window, cx);
+            }
+        });
+    });
+    // A plain scroll is the page's; only one that zooms is the canvas's.
+    window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+        let zooms = event.modifiers.platform || event.modifiers.control;
+        if phase != DispatchPhase::Bubble || !zooms || !over_wheel.is_hovered(window) {
+            return;
+        }
+        let delta = match event.delta {
+            ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
+            ScrollDelta::Lines(lines) => (lines.x * LINE, lines.y * LINE),
+        };
+        let _ = wheel.update(cx, |canvas, cx| {
+            let origin = canvas.bounds.get().origin;
+            let op = json!({
+                "op": "scroll", "x": f32::from(event.position.x - origin.x), "y": f32::from(event.position.y - origin.y),
+                "dx": delta.0, "dy": delta.1, "modifiers": keys_held(event.modifiers),
+            });
+            canvas.run(op, Some(window), cx);
+        });
+        cx.stop_propagation();
+    });
+    window.on_mouse_event(move |event: &PinchEvent, phase, window, cx| {
+        if phase != DispatchPhase::Bubble || !over_pinch.is_hovered(window) {
+            return;
+        }
+        let _ = pinch.update(cx, |canvas, cx| {
+            let origin = canvas.bounds.get().origin;
+            let op = json!({
+                "op": "pinch", "x": f32::from(event.position.x - origin.x), "y": f32::from(event.position.y - origin.y),
+                "scale": 1. + event.delta,
+            });
+            canvas.run(op, Some(window), cx);
+        });
+        cx.stop_propagation();
+    });
+}
+
+impl Render for LinksCanvas {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.open_or_resize(window, cx);
+        if self.shown.animating && self.visible.get() {
+            self.run(json!({ "op": "tick" }), Some(window), cx);
+            window.request_animation_frame();
+        }
+        let c = colors(cx);
+        let empty = self.empty();
+        let shows_bars = self.id.is_some() && !empty;
+        let full_screen = self.full_screen && !empty;
+        let height = if empty { EMPTY_HEIGHT } else { HEIGHT };
+        let canvas = div()
+            .id("links-canvas")
+            .relative()
+            .size_full()
+            .bg(c.background)
+            .overflow_hidden()
+            .when(!full_screen, |canvas| canvas.rounded(px(Radius::XL)).border_1().border_color(c.border))
+            .track_focus(&self.focus)
+            .on_key_up(cx.listener(|canvas, event: &KeyUpEvent, window, cx| {
+                if canvas.key(&event.keystroke, false, window, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .child(self.surface(cx))
+            .children(self.accessible())
+            .children(self.hint(empty, cx))
+            .when(shows_bars, |canvas| {
+                canvas
+                    .children(self.link_bar(cx))
+                    .children(self.toolbar(cx))
+                    .children(self.toast(cx))
+                    .children(self.tip(cx))
+            })
+            .when(shows_bars && !full_screen, |canvas| canvas.child(self.expand_button(cx)));
+        let shown = if full_screen { self.cover(canvas, window, cx) } else { canvas.into_any_element() };
+        div().w_full().h(px(height)).child(shown)
+    }
+}
+
+impl Drop for LinksCanvas {
+    fn drop(&mut self) {
+        if let Some(id) = self.id {
+            server_map_json(&json!({ "op": "close", "id": id }).to_string());
+        }
+    }
+}
+
+/// Gives the canvas the keys while it has the keyboard, before the app's shortcuts see them:
+/// `Some(true)` when it used the key, `None` when the app's shortcuts may have it.
+pub fn take_key(keystroke: &Keystroke, window: &mut Window, cx: &mut App) -> Option<bool> {
+    let canvas = SHOWN.with_borrow(|shown| shown.as_ref().and_then(WeakEntity::upgrade))?;
+    if !canvas.read(cx).focus.is_focused(window) {
+        return None;
+    }
+    key_name(&keystroke.key)?;
+    canvas.update(cx, |canvas, cx| canvas.key(keystroke, true, window, cx)).then_some(true)
+}
+
+/// Has the canvas on screen run an engine command, for the dev driver: `{"name": "link_all"}`.
+pub fn drive(command: Value, window: &mut Window, cx: &mut App) -> bool {
+    let Some(canvas) = SHOWN.with_borrow(|shown| shown.as_ref().and_then(WeakEntity::upgrade)) else { return false };
+    canvas.update(cx, |canvas, cx| canvas.command(command, window, cx));
+    true
+}
+
+/// Whether the canvas just took Esc, which then does nothing else.
+pub fn took_escape() -> bool {
+    TOOK_ESCAPE.replace(false)
+}
+
+/// What the canvas is given of the account's servers, their links and what goes on over them.
+fn given(store: &Entity<Store>, cx: &App) -> Given {
+    let store = store.read(cx);
+    let links = store.links();
+    let mut working: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+    for thread in store.threads.values().filter(|thread| thread.running) {
+        *working.entry(thread.server_id.as_str()).or_default() += 1;
+    }
+    let servers: Vec<Value> = store
+        .live_servers()
+        .map(|server| {
+            let mut card = json!({
+                "id": server.id, "name": server.short_name, "platform": server.platform,
+                "online": server.connected(), "capable": links.capable.contains(&server.id),
+                "agents": working.get(server.id.as_str()).copied().unwrap_or(0),
+                "offline_since": server.offline_since,
+            });
+            if let Some(machine) = links.machines.get(&server.id) {
+                card["os"] = json!(machine.os);
+                card["cores"] = json!(machine.cores);
+                card["memory"] = json!(machine.memory_total);
+            }
+            card
+        })
+        .collect();
+    Given {
+        servers: Value::Array(servers),
+        links: serde_json::to_value(&links.links).unwrap_or_default(),
+        map: serde_json::to_value(&links.map).unwrap_or_default(),
+        activity: serde_json::to_value(&links.activity).unwrap_or_default(),
+        ..Given::default()
+    }
+}
+
+/// The settings target of a server's row, which "Server settings" scrolls to.
+pub fn server_target(server_id: &str) -> String {
+    format!("server-{server_id}")
+}
+
+/// A menu of the engine's items, each sending its command back.
+fn menu_of(items: &[MenuEntry], canvas: WeakEntity<LinksCanvas>) -> Menu {
+    let mut menu = Menu::new();
+    for item in items {
+        if item.separator {
+            menu = menu.separator();
+            continue;
+        }
+        if !item.children.is_empty() {
+            menu = menu.submenu(item.title.clone(), menu_of(&item.children, canvas.clone()));
+            continue;
+        }
+        let (command, canvas) = (item.command.clone(), canvas.clone());
+        let run = move |window: &mut Window, cx: &mut App| {
+            let Some(command) = command.clone() else { return };
+            let _ = canvas.update(cx, |canvas, cx| canvas.command(command, window, cx));
+        };
+        let icon = item.symbol.clone().map(|symbol| MenuIcon::Symbol(symbol.into()));
+        let enabled = !item.disabled && item.command.is_some();
+        menu = menu.described_item(item.title.clone(), icon, (enabled, item.checked, item.destructive), run);
+    }
+    menu
+}
+
+/// The Lucide arrow of a way a link goes: `a_to_b`, `both` or `b_to_a`.
+fn direction_symbol(direction: &str) -> &'static str {
+    match direction {
+        "a_to_b" => "arrow-right",
+        "b_to_a" => "arrow-left",
+        _ => "arrow-right-left",
+    }
+}
+
+fn cursor(name: &str) -> CursorStyle {
+    match name {
+        "pointer" => CursorStyle::PointingHand,
+        "grab" => CursorStyle::OpenHand,
+        "grabbing" => CursorStyle::ClosedHand,
+        "crosshair" => CursorStyle::Crosshair,
+        "not_allowed" => CursorStyle::OperationNotAllowed,
+        _ => CursorStyle::Arrow,
+    }
+}
+
+/// The modifiers as the engine takes them: `cmd` is ⌘ on the Mac and Ctrl elsewhere, where Ctrl is
+/// both.
+fn keys_held(modifiers: Modifiers) -> Value {
+    let cmd = if cfg!(target_os = "macos") { modifiers.platform } else { modifiers.control };
+    json!({ "shift": modifiers.shift, "alt": modifiers.alt, "ctrl": modifiers.control, "cmd": cmd })
+}
+
+/// The engine's name of a key GPUI names, for the keys it knows.
+fn key_name(key: &str) -> Option<&str> {
+    let known = matches!(
+        key,
+        "delete"
+            | "backspace"
+            | "escape"
+            | "tab"
+            | "left"
+            | "right"
+            | "up"
+            | "down"
+            | "enter"
+            | "space"
+            | "="
+            | "+"
+            | "-"
+    ) || (key.len() == 1 && key.chars().all(|character| character.is_ascii_alphanumeric()));
+    known.then_some(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::Modifiers;
+    use motile_core::server_map::server_map_json;
+    use serde_json::{Value, json};
+
+    use super::{Frame, key_name, keys_held};
+
+    fn open(servers: usize, linked: bool) -> Frame {
+        let ids: Vec<String> = (0..servers).map(|index| format!("server-{index}")).collect();
+        let servers: Vec<Value> = ids
+            .iter()
+            .map(|id| json!({ "id": id, "name": id, "platform": "linux", "online": true, "capable": true }))
+            .collect();
+        let links: Vec<Value> = match linked {
+            true => ids.windows(2).flat_map(|pair| [json!({ "from": pair[0], "to": pair[1] })]).collect(),
+            false => Vec::new(),
+        };
+        let mut op = json!({ "op": "open", "width": 800, "height": 420, "appearance": "dark", "time": 0.0 });
+        op["servers"] = Value::Array(servers);
+        op["links"] = Value::Array(links);
+        serde_json::from_str(&server_map_json(&op.to_string())).expect("a frame")
+    }
+
+    #[test]
+    fn reads_the_engine_s_frames() {
+        let frame = open(3, true);
+        assert!(frame.id > 0);
+        assert!(!frame.scene.items.is_empty());
+        assert!(frame.scene.grid.is_some());
+        assert!(frame.toolbar.items.iter().any(|item| item.symbol == "link"));
+        assert!(frame.hint.is_none());
+        let empty = open(1, false);
+        assert!(empty.hint.is_some_and(|hint| hint.empty));
+        for id in [frame.id, empty.id] {
+            server_map_json(&json!({ "op": "close", "id": id }).to_string());
+        }
+    }
+
+    #[test]
+    fn the_engine_takes_command_as_the_mac_s_command_key_and_ctrl_as_both_elsewhere() {
+        let held = keys_held(Modifiers { control: true, ..Modifiers::default() });
+        assert_eq!(held["ctrl"], json!(true));
+        let elsewhere = !cfg!(target_os = "macos");
+        assert_eq!(held["cmd"], json!(elsewhere));
+        assert_eq!(key_name("backspace"), Some("backspace"));
+        assert_eq!(key_name("z"), Some("z"));
+        assert_eq!(key_name("f12"), None);
+    }
+}

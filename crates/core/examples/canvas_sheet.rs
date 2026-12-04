@@ -94,5 +94,6 @@ fn label(text: &str, x: f32, y: f32, weight: Weight) -> Item {
         font: Font::Ui { size: 14.0, weight },
         color: Color::token("muted-foreground"),
         opacity: 1.0,
+        max_width: None,
     })
 }

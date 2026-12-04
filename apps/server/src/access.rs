@@ -1,13 +1,14 @@
 //! Which devices may connect: the clients linked to the server's account, as listed by the auth
-//! server, and the account's gateway, which the server's agents may reach. The list is kept on disk so
-//! the server still accepts its clients while the auth server is unreachable.
+//! server, the account's gateway, which the server's agents may reach, and the account's other
+//! servers, which command each other's agents along the links the account has. The list is kept on
+//! disk so the server still accepts its clients while the auth server is unreachable.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use motile_protocol::auth_api::DeviceKind;
+use motile_protocol::auth_api::{DeviceKind, ServerLink};
 use motile_protocol::auth_client::AuthClient;
 use motile_protocol::identity::DeviceKey;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,10 @@ pub struct Access {
     deleted: RwLock<HashSet<String>>,
     /// The account's servers, this one too, and the ones it unlinked, by key.
     servers: RwLock<HashMap<String, Named>>,
+    /// The account's servers now, this one too, by key.
+    current: RwLock<HashMap<String, Named>>,
+    /// Which of the account's servers command which.
+    links: RwLock<Vec<ServerLink>>,
     /// The key of the account's gateway, while it has one.
     gateway: watch::Sender<Option<String>>,
     /// The account's own relay, while it has one.
@@ -59,6 +64,8 @@ impl Access {
             linked: RwLock::new(cached.clients),
             deleted: RwLock::default(),
             servers: RwLock::default(),
+            current: RwLock::new(cached.servers),
+            links: RwLock::new(cached.links),
             gateway: watch::Sender::new(cached.gateway),
             relay: watch::Sender::new(cached.relay),
             account,
@@ -91,6 +98,40 @@ impl Access {
     /// until it answered.
     pub async fn servers(&self) -> HashMap<String, Named> {
         self.servers.read().await.clone()
+    }
+
+    /// The account's servers now, this one too, by key.
+    pub async fn account_servers(&self) -> HashMap<String, Named> {
+        self.current.read().await.clone()
+    }
+
+    /// Whether the device is one of the account's servers, asking the auth server again, at most
+    /// every few seconds, when it isn't as far as this one knows.
+    pub async fn allows_server(&self, public_key: &str) -> bool {
+        if self.current.read().await.contains_key(public_key) {
+            return true;
+        }
+        if self.refreshed_recently().await {
+            return false;
+        }
+        self.refresh().await;
+        self.current.read().await.contains_key(public_key)
+    }
+
+    pub async fn links(&self) -> Vec<ServerLink> {
+        self.links.read().await.clone()
+    }
+
+    /// Whether the agents of `from` may command `to`.
+    pub async fn links_to(&self, from: &str, to: &str) -> bool {
+        self.links.read().await.iter().any(|link| link.from == from && link.to == to)
+    }
+
+    /// The account's servers and links, as the auth server lists them. A server with no account
+    /// keeps what it is given here.
+    pub async fn set_links(&self, servers: HashMap<String, Named>, links: Vec<ServerLink>) {
+        *self.current.write().await = servers;
+        *self.links.write().await = links;
     }
 
     pub async fn is_deleted(&self, public_key: &str) -> bool {
@@ -129,7 +170,7 @@ impl Access {
         account.last_refresh.lock().await.is_some_and(|at| at.elapsed() < MIN_REFRESH_GAP)
     }
 
-    /// Asks the auth server which clients and which gateway belong to the account.
+    /// Asks the auth server which clients, servers, links and gateway belong to the account.
     pub async fn refresh(&self) {
         let Some(account) = &self.account else { return };
         *account.last_refresh.lock().await = Some(Instant::now());
@@ -151,6 +192,7 @@ impl Access {
                 (device.public_key.clone(), Named { name: device.name.clone(), platform: device.platform.clone() })
             })
             .collect();
+        let current = named.clone();
         for removed in &me.removed {
             named.insert(
                 removed.public_key.clone(),
@@ -166,11 +208,14 @@ impl Access {
             clients: keys_of(DeviceKind::Client).collect(),
             gateway: keys_of(DeviceKind::Gateway).next(),
             relay: me.relay.clone(),
+            servers: current,
+            links: me.links.clone(),
         };
         if let Ok(text) = serde_json::to_string(&listed) {
             let _ = std::fs::write(&account.cache, text);
         }
         *self.linked.write().await = listed.clients;
+        self.set_links(listed.servers, listed.links).await;
         self.set_gateway(listed.gateway);
         self.relay.send_if_modified(|kept| {
             let changed = *kept != listed.relay;
@@ -194,7 +239,7 @@ impl Access {
 }
 
 /// A server as the account names it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Named {
     pub name: String,
     pub platform: String,
@@ -207,6 +252,10 @@ struct Listed {
     gateway: Option<String>,
     #[serde(default)]
     relay: Option<String>,
+    #[serde(default)]
+    servers: HashMap<String, Named>,
+    #[serde(default)]
+    links: Vec<ServerLink>,
 }
 
 fn read_listed(file: &std::path::Path) -> Listed {
@@ -215,7 +264,7 @@ fn read_listed(file: &std::path::Path) -> Listed {
         return listed;
     }
     // Up to 0.1.267 the file only listed the clients.
-    Listed { clients: serde_json::from_str(&text).unwrap_or_default(), gateway: None, relay: None }
+    Listed { clients: serde_json::from_str(&text).unwrap_or_default(), ..Listed::default() }
 }
 
 #[cfg(test)]
@@ -227,10 +276,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("account-keys.json");
         std::fs::write(&file, r#"["client-a"]"#).unwrap();
-        assert_eq!(
-            read_listed(&file),
-            Listed { clients: HashSet::from(["client-a".into()]), gateway: None, relay: None }
-        );
+        assert_eq!(read_listed(&file), Listed { clients: HashSet::from(["client-a".into()]), ..Listed::default() });
         std::fs::write(&file, r#"{"clients":["client-a"],"gateway":"gateway-key"}"#).unwrap();
         assert_eq!(read_listed(&file).gateway.as_deref(), Some("gateway-key"));
         assert_eq!(read_listed(&folder.path().join("missing.json")), Listed::default());

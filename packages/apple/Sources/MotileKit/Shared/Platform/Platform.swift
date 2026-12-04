@@ -82,6 +82,15 @@ enum Platform {
         #endif
     }
 
+    /// Posted on `NotificationCenter.reduceMotion` when the system's "reduce motion" changes.
+    static var reduceMotionChanged: Notification.Name {
+        #if os(macOS)
+        NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
+        #else
+        UIAccessibility.reduceMotionStatusDidChangeNotification
+        #endif
+    }
+
     static var reducesMotion: Bool {
         #if os(macOS)
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -339,3 +348,14 @@ extension UIResponder {
     }
 }
 #endif
+
+extension NotificationCenter {
+    /// Where `Platform.reduceMotionChanged` is posted: the workspace's centre on the Mac.
+    static var reduceMotion: NotificationCenter {
+        #if os(macOS)
+        NSWorkspace.shared.notificationCenter
+        #else
+        NotificationCenter.default
+        #endif
+    }
+}

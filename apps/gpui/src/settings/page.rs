@@ -20,6 +20,7 @@ use super::layout::{
     Cut, END_ROOM, GROUP_GAP, INSET, PAGE_PADDING, Targets, column, footed_label, group, half_gap, label, large_outset,
     more, note, proxied_label, row, spaced_row, switch_row, target,
 };
+use super::links::{LinksCanvas, server_target};
 use super::mcp_gateway::McpGatewayPage;
 use super::relay_sheet::RelaySheet;
 use crate::format;
@@ -144,6 +145,8 @@ pub struct SettingsPage {
     relay: Option<Entity<RelaySheet>>,
     removal: Option<Removal>,
     keybindings: Option<Entity<KeybindingsPage>>,
+    /// The links between the servers, while their section is open.
+    links: Option<Entity<LinksCanvas>>,
     agent_gateway: Option<Entity<AgentGatewayPage>>,
     mcp_gateway: Option<Entity<McpGatewayPage>>,
     project_query: Entity<InputState>,
@@ -173,6 +176,7 @@ impl SettingsPage {
             relay: None,
             removal: None,
             keybindings: None,
+            links: None,
             agent_gateway: None,
             mcp_gateway: None,
             project_query,
@@ -503,7 +507,8 @@ impl SettingsPage {
             if index > 0 {
                 rows.push(divider_on(Surface::Card, cx).into_any_element());
             }
-            rows.push(spaced_row(row_id, vec![leading], vec![trailing]).into_any_element());
+            let row = spaced_row(row_id, vec![leading], vec![trailing]).relative();
+            rows.push(row.child(target(server_target(&server.id))).into_any_element());
         }
         let store = self.store.clone();
         let add = add_button("add-server", "Add a Server").on_click(move |_, _, cx| {
@@ -517,6 +522,10 @@ impl SettingsPage {
             parts.push(card_default(div().flex().flex_col(), cx).children(rows).into_any_element());
         }
         let mut groups = vec![group("servers", "Servers", None, false, parts, cx)];
+        groups.extend(self.links.clone().map(|links| {
+            let caption = "Linked servers' agents command each other: they list projects, start threads and agents, and read and change threads there.";
+            group("links", "Links", Some(caption), false, vec![links.into_any_element()], cx)
+        }));
         groups.extend(self.backup(cx));
         groups.push(self.relay(cx));
         groups.extend(self.continuing(cx));
@@ -1215,6 +1224,14 @@ impl Render for SettingsPage {
         let section = self.store.read(cx).settings.section.unwrap_or_default();
         if section != SettingsSection::Keyboard {
             self.keybindings = None;
+        }
+        match section {
+            SettingsSection::Servers if self.links.is_none() => {
+                let store = self.store.clone();
+                self.links = Some(cx.new(|cx| LinksCanvas::new(store, cx)));
+            }
+            SettingsSection::Servers => {}
+            _ => self.links = None,
         }
         Targets::clear(cx);
         let groups = match section {

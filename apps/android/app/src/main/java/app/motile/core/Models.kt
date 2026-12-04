@@ -190,6 +190,8 @@ data class Server(
     /** "relay" or "direct". */
     val path: String?,
     val rttMs: Int?,
+    /** Since when this client has lost its connection to it, in seconds since 1970; none for one it hasn't reached since it started. */
+    val offlineSince: Double? = null,
     val home: String,
     /** The version of the server's program. */
     val version: String,
@@ -334,6 +336,7 @@ data class Server(
                 error = json.optionalString("error"),
                 path = json.optionalString("path"),
                 rttMs = json.optionalInt("rtt_ms"),
+                offlineSince = json.optionalDouble("offline_since"),
                 home = info?.string("home") ?: "",
                 version = version,
                 protocolVersion = info?.int("protocol") ?: 0,
@@ -913,6 +916,10 @@ data class ThreadInfo(
     val children: ThreadChildren? = null,
     /** The ids of its terminals its server keeps, in the order they were opened. */
     val terminals: List<String> = emptyList(),
+    /** It moved on to another server, or came from one. */
+    val moved: MovedThread? = null,
+    /** It moved on to another server and is kept here to read: it has no composer. */
+    val readOnly: Boolean = false,
 ) {
     val isArchived: Boolean get() = archivedAt != null
 
@@ -993,6 +1000,8 @@ data class ThreadInfo(
                 side = json.obj("parent")?.bool("side") == true,
                 children = json.obj("children")?.let(::ThreadChildren),
                 terminals = json.strings("terminals"),
+                moved = MovedThread.of(json.obj("moved")),
+                readOnly = json.bool("read_only"),
             )
         }
 
@@ -1291,6 +1300,9 @@ data class AgentInfo(
     val gateway: Boolean = false,
     /** It is pinned to the gateway's account it names. */
     val pinned: Boolean = false,
+    /** The other server its thread is on, and that server's name. */
+    val serverID: String? = null,
+    val server: String? = null,
 ) {
     constructor(json: JSON) : this(
         id = json.string("id"),
@@ -1312,6 +1324,8 @@ data class AgentInfo(
         account = json.optionalString("account"),
         gateway = json.bool("gateway"),
         pinned = json.bool("pinned"),
+        serverID = json.optionalString("server_id"),
+        server = json.optionalString("server"),
     )
 
     val working: Boolean get() = status == ToolStatus.Running
@@ -1541,6 +1555,8 @@ data class Approval(
     val refuseLabel: String,
     /** The questions the agent asks with it; allowing it takes an answer to each. */
     val questions: List<Question>,
+    /** The card of an ask the server made: to link its server to another, or to move the thread. */
+    val card: AskCard? = null,
 ) {
     constructor(json: JSON) : this(
         id = json.string("id"),
@@ -1552,11 +1568,12 @@ data class Approval(
         allowLabel = json.string("allow"),
         refuseLabel = json.string("refuse"),
         questions = json.objects("questions").map(::Question),
+        card = AskCard.of(json.obj("card")),
     )
 
     override fun equals(other: Any?): Boolean =
         other is Approval && id == other.id && title == other.title && target == other.target && targetSpans.contentEquals(other.targetSpans) &&
-            ask == other.ask && allowLabel == other.allowLabel && refuseLabel == other.refuseLabel && questions == other.questions
+            ask == other.ask && allowLabel == other.allowLabel && refuseLabel == other.refuseLabel && questions == other.questions && card == other.card
 
     override fun hashCode(): Int = id.hashCode()
 }

@@ -71,6 +71,39 @@ class SceneTest {
         assertEquals(SceneColor.Current, label.color)
     }
 
+    @Test
+    fun theLinksCanvasSceneReadsItsGridIconsShadowsDashesAndCutLabels() {
+        val scene = Scene.parse(
+            """{"width": 800, "height": 600, "grid": {"x": 4, "y": 6, "spacing": 20, "r": 1, "color": "canvas-dot"}, "items": [
+                {"kind": "rect", "x": 0, "y": 0, "width": 184, "height": 56, "rx": 12, "ry": 12, "fill": "card",
+                 "shadow": {"color": "shadow", "opacity": 0.2, "y": 4, "blur": 12}},
+                {"kind": "path", "verbs": "ML", "points": [0, 0, 10, 10], "stroke": {"color": "primary", "width": 2, "dash": [6, 8], "dash_offset": 3.5}},
+                {"kind": "icon", "glyph": "\ue1cd", "x": 20, "y": 28, "size": 16, "color": "foreground", "opacity": 0.5},
+                {"kind": "text", "text": "a long server name", "x": 5, "y": 6, "role": "ui", "size": 13, "color": "foreground", "max_width": 96}
+            ]}""",
+        )!!
+        val grid = scene.grid!!
+        assertEquals(listOf(4f, 6f, 20f, 1f, 1f), listOf(grid.x, grid.y, grid.spacing, grid.r, grid.opacity))
+        assertEquals(SceneColor.Token("canvas-dot"), grid.color)
+        val shadow = (scene.items[0] as SceneItem.Rect).paint.shadow!!
+        assertEquals(listOf(0.2f, 4f, 12f), listOf(shadow.opacity, shadow.y, shadow.blur))
+        assertEquals(3.5f, (scene.items[1] as SceneItem.Path).paint.stroke?.dashOffset)
+        val icon = scene.items[2] as SceneItem.Icon
+        assertEquals("\ue1cd", icon.glyph)
+        assertEquals(listOf(20f, 28f, 16f, 0.5f), listOf(icon.x, icon.y, icon.size, icon.opacity))
+        assertEquals(96f, (scene.items[3] as SceneItem.Label).maxWidth)
+    }
+
+    @Test
+    fun aSceneFromBeforeTheLinksCanvasHasNoneOfItsParts() {
+        val scene = Scene.parse("""{"width": 10, "height": 10, "items": [{"kind": "text", "text": "a", "x": 0, "y": 0, "color": "current"},
+            {"kind": "path", "verbs": "ML", "points": [0, 0, 1, 1], "stroke": {"color": "current", "width": 1}}]}""")!!
+        assertNull(scene.grid)
+        assertNull((scene.items[0] as SceneItem.Label).maxWidth)
+        assertEquals(0f, (scene.items[1] as SceneItem.Path).paint.stroke?.dashOffset)
+        assertNull((scene.items[1] as SceneItem.Path).paint.shadow)
+    }
+
     private val flip = Flip(0.45f, floatArrayOf(0.3f, 0.7f, 0.3f, 1f), 0.2f, listOf(floatArrayOf(0f, 1f), floatArrayOf(0.2f, 0f), floatArrayOf(1f, 1f)))
 
     @Test

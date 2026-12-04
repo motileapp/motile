@@ -15,6 +15,7 @@ mod git;
 mod history;
 pub mod integrations;
 pub mod linear;
+pub mod links;
 pub mod mcp_servers;
 mod projects;
 pub mod pull_requests;
@@ -471,6 +472,12 @@ pub struct Store {
     pub backup: Option<BackupView>,
     /// The settings every server has on, those linked later too.
     pub all_servers: AllServersView,
+    /// Which servers command which, where they sit on the links canvas and what goes on over each link.
+    server_links: motile_core::server_links::LinksView,
+    /// The thread the user picked a server to move to, while they are asked.
+    pub moving: Option<links::MoveQuestion>,
+    /// A thread of another server to open once the client has it: its server and its id.
+    opening: Option<(String, String)>,
     /// How this device shows the servers' alerts.
     pub notifications: motile_core::alerts::Settings,
     notifier: crate::notifier::Notifier,
@@ -620,6 +627,9 @@ impl Store {
             engaged: engaged::Engaged::default(),
             backup: None,
             all_servers: AllServersView::default(),
+            server_links: Default::default(),
+            moving: None,
+            opening: None,
             notifications: motile_core::alerts::Settings::default(),
             notifier: crate::notifier::Notifier::default(),
             _events: None,
@@ -865,12 +875,14 @@ impl Store {
                 for thread in &threads {
                     self.note_terminals(&thread.thread.terminals);
                 }
-                self.apply_threads(threads.into_iter().map(ThreadInfo::from).collect(), &server_id, cx)
+                self.apply_threads(threads.into_iter().map(ThreadInfo::from).collect(), &server_id, cx);
+                self.open_awaited(cx);
             }
             Event::ThreadUpsert { thread } => {
                 self.note_terminals(&thread.thread.terminals);
                 self.upsert((*thread).into());
                 self.open_arrived_threads(cx);
+                self.open_awaited(cx);
             }
             Event::ThreadDeleted { thread_id } => self.remove_thread(&thread_id, cx),
             Event::Projects { server_id, projects } => {
@@ -1002,6 +1014,7 @@ impl Store {
             Event::Gallery { thread_id, media } => self.apply_gallery(thread_id, media, cx),
             Event::Backup { backup } => self.backup = Some(backup),
             Event::AllServers { all_servers } => self.all_servers = all_servers,
+            Event::ServerLinks { links } => self.server_links = links,
             Event::Notifications { settings } => self.notifications = settings,
             Event::Alert { alert, server_name, shown } => self.present_alert(alert, server_name, shown, cx),
             Event::Badge { count } => self.notifier.badge(count),

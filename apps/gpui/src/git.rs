@@ -160,13 +160,14 @@ fn git_menu(store: &Entity<Store>, project: &Project, cx: &App) -> Menu {
         let enabled = item.reason.is_none() && !running;
         let symbol = git_symbol(Some(item.action));
         let reason = item.reason.clone().map(SharedString::from);
-        menu = menu.icon_item(item.label.clone(), MenuIcon::Symbol(symbol), enabled, reason, move |window, cx| {
-            store.update(cx, |store, cx| {
-                store.choose_git(&item, &project, cx);
-                cx.notify();
+        menu =
+            menu.icon_item(item.label.clone(), MenuIcon::Symbol(symbol.into()), enabled, reason, move |window, cx| {
+                store.update(cx, |store, cx| {
+                    store.choose_git(&item, &project, cx);
+                    cx.notify();
+                });
+                window.refresh();
             });
-            window.refresh();
-        });
     }
     menu.when_some(control.warning, |menu, warning| menu.separator().note(warning))
 }

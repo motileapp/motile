@@ -14,9 +14,13 @@ use motile_core::link::{Link, LinkEvent, State};
 use motile_core::outbox::{Outbox, Outgoing};
 use motile_core::sync::{self as relay, Origin};
 use motile_protocol::alerts::AlertKind;
+use motile_protocol::auth_api::ServerLink;
 use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount, GatewayReply, GatewayRequest, WsMessage};
 use motile_protocol::identity::DeviceKey;
+use motile_protocol::link::{
+    BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, LinkReply, LinkRequest, MOVE_ASK_TOOL, MoveAsk, RemoteCaller,
+};
 use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, CONTINUE_PROMPT, Change,
     CheckStatus, ClientForm, ClientInfo, ClientKind, ComputerUse, ComputerUseState, CopiedThread, DiffScope,
@@ -27,12 +31,13 @@ use motile_protocol::wire::{
     ThreadChange, Tokens, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket,
     Variable, WorkflowRunAction, WorktreeCleanup,
 };
-use motile_server::access::Access;
+use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
 use motile_server::alerts::Alerts;
 use motile_server::backup::Backup;
 use motile_server::gateway;
 use motile_server::hub::Hub;
+use motile_server::links::Links;
 use motile_server::mcp;
 use motile_server::serve::{BindOptions, Server};
 use motile_server::store::Store;
@@ -56,6 +61,16 @@ struct Harness {
     hub: Arc<Hub>,
     access: Arc<Access>,
     variables: HashMap<String, String>,
+    /// The account's servers and links, which the server is given again when it restarts.
+    account: Option<AccountLinks>,
+}
+
+/// The account's servers and links as a test has them, and where each server is.
+#[derive(Clone, Default)]
+struct AccountLinks {
+    servers: HashMap<String, Named>,
+    links: Vec<ServerLink>,
+    addresses: HashMap<String, std::net::SocketAddr>,
 }
 
 impl Harness {
@@ -110,8 +125,8 @@ impl Harness {
             variables.insert(name.to_string(), value);
         }
         let server_key = DeviceKey::generate();
-        let (endpoint, address, hub, access) = serve(&dir, &server_key, &app_key, &variables, None).await;
-        Self { dir, server_key, app_key, address, endpoint: Some(endpoint), hub, access, variables }
+        let (endpoint, address, hub, access) = serve(&dir, &server_key, &app_key, &variables, None, None).await;
+        Self { dir, server_key, app_key, address, endpoint: Some(endpoint), hub, access, variables, account: None }
     }
 
     /// Stops the server and starts it again on the same data and the same address.
@@ -120,8 +135,9 @@ impl Harness {
             endpoint.close().await;
         }
         let port = self.address.direct.map(|address| address.port());
+        let account = self.account.as_ref();
         let (endpoint, address, hub, access) =
-            serve(&self.dir, &self.server_key, &self.app_key, &self.variables, port).await;
+            serve(&self.dir, &self.server_key, &self.app_key, &self.variables, port, account).await;
         self.endpoint = Some(endpoint);
         self.address = address;
         self.hub = hub;
@@ -223,6 +239,7 @@ async fn serve(
     app_key: &DeviceKey,
     variables: &HashMap<String, String>,
     port: Option<u16>,
+    account: Option<&AccountLinks>,
 ) -> (iroh::Endpoint, ServerAddr, Arc<Hub>, Arc<Access>) {
     let fake_agent = repo_file("scripts/fake-agent");
     let executables = HashMap::from([(Agent::Claude, fake_agent.clone()), (Agent::Codex, fake_agent)]);
@@ -271,6 +288,9 @@ async fn serve(
     let backup = Backup::new(hub.clone(), access.clone(), server_key.public(), dir.path().join("media"));
     let alerts = Alerts::start(hub.clone(), access.clone(), server_key.public()).await;
     let attachments = dir.path().join("attachments");
+    if let Some(account) = account {
+        join_account(&hub, &access, server_key, &endpoint, account).await;
+    }
     let server = Server { hub: hub.clone(), access: access.clone(), alerts, attachments, backup };
     tokio::spawn(server.run(endpoint.clone()));
     (endpoint, address, hub, access)
@@ -5259,6 +5279,7 @@ async fn an_agent_stopped_at_its_usage_limit_stays_stopped_once_the_limit_resets
         agent: Agent::Codex,
         account: thread.agent_account,
         model: thread.model.unwrap_or_default(),
+        server: None,
     };
     assert_eq!(stoppers, [&lead], "the agent that stopped it is kept");
 }
@@ -5294,6 +5315,7 @@ async fn an_agent_answers_the_question_an_agent_it_started_asks() {
         agent: Agent::Claude,
         account: thread.agent_account,
         model: thread.model.unwrap_or_default(),
+        server: None,
     };
     let child = started_agents(&told).into_keys().next().unwrap();
     let child = finished_transcript(&connection, &child).await;
@@ -6690,4 +6712,454 @@ async fn a_side_chat_whose_fork_fails_is_told_what_its_thread_said_instead() {
     let prompt = harness.recorded_prompts().pop().unwrap();
     assert!(prompt.contains("Here is what the main thread said so far."));
     assert!(prompt.contains("What does the note say?"));
+}
+
+/// Gives a server the account's servers and links, and the way to the others, before it serves.
+async fn join_account(
+    hub: &Arc<Hub>,
+    access: &Arc<Access>,
+    server_key: &DeviceKey,
+    endpoint: &iroh::Endpoint,
+    account: &AccountLinks,
+) {
+    access.set_links(account.servers.clone(), account.links.clone()).await;
+    if hub.links().is_some() {
+        return;
+    }
+    let links = Links::new(server_key.public(), endpoint.clone(), access.clone());
+    for (key, address) in &account.addresses {
+        links.set_address(key, *address);
+    }
+    hub.serve_links(links);
+}
+
+const SERVER_NAMES: [&str; 2] = ["studio", "workshop"];
+
+impl Harness {
+    fn key(&self) -> String {
+        self.server_key.public()
+    }
+
+    /// Makes the servers the account's, `studio` and `workshop`, linked as `links` says by their
+    /// places in `servers`.
+    async fn link(servers: &mut [&mut Harness], links: &[(usize, usize)]) {
+        let named = |index: usize| Named { name: SERVER_NAMES[index].to_string(), platform: "linux".to_string() };
+        let account = AccountLinks {
+            servers: servers.iter().enumerate().map(|(index, server)| (server.key(), named(index))).collect(),
+            links: links
+                .iter()
+                .map(|(from, to)| ServerLink { from: servers[*from].key(), to: servers[*to].key() })
+                .collect(),
+            addresses: servers.iter().map(|server| (server.key(), server.address.direct.unwrap())).collect(),
+        };
+        for server in servers.iter_mut() {
+            let endpoint = server.endpoint.clone().unwrap();
+            join_account(&server.hub, &server.access, &server.server_key, &endpoint, &account).await;
+            server.account = Some(account.clone());
+        }
+    }
+}
+
+fn git_output(folder: &Path, arguments: &[&str]) -> String {
+    let output = std::process::Command::new("git").args(arguments).current_dir(folder).output().unwrap();
+    assert!(output.status.success(), "git {arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// A repository with `greet.py` on main, which the servers clone from.
+fn origin_repository(folder: &Path) -> PathBuf {
+    let origin = folder.join("origin");
+    std::fs::create_dir_all(&origin).unwrap();
+    git(&origin, &["init", "--quiet", "--bare", "--initial-branch=main"]);
+    let seed = folder.join("seed");
+    git(folder, &["clone", "--quiet", &origin.to_string_lossy(), &seed.to_string_lossy()]);
+    git(&seed, &["checkout", "--quiet", "-b", "main"]);
+    std::fs::write(seed.join("greet.py"), "def greet(name):\n    return 'Hello, ' + name\n").unwrap();
+    std::fs::write(seed.join(".gitignore"), "*.log\n").unwrap();
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "--quiet", "-m", "Greet"]);
+    git(&seed, &["push", "--quiet", "origin", "main"]);
+    origin
+}
+
+/// Two servers of one account, each with a clone of one repository as its project, and their clients.
+async fn linked_servers(links: &[(usize, usize)]) -> (Harness, Harness, Connection, Project) {
+    let variables = [("FAKE_AGENT_CHILD_STEP", "0.05"), ("FAKE_AGENT_PROMPTS_FILE", "prompts.txt")];
+    let mut studio = Harness::start_with(fixture(Agent::Claude), "0", &variables).await;
+    let app_key = DeviceKey::from_bytes(studio.app_key.to_bytes());
+    let mut workshop = Harness::start_as(fixture(Agent::Claude), "0", &variables, app_key).await;
+    let origin = origin_repository(studio.dir.path());
+    for server in [&studio, &workshop] {
+        let project = server.dir.path().join("project");
+        git(server.dir.path(), &["clone", "--quiet", &origin.to_string_lossy(), &project.to_string_lossy()]);
+    }
+    workshop.project(&workshop.connect().await).await;
+    Harness::link(&mut [&mut studio, &mut workshop], links).await;
+    let connection = studio.connect().await;
+    let project = studio.project(&connection).await;
+    (studio, workshop, connection, project)
+}
+
+fn new_thread_in(project: &Project, access: AgentAccess) -> Option<NewThread> {
+    Some(NewThread {
+        id: None,
+        project_id: project.id.clone(),
+        agent: Agent::Claude,
+        agent_account: None,
+        model: None,
+        effort: None,
+        access,
+        worktree: None,
+        from: None,
+        side_chat_of: None,
+    })
+}
+
+fn remote_caller(access: AgentAccess, origin: Option<String>) -> RemoteCaller {
+    RemoteCaller {
+        thread_id: "lead".into(),
+        title: "Lead".into(),
+        agent: Agent::Claude,
+        account: "claude".into(),
+        model: String::new(),
+        access,
+        origin,
+    }
+}
+
+fn tool_call(caller: RemoteCaller, tool: &str, arguments: serde_json::Value) -> LinkRequest {
+    LinkRequest::Tool { caller, tool: tool.to_string(), arguments }
+}
+
+#[tokio::test]
+async fn a_server_calls_another_only_along_a_link_and_with_no_more_access_than_its_agent() {
+    let (mut studio, mut workshop, _connection, project) = linked_servers(&[]).await;
+    let links = studio.hub.links().unwrap();
+    let caller = |access| remote_caller(access, project.origin.clone());
+    let list = tool_call(caller(AgentAccess::Full), "list_projects", json!({}));
+    let refused = links.request(&workshop.key(), &list).await.unwrap();
+    assert!(matches!(refused, LinkReply::Error { message } if message.contains("aren't linked")));
+
+    Harness::link(&mut [&mut studio, &mut workshop], &[(0, 1)]).await;
+    let LinkReply::Tool { result } = links.request(&workshop.key(), &list).await.unwrap() else {
+        panic!("a call along the link is answered")
+    };
+    assert_eq!(result["projects"].as_array().unwrap().iter().filter(|project| project["name"] == "project").count(), 1);
+    let back = workshop.hub.links().unwrap().request(&studio.key(), &list).await.unwrap();
+    assert!(matches!(back, LinkReply::Error { .. }), "the link goes one way");
+
+    let more =
+        tool_call(caller(AgentAccess::AcceptEdits), "start_agent", json!({"prompt": "Say hello.", "access": "full"}));
+    let refused = links.request(&workshop.key(), &more).await.unwrap();
+    assert!(matches!(refused, LinkReply::Error { message } if message.contains("more access than you")));
+    let start =
+        tool_call(caller(AgentAccess::AcceptEdits), "start_agent", json!({"prompt": "Say hello.", "wait": true}));
+    let LinkReply::Tool { result } = links.request(&workshop.key(), &start).await.unwrap() else {
+        panic!("the agent starts")
+    };
+    assert_eq!(result["status"], "finished", "{result}");
+    let child = workshop.hub.thread(result["id"].as_str().unwrap()).await.unwrap();
+    assert_eq!(child.access, AgentAccess::AcceptEdits, "it has the caller's access");
+    let parent = child.parent.as_ref().unwrap();
+    assert_eq!((parent.thread_id.as_str(), parent.server.as_deref()), ("lead", Some(studio.key().as_str())));
+    let senders = finished_transcript(&workshop.connect().await, &child.id).await;
+    let lead = Actor::Agent {
+        thread_id: "lead".into(),
+        agent: Agent::Claude,
+        account: "claude".into(),
+        model: String::new(),
+        server: Some(studio.key()),
+    };
+    assert_eq!(senders.senders(), [&lead], "its first message is the agent's of the other server");
+
+    let workshop_connection = workshop.connect().await;
+    let full = send(
+        &workshop_connection,
+        None,
+        new_thread_in(&project_of(&workshop, &workshop_connection).await, AgentAccess::Full),
+        "Say hello",
+    )
+    .await;
+    let rename = tool_call(caller(AgentAccess::Auto), "update_thread", json!({"thread_id": full, "title": "Mine"}));
+    let refused = links.request(&workshop.key(), &rename).await.unwrap();
+    assert!(matches!(refused, LinkReply::Error { message } if message.contains("more access than you")));
+}
+
+/// The project a server has in its `project` folder.
+async fn project_of(harness: &Harness, connection: &Connection) -> Project {
+    let path = harness.dir.path().join("project").to_string_lossy().into_owned();
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    projects.into_iter().find(|project| project.path == path).expect("the project is there")
+}
+
+#[tokio::test]
+async fn a_thread_started_over_a_link_cant_use_the_links_of_its_server() {
+    let (studio, workshop, _connection, project) = linked_servers(&[(0, 1), (1, 0)]).await;
+    let start = tool_call(
+        remote_caller(AgentAccess::Full, project.origin.clone()),
+        "start_agent",
+        json!({"prompt": "Say hello."}),
+    );
+    let LinkReply::Tool { result } = studio.hub.links().unwrap().request(&workshop.key(), &start).await.unwrap() else {
+        panic!("the agent starts")
+    };
+    let child = result["id"].as_str().unwrap();
+
+    let refused = workshop.hub.forward_tool(child, &studio.key(), "list_projects", json!({})).await.unwrap_err();
+    assert!(refused.to_string().contains("can't use this server's links"), "{refused:#}");
+    let listed = workshop.hub.list_servers(child).await.unwrap();
+    assert!(listed["note"].as_str().unwrap().contains("can't use this server's links"));
+}
+
+#[tokio::test]
+async fn an_agent_starts_an_agent_on_a_linked_server_and_waits_for_its_reply() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let parent = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Ask another server").await;
+    let transcript = finished_transcript(&connection, &parent).await;
+    assert_eq!(
+        transcript.texts().last().copied(),
+        Some(format!("The agent on workshop looked it over: {REVIEW}").as_str())
+    );
+    let (child, agent) = started_agents(&transcript).into_iter().next().expect("the call shows the agent");
+    let runs_on = agent.runs_on.unwrap();
+    assert_eq!((runs_on.server.as_deref(), agent.status), (Some(workshop.key().as_str()), ToolStatus::Succeeded));
+    let child = workshop.hub.thread(&child).await.unwrap();
+    assert_eq!(child.cwd, workshop.dir.path().join("project").to_string_lossy(), "it works in the same repository");
+    let activity = studio.hub.server_info().link_activity;
+    assert_eq!((activity[0].server.as_str(), activity[0].agents, activity[0].calls), (workshop.key().as_str(), 0, 0));
+    assert!(activity[0].last_used_at.is_some());
+}
+
+#[tokio::test]
+async fn what_an_agent_started_on_a_linked_server_does_reaches_its_parent_across_a_restart() {
+    let (mut studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let parent = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Say hello").await;
+    finished_transcript(&connection, &parent).await;
+    let start =
+        json!({"prompt": "Look over greet.py slowly and say what you would change.", "title": "Review greet.py"});
+    let started = studio.hub.forward_tool(&parent, &workshop.key(), "start_agent", start).await.unwrap();
+    let child = started["id"].as_str().unwrap().to_string();
+    assert_eq!(studio.hub.thread(&parent).await.unwrap().agents, 1, "the parent counts its agent on the other server");
+    assert_eq!(studio.hub.server_info().link_activity[0].agents, 1);
+
+    studio.endpoint.take().unwrap().close().await;
+    let waited = tokio::time::Instant::now();
+    while workshop.hub.store().link_notices().unwrap().is_empty() {
+        assert!(waited.elapsed() < Duration::from_secs(60), "the agent finished while its parent's server was away");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // The old server's way to the others holds its port, so it comes back on another.
+    studio.address.direct.as_mut().unwrap().set_port(0);
+    studio.restart().await;
+    workshop.hub.links().unwrap().set_address(&studio.key(), studio.address.direct.unwrap());
+
+    let connection = studio.connect().await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &parent, 0).await;
+    let told = |transcript: &Transcript| {
+        transcript.items.iter().find_map(|item| match &item.kind {
+            ItemKind::Notice { notice, .. } => Some(notice.clone()),
+            _ => None,
+        })
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    while transcript.synced.is_none() || transcript.running || told(&transcript).is_none() {
+        let message = tokio::time::timeout_at(deadline, follow.next()).await.expect("the notice arrived");
+        transcript.apply(message.unwrap().unwrap());
+    }
+    let notice = told(&transcript).unwrap();
+    assert_eq!((notice.thread_id.as_str(), notice.server), (child.as_str(), Some(workshop.key())));
+    assert_eq!(notice.event, motile_protocol::wire::NoticeEvent::Finished);
+    assert!(workshop.hub.store().link_notices().unwrap().is_empty(), "the notice is delivered once");
+    assert_eq!(studio.hub.server_info().link_activity[0].agents, 0);
+}
+
+#[tokio::test]
+async fn an_agent_on_a_server_without_the_repository_has_it_cloned_there() {
+    let (_studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    workshop.hub.remove_project(&project_of(&workshop, &workshop.connect().await).await.id).await.unwrap();
+    let parent = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Ask another server").await;
+    let transcript = finished_transcript(&connection, &parent).await;
+    assert_eq!(
+        transcript.texts().last().copied(),
+        Some(format!("The agent on workshop looked it over: {REVIEW}").as_str())
+    );
+    let (child, _) = started_agents(&transcript).into_iter().next().expect("the call shows the agent");
+    let child = workshop.hub.thread(&child).await.unwrap();
+    let workshop_connection = workshop.connect().await;
+    let mut list = workshop_connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let cloned = projects.into_iter().find(|there| there.id == child.project_id).expect("it works in a project");
+    assert_eq!(cloned.origin, project.origin, "the project is the caller's repository, cloned");
+}
+
+#[tokio::test]
+async fn stopping_a_thread_stops_the_agents_it_started_on_a_linked_server() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let parent = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Say hello").await;
+    finished_transcript(&connection, &parent).await;
+    let start =
+        json!({"prompt": "Look over greet.py slowly and say what you would change.", "title": "Review greet.py"});
+    let started = studio.hub.forward_tool(&parent, &workshop.key(), "start_agent", start).await.unwrap();
+    let child = started["id"].as_str().unwrap().to_string();
+    assert!(workshop.hub.thread(&child).await.unwrap().running, "it works slowly");
+
+    studio.hub.stop(&parent, Actor::device("app")).await;
+    let waited = tokio::time::Instant::now();
+    while workshop.hub.thread(&child).await.unwrap().running {
+        assert!(waited.elapsed() < Duration::from_secs(30), "the agent on the other server was stopped");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_calls_a_server_its_own_doesnt_link_to_waits_for_the_user_to_link_them() {
+    let (mut studio, mut workshop, connection, project) = linked_servers(&[]).await;
+    let thread_id = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Ask an unlinked server").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let approval = first_approval(&mut transcript, &mut follow).await;
+    assert_eq!(approval.tool_name, LINK_ASK_TOOL);
+    let ask: LinkAsk = serde_json::from_str(&approval.input).unwrap();
+    assert_eq!((ask.from, ask.to), (studio.key(), workshop.key()));
+
+    // The client links the servers, then allows the call.
+    Harness::link(&mut [&mut studio, &mut workshop], &[(0, 1), (1, 0)]).await;
+    let answers = HashMap::from([(DIRECTION.to_string(), BOTH_WAYS.to_string())]);
+    let allow = Request::Answer { thread_id: thread_id.clone(), approval_id: approval.id, allow: true, answers };
+    assert_eq!(connection.request(&allow).await.unwrap(), Message::Ok);
+    transcript.follow_until_idle(&mut follow).await;
+    assert_eq!(transcript.texts().last().copied(), Some("workshop has these projects: No project, project."));
+
+    Harness::link(&mut [&mut studio, &mut workshop], &[]).await;
+    let thread_id = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Ask an unlinked server").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let approval = first_approval(&mut transcript, &mut follow).await;
+    let refuse = Request::Answer { thread_id, approval_id: approval.id, allow: false, answers: HashMap::new() };
+    assert_eq!(connection.request(&refuse).await.unwrap(), Message::Ok);
+    transcript.follow_until_idle(&mut follow).await;
+    let said = transcript.texts().last().unwrap().to_string();
+    assert!(said.starts_with("I couldn't reach workshop: The user didn't link this server to workshop"), "{said}");
+}
+
+/// Puts a thread's work on a branch of studio's project: a commit, an edit it hasn't committed, a
+/// new file and an ignored one.
+fn work_on_feature(studio: &Harness) -> PathBuf {
+    let project = studio.dir.path().join("project");
+    git(&project, &["checkout", "--quiet", "-b", "feature"]);
+    std::fs::write(project.join("greet.py"), "def greet(name):\n    return f'Hello, {name}'\n").unwrap();
+    git(&project, &["commit", "--quiet", "-am", "Greet with an f-string"]);
+    std::fs::write(project.join("greet.py"), "def greet(name):\n    return f'Hello, {name}!'\n").unwrap();
+    std::fs::write(project.join("notes.md"), "Greet everyone.\n").unwrap();
+    std::fs::write(project.join("debug.log"), "noise\n").unwrap();
+    project
+}
+
+#[tokio::test]
+async fn a_thread_moves_to_a_linked_server_with_its_commits_changes_and_new_files() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    workshop.hub.remove_project(&project_of(&workshop, &workshop.connect().await).await.id).await.unwrap();
+    let folder = work_on_feature(&studio);
+    let thread_id = send(&connection, None, new_thread_in(&project, AgentAccess::Auto), "Say hello").await;
+    finished_transcript(&connection, &thread_id).await;
+
+    let request = Request::MoveThread { thread_id: thread_id.clone(), to: workshop.key() };
+    let Message::Sent { thread_id: moved_id } = connection.request(&request).await.unwrap() else {
+        panic!("the thread moves")
+    };
+    let moved = workshop.hub.thread(&moved_id).await.unwrap();
+    let from = motile_protocol::wire::ThreadAt { server: studio.key(), thread_id: thread_id.clone() };
+    assert_eq!((moved.moved_from.as_ref(), moved.access), (Some(&from), AgentAccess::Auto));
+    let there = Path::new(&moved.cwd);
+    assert!(moved.cwd.starts_with(&*workshop.dir.path().join("worktrees").to_string_lossy()), "{}", moved.cwd);
+    assert_eq!(
+        std::fs::read_to_string(there.join("greet.py")).unwrap(),
+        std::fs::read_to_string(folder.join("greet.py")).unwrap()
+    );
+    assert_eq!(std::fs::read_to_string(there.join("notes.md")).unwrap(), "Greet everyone.\n");
+    assert!(!there.join("debug.log").exists(), "ignored files stay");
+    assert_eq!(git_output(there, &["branch", "--show-current"]), "feature");
+    assert_eq!(git_output(there, &["log", "-1", "--format=%s"]), "Greet with an f-string");
+    let workshop_connection = workshop.connect().await;
+    assert_eq!(finished_transcript(&workshop_connection, &moved_id).await.user_texts(), ["Say hello"]);
+
+    let left = studio.hub.thread(&thread_id).await.unwrap();
+    let to = motile_protocol::wire::ThreadAt { server: workshop.key(), thread_id: moved_id };
+    assert_eq!(left.moved_to, Some(to));
+    let request = Request::Send {
+        thread_id: Some(thread_id),
+        new_thread: None,
+        text: "Go on".into(),
+        attachments: Vec::new(),
+        now: false,
+        context: None,
+        message_id: None,
+        side_chats: Vec::new(),
+    };
+    let refused = connection.request(&request).await.unwrap();
+    assert!(matches!(refused, Message::Error { message } if message.contains("moved to another server")));
+}
+
+#[tokio::test]
+async fn a_move_the_other_server_refuses_changes_nothing() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let theirs = workshop.dir.path().join("project");
+    git(&theirs, &["checkout", "--quiet", "-b", "feature"]);
+    std::fs::write(theirs.join("README.md"), "Workshop's own.\n").unwrap();
+    git(&theirs, &["add", "."]);
+    git(&theirs, &["commit", "--quiet", "-m", "Workshop's own"]);
+    git(&theirs, &["checkout", "--quiet", "main"]);
+    let head = git_output(&theirs, &["rev-parse", "feature"]);
+    work_on_feature(&studio);
+    let thread_id = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Say hello").await;
+    finished_transcript(&connection, &thread_id).await;
+    let threads = workshop.hub.store().load_threads().unwrap().len();
+
+    let request = Request::MoveThread { thread_id: thread_id.clone(), to: workshop.key() };
+    let refused = connection.request(&request).await.unwrap();
+    assert!(
+        matches!(&refused, Message::Error { message } if message.contains("has commits on this server")),
+        "{refused:?}"
+    );
+    assert_eq!(studio.hub.thread(&thread_id).await.unwrap().moved_to, None);
+    assert_eq!(workshop.hub.store().load_threads().unwrap().len(), threads);
+    assert_eq!(git_output(&theirs, &["rev-parse", "feature"]), head);
+    assert!(!workshop.dir.path().join("worktrees").exists());
+}
+
+#[tokio::test]
+async fn an_agent_asks_to_move_its_thread_and_goes_on_there_once_allowed() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let thread_id =
+        send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Move to the other server").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let approval = first_approval(&mut transcript, &mut follow).await;
+    assert_eq!(approval.tool_name, MOVE_ASK_TOOL);
+    let ask: MoveAsk = serde_json::from_str(&approval.input).unwrap();
+    assert_eq!((ask.to, ask.linked), (workshop.key(), true));
+    let allow = Request::Answer {
+        thread_id: thread_id.clone(),
+        approval_id: approval.id,
+        allow: true,
+        answers: HashMap::new(),
+    };
+    assert_eq!(connection.request(&allow).await.unwrap(), Message::Ok);
+    transcript.follow_until_idle(&mut follow).await;
+    assert_eq!(transcript.texts().last().copied(), Some("I'll go on on workshop."));
+
+    let waited = tokio::time::Instant::now();
+    let moved_to = loop {
+        if let Some(at) = studio.hub.thread(&thread_id).await.unwrap().moved_to {
+            break at;
+        }
+        assert!(waited.elapsed() < TIMEOUT, "the thread moved once its turn ended");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let workshop_connection = workshop.connect().await;
+    let there = finished_transcript(&workshop_connection, &moved_to.thread_id).await;
+    let told = there.user_texts().last().unwrap().to_string();
+    assert!(told.starts_with("This thread moved here from studio"), "{told}");
 }

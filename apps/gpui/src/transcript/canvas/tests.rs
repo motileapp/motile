@@ -380,3 +380,51 @@ fn a_piece_of_confetti_falls_turns_and_fades() {
     assert!((end.turn - 97.).abs() < 1e-3 && (end.opacity - 0.7).abs() < 1e-4);
     assert_eq!((end.width, end.height, end.radius), (8., 12., 2.));
 }
+
+#[test]
+fn an_icon_s_character_is_drawn_from_its_lucide_file() {
+    let laptop = motile_core::render::openui::tree::glyph("laptop").expect("Lucide's laptop").glyph;
+    let path = super::paint::icon_path(&laptop).expect("its file");
+    let name = path.strip_prefix("icons/").and_then(|name| name.strip_suffix(".svg")).expect("an icon's file");
+    assert_eq!(motile_core::render::openui::tree::glyph(name).map(|found| found.glyph), Some(laptop));
+    assert_eq!(super::paint::icon_path("x"), None);
+}
+
+#[test]
+fn paints_a_grid_of_dots_and_the_shadow_a_shape_casts() {
+    let Some(mut cx) = headless() else {
+        eprintln!("skipped: GPUI has no headless renderer here");
+        return;
+    };
+    let grid = motile_core::render::openui::canvas::Grid {
+        x: 10.,
+        y: 10.,
+        spacing: 20.,
+        r: 2.,
+        color: Color::Token("foreground".into()),
+        opacity: 1.,
+    };
+    let shadow = motile_core::render::openui::canvas::Shadow {
+        color: Color::Token("foreground".into()),
+        opacity: 1.,
+        y: 8.,
+        blur: 0.,
+    };
+    let paint = Paint { fill: Some(Color::Token("card".into())), shadow: Some(shadow), ..Paint::default() };
+    let card = Item::Rect { x: 60., y: 12., width: 40., height: 16., rx: 4., ry: 4., paint };
+    let scene = Scene { width: 120., height: 60., items: vec![card], grid: Some(grid), ..Scene::default() };
+    let c = &*theme::DARK;
+    let picture = shot(&mut cx, &scene, c, None, 2.);
+    let rgb = |color: Hsla| {
+        let color = Rgba::from(color);
+        [color.r, color.g, color.b].map(|channel| (channel * 255.).round() as i32)
+    };
+    let near = |(x, y): (f32, f32), color: Hsla| {
+        let got = picture.get_pixel((x * 2.) as u32, (y * 2.) as u32).0;
+        rgb(color).iter().zip(got).all(|(want, got)| (want - got as i32).abs() <= 24)
+    };
+    assert!(near((10., 50.), c.foreground), "a dot");
+    assert!(near((20., 40.), c.background), "between dots");
+    assert!(near((80., 20.), c.card), "the card");
+    assert!(near((80., 33.), c.foreground), "its shadow");
+}

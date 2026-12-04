@@ -1085,7 +1085,8 @@ impl Render for Composer {
         let server = project.as_ref().and_then(|project| store.server(Some(&project.server_id)).cloned());
         let skill_menu_open = store.skills.scope == self.scope && (store.skills.menu.is_some() || store.skills.loading);
         let unlinked = store.open_thread_removed_server().cloned().filter(|_| main);
-        let top_strip: Option<Div> = if unlinked.is_some() {
+        let moved = thread.as_ref().filter(|thread| main && thread.read_only).and_then(|thread| thread.moved.clone());
+        let top_strip: Option<Div> = if unlinked.is_some() || moved.is_some() {
             None
         } else if let Some(approval) = &approval {
             let room = self.skills.room() - crate::thread::OVERLAY_GAP;
@@ -1191,9 +1192,10 @@ impl Render for Composer {
             .child(self.skill_menu(cx))
             .children(self.picker.clone().map(|picker| picker::placed(picker, &self.settings_anchor, window)))
             .children(top_strip.map(|strip| div().relative().child(measure(true, self.strips.clone())).child(strip)))
-            .child(match &unlinked {
-                Some(server) => unlinked::unlinked_box(&self.store, server, cx).into_any_element(),
-                None => self.box_(thread.as_ref(), fit, window, cx).into_any_element(),
+            .child(match (&unlinked, &moved) {
+                (Some(server), _) => unlinked::unlinked_box(&self.store, server, cx).into_any_element(),
+                (None, Some(moved)) => unlinked::moved_box(&self.store, moved, cx).into_any_element(),
+                (None, None) => self.box_(thread.as_ref(), fit, window, cx).into_any_element(),
             })
             .children(
                 bottom_strip.map(|strip| div().relative().child(measure(false, self.strips.clone())).child(strip)),

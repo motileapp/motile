@@ -13,17 +13,19 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use iroh::Endpoint;
 use motile_openui::ToolError;
-use motile_protocol::auth_api::{Device, DeviceKind, Me};
+use motile_protocol::auth_api::{Device, DeviceKind, Me, ServerLink};
 use motile_protocol::auth_client::{AuthClient, DeviceDescription};
 use motile_protocol::gateway_wire::{GatewayReply, GatewaySignIn, GatewayState, Manage, McpAdding, McpChange};
 use motile_protocol::identity::{DeviceKey, random_token};
+use motile_protocol::link::{BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, MOVE_ASK_TOOL, MoveAsk, ONE_WAY};
 use motile_protocol::now;
 use motile_protocol::screen::ScreenInput;
 use motile_protocol::terminal::TerminalInput;
 use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bucket, ComputerUse, ComputerUseState,
     ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Project,
-    PullRequestSettings, Request, ServerInfo, Skill, Thread, ThreadMatch, ToolStatus, Worktree, WorktreeCleanup,
+    PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadMatch, ToolStatus, Worktree,
+    WorktreeCleanup,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -33,8 +35,8 @@ use crate::actions;
 use crate::alerts;
 use crate::all_servers;
 use crate::api::{
-    AccountView, Children, Command, Config, Event, FindFrom, ProjectView, ScrollAt, Section, ServerView, SyncState,
-    SyncView, ThreadView, WaitingChild,
+    AccountView, Children, Command, Config, Event, FindFrom, Moved, ProjectView, ScrollAt, Section, ServerView,
+    SyncState, SyncView, ThreadView, WaitingChild,
 };
 use crate::away::{Away, STALE_AFTER};
 use crate::backup::{self, BACKUP_PROTOCOL};
@@ -55,14 +57,17 @@ use crate::mcp_servers;
 use crate::media::{self, MediaCache};
 use crate::outbox::{Outbox, Outgoing};
 use crate::pull_request;
-use crate::render::agents::{self, ThreadState};
+use crate::render::agents::{self, AgentView, ThreadState};
 use crate::render::diff;
 use crate::render::highlight::{self, Spans};
 use crate::render::openui::host::{Out, Programs, TimerKey};
-use crate::render::rows::{Row, RowKind, Splice, Transcript, Uncoloured, collapses, short_model_name};
+use crate::render::rows::{
+    OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, collapses, short_model_name,
+};
 use crate::ricrac;
 use crate::screen::{ScreenStatus, ScreenView};
 use crate::search;
+use crate::server_links;
 use crate::server_stats;
 use crate::skills;
 use crate::sync::{self as relay, Origin, SYNC_PROTOCOL};
@@ -170,6 +175,11 @@ enum Input {
     AccountChecked {
         key: String,
         result: Result<Me, String>,
+    },
+    /// The auth server answered the links `SetServerLinks` number `generation` gave it.
+    LinksSet {
+        generation: u64,
+        result: Result<Vec<ServerLink>, String>,
     },
     SignedIn {
         id: u64,
@@ -353,6 +363,8 @@ struct Server {
     status: Status,
     /// Since when the server hasn't been reached, while it isn't.
     away_since: Option<Instant>,
+    /// When the connection to the server was lost, in seconds since the epoch, while it is.
+    lost_at: Option<f64>,
     info: Option<ServerInfo>,
     /// What its agents' accounts had used when it last said, and when that was.
     limits: Vec<AgentLimits>,
@@ -547,6 +559,10 @@ struct Core {
     /// The key of the endpoint being opened, while it is.
     binding: Option<String>,
     me: Me,
+    /// The links just given to the auth server, shown until it answers, by the number of the
+    /// change.
+    links_given: Option<(u64, Vec<ServerLink>)>,
+    links_changes: u64,
     account_error: Option<String>,
     servers: Vec<Server>,
     open: HashMap<String, OpenThread>,
@@ -713,6 +729,8 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
     let mut core = Core {
         auth: AuthClient::new(&config.auth_url),
         me: cache.account().unwrap_or_default(),
+        links_given: None,
+        links_changes: 0,
         media,
         media_limit: config.media_limit.unwrap_or(media::LIMIT),
         media_waiting: HashMap::new(),
@@ -939,6 +957,7 @@ impl Core {
             Input::Link(server_id, event) => self.link_event(&server_id, event),
             Input::Endpoint { key, result } => self.endpoint_bound(&key, result),
             Input::AccountChecked { key, result } => self.account_checked(&key, result),
+            Input::LinksSet { generation, result } => self.links_set(generation, result),
             Input::SignedIn { id, result } => self.signed_in(id, result),
             Input::Highlighted { thread_id, row_id, para, code, spans } => {
                 let Some(open) = self.open.get_mut(&thread_id) else { return };
@@ -1001,7 +1020,7 @@ impl Core {
                 let Some(open) = self.open.get_mut(&thread_id) else { return };
                 open.agents_due = false;
                 open.agents_sent = Some(Instant::now());
-                let agents = agents_event(&thread_id, &open.agents, &open.threads);
+                let agents = agents_event(&thread_id, &open.agents, &open.threads, open.transcript.places());
                 self.emit(agents);
             }
             Input::ComputerUseSet { server_id, enabled } => {
@@ -1603,7 +1622,8 @@ impl Core {
                 .iter()
                 .map(|cached| {
                     let children = children_of(&threads, &cached.thread.id);
-                    view_of(&server_id, &cached.thread, cached.seen_at, children)
+                    let moved = Moved::of(&cached.thread, |id| self.server_name(id));
+                    view_of(&server_id, &cached.thread, cached.seen_at, children, moved)
                 })
                 .collect();
             self.servers.push(Server {
@@ -1612,6 +1632,7 @@ impl Core {
                 link: None,
                 status: Status::default(),
                 away_since: Some(Instant::now()),
+                lost_at: None,
                 info: self.cache.server_info(&server_id),
                 limits_read_at: self.limits_read(&server_id).map(|(at, _)| at),
                 limits: self.limits_read(&server_id).map(|(_, limits)| limits).unwrap_or_default(),
@@ -1621,6 +1642,10 @@ impl Core {
         }
         self.connect_servers();
         self.emit_servers();
+        let open: Vec<String> = self.open.keys().cloned().collect();
+        for thread_id in open {
+            self.refresh_places(&thread_id);
+        }
         // What the cache remembers of the new servers, until they answer themselves.
         for (server_id, threads) in added {
             let projects = self.cache.projects(&server_id);
@@ -1975,6 +2000,7 @@ impl Core {
             error: server.status.error.clone(),
             path: server.status.path,
             rtt_ms: server.status.rtt_ms,
+            offline_since: server.lost_at,
             info: server.info.clone(),
             short_model_names: server
                 .info
@@ -2024,6 +2050,117 @@ impl Core {
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
         self.emit(Event::Backup { backup: backup::view(self.backup.saved.bucket.as_ref(), infos.clone()) });
         self.emit(Event::AllServers { all_servers: all_servers::view(infos) });
+        self.emit_server_links();
+    }
+
+    /// The links as the user sees them: those on their way to the auth server, or else its own.
+    fn current_links(&self) -> &[ServerLink] {
+        self.links_given.as_ref().map_or(&self.me.links, |(_, links)| links)
+    }
+
+    fn emit_server_links(&self) {
+        let servers = self.servers.iter().filter(|server| !server.removed);
+        let known = servers.map(|server| (server.device.public_key.as_str(), server.info.as_ref()));
+        self.emit(Event::ServerLinks { links: server_links::view(self.current_links(), known) });
+    }
+
+    /// The connected servers that link to others, which hear when the links change.
+    fn linking_servers(&self) -> Vec<Arc<Link>> {
+        let linking = |server: &&Server| {
+            !server.removed
+                && server.status.state == State::Connected
+                && server.info.as_ref().is_some_and(server_links::can_link)
+        };
+        self.servers.iter().filter(linking).filter_map(|server| server.link.clone()).collect()
+    }
+
+    /// Shows the links at once and gives them to the auth server, then has every connected server
+    /// ask it again. What it does resolves to the links as kept, once the servers have them.
+    fn put_links(
+        &mut self,
+        links: Vec<ServerLink>,
+    ) -> impl std::future::Future<Output = Result<Vec<ServerLink>, String>> + Send + 'static {
+        let unchanged = links == self.current_links();
+        let generation = self.links_changes + 1;
+        if !unchanged {
+            self.links_changes = generation;
+            self.links_given = Some((generation, links.clone()));
+            self.emit_server_links();
+        }
+        let (auth, key, inputs, servers) =
+            (self.auth.clone(), self.key.clone(), self.inputs.clone(), self.linking_servers());
+        async move {
+            if unchanged {
+                return Ok(links);
+            }
+            let kept = auth.set_server_links(&key, &links).await.map_err(error_text);
+            let _ = inputs.send(Input::LinksSet { generation, result: kept.clone() });
+            let kept = kept?;
+            let refreshing: Vec<_> = servers
+                .into_iter()
+                .map(|link| tokio::spawn(async move { link.request(&Request::RefreshAccess).await }))
+                .collect();
+            for refreshed in refreshing {
+                if let Ok(Err(error)) = refreshed.await {
+                    tracing::warn!("a server didn't hear the links changed: {}", error_text(error));
+                }
+            }
+            Ok(kept)
+        }
+    }
+
+    fn links_set(&mut self, generation: u64, result: Result<Vec<ServerLink>, String>) {
+        if let Ok(kept) = result {
+            self.me.links = kept;
+            self.cache.set_account(&self.me);
+        }
+        if self.links_given.as_ref().is_some_and(|(given, _)| *given == generation) {
+            self.links_given = None;
+        }
+        self.emit_server_links();
+    }
+
+    /// What the thread's agent asks with the approval, while it waits with it.
+    fn asked<T: serde::de::DeserializeOwned>(&self, thread_id: &str, approval_id: &str, tool: &str) -> Option<T> {
+        let activity = self.cache.activity(thread_id)?;
+        let approval = activity.approvals.into_iter().find(|approval| approval.id == approval_id)?;
+        serde_json::from_str(&approval.input).ok().filter(|_| approval.tool_name == tool)
+    }
+
+    /// The links with `from` linked to `to`, both ways where `from` doesn't link to it yet.
+    fn links_to_move(&self, from: &str, to: &str) -> Vec<ServerLink> {
+        let links = self.current_links();
+        match server_links::linked(links, from, to) {
+            true => links.to_vec(),
+            false => server_links::with_link(links, from, to, true),
+        }
+    }
+
+    /// Gives every connected server that keeps an older map of the servers the account's.
+    fn keep_server_map(&mut self) {
+        let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
+        let Some(map) = server_links::newest_map(infos) else { return };
+        let mut caught_up = Vec::new();
+        for server in &mut self.servers {
+            let Some(link) = server.link.clone().filter(|_| !server.removed && server.status.state == State::Connected)
+            else {
+                continue;
+            };
+            let Some(info) = server.info.as_mut() else { continue };
+            let Some(request) = server_links::catch_up(info, &map) else { continue };
+            caught_up.push((server.device.public_key.clone(), info.clone()));
+            tokio::spawn(async move {
+                if let Err(error) = link.request(&request).await {
+                    tracing::warn!("couldn't give a server the map of the servers: {error:#}");
+                }
+            });
+        }
+        for (server_id, info) in &caught_up {
+            self.cache.set_server_info(server_id, info);
+        }
+        if !caught_up.is_empty() {
+            self.emit_server_links();
+        }
     }
 
     /// Turns the settings every server has on wherever a connected server has them off, and gives
@@ -2373,8 +2510,61 @@ impl Core {
     fn thread_view(&self, server_id: &str, thread: &Thread) -> ThreadView {
         let threads = self.servers.iter().find(|server| server.device.public_key == server_id);
         let children = threads.and_then(|server| children_of(&server.threads, &thread.id));
-        let view = view_of(server_id, thread, self.cache.seen_at(&thread.id), children);
+        let moved = Moved::of(thread, |id| self.server_name(id));
+        let view = view_of(server_id, thread, self.cache.seen_at(&thread.id), children, moved);
         ThreadView { deleting: self.deleting.contains(&thread.id), ..view }
+    }
+
+    /// Answers an ask of a thread once its servers are linked as allowing it needs.
+    fn answer_once_linked(
+        &self,
+        id: u64,
+        link: Arc<Link>,
+        linked: impl std::future::Future<Output = Result<Vec<ServerLink>, String>> + Send + 'static,
+        answer: Request,
+    ) {
+        let sink = self.sink.clone();
+        tokio::spawn(async move {
+            let answered = async {
+                linked.await?;
+                link.request(&answer).await.map_err(error_text)
+            };
+            reply(&sink, id, answered.await.map(|message| serde_json::to_value(message).unwrap_or_default()));
+        });
+    }
+
+    /// How the threads the agents of the thread work in are doing, on its server and on others.
+    fn children_states(&self, server_id: &str, thread_id: &str) -> HashMap<String, ThreadState> {
+        let threads = self
+            .servers
+            .iter()
+            .flat_map(|server| server.threads.values().map(|thread| (server.device.public_key.as_str(), thread)));
+        ThreadState::of_children(threads, server_id, thread_id)
+    }
+
+    /// The account's servers' names, by id.
+    fn server_names(&self) -> HashMap<String, String> {
+        let names =
+            self.servers.iter().map(|server| (server.device.public_key.clone(), short_name(&server.device.name)));
+        names.collect()
+    }
+
+    /// Gives the open thread's transcript the servers' names and where the thread moved.
+    fn refresh_places(&mut self, thread_id: &str) {
+        let Some(server_id) = self.open.get(thread_id).map(|open| open.server_id.clone()) else { return };
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        let thread = server.and_then(|server| server.threads.get(thread_id));
+        let places = Places::of(&server_id, thread, self.server_names());
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        if let Some(splice) = open.transcript.set_places(places) {
+            self.emit_rows(thread_id, false, splice);
+        }
+    }
+
+    /// The server's name as the places a long one crowds have it.
+    fn server_name(&self, server_id: &str) -> String {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        server.map_or_else(|| OTHER_SERVER.to_string(), |server| short_name(&server.device.name))
     }
 
     /// Shows the thread and the threads its agent started as deleting, which its server deletes
@@ -2408,11 +2598,9 @@ impl Core {
     /// Shows the open thread's agents again once a thread one of them works in changed how it is
     /// doing, which their tool calls say only later.
     fn refresh_agents(&mut self, thread_id: &str) {
+        let Some(server_id) = self.open.get(thread_id).map(|open| open.server_id.clone()) else { return };
+        let threads = self.children_states(&server_id, thread_id);
         let Some(open) = self.open.get_mut(thread_id) else { return };
-        let Some(server) = self.servers.iter().find(|server| server.device.public_key == open.server_id) else {
-            return;
-        };
-        let threads = ThreadState::of_children(&server.threads, thread_id);
         if threads == open.threads {
             return;
         }
@@ -2430,7 +2618,7 @@ impl Core {
         let wait = open.agents_sent.map_or(Duration::ZERO, |sent| AGENTS_EVERY.saturating_sub(sent.elapsed()));
         if wait.is_zero() {
             open.agents_sent = Some(Instant::now());
-            let agents = agents_event(thread_id, &open.agents, &open.threads);
+            let agents = agents_event(thread_id, &open.agents, &open.threads, open.transcript.places());
             return self.emit(agents);
         }
         if std::mem::replace(&mut open.agents_due, true) {
@@ -2832,6 +3020,11 @@ impl Core {
                     State::Connected => None,
                     _ => server.away_since.or_else(|| Some(Instant::now())),
                 };
+                server.lost_at = match (server.status.state, status.state) {
+                    (_, State::Connected) => None,
+                    (State::Connected, _) => Some(now()),
+                    _ => server.lost_at,
+                };
                 server.status = status;
                 self.emit_servers();
                 if connected {
@@ -2893,12 +3086,14 @@ impl Core {
                 for thread_id in known {
                     self.refollow(server_id, &thread_id);
                     self.refresh_agents(&thread_id);
+                    self.refresh_places(&thread_id);
                 }
                 self.read_limits(server_id);
                 self.schedule_relay(RELAY_SOON);
                 self.backup.failed.remove(server_id);
                 self.give_backup(server_id);
                 self.keep_all_servers();
+                self.keep_server_map();
             }
             Message::Server { server: info } => {
                 self.cache.set_server_info(server_id, &info);
@@ -2912,6 +3107,7 @@ impl Core {
                     self.schedule_relay(RELAY_SOON);
                 }
                 self.keep_all_servers();
+                self.keep_server_map();
             }
             Message::Projects { projects } => {
                 self.cache.set_projects(server_id, &projects);
@@ -2926,6 +3122,7 @@ impl Core {
                 let before = server.threads.insert(thread_id.clone(), thread.clone());
                 let view = self.thread_view(server_id, &thread);
                 self.emit(Event::ThreadUpsert { thread: Box::new(view) });
+                self.refresh_places(&thread_id);
                 self.emit_ancestors(server_id, parent.as_deref());
                 if let Some(parent) = &parent {
                     self.refresh_agents(parent);
@@ -3424,6 +3621,7 @@ impl Core {
             agent: thread.agent,
             account: thread.agent_account.clone(),
             model: thread.model.clone().unwrap_or_default(),
+            server: None,
         }
     }
 
@@ -4320,6 +4518,14 @@ impl Core {
                     }
                     (_, side_chat_of, new_thread) => (thread_id, new_thread, text, side_chat_of),
                 };
+                let moved = thread_id.as_deref().filter(|_| side_chat_of.is_none()).and_then(|thread_id| {
+                    let server = self.servers.iter().find(|server| server.device.public_key == server_id)?;
+                    server.threads.get(thread_id)?.moved_to.clone()
+                });
+                if let Some(moved) = moved {
+                    let name = self.server_name(&moved.server);
+                    return self.reply(id, Err(format!("This thread moved to {name}. Open it there to keep going.")));
+                }
                 if let Some(parent) = &side_chat_of {
                     let side_chat_id = thread_id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                     let Some(started) = self.side_chat(&server_id, parent, &side_chat_id) else {
@@ -4516,6 +4722,92 @@ impl Core {
                 }
                 self.keep_all_servers();
                 self.emit_servers();
+            }
+            Command::SetServerLinks { links } => {
+                let set = self.put_links(links);
+                let sink = self.sink.clone();
+                tokio::spawn(async move { reply(&sink, id, set.await.map(|links| json!({ "links": links }))) });
+            }
+            Command::SetServerMap { map } => {
+                let map = ServerMap { changed_at: now(), ..map };
+                let links: Vec<Arc<Link>> = self.linking_servers();
+                if links.is_empty() {
+                    return self.reply(id, Err(NOT_CONNECTED.to_string()));
+                }
+                for server in self.servers.iter_mut().filter(|server| server.status.state == State::Connected) {
+                    if let Some(kept) = server.info.as_mut().and_then(|info| info.server_map.as_mut()) {
+                        *kept = map.clone();
+                    }
+                }
+                self.emit_server_links();
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let request = Request::SetServerMap { map };
+                    let mut kept = Err(NOT_CONNECTED.to_string());
+                    for link in links {
+                        let set = link.request(&request).await.map(|_| json!({})).map_err(error_text);
+                        kept = kept.or(set);
+                    }
+                    reply(&sink, id, kept);
+                });
+            }
+            Command::MoveThread { server_id, thread_id, to } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let linked = self.put_links(self.links_to_move(&server_id, &to));
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let moved = async {
+                        linked.await?;
+                        match link.request(&Request::MoveThread { thread_id, to }).await.map_err(error_text)? {
+                            Message::Sent { thread_id } => Ok(json!({ "thread_id": thread_id })),
+                            other => Err(unexpected(&other)),
+                        }
+                    };
+                    reply(&sink, id, moved.await);
+                });
+            }
+            Command::AnswerLink { server_id, thread_id, approval_id, direction } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let both = match direction.as_deref() {
+                    None => None,
+                    Some(BOTH_WAYS) => Some(true),
+                    Some(ONE_WAY) => Some(false),
+                    Some(other) => return self.reply(id, Err(format!("“{other}” isn't a way to link servers."))),
+                };
+                let ask = both.map(|_| self.asked::<LinkAsk>(&thread_id, &approval_id, LINK_ASK_TOOL));
+                if ask.as_ref().is_some_and(Option::is_none) {
+                    return self.reply(id, Err("The agent no longer asks to link its server.".to_string()));
+                }
+                let links = match (ask.flatten(), both) {
+                    (Some(ask), Some(both)) => server_links::with_link(self.current_links(), &server_id, &ask.to, both),
+                    _ => self.current_links().to_vec(),
+                };
+                let linked = self.put_links(links);
+                let answers: HashMap<String, String> =
+                    direction.iter().map(|direction| (DIRECTION.to_string(), direction.clone())).collect();
+                let request = Request::Answer { thread_id, approval_id, allow: both.is_some(), answers };
+                self.answer_once_linked(id, link, linked, request);
+            }
+            Command::AnswerMove { server_id, thread_id, approval_id, allow } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let ask = allow.then(|| self.asked::<MoveAsk>(&thread_id, &approval_id, MOVE_ASK_TOOL));
+                let links = match ask {
+                    Some(None) => return self.reply(id, Err("The agent no longer asks to move.".to_string())),
+                    Some(Some(ask)) => self.links_to_move(&server_id, &ask.to),
+                    None => self.current_links().to_vec(),
+                };
+                let linked = self.put_links(links);
+                let request = Request::Answer { thread_id, approval_id, allow, answers: HashMap::new() };
+                self.answer_once_linked(id, link, linked, request);
             }
             Command::SetComputerUse { server_id, enabled } => {
                 let link = match self.link(&server_id) {
@@ -5677,7 +5969,7 @@ impl Core {
             }
             let activity = activity.map(|activity| activity_changed(thread_id, &mut open.transcript, activity).1);
             let rows = open.transcript.rows().to_vec();
-            let agents = agents_event(thread_id, &open.agents, &open.threads);
+            let agents = agents_event(thread_id, &open.agents, &open.threads, open.transcript.places());
             let live = open.live;
             if let Some(activity) = activity {
                 self.emit(activity);
@@ -5709,9 +6001,11 @@ impl Core {
             place.map_or(first_shown, |seq| first_shown.min(items.partition_point(|item| item.seq < seq)));
         let newest = items.split_off(first_shown);
         let agents = self.cache.agents(thread_id);
-        let threads = ThreadState::of_children(&server.threads, thread_id);
+        let threads = self.children_states(server_id, thread_id);
+        let places = Places::of(server_id, thread.as_ref(), self.server_names());
         let mut transcript = Transcript::new(&cwd);
         transcript.hide_changes(self.changes_hidden);
+        transcript.set_places(places);
         transcript.set_agents(&agents, &threads);
         transcript.load(newest);
         let held = self.cache.held(thread_id);
@@ -5754,7 +6048,8 @@ impl Core {
         if let Some(activity) = activity {
             self.emit(activity);
         }
-        self.emit(agents_event(thread_id, &agents, &threads));
+        let open = self.open.get(thread_id).ok_or("The thread closed.")?;
+        self.emit(agents_event(thread_id, &agents, &threads, open.transcript.places()));
         self.emit_rows(thread_id, true, Splice { start: 0, remove: 0, rows });
         let open = self.open.get_mut(thread_id).ok_or("The thread closed.")?;
         if let Some(rest) =
@@ -5998,8 +6293,9 @@ fn children_of(threads: &HashMap<String, Thread>, thread_id: &str) -> Option<Chi
     })
 }
 
-fn agents_event(thread_id: &str, started: &[Item], threads: &HashMap<String, ThreadState>) -> Event {
-    let agents = agents::listed(started.iter().filter_map(|item| agents::view(item, threads)));
+fn agents_event(thread_id: &str, started: &[Item], threads: &HashMap<String, ThreadState>, places: &Places) -> Event {
+    let named = |agent: AgentView| AgentView { server: agent.server_id.as_deref().map(|id| places.name(id)), ..agent };
+    let agents = agents::listed(started.iter().filter_map(|item| agents::view(item, threads)).map(named));
     Event::Agents { thread_id: thread_id.to_string(), agents }
 }
 
@@ -6155,8 +6451,16 @@ fn stopped(thread: Thread) -> Thread {
     }
 }
 
-fn view_of(server_id: &str, thread: &Thread, seen_at: Option<f64>, children: Option<Children>) -> ThreadView {
+fn view_of(
+    server_id: &str,
+    thread: &Thread,
+    seen_at: Option<f64>,
+    children: Option<Children>,
+    moved: Option<Moved>,
+) -> ThreadView {
     ThreadView {
+        moved,
+        read_only: thread.moved_to.is_some(),
         unread: is_unread(thread, seen_at, children.as_ref()),
         woke: thread.woke_at.is_some() && (seen_at.is_none() || after_seen(thread.woke_at, seen_at)),
         section: section_of(thread, children.as_ref()),
@@ -6359,6 +6663,8 @@ mod tests {
             git_stage: None,
             interruption: None,
             parent: None,
+            moved_to: None,
+            moved_from: None,
             terminals: Vec::new(),
             rev: 3,
         }
@@ -6371,7 +6677,7 @@ mod tests {
         let child = |id: &str, running: bool| Thread {
             id: id.into(),
             agent: Agent::Codex,
-            parent: Some(ThreadParent { thread_id: "lead".into(), tool_id: None, side: false }),
+            parent: Some(ThreadParent { thread_id: "lead".into(), server: None, tool_id: None, side: false }),
             ..thread(running, false, false)
         };
         let threads: HashMap<String, Thread> = [lead.clone(), child("a", true), child("b", false)]
@@ -6396,7 +6702,7 @@ mod tests {
         use motile_protocol::wire::ThreadParent;
         let side_chat = |running: bool, needs_approval: bool| Thread {
             id: "side".into(),
-            parent: Some(ThreadParent { thread_id: "lead".into(), tool_id: None, side: true }),
+            parent: Some(ThreadParent { thread_id: "lead".into(), server: None, tool_id: None, side: true }),
             ..thread(running, false, needs_approval)
         };
         let lead = Thread { id: "lead".into(), ..thread(false, false, false) };
@@ -6419,7 +6725,7 @@ mod tests {
         use motile_protocol::wire::ThreadParent;
         let started_by = |id: &str, parent: &str| Thread {
             id: id.into(),
-            parent: Some(ThreadParent { thread_id: parent.into(), tool_id: None, side: false }),
+            parent: Some(ThreadParent { thread_id: parent.into(), server: None, tool_id: None, side: false }),
             ..thread(false, false, false)
         };
         let lead = Thread { id: "lead".into(), ..thread(false, false, false) };

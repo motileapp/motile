@@ -518,6 +518,7 @@ private final class Demo {
         await shootSettings("11-dark-settings")
         store.openSettings(.notifications)
         await shoot("11-dark-notifications")
+        await links()
         store.closeSettings()
         await shoot("11-dark-thread")
         await shootScreen("11-screen-dark")
@@ -683,6 +684,46 @@ private final class Demo {
         await expect("let go at the end, the transcript follows the reply again", within: 5) { clip.bounds.minY > reached + 5 }
     }
 
+    /// Settings > Servers' links canvas, and with a second server, every state of it, the link
+    /// card in a thread and the move sheet. The account's links are put back as they were.
+    private func links() async {
+        store.openSettings(.servers, target: "links")
+        await wait(1.5)
+        await shoot("11-dark-links")
+        let names = store.linkableServers.prefix(2).map(\.shortName)
+        guard names.count == 2, LinksCanvasModel.shown != nil else { return }
+        let kept = store.serverLinks.linksJSON
+        let pair = "\(names[0]) \(names[1])"
+        let steps: [(step: String, shot: String?)] = [
+            ("unlink", nil), ("drag \(pair)", "11-links-drag-snapped"), ("release", "11-links-two-way"),
+            ("one-way \(pair)", "11-links-one-way"), ("select \(pair)", "11-links-link-bar"), ("clear", nil),
+            ("cut \(pair)", "11-links-cut"), ("release", nil), ("all", "11-links-all"),
+        ]
+        for (step, shot) in steps {
+            LinksDemo.run(step, store: store)
+            await wait(0.8)
+            if let shot { await shoot(shot) }
+        }
+        store.setServerLinks(kept)
+        await wait(0.5)
+        guard let thread = store.selectedThread ?? store.allThreads.first else { return }
+        store.closeSettings()
+        store.select(.thread(thread.id))
+        if store.movable(thread) {
+            store.chooseMove(thread)
+            await shoot("11-move-sheet")
+            store.movingThread = nil
+        }
+        store.startNewThread()
+        send("Ask an unlinked server.")
+        if await expect("an agent asks to link its server", { store.activity.approvals.first?.card != nil }) {
+            await shoot("11-link-card")
+            if let approval = store.activity.approvals.first { store.answerLink(approval, direction: nil) }
+        }
+        store.select(.thread(thread.id))
+        store.openSettings(.servers, target: "links")
+    }
+
     private func finish() {
         let report = results.joined(separator: "\n") + "\n"
         print(report)
@@ -708,6 +749,7 @@ extension RowModel {
         case .turnEnd: "turn_end"
         case .handoff: "handoff"
         case .compaction: "compaction"
+        case .moved: "moved"
         case .agent: "agent"
         case .agents: "agents"
         case .queued: "queued"

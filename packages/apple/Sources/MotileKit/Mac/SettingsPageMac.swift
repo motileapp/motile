@@ -219,12 +219,17 @@ struct SettingsPage: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !store.servers.isEmpty { serverRows.card() }
         }
+        SettingsGroup("links", "Links", caption: Self.linksCaption, carded: false) {
+            LinksPane(height: 440)
+        }
         backup
         relay
         continuing
         computerUse
         removedServers
     }
+
+    static let linksCaption = "Linked servers' agents command each other: they list projects, start threads and agents, and read and change threads there."
 
     private var serverRows: some View {
         VStack(spacing: 0) {

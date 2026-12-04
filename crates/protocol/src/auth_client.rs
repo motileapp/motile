@@ -9,8 +9,8 @@ use serde::de::DeserializeOwned;
 
 use crate::auth_api::{
     ApiError, DevLoginRequest, DevLoginResponse, DeviceKind, EnrollRequest, EnrollResponse, EnrollToken,
-    ExchangeRequest, Me, PushRegistration, PushTarget, PushWork, RelayRequest, SealedAlert, enroll_message,
-    link_message,
+    ExchangeRequest, Me, PushRegistration, PushTarget, PushWork, RelayRequest, SealedAlert, ServerLink,
+    ServerLinksRequest, enroll_message, link_message,
 };
 use crate::identity::{DeviceKey, sha256_hex, sign_request};
 use crate::{APP_REDIRECT, now};
@@ -152,6 +152,12 @@ impl AuthClient {
         let body = serde_json::to_vec(&RelayRequest { url: url.map(str::to_string) })?;
         let _: serde_json::Value = self.send(self.signed(key, Method::PUT, "/api/relay", &body)).await?;
         Ok(())
+    }
+
+    /// Replaces the account's links between its servers, and answers with them as kept.
+    pub async fn set_server_links(&self, key: &DeviceKey, links: &[ServerLink]) -> anyhow::Result<Vec<ServerLink>> {
+        let body = serde_json::to_vec(&ServerLinksRequest { links: links.to_vec() })?;
+        self.send(self.signed(key, Method::PUT, "/api/server-links", &body)).await
     }
 
     /// Removes a device from the account; `public_key` may be the caller's own.

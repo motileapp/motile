@@ -18,7 +18,7 @@ final class DropdownBackdrop: NSView {
     }
 
     /// Whether a dropdown is open over the window.
-    private static func isShown(in window: NSWindow?) -> Bool {
+    static func isShown(in window: NSWindow?) -> Bool {
         guard let shown, !shown.isHiddenOrHasHiddenAncestor else { return false }
         return shown.window === window
     }

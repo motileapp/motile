@@ -34,7 +34,7 @@ use crate::ui;
 
 pub const SERVER_NAME: &str = "motile";
 /// The tools as the agents name them.
-pub const TOOLS: [&str; 20] = [
+pub const TOOLS: [&str; 22] = [
     "mcp__motile__read_thread",
     "mcp__motile__list_accounts",
     "mcp__motile__start_agent",
@@ -53,6 +53,8 @@ pub const TOOLS: [&str; 20] = [
     "mcp__motile__read_pull_request",
     "mcp__motile__link_pull_request",
     "mcp__motile__git_status",
+    "mcp__motile__list_servers",
+    "mcp__motile__move_thread",
     "mcp__motile__openui_guide",
     "mcp__motile__check_ui",
 ];
@@ -148,12 +150,23 @@ impl Tools {
         self.hub.upgrade().context("Your server is stopping.")
     }
 
-    fn thread_id(&self, given: &str) -> anyhow::Result<String> {
-        self.hub()?.thread_id_of(given)
-    }
-
-    fn thread_id_or_own(&self, given: Option<String>) -> anyhow::Result<Option<String>> {
-        given.map(|id| self.thread_id(&id)).transpose()
+    /// Runs `tool` with `request` for the caller, on `server` when it names another of the account's.
+    async fn call<T: Serialize>(
+        &self,
+        parts: &Parts,
+        tool: &str,
+        server: Option<String>,
+        request: &T,
+    ) -> anyhow::Result<Value> {
+        let (hub, caller) = (self.hub()?, caller(parts)?);
+        let mut arguments = serde_json::to_value(request)?;
+        if let Some(fields) = arguments.as_object_mut() {
+            fields.remove("server");
+        }
+        match hub.other_server(server.as_deref()).await? {
+            Some(server) => hub.forward_tool(&caller, &server, tool, arguments).await,
+            None => hub.run_tool(&crate::hub::Caller::local(caller), tool, arguments).await,
+        }
     }
 }
 
@@ -173,12 +186,12 @@ impl Tools {
     /// Reads a thread of this server: its messages, or everything that happened in it, a page at
     /// a time.
     #[tool(name = "read_thread", annotations(title = "Read a thread", read_only_hint = true))]
-    async fn read_thread(&self, Parameters(mut request): Parameters<ReadThread>) -> CallToolResult {
-        let read = async {
-            request.thread_id = self.thread_id(&request.thread_id)?;
-            read_thread(self.hub()?.store(), &request)
-        };
-        answered(read.await)
+    async fn read_thread(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<ReadThread>,
+    ) -> CallToolResult {
+        answered(self.call(&parts, "read_thread", request.server.clone(), &request).await)
     }
 
     /// How to write an openui-lang program: the language, Motile's components and functions, the
@@ -211,14 +224,44 @@ impl Tools {
         answered(checked.await)
     }
 
+    /// The servers of the user's account: whether yours links to each, so that you can use it with
+    /// `server` on the other tools, whether it answers, and how many of your server's agents work
+    /// there now.
+    #[tool(name = "list_servers", annotations(title = "List servers", read_only_hint = true))]
+    async fn list_servers(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
+        let listed = async { self.hub()?.list_servers(&caller(&parts)?).await };
+        answered(listed.await)
+    }
+
+    /// Asks the user to move your thread to another server of the account, with your work: your
+    /// commits its remote doesn't have, what you haven't committed and your new files. Allowed, it
+    /// moves once your turn ends and you go on there, in a worktree on your branch.
+    #[tool(name = "move_thread", annotations(title = "Move your thread to another server"))]
+    async fn move_thread(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<MoveThread>,
+    ) -> CallToolResult {
+        let moved = async {
+            let hub = self.hub()?;
+            let server =
+                hub.other_server(Some(&request.server)).await?.context("Your thread is on that server already.")?;
+            hub.ask_to_move(&caller(&parts)?, &server, request.reason).await
+        };
+        answered(moved.await)
+    }
+
     /// Lists the accounts of your server you can start agents on: other Claude Code logins and
     /// Codex, with the models each offers, how much of its plan's limits it has used and the limit
     /// resets it holds. Yours is marked. With a gateway, it lists Gateway, which places agents on the gateway's accounts, and
     /// each of those accounts too, to pin an agent to.
     #[tool(name = "list_accounts", annotations(title = "List accounts", read_only_hint = true))]
-    async fn list_accounts(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
-        let accounts = async { self.hub()?.accounts_for(&caller(&parts)?).await };
-        answered(accounts.await)
+    async fn list_accounts(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<OnServer>,
+    ) -> CallToolResult {
+        answered(self.call(&parts, "list_accounts", request.server.clone(), &request).await)
     }
 
     /// Spends one of an account's limit resets, refilling its usage limits now. Resets are scarce,
@@ -242,14 +285,14 @@ impl Tools {
     /// Without `wait` this returns at once, and you are told when the agent finishes or asks
     /// something: end your turn then instead of checking on it. With `wait` it returns when the
     /// agent finishes, asks a question, or `timeout_seconds` pass, which never stops the agent.
+    /// With `server` it starts there, in `project` or the project with your repository.
     #[tool(name = "start_agent", annotations(title = "Start an agent"))]
     async fn start_agent(
         &self,
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<StartAgent>,
     ) -> CallToolResult {
-        let started = async { self.hub()?.start_child(&caller(&parts)?, request).await };
-        answered(started.await)
+        answered(self.call(&parts, "start_agent", request.server.clone(), &request).await)
     }
 
     /// How the agents you started are doing, or any threads of your server, with the last reply of
@@ -263,15 +306,7 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<AgentStatus>,
     ) -> CallToolResult {
-        let wait = request.wait.then(|| {
-            let seconds = request.timeout_seconds.map(std::time::Duration::from_secs);
-            seconds.unwrap_or(crate::hub::WAIT).min(crate::hub::LONGEST_WAIT)
-        });
-        let states = async {
-            let ids = request.ids.iter().map(|id| self.thread_id(id)).collect::<anyhow::Result<Vec<_>>>()?;
-            self.hub()?.child_states(&caller(&parts)?, &ids, wait).await
-        };
-        answered(states.await)
+        answered(self.call(&parts, "agent_status", request.server.clone(), &request).await)
     }
 
     /// Gives an agent you started, or any thread of your server with no more access than you, another
@@ -283,9 +318,7 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<MessageAgent>,
     ) -> CallToolResult {
-        let state =
-            async { self.hub()?.message_child(&caller(&parts)?, &self.thread_id(&request.id)?, request.text).await };
-        answered(state.await)
+        answered(self.call(&parts, "message_agent", request.server.clone(), &request).await)
     }
 
     /// Answers the questions an agent you started asks, or the agent of any thread of your server
@@ -296,9 +329,7 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<AnswerAgent>,
     ) -> CallToolResult {
-        let state =
-            async { self.hub()?.answer_child(&caller(&parts)?, &self.thread_id(&request.id)?, request.answers).await };
-        answered(state.await)
+        answered(self.call(&parts, "answer_agent", request.server.clone(), &request).await)
     }
 
     /// Allows or refuses the tool call or the plan a thread waits with, which agent_status and the
@@ -311,12 +342,7 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<ApproveAgent>,
     ) -> CallToolResult {
-        let state = async {
-            let hub = self.hub()?;
-            hub.approve_child(&caller(&parts)?, &self.thread_id(&request.id)?, &request.approval_id, request.allow)
-                .await
-        };
-        answered(state.await)
+        answered(self.call(&parts, "approve_agent", request.server.clone(), &request).await)
     }
 
     /// Stops an agent you started and the agents it started, or any thread of your server with no
@@ -327,8 +353,7 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<StopAgent>,
     ) -> CallToolResult {
-        let state = async { self.hub()?.stop_child(&caller(&parts)?, &self.thread_id(&request.id)?).await };
-        answered(state.await)
+        answered(self.call(&parts, "stop_agent", request.server.clone(), &request).await)
     }
 
     /// Compacts the context of an agent you started, or of any thread of your server with no more
@@ -341,11 +366,7 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<CompactAgent>,
     ) -> CallToolResult {
-        let state = async {
-            let hub = self.hub()?;
-            hub.message_child(&caller(&parts)?, &self.thread_id(&request.id)?, crate::agents::COMPACT.to_string()).await
-        };
-        answered(state.await)
+        answered(self.call(&parts, "compact_agent", request.server.clone(), &request).await)
     }
 
     /// Starts a thread of its own, which the user's sidebar lists, as the user starts one: not an
@@ -357,16 +378,18 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<CreateThread>,
     ) -> CallToolResult {
-        let created = async { self.hub()?.create_thread(&caller(&parts)?, request).await };
-        answered(created.await)
+        answered(self.call(&parts, "create_thread", request.server.clone(), &request).await)
     }
 
     /// Lists your server's threads, the last active first, or with `query` those whose messages
     /// have its words, the best first, each with what agent_status says of its work.
     #[tool(name = "list_threads", annotations(title = "List threads", read_only_hint = true))]
-    async fn list_threads(&self, Parameters(request): Parameters<ListThreads>) -> CallToolResult {
-        let listed = async { self.hub()?.list_threads(request).await };
-        answered(listed.await)
+    async fn list_threads(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<ListThreads>,
+    ) -> CallToolResult {
+        answered(self.call(&parts, "list_threads", request.server.clone(), &request).await)
     }
 
     /// Changes a thread's title, model, effort, account, access, archive or snooze: yours, or one of
@@ -375,13 +398,9 @@ impl Tools {
     async fn update_thread(
         &self,
         Extension(parts): Extension<Parts>,
-        Parameters(mut request): Parameters<UpdateThread>,
+        Parameters(request): Parameters<UpdateThread>,
     ) -> CallToolResult {
-        let updated = async {
-            request.thread_id = self.thread_id_or_own(request.thread_id.take())?;
-            self.hub()?.update_thread(&caller(&parts)?, request).await
-        };
-        answered(updated.await)
+        answered(self.call(&parts, "update_thread", request.server.clone(), &request).await)
     }
 
     /// The messages that wait for a thread's agent to take them. `send_now` gives one to the agent
@@ -390,28 +409,30 @@ impl Tools {
     async fn thread_queue(
         &self,
         Extension(parts): Extension<Parts>,
-        Parameters(mut request): Parameters<ThreadQueue>,
+        Parameters(request): Parameters<ThreadQueue>,
     ) -> CallToolResult {
-        let queued = async {
-            request.thread_id = self.thread_id(&request.thread_id)?;
-            self.hub()?.thread_queue(&caller(&parts)?, request).await
-        };
-        answered(queued.await)
+        answered(self.call(&parts, "thread_queue", request.server.clone(), &request).await)
     }
 
     /// Your server's projects, the folders its threads work in.
     #[tool(name = "list_projects", annotations(title = "List projects", read_only_hint = true))]
-    async fn list_projects(&self) -> CallToolResult {
-        let listed = async { Ok(self.hub()?.projects_json().await) };
-        answered(listed.await)
+    async fn list_projects(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<OnServer>,
+    ) -> CallToolResult {
+        answered(self.call(&parts, "list_projects", request.server.clone(), &request).await)
     }
 
     /// Adds a project to your server: a folder that is there with `path`, a new empty repository with
     /// `name`, or a clone of a GitHub repository with `repo`. Give one of them.
     #[tool(name = "add_project", annotations(title = "Add a project"))]
-    async fn add_project(&self, Parameters(request): Parameters<AddProject>) -> CallToolResult {
-        let added = async { self.hub()?.add_project_for(request).await };
-        answered(added.await)
+    async fn add_project(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<AddProject>,
+    ) -> CallToolResult {
+        answered(self.call(&parts, "add_project", request.server.clone(), &request).await)
     }
 
     /// What GitHub says of a thread's pull request, or of another one of its repository by number:
@@ -420,13 +441,9 @@ impl Tools {
     async fn read_pull_request(
         &self,
         Extension(parts): Extension<Parts>,
-        Parameters(mut request): Parameters<ReadPullRequest>,
+        Parameters(request): Parameters<ReadPullRequest>,
     ) -> CallToolResult {
-        let read = async {
-            request.thread_id = self.thread_id_or_own(request.thread_id.take())?;
-            self.hub()?.pull_request_for(&caller(&parts)?, request).await
-        };
-        answered(read.await)
+        answered(self.call(&parts, "read_pull_request", request.server.clone(), &request).await)
     }
 
     /// Links a pull request to a thread, yours unless `thread_id` is given, or unlinks its own. With
@@ -436,13 +453,9 @@ impl Tools {
     async fn link_pull_request(
         &self,
         Extension(parts): Extension<Parts>,
-        Parameters(mut request): Parameters<LinkPullRequest>,
+        Parameters(request): Parameters<LinkPullRequest>,
     ) -> CallToolResult {
-        let linked = async {
-            request.thread_id = self.thread_id_or_own(request.thread_id.take())?;
-            self.hub()?.link_pull_request_for(&caller(&parts)?, request).await
-        };
-        answered(linked.await)
+        answered(self.call(&parts, "link_pull_request", request.server.clone(), &request).await)
     }
 
     /// What git says about the folder a thread works in, yours unless `thread_id` is given: its
@@ -453,11 +466,7 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<GitStatusOf>,
     ) -> CallToolResult {
-        let status = async {
-            let thread_id = self.thread_id_or_own(request.thread_id)?;
-            self.hub()?.git_status_for(&caller(&parts)?, thread_id, request.fetch).await
-        };
-        answered(status.await)
+        answered(self.call(&parts, "git_status", request.server.clone(), &request).await)
     }
 }
 
@@ -476,8 +485,11 @@ pub struct UseLimitReset {
     pub reset: Option<String>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct StartAgent {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// Everything the agent needs to know to do the task. It sees nothing of your conversation.
     pub prompt: String,
     /// A few words its thread is called by.
@@ -510,6 +522,24 @@ pub struct StartAgent {
     pub timeout_seconds: Option<u64>,
     /// The same id for each retry of one request, so that a retry doesn't start a second agent.
     pub request_id: Option<String>,
+    /// With `server`, the project there it works in, by its id, name or folder from list_projects.
+    /// The one with your repository when not given.
+    pub project: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct OnServer {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct MoveThread {
+    /// The server, by its name or key from list_servers.
+    pub server: String,
+    /// Why, in a sentence the user reads.
+    pub reason: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -524,57 +554,78 @@ struct CheckUi {
     program: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
-struct AgentStatus {
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct AgentStatus {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The ids start_agent gave you, or the ids of any threads of your server. The first 8 characters
     /// of an id or more do too.
-    ids: Vec<String>,
+    pub ids: Vec<String>,
     /// Returns once all of them have finished, one asks a question, or `timeout_seconds` pass.
     #[serde(default)]
-    wait: bool,
+    pub wait: bool,
     /// How long `wait` waits: 600 when not given, at most 3600.
-    timeout_seconds: Option<u64>,
+    pub timeout_seconds: Option<u64>,
 }
 
-#[derive(Deserialize, JsonSchema)]
-struct MessageAgent {
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct MessageAgent {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread's id, or its first 8 characters or more.
-    id: String,
-    text: String,
+    pub id: String,
+    pub text: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
-struct CompactAgent {
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct CompactAgent {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread's id, or its first 8 characters or more.
-    id: String,
+    pub id: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
-struct AnswerAgent {
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct AnswerAgent {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread's id, or its first 8 characters or more.
-    id: String,
+    pub id: String,
     /// Each question's text, as the agent asked it, to the answer.
-    answers: HashMap<String, String>,
+    pub answers: HashMap<String, String>,
 }
 
-#[derive(Deserialize, JsonSchema)]
-struct ApproveAgent {
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ApproveAgent {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread's id, or its first 8 characters or more.
-    id: String,
+    pub id: String,
     /// The approval_id agent_status or the notice gave you, so that you allow only what you read.
-    approval_id: String,
+    pub approval_id: String,
     /// `true` allows it, `false` refuses it.
-    allow: bool,
+    pub allow: bool,
 }
 
-#[derive(Deserialize, JsonSchema)]
-struct StopAgent {
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct StopAgent {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread's id, or its first 8 characters or more.
-    id: String,
+    pub id: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct CreateThread {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread's first message: everything its agent needs to know. It sees nothing of your
     /// conversation.
     pub prompt: String,
@@ -605,8 +656,11 @@ pub struct CreateThread {
     pub request_id: Option<String>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct ListThreads {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// Only the threads of this project, by its id, name or folder.
     pub project: Option<String>,
     /// Only the threads whose messages have every word of it, the best first.
@@ -623,8 +677,11 @@ pub struct ListThreads {
     pub offset: Option<usize>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct UpdateThread {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread's id, or its first 8 characters or more. Yours when not given.
     pub thread_id: Option<String>,
     pub title: Option<String>,
@@ -643,7 +700,7 @@ pub struct UpdateThread {
     pub snoozed_until: Option<String>,
 }
 
-#[derive(Deserialize, JsonSchema, PartialEq, Eq, Clone, Copy)]
+#[derive(Serialize, Deserialize, JsonSchema, PartialEq, Eq, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 pub enum QueueAction {
     List,
@@ -651,8 +708,11 @@ pub enum QueueAction {
     Cancel,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct ThreadQueue {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread's id, or its first 8 characters or more.
     pub thread_id: String,
     pub action: QueueAction,
@@ -660,8 +720,11 @@ pub struct ThreadQueue {
     pub message_id: Option<String>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct AddProject {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// A folder on your server.
     pub path: Option<String>,
     /// The name of a new project, made where your server keeps new projects, with a git repository.
@@ -670,8 +733,11 @@ pub struct AddProject {
     pub repo: Option<String>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct ReadPullRequest {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread whose repository it is in, by its id or its first 8 characters or more. Yours when
     /// not given.
     pub thread_id: Option<String>,
@@ -679,8 +745,11 @@ pub struct ReadPullRequest {
     pub number: Option<u64>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct LinkPullRequest {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread's id, or its first 8 characters or more. Yours when not given.
     pub thread_id: Option<String>,
     /// The pull request to link, by its number in the thread's repository.
@@ -692,17 +761,23 @@ pub struct LinkPullRequest {
     pub watch: Option<bool>,
 }
 
-#[derive(Deserialize, JsonSchema)]
-struct GitStatusOf {
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct GitStatusOf {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread's id, or its first 8 characters or more. Yours when not given.
-    thread_id: Option<String>,
+    pub thread_id: Option<String>,
     /// Asks the remote first, to say how far behind the branch is.
     #[serde(default)]
-    fetch: bool,
+    pub fetch: bool,
 }
 
-#[derive(Deserialize, JsonSchema, Default)]
+#[derive(Serialize, Deserialize, JsonSchema, Default)]
 pub struct ReadThread {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The thread's id, or its first 8 characters or more.
     pub thread_id: String,
     /// `messages` for what the user and the agents said and the plans they made, `activity` for
@@ -722,7 +797,7 @@ pub struct ReadThread {
     pub max_chars_per_item: Option<usize>,
 }
 
-#[derive(Deserialize, JsonSchema, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, JsonSchema, Default, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum View {
     #[default]
@@ -866,6 +941,8 @@ mod tests {
             git_stage: None,
             interruption: None,
             parent: None,
+            moved_to: None,
+            moved_from: None,
             terminals: Vec::new(),
             rev: 0,
         };
@@ -877,6 +954,7 @@ mod tests {
             worktree: None,
             reports: false,
             started_by: None,
+            started_on: None,
         };
         store.save_thread(&stored).unwrap();
         let call = |name: &str, input: &str| ToolCall {

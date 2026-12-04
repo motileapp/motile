@@ -1,6 +1,8 @@
 use chrono::{DateTime, Duration, Utc};
 use motile_protocol::alerts::AlertChoices;
-use motile_protocol::auth_api::{Device, DeviceKind, Me, PushRegistration, PushService, RemovedServer, User};
+use motile_protocol::auth_api::{
+    Device, DeviceKind, Me, PushRegistration, PushService, RemovedServer, ServerLink, User,
+};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -137,7 +139,55 @@ pub async fn me(db: &PgPool, user: &UserRow) -> Result<Me, sqlx::Error> {
         removed: removed.collect(),
         deleted: deleted.into_iter().map(|row| row.public_key).collect(),
         relay,
+        links: server_links(db, user.id).await?,
     })
+}
+
+pub async fn server_links(db: &PgPool, user_id: Uuid) -> Result<Vec<ServerLink>, sqlx::Error> {
+    let rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT from_key, to_key FROM server_links WHERE user_id = $1 ORDER BY from_key, to_key")
+            .bind(user_id)
+            .fetch_all(db)
+            .await?;
+    Ok(rows.into_iter().map(|(from, to)| ServerLink { from, to }).collect())
+}
+
+/// Replaces the account's links with `links`, keeping when the ones already there were made.
+/// `false`, changing nothing, when an end isn't one of the account's servers.
+pub async fn set_server_links(db: &PgPool, user_id: Uuid, links: &[ServerLink]) -> Result<bool, sqlx::Error> {
+    let mut transaction = db.begin().await?;
+    let servers: Vec<String> =
+        sqlx::query_scalar("SELECT public_key FROM devices WHERE user_id = $1 AND kind = $2 FOR SHARE")
+            .bind(user_id)
+            .bind(kind_text(DeviceKind::Server))
+            .fetch_all(&mut *transaction)
+            .await?;
+    let is_server = |key: &String| servers.contains(key);
+    if !links.iter().all(|link| is_server(&link.from) && is_server(&link.to)) {
+        return Ok(false);
+    }
+    let froms: Vec<&str> = links.iter().map(|link| link.from.as_str()).collect();
+    let tos: Vec<&str> = links.iter().map(|link| link.to.as_str()).collect();
+    sqlx::query(
+        "DELETE FROM server_links WHERE user_id = $1
+         AND (from_key, to_key) NOT IN (SELECT * FROM unnest($2::TEXT[], $3::TEXT[]))",
+    )
+    .bind(user_id)
+    .bind(&froms)
+    .bind(&tos)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query(
+        "INSERT INTO server_links (user_id, from_key, to_key) SELECT $1, * FROM unnest($2::TEXT[], $3::TEXT[])
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(user_id)
+    .bind(&froms)
+    .bind(&tos)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(true)
 }
 
 pub async fn set_relay(db: &PgPool, user_id: Uuid, url: Option<&str>) -> Result<(), sqlx::Error> {
@@ -203,6 +253,12 @@ pub async fn link_device(
     if linked.rows_affected() != 1 {
         return Ok(false);
     }
+    // A server that moves to another account leaves its links behind.
+    sqlx::query("DELETE FROM server_links WHERE (from_key = $1 OR to_key = $1) AND user_id <> $2")
+        .bind(public_key)
+        .bind(user_id)
+        .execute(&mut *transaction)
+        .await?;
     // A server linked again, even after it was deleted completely, is an ordinary server again.
     sqlx::query("DELETE FROM removed_servers WHERE user_id = $1 AND public_key = $2")
         .bind(user_id)

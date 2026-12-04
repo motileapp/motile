@@ -263,6 +263,21 @@ pub extern "system" fn Java_app_motile_core_Native_markup<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// Drives the links canvas (`server_map::server_map_json`), JSON in and a frame as JSON out.
+/// Synchronous, on any thread, without waiting for the core.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_motile_core_Native_serverMap<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    input: JString<'caller>,
+) -> JString<'caller> {
+    env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
+        let answer = motile_core::server_map::server_map_json(&input.to_string());
+        JString::from_str(env, answer)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// Opens what was pushed to this device with its key in `data_dir`, without the core running, and
 /// answers with it as JSON (`{"type": "alert", …}` or `{"type": "work", …}`), or empty if it can't.
 #[unsafe(no_mangle)]

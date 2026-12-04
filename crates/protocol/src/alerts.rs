@@ -329,7 +329,8 @@ mod tests {
             "running": running, "needs_approval": false, "turn_ended_at": 10.0, "rev": 0
         }))
         .unwrap();
-        thread.parent = parent.map(|parent| ThreadParent { thread_id: parent.into(), tool_id: None, side: false });
+        thread.parent =
+            parent.map(|parent| ThreadParent { thread_id: parent.into(), server: None, tool_id: None, side: false });
         thread
     }
 

@@ -9,6 +9,7 @@ pub mod auth_client;
 pub mod frame;
 pub mod gateway_wire;
 pub mod identity;
+pub mod link;
 pub mod media;
 pub mod relay;
 pub mod resets;
@@ -26,7 +27,9 @@ pub const ALPN: &[u8] = b"motile/1";
 pub const GATEWAY_ALPN: &[u8] = b"motile-gateway/1";
 /// `GATEWAY_ALPN` where a server's HTTP requests come with their bodies compressed with zstd.
 pub const GATEWAY_ALPN_ZSTD: &[u8] = b"motile-gateway/2";
-pub const PROTOCOL_VERSION: u32 = 48;
+pub const PROTOCOL_VERSION: u32 = 49;
+/// The first protocol whose servers link to each other and keep the links canvas.
+pub const LINKS_PROTOCOL: u32 = 49;
 pub const DEFAULT_AUTH_URL: &str = "https://auth.motile.app";
 /// How a server's refusal to update starts when it can't put the new program in place of its own.
 pub const CANT_REPLACE_PROGRAM: &str = "This server can't replace";

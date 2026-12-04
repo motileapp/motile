@@ -150,7 +150,7 @@ const WORK_TITLE_CHARS: usize = 60;
 
 /// What a server's agents are doing, for the widgets: the top-level threads that wait for the
 /// user, then those that work or whose agents do, then those whose turn ended in the last 15
-/// minutes, the latest first.
+/// minutes, the latest first. A thread an agent of another server started is top-level here.
 pub fn work_of<'a>(
     server_id: &str,
     server_name: &str,
@@ -160,7 +160,8 @@ pub fn work_of<'a>(
 ) -> ServerWork {
     let started = Started::of(threads.clone());
     let items: Vec<WorkItem> = threads
-        .filter(|thread| thread.parent.is_none() && thread.archived_at.is_none())
+        .filter(|thread| thread.parent.as_ref().is_none_or(|parent| parent.server.is_some()))
+        .filter(|thread| thread.archived_at.is_none())
         .filter_map(|thread| {
             let (state, since) = match () {
                 _ if thread.needs_approval => (WorkState::Waiting, thread.updated_at),
@@ -346,14 +347,24 @@ mod tests {
         let long_ago = Thread { turn_ended_at: Some(1.0), ..thread("o", "Long ago") };
         let child = Thread {
             running: true,
-            parent: Some(motile_protocol::wire::ThreadParent { thread_id: "r".into(), tool_id: None, side: false }),
+            parent: Some(motile_protocol::wire::ThreadParent {
+                thread_id: "r".into(),
+                server: None,
+                tool_id: None,
+                side: false,
+            }),
             ..thread("c", "Child")
         };
         let archived = Thread { running: true, archived_at: Some(5.0), ..thread("a", "Archived") };
         let delegated = Thread { turn_ended_at: Some(950.0), updated_at: 2.0, ..thread("d", "Delegates") };
         let delegate = Thread {
             running: true,
-            parent: Some(motile_protocol::wire::ThreadParent { thread_id: "d".into(), tool_id: None, side: false }),
+            parent: Some(motile_protocol::wire::ThreadParent {
+                thread_id: "d".into(),
+                server: None,
+                tool_id: None,
+                side: false,
+            }),
             ..thread("dc", "Delegate")
         };
         let threads = [ended, long_ago, child, archived, working, waiting, delegated, delegate];
@@ -371,6 +382,22 @@ mod tests {
         );
         assert_eq!((work.working, work.waiting), (2, 1));
         assert_eq!(work.items[0].project, "motile");
+    }
+
+    #[test]
+    fn an_agent_another_server_started_is_work_of_the_server_it_runs_on() {
+        let remote = Thread {
+            running: true,
+            parent: Some(motile_protocol::wire::ThreadParent {
+                thread_id: "elsewhere".into(),
+                server: Some("studio".into()),
+                tool_id: None,
+                side: false,
+            }),
+            ..thread("rc", "Review greet.py")
+        };
+        let work = work_of("l", "lab", [remote].iter(), |_| "motile".into(), 1000.0);
+        assert_eq!((work.items[0].thread_id.as_str(), work.working), ("rc", 1));
     }
 
     #[test]

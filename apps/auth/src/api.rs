@@ -2,7 +2,7 @@
 //! key; the requests that link one prove the key with a signature over what they redeem. The web
 //! client sends the token of the session a person signed in to.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::SocketAddr;
 
 use axum::Json;
@@ -11,8 +11,8 @@ use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use motile_protocol::auth_api::{
     DevLoginRequest, DevLoginResponse, DeviceKind, EnrollRequest, EnrollResponse, EnrollToken, ExchangeRequest, Me,
-    PushRegistration, PushService, PushTarget, PushWork, RelayRequest, SealedAlert, Session, SessionRequest,
-    enroll_message, link_message,
+    PushRegistration, PushService, PushTarget, PushWork, RelayRequest, SealedAlert, ServerLink, ServerLinksRequest,
+    Session, SessionRequest, enroll_message, link_message,
 };
 use motile_protocol::identity::{is_public_key, random_install_code, random_token, sha256_hex, verify, verify_request};
 use motile_protocol::now;
@@ -279,6 +279,28 @@ pub async fn set_relay(
     };
     db::set_relay(&state.db, user.id, url.as_deref()).await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+/// Replaces the account's links between its servers and answers with them. Only a client can.
+pub async fn set_server_links(
+    State(state): State<AppState>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AppResult<Json<Vec<ServerLink>>> {
+    let refusal = "Servers are linked from a client.";
+    let (_, user) = device_of_kind(&state, &method, &uri, &headers, &body, DeviceKind::Client, refusal).await?;
+    let request: ServerLinksRequest = parse(&body, "a list of links")?;
+    let links: BTreeSet<(String, String)> = request.links.into_iter().map(|link| (link.from, link.to)).collect();
+    if links.iter().any(|(from, to)| from == to) {
+        return Err(AppError::bad_request("A server isn't linked to itself."));
+    }
+    let links: Vec<ServerLink> = links.into_iter().map(|(from, to)| ServerLink { from, to }).collect();
+    if !db::set_server_links(&state.db, user.id, &links).await? {
+        return Err(AppError::bad_request("Only the account's servers are linked."));
+    }
+    Ok(Json(db::server_links(&state.db, user.id).await?))
 }
 
 /// Deletes one of the account's servers completely: it is removed if it is still linked, and every

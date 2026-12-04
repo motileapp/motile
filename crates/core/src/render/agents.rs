@@ -42,11 +42,19 @@ impl ThreadState {
         }
     }
 
-    /// The states of the threads the agents of the thread `thread_id` work in, by their ids.
-    pub fn of_children(threads: &HashMap<String, Thread>, thread_id: &str) -> HashMap<String, Self> {
-        let children =
-            threads.values().filter(|thread| thread.parent.as_ref().is_some_and(|of| of.thread_id == thread_id));
-        children.map(|thread| (thread.id.clone(), Self::of(thread))).collect()
+    /// The states of the threads the agents of the thread `thread_id` of `server_id` work in, by
+    /// their ids, among `threads` with the servers they are on: those on its server, and on others.
+    pub fn of_children<'a>(
+        threads: impl Iterator<Item = (&'a str, &'a Thread)>,
+        server_id: &str,
+        thread_id: &str,
+    ) -> HashMap<String, Self> {
+        let of_thread = |on: &str, thread: &Thread| {
+            let parent = thread.parent.as_ref();
+            parent.is_some_and(|of| of.thread_id == thread_id && of.server.as_deref().unwrap_or(on) == server_id)
+        };
+        let children = threads.filter(|(on, thread)| of_thread(on, thread));
+        children.map(|(_, thread)| (thread.id.clone(), Self::of(thread))).collect()
     }
 }
 
@@ -152,6 +160,11 @@ pub struct AgentView {
     /// It is pinned to the gateway's account it names, which a pin after the gateway's symbol says.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
+    /// The other server `thread_id` is on, by id, which opening it opens it on, and its name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
 }
 
 /// How many of `count` agents stand side by side as avatars: all of four or fewer, else three
@@ -247,6 +260,8 @@ pub fn starting(item: &Item, call: &ToolCall, threads: &HashMap<String, ThreadSt
         account: runs_on.and_then(|on| on.account.clone()),
         gateway: runs_on.is_some_and(|on| on.gateway),
         pinned: runs_on.is_some_and(|on| on.pinned),
+        server_id: runs_on.and_then(|on| on.server.clone()),
+        server: None,
     })
 }
 
@@ -319,6 +334,8 @@ pub fn noticed(item: &Item, notice: &AgentNotice) -> AgentView {
         account: None,
         gateway: false,
         pinned: false,
+        server_id: notice.server.clone(),
+        server: None,
     }
 }
 
@@ -423,7 +440,7 @@ fn one_line(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use motile_protocol::wire::{Agent, RunsOn, Subagent};
+    use motile_protocol::wire::{Agent, RunsOn, Subagent, ThreadParent};
 
     use super::*;
 
@@ -525,6 +542,7 @@ mod tests {
             gateway: false,
             pinned: false,
             thread_id: Some("c1".into()),
+            server: None,
         }));
         assert_eq!(alone(&item).unwrap().detail, "Working");
     }
@@ -608,6 +626,7 @@ mod tests {
             agent: Agent::Claude,
             summary: None,
             repair,
+            server: None,
         };
 
         let repair = noticed(&item, &notice(NoticeEvent::Failed, true));
@@ -636,6 +655,7 @@ mod tests {
             gateway: false,
             pinned: false,
             thread_id: Some("c1".into()),
+            server: None,
         }));
         item
     }
@@ -706,13 +726,30 @@ mod tests {
             Thread { interruption: Some(Interruption::Limit { resets_at: None, continues: true }), ..thread.clone() };
         let asking = Thread { needs_approval: true, asking: Some(Ask::Question), running: true, ..limited.clone() };
         let other = Thread { id: "c2".into(), parent: None, needs_approval: true, ..thread.clone() };
+        let remote = |server: Option<&str>| Thread {
+            id: "c3".into(),
+            parent: Some(ThreadParent {
+                thread_id: "t".into(),
+                server: server.map(String::from),
+                tool_id: None,
+                side: false,
+            }),
+            ..thread.clone()
+        };
         assert_eq!(ThreadState::of(&thread), ThreadState::Working);
         assert_eq!(ThreadState::of(&limited), ThreadState::Limited);
         assert_eq!(ThreadState::of(&Thread { running: true, ..limited.clone() }), ThreadState::Working);
         assert_eq!(ThreadState::of(&asking), ThreadState::Waiting(Ask::Question));
 
-        let threads = HashMap::from([("c1".to_string(), asking), ("c2".to_string(), other)]);
-        let children = ThreadState::of_children(&threads, "t");
-        assert_eq!(children, HashMap::from([("c1".to_string(), ThreadState::Waiting(Ask::Question))]));
+        let (of_s, of_other_t) = (remote(Some("s")), remote(None));
+        let threads = [("s", &asking), ("s", &other), ("w", &of_s), ("w", &of_other_t)];
+        let children = ThreadState::of_children(threads.into_iter(), "s", "t");
+        assert_eq!(
+            children,
+            HashMap::from([
+                ("c1".to_string(), ThreadState::Waiting(Ask::Question)),
+                ("c3".to_string(), ThreadState::Working)
+            ])
+        );
     }
 }

@@ -309,6 +309,7 @@ note = Badge(\"Tuesday was the best day\", \"success\")";
             agent: motile_protocol::wire::Agent::Claude,
             summary: None,
             repair: true,
+            server: None,
         };
         item(id, ItemKind::Notice { notice, text: String::new() })
     }

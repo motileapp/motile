@@ -365,6 +365,8 @@ struct Server: Equatable, Identifiable {
     let screenSetup: ScreenSetup?
     /// It keeps terminals for its threads.
     let terminals: Bool
+    /// Since when the client has lost its connection to it, in seconds since 1970.
+    let offlineSince: Double?
 
     init(json: JSON) {
         id = json.string("id")
@@ -385,6 +387,7 @@ struct Server: Equatable, Identifiable {
         sync = json.object("sync").map(ServerSync.init(json:))
         computerUse = json.object("computer_use").map(ComputerUseStatus.init(json:))
         screenSetup = json.object("screen_setup").map(ScreenSetup.init(json:))
+        offlineSince = json.optionalDouble("offline_since")
         let info = json.object("info")
         known = info != nil
         home = info?.string("home") ?? ""
@@ -979,6 +982,12 @@ struct ThreadInfo: Equatable, Identifiable {
     let children: ThreadChildren?
     /// The terminals its server keeps for it, in the order they were opened.
     let terminals: [String]
+    /// The server its parent is on, when its agent was started there over a link.
+    let parentServerID: String?
+    /// Where it went on on another server, or else came from.
+    let moved: MovedThread?
+    /// It went on on another server and is kept here to read: it has no composer.
+    let readOnly: Bool
 
     init(json: JSON) {
         id = json.string("id")
@@ -1019,9 +1028,16 @@ struct ThreadInfo: Equatable, Identifiable {
         isSideChat = json.object("parent")?.bool("side") ?? false
         children = json.object("children").map(ThreadChildren.init(json:))
         terminals = json.strings("terminals")
+        parentServerID = json.object("parent")?.optionalString("server")
+        moved = json.object("moved").map(MovedThread.init(json:))
+        readOnly = json.bool("read_only")
     }
 
     var isArchived: Bool { archivedAt != nil }
+
+    /// The sidebar lists it: no agent of this server started it, and it isn't a side chat. One an
+    /// agent of another server started is listed on its own server.
+    var inSidebar: Bool { parentID == nil || (parentServerID != nil && !isSideChat) }
 
     /// The agent's process is still there, working or monitoring.
     var busy: Bool { running || monitoring }
@@ -1056,6 +1072,24 @@ struct ThreadInfo: Equatable, Identifiable {
 
     static func listed(_ one: ThreadInfo, before other: ThreadInfo) -> Bool {
         (one.listedAt, one.id) > (other.listedAt, other.id)
+    }
+}
+
+/// Where a thread went on on another server, or came from: "Moved to workshop", which opens it there.
+struct MovedThread: Equatable {
+    let label: String
+    /// It went on on the other server; else it came from there.
+    let to: Bool
+    let serverID: String
+    let server: String
+    let threadID: String
+
+    init(json: JSON) {
+        label = json.string("label")
+        to = json.bool("to")
+        serverID = json.string("server_id")
+        server = json.string("server")
+        threadID = json.string("thread_id")
     }
 }
 
@@ -1363,6 +1397,9 @@ struct AgentInfo: Equatable, Identifiable {
     let gateway: Bool
     /// It is pinned to the gateway's account it names.
     let pinned: Bool
+    /// The other server its thread is on, by id, and its name.
+    let serverID: String?
+    let server: String?
 
     init(json: JSON) {
         let number = { (key: String) in (json[key] as? NSNumber)?.intValue }
@@ -1385,6 +1422,8 @@ struct AgentInfo: Equatable, Identifiable {
         account = json.optionalString("account")
         gateway = json.bool("gateway")
         pinned = json.bool("pinned")
+        serverID = json.optionalString("server_id")
+        server = json.optionalString("server")
     }
 
     var working: Bool { status == .running }
@@ -1606,6 +1645,8 @@ struct Approval: Equatable, Identifiable {
     let refuseLabel: String
     /// The questions the agent asks with it; allowing it takes an answer to each.
     let questions: [Question]
+    /// The agent asks to link its server to another, or to move its thread to one.
+    let card: ApprovalCard?
 
     init(json: JSON) {
         id = json.string("id")
@@ -1617,6 +1658,70 @@ struct Approval: Equatable, Identifiable {
         allowLabel = json.string("allow")
         refuseLabel = json.string("refuse")
         questions = json.objects("questions").map { Question(json: $0) }
+        card = json.object("card").flatMap(ApprovalCard.init(json:))
+    }
+}
+
+/// What an ask the server makes for its agent is about, which a card of its own answers.
+enum ApprovalCard: Equatable {
+    case link(LinkAsk)
+    case move(MoveAsk)
+
+    init?(json: JSON) {
+        switch json.string("kind") {
+        case "link": self = .link(LinkAsk(json: json))
+        case "move": self = .move(MoveAsk(json: json))
+        default: return nil
+        }
+    }
+}
+
+/// The agent asks to let its server, `from`, command `to`: both ways, or one way.
+struct LinkAsk: Equatable {
+    struct Choice: Equatable, Identifiable {
+        /// What `answer_link` takes: "both" or "one_way".
+        let direction: String
+        /// "studio ⇄ workshop".
+        let label: String
+        /// "Each commands the other".
+        let detail: String
+
+        var id: String { direction }
+    }
+
+    let from: String
+    let fromName: String
+    let to: String
+    let toName: String
+    let reason: String?
+    let choices: [Choice]
+
+    init(json: JSON) {
+        from = json.string("from")
+        fromName = json.string("from_name")
+        to = json.string("to")
+        toName = json.string("to_name")
+        reason = json.optionalString("reason")
+        choices = json.objects("choices").map { Choice(direction: $0.string("direction"), label: $0.string("label"), detail: $0.string("detail")) }
+    }
+}
+
+/// The agent asks to move its thread from `from` to `to`, linking them first when `linksFirst` says so.
+struct MoveAsk: Equatable {
+    let from: String
+    let fromName: String
+    let to: String
+    let toName: String
+    let reason: String?
+    let linksFirst: String?
+
+    init(json: JSON) {
+        from = json.string("from")
+        fromName = json.string("from_name")
+        to = json.string("to")
+        toName = json.string("to_name")
+        reason = json.optionalString("reason")
+        linksFirst = json.optionalString("links_first")
     }
 }
 

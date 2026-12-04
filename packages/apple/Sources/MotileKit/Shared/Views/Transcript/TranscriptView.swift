@@ -45,6 +45,7 @@ final class TranscriptView: FlippedView, RowOwner {
     /// What the agent did that the item's tool call started is to be shown.
     var onOpenAgent: ((String) -> Void)?
     var onOpenThread: ((String) -> Void)?
+    var onOpenThreadOn: ((String, String) -> Void)?
     var onOpenSideChat: ((String) -> Void)?
     /// A row asked for was brought into sight.
     var onRevealed: ((String) -> Void)?
@@ -824,6 +825,7 @@ final class TranscriptView: FlippedView, RowOwner {
         case is QueuedRowView: "queued"
         case is HandoffRowView: "handoff"
         case is CompactionRowView: "compaction"
+        case is MovedRowView: "moved"
         case is AgentRowView: "agent"
         case is AgentsRowView: "agents"
         default: "turnEnd"
@@ -1222,6 +1224,8 @@ final class TranscriptView: FlippedView, RowOwner {
     func openAgent(itemID: String) { onOpenAgent?(itemID) }
 
     func openThread(id: String) { onOpenThread?(id) }
+
+    func openThread(id: String, on serverID: String) { onOpenThreadOn?(id, serverID) }
     func openSideChat(id: String) { onOpenSideChat?(id) }
 
     func senderCard(avatar: MessageAvatar, sender: MessageSender) -> AnyView? { makeSenderCard?(avatar, sender) }

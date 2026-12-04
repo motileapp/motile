@@ -1,0 +1,2579 @@
+//! The links canvas's state and every gesture on it: the cards and links, the camera, what the
+//! pointer does, the animations under way and the history to undo.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+
+use kurbo::{Point, Rect, RoundedRect, Shape, Vec2};
+use motile_protocol::auth_api::ServerLink;
+use motile_protocol::wire::ServerMap;
+use serde::Deserialize;
+
+use super::arrange;
+use super::frame::{
+    Action, Changes, Choice, Command, Cursor, Direction, Element, Frame, Haptic, Hint, LinkBar, Menu, MenuItem,
+    PairRow, Selection, TipView, Toast, Tool, Toolbar, ToolbarItem,
+};
+use super::geometry::{self, Route, Side};
+use super::route;
+use super::router;
+use super::spring::{self, Spring, Spring2};
+use super::text;
+
+/// A link one way, from a server to another, by their ids (keys).
+pub type Dir = (String, String);
+
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct Server {
+    pub id: String,
+    pub name: String,
+    /// `macos`, `linux`, `windows`.
+    #[serde(default)]
+    pub platform: String,
+    #[serde(default)]
+    pub online: bool,
+    /// Its protocol links servers.
+    #[serde(default = "yes")]
+    pub capable: bool,
+    /// Its agents working now.
+    #[serde(default)]
+    pub agents: u32,
+    /// Since when it has been offline, in seconds since 1970.
+    #[serde(default)]
+    pub offline_since: Option<f64>,
+    /// Its system and version, "macOS 27.2".
+    #[serde(default)]
+    pub os: Option<String>,
+    #[serde(default)]
+    pub cores: Option<u32>,
+    /// Its memory, in bytes.
+    #[serde(default)]
+    pub memory: Option<u64>,
+}
+
+impl Server {
+    /// Whether it tells anything of its machine, which its card then shows under its name.
+    pub fn told(&self) -> bool {
+        self.os.is_some() || self.cores.is_some() || self.memory.is_some()
+    }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// What the agents of `from` do on `to` now.
+#[derive(Deserialize, Clone, PartialEq, Debug)]
+pub struct Activity {
+    pub from: String,
+    pub to: String,
+    #[serde(default)]
+    pub agents: u32,
+    #[serde(default)]
+    pub calls: u32,
+    #[serde(default)]
+    pub last_used_at: Option<f64>,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+pub struct Modifiers {
+    #[serde(default)]
+    pub shift: bool,
+    #[serde(default)]
+    pub alt: bool,
+    #[serde(default)]
+    pub ctrl: bool,
+    /// The system's command key: ⌘ on the Mac, Ctrl elsewhere.
+    #[serde(default)]
+    pub cmd: bool,
+}
+
+/// The view's edges the client's own controls cover, which fitting keeps the cards clear of.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug, Default)]
+pub struct Insets {
+    #[serde(default)]
+    pub top: f64,
+    #[serde(default)]
+    pub right: f64,
+    #[serde(default)]
+    pub bottom: f64,
+    #[serde(default)]
+    pub left: f64,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Down,
+    Move,
+    Up,
+    Cancel,
+    Hover,
+    Exit,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Button {
+    #[default]
+    Primary,
+    Secondary,
+}
+
+const HISTORY: usize = 100;
+pub const ZOOM_MIN: f64 = 0.5;
+pub const ZOOM_MAX: f64 = 2.0;
+const ZOOM_STEP: f64 = 1.25;
+/// Fitting never zooms in further.
+const FIT_MAX: f64 = 1.0;
+/// The size of the bar over a selected link, which the client centres on its point.
+const LINK_BAR: Vec2 = Vec2::new(330.0, 36.0);
+/// Between the bar and the link, the cards and the view's free edges.
+const LINK_BAR_CLEARANCE: f64 = 10.0;
+/// How close, in view points, a line comes to a card to snap to it.
+pub const SNAP: f64 = 32.0;
+/// Half a link's hit area, in view points.
+const LINK_REACH: f64 = 6.0;
+/// How near a line's end handle the pointer takes it, in view points.
+const END_REACH: f64 = 8.0;
+const END_REACH_TOUCH: f64 = 16.0;
+/// How far along a line from its socket its end handle sits, in world points.
+pub const END_HANDLE: f64 = 18.0;
+/// A lane's socket's radius in world points: a dot where it leaves a card, a ring where it arrives.
+pub const SOCKET_RADIUS: f64 = 3.0;
+/// How far either lane of a two-way pair runs from the pair's middle, in world points.
+pub const LANE: f64 = 4.5;
+/// The bends of a two-way pair's middle, so that its inner lane still bends round.
+const PAIR_BEND: f64 = 10.0;
+/// The handle a line is drawn from: its radius and how far out from its card's side, in view
+/// points.
+pub const HANDLE_RADIUS: f64 = 4.0;
+pub const HANDLE_AWAY: f64 = 8.0;
+/// How near a handle or a socket the pointer takes it, in view points: a 44 point target on touch.
+const HANDLE_REACH: f64 = 9.0;
+const HANDLE_REACH_TOUCH: f64 = 22.0;
+/// The drop zones' labels: their words and sizes, the pill's height and padding, and how far
+/// they keep from the card and the line, in world points.
+pub const BOTH_WAYS: &str = "Both ways";
+pub const ONE_WAY: &str = "Only this way";
+/// The Lucide icons before them, and the room an icon and its gap take before the words.
+pub const BOTH_WAYS_ICON: &str = "arrow-right-left";
+pub const ONE_WAY_ICON: &str = "arrow-right";
+pub const LABEL_ICON_GAP: f64 = 4.0;
+pub const CAPTION_SIZE: f64 = 12.0;
+pub const PILL_SIZE: f64 = 11.0;
+const PILL_HEIGHT: f64 = 22.0;
+const PILL_PADDING: f64 = 8.0;
+const ZONE_AWAY: f64 = 8.0;
+
+/// A tip's text size, padding and height as the clients draw it, and how far from the pointer it
+/// starts, in view points.
+const TIP_SIZE: f64 = 12.0;
+const TIP_PADDING: f64 = 8.0;
+pub const TIP_HEIGHT: f64 = 26.0;
+const TIP_AWAY: Vec2 = Vec2::new(12.0, 16.0);
+
+/// Where a snapped line's labels go, in world points.
+pub struct DropZones {
+    pub caption: Rect,
+    pub pill: Rect,
+}
+const SLOP: f64 = 3.0;
+const SLOP_TOUCH: f64 = 8.0;
+const LONG_PRESS: f64 = 0.5;
+const SHAKE_TURNS: usize = 3;
+const SHAKE_WINDOW: f64 = 0.6;
+/// The least a stroke of a shake goes before it turns, in view points.
+const SHAKE_STROKE: f64 = 10.0;
+/// A card grows this much while a line snaps to it.
+pub const SNAP_GROW: f64 = 0.03;
+pub const DRAW_IN: f64 = 0.35;
+pub const FADE: f64 = 0.2;
+const STAGGER: f64 = 0.08;
+pub const TRAIL_FADE: f64 = 0.25;
+const TOAST_SECONDS: f64 = 5.0;
+/// The ghost arc's loop: drawing in, holding, fading.
+pub const GHOST_LOOP: f64 = 2.6;
+pub const PULSE: f64 = 1.6;
+
+pub struct Card {
+    pub server: Server,
+    /// Its centre in the world.
+    pub at: Spring2,
+    /// Lifted under the pointer, 0 to 1.
+    pub lift: Spring,
+    /// Ringed as a line snaps to it, 0 to 1.
+    pub ring: Spring,
+}
+
+impl Card {
+    /// Tall with its machine's specs, else its top row alone.
+    pub fn height(&self) -> f64 {
+        if self.server.told() { geometry::CARD_TALL } else { geometry::CARD_HEIGHT }
+    }
+
+    pub fn grow(&self) -> f64 {
+        1.0 + SNAP_GROW * self.ring.value
+    }
+
+    pub fn shape(&self, outset: f64) -> RoundedRect {
+        geometry::card(self.at.value(), self.height(), self.grow(), outset)
+    }
+
+    pub fn linkable(&self) -> bool {
+        self.server.capable
+    }
+
+    /// The middle of its `side`, `away` out from it.
+    pub fn handle(&self, side: Side, away: f64) -> Point {
+        let rect = self.shape(0.0).rect();
+        route::middle(rect, side) + side.out() * away
+    }
+
+    /// Its side nearest `p`.
+    pub fn nearest_side(&self, p: Point) -> Side {
+        let rect = self.shape(0.0).rect();
+        let distance = |side: Side| match side {
+            Side::Left => (p.x - rect.x0).abs(),
+            Side::Right => (p.x - rect.x1).abs(),
+            Side::Top => (p.y - rect.y0).abs(),
+            Side::Bottom => (p.y - rect.y1).abs(),
+        };
+        Side::ALL.into_iter().min_by(|a, b| distance(*a).total_cmp(&distance(*b))).unwrap_or(Side::Right)
+    }
+}
+
+/// A linked pair's middle route, from `a`'s side to `b`'s, `a` before `b` by id.
+#[derive(Clone)]
+pub struct Wire {
+    pub a: String,
+    pub b: String,
+    pub route: Route,
+}
+
+/// Where arranging puts the canvas's cards: linked ones side by side, the offline and unlinked last.
+fn canvas_layout(canvas: &Canvas) -> Vec<Point> {
+    let links: Vec<(usize, usize)> =
+        canvas.links.iter().map(|(from, to)| (canvas.index(from), canvas.index(to))).collect();
+    let last: Vec<bool> = canvas.cards.iter().map(|card| !card.server.online || !card.linkable()).collect();
+    arrange::arrange(canvas.cards.len(), &links, canvas.room(), &last, canvas.tallest())
+}
+
+/// One end of a pair on a card's side: where its other card lies along the side, the pair and which
+/// of its ends.
+type Port = (f64, usize, usize);
+
+/// Where the ends in `list`, in order, go along `side` of `card`, each reaching `widths` (by pair)
+/// either side with its lanes: a group centred on the side's middle, their outer lanes `PORT_GAP`
+/// apart, closer when the side is too short; and whether it was long enough.
+fn group(card: Rect, side: Side, list: &[Port], widths: &[f64]) -> (Vec<f64>, bool) {
+    let count = list.len();
+    let width = |k: usize| widths[list[k].1];
+    let (low, high) = route::span(card, side);
+    let (first, last) = (low + width(0), high - width(count - 1));
+    let room = (last - first).max(0.0);
+    let mut gaps: Vec<f64> = (1..count).map(|k| route::PORT_GAP + width(k - 1) + width(k)).collect();
+    let needed: f64 = gaps.iter().sum();
+    if needed > room {
+        gaps.iter_mut().for_each(|gap| *gap *= room / needed);
+    }
+    let spread: f64 = gaps.iter().sum();
+    let middle = (low + high) / 2.0 + (width(0) - width(count - 1)) / 2.0;
+    let mut at = vec![middle - spread / 2.0; count];
+    for k in 1..count {
+        at[k] = at[k - 1] + gaps[k - 1];
+    }
+    (at, needed <= room + 1e-6)
+}
+
+/// One way of a link as drawn: a lane of its pair's route, from `from` to `to`, on the right of the
+/// way it goes when the pair links both ways.
+pub struct Line {
+    pub from: String,
+    pub to: String,
+    pub route: Route,
+}
+
+impl Line {
+    pub fn dir(&self) -> Dir {
+        (self.from.clone(), self.to.clone())
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Hit {
+    /// A card's handle to draw a line from, or a socket of its lanes.
+    Handle {
+        card: String,
+    },
+    /// The handle near the input (or output) end of the line `dir`.
+    End {
+        dir: Dir,
+        input: bool,
+    },
+    Card(String),
+    /// A line, one way.
+    Link(Dir),
+    Background,
+}
+
+/// Where a line being drawn snaps: a card's body, which links both ways, or its "Only this way"
+/// pill, which links the sources to it alone.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Target {
+    pub card: String,
+    pub one_way: bool,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Pressed {
+    Card(String),
+    Link(Dir),
+    Background,
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Snapshot {
+    links: BTreeSet<Dir>,
+    positions: BTreeMap<String, Point>,
+}
+
+pub struct Shake {
+    last: Point,
+    heading: Option<Vec2>,
+    stroke: f64,
+    turns: Vec<f64>,
+    done: bool,
+}
+
+pub enum Gesture {
+    /// Down, not yet moved past the slop.
+    Press {
+        pressed: Pressed,
+        start: Point,
+        at: f64,
+        touch: bool,
+        shift: bool,
+    },
+    Pan {
+        last: Point,
+    },
+    Drag {
+        ids: Vec<String>,
+        grabs: Vec<Vec2>,
+        before: Snapshot,
+        moved: bool,
+        shake: Shake,
+    },
+    Marquee {
+        start: Point,
+        current: Point,
+        base: BTreeSet<String>,
+    },
+    /// Lines from every source follow `end` to the pointer, or to `target` once they snap.
+    Connect {
+        sources: Vec<String>,
+        pointer: Point,
+        end: Spring2,
+        target: Option<Target>,
+    },
+    /// The `input` end (or output end) of the line `dir` follows the pointer.
+    Reconnect {
+        dir: Dir,
+        input: bool,
+        start: Point,
+        moved: bool,
+        pointer: Point,
+        end: Spring2,
+        target: Option<String>,
+    },
+    Cut {
+        trail: Vec<Point>,
+        lit: BTreeSet<Dir>,
+        start: Point,
+        moved: bool,
+        menu: bool,
+    },
+    /// A long press opened a menu: the rest of the touch does nothing.
+    Spent,
+}
+
+/// A new line drawing itself in from its output.
+pub struct DrawIn {
+    pub dir: Dir,
+    pub start: f64,
+}
+
+pub struct Fade {
+    pub route: Route,
+    pub start: f64,
+}
+
+pub struct Retract {
+    pub sources: Vec<String>,
+    pub end: Spring2,
+}
+
+pub struct KeyLink {
+    pub from: String,
+    pub to: Option<String>,
+}
+
+/// What one answer carries once.
+#[derive(Default)]
+struct Out {
+    haptic: Option<Haptic>,
+    menu: Option<Menu>,
+    open_server: Option<String>,
+    links: bool,
+    map: bool,
+    handled: bool,
+}
+
+pub struct Open {
+    pub size: Vec2,
+    pub scale: f64,
+    pub dark: bool,
+    pub touch: bool,
+    pub insets: Insets,
+    pub servers: Vec<Server>,
+    pub links: Vec<ServerLink>,
+    pub map: Option<ServerMap>,
+    pub activity: Vec<Activity>,
+    pub reduce_motion: bool,
+    pub time: f64,
+    pub now: f64,
+}
+
+pub struct Canvas {
+    pub size: Vec2,
+    pub scale: f64,
+    pub dark: bool,
+    pub touch: bool,
+    pub insets: Insets,
+    pub cards: Vec<Card>,
+    pub links: BTreeSet<Dir>,
+    pub activity: Vec<Activity>,
+    map_changed_at: f64,
+    /// Where the world's origin is in the view.
+    pub pan: Spring2,
+    pub zoom: Spring,
+    /// Fits again when the view changes size, until the user moves the camera.
+    fitted: bool,
+    pub selected: BTreeSet<String>,
+    /// The selected line, one way.
+    pub selected_link: Option<Dir>,
+    pub focus: Option<String>,
+    pub keyboard: Option<KeyLink>,
+    pub hover: Option<Hit>,
+    pub pointer: Option<Point>,
+    pub gesture: Option<Gesture>,
+    pub tool: Tool,
+    space: bool,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    pub draws: Vec<DrawIn>,
+    pub fades: Vec<Fade>,
+    /// The dots along the lines stand still.
+    pub reduce_motion: bool,
+    /// The last routes, kept while the cards and the links stay as they were.
+    routed: RefCell<Option<(String, Vec<Wire>)>>,
+    pub retract: Option<Retract>,
+    pub trail: Option<(Vec<Point>, f64)>,
+    toast: Option<(Toast, f64)>,
+    toasts: u64,
+    out: Out,
+    pub time: f64,
+    pub now: f64,
+}
+
+/// The pair's key: its two ends in order.
+pub fn pair(a: &str, b: &str) -> Dir {
+    if a <= b { (a.to_owned(), b.to_owned()) } else { (b.to_owned(), a.to_owned()) }
+}
+
+impl Canvas {
+    pub fn new(open: Open) -> Canvas {
+        let mut canvas = Canvas {
+            size: open.size,
+            scale: open.scale,
+            dark: open.dark,
+            touch: open.touch,
+            insets: open.insets,
+            cards: Vec::new(),
+            links: BTreeSet::new(),
+            activity: open.activity,
+            map_changed_at: 0.0,
+            pan: Spring2::new(Point::new(open.size.x / 2.0, open.size.y / 2.0), spring::PLACE),
+            zoom: Spring::new(1.0, spring::ZOOM),
+            fitted: true,
+            selected: BTreeSet::new(),
+            selected_link: None,
+            focus: None,
+            keyboard: None,
+            hover: None,
+            pointer: None,
+            gesture: None,
+            tool: Tool::Pointer,
+            space: false,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            draws: Vec::new(),
+            reduce_motion: open.reduce_motion,
+            routed: RefCell::new(None),
+            fades: Vec::new(),
+            retract: None,
+            trail: None,
+            toast: None,
+            toasts: 0,
+            out: Out::default(),
+            time: open.time,
+            now: open.now,
+        };
+        let placed = open
+            .map
+            .as_ref()
+            .is_some_and(|map| open.servers.iter().any(|server| map.positions.contains_key(&server.id)));
+        canvas.set_servers(open.servers, open.map.as_ref());
+        canvas.links = canvas.known(open.links);
+        if !placed {
+            let points = canvas_layout(&canvas);
+            for (card, point) in canvas.cards.iter_mut().zip(points) {
+                card.at.set(point);
+            }
+        }
+        canvas.open_camera();
+        canvas
+    }
+
+    /// The camera starts a little further out and springs to fit the cards.
+    fn open_camera(&mut self) {
+        let (pan, zoom) = self.fitting();
+        let area = self.area();
+        let start = zoom * 0.9;
+        let world_middle = (area.center().to_vec2() - pan) / zoom;
+        self.zoom.set(start);
+        self.pan.set(area.center() - world_middle * start);
+        self.zoom.to(zoom);
+        self.pan.to(pan.to_point());
+    }
+
+    pub fn card(&self, id: &str) -> Option<&Card> {
+        self.cards.iter().find(|card| card.server.id == id)
+    }
+
+    fn card_mut(&mut self, id: &str) -> Option<&mut Card> {
+        self.cards.iter_mut().find(|card| card.server.id == id)
+    }
+
+    fn index(&self, id: &str) -> usize {
+        self.cards.iter().position(|card| card.server.id == id).unwrap_or(usize::MAX)
+    }
+
+    pub fn name(&self, id: &str) -> String {
+        self.card(id).map_or_else(|| id.to_owned(), |card| card.server.name.clone())
+    }
+
+    fn linkable(&self, id: &str) -> bool {
+        self.card(id).is_some_and(Card::linkable)
+    }
+
+    /// The links between servers on the canvas, the others dropped.
+    fn known(&self, links: Vec<ServerLink>) -> BTreeSet<Dir> {
+        links
+            .into_iter()
+            .filter(|link| link.from != link.to && self.card(&link.from).is_some() && self.card(&link.to).is_some())
+            .map(|link| (link.from, link.to))
+            .collect()
+    }
+
+    /// The servers in their order, kept where they were, placed from `map`, or beside the others.
+    pub fn set_servers(&mut self, servers: Vec<Server>, map: Option<&ServerMap>) {
+        let mut old: BTreeMap<String, Card> =
+            std::mem::take(&mut self.cards).into_iter().map(|card| (card.server.id.clone(), card)).collect();
+        let fresh = old.is_empty();
+        let positions = map.map(|map| &map.positions);
+        let mut unplaced = Vec::new();
+        for server in servers {
+            let id = server.id.clone();
+            let card = match old.remove(&id) {
+                Some(mut card) => {
+                    card.server = server;
+                    card
+                }
+                None => {
+                    let at = positions.and_then(|positions| positions.get(&id)).map(|[x, y]| Point::new(*x, *y));
+                    if at.is_none() {
+                        unplaced.push(id.clone());
+                    }
+                    Card {
+                        server,
+                        at: Spring2::new(at.unwrap_or_default(), spring::PLACE),
+                        lift: Spring::new(0.0, spring::LIGHT),
+                        ring: Spring::new(0.0, spring::LIGHT),
+                    }
+                }
+            };
+            self.cards.push(card);
+        }
+        if let Some(map) = map {
+            self.map_changed_at = self.map_changed_at.max(map.changed_at);
+        }
+        if fresh && unplaced.len() == self.cards.len() {
+            let points = canvas_layout(self);
+            for (card, point) in self.cards.iter_mut().zip(points) {
+                card.at.set(point);
+            }
+            return;
+        }
+        for id in unplaced {
+            let placed: Vec<Point> =
+                self.cards.iter().filter(|card| card.server.id != id).map(|card| card.at.target()).collect();
+            let at = arrange::beside(&placed, self.tallest());
+            if let Some(card) = self.card_mut(&id) {
+                card.at.set(at);
+            }
+        }
+        self.selected.retain(|id| self.cards.iter().any(|card| card.server.id == *id));
+        if self.focus.as_ref().is_some_and(|id| self.card(id).is_none()) {
+            self.focus = None;
+        }
+    }
+
+    /// What the client says changed outside the canvas.
+    #[allow(clippy::too_many_arguments)]
+    pub fn update(
+        &mut self,
+        size: Option<Vec2>,
+        scale: Option<f64>,
+        dark: Option<bool>,
+        touch: Option<bool>,
+        insets: Option<Insets>,
+        servers: Option<Vec<Server>>,
+        links: Option<Vec<ServerLink>>,
+        map: Option<ServerMap>,
+        activity: Option<Vec<Activity>>,
+        reduce_motion: Option<bool>,
+    ) {
+        self.reduce_motion = reduce_motion.unwrap_or(self.reduce_motion);
+        if let Some(size) = size.filter(|size| *size != self.size) {
+            let shift = (size - self.size) / 2.0;
+            self.size = size;
+            let (value, target) = (self.pan.value() + shift, self.pan.target() + shift);
+            self.pan.set(value);
+            self.pan.to(target);
+        }
+        self.scale = scale.unwrap_or(self.scale);
+        self.dark = dark.unwrap_or(self.dark);
+        self.touch = touch.unwrap_or(self.touch);
+        self.insets = insets.unwrap_or(self.insets);
+        if let Some(servers) = servers {
+            self.set_servers(servers, map.as_ref());
+            let ids: BTreeSet<String> = self.cards.iter().map(|card| card.server.id.clone()).collect();
+            self.links.retain(|(a, b)| ids.contains(a) && ids.contains(b));
+        }
+        if let Some(map) = map.filter(|map| map.changed_at > self.map_changed_at) {
+            self.map_changed_at = map.changed_at;
+            let dragging: Vec<String> = match &self.gesture {
+                Some(Gesture::Drag { ids, .. }) => ids.clone(),
+                _ => Vec::new(),
+            };
+            for card in self.cards.iter_mut().filter(|card| !dragging.contains(&card.server.id)) {
+                if let Some([x, y]) = map.positions.get(&card.server.id) {
+                    card.at.to(Point::new(*x, *y));
+                }
+            }
+        }
+        if let Some(links) = links {
+            let next = self.known(links);
+            self.set_links(next, false);
+        }
+        if let Some(activity) = activity {
+            self.activity = activity;
+        }
+        if self.fitted && self.gesture.is_none() {
+            self.fit(true);
+        }
+    }
+
+    // The camera.
+
+    pub fn view_of(&self, world: Point) -> Point {
+        (world.to_vec2() * self.zoom.value + self.pan.value().to_vec2()).to_point()
+    }
+
+    pub fn world_of(&self, view: Point) -> Point {
+        ((view - self.pan.value()) / self.zoom.value).to_point()
+    }
+
+    /// The part of the view the client's controls leave free.
+    fn area(&self) -> Rect {
+        let Insets { top, right, bottom, left } = self.insets;
+        Rect::new(left, top, (self.size.x - right).max(left + 1.0), (self.size.y - bottom).max(top + 1.0))
+    }
+
+    /// The free part of the view less fitting's padding, in points at zoom 1.
+    fn room(&self) -> Vec2 {
+        let area = self.area();
+        let padding = arrange::padding(area.width(), area.height());
+        Vec2::new((area.width() - padding * 2.0).max(1.0), (area.height() - padding * 2.0).max(1.0))
+    }
+
+    /// The pan and zoom that show every card.
+    /// The tallest card's height, which the layout leaves room for.
+    pub fn tallest(&self) -> f64 {
+        self.cards.iter().map(Card::height).fold(geometry::CARD_HEIGHT, f64::max)
+    }
+
+    fn fitting(&self) -> (Vec2, f64) {
+        let area = self.area();
+        let card = |card: &Card| Rect::from_center_size(card.at.target(), (geometry::CARD_WIDTH, card.height()));
+        let Some(bounds) = self.cards.iter().map(card).reduce(|bounds, rect| bounds.union(rect)) else {
+            return (area.center().to_vec2(), 1.0);
+        };
+        let room = self.room();
+        let zoom = (room.x / bounds.width()).min(room.y / bounds.height()).clamp(ZOOM_MIN, FIT_MAX);
+        (area.center().to_vec2() - bounds.center().to_vec2() * zoom, zoom)
+    }
+
+    pub fn fit(&mut self, animated: bool) {
+        let (pan, zoom) = self.fitting();
+        self.fitted = true;
+        match animated {
+            true => {
+                self.pan.to(pan.to_point());
+                self.zoom.to(zoom);
+            }
+            false => {
+                self.pan.set(pan.to_point());
+                self.zoom.set(zoom);
+            }
+        }
+    }
+
+    /// Zooms by `factor` keeping the world under `at` (in the view) there.
+    pub fn zoom_at(&mut self, at: Point, factor: f64) {
+        let zoom = (self.zoom.value * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        let world = self.world_of(at);
+        self.zoom.set(zoom);
+        self.pan.set(at - world.to_vec2() * zoom);
+        self.fitted = false;
+    }
+
+    /// Springs to `zoom` about the middle of the view.
+    fn zoom_to(&mut self, zoom: f64) {
+        let zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        let middle = self.area().center();
+        let world = (middle - self.pan.target()) / self.zoom.target;
+        self.zoom.to(zoom);
+        self.pan.to(middle - world * zoom);
+        self.fitted = false;
+    }
+
+    fn pan_by(&mut self, by: Vec2) {
+        let at = self.pan.value() + by;
+        self.pan.set(at);
+        self.fitted = false;
+    }
+
+    // Links.
+
+    pub fn has(&self, from: &str, to: &str) -> bool {
+        self.links.contains(&(from.to_owned(), to.to_owned()))
+    }
+
+    fn linked(links: &BTreeSet<Dir>, a: &str, b: &str) -> bool {
+        links.contains(&(a.to_owned(), b.to_owned())) || links.contains(&(b.to_owned(), a.to_owned()))
+    }
+
+    /// The cards other than `a` and `b`, with room around them, which a route keeps out of.
+    fn obstacles(&self, a: &str, b: &str) -> Vec<RoundedRect> {
+        self.cards
+            .iter()
+            .filter(|card| card.server.id != a && card.server.id != b)
+            .map(|card| card.shape(8.0))
+            .collect()
+    }
+
+    /// The route from `start` on `a`'s side `from` to `end` on `b`'s side `to`: a smooth step with
+    /// its middle run halfway, or when that crosses another card, the middle run moved, the other
+    /// pair of sides, an L, or a step around the card in the way.
+    fn route(&self, a: &Card, b: &Card, [start, end]: [Point; 2], from: Side, to: Side) -> Route {
+        let first = route::step(start, from, end, 0.5);
+        let others = self.obstacles(&a.server.id, &b.server.id);
+        let clear = |route: &Route| !others.iter().any(|rect| route.passes_through(rect));
+        if clear(&first) {
+            return first;
+        }
+        let (rect_a, rect_b) = (a.shape(0.0).rect(), b.shape(0.0).rect());
+        let (turned_from, turned_to) = match from.across() {
+            true => route::across_facing(rect_a, rect_b),
+            false => route::down_facing(rect_a, rect_b),
+        };
+        let [turned_start, turned_end] = route::level(rect_a, turned_from, rect_b, turned_to);
+        let mut others_ways = vec![route::step(start, from, end, 0.25), route::step(start, from, end, 0.75)];
+        if route::ahead(turned_start, turned_from, turned_end) {
+            others_ways.push(route::step(turned_start, turned_from, turned_end, 0.5));
+        }
+        let ells = [
+            route::ell(start, from, route::middle(rect_b, turned_to), turned_to),
+            route::ell(route::middle(rect_a, turned_from), turned_from, end, to),
+        ];
+        others_ways.extend(ells.into_iter().flatten());
+        let blocking =
+            others.iter().map(|other| other.rect()).filter(|rect| first.passes_through(&rect.to_rounded_rect(0.0)));
+        for rect in blocking {
+            let lines = if from.across() { [rect.x0 - 8.0, rect.x1 + 8.0] } else { [rect.y0 - 8.0, rect.y1 + 8.0] };
+            others_ways.extend(lines.map(|line| route::around(start, from, end, to, line)));
+        }
+        others_ways.into_iter().find(|route| clear(route)).unwrap_or(first)
+    }
+
+    /// The route between two cards on their own, as a line being drawn snaps to it.
+    pub fn route_between(&self, a: &Card, b: &Card) -> Route {
+        let (rect_a, rect_b) = (a.shape(0.0).rect(), b.shape(0.0).rect());
+        let (from, to) = route::facing(rect_a, rect_b);
+        self.route(a, b, route::level(rect_a, from, rect_b, to), from, to)
+    }
+
+    /// A line from `from`'s side facing `point` to it, while it is drawn; none from inside the card.
+    pub fn route_to_point(&self, from: &Card, point: Point) -> Option<Route> {
+        let shape = from.shape(0.0);
+        if shape.contains(point) {
+            return None;
+        }
+        let rect = shape.rect();
+        let (side, _) = route::facing(rect, Rect::from_points(point, point));
+        Some(route::step(route::middle(rect, side), side, point, 0.5))
+    }
+
+    /// Every linked pair's middle route. A side's ends are a group centred on its middle, in the order
+    /// of the cards at their other ends so that they don't cross near it, their outer lanes
+    /// `PORT_GAP` apart (`ports`); a pair whose facing sides overlap runs straight at its slot; a pair
+    /// that can't takes the sides that keep the others straight, uncrowded and clear of cards; and
+    /// one left a little out of level is levelled where it is alone on a side.
+    pub fn wires(&self) -> Vec<Wire> {
+        let key = self.routing_key();
+        if let Some((cached, wires)) = self.routed.borrow().as_ref()
+            && *cached == key
+        {
+            return wires.clone();
+        }
+        let wires = self.route_wires();
+        *self.routed.borrow_mut() = Some((key, wires.clone()));
+        wires
+    }
+
+    /// What the routes depend on: where each card is and how large, and the links.
+    fn routing_key(&self) -> String {
+        let mut key = String::new();
+        for card in &self.cards {
+            let at = card.at.value();
+            key.push_str(&format!("{}:{:.2},{:.2},{},{:.4};", card.server.id, at.x, at.y, card.height(), card.grow()));
+        }
+        for (from, to) in &self.links {
+            key.push_str(&format!("{from}>{to};"));
+        }
+        key
+    }
+
+    fn route_wires(&self) -> Vec<Wire> {
+        let pairs: Vec<Dir> = self
+            .links
+            .iter()
+            .map(|(from, to)| pair(from, to))
+            .collect::<BTreeSet<Dir>>()
+            .into_iter()
+            .filter(|(a, b)| self.card(a).is_some() && self.card(b).is_some())
+            .collect();
+        let rect = |id: &str| self.card(id).map(|card| card.shape(0.0).rect()).unwrap_or_default();
+        let widths: Vec<f64> =
+            pairs.iter().map(|(a, b)| if self.has(a, b) && self.has(b, a) { LANE } else { 0.0 }).collect();
+        let cards: Vec<Rect> = self.cards.iter().map(|card| card.shape(0.0).rect()).collect();
+        let connections: Vec<router::Connection> = pairs
+            .iter()
+            .zip(&widths)
+            .map(|((a, b), width)| router::Connection { a: self.index(a), b: self.index(b), width: *width })
+            .collect();
+        let choices = router::route_all(&cards, &connections);
+        let sides: Vec<(Side, Side)> = choices.iter().map(|choice| (choice.from, choice.to)).collect();
+        let ways: Vec<Route> = pairs
+            .iter()
+            .zip(&choices)
+            .zip(&widths)
+            .map(|(((a, b), choice), width)| {
+                let (from, to) = (choice.from, choice.to);
+                let (ra, rb) = (rect(a), rect(b));
+                let level = route::straight(ra, from, rb, to, *width).filter(|_| choice.shape == router::Shape::Level);
+                let (start, end) = match level {
+                    Some(level) => (route::anchor(ra, from, level), route::anchor(rb, to, level)),
+                    None => (route::middle(ra, from), route::middle(rb, to)),
+                };
+                router::build(start, from, end, to, choice.shape).unwrap_or_else(|| Route::new(vec![start, end]))
+            })
+            .collect();
+        let (mut along, straight, _) = self.ports(&pairs, &sides, &ways, &widths);
+        let ends = self.side_ends(&pairs, &sides, &ways);
+        for index in 0..pairs.len() {
+            let [at_a, at_b] = along[index];
+            let offset = (at_a - at_b).abs();
+            let (from, to) = sides[index];
+            if straight[index] || from.across() != to.across() || offset <= 0.5 || offset >= 2.0 * geometry::CORNER {
+                continue;
+            }
+            let (a, b) = &pairs[index];
+            let alone = |id: &str, side: Side, at: f64| {
+                let (low, high) = route::span(rect(id), side);
+                ends[&(id.to_owned(), side)].len() == 1 && (low + widths[index]..=high - widths[index]).contains(&at)
+            };
+            if alone(a, from, at_b) {
+                along[index][0] = at_b;
+            } else if alone(b, to, at_a) {
+                along[index][1] = at_a;
+            }
+        }
+        pairs
+            .into_iter()
+            .zip(choices)
+            .zip(along.into_iter().zip(straight))
+            .map(|(((a, b), choice), ([at_a, at_b], straight))| {
+                let (from, to) = (choice.from, choice.to);
+                let [start, end] = [route::anchor(rect(&a), from, at_a), route::anchor(rect(&b), to, at_b)];
+                let shape = match (straight, choice.shape) {
+                    (true, _) => router::Shape::Level,
+                    (false, router::Shape::Level) if from.across() => router::Shape::Down((start.y + end.y) / 2.0),
+                    (false, router::Shape::Level) => router::Shape::Across((start.x + end.x) / 2.0),
+                    (false, shape) => shape,
+                };
+                let route =
+                    router::build(start, from, end, to, shape).unwrap_or_else(|| route::step(start, from, end, 0.5));
+                Wire { a, b, route }
+            })
+            .collect()
+    }
+
+    /// Each card side's ends, in the order of the cards at their other ends.
+    /// Routes leaving a side are ordered so that they don't cross near it: those turning one way
+    /// before those turning the other, and of two turning the same way the one turning further out
+    /// first, on the side it turns away from (`ways` are the pairs' routes as planned).
+    fn side_ends(&self, pairs: &[Dir], sides: &[(Side, Side)], ways: &[Route]) -> BTreeMap<(String, Side), Vec<Port>> {
+        let rect = |id: &str| self.card(id).map(|card| card.shape(0.0).rect()).unwrap_or_default();
+        let mut ends: BTreeMap<(String, Side), Vec<Port>> = BTreeMap::new();
+        for (index, ((a, b), (from, to))) in pairs.iter().zip(sides).enumerate() {
+            let way = &ways[index];
+            for (end, id, side, other, leaving) in [(0, a, *from, b, way.clone()), (1, b, *to, a, way.reversed())] {
+                let along = |p: Point| if side.across() { p.x } else { p.y };
+                let (turn, reach) = match leaving.points.as_slice() {
+                    [start, bend, next, ..] => ((along(*next) - along(*bend)).signum(), (*bend - *start).hypot()),
+                    _ => (0.0, 0.0),
+                };
+                let order = turn * 1e9 - turn * reach * 1e4 + along(rect(other).center()).clamp(-5e3, 5e3);
+                ends.entry((id.clone(), side)).or_default().push((order, index, end));
+            }
+        }
+        for list in ends.values_mut() {
+            list.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        }
+        ends
+    }
+
+    /// Where along their facing sides a pair can run straight, its lanes `width` either side: from
+    /// and to; none when the sides don't overlap that far.
+    fn level_range(&self, (a, b): &Dir, (from, to): (Side, Side), width: f64) -> Option<(f64, f64)> {
+        if from.across() != to.across() {
+            return None;
+        }
+        let rect = |id: &str| self.card(id).map(|card| card.shape(0.0).rect()).unwrap_or_default();
+        route::overlap(rect(a), from, rect(b), to, width)
+    }
+
+    /// Where each pair's ends sit along their sides: each side's ends as a group centred on its
+    /// middle, in order, their outer lanes `PORT_GAP` apart (closer when the side is too short); a
+    /// pair that can run straight keeps both ends at its slot on the side that holds more, the
+    /// other side's lone end moving level with it. And which pairs run straight, and whether a side
+    /// was too short.
+    fn ports(
+        &self,
+        pairs: &[Dir],
+        sides: &[(Side, Side)],
+        ways: &[Route],
+        widths: &[f64],
+    ) -> (Vec<[f64; 2]>, Vec<bool>, bool) {
+        let rect = |id: &str| self.card(id).map(|card| card.shape(0.0).rect()).unwrap_or_default();
+        let ends = self.side_ends(pairs, sides, ways);
+        let mut along = vec![[0.0; 2]; pairs.len()];
+        let mut crowded = false;
+        for ((id, side), list) in &ends {
+            let (slots, fits) = group(rect(id), *side, list, widths);
+            crowded |= !fits;
+            for ((_, index, end), at) in list.iter().zip(slots) {
+                along[*index][*end] = at;
+            }
+        }
+        let held = |id: &str, side: Side| ends.get(&(id.to_owned(), side)).map_or(0, Vec::len);
+        let mut straight = vec![false; pairs.len()];
+        for index in 0..pairs.len() {
+            let ((a, b), (from, to)) = (&pairs[index], sides[index]);
+            let Some((low, high)) = self.level_range(&pairs[index], sides[index], widths[index]) else { continue };
+            let [at_a, at_b] = along[index];
+            let level = match (held(a, from) > 1, held(b, to) > 1) {
+                (true, true) => ((at_a - at_b).abs() < 0.5).then_some(at_a),
+                (true, false) => Some(at_a),
+                (false, true) => Some(at_b),
+                (false, false) => route::straight(rect(a), from, rect(b), to, widths[index]),
+            };
+            if let Some(level) = level.filter(|level| (low - 1e-6..=high + 1e-6).contains(level)) {
+                along[index] = [level, level];
+                straight[index] = true;
+            }
+        }
+        (along, straight, crowded)
+    }
+
+    /// Every link, one lane a way: on its pair's route when it is the pair's only way, else `LANE`
+    /// to the right of the way it goes, so that the pair's two lanes run side by side.
+    pub fn lines(&self) -> Vec<Line> {
+        let mut lines = Vec::new();
+        for wire in self.wires() {
+            let two = self.has(&wire.a, &wire.b) && self.has(&wire.b, &wire.a);
+            let lane = if two { -LANE } else { 0.0 };
+            let mut middle = wire.route.clone();
+            if two {
+                middle.radii.iter_mut().for_each(|radius| *radius = radius.max(PAIR_BEND));
+            }
+            let ways = [(&wire.a, &wire.b, middle.clone()), (&wire.b, &wire.a, middle.reversed())];
+            for (from, to, route) in ways {
+                if self.has(from, to) {
+                    lines.push(Line { from: from.clone(), to: to.clone(), route: route.offset(lane) });
+                }
+            }
+        }
+        lines
+    }
+
+    /// Takes `next` for the links: new lines draw in (one after another when `stagger`) and lines
+    /// that go fade out. A selected line that goes passes the selection to its pair's other way.
+    fn set_links(&mut self, next: BTreeSet<Dir>, stagger: bool) -> bool {
+        if next == self.links {
+            return false;
+        }
+        for line in self.lines() {
+            if !next.contains(&line.dir()) {
+                self.fades.push(Fade { route: line.route, start: self.time });
+            }
+        }
+        let before = std::mem::replace(&mut self.links, next);
+        let mut delay = 0.0;
+        for dir in self.links.difference(&before).cloned().collect::<Vec<_>>() {
+            self.draws.push(DrawIn { dir, start: self.time + delay });
+            if stagger {
+                delay += STAGGER;
+            }
+        }
+        if let Some((from, to)) = self.selected_link.clone()
+            && !self.has(&from, &to)
+        {
+            self.selected_link = self.has(&to, &from).then_some((to, from));
+        }
+        true
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            links: self.links.clone(),
+            positions: self.cards.iter().map(|card| (card.server.id.clone(), card.at.target())).collect(),
+        }
+    }
+
+    fn record(&mut self, before: Snapshot) {
+        self.undo.push(before);
+        if self.undo.len() > HISTORY {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    /// Commits `next` as the links, with a toast that offers Undo.
+    fn commit_links(
+        &mut self,
+        next: BTreeSet<Dir>,
+        toast: Option<String>,
+        haptic: Option<Haptic>,
+        stagger: bool,
+    ) -> bool {
+        let before = self.snapshot();
+        if !self.set_links(next, stagger) {
+            return false;
+        }
+        self.record(before);
+        self.out.links = true;
+        self.out.haptic = haptic.or(self.out.haptic);
+        if let Some(text) = toast {
+            self.show_toast(text);
+        }
+        true
+    }
+
+    fn show_toast(&mut self, text: String) {
+        self.toasts += 1;
+        let toast = Toast { id: self.toasts, text, undo: true, seconds: TOAST_SECONDS };
+        self.toast = Some((toast, self.time + TOAST_SECONDS));
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        if self.set_links(snapshot.links, false) {
+            self.out.links = true;
+        }
+        let mut moved = false;
+        for card in &mut self.cards {
+            let Some(at) = snapshot.positions.get(&card.server.id) else { continue };
+            if card.at.target() != *at {
+                card.at.to(*at);
+                moved = true;
+            }
+        }
+        self.out.map |= moved;
+        self.toast = None;
+        (self.gesture, self.keyboard) = (None, None);
+    }
+
+    pub fn undo(&mut self) {
+        let Some(before) = self.undo.pop() else { return };
+        self.redo.push(self.snapshot());
+        self.restore(before);
+    }
+
+    pub fn redo(&mut self) {
+        let Some(after) = self.redo.pop() else { return };
+        self.undo.push(self.snapshot());
+        self.restore(after);
+    }
+
+    /// Links `sources` and `to` both ways.
+    fn link(&mut self, sources: &[String], to: &str) -> bool {
+        let mut next = self.links.clone();
+        let mut fresh = 0;
+        for source in sources.iter().filter(|source| *source != to && self.linkable(source)) {
+            fresh += usize::from(next.insert((source.clone(), to.to_owned())));
+            fresh += usize::from(next.insert((to.to_owned(), source.clone())));
+        }
+        if fresh == 0 || !self.linkable(to) {
+            return false;
+        }
+        let toast = match sources {
+            [source] => text::linked(&self.name(source), &self.name(to), true),
+            _ => format!("Linked {} servers to {}", sources.len(), self.name(to)),
+        };
+        self.commit_links(next, Some(toast), Some(Haptic::Link), sources.len() > 1)
+    }
+
+    /// Links `sources` to `to`, that way only.
+    fn link_one_way(&mut self, sources: &[String], to: &str) -> bool {
+        let mut next = self.links.clone();
+        let ways: Vec<Dir> = sources
+            .iter()
+            .filter(|source| *source != to && self.linkable(source))
+            .map(|source| (source.clone(), to.to_owned()))
+            .collect();
+        let fresh = ways.iter().filter(|way| next.insert((*way).clone())).count();
+        if fresh == 0 || !self.linkable(to) {
+            return false;
+        }
+        let toast = match ways.as_slice() {
+            [(from, to)] => text::linked(&self.name(from), &self.name(to), false),
+            _ => format!("Linked {} servers to {}", ways.len(), self.name(to)),
+        };
+        self.commit_links(next, Some(toast), Some(Haptic::Link), sources.len() > 1)
+    }
+
+    /// Every pair of `ids` both ways.
+    fn link_among(&mut self, ids: &[String], toast: String) {
+        let linkable: Vec<&String> = ids.iter().filter(|id| self.linkable(id)).collect();
+        let mut next = self.links.clone();
+        for a in &linkable {
+            for b in linkable.iter().filter(|b| a != *b) {
+                next.insert(((*a).clone(), (*b).clone()));
+            }
+        }
+        self.commit_links(next, Some(toast), Some(Haptic::Link), true);
+    }
+
+    fn remove_where(
+        &mut self,
+        remove: impl Fn(&Dir) -> bool,
+        toast: impl FnOnce(usize) -> String,
+        haptic: Option<Haptic>,
+    ) -> bool {
+        let next: BTreeSet<Dir> = self.links.iter().filter(|dir| !remove(dir)).cloned().collect();
+        let count = self.links.len() - next.len();
+        self.commit_links(next, Some(toast(count)), haptic, false)
+    }
+
+    fn unlink_server(&mut self, id: &str, haptic: Option<Haptic>) -> bool {
+        let name = self.name(id);
+        self.remove_where(|(from, to)| from == id || to == id, |_| format!("Unlinked {name}"), haptic)
+    }
+
+    fn remove_pair(&mut self, a: &str, b: &str) {
+        let toast = format!("Unlinked {} and {}", self.name(a), self.name(b));
+        let key = pair(a, b);
+        self.remove_where(|(from, to)| pair(from, to) == key, |_| toast, None);
+    }
+
+    pub fn direction(&self, a: &str, b: &str) -> Direction {
+        match (self.has(a, b), self.has(b, a)) {
+            (true, true) => Direction::Both,
+            (true, false) => Direction::AToB,
+            (false, true) => Direction::BToA,
+            (false, false) => Direction::Off,
+        }
+    }
+
+    fn set_direction(&mut self, a: &str, b: &str, direction: Direction) {
+        if !self.linkable(a) || !self.linkable(b) || a == b {
+            return;
+        }
+        if direction == Direction::Off {
+            return self.remove_pair(a, b);
+        }
+        let mut next = self.links.clone();
+        let (ab, ba) = ((a.to_owned(), b.to_owned()), (b.to_owned(), a.to_owned()));
+        next.remove(&ab);
+        next.remove(&ba);
+        if matches!(direction, Direction::AToB | Direction::Both) {
+            next.insert(ab);
+        }
+        if matches!(direction, Direction::BToA | Direction::Both) {
+            next.insert(ba);
+        }
+        let made = !Self::linked(&self.links, a, b);
+        let haptic = made.then_some(Haptic::Link);
+        let toast = made.then(|| text::linked(&self.name(a), &self.name(b), direction == Direction::Both));
+        self.commit_links(next, toast, haptic, false);
+    }
+
+    // Time.
+
+    /// Moves everything on to `time`, in seconds.
+    pub fn advance(&mut self, time: f64) {
+        let seconds = (time - self.time).clamp(0.0, 0.1);
+        self.time = self.time.max(time);
+        if seconds > 0.0 {
+            self.pan.step(seconds);
+            self.zoom.step(seconds);
+            for card in &mut self.cards {
+                card.at.step(seconds);
+                card.lift.step(seconds);
+                card.ring.step(seconds);
+            }
+            if let Some(Gesture::Connect { end, .. } | Gesture::Reconnect { end, .. }) = &mut self.gesture {
+                end.step(seconds);
+            }
+            if let Some(retract) = &mut self.retract {
+                retract.end.step(seconds);
+            }
+        }
+        if self.retract.as_ref().is_some_and(|retract| !retract.end.moving()) {
+            self.retract = None;
+        }
+        let now = self.time;
+        self.draws.retain(|draw| now < draw.start + DRAW_IN);
+        self.fades.retain(|fade| now < fade.start + FADE);
+        if self.trail.as_ref().is_some_and(|(_, start)| now >= start + TRAIL_FADE) {
+            self.trail = None;
+        }
+        if self.toast.as_ref().is_some_and(|(_, until)| now >= *until) {
+            self.toast = None;
+        }
+        self.long_press();
+    }
+
+    fn long_press(&mut self) {
+        let Some(Gesture::Press { pressed, start, at, touch: true, .. }) = &self.gesture else { return };
+        if self.time - at < LONG_PRESS {
+            return;
+        }
+        let hit = match pressed.clone() {
+            Pressed::Card(id) => Hit::Card(id),
+            Pressed::Link(dir) => Hit::Link(dir),
+            Pressed::Background => Hit::Background,
+        };
+        self.out.menu = Some(self.menu(&hit, *start));
+        self.gesture = Some(Gesture::Spent);
+    }
+
+    // Hit testing.
+
+    /// The handle or socket under `world` of a linkable card: on a pointer, the handle on the side
+    /// of a card near it nearest it; on touch, the four of each selected card; and the sockets of
+    /// its lanes.
+    fn handle_near(&self, world: Point, touch: bool, lines: &[Line]) -> Option<String> {
+        let zoom = self.zoom.value;
+        let reach = if touch { HANDLE_REACH_TOUCH } else { HANDLE_REACH } / zoom;
+        let away = HANDLE_AWAY / zoom;
+        let mut spots: Vec<(Point, &str)> = Vec::new();
+        for card in self.cards.iter().filter(|card| card.linkable()) {
+            let id = card.server.id.as_str();
+            match touch {
+                true if self.selected.contains(id) => spots.extend(Side::ALL.map(|side| (card.handle(side, away), id))),
+                false if geometry::distance_to_card(&card.shape(0.0), world) <= reach + away => {
+                    spots.push((card.handle(card.nearest_side(world), away), id));
+                }
+                _ => {}
+            }
+        }
+        for line in lines.iter().filter(|line| self.linkable(&line.from) && self.linkable(&line.to)) {
+            spots.push((line.route.start(), line.from.as_str()));
+            spots.push((line.route.end(), line.to.as_str()));
+        }
+        spots
+            .into_iter()
+            .map(|(at, card)| ((at - world).hypot(), card))
+            .filter(|(distance, _)| *distance <= reach)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, card)| card.to_owned())
+    }
+
+    /// Where a line's end handle sits: `END_HANDLE` along it from its input (or its output).
+    pub fn end_handle(route: &Route, input: bool) -> Point {
+        let along = (END_HANDLE / route.length().max(1e-9)).min(0.5);
+        route.point(if input { 1.0 - along } else { along })
+    }
+
+    pub fn hit(&self, view: Point, touch: bool) -> Hit {
+        let world = self.world_of(view);
+        let zoom = self.zoom.value;
+        let lines = self.lines();
+        if let Some(card) = self.handle_near(world, touch, &lines) {
+            return Hit::Handle { card };
+        }
+        let reach = if touch { END_REACH_TOUCH } else { END_REACH } / zoom;
+        let end = lines
+            .iter()
+            .flat_map(|line| [(line, true), (line, false)])
+            .map(|(line, input)| ((Self::end_handle(&line.route, input) - world).hypot(), line.dir(), input))
+            .filter(|(distance, _, _)| *distance <= reach)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, dir, input)) = end {
+            return Hit::End { dir, input };
+        }
+        if let Some(card) = self.cards.iter().rev().find(|card| card.shape(0.0).contains(world)) {
+            return Hit::Card(card.server.id.clone());
+        }
+        let line = lines
+            .iter()
+            .map(|line| (line.route.distance(world), line.dir()))
+            .filter(|(distance, _)| *distance <= LINK_REACH / zoom)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        match line {
+            Some((_, dir)) => Hit::Link(dir),
+            None => Hit::Background,
+        }
+    }
+
+    /// The linkable card, other than `except`, a line's end at `world` snaps to.
+    fn snap_target(&self, world: Point, except: &[String]) -> Option<String> {
+        self.cards
+            .iter()
+            .filter(|card| card.linkable() && !except.contains(&card.server.id))
+            .map(|card| (geometry::distance_to_card(&card.shape(0.0), world), card))
+            .filter(|(distance, _)| *distance <= SNAP / self.zoom.value)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, card)| card.server.id.clone())
+    }
+
+    /// Where the drop zones' labels go while a line from `source` snaps to `target`: the "Both
+    /// ways" caption outside the card, on the side away from where the line comes in first, then on
+    /// the sides across; and the "Only this way" pill beside the line's end on the side it comes
+    /// in by, along that side either way, further out as needed. The first two that overlap neither
+    /// each other, the line, a card nor the view's edge; else the first two.
+    pub fn drop_zones(&self, source: &Card, target: &Card) -> DropZones {
+        let rect = target.shape(0.0).rect();
+        let line = self.route_between(source, target);
+        let (_, side) = route::facing(source.shape(0.0).rect(), rect);
+        let end = line.end();
+        let caption =
+            Vec2::new(CAPTION_SIZE + LABEL_ICON_GAP + text::width(BOTH_WAYS, CAPTION_SIZE, true), CAPTION_SIZE + 4.0);
+        let words = PILL_SIZE + LABEL_ICON_GAP + text::width(ONE_WAY, PILL_SIZE, true);
+        let pill = Vec2::new(words + 2.0 * PILL_PADDING, PILL_HEIGHT);
+        let beside = |side: Side, size: Vec2| {
+            let center = rect.center();
+            let at = match side {
+                Side::Left => Point::new(rect.x0 - ZONE_AWAY - size.x / 2.0, center.y),
+                Side::Right => Point::new(rect.x1 + ZONE_AWAY + size.x / 2.0, center.y),
+                Side::Top => Point::new(center.x, rect.y0 - ZONE_AWAY - size.y / 2.0),
+                Side::Bottom => Point::new(center.x, rect.y1 + ZONE_AWAY + size.y / 2.0),
+            };
+            Rect::from_center_size(at, size.to_size())
+        };
+        let opposite = match side {
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+            Side::Top => Side::Bottom,
+            Side::Bottom => Side::Top,
+        };
+        let across = if side.across() { [Side::Left, Side::Right] } else { [Side::Top, Side::Bottom] };
+        let captions: Vec<Rect> = [opposite, across[0], across[1]].map(|side| beside(side, caption)).to_vec();
+        let out = side.out();
+        let pills: Vec<Rect> = (0..4)
+            .flat_map(|step| [1.0, -1.0].map(move |sign| (step, sign)))
+            .map(|(step, sign): (i32, f64)| {
+                let along = sign * (LANE + ZONE_AWAY + step as f64 * 24.0);
+                let center = match side.across() {
+                    true => Point::new(end.x + along + sign * pill.x / 2.0, end.y + out.y * (ZONE_AWAY + pill.y / 2.0)),
+                    false => {
+                        Point::new(end.x + out.x * (ZONE_AWAY + pill.x / 2.0), end.y + along + sign * pill.y / 2.0)
+                    }
+                };
+                Rect::from_center_size(center, pill.to_size())
+            })
+            .collect();
+        let area = self.area();
+        let clear = |zone: Rect| {
+            let (a, b) = (self.view_of(zone.origin()), self.view_of(Point::new(zone.x1, zone.y1)));
+            let inside = a.x >= area.x0 && a.y >= area.y0 && b.x <= area.x1 && b.y <= area.y1;
+            let off_cards = self.cards.iter().all(|card| card.shape(2.0).rect().intersect(zone).area() <= 0.0);
+            inside && off_cards && !line.passes_through(&zone.inflate(4.0, 4.0).to_rounded_rect(0.0))
+        };
+        for caption in &captions {
+            for pill in &pills {
+                if clear(*caption) && clear(*pill) && caption.inflate(4.0, 4.0).intersect(*pill).area() <= 0.0 {
+                    return DropZones { caption: *caption, pill: *pill };
+                }
+            }
+        }
+        DropZones { caption: captions[0], pill: pills[0] }
+    }
+
+    /// Where a line drawn from `sources` snaps at `world`: the current target's "Only this way" pill
+    /// while it is on it, else a card's body, both ways.
+    fn connect_target(&self, world: Point, sources: &[String], current: Option<&Target>) -> Option<Target> {
+        let source = sources.first().and_then(|id| self.card(id));
+        if let (Some(source), Some(current)) = (source, current)
+            && let Some(card) = self.card(&current.card)
+            && self.drop_zones(source, card).pill.inflate(4.0, 4.0).contains(world)
+        {
+            return Some(Target { card: current.card.clone(), one_way: true });
+        }
+        self.snap_target(world, sources).map(|card| Target { card, one_way: false })
+    }
+
+    // Pointer.
+
+    fn slop(touch: bool) -> f64 {
+        if touch { SLOP_TOUCH } else { SLOP }
+    }
+
+    pub fn pointer(&mut self, phase: Phase, view: Point, button: Button, modifiers: Modifiers, touch: bool) {
+        match phase {
+            Phase::Hover => {
+                self.pointer = Some(view);
+                if self.gesture.is_none() {
+                    self.hover = Some(self.hit(view, false));
+                }
+            }
+            Phase::Exit => (self.pointer, self.hover) = (None, None),
+            Phase::Down => {
+                self.pointer = (!touch).then_some(view);
+                self.down(view, button, modifiers, touch);
+            }
+            Phase::Move => {
+                self.pointer = (!touch).then_some(view);
+                self.drag(view);
+            }
+            Phase::Up => {
+                self.up(view);
+                self.pointer = (!touch).then_some(view);
+                self.hover = (!touch).then(|| self.hit(view, false));
+            }
+            Phase::Cancel => self.cancel(),
+        }
+        self.settle_lights();
+    }
+
+    fn down(&mut self, view: Point, button: Button, modifiers: Modifiers, touch: bool) {
+        self.keyboard = None;
+        self.hover = None;
+        let world = self.world_of(view);
+        if button == Button::Secondary {
+            let hit = self.hit(view, touch);
+            self.out.menu = Some(self.menu(&hit, view));
+            return;
+        }
+        if self.space && !touch {
+            self.gesture = Some(Gesture::Pan { last: view });
+            return;
+        }
+        let pointer_cut = !touch && (modifiers.ctrl || modifiers.cmd);
+        if self.tool == Tool::Cut || pointer_cut {
+            let menu = pointer_cut && modifiers.ctrl && self.tool != Tool::Cut;
+            self.gesture =
+                Some(Gesture::Cut { trail: vec![world], lit: BTreeSet::new(), start: view, moved: false, menu });
+            return;
+        }
+        let hit = self.hit(view, touch);
+        self.gesture = Some(match hit {
+            Hit::End { dir, input } => {
+                let end = Spring2::new(world, spring::FOLLOW);
+                Gesture::Reconnect { dir, input, start: view, moved: false, pointer: world, end, target: None }
+            }
+            Hit::Handle { card } => self.connect_from(&card, world),
+            Hit::Card(id) if modifiers.alt && !touch && self.linkable(&id) => self.connect_from(&id, world),
+            Hit::Card(id) => {
+                Gesture::Press { pressed: Pressed::Card(id), start: view, at: self.time, touch, shift: modifiers.shift }
+            }
+            Hit::Link(pair) => Gesture::Press {
+                pressed: Pressed::Link(pair),
+                start: view,
+                at: self.time,
+                touch,
+                shift: modifiers.shift,
+            },
+            Hit::Background if (modifiers.shift && !touch) || self.tool == Tool::Select => {
+                self.selected_link = None;
+                let base = if modifiers.shift { self.selected.clone() } else { BTreeSet::new() };
+                Gesture::Marquee { start: world, current: world, base }
+            }
+            Hit::Background => Gesture::Press {
+                pressed: Pressed::Background,
+                start: view,
+                at: self.time,
+                touch,
+                shift: modifiers.shift,
+            },
+        });
+    }
+
+    fn connect_from(&mut self, id: &str, world: Point) -> Gesture {
+        self.selected_link = None;
+        let mut sources = vec![id.to_owned()];
+        if self.selected.contains(id) && self.selected.len() > 1 {
+            sources.extend(self.selected.iter().filter(|other| *other != id && self.linkable(other)).cloned());
+        }
+        Gesture::Connect { sources, pointer: world, end: Spring2::new(world, spring::FOLLOW), target: None }
+    }
+
+    fn drag(&mut self, view: Point) {
+        let world = self.world_of(view);
+        let zoom = self.zoom.value;
+        let Some(gesture) = self.gesture.take() else { return };
+        let gesture = match gesture {
+            Gesture::Press { pressed, start, at, touch, shift } => {
+                if (view - start).hypot() <= Self::slop(touch) {
+                    self.gesture = Some(Gesture::Press { pressed, start, at, touch, shift });
+                    return;
+                }
+                let begun = match pressed {
+                    Pressed::Card(id) => {
+                        let ids: Vec<String> = match self.selected.contains(&id) {
+                            true => std::iter::once(id.clone())
+                                .chain(self.selected.iter().filter(|other| **other != id).cloned())
+                                .collect(),
+                            false => vec![id],
+                        };
+                        let from = self.world_of(start);
+                        let grabs =
+                            ids.iter().filter_map(|id| self.card(id)).map(|card| card.at.value() - from).collect();
+                        let shake = Shake { last: start, heading: None, stroke: 0.0, turns: Vec::new(), done: false };
+                        Gesture::Drag { ids, grabs, before: self.snapshot(), moved: false, shake }
+                    }
+                    Pressed::Link(_) | Pressed::Background => Gesture::Pan { last: start },
+                };
+                self.gesture = Some(begun);
+                return self.drag(view);
+            }
+            Gesture::Pan { last } => {
+                self.pan_by(view - last);
+                Gesture::Pan { last: view }
+            }
+            Gesture::Drag { ids, grabs, before, mut shake, .. } => {
+                for (id, grab) in ids.iter().zip(&grabs) {
+                    let at = world + *grab;
+                    if let Some(card) = self.card_mut(id) {
+                        card.at.set(at);
+                    }
+                }
+                if self.shaken(&mut shake, view) && self.unlink_server(&ids[0].clone(), Some(Haptic::Cut)) {
+                    self.undo.pop();
+                }
+                Gesture::Drag { ids, grabs, before, moved: true, shake }
+            }
+            Gesture::Marquee { start, base, .. } => {
+                let rect = Rect::from_points(start, world);
+                self.selected = base.clone();
+                for card in &self.cards {
+                    if card.shape(0.0).rect().intersect(rect).area() > 0.0 || card.shape(0.0).rect().contains(world) {
+                        self.selected.insert(card.server.id.clone());
+                    }
+                }
+                Gesture::Marquee { start, current: world, base }
+            }
+            Gesture::Connect { sources, mut end, target, .. } => {
+                let next = self.connect_target(world, &sources, target.as_ref());
+                if next.is_some() && next != target {
+                    self.out.haptic = Some(Haptic::Snap);
+                }
+                end.to(world);
+                Gesture::Connect { sources, pointer: world, end, target: next }
+            }
+            Gesture::Reconnect { dir, input, start, moved, mut end, target, .. } => {
+                let moved = moved || (view - start).hypot() > SLOP;
+                let anchor = if input { dir.0.clone() } else { dir.1.clone() };
+                let next = if moved { self.snap_target(world, std::slice::from_ref(&anchor)) } else { None };
+                if next.is_some() && next != target {
+                    self.out.haptic = Some(Haptic::Snap);
+                }
+                end.to(world);
+                Gesture::Reconnect { dir, input, start, moved, pointer: world, end, target: next }
+            }
+            Gesture::Cut { mut trail, mut lit, start, moved, menu } => {
+                let last = trail.last().copied().unwrap_or(world);
+                if (world - last).hypot() * zoom >= 2.0 {
+                    for line in self.lines() {
+                        if line.route.crosses(last, world) {
+                            lit.insert(line.dir());
+                        }
+                    }
+                    trail.push(world);
+                }
+                let moved = moved || (view - start).hypot() > SLOP;
+                Gesture::Cut { trail, lit, start, moved, menu }
+            }
+            Gesture::Spent => Gesture::Spent,
+        };
+        self.gesture = Some(gesture);
+    }
+
+    /// Counts the drag's turns: three within 600 ms of strokes long enough is a shake, once.
+    fn shaken(&self, shake: &mut Shake, view: Point) -> bool {
+        let step = view - shake.last;
+        shake.last = view;
+        let length = step.hypot();
+        if shake.done || length < 0.5 {
+            return false;
+        }
+        let way = step / length;
+        match shake.heading {
+            Some(heading) if heading.dot(way) < -0.3 => {
+                if shake.stroke >= SHAKE_STROKE {
+                    shake.turns.push(self.time);
+                }
+                shake.heading = Some(way);
+                shake.stroke = length;
+            }
+            Some(heading) => {
+                shake.heading = Some((heading * shake.stroke + step).normalize());
+                shake.stroke += length;
+            }
+            None => (shake.heading, shake.stroke) = (Some(way), length),
+        }
+        let now = self.time;
+        shake.turns.retain(|at| now - at <= SHAKE_WINDOW);
+        if shake.turns.len() < SHAKE_TURNS {
+            return false;
+        }
+        shake.done = true;
+        true
+    }
+
+    fn up(&mut self, view: Point) {
+        self.drag(view);
+        let Some(gesture) = self.gesture.take() else { return };
+        match gesture {
+            Gesture::Press { pressed: Pressed::Card(id), shift, touch, .. } => {
+                self.selected_link = None;
+                if shift || (touch && self.tool == Tool::Select) {
+                    if !self.selected.remove(&id) {
+                        self.selected.insert(id);
+                    }
+                } else {
+                    self.selected = BTreeSet::from([id]);
+                }
+            }
+            Gesture::Press { pressed: Pressed::Link(dir), .. } => {
+                self.selected.clear();
+                self.selected_link = Some(dir);
+            }
+            Gesture::Press { pressed: Pressed::Background, .. } => {
+                self.selected.clear();
+                self.selected_link = None;
+            }
+            Gesture::Drag { before, moved: true, .. } => {
+                let after = self.snapshot();
+                if after != before {
+                    self.fitted = false;
+                    self.out.map |= after.positions != before.positions;
+                    self.record(before);
+                }
+            }
+            Gesture::Connect { sources, target: Some(Target { card, one_way: false }), .. } => {
+                self.link(&sources, &card);
+            }
+            Gesture::Connect { sources, target: Some(Target { card, one_way: true }), .. } => {
+                self.link_one_way(&sources, &card);
+            }
+            Gesture::Connect { sources, end, .. } => self.retract_to(sources, end),
+            Gesture::Reconnect { dir, moved: false, .. } => {
+                self.selected.clear();
+                self.selected_link = Some(dir);
+            }
+            Gesture::Reconnect { dir, input, target, .. } => self.move_end(&dir, input, target),
+            Gesture::Cut { lit, trail, moved, menu, start } => {
+                self.trail = Some((trail, self.time));
+                if !moved && menu {
+                    let hit = self.hit(start, false);
+                    self.out.menu = Some(self.menu(&hit, start));
+                } else if !lit.is_empty() {
+                    let count = lit.len();
+                    self.remove_where(|dir| lit.contains(dir), |_| text::count_links("Cut", count), Some(Haptic::Cut));
+                }
+            }
+            Gesture::Pan { .. } | Gesture::Marquee { .. } | Gesture::Drag { .. } | Gesture::Spent => {}
+        }
+    }
+
+    fn retract_to(&mut self, sources: Vec<String>, mut end: Spring2) {
+        let Some(card) = sources.first().and_then(|id| self.card(id)) else { return };
+        end.to(geometry::border_point(&card.shape(0.0), end.value()));
+        self.retract = Some(Retract { sources, end });
+    }
+
+    /// The `input` end (or output end) of `dir` dropped on `target`, or on the background.
+    fn move_end(&mut self, dir: &Dir, input: bool, target: Option<String>) {
+        let mut next = self.links.clone();
+        if !next.remove(dir) {
+            return;
+        }
+        let Some(target) = target else {
+            let toast = format!("{} no longer commands {}", self.name(&dir.0), self.name(&dir.1));
+            self.commit_links(next, Some(toast), None, false);
+            return;
+        };
+        let moved = if input { (dir.0.clone(), target) } else { (target, dir.1.clone()) };
+        if moved == *dir || moved.0 == moved.1 {
+            return;
+        }
+        let toast = text::linked(&self.name(&moved.0), &self.name(&moved.1), false);
+        next.insert(moved.clone());
+        if self.commit_links(next, Some(toast), Some(Haptic::Link), false) {
+            self.selected_link = Some(moved);
+        }
+    }
+
+    fn cancel(&mut self) {
+        match self.gesture.take() {
+            Some(Gesture::Drag { before, .. }) => {
+                for card in &mut self.cards {
+                    if let Some(at) = before.positions.get(&card.server.id) {
+                        card.at.to(*at);
+                    }
+                }
+                if before.links != self.links {
+                    self.record(before);
+                }
+            }
+            Some(Gesture::Connect { sources, end, .. }) => self.retract_to(sources, end),
+            _ => {}
+        }
+        self.settle_lights();
+    }
+
+    /// Lifts the card under the pointer and rings the one a line snaps to.
+    fn settle_lights(&mut self) {
+        let lifted = match (&self.gesture, &self.hover) {
+            (Some(Gesture::Drag { ids, .. }), _) => ids.clone(),
+            (None, Some(Hit::Card(id) | Hit::Handle { card: id })) => vec![id.clone()],
+            _ => Vec::new(),
+        };
+        let ringed = match (&self.gesture, &self.keyboard) {
+            (Some(Gesture::Connect { target, .. }), _) => target.as_ref().map(|target| target.card.clone()),
+            (Some(Gesture::Reconnect { target, .. }), _) => target.clone(),
+            (_, Some(KeyLink { to, .. })) => to.clone(),
+            _ => None,
+        };
+        for card in &mut self.cards {
+            let id = &card.server.id;
+            card.lift.to(if lifted.contains(id) { 1.0 } else { 0.0 });
+            card.ring.to(if ringed.as_ref() == Some(id) { 1.0 } else { 0.0 });
+        }
+    }
+
+    // Scrolling, pinching, keys.
+
+    /// Scrolled by (`dx`, `dy`), how far the content moves; with ⌘ (or Ctrl), zooms about the pointer.
+    pub fn scroll(&mut self, at: Point, delta: Vec2, modifiers: Modifiers) {
+        if modifiers.cmd || modifiers.ctrl {
+            return self.zoom_at(at, (delta.y * 0.01).exp());
+        }
+        self.pan_by(delta);
+    }
+
+    pub fn pinch(&mut self, at: Point, scale: f64, delta: Vec2) {
+        if scale > 0.0 {
+            self.zoom_at(at, scale);
+        }
+        self.pan_by(delta);
+    }
+
+    pub fn key(&mut self, key: &str, modifiers: Modifiers, down: bool) {
+        self.out.handled = true;
+        if key == "space" {
+            self.space = down;
+            return;
+        }
+        if !down {
+            self.out.handled = false;
+            return;
+        }
+        match (key, modifiers.cmd, modifiers.shift) {
+            ("z", true, false) => self.undo(),
+            ("z", true, true) => self.redo(),
+            ("a", true, _) => self.select_all(),
+            ("0", true, _) => self.zoom_to(1.0),
+            ("=" | "+", true, _) => self.zoom_to(self.zoom.target * ZOOM_STEP),
+            ("-", true, _) => self.zoom_to(self.zoom.target / ZOOM_STEP),
+            ("f", false, _) => self.fit(true),
+            ("delete" | "backspace", false, _) => self.delete(),
+            ("escape", _, _) => self.escape(),
+            ("tab", false, shift) => self.focus_step(if shift { -1 } else { 1 }),
+            ("left", false, _) => self.arrow(Vec2::new(-1.0, 0.0)),
+            ("right", false, _) => self.arrow(Vec2::new(1.0, 0.0)),
+            ("up", false, _) => self.arrow(Vec2::new(0.0, -1.0)),
+            ("down", false, _) => self.arrow(Vec2::new(0.0, 1.0)),
+            ("return" | "enter", false, _) => self.enter(),
+            _ => self.out.handled = false,
+        }
+        self.settle_lights();
+    }
+
+    fn select_all(&mut self) {
+        self.selected = self.cards.iter().map(|card| card.server.id.clone()).collect();
+        self.selected_link = None;
+    }
+
+    fn delete(&mut self) {
+        if let Some(dir) = self.selected_link.clone() {
+            let toast = format!("{} no longer commands {}", self.name(&dir.0), self.name(&dir.1));
+            self.remove_where(|way| *way == dir, |_| toast, None);
+            return;
+        }
+        if self.selected.is_empty() {
+            self.out.handled = false;
+            return;
+        }
+        let selected = self.selected.clone();
+        let remove = |(from, to): &Dir| selected.contains(from) || selected.contains(to);
+        self.remove_where(remove, |count| text::count_links("Removed", count), None);
+    }
+
+    fn escape(&mut self) {
+        if self.keyboard.take().is_some() {
+            return;
+        }
+        if self.gesture.is_some() {
+            return self.cancel();
+        }
+        if self.tool != Tool::Pointer {
+            self.tool = Tool::Pointer;
+            return;
+        }
+        if self.selected.is_empty() && self.selected_link.is_none() && self.focus.is_none() {
+            self.out.handled = false;
+        }
+        self.selected.clear();
+        (self.selected_link, self.focus) = (None, None);
+    }
+
+    fn focus_step(&mut self, by: isize) {
+        let count = self.cards.len() as isize;
+        if count == 0 {
+            return;
+        }
+        let next = match self.focus.as_deref().map(|id| self.index(id)) {
+            Some(index) if index != usize::MAX => (index as isize + by).rem_euclid(count),
+            _ if by < 0 => count - 1,
+            _ => 0,
+        };
+        self.focus = Some(self.cards[next as usize].server.id.clone());
+        self.keyboard = None;
+    }
+
+    /// The nearest card from `from` the way `way` points, not `except`.
+    fn toward(&self, from: &str, way: Vec2, except: &[&str], linkable: bool) -> Option<String> {
+        let origin = self.card(from)?.at.target();
+        self.cards
+            .iter()
+            .filter(|card| card.server.id != from && !except.contains(&card.server.id.as_str()))
+            .filter(|card| !linkable || card.linkable())
+            .filter_map(|card| {
+                let to = card.at.target() - origin;
+                let along = to.dot(way);
+                (along > 1e-6).then(|| (along + 2.0 * to.cross(way).abs(), card.server.id.clone()))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id)| id)
+    }
+
+    fn arrow(&mut self, way: Vec2) {
+        if let Some(KeyLink { from, to }) = &self.keyboard {
+            let at = to.clone().unwrap_or_else(|| from.clone());
+            let next = self.toward(&at, way, &[from.as_str()], true);
+            if let (Some(next), Some(keyboard)) = (next, self.keyboard.as_mut()) {
+                keyboard.to = Some(next);
+            }
+            return;
+        }
+        let Some(focus) = self.focus.clone() else { return self.focus_step(1) };
+        if let Some(next) = self.toward(&focus, way, &[], false) {
+            self.focus = Some(next);
+        }
+    }
+
+    fn enter(&mut self) {
+        if let Some(KeyLink { from, to }) = self.keyboard.take() {
+            if let Some(to) = to {
+                self.link(&[from], &to);
+            }
+            return;
+        }
+        let Some(from) = self.focus.clone().filter(|id| self.linkable(id)) else {
+            self.out.handled = false;
+            return;
+        };
+        let origin = self.card(&from).map(|card| card.at.target()).unwrap_or_default();
+        let to = self
+            .cards
+            .iter()
+            .filter(|card| card.server.id != from && card.linkable())
+            .min_by(|a, b| (a.at.target() - origin).hypot2().total_cmp(&(b.at.target() - origin).hypot2()))
+            .map(|card| card.server.id.clone());
+        self.keyboard = Some(KeyLink { from, to });
+    }
+
+    // Commands.
+
+    pub fn command(&mut self, command: Command) {
+        match command {
+            Command::LinkAll => {
+                let ids: Vec<String> = self.cards.iter().map(|card| card.server.id.clone()).collect();
+                self.link_among(&ids, "Linked every server".to_owned());
+            }
+            Command::UnlinkAll => {
+                self.remove_where(|_| true, |_| "Removed every link".to_owned(), None);
+            }
+            Command::LinkSelected => {
+                let ids: Vec<String> = self.selected.iter().cloned().collect();
+                let toast = format!("Linked {} servers", ids.iter().filter(|id| self.linkable(id)).count());
+                self.link_among(&ids, toast);
+            }
+            Command::Arrange => self.arrange(),
+            Command::ZoomIn => self.zoom_to(self.zoom.target * ZOOM_STEP),
+            Command::ZoomOut => self.zoom_to(self.zoom.target / ZOOM_STEP),
+            Command::ZoomReset => self.zoom_to(1.0),
+            Command::Fit => self.fit(true),
+            Command::Undo => self.undo(),
+            Command::Redo => self.redo(),
+            Command::SelectAll => self.select_all(),
+            Command::Clear => {
+                self.selected.clear();
+                (self.selected_link, self.keyboard) = (None, None);
+            }
+            Command::DismissToast => self.toast = None,
+            Command::Tool { tool } => self.tool = if self.tool == tool { Tool::Pointer } else { tool },
+            Command::SetDirection { a, b, direction } => self.set_direction(&a, &b, direction),
+            Command::RemoveLink { a, b } => self.remove_pair(&a, &b),
+            Command::SelectLink { a, b } => {
+                let way = [(a.clone(), b.clone()), (b, a)].into_iter().find(|way| self.links.contains(way));
+                if let Some(way) = way {
+                    self.selected.clear();
+                    self.selected_link = Some(way);
+                }
+            }
+            Command::LinkTo { from, to } => {
+                self.link(&[from], &to);
+            }
+            Command::LinkToAll { server } => {
+                let others: Vec<String> = self
+                    .cards
+                    .iter()
+                    .filter(|card| card.server.id != server)
+                    .map(|card| card.server.id.clone())
+                    .collect();
+                let mut next = self.links.clone();
+                if self.linkable(&server) {
+                    for other in others.iter().filter(|other| self.linkable(other)) {
+                        next.insert((server.clone(), other.clone()));
+                        next.insert((other.clone(), server.clone()));
+                    }
+                }
+                let toast = format!("Linked {} to every server", self.name(&server));
+                self.commit_links(next, Some(toast), Some(Haptic::Link), true);
+            }
+            Command::UnlinkServer { server } => {
+                self.unlink_server(&server, None);
+            }
+            Command::ServerSettings { server } => self.out.open_server = Some(server),
+            Command::Focus { server } => {
+                if self.card(&server).is_some() {
+                    self.focus = Some(server);
+                }
+            }
+        }
+        self.settle_lights();
+    }
+
+    fn arrange(&mut self) {
+        let before = self.snapshot();
+        let points = canvas_layout(self);
+        for (card, point) in self.cards.iter_mut().zip(points) {
+            card.at.to(point);
+        }
+        if self.snapshot().positions == before.positions {
+            return self.fit(true);
+        }
+        self.record(before);
+        self.out.map = true;
+        self.fit(true);
+    }
+
+    // What the frame shows beside the scene.
+
+    pub fn menu(&self, hit: &Hit, at: Point) -> Menu {
+        let items = match hit {
+            Hit::Card(id) | Hit::Handle { card: id } => self.card_menu(id),
+            Hit::Link((a, b)) | Hit::End { dir: (a, b), .. } => self.link_menu(a, b),
+            Hit::Background => vec![
+                MenuItem::new("Link all", Command::LinkAll).with("link"),
+                MenuItem::new("Arrange", Command::Arrange).with("layout-grid"),
+                MenuItem::new("Fit", Command::Fit).with("maximize"),
+            ],
+        };
+        Menu { x: at.x, y: at.y, items }
+    }
+
+    fn card_menu(&self, id: &str) -> Vec<MenuItem> {
+        let linkable = self.linkable(id);
+        let others: Vec<MenuItem> = self
+            .cards
+            .iter()
+            .filter(|card| card.server.id != id && card.linkable())
+            .map(|card| {
+                let other = &card.server.id;
+                let both = self.has(id, other) && self.has(other, id);
+                MenuItem {
+                    checked: both,
+                    disabled: both || !linkable,
+                    ..MenuItem::new(
+                        card.server.name.clone(),
+                        Command::LinkTo { from: id.to_owned(), to: other.clone() },
+                    )
+                }
+            })
+            .collect();
+        let linked = self.links.iter().any(|(from, to)| from == id || to == id);
+        vec![
+            MenuItem {
+                disabled: !linkable || others.is_empty(),
+                ..MenuItem::new("Link to all", Command::LinkToAll { server: id.to_owned() }).with("link")
+            },
+            MenuItem {
+                title: "Link to".to_owned(),
+                symbol: Some("link-2"),
+                disabled: !linkable || others.is_empty(),
+                children: others,
+                ..MenuItem::default()
+            },
+            MenuItem {
+                disabled: !linked,
+                destructive: true,
+                ..MenuItem::new("Unlink all", Command::UnlinkServer { server: id.to_owned() }).with("unlink")
+            },
+            MenuItem::separator(),
+            MenuItem::new("Server settings", Command::ServerSettings { server: id.to_owned() }).with("settings"),
+        ]
+    }
+
+    /// The pair's ends in the order the servers came in.
+    fn ordered(&self, a: &str, b: &str) -> (String, String) {
+        if self.index(a) <= self.index(b) { (a.to_owned(), b.to_owned()) } else { (b.to_owned(), a.to_owned()) }
+    }
+
+    fn choices(&self, a: &str, b: &str) -> Vec<Choice> {
+        let (name_a, name_b) = (self.name(a), self.name(b));
+        [
+            (Direction::AToB, format!("Only {name_a} commands {name_b}")),
+            (Direction::Both, "Both ways".to_owned()),
+            (Direction::BToA, format!("Only {name_b} commands {name_a}")),
+        ]
+        .into_iter()
+        .map(|(direction, title)| Choice {
+            direction,
+            title,
+            command: Command::SetDirection { a: a.to_owned(), b: b.to_owned(), direction },
+        })
+        .collect()
+    }
+
+    fn link_menu(&self, a: &str, b: &str) -> Vec<MenuItem> {
+        let (a, b) = self.ordered(a, b);
+        let current = self.direction(&a, &b);
+        let mut items: Vec<MenuItem> = self
+            .choices(&a, &b)
+            .into_iter()
+            .map(|choice| {
+                let symbol = match choice.direction {
+                    Direction::AToB => "arrow-right",
+                    Direction::Both => "arrow-right-left",
+                    _ => "arrow-left",
+                };
+                MenuItem {
+                    checked: choice.direction == current,
+                    ..MenuItem::new(choice.title, choice.command).with(symbol)
+                }
+            })
+            .collect();
+        items.push(MenuItem::separator());
+        let remove = MenuItem::new("Remove link", Command::RemoveLink { a, b }).with("unlink");
+        items.push(MenuItem { destructive: true, ..remove });
+        items
+    }
+
+    /// What the agents of `from` do on `to` now: agents, calls, last used.
+    fn activity_of(&self, from: &str, to: &str) -> (u32, u32, Option<f64>) {
+        self.activity.iter().filter(|activity| activity.from == from && activity.to == to).fold(
+            (0, 0, None),
+            |(agents, calls, last), activity| {
+                let last = match (last, activity.last_used_at) {
+                    (Some(x), Some(y)) => Some(f64::max(x, y)),
+                    (x, y) => x.or(y),
+                };
+                (agents + activity.agents, calls + activity.calls, last)
+            },
+        )
+    }
+
+    /// Whether the line from `from` to `to` is in use now, and how many agents (or else calls) use it.
+    pub fn in_use(&self, from: &str, to: &str) -> bool {
+        let (agents, calls, _) = self.activity_of(from, to);
+        (agents > 0 || calls > 0) && self.has(from, to)
+    }
+
+    fn link_tip(&self, from: &str, to: &str) -> String {
+        let (agents, _, last) = self.activity_of(from, to);
+        let mut parts = vec![text::commands(&self.name(from), &self.name(to), true, false)];
+        if agents > 0 {
+            parts.push(format!("{} now", text::agents(agents)));
+        }
+        if let Some(last) = last {
+            parts.push(format!("last used {}", text::ago(self.now - last)));
+        }
+        parts.join(" · ")
+    }
+
+    fn tip(&self) -> Option<TipView> {
+        if self.gesture.is_some() {
+            return None;
+        }
+        let pointer = self.pointer?;
+        let text = match self.hover.as_ref()? {
+            Hit::Handle { .. } => "Drag to another server to link them".to_owned(),
+            _ if self.selected_link.is_some() => return None,
+            Hit::Link((from, to)) => self.link_tip(from, to),
+            Hit::End { dir: (from, to), input: true } => {
+                format!("Drag to let {} command another server instead of {}", self.name(from), self.name(to))
+            }
+            Hit::End { dir: (from, to), input: false } => {
+                format!("Drag to let another server command {} instead of {}", self.name(to), self.name(from))
+            }
+            _ => return None,
+        };
+        let at = self.tip_place(pointer, &text);
+        Some(TipView { x: at.x, y: at.y, text })
+    }
+
+    /// Where a tip with `text` goes beside `pointer`, its top left corner: below and right of it,
+    /// else below and left, above and right, above and left, further below or above step by step
+    /// and slid sideways into the view, the first spot clear of every card and inside the view's
+    /// free part; else below and right, kept inside.
+    fn tip_place(&self, pointer: Point, text: &str) -> Point {
+        let size = Vec2::new(text::width(text, TIP_SIZE, false) + 2.0 * TIP_PADDING, TIP_HEIGHT);
+        let area = self.area();
+        let cards: Vec<Rect> = self
+            .cards
+            .iter()
+            .map(|card| {
+                let rect = card.shape(0.0).rect();
+                Rect::from_points(self.view_of(rect.origin()), self.view_of(Point::new(rect.x1, rect.y1)))
+                    .inflate(4.0, 4.0)
+            })
+            .collect();
+        let clear = |tip: Rect| {
+            tip.x0 >= area.x0
+                && tip.y0 >= area.y0
+                && tip.x1 <= area.x1
+                && tip.y1 <= area.y1
+                && cards.iter().all(|card| card.intersect(tip).area() <= 0.0)
+        };
+        let inside = |x: f64| x.min(area.x1 - size.x).max(area.x0);
+        for step in 0..8 {
+            let out = step as f64 * 16.0;
+            let (right, left) = (inside(pointer.x + TIP_AWAY.x), inside(pointer.x - TIP_AWAY.x - size.x));
+            let (below, above) = (pointer.y + TIP_AWAY.y + out, pointer.y - TIP_AWAY.y - out - size.y);
+            for corner in
+                [Point::new(right, below), Point::new(left, below), Point::new(right, above), Point::new(left, above)]
+            {
+                if clear(Rect::from_origin_size(corner, size.to_size())) {
+                    return corner;
+                }
+            }
+        }
+        let x = (pointer.x + TIP_AWAY.x).min(area.x1 - size.x).max(area.x0);
+        let y = (pointer.y + TIP_AWAY.y).min(area.y1 - size.y).max(area.y0);
+        Point::new(x, y)
+    }
+
+    fn cursor(&self) -> Cursor {
+        match &self.gesture {
+            Some(Gesture::Pan { .. } | Gesture::Drag { .. }) => return Cursor::Grabbing,
+            Some(
+                Gesture::Connect { .. }
+                | Gesture::Reconnect { moved: true, .. }
+                | Gesture::Cut { .. }
+                | Gesture::Marquee { .. },
+            ) => {
+                return Cursor::Crosshair;
+            }
+            Some(Gesture::Press { pressed: Pressed::Card(_), .. }) => return Cursor::Grab,
+            _ => {}
+        }
+        if self.space {
+            return Cursor::Grab;
+        }
+        if self.tool == Tool::Cut {
+            return Cursor::Crosshair;
+        }
+        match &self.hover {
+            Some(Hit::Handle { .. }) => Cursor::Crosshair,
+            Some(Hit::End { .. } | Hit::Link(_)) => Cursor::Pointer,
+            Some(Hit::Card(id)) if !self.linkable(id) => Cursor::Default,
+            Some(Hit::Card(_)) => Cursor::Grab,
+            _ => Cursor::Default,
+        }
+    }
+
+    fn toolbar(&self, lines: &[Line]) -> Toolbar {
+        let item = |command: Command, title: &str, symbol: &'static str, enabled: bool, group: u8| ToolbarItem {
+            command,
+            title: title.to_owned(),
+            symbol,
+            enabled,
+            selected: None,
+            group,
+        };
+        let linkable: Vec<&Card> = self.cards.iter().filter(|card| card.linkable()).collect();
+        let pairs = linkable.len() * linkable.len().saturating_sub(1);
+        let mut items = Vec::new();
+        let selected = self.selected.iter().filter(|id| self.linkable(id)).count();
+        if selected >= 2 {
+            items.push(item(Command::LinkSelected, "Link selected", "link-2", true, 0));
+        }
+        items.push(item(Command::LinkAll, "Link all", "link", self.links.len() < pairs, 0));
+        items.push(item(Command::UnlinkAll, "Unlink all", "unlink", !self.links.is_empty(), 0));
+        items.push(item(Command::Arrange, "Arrange", "layout-grid", self.cards.len() >= 2, 0));
+        if !self.touch {
+            items.push(item(Command::ZoomOut, "Zoom out", "zoom-out", self.zoom.target > ZOOM_MIN + 1e-6, 1));
+            items.push(item(Command::ZoomIn, "Zoom in", "zoom-in", self.zoom.target < ZOOM_MAX - 1e-6, 1));
+        }
+        items.push(item(Command::Fit, "Fit", "maximize", !self.cards.is_empty(), 1));
+        if self.touch {
+            for (tool, title, symbol) in
+                [(Tool::Cut, "Cut links", "scissors"), (Tool::Select, "Select", "square-dashed-mouse-pointer")]
+            {
+                let toggle = item(Command::Tool { tool }, title, symbol, true, 2);
+                items.push(ToolbarItem { selected: Some(self.tool == tool), ..toggle });
+            }
+        }
+        items.push(item(Command::Undo, "Undo", "undo-2", !self.undo.is_empty(), 3));
+        items.push(item(Command::Redo, "Redo", "redo-2", !self.redo.is_empty(), 3));
+        let link = self.selected_link.as_ref().filter(|_| self.gesture.is_none()).and_then(|(a, b)| {
+            let line = lines.iter().find(|line| line.from == *a && line.to == *b)?;
+            let at = self.link_bar_point(&line.route);
+            let (a, b) = self.ordered(a, b);
+            Some(LinkBar {
+                a_name: self.name(&a),
+                b_name: self.name(&b),
+                direction: self.direction(&a, &b),
+                choices: self.choices(&a, &b),
+                remove: Command::RemoveLink { a: a.clone(), b: b.clone() },
+                a,
+                b,
+                x: at.x,
+                y: at.y,
+            })
+        });
+        Toolbar { items, link }
+    }
+
+    /// Where the selected link's bar is centred: beside the link's middle, clear of it: above or
+    /// below a link that runs across, right or left of one that runs up and down, then the other
+    /// two, further out while every spot covers a card or leaves the view; else the spot that
+    /// covers least, kept inside the view.
+    fn link_bar_point(&self, route: &Route) -> Point {
+        let area = self.area();
+        let half = LINK_BAR / 2.0;
+        let (middle, way) = route.middle();
+        let middle = self.view_of(middle);
+        let centred = |value: f64, low: f64, high: f64| match high - low > 0.0 {
+            true => value.clamp(low, high),
+            false => (low + high) / 2.0,
+        };
+        let x = centred(middle.x, area.x0 + half.x, area.x1 - half.x);
+        let y = centred(middle.y, area.y0 + half.y, area.y1 - half.y);
+        let samples: Vec<Point> =
+            (0..=32).map(|i| self.view_of(route.point(i as f64 / 32.0))).chain([middle]).collect();
+        let across: Vec<f64> = samples.iter().filter(|p| (p.x - x).abs() <= half.x).map(|p| p.y).collect();
+        let down: Vec<f64> = samples.iter().filter(|p| (p.y - y).abs() <= half.y).map(|p| p.x).collect();
+        let least = |values: &[f64]| values.iter().copied().fold(f64::MAX, f64::min);
+        let most = |values: &[f64]| values.iter().copied().fold(f64::MIN, f64::max);
+        let (top, bottom, left, right) = (least(&across), most(&across), least(&down), most(&down));
+        let reach = LINK_BAR_CLEARANCE;
+        let spot = |side: usize, out: f64| match side {
+            0 => Point::new(x, top - reach - half.y - out),
+            1 => Point::new(x, bottom + reach + half.y + out),
+            2 => Point::new(right + reach + half.x + out, y),
+            _ => Point::new(left - reach - half.x - out, y),
+        };
+        let sides = if way.y.abs() > way.x.abs() { [2, 3, 0, 1] } else { [0, 1, 2, 3] };
+        let cards: Vec<Rect> = self
+            .cards
+            .iter()
+            .map(|card| {
+                let rect = card.shape(0.0).rect();
+                Rect::from_points(self.view_of(rect.origin()), self.view_of(Point::new(rect.x1, rect.y1)))
+                    .inflate(reach, reach)
+            })
+            .collect();
+        let inside = area.inset(-reach);
+        let covered = |at: Point| {
+            let bar = Rect::from_center_size(at, LINK_BAR.to_size());
+            let outside = bar.area() - bar.intersect(inside).area();
+            outside + cards.iter().map(|card| card.intersect(bar).area()).sum::<f64>()
+        };
+        let mut best = (f64::MAX, Point::new(x, y));
+        for step in 0..12 {
+            for side in sides {
+                let at = spot(side, step as f64 * 24.0);
+                let cover = covered(at);
+                if cover <= 0.0 {
+                    return at;
+                }
+                if cover < best.0 {
+                    best = (cover, at);
+                }
+            }
+        }
+        let at = best.1;
+        Point::new(centred(at.x, area.x0 + half.x, area.x1 - half.x), centred(at.y, area.y0 + half.y, area.y1 - half.y))
+    }
+
+    fn accessibility(&self, lines: &[Line]) -> Vec<Element> {
+        let zoom = self.zoom.value;
+        let frame = |rect: Rect| {
+            let origin = self.view_of(rect.origin());
+            [origin.x, origin.y, rect.width() * zoom, rect.height() * zoom]
+        };
+        let mut elements: Vec<Element> = self
+            .cards
+            .iter()
+            .map(|card| {
+                let id = &card.server.id;
+                let mut actions: Vec<Action> = self
+                    .cards
+                    .iter()
+                    .filter(|other| other.server.id != *id && other.linkable() && card.linkable())
+                    .filter(|other| !(self.has(id, &other.server.id) && self.has(&other.server.id, id)))
+                    .map(|other| Action {
+                        title: format!("Link to {}", other.server.name),
+                        command: Command::LinkTo { from: id.clone(), to: other.server.id.clone() },
+                    })
+                    .collect();
+                if self.links.iter().any(|(from, to)| from == id || to == id) {
+                    actions.push(Action {
+                        title: "Unlink all".to_owned(),
+                        command: Command::UnlinkServer { server: id.clone() },
+                    });
+                }
+                Element {
+                    id: format!("server:{id}"),
+                    label: card.server.name.clone(),
+                    value: self.status(card),
+                    frame: frame(card.shape(0.0).rect()),
+                    actions,
+                }
+            })
+            .collect();
+        for line in lines {
+            let (from, to) = line.dir();
+            let (a, b) = self.ordered(&from, &to);
+            let other_way = match self.has(&to, &from) {
+                true => Action {
+                    title: "Make one way".to_owned(),
+                    command: Command::SetDirection {
+                        a: a.clone(),
+                        b: b.clone(),
+                        direction: if a == from { Direction::AToB } else { Direction::BToA },
+                    },
+                },
+                false => Action {
+                    title: "Make two ways".to_owned(),
+                    command: Command::SetDirection { a: a.clone(), b: b.clone(), direction: Direction::Both },
+                },
+            };
+            let remove = match self.has(&to, &from) {
+                true => Command::SetDirection {
+                    a: a.clone(),
+                    b: b.clone(),
+                    direction: if a == to { Direction::AToB } else { Direction::BToA },
+                },
+                false => Command::RemoveLink { a: a.clone(), b: b.clone() },
+            };
+            elements.push(Element {
+                id: format!("link:{from}:{to}"),
+                label: text::commands(&self.name(&from), &self.name(&to), true, false),
+                value: self.link_tip(&from, &to),
+                frame: frame(line.route.bounds()),
+                actions: vec![other_way, Action { title: "Remove link".to_owned(), command: remove }],
+            });
+        }
+        elements
+    }
+
+    pub fn status(&self, card: &Card) -> String {
+        let server = &card.server;
+        let offline_for = server.offline_since.map(|since| (self.now - since).max(0.0));
+        text::status(server.capable, server.online, server.agents, offline_for)
+    }
+
+    pub fn pairs(&self) -> Vec<PairRow> {
+        let linkable: Vec<&Card> = self.cards.iter().filter(|card| card.linkable()).collect();
+        let mut rows = Vec::new();
+        for (i, a) in linkable.iter().enumerate() {
+            for b in &linkable[i + 1..] {
+                let (a_id, b_id) = (&a.server.id, &b.server.id);
+                let (a_to_b, b_to_a) = (self.in_use(a_id, b_id), self.in_use(b_id, a_id));
+                rows.push(PairRow {
+                    a: a_id.clone(),
+                    b: b_id.clone(),
+                    a_name: a.server.name.clone(),
+                    b_name: b.server.name.clone(),
+                    direction: self.direction(a_id, b_id),
+                    in_use: a_to_b || b_to_a,
+                });
+            }
+        }
+        rows
+    }
+
+    pub fn hint(&self) -> Option<Hint> {
+        if self.cards.len() < 2 {
+            return Some(Hint { text: "Add another server to link them".to_owned(), empty: true });
+        }
+        if self.cards.iter().filter(|card| card.linkable()).count() < 2 {
+            return Some(Hint { text: "Update your servers to link them".to_owned(), empty: false });
+        }
+        let busy = !matches!(self.gesture, None | Some(Gesture::Press { .. }));
+        (self.links.is_empty() && !busy).then(|| Hint {
+            text: "Drag from one server to another to let their agents command each other".to_owned(),
+            empty: false,
+        })
+    }
+
+    /// The two cards the ghost arc runs between while nothing is linked.
+    pub fn ghost(&self) -> Option<(&Card, &Card)> {
+        if !self.links.is_empty() || self.gesture.is_some() || self.keyboard.is_some() {
+            return None;
+        }
+        let mut linkable = self.cards.iter().filter(|card| card.linkable());
+        Some((linkable.next()?, linkable.next()?))
+    }
+
+    fn animating(&self) -> bool {
+        let springs = self.pan.moving()
+            || self.zoom.moving()
+            || self.cards.iter().any(|card| card.at.moving() || card.lift.moving() || card.ring.moving());
+        let gesture = match &self.gesture {
+            Some(Gesture::Connect { end, .. } | Gesture::Reconnect { end, .. }) => end.moving(),
+            Some(Gesture::Press { touch: true, .. }) => true,
+            _ => false,
+        };
+        let pulsing = self.cards.iter().any(|card| card.server.online && card.server.agents > 0);
+        let dots =
+            !self.reduce_motion && (!self.links.is_empty() || matches!(self.gesture, Some(Gesture::Connect { .. })));
+        springs
+            || gesture
+            || pulsing
+            || dots
+            || self.ghost().is_some()
+            || !self.draws.is_empty()
+            || !self.fades.is_empty()
+            || self.retract.is_some()
+            || self.trail.is_some()
+    }
+
+    fn changes(&mut self) -> Option<Changes> {
+        let out = &mut self.out;
+        if !out.links && !out.map {
+            return None;
+        }
+        let links = std::mem::take(&mut out.links)
+            .then(|| self.links.iter().map(|(from, to)| ServerLink { from: from.clone(), to: to.clone() }).collect());
+        let map = std::mem::take(&mut out.map).then(|| {
+            self.map_changed_at = self.now.max(self.map_changed_at + 1e-3);
+            let positions = self
+                .cards
+                .iter()
+                .map(|card| {
+                    let at = card.at.target();
+                    (card.server.id.clone(), [(at.x * 100.0).round() / 100.0, (at.y * 100.0).round() / 100.0])
+                })
+                .collect();
+            ServerMap { positions, changed_at: self.map_changed_at }
+        });
+        Some(Changes { links, map })
+    }
+
+    /// The answer to the client: everything it shows now, and what happened once.
+    pub fn frame(&mut self, id: u64) -> Frame {
+        let changes = self.changes();
+        let out = std::mem::take(&mut self.out);
+        let mut cards: Vec<String> = self.selected.iter().cloned().collect();
+        cards.sort_by_key(|id| self.index(id));
+        let lines = self.lines();
+        Frame {
+            id,
+            scene: super::draw::scene(self, &lines),
+            animating: self.animating(),
+            cursor: self.cursor(),
+            haptic: out.haptic,
+            toolbar: self.toolbar(&lines),
+            menu: out.menu,
+            tip: self.tip(),
+            toast: self.toast.as_ref().map(|(toast, _)| toast.clone()),
+            changes,
+            accessibility: self.accessibility(&lines),
+            pairs: self.pairs(),
+            hint: self.hint(),
+            open_server: out.open_server,
+            handled: out.handled,
+            zoom: self.zoom.value,
+            tool: self.tool,
+            selection: Selection {
+                cards,
+                link: self.selected_link.as_ref().map(|(a, b)| {
+                    let (a, b) = self.ordered(a, b);
+                    [a, b]
+                }),
+            },
+        }
+    }
+}

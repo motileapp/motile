@@ -154,6 +154,15 @@ pub extern "C" fn motile_markup(input_json: *const c_char) -> *mut c_char {
     CString::new(answer).unwrap_or_default().into_raw()
 }
 
+/// Drives the links canvas (`server_map::server_map_json`): JSON in, a frame as JSON out, on any
+/// thread, without waiting for the core. The answer is the caller's to free with
+/// `motile_free_string`.
+#[unsafe(no_mangle)]
+pub extern "C" fn motile_server_map(input_json: *const c_char) -> *mut c_char {
+    let answer = crate::server_map::server_map_json(&text(input_json).unwrap_or_default());
+    CString::new(answer).unwrap_or_default().into_raw()
+}
+
 /// Draws an SVG `side` pixels on its longer side (`svg::draw`), on any thread, as premultiplied
 /// RGBA with its size in `width` and `height`; null when it can't be drawn. The pixels are the
 /// caller's to free with `motile_free_pixels`.

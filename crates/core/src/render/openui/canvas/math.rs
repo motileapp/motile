@@ -119,6 +119,7 @@ fn draw(list: &DisplayList, em: f64) -> Vec<Item> {
                         font: Font::Ui { size: round(size), weight: Default::default() },
                         color: color_of(color),
                         opacity: 1.0,
+                        max_width: None,
                     }));
                     continue;
                 };

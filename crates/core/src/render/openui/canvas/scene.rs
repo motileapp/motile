@@ -27,6 +27,21 @@ pub struct Scene {
     pub legend: Option<Legend>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub motion: Option<Motion>,
+    /// Dots painted under the items, before them all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid: Option<Grid>,
+}
+
+/// A dot of radius `r` at every (`x` + i·`spacing`, `y` + j·`spacing`) inside the scene.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Grid {
+    pub x: f32,
+    pub y: f32,
+    pub spacing: f32,
+    pub r: f32,
+    pub color: Color,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub opacity: f32,
 }
 
 impl Scene {
@@ -65,6 +80,17 @@ pub enum Item {
         paint: Paint,
     },
     Text(Text),
+    /// A Lucide icon: `glyph`, its character in `lucide.ttf`, `size` points tall, centred on
+    /// (`x`, `y`).
+    Icon {
+        glyph: String,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: Color,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        opacity: f32,
+    },
 }
 
 /// A path as verbs, one letter each (`M` move, `L` line, `Q` quadratic, `C` cubic, `Z` close), and
@@ -89,6 +115,18 @@ pub struct Paint {
     pub stroke: Option<Stroke>,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub opacity: f32,
+    /// Cast by the fill, under it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<Shadow>,
+}
+
+/// A blurred copy of the shape `y` points lower, `blur` its blur radius.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Shadow {
+    pub color: Color,
+    pub opacity: f32,
+    pub y: f32,
+    pub blur: f32,
 }
 
 impl Paint {
@@ -103,7 +141,7 @@ impl Paint {
 
 impl Default for Paint {
     fn default() -> Paint {
-        Paint { fill: None, gradient: None, fill_opacity: 1.0, stroke: None, opacity: 1.0 }
+        Paint { fill: None, gradient: None, fill_opacity: 1.0, stroke: None, opacity: 1.0, shadow: None }
     }
 }
 
@@ -119,11 +157,14 @@ pub struct Stroke {
     /// Dash and gap lengths, starting with a dash.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dash: Vec<f32>,
+    /// How far into the dash pattern the path starts, as SVG's `stroke-dashoffset`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub dash_offset: f32,
 }
 
 impl Stroke {
     pub fn new(color: Color, width: f64) -> Stroke {
-        Stroke { color, width: round(width), cap: Cap::Butt, join: Join::Miter, dash: Vec::new() }
+        Stroke { color, width: round(width), cap: Cap::Butt, join: Join::Miter, dash: Vec::new(), dash_offset: 0.0 }
     }
 
     pub fn round(mut self) -> Stroke {
@@ -187,6 +228,9 @@ pub struct Text {
     pub color: Color,
     #[serde(default = "one", skip_serializing_if = "is_one")]
     pub opacity: f32,
+    /// Cut short with an ellipsis to fit this wide.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_width: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]

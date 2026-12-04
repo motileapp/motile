@@ -18,9 +18,12 @@ import app.motile.sidebar.CardLine
 import app.motile.sidebar.PullRequestLine
 import app.motile.sidebar.ThreadCard
 import app.motile.sidebar.lastComponent
+import app.motile.theme.ControlSize
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
+import app.motile.ui.ActionButton
 import app.motile.ui.AgentIcon
+import app.motile.ui.ButtonVariant
 import app.motile.ui.DropdownCard
 import app.motile.ui.Icon
 import app.motile.ui.ProjectIcon
@@ -29,22 +32,23 @@ import app.motile.ui.ThemeDivider
 
 /** What the avatar beside a message the user didn't write opens: who sent it and what it did, in the look of the sidebar's thread card. `threadID` is the thread the message is in. */
 @Composable
-fun SenderCard(avatar: MessageAvatar, sender: MessageSender, threadID: String) {
+fun SenderCard(avatar: MessageAvatar, sender: MessageSender, threadID: String, close: () -> Unit = {}) {
     DropdownCard(Modifier.widthIn(max = ThreadCard.maxWidth)) {
         Column(Modifier.padding(12.dp)) {
             val agent = avatar.agent
-            if (agent != null) AgentLines(agent, sender, threadID) else ServerLines(sender, threadID)
+            if (agent != null) AgentLines(agent, sender, threadID, close) else ServerLines(sender, threadID)
         }
     }
 }
 
+/** An agent's message; one of another server's says which, and opens its thread there. */
 @Composable
-private fun AgentLines(agent: Agent, sender: MessageSender, threadID: String) {
+private fun AgentLines(agent: Agent, sender: MessageSender, threadID: String, close: () -> Unit) {
     val store = LocalStore.current
     val sending = store.anyThread(sender.threadID)
     Title(sending?.title ?: agent.title)
     Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        val serverID = store.anyThread(threadID)?.serverID ?: ""
+        val serverID = sender.serverID.ifEmpty { store.anyThread(threadID)?.serverID ?: "" }
         CardLine(
             store.modelLabel(sender.model, sender.account, agent, serverID),
             proxied = store.modelProxied(sender.account, agent, serverID),
@@ -54,12 +58,22 @@ private fun AgentLines(agent: Agent, sender: MessageSender, threadID: String) {
         if (sender.note.isNotEmpty()) {
             CardLine(sender.note, wraps = true) { Icon(Symbol.MessageSquareText, ThreadCard.iconSize) }
         }
+        if (sender.serverID.isNotEmpty()) {
+            val place = sending?.let { "${agent.title} in ${it.title} on ${sender.server}" } ?: "${agent.title} on ${sender.server}"
+            CardLine(place, wraps = true) { Icon(Symbol.Server, ThreadCard.iconSize) }
+        }
         if (sending == null) {
-            CardLine("Its thread was deleted", wraps = true) { Icon(Symbol.Trash2, ThreadCard.iconSize) }
+            // Another server's thread may only be out of reach.
+            if (sender.serverID.isEmpty()) CardLine("Its thread was deleted", wraps = true) { Icon(Symbol.Trash2, ThreadCard.iconSize) }
             return@Column
         }
         val project = store.project(sending.projectID)?.seen(sending)
         CardLine(project?.name ?: lastComponent(sending.cwd), wraps = true) { ProjectIcon(project, size = ThreadCard.iconSize) }
+        if (sender.serverID.isEmpty()) return@Column
+        ActionButton("Open Thread", Symbol.ArrowUpRight, size = ControlSize.Small, variant = ButtonVariant.Outline) {
+            close()
+            store.openThreadOn(sender.serverID, sender.threadID)
+        }
     }
 }
 

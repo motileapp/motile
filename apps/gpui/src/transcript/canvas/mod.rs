@@ -23,9 +23,7 @@ use legend::{Measure, arrange};
 pub use motion::{ConfettiOverlay, Turn, squashed, turned};
 #[cfg(test)]
 use motion::{confetti_frames, flip_scale};
-#[cfg(test)]
-use paint::paint_scene;
-pub use paint::{Palette, Prepared, paint_stretched};
+pub use paint::{Palette, Prepared, learn_icons, paint_scene, paint_stretched};
 pub use view::SceneView;
 
 /// The scene of `{"kind", "props", "width", "text_size"}` as core lays it out; an empty one when

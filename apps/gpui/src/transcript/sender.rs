@@ -158,6 +158,7 @@ fn agent_lines(
     store: &Entity<Store>,
     cx: &App,
 ) -> Div {
+    let store_handle = store;
     let store = store.read(cx);
     let sending = store.threads.get(&sender.thread_id);
     let server_id =
@@ -189,7 +190,30 @@ fn agent_lines(
                     cx,
                 ))
             })
-            .child(where_line),
+            .child(where_line)
+            .children(server_line(sender, store_handle, cx)),
+    )
+}
+
+/// The other server the sending agent is on, which opens its thread there.
+fn server_line(sender: &MessageSender, store: &Entity<Store>, cx: &App) -> Option<Stateful<Div>> {
+    if sender.server_id.is_empty() {
+        return None;
+    }
+    let c = colors(cx);
+    let (store, server_id, thread_id) = (store.clone(), sender.server_id.clone(), sender.thread_id.clone());
+    let icon = icons::symbol("server", ICON).into_any_element();
+    Some(
+        line(format!("On {}", sender.server), icon, cx)
+            .id("sender-server")
+            .cursor_pointer()
+            .hover(move |line| line.text_color(c.foreground))
+            .on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.open_thread_on(&server_id, &thread_id, cx);
+                    cx.notify();
+                })
+            }),
     )
 }
 

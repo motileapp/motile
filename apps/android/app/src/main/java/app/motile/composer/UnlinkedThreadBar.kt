@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
@@ -72,15 +73,14 @@ fun UnlinkedThreadBar(server: Server, modifier: Modifier = Modifier) {
 
 /** The server's name, set apart as a skill is in a message: on a wash of the title's colour, inside an edge. */
 @Composable
-private fun NameChip(name: String) {
-    val palette = Theme.colors
+internal fun NameChip(name: String, color: Color = Theme.colors.warning) {
     val shape = RoundedCornerShape(SkillChip.radius)
     Text(
         name,
         Modifier
-            .background(palette.warning.wash(), shape)
-            .border(1.dp, palette.warning.at(Opacity.ColorTintChart), shape)
+            .background(color.wash(), shape)
+            .border(1.dp, color.at(Opacity.ColorTintChart), shape)
             .padding(horizontal = (5 * Platform.scale).dp, vertical = 1.dp),
-        weight = FontWeight.Medium, color = palette.warning, maxLines = 1,
+        weight = FontWeight.Medium, color = color, maxLines = 1,
     )
 }

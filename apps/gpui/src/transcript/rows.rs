@@ -11,7 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::render::agents::AgentState;
 use motile_core::render::rows::{
-    AgentRow, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, RowKind, StateCount, Tool,
+    AgentRow, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, RowKind, StateCount, Tool,
 };
 use motile_protocol::wire::{Ask, ToolStatus};
 
@@ -1536,8 +1536,9 @@ const CARD_BELOW: f32 = 10. + CARD_LIGHT - LIGHT_GAP;
 /// The second line of an agent's row: what it runs on, with the gateway's symbol after the model
 /// where it runs through the gateway, then what it does or said.
 fn agent_line(agent: &AgentRow) -> Div {
-    let said = if agent.detail.is_empty() && agent.runs_on.is_empty() { &agent.label } else { &agent.detail };
-    crate::ui::proxied_line(&agent.runs_on, GatewayMark::of(agent.gateway, agent.pinned), said, TextSize::Xs)
+    let runs_on = crate::models::on_server(&agent.runs_on, agent.server.as_deref());
+    let said = if agent.detail.is_empty() && runs_on.is_empty() { &agent.label } else { &agent.detail };
+    crate::ui::proxied_line(&runs_on, GatewayMark::of(agent.gateway, agent.pinned), said, TextSize::Xs)
 }
 
 /// When the thread's agent was told, for what it was told; else how long the agent has worked
@@ -1653,7 +1654,7 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
     let failed = agent.state == AgentState::Failed;
     let line = agent_line(agent).text_color(if failed { c.destructive } else { c.muted_foreground });
     let (store, item, thread) = (ctx.store.clone(), model.row.item.clone(), agent.thread.clone());
-    let side_chat = ctx.side_chat.clone();
+    let (side_chat, server_id) = (ctx.side_chat.clone(), agent.server_id.clone());
     div()
         .id(group.clone())
         .group(group.clone())
@@ -1668,7 +1669,10 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
         .on_click(move |_, _, cx| {
             store.update(cx, |store, cx| {
                 match (&thread, &side_chat) {
-                    (Some(thread), _) => store.open_started_thread(thread, cx),
+                    (Some(thread), _) => match &server_id {
+                        Some(server_id) => store.open_thread_on(server_id, thread, cx),
+                        None => store.open_started_thread(thread, cx),
+                    },
                     (None, Some(side_chat)) => {
                         store.open_side_chat_as_thread(side_chat, cx);
                         store.show_agent(item.clone(), cx);
@@ -2279,6 +2283,32 @@ fn compaction_row(model: &RowModel, label: &str, ctx: &RowContext, cx: &App) -> 
         .into_any_element()
 }
 
+/// Where the thread went on, or came from: a line across, broken by a button that opens it there.
+fn moved_row(model: &RowModel, moved: &Moved, ctx: &RowContext, cx: &App) -> AnyElement {
+    let c = colors(cx);
+    let (store, server_id, thread_id) = (ctx.store.clone(), moved.server_id.clone(), moved.thread_id.clone());
+    let open = ActionButton::new(SharedString::from(format!("{}-open", model.row.id)), moved.label.clone())
+        .symbol("server")
+        .ghost()
+        .help(format!("Open the thread on {}", moved.server))
+        .on_click(move |_, _, cx| {
+            store.update(cx, |store, cx| {
+                store.open_thread_on(&server_id, &thread_id, cx);
+                cx.notify();
+            })
+        });
+    let rule = || div().flex_1().h(px(1.)).bg(c.border);
+    div()
+        .h(px(ControlSize::Large.height()))
+        .flex()
+        .items_center()
+        .gap(px(ControlSize::Regular.padding()))
+        .child(rule())
+        .child(open)
+        .child(rule())
+        .into_any_element()
+}
+
 /// The widths of the two labels: as wide as they are where they fit, else the shorter one whole
 /// and the other what is left, or each half.
 fn fitted(from: f32, to: f32, room: f32) -> (f32, f32) {
@@ -2324,6 +2354,7 @@ pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &
         RowKind::Handoff { from, to } => handoff_row(model, from, to, ctx, window, cx),
         RowKind::Compaction { label } => compaction_row(model, label, ctx, cx),
         RowKind::Gap => gap_row(model, ctx, cx),
+        RowKind::Moved { moved } => moved_row(model, moved, ctx, cx),
         RowKind::Queued { text, skills, attachments, side_chats, status } => {
             let files: Vec<AttachedFile> =
                 attachments.iter().map(AttachedFile::from).chain(AttachedFile::side_chats(side_chats)).collect();

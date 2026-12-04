@@ -84,6 +84,7 @@
   --color-border-composer: var(--border-composer);
   --color-border-composer-stronger: var(--border-composer-stronger);
   --color-border-accent: var(--border-accent);
+  --color-canvas-dot: var(--canvas-dot);
   --color-ring: var(--ring);
   --color-overlay: var(--overlay);
   --color-shadow: var(--shadow);

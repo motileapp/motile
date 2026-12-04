@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use motile_protocol::now;
-use motile_protocol::wire::{MachineStats, StatsSample};
+use motile_protocol::wire::{Machine, MachineStats, StatsSample};
 use sysinfo::{DiskRefreshKind, Disks, Networks, System};
 use tokio::sync::watch;
 
@@ -43,8 +43,22 @@ static STATS: LazyLock<watch::Sender<MachineStats>> = LazyLock::new(|| {
     sender
 });
 
+static MACHINE: LazyLock<Machine> = LazyLock::new(|| {
+    let os = os();
+    let Ok(mut system) = System::new() else { return Machine { os, ..Machine::default() } };
+    system.refresh_cpu_usage();
+    system.refresh_memory();
+    Machine { os, cores: system.cpus().len() as u32, memory_total: memory(&system).1 }
+});
+
+/// What the machine has: its system, cores and memory.
+pub fn machine() -> Machine {
+    MACHINE.clone()
+}
+
 /// Starts sampling, so that the first client to look sees the last minutes.
 pub fn start() {
+    LazyLock::force(&MACHINE);
     LazyLock::force(&STATS);
 }
 

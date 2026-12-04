@@ -196,6 +196,7 @@ fun MenuBuilder.threadMenu(store: AppStore, thread: ThreadInfo, rename: (ThreadI
         store.snoozes(thread) -> submenu("Snooze") { snoozeItems(store, listOf(thread.id), fromSidebar = true) }
     }
     item("Rename") { rename(thread) }
+    if (store.canMove(thread)) item("Move to Server") { store.chooseMove(thread) }
     divider()
     item("Delete", destructive = true) { delete(thread) }
 }

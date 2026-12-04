@@ -1,12 +1,15 @@
 //! Painting a scene: its shapes, tessellated once off the main thread in the scene's points and
-//! moved to where it lies, and its labels in the app's typeface.
+//! moved to where it lies, its labels in the app's typeface and its icons from Lucide.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use gpui_kit::*;
 use kurbo::{BezPath, PathEl, Shape};
 use lyon::tessellation::{LineCap, LineJoin};
 use motile_core::render::openui::canvas::{
-    Anchor, Cap, Color, Font as Role, Gradient, Item, Join, Layer as SceneLayer, Paint, Path as ScenePath, Scene, Stop,
-    Stroke, Text, Weight,
+    Anchor, Cap, Color, Font as Role, Gradient, Grid, Item, Join, Layer as SceneLayer, Paint, Path as ScenePath, Scene,
+    Shadow, Stop, Stroke, Text, Weight,
 };
 
 use crate::theme::{Colors, Layer, Opacity, Surface, UI_FONT};
@@ -69,7 +72,20 @@ enum Ink {
 
 enum Mark {
     Shape(Path<Pixels>, Ink),
+    /// The blurred shadow a rectangle with round corners casts, in the scene's points.
+    Cast(Bounds<Pixels>, Pixels, Shadow),
     Text(Text),
+    Icon(Icon),
+}
+
+/// A Lucide icon `size` points tall, centred on (`x`, `y`).
+struct Icon {
+    path: SharedString,
+    x: f32,
+    y: f32,
+    size: f32,
+    color: Color,
+    opacity: f32,
 }
 
 /// A scene with its shapes tessellated, in its own points: its items, and the items each hit
@@ -100,6 +116,9 @@ pub fn paint_scene(
     cx: &mut App,
 ) {
     let hit = lit.and_then(|index| Some((prepared.scene.hits.get(index)?.at as usize, prepared.lit.get(index)?)));
+    if let Some(grid) = &prepared.scene.grid {
+        paint_grid(grid, &prepared.scene, origin, palette, window);
+    }
     for (index, marks) in prepared.items.iter().enumerate() {
         if let Some((_, lit)) = hit.filter(|(at, _)| *at == index) {
             paint_marks(lit, origin, palette, window, cx);
@@ -125,6 +144,25 @@ pub fn paint_stretched(prepared: &Prepared, bounds: Bounds<Pixels>, palette: &Pa
     }
 }
 
+/// A dot at every step of the grid inside the scene.
+fn paint_grid(grid: &Grid, scene: &Scene, origin: Point<Pixels>, palette: &Palette, window: &mut Window) {
+    if grid.spacing < 1. || grid.r <= 0. {
+        return;
+    }
+    let color = palette.resolve(&grid.color, grid.opacity);
+    let side = px(grid.r * 2.);
+    let mut y = grid.y;
+    while y <= scene.height {
+        let mut x = grid.x;
+        while x <= scene.width {
+            let at = point(origin.x + px(x - grid.r), origin.y + px(y - grid.r));
+            window.paint_quad(fill(Bounds::new(at, size(side, side)), color).corner_radii(px(grid.r)));
+            x += grid.spacing;
+        }
+        y += grid.spacing;
+    }
+}
+
 fn stretched(path: &Path<Pixels>, origin: Point<Pixels>, (x, y): (f32, f32)) -> Path<Pixels> {
     let at = |p: Point<Pixels>| point(origin.x + p.x * x, origin.y + p.y * y);
     let mut path = path.clone();
@@ -139,7 +177,9 @@ fn paint_marks(marks: &[Mark], origin: Point<Pixels>, palette: &Palette, window:
     for mark in marks {
         match mark {
             Mark::Shape(path, ink) => paint_shape(path, ink, origin, palette, window),
+            Mark::Cast(bounds, radius, shadow) => paint_cast(*bounds, *radius, shadow, origin, palette, window),
             Mark::Text(text) => paint_text(text, origin, palette, window, cx),
+            Mark::Icon(icon) => paint_icon(icon, origin, palette, window, cx),
         }
     }
 }
@@ -157,6 +197,48 @@ fn paint_shape(path: &Path<Pixels>, ink: &Ink, origin: Point<Pixels>, palette: &
         }
     };
     window.paint_path(path, background);
+}
+
+fn paint_cast(
+    bounds: Bounds<Pixels>,
+    radius: Pixels,
+    shadow: &Shadow,
+    origin: Point<Pixels>,
+    palette: &Palette,
+    window: &mut Window,
+) {
+    let color = palette.resolve(&shadow.color, shadow.opacity);
+    let cast = BoxShadow::new(px(0.), px(shadow.y), color).blur_radius(px(shadow.blur));
+    window.paint_drop_shadows(bounds + origin, Corners::all(radius), &[cast]);
+}
+
+fn paint_icon(icon: &Icon, origin: Point<Pixels>, palette: &Palette, window: &mut Window, cx: &mut App) {
+    let side = px(icon.size);
+    let at = point(origin.x + px(icon.x) - side / 2., origin.y + px(icon.y) - side / 2.);
+    let color = palette.resolve(&icon.color, icon.opacity);
+    let unit = TransformationMatrix::unit();
+    let _ = window.paint_svg(Bounds::new(at, size(side, side)), icon.path.clone(), None, unit, color, cx);
+}
+
+/// The path of the Lucide icon whose character in `lucide.ttf` is `glyph`, among the icons the app
+/// has.
+pub(super) fn icon_path(glyph: &str) -> Option<SharedString> {
+    static PATHS: OnceLock<HashMap<String, SharedString>> = OnceLock::new();
+    let paths = PATHS.get_or_init(|| {
+        let listed = crate::assets::Assets.list("icons/").unwrap_or_default();
+        let named = listed.into_iter().filter_map(|path| {
+            let name = path.strip_prefix("icons/")?.strip_suffix(".svg")?;
+            Some((motile_core::render::openui::tree::glyph(name)?.glyph, path.clone()))
+        });
+        named.collect()
+    });
+    paths.get(glyph).cloned()
+}
+
+/// Learns the icons' characters off the main thread, before the first scene with an icon is
+/// prepared.
+pub fn learn_icons() {
+    let _ = icon_path("");
 }
 
 fn placed(path: &Path<Pixels>, origin: Point<Pixels>) -> Path<Pixels> {
@@ -212,9 +294,26 @@ fn paint_text(text: &Text, origin: Point<Pixels>, palette: &Palette, window: &mu
     }
     let (font, size) = text_font(&text.font);
     let color = palette.resolve(&text.color, text.opacity);
-    let run =
-        TextRun { len: text.text.len(), font, color, background_color: None, underline: None, strikethrough: None };
-    let shaped = window.text_system().shape_line(text.text.clone().into(), px(size), &[run], None);
+    let run = TextRun {
+        len: text.text.len(),
+        font: font.clone(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let whole = [run];
+    let (line, runs) = match text.max_width {
+        Some(width) => {
+            let system = window.text_system().clone();
+            let mut wrapper = system.line_wrapper(font, px(size));
+            let (line, runs) =
+                wrapper.truncate_line(text.text.clone().into(), px(width), "…", &whole, TruncateFrom::End);
+            (line, runs.into_owned())
+        }
+        None => (SharedString::from(text.text.clone()), whole.to_vec()),
+    };
+    let shaped = window.text_system().shape_line(line, px(size), &runs, None);
     let left = match text.anchor {
         Anchor::Start => px(text.x),
         Anchor::Middle => px(text.x) - shaped.width / 2.,
@@ -244,16 +343,46 @@ fn font_weight(weight: Weight) -> FontWeight {
 
 fn marks(item: &Item) -> Vec<Mark> {
     match item {
-        Item::Path { path, paint } => shapes(bez_path(path), paint),
-        Item::Rect { x, y, width, height, rx, ry, paint } => shapes(
-            Some(rounded_rect(*x as f64, *y as f64, *width as f64, *height as f64, *rx as f64, *ry as f64)),
-            paint,
-        ),
+        Item::Path { path, paint } => {
+            let path = bez_path(path);
+            let mut marks = path.as_ref().map(|path| offset_shadow(path, paint)).unwrap_or_default();
+            marks.extend(shapes(path, paint));
+            marks
+        }
+        Item::Rect { x, y, width, height, rx, ry, paint } => {
+            let bounds = Bounds::new(point(px(*x), px(*y)), size(px(*width), px(*height)));
+            let mut marks: Vec<Mark> = cast(bounds, rx.min(*ry), paint).into_iter().collect();
+            let path = rounded_rect(*x as f64, *y as f64, *width as f64, *height as f64, *rx as f64, *ry as f64);
+            marks.extend(shapes(Some(path), paint));
+            marks
+        }
         Item::Circle { cx, cy, r, paint } => {
-            shapes(Some(kurbo::Circle::new((*cx as f64, *cy as f64), *r as f64).to_path(0.001)), paint)
+            let bounds = Bounds::new(point(px(cx - r), px(cy - r)), size(px(r * 2.), px(r * 2.)));
+            let mut marks: Vec<Mark> = cast(bounds, *r, paint).into_iter().collect();
+            marks.extend(shapes(Some(kurbo::Circle::new((*cx as f64, *cy as f64), *r as f64).to_path(0.001)), paint));
+            marks
         }
         Item::Text(text) => vec![Mark::Text(text.clone())],
+        Item::Icon { glyph, x, y, size, color, opacity } => icon_path(glyph)
+            .map(|path| Mark::Icon(Icon { path, x: *x, y: *y, size: *size, color: color.clone(), opacity: *opacity }))
+            .into_iter()
+            .collect(),
     }
+}
+
+/// The shadow a filled rectangle or circle casts, at the paint's opacity.
+fn cast(bounds: Bounds<Pixels>, radius: f32, paint: &Paint) -> Option<Mark> {
+    let shadow = paint.shadow.as_ref().filter(|_| paint.fill.is_some() || paint.gradient.is_some())?;
+    let shadow = Shadow { opacity: shadow.opacity * paint.opacity, ..shadow.clone() };
+    Some(Mark::Cast(bounds, px(radius.max(0.)), shadow))
+}
+
+/// A path's shadow, which GPUI can't blur: its fill moved down, unblurred.
+fn offset_shadow(path: &BezPath, paint: &Paint) -> Vec<Mark> {
+    let Some(shadow) = paint.shadow.as_ref().filter(|_| paint.fill.is_some()) else { return Vec::new() };
+    let moved = kurbo::Affine::translate((0., shadow.y as f64)) * path.clone();
+    let ink = Ink::Color(shadow.color.clone(), shadow.opacity * paint.opacity);
+    filled(&moved).map(|filled| Mark::Shape(filled, ink)).into_iter().collect()
 }
 
 /// A shape's fill, then its stroke. A gradient isn't faded by `fill_opacity`.
@@ -386,7 +515,8 @@ fn stroked(path: &BezPath, stroke: &Stroke) -> Option<Path<Pixels>> {
     if !dashed {
         return tessellated(path.elements(), style);
     }
-    let dashed: Vec<PathEl> = kurbo::dash(path.elements().iter().copied(), 0., &dashes).collect();
+    let dashed: Vec<PathEl> =
+        kurbo::dash(path.elements().iter().copied(), stroke.dash_offset as f64, &dashes).collect();
     tessellated(&dashed, style)
 }
 

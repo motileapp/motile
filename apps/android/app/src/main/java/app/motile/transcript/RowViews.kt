@@ -63,6 +63,7 @@ import app.motile.core.Activity
 import app.motile.core.AgentState
 import app.motile.core.FoundMarks
 import app.motile.core.FoundSpan
+import app.motile.core.MovedThread
 import app.motile.core.Time
 import app.motile.core.within
 import app.motile.panel.FileSymbol
@@ -122,6 +123,7 @@ fun TranscriptRow(row: RowModel) {
         is RowModel.Kind.TurnEnd -> TurnEndRow(row, kind.content)
         is RowModel.Kind.Handoff -> HandoffRow(row, kind.content)
         is RowModel.Kind.Compaction -> CompactionRow(row, kind.label)
+        is RowModel.Kind.Moved -> MovedRow(kind.moved)
         RowModel.Kind.Gap -> GapRow(row)
         RowModel.Kind.Unknown -> {}
     }
@@ -304,7 +306,7 @@ private fun MessageAvatarView(avatar: MessageAvatar, sender: MessageSender, side
         ) {
             Icon(agent?.symbol ?: Symbol.Server, IconSize.Lg, color = agent?.color(palette) ?: palette.foreground)
         }
-        Dropdown(open, onDismiss = { open = false }) { SenderCard(avatar, sender, actions.model.threadID ?: "") }
+        Dropdown(open, onDismiss = { open = false }) { SenderCard(avatar, sender, actions.model.threadID ?: "") { open = false } }
     }
 }
 
@@ -963,6 +965,23 @@ private fun CompactionRow(row: RowModel, label: String) {
             AnnotatedString(label), Theme.smallFont, found = found, onCurrent = { _, window -> actions.currentMatch(row.id, window) },
             color = palette.mutedStrongerForeground, maxLines = 1,
         )
+        Spacer(Modifier.width(lineGap))
+        Box(Modifier.weight(1f).height(1.dp).background(palette.border))
+    }
+}
+
+/** Where the thread moved to another server, or came from one: a line across, broken by the button that opens it there. */
+@Composable
+private fun MovedRow(moved: MovedThread) {
+    val palette = LocalPalette.current
+    val actions = LocalTranscript.current
+    val lineGap = ControlSize.Regular.padding
+    Row(Modifier.fillMaxWidth().height(ControlSize.Large.height), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).height(1.dp).background(palette.border))
+        Spacer(Modifier.width(lineGap))
+        ActionButton(
+            moved.label, Symbol.Server, detail = Symbol.ArrowUpRight, help = "Open the thread on ${moved.server}", variant = ButtonVariant.Ghost,
+        ) { actions.openThread(moved.serverID, moved.threadID) }
         Spacer(Modifier.width(lineGap))
         Box(Modifier.weight(1f).height(1.dp).background(palette.border))
     }

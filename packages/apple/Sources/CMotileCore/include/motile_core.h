@@ -43,6 +43,10 @@ char *motile_snooze(const char *input_json);
 // Free the answer with `motile_free_string`.
 char *motile_markup(const char *input_json);
 
+// Drives the links canvas (`server_map::server_map_json`) and answers with its frame, on any
+// thread, without waiting for the core. Free the answer with `motile_free_string`.
+char *motile_server_map(const char *input_json);
+
 // Draws an SVG `side` pixels on its longer side, on any thread, as premultiplied RGBA, its size in
 // `width` and `height`; null when it can't be drawn. Free the pixels with `motile_free_pixels`.
 unsigned char *motile_svg_draw(const unsigned char *data, unsigned long length, float side, unsigned int *width, unsigned int *height);

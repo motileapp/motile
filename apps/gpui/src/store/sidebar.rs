@@ -354,6 +354,8 @@ mod tests {
             section: Section::Active,
             deleting: false,
             children: None,
+            moved: None,
+            read_only: false,
         }
     }
 

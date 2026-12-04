@@ -93,6 +93,12 @@ pub struct Thread {
     /// Set when another thread's agent started this one for a task of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<ThreadParent>,
+    /// The thread went on on another server, and this one is kept to read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_to: Option<ThreadAt>,
+    /// The thread came here from another server, where it is kept to read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<ThreadAt>,
     /// The ids of the thread's terminals the server keeps, in the order they were opened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terminals: Vec<String>,
@@ -104,6 +110,9 @@ pub struct Thread {
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct ThreadParent {
     pub thread_id: String,
+    /// The server the parent is on, by key, when it is another one, linked to this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
     /// The tool call in the parent's transcript, once it is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_id: Option<String>,
@@ -111,6 +120,13 @@ pub struct ThreadParent {
     /// chat, which goes on from the parent's conversation in the parent's folder.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub side: bool,
+}
+
+/// A thread of a server, by the server's key.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ThreadAt {
+    pub server: String,
+    pub thread_id: String,
 }
 
 impl Thread {
@@ -169,8 +185,8 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// The shape of the items a client caches. Raised when items gain something a client of the shape
 /// before would drop as it caches them, so that clients read their threads again. 1: who took each
 /// action. 2: compactions. 3: what each agent spent. 4: the account an error has to sign in. 5: the
-/// side chats a message points at.
-pub const ITEMS_FORMAT: u32 = 5;
+/// side chats a message points at. 6: the server of an agent that acts from or runs on another one.
+pub const ITEMS_FORMAT: u32 = 6;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -315,6 +331,9 @@ pub struct AgentNotice {
     /// servers and clients older than protocol 34 read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub repair: bool,
+    /// The server `thread_id` is on, by key, when it is another one, linked to this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -344,7 +363,8 @@ pub enum Actor {
     User {
         client: Client,
     },
-    /// The agent of another thread of the server, as it ran then.
+    /// The agent of another thread, as it ran then: of this server, or of `server`, which links to
+    /// this one.
     Agent {
         thread_id: String,
         agent: Agent,
@@ -352,6 +372,8 @@ pub enum Actor {
         /// Empty for the agent's default.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         model: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        server: Option<String>,
     },
     /// The server by itself, for `reason`.
     Server {
@@ -513,6 +535,9 @@ pub struct RunsOn {
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
+    /// The server `thread_id` is on, by key, when it is another one, linked to this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
 }
 
 /// A workflow's phases, in order, and the agents it has started so far.
@@ -1199,6 +1224,21 @@ pub enum Request {
     /// Keeps the settings every server of the account has on, when they are newer than its own.
     SetAllServers {
         settings: AllServers,
+    },
+    /// Keeps where the account's servers sit on the links canvas, when it is newer than its own.
+    /// `Ok` answers.
+    SetServerMap {
+        map: ServerMap,
+    },
+    /// Asks the auth server again which devices and links the account has, as one just changed.
+    /// `Ok` answers once it has.
+    RefreshAccess,
+    /// Moves an idle thread to `to`, a server this one links to: its conversation, its commits the
+    /// remote doesn't have, its uncommitted changes and its new files. The thread goes on there and
+    /// stays here to read. `Sent` answers with the new thread's id.
+    MoveThread {
+        thread_id: String,
+        to: String,
     },
     /// What the agents spent between `since` and `until`, in buckets of `bucket_secs` that start
     /// where the hours and days of a clock `utc_offset_secs` ahead of UTC do. `Usage` answers.
@@ -3083,6 +3123,45 @@ pub struct ServerInfo {
     /// None from a server that can't keep them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all_servers: Option<AllServers>,
+    /// None from a server older than `LINKS_PROTOCOL`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_map: Option<ServerMap>,
+    /// What this server's agents do now on each server it links to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub link_activity: Vec<LinkActivity>,
+    /// What the server's machine has. None from a server older than `LINKS_PROTOCOL`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<Machine>,
+}
+
+/// A server's machine, as it was when the server started.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct Machine {
+    /// The system and its version, as people say it: "macOS 27.2", "Ubuntu 24.04".
+    pub os: String,
+    pub cores: u32,
+    /// In bytes.
+    pub memory_total: u64,
+}
+
+/// Where the account's servers sit on the links canvas, by key, in points from its middle. Each
+/// server keeps a copy, and the one changed last is the account's.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct ServerMap {
+    pub positions: BTreeMap<String, [f64; 2]>,
+    pub changed_at: f64,
+}
+
+/// What a server's agents do on another server, over their link.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct LinkActivity {
+    /// The other server's key.
+    pub server: String,
+    /// The agents started there that still work.
+    pub agents: u32,
+    /// The tool calls on their way there now.
+    pub calls: u32,
+    pub last_used_at: Option<f64>,
 }
 
 /// The server's machine: what it has, and samples of what it did, oldest first. Each sample after
@@ -3543,7 +3622,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (5, "559ea79b48447c14".to_string()),
+            (6, "a5a35ebe4e10fbc9".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );
@@ -3661,6 +3740,7 @@ mod tests {
             agent: Agent::Claude,
             summary: None,
             repair: true,
+            server: None,
         };
 
         let json = serde_json::to_value(&notice).unwrap();

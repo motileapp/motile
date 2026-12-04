@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.Approval
+import app.motile.core.AskCard
 import app.motile.platform.Symbol
 import app.motile.theme.TextSize
 import app.motile.theme.iconSize
@@ -34,6 +38,7 @@ import app.motile.ui.beside
 import app.motile.ui.ButtonVariant
 import app.motile.ui.FadingScroll
 import app.motile.ui.Icon
+import app.motile.ui.OptionCard
 import app.motile.ui.Text
 
 /**
@@ -49,10 +54,11 @@ object WaitingStrip {
 @Composable
 fun WaitingStrip(approval: Approval, count: Int, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().composerStrip(ComposerStrip.Edge.Top, height = null)) {
-        if (approval.questions.isEmpty()) {
-            Call(approval, count)
-        } else {
-            key(approval.id) { QuestionsView(approval, Modifier.padding(WaitingStrip.padding)) }
+        val card = approval.card
+        when {
+            card != null -> key(approval.id) { AskCardView(approval, card, count) }
+            approval.questions.isEmpty() -> Call(approval, count)
+            else -> key(approval.id) { QuestionsView(approval, Modifier.padding(WaitingStrip.padding)) }
         }
     }
 }
@@ -83,6 +89,48 @@ private fun Call(approval: Approval, count: Int) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
             ActionButton(approval.refuseLabel, margin = beside(end = ComposerStrip.gap)) { store.answer(approval, allow = false) }
             ActionButton(approval.allowLabel, variant = ButtonVariant.Warning) { store.answer(approval, allow = true) }
+        }
+    }
+}
+
+/**
+ * An ask the server made for its agent: to link its server to another, with the ways it can go, or
+ * to move the thread there, saying when that links them first. Answering waits for the links.
+ */
+@Composable
+private fun AskCardView(approval: Approval, card: AskCard, count: Int) {
+    val store = LocalStore.current
+    val palette = Theme.colors
+    val answering = approval.id in store.answeringCards
+    var direction by remember { mutableStateOf((card as? AskCard.Link)?.choices?.firstOrNull()?.direction) }
+    Column(Modifier.fillMaxWidth().padding(WaitingStrip.padding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        CompositionLocalProvider(LocalForeground provides palette.warning) {
+            WaitingTitle(approval.title, if (card is AskCard.Move) Symbol.ArrowRightLeft else Symbol.Link, if (count > 1) "1 of $count" else null)
+        }
+        card.reason?.let { Text("“$it”", size = TextSize.Sm, color = palette.foreground) }
+        when (card) {
+            is AskCard.Link -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (choice in card.choices) {
+                    OptionCard(
+                        choice.label, direction == choice.direction, { direction = choice.direction }, detail = choice.detail, disabled = answering,
+                        symbol = if (choice.direction == "one_way") Symbol.ArrowRight else Symbol.ArrowRightLeft,
+                    )
+                }
+            }
+            is AskCard.Move -> card.linksFirst?.let { note ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Symbol.Link, iconSize(text = TextSize.Xs), color = palette.mutedForeground)
+                    Text(note, size = TextSize.Xs, color = palette.mutedForeground)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            ActionButton(approval.refuseLabel, margin = beside(end = ComposerStrip.gap), disabled = answering) {
+                if (card is AskCard.Link) store.answerLink(approval, null) else store.answerMove(approval, allow = false)
+            }
+            ActionButton(approval.allowLabel, variant = ButtonVariant.Warning, pending = answering) {
+                if (card is AskCard.Link) store.answerLink(approval, direction) else store.answerMove(approval, allow = true)
+            }
         }
     }
 }

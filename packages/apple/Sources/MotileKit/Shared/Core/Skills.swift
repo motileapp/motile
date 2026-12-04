@@ -96,6 +96,22 @@ extension Symbol {
         case "blocks": self = .blocks
         case "box": self = .box
         case "message-square-text": self = .messageSquareText
+        case "link": self = .link
+        case "link-2": self = .link2
+        case "unlink": self = .unlink
+        case "layout-grid": self = .layoutGrid
+        case "zoom-in": self = .zoomIn
+        case "zoom-out": self = .zoomOut
+        case "maximize": self = .maximize
+        case "scissors": self = .scissors
+        case "square-dashed-mouse-pointer": self = .squareDashedMousePointer
+        case "undo-2": self = .undo2
+        case "redo-2": self = .redo2
+        case "trash-2": self = .trash2
+        case "arrow-right": self = .arrowRight
+        case "arrow-left": self = .arrowLeft
+        case "arrow-right-left": self = .arrowRightLeft
+        case "settings": self = .settings
         default: return nil
         }
     }

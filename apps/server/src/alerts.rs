@@ -535,7 +535,10 @@ mod tests {
     }
 
     fn child_of(parent: &str, thread: Thread) -> Thread {
-        Thread { parent: Some(ThreadParent { thread_id: parent.into(), tool_id: None, side: false }), ..thread }
+        Thread {
+            parent: Some(ThreadParent { thread_id: parent.into(), server: None, tool_id: None, side: false }),
+            ..thread
+        }
     }
 
     fn limit() -> Option<Interruption> {

@@ -838,6 +838,24 @@ impl CommandPanel {
         if !archived && thread.waits_on_agents() {
             return items;
         }
+        for server in store.move_targets(thread) {
+            let (thread_id, to) = (thread.id.clone(), server.id.clone());
+            let online = server.connected();
+            let mut item = Item::new(
+                format!("move-to-{}", server.id),
+                format!("Move to {}", server.short_name),
+                if online { thread.title.clone() } else { "Offline".to_string() },
+                ItemIcon::Symbol("arrow-right-left"),
+                move |this, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        store.ask_to_move(&thread_id, &to);
+                        cx.notify();
+                    })
+                },
+            );
+            item.off = !online;
+            items.push(item);
+        }
         let mark = Item::new(
             "done",
             if archived { "Unarchive" } else { "Archive" },

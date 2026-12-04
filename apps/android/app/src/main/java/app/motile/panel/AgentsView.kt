@@ -181,11 +181,12 @@ private fun AgentRow(agent: AgentInfo) {
         store.rightPanel.visit(agent.id)
         if (threadID != null) store.openStartedThread(threadID) else store.rightPanel.showAgent(agent.id)
     }
-    // "6.1-Sol · work · 21K context · $4.2", as far as each is known, with the gateway's symbol after the model of one that runs through the gateway.
+    // "6.1-Sol · work · on workshop · 21K context · $4.2", as far as each is known, with the gateway's symbol after the model of one that runs through the gateway.
     val runsOn = listOfNotNull(agent.model, agent.account).joinToString(" · ")
     val facts = buildAnnotatedString {
         append(AnnotatedString(runsOn).proxied(agent.gateway && runsOn.isNotEmpty(), agent.pinned))
-        agent.usage?.let { append(if (runsOn.isEmpty()) it else " · $it") }
+        val rest = listOfNotNull(agent.server?.let { "on $it" }, agent.usage).joinToString(" · ")
+        if (rest.isNotEmpty()) append(if (runsOn.isEmpty()) rest else " · $rest")
     }.takeIf { it.isNotEmpty() }
     Box(Modifier.fillMaxWidth().pressPosition(menu)) {
         HighlightButton(

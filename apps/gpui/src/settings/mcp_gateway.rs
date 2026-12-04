@@ -228,9 +228,13 @@ fn group_permission(store: &Entity<Store>, mcp_server: &str, group: &ToolGroup) 
     ActionMenu::new(named("mcp-server-group-permission", key), title, move |_, _| {
         PERMISSIONS.iter().fold(Menu::new(), |menu, (permission, title, symbol)| {
             let (store, id, permission) = (store.clone(), id.clone(), *permission);
-            menu.choice(current == Some(permission), *title, Some(MenuIcon::Symbol(symbol)), None, move |_, cx| {
-                update(&store, &id, McpChange::GroupPermission { kind, permission }, cx)
-            })
+            menu.choice(
+                current == Some(permission),
+                *title,
+                Some(MenuIcon::Symbol((*symbol).into())),
+                None,
+                move |_, cx| update(&store, &id, McpChange::GroupPermission { kind, permission }, cx),
+            )
         })
     })
     .button(|button| button.outline().symbol(symbol))

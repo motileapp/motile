@@ -78,6 +78,8 @@ struct SettingsSections: View {
 /// One section of the settings as a list of the system's groups, scrolled to the group a search
 /// picked.
 struct SettingsPage: View {
+    static let linksCaption = "Linked servers' agents command each other: they list projects, start threads and agents, and read and change threads there."
+
     @Environment(AppStore.self) private var store
     @Environment(PushNotifications.self) private var push
     let section: SettingsSection
@@ -314,6 +316,8 @@ struct SettingsPage: View {
             }
         }
         .id("servers")
+        LinksSection()
+            .id("links")
         backup
         relay
         let continuing = store.servers.filter { $0.state == .connected && store.canChooseRestart($0) }
@@ -1061,6 +1065,52 @@ private struct DeletingRow: View {
             Spinner(size: .sm)
         }
         .foregroundStyle(Color.themeMutedForeground)
+    }
+}
+
+/// The links between the account's servers: the canvas in a card, which opens over the whole
+/// screen, and under it a row for each pair of servers with which way they are linked.
+private struct LinksSection: View {
+    @Environment(AppStore.self) private var store
+    @State private var model = LinksCanvasModel()
+
+    var body: some View {
+        Group {
+            Section {
+                LinksCard(model: model, height: 360) { store.linksFullScreen = true }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            } header: {
+                Text("Links")
+            } footer: {
+                Text(SettingsPage.linksCaption)
+                    .foregroundStyle(Color.themeMutedForeground)
+            }
+            if store.linkableServers.count >= 2, !model.pairs.isEmpty {
+                Section {
+                    ForEach(model.pairs) { pair in
+                        LinkPairRow(pair: pair, model: model)
+                    }
+                }
+            }
+        }
+        .onChange(of: store.linksFullScreen) { if !store.linksFullScreen { LinksCanvasModel.shown = model } }
+        .fullScreenCover(isPresented: Binding { store.linksFullScreen } set: { store.linksFullScreen = $0 }) {
+            LinksFullScreen()
+        }
+    }
+}
+
+/// The links canvas over the whole screen, with a canvas of its own.
+struct LinksFullScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var model = LinksCanvasModel()
+
+    var body: some View {
+        LinksCanvas(model: model, close: { dismiss() })
+            .background(Color.themeBackground.ignoresSafeArea())
+            .onAppear { LinksCanvasModel.shown = model }
     }
 }
 #endif

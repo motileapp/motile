@@ -221,6 +221,7 @@ private enum RootSheet: Identifiable {
     case signIn(ThreadSignIn)
     case updateByHand(UpdateByHand)
     case serverStats(Server)
+    case moveThread(MoveThreadChoice)
 
     var id: String {
         switch self {
@@ -234,6 +235,7 @@ private enum RootSheet: Identifiable {
         case .signIn(let request): "sign-in-\(request.id)"
         case .updateByHand(let request): "update-by-hand-\(request.id)"
         case .serverStats(let server): "server-stats-\(server.id)"
+        case .moveThread(let choice): "move-\(choice.id)"
         }
     }
 }
@@ -287,6 +289,8 @@ struct RootView: View {
                     UpdateByHandSheet(request: request)
                 case .serverStats(let server):
                     ServerStatsSheet(server: server)
+                case .moveThread(let choice):
+                    MoveThreadSheet(choice: choice)
                 }
             }
             .sheetSurface()
@@ -319,6 +323,7 @@ struct RootView: View {
     private var sheet: Binding<RootSheet?> {
         Binding {
             if let project = store.committingProject { return .commit(project) }
+            if let choice = store.movingThread { return .moveThread(choice) }
             if store.showsAddServer { return .addServer }
             if let page = store.panel { return .panel(page) }
             if store.settings != nil { return .settings }
@@ -332,6 +337,7 @@ struct RootView: View {
         } set: { new in
             guard new == nil else { return }
             if store.committingProject != nil { return store.committingProject = nil }
+            if store.movingThread != nil { return store.movingThread = nil }
             if store.showsAddServer { return store.showsAddServer = false }
             if store.panel != nil { return store.closePanel() }
             if store.settings != nil { return store.closeSettings() }

@@ -12,6 +12,7 @@ use motile_server::alerts::Alerts;
 use motile_server::backup::Backup;
 use motile_server::config::DataDir;
 use motile_server::hub::{Hub, LIMITS_CHECK, PULL_REQUEST_FRESH, PULL_REQUEST_WATCH, SNOOZE_CHECK};
+use motile_server::links::Links;
 use motile_server::serve::{BindOptions, Server, bind};
 use motile_server::store::Store;
 use motile_server::{pricing, service, setup, update};
@@ -170,6 +171,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     if !options.local_only {
         motile_protocol::relay::keep_following(endpoint.clone(), access.watch_relay());
     }
+    hub.serve_links(Links::new(key.public(), endpoint.clone(), access.clone()));
     if let Err(error) = hub.serve_gateway(endpoint.clone(), access.watch_gateway(), data_dir.gateway_accounts()).await {
         tracing::warn!("the agents can't reach your gateway: {error:#}");
     }

@@ -4,12 +4,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use motile_protocol::alerts::Alert;
-use motile_protocol::auth_api::{PushService, User};
+use motile_protocol::auth_api::{PushService, ServerLink, User};
 use motile_protocol::gateway_wire::{AccountChange, Capture, McpChange};
 use motile_protocol::wire::{
     Activity, Agent, Bucket, ClientForm, ClientInfo, ClientKind, ContinueSettings, DiffScope, GitAction, GitStage,
     LinearStateKind, MergeMethod, NewThread, Project, PullRequestAction, PullRequestEdit, PullRequestSettings,
-    PullRequestState, Request, RestartWhen, RicracStateKind, RunFilter, ServerInfo, Thread, WorkflowRunAction,
+    PullRequestState, Request, RestartWhen, RicracStateKind, RunFilter, ServerInfo, ServerMap, Thread,
+    WorkflowRunAction,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +29,7 @@ use crate::render::agents::AgentView;
 use crate::render::highlight::Spans;
 use crate::render::openui::UiOp;
 use crate::render::openui::host::UiEvent;
+pub use crate::render::rows::Moved;
 use crate::render::rows::{Row, Waiting};
 use crate::search::MatchView;
 
@@ -582,6 +584,39 @@ pub enum Command {
         continue_after_restarts: bool,
         computer_use: bool,
     },
+    /// Replaces which servers command which. Shown at once; the links as they were come back,
+    /// and the answer carries the error, when the auth server doesn't keep them.
+    SetServerLinks {
+        links: Vec<ServerLink>,
+    },
+    /// Keeps where the servers sit on the links canvas, on every server.
+    SetServerMap {
+        map: ServerMap,
+    },
+    /// Moves an idle thread to the server `to`, linking the two both ways first where they aren't.
+    /// Answers with the `thread_id` it goes on as there.
+    MoveThread {
+        server_id: String,
+        thread_id: String,
+        to: String,
+    },
+    /// Answers a thread's ask to link its server to another: links them `direction`, `"both"` or
+    /// `"one_way"`, then allows it; without one refuses it.
+    AnswerLink {
+        server_id: String,
+        thread_id: String,
+        approval_id: String,
+        #[serde(default)]
+        direction: Option<String>,
+    },
+    /// Answers a thread's ask to move to another server, linking the two both ways first where
+    /// they aren't.
+    AnswerMove {
+        server_id: String,
+        thread_id: String,
+        approval_id: String,
+        allow: bool,
+    },
     /// Says how the server's writer names the branches it makes. Without `instructions` the
     /// server goes back to its own.
     SetBranchInstructions {
@@ -965,6 +1000,11 @@ pub enum Event {
     AllServers {
         all_servers: crate::all_servers::AllServersView,
     },
+    /// Which servers command which, where they sit on the canvas and what their agents do over
+    /// each link, which follow `Servers`.
+    ServerLinks {
+        links: crate::server_links::LinksView,
+    },
     /// All of a server's threads, replacing what the client had for it.
     Threads {
         server_id: String,
@@ -1192,6 +1232,9 @@ pub struct ServerView {
     pub error: Option<String>,
     pub path: Option<PathKind>,
     pub rtt_ms: Option<u64>,
+    /// When this client lost its connection to the server, in seconds since the epoch, while it is
+    /// lost; none for a server it hasn't reached since it started.
+    pub offline_since: Option<f64>,
     /// From the server itself; from the cache until it has connected.
     pub info: Option<ServerInfo>,
     /// The names of its models that have a shorter one, by model id, for the model picker.
@@ -1281,6 +1324,12 @@ pub struct ThreadView {
     /// How the agents its agent started are doing, theirs too, when it started any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<Children>,
+    /// It moved to another server, or came from one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub moved: Option<Moved>,
+    /// It moved on to another server and is kept here to read: it has no composer.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
 }
 
 /// The part of the sidebar a thread is listed in.
@@ -1397,6 +1446,8 @@ mod tests {
                 section: Section::Active,
                 deleting: false,
                 children: None,
+                moved: None,
+                read_only: false,
             }),
         };
         let json = serde_json::to_value(event).unwrap();

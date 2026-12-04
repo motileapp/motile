@@ -21,4 +21,6 @@ object DemoHooks {
     var touch: ((android.view.MotionEvent) -> Unit)? = null
     /** Marks up the image the viewer shows, by the steps of `markup`. */
     var markup: ((String) -> Unit)? = null
+    /** The links canvas of Settings > Servers, while it is shown. */
+    var links: app.motile.core.LinksCanvas? = null
 }

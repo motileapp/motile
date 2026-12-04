@@ -649,6 +649,13 @@ struct CommandPanel: View {
             stop.keys = store.shortcuts.label("thread.stop")
             items.append(stop)
         } else {
+            if store.movable(thread) {
+                items += store.moveTargets(for: thread).filter { $0.state == .connected }.map { server in
+                    PanelItem(id: "move-\(server.id)", title: "Move to \(server.shortName)", detail: thread.title, icon: .symbol(.arrowRightLeft)) {
+                        store.chooseMove(thread, to: server.id)
+                    }
+                }
+            }
             if thread.interruption != nil {
                 items.append(PanelItem(id: "continue", title: "Continue the agent", detail: thread.title, icon: .symbol(.play)) { store.continueThread() })
             }

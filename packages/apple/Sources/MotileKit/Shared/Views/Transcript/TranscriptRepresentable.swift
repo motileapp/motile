@@ -50,6 +50,7 @@ struct TranscriptRepresentable {
             store.rightPanel.showAgent(itemID)
         }
         view.onOpenThread = { threadID in store.openStartedThread(threadID) }
+        view.onOpenThreadOn = { threadID, serverID in store.openThread(threadID, on: serverID) }
         view.onOpenSideChat = { threadID in store.openSideChat(threadID) }
         view.onRevealed = { rowID in store.revealed(rowID: rowID) }
         view.makeSenderCard = { avatar, sender in

@@ -85,7 +85,9 @@ const STARTING_AGENTS: &str = "\n\nYou can start agents on the other accounts of
      turn instead of checking on it, unless you need its result to go on, which start_agent's and agent_status's wait is \
      for. agent_status also says how full each one's context is; compact_agent frees it. The same tools reach the server's other threads (approve_agent only those you started and theirs), and \
      create_thread, list_threads, update_thread, thread_queue, list_projects, add_project, read_pull_request, \
-     link_pull_request and git_status start, find and change threads, projects and pull requests when the user asks. A motile tool that isn't listed may load only when first used: look \
+     link_pull_request and git_status start, find and change threads, projects and pull requests when the user asks. \
+     Given `server`, they do it on another of the user's servers, which list_servers lists, and move_thread moves your \
+     thread to one with your work. A motile tool that isn't listed may load only when first used: look \
      it up with your tool search, or call it by name, before you decide it's missing.";
 
 pub use motile_protocol::wire::PLAN_TOOL;
