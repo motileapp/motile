@@ -24,7 +24,7 @@ for client in $clients; do
     rm -rf "build/frames/$client" "build/programs/$client"
     case "$client" in
         mac)
-            cargo build --release -p motile-core
+            apps/macos/scripts/build-core.sh >/dev/null
             swift test --package-path packages/apple --filter 'ProgramFramesTests|ProgramPicturesTests'
             ;;
         ios)

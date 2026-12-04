@@ -36,3 +36,29 @@ uuid = { version = "1", features = ["v4", "v5"] }
 [profile.release]
 strip = true
 lto = "thin"
+
+# Release without LTO, which takes minutes a build: the Android core of the checks and the dev app,
+# and the tools the checks run.
+[profile.quick]
+inherits = "release"
+lto = false
+
+# What the tests and the checks paint, encode and highlight, optimized in debug builds too.
+[profile.dev.package]
+tiny-skia.opt-level = 3
+tiny-skia-path.opt-level = 3
+png.opt-level = 3
+fdeflate.opt-level = 3
+miniz_oxide.opt-level = 3
+crc32fast.opt-level = 3
+flate2.opt-level = 3
+image.opt-level = 3
+zune-jpeg.opt-level = 3
+image-webp.opt-level = 3
+resvg.opt-level = 3
+usvg.opt-level = 3
+ttf-parser.opt-level = 3
+harfrust.opt-level = 3
+syntect.opt-level = 3
+fancy-regex.opt-level = 3
+regex-automata.opt-level = 3

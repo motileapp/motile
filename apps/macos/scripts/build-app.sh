@@ -20,10 +20,7 @@ fi
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 
 echo "▸ Building the core…"
-(cd "$ROOT" && cargo build --release -p motile-core)
-# What the static library needs from the system, as rustc reports it.
-LINK_FLAGS="$(cd "$ROOT" && cargo rustc --release -p motile-core --lib -- --print native-static-libs 2>&1 \
-    | sed -n 's/.*native-static-libs: //p' | tail -1)"
+LINK_FLAGS="$(scripts/build-core.sh)"
 export MOTILE_CORE_LIB_DIR="$ROOT/target/release"
 if [ -n "$LINK_FLAGS" ]; then
     export MOTILE_CORE_LINK_FLAGS="$LINK_FLAGS"

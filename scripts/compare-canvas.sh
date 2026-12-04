@@ -16,7 +16,7 @@ for client in ${MOTILE_CANVAS_CLIENTS:-apple gpui android}; do
     echo "Painting the cases on $client"
     case "$client" in
         apple)
-            cargo build --release -p motile-core
+            apps/macos/scripts/build-core.sh >/dev/null
             swift test --package-path packages/apple --filter CanvasPainterTests
             ;;
         gpui)

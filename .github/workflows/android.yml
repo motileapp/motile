@@ -9,6 +9,7 @@ on:
       - apps/android/**
       - crates/**
       - packages/theme/**
+      - Cargo.toml
       - Cargo.lock
       - .github/workflows/android.yml
   pull_request:
@@ -16,6 +17,7 @@ on:
       - apps/android/**
       - crates/**
       - packages/theme/**
+      - Cargo.toml
       - Cargo.lock
       - .github/workflows/android.yml
   workflow_dispatch:
@@ -25,9 +27,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  # What only Android compiles of the core. One ABI: the other is the same code.
+  core:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          rustup update stable --no-self-update && rustup default stable
+          rustup target add aarch64-linux-android
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" >/dev/null
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-core
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the core
+        run: apps/android/scripts/build-core.sh android
+
+  # The app against the core built for the runner, which the unit tests lay programs out with.
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: apps/android
@@ -42,14 +71,12 @@ jobs:
       - name: Toolchain
         run: |
           rustup update stable --no-self-update && rustup default stable
-          rustup target add aarch64-linux-android x86_64-linux-android
-          cargo install cargo-ndk --locked
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "platforms;android-37.0" >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" >/dev/null
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: android
+          key: android-app
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: gradle/actions/setup-gradle@v4
@@ -61,8 +88,9 @@ jobs:
           key: robolectric-${{ hashFiles('apps/android/gradle/libs.versions.toml') }}
           restore-keys: robolectric-
 
-      - name: Build the core
-        run: MOTILE_ABIS=arm64-v8a,x86_64 scripts/build-core.sh
+      # In one build: the tools' own dependencies would otherwise change features the library is built with.
+      - name: Build the core and the tools
+        run: scripts/build-core.sh host -p motile-core --lib --example compare_frames --example program_sheet
 
       - name: Lint and test
         run: ./gradlew -Pmotile.skipCore lintDebug testDebugUnitTest assembleDebug
@@ -70,12 +98,12 @@ jobs:
       # The tests laid the corpus out (ProgramFramesTest): its frames against iOS's.
       - name: Compare the frames with iOS's
         working-directory: .
-        run: cargo run -q --release -p motile-core --example compare_frames -- crates/core/fixtures/frames/ios build/frames/android --mobile --known crates/core/fixtures/frames/known.txt
+        run: target/quick/examples/compare_frames crates/core/fixtures/frames/ios build/frames/android --mobile --known crates/core/fixtures/frames/known.txt
 
       - name: Lay the pictures side by side
         if: always()
         working-directory: .
-        run: cargo run -q --release -p motile-core --example program_sheet -- build/programs/sheets
+        run: target/quick/examples/program_sheet build/programs/sheets
 
       - uses: actions/upload-artifact@v4
         if: always()

@@ -21,7 +21,7 @@ else
     echo "No ANDROID_KEYSTORE_BASE64: the release is signed with the debug key." >&2
 fi
 
-MOTILE_ABIS=arm64-v8a,x86_64 scripts/build-core.sh
+MOTILE_ABIS=arm64-v8a,x86_64 MOTILE_PROFILE=release scripts/build-core.sh android
 ./gradlew -Pmotile.skipCore assembleRelease
 mkdir -p build/release
 cp app/build/outputs/apk/release/app-release.apk build/release/Motile-android.apk
