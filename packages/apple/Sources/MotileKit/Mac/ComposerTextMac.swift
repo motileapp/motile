@@ -120,7 +120,8 @@ struct ComposerTextView: NSViewRepresentable {
         }
         if let pick = skills?.pick, pick.id != context.coordinator.picked {
             context.coordinator.picked = pick.id
-            context.coordinator.put(pick)
+            // Out of the view update, so that the text and the height it writes are taken.
+            DispatchQueue.main.async { context.coordinator.put(pick) }
         }
         if context.coordinator.focusKey != focusKey {
             context.coordinator.focusKey = focusKey
