@@ -374,9 +374,11 @@ class AppStore(private val context: Context) {
     /** A thread by its id, a listed one or one an agent started. */
     fun anyThread(id: String): ThreadInfo? = threads[id] ?: startedThreads[id]
 
-    /** The agents the thread's agent has started: the open thread's as they come, another's as it showed them last, and the open one's too until they come again. */
-    fun agentsOf(threadID: String): List<AgentInfo> =
-        if (threadID == transcript.threadID && agents.isNotEmpty()) agents else lastAgents[threadID] ?: emptyList()
+    /** The agents the thread's agent has started: the open thread's as they come, another's as it showed them last, and the open one's too until they come again. `agents` is read first, as the only one observed, so that a list shown for another thread is drawn again once it opens. */
+    fun agentsOf(threadID: String): List<AgentInfo> {
+        val current = agents
+        return if (threadID == transcript.threadID && current.isNotEmpty()) current else lastAgents[threadID] ?: emptyList()
+    }
 
     private val everyThread: Map<String, ThreadInfo> get() = startedThreads + threads
     /** The threads as the sidebar lists them, kept in order as they change so that it never sorts them. */
