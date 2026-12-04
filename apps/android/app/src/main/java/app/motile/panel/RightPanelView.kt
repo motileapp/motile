@@ -102,7 +102,7 @@ fun PanelTabContent(active: PanelTab?) {
     if (active == PanelTab.Agents && store.panelTarget != null) return AgentsSurface()
     if (active == PanelTab.Media) store.panelTarget?.let { return MediaSurface(it.threadID) }
     if (active == PanelTab.Screen) store.panelTarget?.let { return ScreenSurface(it) }
-    store.panelUnavailable?.let { return PanelMessage(it) }
+    (if (active?.looksInFolder == true) store.folderUnavailable else store.panelUnavailable)?.let { return PanelMessage(it) }
     val target = store.panelTarget ?: return
     when (active) {
         PanelTab.Diff -> DiffSurface(target)
@@ -413,8 +413,11 @@ private fun launcherEntries(store: AppStore, target: PanelTarget): List<Launcher
     return panel.launcherOrder.mapNotNull { tab ->
         when (tab) {
             PanelTab.Agents -> LauncherEntry(tab, Symbol.Bot, "Agents", null, count = store.agents.count { it.working }) { panel.open(tab) }
-            PanelTab.Files -> LauncherEntry(tab, Symbol.Folder, "Files", null) { panel.open(tab) }
-            PanelTab.Diff -> LauncherEntry(tab, Symbol.Diff, "Diff", if (target.repository) null else "Available in git repositories.") { panel.showDiff() }
+            PanelTab.Files -> LauncherEntry(tab, Symbol.Folder, "Files", store.folderUnavailable) { panel.open(tab) }
+            PanelTab.Diff -> {
+                val reason = store.folderUnavailable ?: if (target.repository) null else "Available in git repositories."
+                LauncherEntry(tab, Symbol.Diff, "Diff", reason) { panel.showDiff() }
+            }
             PanelTab.PullRequest -> LauncherEntry(tab, Symbol.GitPullRequest, "Pull Request", store.pullRequestsUnavailable) { panel.open(tab) }
             PanelTab.PullRequests -> if (!store.pullRequestsExtended) null else {
                 LauncherEntry(tab, Symbol.List, "All Pull Requests", store.pullRequestsUnavailable) { panel.open(tab) }
@@ -434,7 +437,7 @@ private fun launcherEntries(store: AppStore, target: PanelTarget): List<Launcher
                 LauncherEntry(tab, Symbol.MessageSquareText, "Side Chat", null, count = working) { store.sideChats.start() }
             }
             is PanelTab.Terminal -> if (!store.showsTerminals) null else {
-                LauncherEntry(tab, Symbol.SquareTerminal, "Terminal", store.terminalUnavailable) { store.terminals.start(target) }
+                LauncherEntry(tab, Symbol.SquareTerminal, "Terminal", store.terminalUnavailable) { store.terminals.start() }
             }
             else -> null
         }

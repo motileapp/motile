@@ -161,6 +161,9 @@ sealed interface PanelTab {
             is Terminal -> "Terminal"
         }
 
+    /** It shows what is in the folder, which a thread without a project only has once it starts. */
+    val looksInFolder: Boolean get() = this == Diff || this == Files || this is File || this is Change
+
     /** The letter that opens it from a blank tab that has the keyboard. */
     val launcherKey: Char?
         get() = when (this) {
@@ -342,6 +345,8 @@ data class PanelTarget(
     val projectID: String,
     val threadID: String?,
     val name: String,
+    /** It has a folder to look into: a draft without a project has none until its thread starts. */
+    val hasFolder: Boolean,
     val repository: Boolean,
     /** The thread works in a worktree of its own. */
     val worktree: Boolean,
@@ -350,6 +355,9 @@ data class PanelTarget(
     /** The number of the pull request of the branch it works on, when there is one. */
     val pullRequest: Int?,
 ) {
+    /** What the server keeps the terminals under: the thread, or the draft whose thread takes them once it starts. */
+    val terminalOwner: String get() = threadID ?: key
+
     /** Names the folder in a request to its server. */
     val request: Map<String, Any?>
         get() = buildMap {
@@ -668,6 +676,10 @@ class RightPanel {
         tabsByKey = tabsByKey - key
         agentLists.remove(key)
     }
+
+    /** The terminals open in the tabs kept under the key. */
+    fun terminals(key: String): List<String> =
+        tabsByKey[key]?.tabs.orEmpty().mapNotNull { (it as? PanelTab.Terminal)?.terminalID?.takeIf(String::isNotEmpty) }
 
     // Agents
 

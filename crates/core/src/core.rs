@@ -2152,6 +2152,7 @@ impl Core {
         terminal_id: String,
         size: (u16, u16),
         create: bool,
+        project_id: Option<String>,
     ) {
         let sink = self.sink.clone();
         let (inputs, received) = mpsc::unbounded_channel();
@@ -2171,6 +2172,7 @@ impl Core {
                     cols: size.0,
                     rows: size.1,
                     create,
+                    project_id,
                 };
                 tokio::spawn(async move {
                     sink(Event::Terminal { terminal: TerminalView::status(&id, TerminalStatus::Connecting, None) });
@@ -2850,7 +2852,7 @@ impl Core {
                         .map(|(id, watched)| (id.clone(), watched.thread_id.clone(), watched.size))
                         .collect();
                     for (terminal_id, thread_id, size) in terminals {
-                        self.watch_terminal(server_id.to_string(), thread_id, terminal_id, size, false);
+                        self.watch_terminal(server_id.to_string(), thread_id, terminal_id, size, false, None);
                     }
                 }
                 // The server may have been removed from the account, or this device.
@@ -4002,7 +4004,7 @@ impl Core {
                 }
                 self.reply(id, Ok(json!({})));
             }
-            Command::WatchTerminal { server_id, thread_id, terminal_id, on, cols, rows, create } => {
+            Command::WatchTerminal { server_id, thread_id, terminal_id, on, cols, rows, create, project_id } => {
                 let size = (cols.max(2), rows.max(1));
                 let watching =
                     self.watched_terminals.get_mut(&terminal_id).filter(|watched| !watched.task.is_finished());
@@ -4013,7 +4015,7 @@ impl Core {
                             let _ = watched.inputs.send(TerminalInput::Resize { cols: size.0, rows: size.1 });
                         }
                     }
-                    (true, None) => self.watch_terminal(server_id, thread_id, terminal_id, size, create),
+                    (true, None) => self.watch_terminal(server_id, thread_id, terminal_id, size, create, project_id),
                     (false, _) => {
                         if let Some(watched) = self.watched_terminals.remove(&terminal_id) {
                             watched.task.abort();

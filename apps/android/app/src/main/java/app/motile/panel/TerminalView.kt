@@ -99,7 +99,6 @@ private const val DIM_ALPHA = 0.6f
 fun TerminalSurface(target: PanelTarget, terminalID: String) {
     val store = LocalStore.current
     val terminals = store.terminals
-    val threadID = target.threadID ?: return PanelMessage("Available once the thread has started.")
     val screen = terminals.screen(terminalID)
     val metrics = rememberTerminalMetrics(terminals.fontSize)
     val inset = with(LocalDensity.current) { TERMINAL_INSET.toPx() }
@@ -110,7 +109,7 @@ fun TerminalSurface(target: PanelTarget, terminalID: String) {
     LaunchedEffect(terminalID, cols, rows, visible) {
         if (!visible || cols <= 0 || rows <= 0) return@LaunchedEffect terminals.unwatch(terminalID)
         if (terminals.watching(terminalID)) delay(RESIZE_SETTLE_MS)
-        terminals.watch(terminalID, target.serverID, threadID, cols, rows)
+        terminals.watch(terminalID, target, cols, rows)
     }
     DisposableEffect(terminalID) { onDispose { terminals.unwatch(terminalID) } }
     val input = remember { mutableStateOf<TerminalInputView?>(null) }
@@ -237,7 +236,8 @@ private fun TerminalCanvas(
     var selecting by remember { mutableStateOf(false) }
     var lastScrolledIn by remember { mutableLongStateOf(screen.scrolledIn) }
     var pendingScroll by remember { mutableFloatStateOf(0f) }
-    val most = { max(0f, screen.lineCount * metrics.line + inset * 2 - height) }
+    // At the bottom the screen starts at the top and what is left of a row goes under it, so no history shows above it, as after `clear`.
+    val most = { max(screen.lineCount * metrics.line + inset * 2, screen.history.size * metrics.line + height) - height }
     // Typing brings the view back to the bottom.
     LaunchedEffect(screen.typed) { scrolled = 0f }
     // Lines that go into the history leave one scrolled up where it was.
@@ -247,8 +247,8 @@ private fun TerminalCanvas(
         if (scrolled > 0f && added > 0) scrolled += added * metrics.line
         scrolled = scrolled.coerceIn(0f, most())
     }
-    // The top of the first line: the last line at the bottom, unless the lines don't fill the view.
-    val top = { min(inset, height - inset - screen.lineCount * metrics.line) + scrolled }
+    // The top of the first line.
+    val top = { inset - most() + scrolled }
     val cellAt = { at: Offset ->
         val line = floor((at.y - top()) / metrics.line).toInt().coerceIn(0, max(0, screen.lineCount - 1))
         Cell(line, max(0, floor((at.x - inset) / metrics.cell).toInt()))

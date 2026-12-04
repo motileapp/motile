@@ -143,7 +143,7 @@ final class TerminalView: UIView, UIScrollViewDelegate, UIKeyInput, UIEditMenuIn
         guard let terminalID else { return }
         sheet.screen = terminals.screen(terminalID)
         scrollView.isScrollEnabled = !sheet.screen.scrollsItself
-        scrollView.contentSize = CGSize(width: bounds.width, height: max(bounds.height, sheet.contentHeight))
+        scrollView.contentSize = CGSize(width: bounds.width, height: sheet.height(in: bounds.height))
         if followsBottom { scrollToBottom() }
         canvas.setNeedsDisplay()
     }

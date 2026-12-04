@@ -308,7 +308,7 @@ impl TerminalView {
             return;
         }
         let height = f32::from(metrics.bounds.size.height) - 2. * PADDING;
-        let most = (screen.len() as f32 * metrics.line - height).max(0.);
+        let most = most_scrolled(screen, metrics.line, height);
         self.from_bottom = (self.from_bottom + delta).clamp(0., most);
         cx.notify();
     }
@@ -401,7 +401,7 @@ impl Frame {
     ) -> Option<Self> {
         let screen = screen.filter(|screen| screen.shown)?;
         let height = f32::from(bounds.size.height) - 2. * PADDING;
-        let most = (screen.len() as f32 * line - height).max(0.);
+        let most = most_scrolled(screen, line, height);
         let top = (most - from_bottom).max(0.);
         let first = (top / line).floor() as usize;
         let last = (((top + height) / line).ceil() as usize + 1).min(screen.len());
@@ -416,6 +416,13 @@ impl Frame {
             });
         Some(Self { metrics, first, lines, cols: screen.cols, cursor })
     }
+}
+
+/// How far the lines scroll down from their first, in points, in a view `height` high. Scrolled to
+/// the bottom, the screen starts at the view's top and what is left of a row goes under it, so no
+/// history shows above the screen, as after `clear`.
+fn most_scrolled(screen: &TerminalScreen, line: f32, height: f32) -> f32 {
+    (screen.len() as f32 * line - height).max(screen.history.len() as f32 * line)
 }
 
 /// The columns of the line that are selected, the last one included.
@@ -729,8 +736,21 @@ mod tests {
     use gpui_kit::{Hsla, rgb};
     use motile_protocol::terminal::Run;
 
-    use super::{INVERSE, Line, RGB, cells, color, colors_of, palette};
+    use super::{INVERSE, Line, RGB, cells, color, colors_of, most_scrolled, palette};
+    use crate::store::terminals::TerminalScreen;
     use crate::theme;
+
+    #[test]
+    fn scrolled_to_the_bottom_the_screen_starts_at_the_top() {
+        let mut screen = TerminalScreen {
+            history: vec![Line::default(); 3].into(),
+            screen: vec![Line::default(); 2],
+            ..TerminalScreen::default()
+        };
+        assert_eq!(most_scrolled(&screen, 10., 25.), 30.);
+        screen.screen = vec![Line::default(); 4];
+        assert_eq!(most_scrolled(&screen, 10., 25.), 45.);
+    }
 
     #[test]
     fn a_wide_character_takes_two_columns() {

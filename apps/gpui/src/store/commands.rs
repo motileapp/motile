@@ -285,13 +285,15 @@ impl Store {
                 self.activate_tab_offset(if command == "rightPanel.nextTab" { 1 } else { -1 });
             }
             "rightPanel.diff" => {
-                if self.panel_unavailable().is_some() || !self.panel_target().is_some_and(|target| target.repository) {
+                if self.folder_unavailable().is_some() || !self.panel_target().is_some_and(|target| target.repository) {
                     return false;
                 }
                 self.show_diff(None, None);
             }
             "rightPanel.files" | "rightPanel.agents" | "rightPanel.media" => {
-                if self.panel_unavailable().is_some() {
+                let unavailable =
+                    if command == "rightPanel.files" { self.folder_unavailable() } else { self.panel_unavailable() };
+                if unavailable.is_some() {
                     return false;
                 }
                 self.open_tab(match command {

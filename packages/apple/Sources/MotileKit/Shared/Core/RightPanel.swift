@@ -108,6 +108,14 @@ enum PanelTab: Hashable, Codable, Identifiable {
         return number
     }
 
+    /// It shows what is in the folder, which a thread without a project only has once it starts.
+    var looksInFolder: Bool {
+        switch self {
+        case .diff, .files, .file, .change: true
+        default: false
+        }
+    }
+
     /// The file a tab is about.
     var path: String? {
         switch self {
@@ -234,6 +242,8 @@ struct PanelTarget: Equatable {
     let projectID: String
     let threadID: String?
     let name: String
+    /// It has a folder to look into: a draft without a project has none until its thread starts.
+    let hasFolder: Bool
     let repository: Bool
     /// The thread works in a worktree of its own.
     let worktree: Bool
@@ -241,6 +251,10 @@ struct PanelTarget: Equatable {
     let awaitsWorktree: Bool
     /// The number of the pull request of the branch it works on, when there is one.
     let pullRequest: Int?
+
+    /// What the server keeps the terminals under: the thread, or the draft whose thread takes them
+    /// once it starts.
+    var terminalOwner: String { threadID ?? key }
 
     /// Names the folder in a request to its server.
     var request: JSON {
@@ -624,6 +638,14 @@ final class RightPanel {
 
     func forget(_ key: String) {
         tabsByKey[key] = nil
+    }
+
+    /// The terminals open in the tabs kept under the key.
+    func terminals(of key: String) -> [String] {
+        (tabsByKey[key]?.tabs ?? []).compactMap { tab in
+            guard case .terminal(let id) = tab, !id.isEmpty else { return nil }
+            return id
+        }
     }
 
     // MARK: Agents
