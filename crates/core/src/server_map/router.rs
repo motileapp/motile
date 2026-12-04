@@ -1,10 +1,5 @@
-//! Routing every link at once. Each connection gets candidate routes: out of any of its cards'
-//! sides into any of the other's, straight, as an L, or with one middle run along a channel between
-//! or around the cards. Each candidate costs its bends and length; a route through a card is never
-//! one. Together they cost running beside another connection's run, crossing one, and crowding a
-//! side. The cheapest is picked one connection at a time, the most constrained first (and again,
-//! the shortest first, keeping the cheaper whole), and then each is ripped up and routed again among
-//! the others while that makes the whole cheaper.
+//! Routing every link at once: each connection's candidate routes are scored on bends, length,
+//! crossings and running beside others, and the cheapest set is kept.
 
 use std::collections::BTreeMap;
 

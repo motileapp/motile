@@ -1,9 +1,5 @@
-//! What this server's agents do on the account's other servers, along the links the user draws. A
-//! `motile` tool that names another server goes there and runs as that server's own tools do, as
-//! the caller would, never with more access than it has. What the agents it starts there do comes
-//! back as notices, which the server they run on keeps until they arrive. An agent that calls a
-//! server this one doesn't link to waits for the user to link them. A thread started or moved over
-//! a link can't use the links of the server it is on.
+//! What this server's agents do on the servers it links to, with no more access than they have,
+//! and the notices of the agents they start there.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
