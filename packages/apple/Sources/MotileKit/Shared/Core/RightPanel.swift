@@ -448,7 +448,7 @@ final class RightPanel {
         // What had the keyboard went away with the tab, so the composer takes it back.
         defer {
             let launching = launcherFocusAsked && tabs.active?.blankNumber != nil
-            if heldKeyboard, tabs.active != shown, !launching { store?.focusComposer() }
+            if heldKeyboard, tabs.active != shown, !launching { store?.focusComposerBesidePanel() }
         }
         if !tabs.tabs.contains(.agents) { tabs.visitedAgent = nil }
         let untouched = tabs.isBlank && tabs.scope == nil && tabs.maximized == nil

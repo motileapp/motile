@@ -211,7 +211,6 @@ struct RootView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        @Bindable var store = store
         Group {
             if !store.ready {
                 Color.clear
@@ -248,57 +247,79 @@ struct RootView: View {
                 .withoutSystemGlass()
             }
         }
-        .overlay {
-            ZStack {
-                if store.panel != nil {
-                    Color.themeScrim
-                        .ignoresSafeArea()
-                        .onTapGesture { store.closePanel() }
-                        .appearing()
+        .modifier(WindowOverlays())
+        .modifier(WindowSheets())
+        .overlay { ModalLayer() }
+    }
+}
+
+/// What lies over the window: the command panel, the media viewer, an expanded page and the full
+/// screens.
+private struct WindowOverlays: ViewModifier {
+    @Environment(AppStore.self) private var store
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                ZStack {
+                    if store.panel != nil {
+                        Color.themeScrim
+                            .ignoresSafeArea()
+                            .onTapGesture { store.closePanel() }
+                            .appearing()
+                    }
+                }
+                .animation(.easeInOut(duration: 0.2), value: store.panel != nil)
+            }
+            .overlay {
+                if let page = store.panel {
+                    CommandPanel(start: page)
+                        .id(page)
                 }
             }
-            .animation(.easeInOut(duration: 0.2), value: store.panel != nil)
-        }
-        .overlay {
-            if let page = store.panel {
-                CommandPanel(start: page)
-                    .id(page)
+            .overlay {
+                if let viewing = store.viewing {
+                    MediaViewer(viewing: viewing)
+                }
             }
-        }
-        .overlay {
-            if let viewing = store.viewing {
-                MediaViewer(viewing: viewing)
+            .overlay {
+                if let page = store.expandedPage {
+                    ExpandedPageOverlay(page: page)
+                }
             }
-        }
-        .overlay {
-            if let page = store.expandedPage {
-                ExpandedPageOverlay(page: page)
+            .overlay {
+                if let serverID = store.screen.fullScreen {
+                    ScreenFullScreenOverlay(serverID: serverID)
+                }
             }
-        }
-        .overlay {
-            if let serverID = store.screen.fullScreen {
-                ScreenFullScreenOverlay(serverID: serverID)
+            .overlay {
+                if store.linksFullScreen {
+                    LinksFullScreenOverlay()
+                }
             }
-        }
-        .overlay {
-            if store.linksFullScreen {
-                LinksFullScreenOverlay()
+    }
+}
+
+/// The window's sheets and the questions it asks.
+private struct WindowSheets: ViewModifier {
+    @Environment(AppStore.self) private var store
+
+    func body(content: Content) -> some View {
+        @Bindable var store = store
+        content
+            .modal(isPresented: $store.showsAddServer) {
+                ConnectServerView(isFirst: false)
+                    .frame(width: 620)
             }
-        }
-        .modal(isPresented: $store.showsAddServer) {
-            ConnectServerView(isFirst: false)
-                .frame(width: 620)
-        }
-        .modal(item: $store.customSnooze) { CustomSnoozeSheet(snooze: $0) }
-        .modal(item: $store.movingThread) { MoveThreadSheet(choice: $0) }
-        .modal(item: $store.signingInThread) { SignInAgainSheet(request: $0) }
-        .modal(item: $store.updatingByHand) { UpdateByHandSheet(request: $0) }
-        .asking(shownError) { _ in
-            Confirmation(title: store.errorAlert.title, message: store.errorAlert.detail, dismissal: "OK")
-        }
-        .asking(programConfirm) { $0.confirmation(store) }
-        .asking($store.stopping) { $0.confirmation(store) }
-        .overlay { ModalLayer() }
+            .modal(item: $store.customSnooze) { CustomSnoozeSheet(snooze: $0) }
+            .modal(item: $store.movingThread) { MoveThreadSheet(choice: $0) }
+            .modal(item: $store.signingInThread) { SignInAgainSheet(request: $0) }
+            .modal(item: $store.updatingByHand) { UpdateByHandSheet(request: $0) }
+            .asking(shownError) { _ in
+                Confirmation(title: store.errorAlert.title, message: store.errorAlert.detail, dismissal: "OK")
+            }
+            .asking(programConfirm) { $0.confirmation(store) }
+            .asking($store.stopping) { $0.confirmation(store) }
     }
 
     private var shownError: Binding<ShownError?> {

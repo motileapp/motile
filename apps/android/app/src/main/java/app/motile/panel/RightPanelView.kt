@@ -49,6 +49,7 @@ import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -456,7 +457,7 @@ private class LauncherKeys {
     fun giveBack(store: AppStore) {
         if (!holds) return
         holds = false
-        store.focusComposer()
+        store.focusComposerBesidePanel()
     }
 }
 
@@ -509,7 +510,8 @@ private fun LauncherRow(entry: LauncherEntry, showsKeys: Boolean, keysLive: Bool
                     Text(words, Modifier.weight(1f), size = TextSize.Sm, color = foreground, maxLines = 1)
                     entry.tab.launcherKey?.takeIf { showsKeys }?.let { key ->
                         CompositionLocalProvider(LocalForeground provides palette.mutedForeground) {
-                            Box(Modifier.opacity(Opacity.Disabled, on = !keysLive)) { KeyCaps(listOf(key.uppercase())) }
+                            // The key is the keyboard's, not part of the row's name.
+                            Box(Modifier.opacity(Opacity.Disabled, on = !keysLive).clearAndSetSemantics {}) { KeyCaps(listOf(key.uppercase())) }
                         }
                     }
                 }

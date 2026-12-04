@@ -286,6 +286,15 @@ class AppStore(private val context: Context) {
         composerPress += 1
     }
 
+    /**
+     * Gives the composer back the keyboard the panel had, unless the panel stays over it: keys then go nowhere rather
+     * than to a composer out of sight.
+     */
+    fun focusComposerBesidePanel() {
+        if (rightPanel.isOpen && (Platform.panelCoversThread || rightPanel.isMaximized)) return
+        focusComposer()
+    }
+
     /** Has the composer that answers the tool call take the keyboard: the shown side chat's, or the thread's. */
     fun focusComposer(answering: Approval) {
         if (sideChats.owns(answering)) sideChats.focus() else focusComposer()

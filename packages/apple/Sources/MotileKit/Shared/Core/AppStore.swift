@@ -327,6 +327,13 @@ final class AppStore {
     func focusComposer() {
         composerPress += 1
     }
+
+    /// Gives the composer back the keyboard the panel had, unless the panel stays over it: keys
+    /// then go nowhere rather than to a composer out of sight.
+    func focusComposerBesidePanel() {
+        guard !rightPanel.isOpen || !(rightPanel.coversThread || rightPanel.isMaximized) else { return }
+        focusComposer()
+    }
     /// The skills that fit the word being typed in the composer, and the one lit.
     var skillMenu: SkillMenu?
     /// The composer the skill menu is of.

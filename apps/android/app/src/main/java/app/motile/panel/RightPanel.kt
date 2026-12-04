@@ -502,7 +502,7 @@ class RightPanel {
         val active = this.tabs.active
         if (!heldKeyboard || active == shown || launcherFocusAsked || takesKeyboard(active)) return
         // What had the keyboard went away with its tab.
-        store?.focusComposer()
+        store?.focusComposerBesidePanel()
     }
 
     /** A side chat shown to be written in takes the keyboard for its own composer. */
