@@ -84,7 +84,8 @@ private struct AgentsList: View {
                         ForEach(working) { AgentRow(agent: $0).equatable() }
                         if !ended.isEmpty {
                             EndedHeader(agents: ended, shown: shown) { showsEnded = !shown }
-                            if shown { ForEach(ended) { AgentRow(agent: $0).equatable() } }
+                            // A row of its own once its agent ended, never the one drawn while it worked.
+                            if shown { ForEach(ended) { AgentRow(agent: $0).equatable().id("ended/\($0.id)") } }
                         }
                     }
                     .padding(.horizontal, 8)
