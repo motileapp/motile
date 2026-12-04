@@ -736,6 +736,10 @@ final class GestureTests: XCTestCase {
     /// tap anywhere off the chart hides it. In a thread of its own, deleted after.
     func testATapOffAProgramsChartHidesItsTooltip() {
         addTeardownBlock { [self] in deleteThread("Drone Services Revenue") }
+        // In the light the tooltip is as white as the chart under the point it is looked for at.
+        let appearance = XCUIDevice.shared.appearance
+        XCUIDevice.shared.appearance = .dark
+        addTeardownBlock { XCUIDevice.shared.appearance = appearance }
         app.buttons["Threads"].tap()
         XCTAssertTrue(shown(newThread))
         newThread.tap()

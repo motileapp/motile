@@ -408,7 +408,7 @@ private struct PanelLauncher: View {
         .onKeyPress(phases: .down) { press in
             guard focused else { return .ignored }
             if press.key == .escape {
-                store.focusComposer()
+                store.focusComposerBesidePanel()
                 return .handled
             }
             guard press.modifiers.isEmpty, let letter = press.characters.lowercased().first,
@@ -416,7 +416,7 @@ private struct PanelLauncher: View {
             else { return .ignored }
             entry.open()
             // A side chat and a terminal take the keyboard for themselves.
-            if tab != .newSideChat, tab != .newTerminal { store.focusComposer() }
+            if tab != .newSideChat, tab != .newTerminal { store.focusComposerBesidePanel() }
             return .handled
         }
         .onChange(of: store.rightPanel.launcherFocus, initial: true) {
@@ -431,7 +431,7 @@ private struct PanelLauncher: View {
         }
         .onDisappear {
             guard focused else { return }
-            store.focusComposer()
+            store.focusComposerBesidePanel()
         }
         .task(id: target.serverID) {
             store.linear.read(target.serverID)
@@ -520,6 +520,9 @@ private struct PanelLauncher: View {
                 .frame(height: max(ControlSize.regular.height, Platform.minimumPress) + Self.gap)
             }
             .buttonStyle(.highlight(inset: EdgeInsets(top: Self.gap / 2, leading: 0, bottom: Self.gap / 2, trailing: 0)))
+            // Named by what it opens: its key is the keyboard's, not part of its name.
+            .accessibilityLabel(entry.title)
+            .accessibilityValue(entry.count > 0 ? "\(entry.count)" : "")
             .disabled(entry.reason != nil)
             .opacity(.disabled, when: entry.reason != nil)
             .tooltip(entry.reason ?? "")
