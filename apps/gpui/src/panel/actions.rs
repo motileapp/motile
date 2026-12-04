@@ -375,8 +375,8 @@ fn run_row(row: &RunRow, place: &RowPlace, cx: &App) -> Stateful<Div> {
                         .gap(px(24.))
                         .text_size(TextSize::Xs)
                         .text_color(c.muted_foreground)
-                        .child(run_fact("calendar", ago_said(row.at)))
-                        .child(run_fact("timer", row.duration.clone())),
+                        .child(run_fact("timer", row.duration.clone()))
+                        .child(run_fact("calendar", ago_said(row.at))),
                 ),
         )
         .on_click(move |_, _, cx| {

@@ -198,8 +198,8 @@ private fun RunListRow(row: WorkflowRunList.Row, target: PanelTarget, acted: () 
                         size = TextSize.Xs, color = palette.mutedForeground, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     )
                     Row(Modifier.fillMaxWidth().padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        Box(Modifier.weight(1f)) { RunFact(Symbol.Calendar, agoText(row.at)) }
-                        RunFact(Symbol.Timer, row.duration)
+                        Box(Modifier.weight(1f)) { RunFact(Symbol.Timer, row.duration) }
+                        RunFact(Symbol.Calendar, agoText(row.at))
                     }
                 }
             }
