@@ -13,7 +13,7 @@ struct ServerStatsButton<Label: View>: View {
     var body: some View {
         label()
             .background(ViewAnchorView(anchor: anchor))
-            .button(.highlight(radius: 0, selected: open, opaque: true)) { toggle() }
+            .button(.highlight(radius: 0, lit: open, opaque: true)) { toggle() }
     }
 
     private func toggle() {
