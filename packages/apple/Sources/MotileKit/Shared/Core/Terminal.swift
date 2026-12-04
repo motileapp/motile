@@ -269,11 +269,7 @@ final class TerminalsModel {
     /// unless `force`.
     func close(_ tab: PanelTab, force: Bool = false) {
         guard case .terminal(let id) = tab, let store, let target = store.panelTarget else { return }
-        guard let threadID = target.threadID else {
-            store.rightPanel.removeTab(tab)
-            return
-        }
-        let fields: JSON = ["server_id": target.serverID, "thread_id": threadID, "terminal_id": id, "force": force]
+        let fields: JSON = ["server_id": target.serverID, "thread_id": target.terminalOwner, "terminal_id": id, "force": force]
         store.core.send("close_terminal", fields) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -300,23 +296,31 @@ final class TerminalsModel {
     /// A view shows the terminal `cols` by `rows`, and is told when it changes.
     func watch(_ viewer: UUID, terminalID: String, target: PanelTarget, cols: Int, rows: Int, changed: @escaping () -> Void) {
         drawers[terminalID, default: [:]][viewer] = changed
-        guard let threadID = target.threadID, cols > 0, rows > 0 else { return }
+        guard cols > 0, rows > 0 else { return }
         let asked = watched[terminalID]
         if let asked, asked.cols == cols, asked.rows == rows { return }
         watched[terminalID] = (cols, rows)
         let send = DispatchWorkItem { [weak self] in
             guard let self, self.drawers[terminalID] != nil else { return }
             self.resizing[terminalID] = nil
-            let fields: JSON = [
-                "server_id": target.serverID, "thread_id": threadID, "terminal_id": terminalID, "on": true, "cols": cols, "rows": rows,
-                "create": self.created.contains(terminalID),
+            var fields: JSON = [
+                "server_id": target.serverID, "thread_id": target.terminalOwner, "terminal_id": terminalID, "on": true, "cols": cols,
+                "rows": rows, "create": self.created.contains(terminalID),
             ]
+            if target.threadID == nil { fields["project_id"] = target.projectID }
             self.store?.core.send("watch_terminal", fields)
         }
         resizing[terminalID]?.cancel()
         resizing[terminalID] = send
         guard asked != nil else { return send.perform() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: send)
+    }
+
+    /// Ends the terminals a draft opened, which its thread would have had.
+    func closeAll(of key: String, on serverID: String) {
+        for id in store?.rightPanel.terminals(of: key) ?? [] {
+            store?.core.send("close_terminal", ["server_id": serverID, "thread_id": key, "terminal_id": id, "force": true])
+        }
     }
 
     func unwatch(_ viewer: UUID, terminalID: String) {

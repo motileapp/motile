@@ -229,9 +229,8 @@ class TerminalModel {
     /** What the terminal's tab is called: what the shell or its program calls it, or else "Terminal". */
     fun title(id: String): String = screens[id]?.title?.takeIf { it.isNotBlank() } ?: "Terminal"
 
-    /** Starts a terminal in the thread the panel shows, in a tab of its own. */
-    fun start(target: PanelTarget) {
-        if (target.threadID == null) return
+    /** Starts a terminal in the thread the panel shows, or in the folder of the draft it shows, in a tab of its own. */
+    fun start() {
         val id = UUID.randomUUID().toString().lowercase()
         created += id
         store?.rightPanel?.open(PanelTab.Terminal(id))
@@ -246,18 +245,22 @@ class TerminalModel {
     }
 
     /** A view shows the terminal, `cols` by `rows`. Asking again with another size only tells the server the new one. */
-    fun watch(id: String, serverID: String, threadID: String, cols: Int, rows: Int) {
+    fun watch(id: String, target: PanelTarget, cols: Int, rows: Int) {
         if (cols <= 0 || rows <= 0) return
         val last = watched[id]
         if (last != null && last.cols == cols && last.rows == rows) return
-        watched[id] = Watch(serverID, threadID, cols, rows)
-        store?.core?.send(
-            "watch_terminal",
-            mapOf(
-                "server_id" to serverID, "thread_id" to threadID, "terminal_id" to id, "on" to true, "cols" to cols, "rows" to rows,
-                "create" to (id in created),
-            ),
-        )
+        watched[id] = Watch(target.serverID, target.terminalOwner, cols, rows)
+        val fields = buildMap {
+            put("server_id", target.serverID)
+            put("thread_id", target.terminalOwner)
+            put("terminal_id", id)
+            put("on", true)
+            put("cols", cols)
+            put("rows", rows)
+            put("create", id in created)
+            if (target.threadID == null) put("project_id", target.projectID)
+        }
+        store?.core?.send("watch_terminal", fields)
     }
 
     fun watching(id: String): Boolean = id in watched
@@ -319,9 +322,9 @@ class TerminalModel {
     /** Ends the terminal. One that runs a program is only ended once the user says so, unless `force`. */
     fun close(id: String, target: PanelTarget?, force: Boolean = false) {
         if (force) closed += id
-        val threadID = target?.threadID
         val store = store
-        if (target == null || threadID == null || store == null) return forget(id)
+        if (target == null || store == null) return forget(id)
+        val threadID = target.terminalOwner
         val fields = mapOf("server_id" to target.serverID, "thread_id" to threadID, "terminal_id" to id, "force" to force)
         store.core.send("close_terminal", fields) { result ->
             val busy = result.getOrNull()?.optionalString("busy")
@@ -330,6 +333,14 @@ class TerminalModel {
                 busy != null -> closing = TerminalClosing(id, target.serverID, threadID, busy)
                 else -> forget(id)
             }
+        }
+    }
+
+    /** Ends the terminals a draft opened, which its thread would have had. */
+    fun closeAll(key: String, serverID: String) {
+        val store = store ?: return
+        for (id in store.rightPanel.terminals(key)) {
+            store.core.send("close_terminal", mapOf("server_id" to serverID, "thread_id" to key, "terminal_id" to id, "force" to true))
         }
     }
 

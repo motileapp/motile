@@ -114,10 +114,10 @@ struct MotileCommands: Commands {
                 .disabled(!store.rightPanel.canMaximize)
             Button("Show Changes") { store.rightPanel.showDiff() }
                 .shortcut("rightPanel.diff", in: keys)
-                .disabled(store.panelUnavailable != nil || store.panelTarget?.repository != true)
+                .disabled(store.folderUnavailable != nil || store.panelTarget?.repository != true)
             Button("Show Files") { store.rightPanel.open(.files) }
                 .shortcut("rightPanel.files", in: keys)
-                .disabled(store.panelUnavailable != nil)
+                .disabled(store.folderUnavailable != nil)
             Button("Show Agents") { store.rightPanel.open(.agents) }
                 .shortcut("rightPanel.agents", in: keys)
                 .disabled(store.panelUnavailable != nil)

@@ -55,7 +55,7 @@ struct PanelContent: View {
             MediaSurface(threadID: target.threadID)
         } else if active == .screen, let target = store.panelTarget {
             ScreenSurface(target: target)
-        } else if let reason = store.panelUnavailable {
+        } else if let reason = active?.looksInFolder == true ? store.folderUnavailable : store.panelUnavailable {
             PanelMessage(text: reason)
         } else if let target = store.panelTarget {
             switch active {
@@ -455,9 +455,10 @@ private struct PanelLauncher: View {
         case .agents:
             return Entry(symbol: .bot, title: "Agents", count: store.agents.filter(\.working).count, reason: nil) { panel.open(.agents) }
         case .files:
-            return Entry(symbol: .folder, title: "Files", reason: nil) { panel.open(.files) }
+            return Entry(symbol: .folder, title: "Files", reason: store.folderUnavailable) { panel.open(.files) }
         case .diff:
-            return Entry(symbol: .diff, title: "Diff", reason: target.repository ? nil : "Available in git repositories.") { panel.showDiff() }
+            let reason = store.folderUnavailable ?? (target.repository ? nil : "Available in git repositories.")
+            return Entry(symbol: .diff, title: "Diff", reason: reason) { panel.showDiff() }
         case .pullRequest:
             return Entry(symbol: .gitPullRequest, title: "Pull Request", reason: store.pullRequestsUnavailable) { panel.open(.pullRequest) }
         case .pullRequests:
@@ -478,10 +479,7 @@ private struct PanelLauncher: View {
             let connected = store.server(target.serverID)?.state == .connected
             return Entry(symbol: .monitor, title: "Screen", reason: connected ? nil : "Your server isn't connected.") { panel.open(.screen) }
         case .newTerminal:
-            let connected = store.server(target.serverID)?.state == .connected
-            let reason =
-                target.threadID == nil ? "Available once the thread has started." : connected ? nil : "Your server isn't connected."
-            return Entry(symbol: .squareTerminal, title: "Terminal", reason: reason) { store.terminals.open(in: panel) }
+            return Entry(symbol: .squareTerminal, title: "Terminal", reason: store.terminalUnavailable) { store.terminals.open(in: panel) }
         case .newSideChat:
             let busy = store.selectedThread.map { store.sideChats(of: $0.id).count(where: \.busy) } ?? 0
             return Entry(symbol: .messageSquareText, title: "Side Chat", count: busy, reason: nil) { store.startSideChat() }

@@ -102,7 +102,7 @@ final class TerminalView: NSView {
         guard let terminalID else { return }
         let screen = terminals.screen(terminalID)
         canvas.sheet.screen = screen
-        let height = max(scrollView.contentSize.height, canvas.sheet.contentHeight)
+        let height = canvas.sheet.height(in: scrollView.contentSize.height)
         let size = NSSize(width: scrollView.contentSize.width, height: height)
         let following = followsBottom
         if canvas.frame.size != size { canvas.setFrameSize(size) }

@@ -188,6 +188,7 @@ struct State {
     panel_maximized: bool,
     can_maximize: bool,
     shows_changes: bool,
+    shows_files: bool,
     panel_available: bool,
     starts_side_chats: bool,
     shows_screen: bool,
@@ -219,6 +220,7 @@ struct State {
 fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
     let store = store.read(cx);
     let available = store.panel_unavailable().is_none();
+    let shows_files = store.folder_unavailable().is_none();
     let state = State {
         keys: COMMANDS
             .into_iter()
@@ -228,7 +230,8 @@ fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
         panel_open: store.right_panel.is_open,
         panel_maximized: store.panel_maximized(),
         can_maximize: store.can_maximize_panel(),
-        shows_changes: available && store.panel_target().is_some_and(|target| target.repository),
+        shows_changes: shows_files && store.panel_target().is_some_and(|target| target.repository),
+        shows_files,
         panel_available: available,
         starts_side_chats: store.starts_side_chats(),
         shows_screen: store.shows_screen(),
@@ -376,7 +379,7 @@ fn menus(state: &State) -> Vec<Menu> {
                 )
                 .disabled(!state.can_maximize),
                 item("Show Changes", "rightPanel.diff").disabled(!state.shows_changes),
-                item("Show Files", "rightPanel.files").disabled(!state.panel_available),
+                item("Show Files", "rightPanel.files").disabled(!state.shows_files),
                 item("Show Agents", "rightPanel.agents").disabled(!state.panel_available),
                 item("Show Pull Request", "rightPanel.pullRequest").disabled(!state.shows_pull_request),
                 item("Show All Pull Requests", "rightPanel.pullRequests").disabled(!state.shows_pull_requests),

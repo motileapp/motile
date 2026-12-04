@@ -1327,14 +1327,14 @@ final class AppStore {
     /// for the open draft.
     var panelTarget: PanelTarget? {
         guard let project = threadProject ?? project(selectedDraft?.projectID) else { return nil }
-        // A thread without a project has no folder until it starts.
-        guard !project.noProject || selectedThread != nil else { return nil }
         let folder = project.noProject ? selectedThread?.cwd : project.worktree?.path
         let awaitsWorktree = selectedThread == nil && draftUsesWorktree
+        // A thread without a project has no folder until it starts.
+        let hasFolder = !project.noProject || selectedThread != nil
         return PanelTarget(
             key: draftKey, serverID: project.serverID, projectID: project.id, threadID: selectedThread?.id,
-            name: URL(fileURLWithPath: folder ?? project.path).lastPathComponent,
-            repository: project.branch != nil, worktree: project.worktree != nil, awaitsWorktree: awaitsWorktree,
+            name: hasFolder ? URL(fileURLWithPath: folder ?? project.path).lastPathComponent : project.name, hasFolder: hasFolder,
+            repository: hasFolder && project.branch != nil, worktree: project.worktree != nil, awaitsWorktree: awaitsWorktree,
             pullRequest: awaitsWorktree ? nil : (selectedThread?.pullRequest ?? project.git?.pullRequest)?.number)
     }
 
@@ -1342,6 +1342,7 @@ final class AppStore {
     var pullRequestsUnavailable: String? {
         guard let target = panelTarget, let server = server(target.serverID) else { return nil }
         if let note = removedNote(server.id) { return note }
+        guard target.hasFolder else { return AppStore.noFolderYet }
         guard server.protocolVersion >= 8 else { return "Update \(server.shortName) to see pull requests here." }
         return target.repository ? nil : "This folder isn't a git repository."
     }
@@ -1438,6 +1439,23 @@ final class AppStore {
         if let note = removedNote(target.serverID) { return note }
         guard let server = server(target.serverID), server.state == .connected else { return "Your server isn't connected." }
         return server.protocolVersion >= 7 ? nil : "Update \(server.shortName) to see files and changes."
+    }
+
+    static let noFolderYet = "A thread without a project gets its folder once you send its first message."
+
+    /// Why the files and the changes can't be shown here, when they can't.
+    var folderUnavailable: String? {
+        if let reason = panelUnavailable { return reason }
+        return panelTarget?.hasFolder == false ? AppStore.noFolderYet : nil
+    }
+
+    /// Why no terminal can be opened here, when none can.
+    var terminalUnavailable: String? {
+        guard let target = panelTarget, let server = server(target.serverID) else { return nil }
+        guard server.state == .connected else { return "Your server isn't connected." }
+        guard target.threadID == nil else { return nil }
+        guard server.protocolVersion >= 48 else { return "Update \(server.shortName) to open a terminal before the thread starts." }
+        return target.awaitsWorktree ? "Available once the thread's worktree is made." : nil
     }
 
     /// The server the composer is talking to: the open thread's, or the open draft's project's.
@@ -1651,7 +1669,9 @@ final class AppStore {
     /// Forgets the drafts left with nothing in them, once the outbox has said which are on their way.
     private func dropEmptyDrafts() {
         let before = threadDrafts.count
-        threadDrafts.removeAll { preview(of: $0) == nil && !isSending($0) && selection != .draft($0.id) }
+        threadDrafts.removeAll { draft in
+            preview(of: draft) == nil && !isSending(draft) && selection != .draft(draft.id) && rightPanel.terminals(of: draft.id).isEmpty
+        }
         if threadDrafts.count != before { saveThreadDrafts() }
     }
 
@@ -1725,6 +1745,10 @@ final class AppStore {
     }
 
     private func removeDraft(_ id: String) {
+        if let serverID = project(threadDrafts.first { $0.id == id }?.projectID)?.serverID {
+            terminals.closeAll(of: id, on: serverID)
+        }
+        rightPanel.forget(id)
         threadDrafts.removeAll { $0.id == id }
         attachmentsByKey[id] = nil
         setText("", for: id)
@@ -2659,7 +2683,8 @@ final class AppStore {
         let left = selectedDraft
         selection = new
         if new != revealedThreadID.map(Selection.thread) { revealedThreadID = nil }
-        if let left, preview(of: left) == nil, !isSending(left) { removeDraft(left.id) }
+        // A draft that only has a terminal open keeps it, for the next new thread to take up.
+        if let left, preview(of: left) == nil, !isSending(left), rightPanel.terminals(of: left.id).isEmpty { removeDraft(left.id) }
         openedDraftPreview = selectedDraft.flatMap { preview(of: $0) }
         activity = Activity()
         transcriptIsEmpty = true

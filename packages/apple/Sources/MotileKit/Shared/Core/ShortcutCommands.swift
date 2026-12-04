@@ -135,10 +135,10 @@ extension AppStore {
             guard rightPanel.isOpen, rightPanel.tabs.tabs.count > 1 else { return false }
             rightPanel.activate(offset: command == "rightPanel.nextTab" ? 1 : -1)
         case "rightPanel.diff":
-            guard panelUnavailable == nil, panelTarget?.repository == true else { return false }
+            guard folderUnavailable == nil, panelTarget?.repository == true else { return false }
             rightPanel.showDiff()
         case "rightPanel.files", "rightPanel.agents", "rightPanel.media":
-            guard panelUnavailable == nil else { return false }
+            guard (command == "rightPanel.files" ? folderUnavailable : panelUnavailable) == nil else { return false }
             rightPanel.open(command == "rightPanel.files" ? .files : command == "rightPanel.agents" ? .agents : .media)
         case "rightPanel.screen":
             guard showsScreen else { return false }

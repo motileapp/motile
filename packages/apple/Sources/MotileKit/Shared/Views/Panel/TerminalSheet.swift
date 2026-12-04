@@ -63,6 +63,13 @@ final class TerminalSheet {
         2 * Self.inset + CGFloat(screen.lineCount) * cell.height
     }
 
+    /// How tall the lines are in a view `viewport` high. Scrolled to the bottom, the screen starts
+    /// at the view's top and what is left of a row goes under it, so no history shows above the
+    /// screen, as after `clear`.
+    func height(in viewport: CGFloat) -> CGFloat {
+        max(contentHeight, top(ofLine: screen.shownHistory) - Self.inset + viewport)
+    }
+
     func top(ofLine line: Int) -> CGFloat {
         Self.inset + CGFloat(line) * cell.height
     }
