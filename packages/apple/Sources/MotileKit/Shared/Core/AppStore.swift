@@ -401,9 +401,11 @@ final class AppStore {
     func anyThread(_ id: String) -> ThreadInfo? { threads[id] ?? startedThreads[id] }
 
     /// The agents the thread's agent has started: the open thread's as they come, another's as it
-    /// showed them last, and the open one's too until they come again.
+    /// showed them last, and the open one's too until they come again. `agents` is read first, as
+    /// the only one observed: a list kept for a thread that isn't open is drawn again once it is.
     func agents(of threadID: String) -> [AgentInfo] {
-        guard threadID != transcript.threadID || agents.isEmpty else { return agents }
+        let open = agents
+        guard threadID != transcript.threadID || open.isEmpty else { return open }
         return lastAgents[threadID] ?? []
     }
 
