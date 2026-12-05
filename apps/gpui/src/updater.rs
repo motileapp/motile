@@ -134,6 +134,7 @@ impl Updater {
                 let heard = found.is_some();
                 store.updater.found(found, asked);
                 if heard {
+                    store.tell_servers_of_release();
                     store.show_server_updates(asked);
                 }
                 cx.notify();

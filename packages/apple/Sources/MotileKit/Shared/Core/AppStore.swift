@@ -592,7 +592,10 @@ final class AppStore {
         terminals.store = self
         linear.store = self
         ricrac.store = self
-        updater.onFound = { [weak self] asked in self?.showServerUpdates(asked: asked) }
+        updater.onFound = { [weak self] asked in
+            self?.tellServersOfRelease()
+            self?.showServerUpdates(asked: asked)
+        }
     }
 
     // MARK: Starting
@@ -1914,6 +1917,12 @@ final class AppStore {
     /// Whether the server runs an older version than the newest release.
     func isOutdated(_ server: Server) -> Bool {
         server.state == .connected && Version.isOlder(server.version, than: updater.latest)
+    }
+
+    /// Tells the servers that update themselves of the newest release, so they install it now.
+    private func tellServersOfRelease() {
+        guard let latest = updater.latest else { return }
+        core.send("release_found", ["version": latest])
     }
 
     /// Opens the sidebar's servers on an update one of them needs: once for each release, or

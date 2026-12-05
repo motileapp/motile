@@ -57,6 +57,7 @@ use crate::mcp_servers;
 use crate::media::{self, MediaCache};
 use crate::outbox::{Outbox, Outgoing};
 use crate::pull_request;
+use crate::releases;
 use crate::render::agents::{self, AgentView, ThreadState};
 use crate::render::diff;
 use crate::render::highlight::{self, Spans};
@@ -607,6 +608,9 @@ struct Core {
     skills: Skills,
     /// The servers that couldn't update themselves, with the version they said it at.
     updates_by_hand: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    /// The newest release the client found, and the version each server was last told of.
+    latest_release: Option<String>,
+    told_of_release: HashMap<String, String>,
     keybindings: Keybindings,
     notifications: alerts::Settings,
     heard: alerts::Heard,
@@ -744,6 +748,8 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         searched_images: SearchedImages::default(),
         skills: Skills::default(),
         updates_by_hand: Arc::default(),
+        latest_release: None,
+        told_of_release: HashMap::new(),
         keybindings: Keybindings::load(&config.data_dir, &config.platform),
         notifications: alerts::Settings::load(&config.data_dir),
         heard: alerts::Heard::default(),
@@ -2217,6 +2223,30 @@ impl Core {
         self.emit_servers();
     }
 
+    /// Tells each connected server that updates itself and is behind the newest release the client
+    /// found, once a release, so it installs it now.
+    fn tell_of_release(&mut self) {
+        let Some(latest) = self.latest_release.clone() else { return };
+        for server in &self.servers {
+            let Some(link) = server.link.clone().filter(|_| !server.removed && server.status.state == State::Connected)
+            else {
+                continue;
+            };
+            let Some(info) = server.info.as_ref().filter(|info| releases::should_tell(info, &latest)) else { continue };
+            let server_id = &server.device.public_key;
+            if self.told_of_release.get(server_id) == Some(&latest) {
+                continue;
+            }
+            self.told_of_release.insert(server_id.clone(), latest.clone());
+            tracing::info!(server = info.hostname, version = latest, "telling a server of a new release");
+            tokio::spawn(async move {
+                if let Err(error) = link.request(&Request::ReleaseFound).await {
+                    tracing::warn!("couldn't tell a server of a new release: {error:#}");
+                }
+            });
+        }
+    }
+
     /// Forgets the update of a server that has been away too long for it to still be under way.
     fn forget_unconfirmed_updates(&mut self) {
         let mut forgotten = Vec::new();
@@ -3154,6 +3184,7 @@ impl Core {
                 self.give_backup(server_id);
                 self.keep_all_servers();
                 self.keep_server_map();
+                self.tell_of_release();
             }
             Message::Server { server: info } => {
                 self.cache.set_server_info(server_id, &info);
@@ -3189,6 +3220,7 @@ impl Core {
                 }
                 self.keep_all_servers();
                 self.keep_server_map();
+                self.tell_of_release();
             }
             Message::Projects { projects } => {
                 self.cache.set_projects(server_id, &projects);
@@ -4949,6 +4981,11 @@ impl Core {
                     }
                     reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
                 });
+            }
+            Command::ReleaseFound { version } => {
+                self.latest_release = Some(version);
+                self.tell_of_release();
+                self.reply(id, Ok(json!({})));
             }
             Command::SetBranchInstructions { server_id, instructions } => {
                 let link = match self.link(&server_id) {

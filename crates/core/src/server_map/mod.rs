@@ -149,6 +149,10 @@ enum Ask {
     Tick {
         id: u64,
     },
+    /// The canvas came on screen again, which a client that keeps it between visits says.
+    Shown {
+        id: u64,
+    },
     Close {
         id: u64,
     },
@@ -205,6 +209,7 @@ fn answer(ask: Ask, time: f64, now: f64) -> Result<Option<Frame>, &'static str> 
         | Ask::Key { id, .. }
         | Ask::Command { id, .. }
         | Ask::Tick { id }
+        | Ask::Shown { id }
         | Ask::Close { id } => *id,
     };
     if let Ask::Open { width, height, scale, appearance, touch, insets, servers, links, map, activity, reduce_motion } =
@@ -265,6 +270,7 @@ fn answer(ask: Ask, time: f64, now: f64) -> Result<Option<Frame>, &'static str> 
         Ask::Pinch { x, y, scale, dx, dy, .. } => canvas.pinch(Point::new(x, y), scale, Vec2::new(dx, dy)),
         Ask::Key { key, modifiers, down, .. } => canvas.key(&key.to_lowercase(), modifiers, down),
         Ask::Command { command, .. } => canvas.command(command),
+        Ask::Shown { .. } => canvas.shown(),
         Ask::Tick { .. } | Ask::Open { .. } | Ask::Close { .. } => {}
     }
     Ok(Some(canvas.frame(id)))

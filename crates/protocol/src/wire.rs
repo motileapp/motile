@@ -1235,6 +1235,9 @@ pub enum Request {
     SetAutoUpdate {
         enabled: bool,
     },
+    /// A client found a release newer than the server: one that updates itself looks for it now
+    /// instead of at its next look. `Ok` answers.
+    ReleaseFound,
     /// Keeps the settings every server of the account has on, when they are newer than its own.
     SetAllServers {
         settings: AllServers,

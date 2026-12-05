@@ -102,7 +102,7 @@ const CONTINUE_AFTER_RESTARTS: &str = "continue_after_restarts";
 const COMPUTER_USE: &str = "computer_use";
 const ALL_SERVERS: &str = "all_servers";
 const AUTO_UPDATE: &str = "auto_update";
-/// How often a server that updates itself looks for a new release.
+/// How often a server that updates itself looks for a new release when no client tells it of one.
 const AUTO_UPDATE_EVERY: Duration = Duration::from_secs(30 * 60);
 /// Set while the server restarts after its agents were stopped for it, whatever the settings say.
 const CONTINUE_AFTER_THIS_RESTART: &str = "continue_after_this_restart";
@@ -704,11 +704,12 @@ impl Hub {
 
     /// Offers the Gateway accounts while the account has a gateway, one pinned to each of its accounts
     /// too, and takes them away when it no longer has one, or no longer has the account, as a removed
-    /// account is: their threads go on with their agents' defaults. The gateway's accounts stay as
-    /// they were while it can't be asked. What the accounts have used is read again when either
-    /// changed, as it is when the server starts: the accounts it keeps are offered already, but the
-    /// gateway's weren't listed when it first read them. Otherwise the pinned accounts take what the
-    /// gateway's accounts have used from its list, which costs no read.
+    /// account is: their threads go on with their agents' defaults. While it has one, the usual
+    /// accounts no one signed in to go, so the Gateway accounts are their agents' defaults. The
+    /// gateway's accounts stay as they were while it can't be asked. What the accounts have used is
+    /// read again when either changed, as it is when the server starts: the accounts it keeps are
+    /// offered already, but the gateway's weren't listed when it first read them. Otherwise the
+    /// pinned accounts take what the gateway's accounts have used from its list, which costs no read.
     async fn offer_gateway(self: &Arc<Self>, has_gateway: bool) -> anyhow::Result<()> {
         let Some(way) = self.gateway.get() else { return Ok(()) };
         let mut listed_others = false;
@@ -733,6 +734,10 @@ impl Hub {
         };
         *way.mcp_servers.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = mcp_servers;
         let pool = way.pool();
+        let signed_out = match has_gateway {
+            true => self.signed_out_usual().await,
+            false => vec![],
+        };
         let mut threads = self.every_thread().await;
         for live in threads.iter_mut() {
             self.send_mcp_setup(live);
@@ -740,6 +745,7 @@ impl Hub {
         let accounts = self.agent_accounts();
         let offered =
             agent_accounts::with_gateway(accounts.clone(), has_gateway.then_some((way.folder.as_path(), &pool)));
+        let offered = agent_accounts::without_signed_out_usual(offered, &signed_out);
         if offered == accounts {
             drop(threads);
             match listed_others {
@@ -761,6 +767,25 @@ impl Hub {
         drop(threads);
         self.refresh_limits();
         Ok(())
+    }
+
+    /// The usual accounts whose agents say no one is signed in to them. One whose agent can't say
+    /// isn't among them.
+    async fn signed_out_usual(&self) -> Vec<String> {
+        let unknown = self
+            .agent_accounts()
+            .into_iter()
+            .filter(|account| agent_accounts::is_usual(account) && account.email.is_none());
+        let mut signed_out = vec![];
+        for account in unknown {
+            let environment = agent_accounts::environment(&self.environment, &account);
+            match limits::login(account.agent, &environment).await {
+                Ok((None, _)) => signed_out.push(account.id),
+                Ok(_) => {}
+                Err(error) => tracing::debug!("couldn't ask who is signed in to {}: {error:#}", account.id),
+            }
+        }
+        signed_out
     }
 
     pub fn environment(&self) -> &Environment {
@@ -1304,9 +1329,17 @@ impl Hub {
         Ok(())
     }
 
-    /// Looks for a new release when the server starts, every `AUTO_UPDATE_EVERY` and when the
-    /// setting is turned on, and installs it while the setting is on: the server restarts once no
-    /// agent works there.
+    /// Has a server that updates itself look for a new release now, as a client found one. It asks
+    /// GitHub itself rather than take the client's word.
+    pub fn release_found(&self) {
+        if self.auto_updates() {
+            self.auto_update_due.notify_one();
+        }
+    }
+
+    /// Looks for a new release when the server starts, every `AUTO_UPDATE_EVERY`, when the setting
+    /// is turned on and when a client found one, and installs it while the setting is on: the server
+    /// restarts once no agent works there.
     pub fn keep_auto_updated(self: &Arc<Self>) {
         let hub = self.clone();
         tokio::spawn(async move {
