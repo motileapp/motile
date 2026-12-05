@@ -102,7 +102,7 @@ const CONTINUE_AFTER_RESTARTS: &str = "continue_after_restarts";
 const COMPUTER_USE: &str = "computer_use";
 const ALL_SERVERS: &str = "all_servers";
 const AUTO_UPDATE: &str = "auto_update";
-/// How often a server that updates itself looks for a new release.
+/// How often a server that updates itself looks for a new release when no client tells it of one.
 const AUTO_UPDATE_EVERY: Duration = Duration::from_secs(30 * 60);
 /// Set while the server restarts after its agents were stopped for it, whatever the settings say.
 const CONTINUE_AFTER_THIS_RESTART: &str = "continue_after_this_restart";
@@ -1329,9 +1329,17 @@ impl Hub {
         Ok(())
     }
 
-    /// Looks for a new release when the server starts, every `AUTO_UPDATE_EVERY` and when the
-    /// setting is turned on, and installs it while the setting is on: the server restarts once no
-    /// agent works there.
+    /// Has a server that updates itself look for a new release now, as a client found one. It asks
+    /// GitHub itself rather than take the client's word.
+    pub fn release_found(&self) {
+        if self.auto_updates() {
+            self.auto_update_due.notify_one();
+        }
+    }
+
+    /// Looks for a new release when the server starts, every `AUTO_UPDATE_EVERY`, when the setting
+    /// is turned on and when a client found one, and installs it while the setting is on: the server
+    /// restarts once no agent works there.
     pub fn keep_auto_updated(self: &Arc<Self>) {
         let hub = self.clone();
         tokio::spawn(async move {

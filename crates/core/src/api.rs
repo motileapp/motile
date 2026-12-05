@@ -599,6 +599,10 @@ pub enum Command {
         server_id: String,
         enabled: bool,
     },
+    /// The newest release the client found, which the servers that update themselves are told of.
+    ReleaseFound {
+        version: String,
+    },
     /// The settings every server of the account has on, those linked later too.
     SetAllServers {
         continue_after_limits: bool,

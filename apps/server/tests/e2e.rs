@@ -7287,4 +7287,7 @@ async fn a_server_set_to_update_by_itself_installs_the_latest_release() {
     server_until(&mut list, "it says so", |server| server.auto_update == Some(true)).await;
     server_until(&mut list, "it installs the latest release", |server| server.update.is_some()).await;
     server_until(&mut list, "its download fails", |server| server.update.is_none()).await;
+
+    assert_eq!(connection.request(&Request::ReleaseFound).await.unwrap(), Message::Ok);
+    server_until(&mut list, "told of a release, it looks again at once", |server| server.update.is_some()).await;
 }
