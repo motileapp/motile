@@ -52,6 +52,7 @@ reply made up on the spot instead:
   what it found.
 - "run the workflow": a turn that runs a workflow of two phases and waits for it. Its agents start
   and finish a step every FAKE_AGENT_STEP seconds, and the last one fails.
+- "workflow hits the limit": an exhausted workflow retries until stopped, while a healthy sibling finishes.
 - "ask another account": a turn that starts Codex through your server's `motile` MCP server to
   look over greet.py, waits for it, and says what it found.
 - "ask another server": a turn that lists the account's servers with `list_servers`, starts an agent
@@ -333,6 +334,7 @@ def message_of(prompt):
 # What stdin brings while the process runs: prompts, and answers to what it asked. `None` ends each.
 prompts = queue.Queue()
 answers = queue.Queue()
+stopped_tasks = {}
 
 
 def on_gateway():
@@ -449,6 +451,9 @@ def answer_control(message):
         answer = {"models": claude_models()}
     elif subtype == "mcp_status":
         answer = {"mcpServers": [{"name": "claude.ai Linear", "status": "connected"}]}
+    elif subtype == "stop_task":
+        stopped_tasks.setdefault(message["request"]["task_id"], threading.Event()).set()
+        answer = {}
     elif subtype == "mcp_set_servers" and os.environ.get("FAKE_AGENT_REFUSES_MCP"):
         error = "Unsupported control request subtype: mcp_set_servers"
         emit({"type": "control_response", "response": {"subtype": "error", "request_id": message["request_id"], "error": error}})
@@ -1301,6 +1306,30 @@ def run_the_workflow():
     turn.done()
 
 
+def workflow_hits_the_limit():
+    turn = Turn("00000000-0000-4000-8000-00000000f10f")
+    reader = turn.start_agent("Healthy agent", "Explore", "Read greet.py.")
+    turn.tool("Workflow", {"name": "limited-review"}, "Workflow launched in background. Task ID: limited-workflow")
+    tool_id = f"toolu_{PROCESS}{Turn.messages:04d}"
+    task = {"task_id": "limited-workflow", "tool_use_id": tool_id}
+    healthy = {"task_id": f"task_{reader}", "task_type": "local_agent"}
+    emit({"type": "system", "subtype": "background_tasks_changed", "tasks": [healthy,
+          {"task_id": task["task_id"], "task_type": "local_workflow"}]})
+    emit({"type": "system", "subtype": "task_started", **task, "task_type": "local_workflow"})
+    refused_for_the_limit()
+    stopped = stopped_tasks.setdefault(task["task_id"], threading.Event())
+    agents = []
+    for attempt in range(3):
+        agents.append({"type": "workflow_agent", "index": attempt, "label": f"review:{attempt}", "state": "error",
+                       "error": "API Error: Request rejected (429) · Every Claude account of your gateway is at its limit."})
+        emit({"type": "system", "subtype": "task_progress", **task, "workflow_progress": agents})
+        if stopped.wait(2):
+            break
+    emit({"type": "system", "subtype": "task_notification", **task, "status": "stopped" if stopped.is_set() else "failed"})
+    turn.agent_report(reader, 1, "The healthy agent finished its work.")
+    emit({"type": "system", "subtype": "background_tasks_changed", "tasks": []})
+
+
 def run_greet():
     asks = "default" in sys.argv
     turn = Turn("00000000-0000-4000-8000-00000000a5c0")
@@ -2089,6 +2118,7 @@ SCRIPTED = {
     "ask two agents": ask_two_agents,
     "ask a background agent": ask_a_background_agent,
     "run the workflow": run_the_workflow,
+    "workflow hits the limit": workflow_hits_the_limit,
     "run greet.py": run_greet,
     "which color": which_color,
     "plan the hello": plan_hello,

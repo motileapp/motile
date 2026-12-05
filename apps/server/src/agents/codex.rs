@@ -448,9 +448,11 @@ impl Parser {
         let Some(started) = self.agents.get_mut(thread_id) else { return vec![] };
         started.working = method != "turn/completed" && (started.working || method == "turn/started");
         let (parent, tokens) = (started.tool_id.clone(), started.tokens);
-        let task = |status, result| {
+        let task = |status, result: Option<String>| {
             let duration_ms = params["turn"]["durationMs"].as_u64();
-            let agent = Subagent { result, tokens, duration_ms, ..subagent(status) };
+            let limited = is_limit(&params["turn"]["error"]["codexErrorInfo"]);
+            let result = result.or_else(|| params["turn"]["error"]["message"].as_str().map(String::from));
+            let agent = Subagent { result, tokens, duration_ms, limited, ..subagent(status) };
             vec![AgentEvent::Task { tool_id: parent.clone(), agent }]
         };
         match method {
@@ -899,6 +901,12 @@ mod tests {
         assert_eq!((agent.result.as_deref(), agent.tokens), (Some("It says hi"), Some(730)));
         let late = parser.parse(&answered.replace("900", "950"));
         assert!(matches!(&late[..], [AgentEvent::Usage { .. }]), "an agent that ended stays ended: {late:?}");
+
+        parser.parse(r#"{"method":"turn/started","params":{"threadId":"t2","turn":{"id":"retry"}}}"#);
+        let limited = parser.parse(r#"{"method":"turn/completed","params":{"threadId":"t2","turn":{
+            "status":"failed","error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}"#);
+        assert!(matches!(&limited[..], [AgentEvent::Task { agent, .. }]
+            if agent.status == ToolStatus::Failed && agent.limited));
 
         let stranger = r#"{"method":"turn/completed","params":{"threadId":"t9","turn":{"status":"completed"}}}"#;
         assert_eq!(parser.parse(stranger), vec![]);
