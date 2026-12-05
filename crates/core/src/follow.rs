@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use motile_protocol::wire::{Activity, Item, ItemKind, Message, Thread};
 
-use crate::cache::{Cache, Held};
+use crate::cache::{self, Cache, Held};
 
 pub struct Followed {
     pub server_id: String,
@@ -21,7 +21,7 @@ pub struct Followed {
     /// it is synced.
     pub copy_from: Option<u64>,
     /// What of the thread the cache has every item of. A change to an item outside it is left
-    /// out: the item comes whole with its page.
+    /// out, as the item comes whole with its page, unless it started an agent.
     held: Held,
 }
 
@@ -65,7 +65,7 @@ impl Followed {
             Message::Items { items } => {
                 for item in items {
                     self.rev = if self.live { self.rev.max(item.rev) } else { self.rev };
-                    if self.copy_from.is_none() && !self.held.contains(item.seq) {
+                    if !cache::copies(self.copy_from, &self.held, item.seq) && !cache::starts_agent(&item) {
                         continue;
                     }
                     self.unsaved.insert(item.id.clone(), item);
@@ -116,6 +116,8 @@ impl Followed {
 
 #[cfg(test)]
 mod tests {
+    use motile_protocol::wire::{Actor, Subagent, ToolCall, ToolStatus};
+
     use super::*;
 
     fn reply(id: &str, seq: u64, rev: u64, text: &str) -> Item {
@@ -178,6 +180,63 @@ mod tests {
 
         assert_eq!(cached(&cache, "t"), [("a".to_string(), "Hi".to_string())]);
         assert_eq!(cache.synced_rev("t"), 0);
+    }
+
+    fn agent_call(id: &str, seq: u64, rev: u64, status: ToolStatus) -> Item {
+        let agent = Subagent {
+            kind: None,
+            status,
+            progress: None,
+            result: None,
+            tokens: None,
+            tool_uses: None,
+            duration_ms: None,
+            cost_usd: None,
+            workflow: None,
+            runs_on: None,
+            waits: None,
+            stopped: false,
+            limited: false,
+        };
+        let call = ToolCall {
+            id: id.into(),
+            name: "mcp__motile__start_agent".into(),
+            input: "{}".into(),
+            output: None,
+            status,
+            agent: Some(agent),
+            decided_by: Actor::Unknown,
+            cut: false,
+        };
+        let kind = ItemKind::Tool { call };
+        Item { id: id.into(), seq, rev, created_at: 0.0, media: Vec::new(), parent: None, ui: Default::default(), kind }
+    }
+
+    fn agent_statuses(cache: &Cache) -> Vec<(String, ToolStatus)> {
+        let status = |item: Item| match item.kind {
+            ItemKind::Tool { call } => Some((item.id, call.agent?.status)),
+            _ => None,
+        };
+        cache.agents("t").into_iter().filter_map(status).collect()
+    }
+
+    #[test]
+    fn a_copy_of_the_last_turns_keeps_every_agent_and_how_it_ends_wherever_it_started() {
+        let (_dir, cache) = thread_cache();
+        let mut followed = Followed::new("s".into(), 0, false, true);
+        followed.take(&cache, "t", Message::Opened { reset: false, activity: working(), start: Some(10) });
+        let opening = vec![agent_call("old", 2, 3, ToolStatus::Running), reply("a", 10, 11, "Hi")];
+        followed.take(&cache, "t", Message::Items { items: opening });
+        followed.take(&cache, "t", Message::Synced { rev: 11 });
+        followed.save(&cache, "t");
+        assert_eq!(cached(&cache, "t"), [("a".to_string(), "Hi".to_string())]);
+
+        let changed = vec![agent_call("old", 2, 12, ToolStatus::Succeeded), reply("b", 3, 13, "Before")];
+        followed.take(&cache, "t", Message::Items { items: changed });
+        followed.save(&cache, "t");
+
+        assert_eq!(agent_statuses(&cache), [("old".to_string(), ToolStatus::Succeeded)]);
+        assert_eq!(cache.item("t", "b"), None, "an item before the copy comes whole with its page");
     }
 
     #[test]

@@ -875,20 +875,28 @@ async fn a_long_thread_opens_with_its_last_turns_and_pages_back_within_the_budge
     finished_transcript(&connection, &thread_id).await;
     let store = Store::open(&harness.dir.path().join("motile.sqlite")).unwrap();
     let end = lengthen(&store, &thread_id, 300);
+    let started = |item: &Item| matches!(&item.kind, ItemKind::Tool { call } if call.id == "call-0-0");
+    let mut agent_call = store.items_since(&thread_id, 0).unwrap().into_iter().find(started).unwrap();
+    let ItemKind::Tool { call } = &mut agent_call.kind else { panic!("not a tool call") };
+    call.agent = Some(serde_json::from_value(json!({"status": "succeeded"})).unwrap());
+    store.save_item(&thread_id, &agent_call).unwrap();
     let whole = wire_bytes(&store.items_since(&thread_id, 0).unwrap());
     harness.restart().await;
     let connection = harness.connect().await;
 
     let mut follow = open(&connection, &thread_id, 0).await;
     let Message::Opened { start: Some(start), .. } = next(&mut follow).await else { panic!("the open said no start") };
-    let mut last = Vec::new();
+    let mut opening = Vec::new();
     loop {
         match next(&mut follow).await {
-            Message::Items { items } => last.extend(items),
+            Message::Items { items } => opening.extend(items),
             Message::Synced { .. } => break,
             other => panic!("unexpected {other:?}"),
         }
     }
+    let (agents, last): (Vec<Item>, Vec<Item>) = opening.into_iter().partition(|item| item.seq < start);
+    let agents: Vec<&str> = agents.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(agents, [agent_call.id.as_str()], "the calls that started agents come before the last turns");
     let opened = wire_bytes(&last);
     assert!(opened <= PAGE_BYTES + 64 * 1024, "the open took {opened} bytes of {whole}");
     assert_eq!((last.first().map(|item| item.seq), last.last().map(|item| item.seq)), (Some(start), Some(end - 1)));
