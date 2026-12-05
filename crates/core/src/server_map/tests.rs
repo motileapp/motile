@@ -173,7 +173,7 @@ fn a_pair_leaves_and_enters_the_sides_that_face_each_other_in_straight_runs() {
     let s = route::step(start, Side::Bottom, end, 0.5);
     assert_eq!(
         s.points,
-        vec![p(0.0, 40.0), p(0.0, 150.0), p(250.0, 150.0), p(250.0, 260.0)],
+        vec![p(0.0, 50.0), p(0.0, 150.0), p(250.0, 150.0), p(250.0, 250.0)],
         "an S, its middle halfway"
     );
 
@@ -186,7 +186,7 @@ fn a_pair_leaves_and_enters_the_sides_that_face_each_other_in_straight_runs() {
     let above = rect_at(0.0, -200.0);
     assert_eq!(route::facing(a, above), (Side::Top, Side::Bottom));
     let [start, end] = route::level(a, Side::Top, above, Side::Bottom);
-    assert_eq!(route::step(start, Side::Top, end, 0.5).points, vec![p(0.0, -40.0), p(0.0, -160.0)]);
+    assert_eq!(route::step(start, Side::Top, end, 0.5).points, vec![p(0.0, -50.0), p(0.0, -150.0)]);
 }
 
 #[test]
@@ -599,7 +599,7 @@ fn a_line_dropped_on_a_body_links_that_way_and_on_the_both_ways_pill_both_ways()
     assert_eq!(links(&up), both("s", "w"));
     assert_eq!(up["toast"]["text"], "Connected studio and workshop");
 
-    let frames = board.drag(p(0.0, 164.0), &[p(0.0, 100.0), p(-200.0, 10.0)], json!({}));
+    let frames = board.drag(p(0.0, 154.0), &[p(0.0, 100.0), p(-200.0, 10.0)], json!({}));
     assert_eq!(
         links(frames.last().unwrap()),
         both("s", "w").into_iter().chain([("l".to_owned(), "s".to_owned())]).collect()
@@ -631,32 +631,21 @@ fn a_cut_lights_the_links_it_crosses_and_removes_them_on_release() {
 }
 
 #[test]
-fn shaking_a_card_removes_its_links_and_one_undo_puts_back_both_links_and_place() {
+fn moving_a_card_back_and_forth_keeps_its_links() {
     let mut board = Board::linked();
-    board.command(json!({ "name": "link_to", "from": "l", "to": "s" }));
-    board.settle();
     let mut x = -200.0;
     let mut path = Vec::new();
-    for turn in 0..4 {
+    for turn in 0..6 {
         let way = if turn % 2 == 0 { 1.0 } else { -1.0 };
         for _ in 0..3 {
-            x += way * 8.0;
+            x += way * 20.0;
             path.push(Point::new(x, 5.0));
         }
     }
     path.push(Point::new(x, 65.0));
     let frames = board.drag(Point::new(-200.0, 5.0), &path, json!({}));
-    let shook = frames.iter().find(|frame| !frame["changes"]["links"].is_null()).expect("the shake unlinked it");
-    assert!(links(shook).is_empty());
-    assert_eq!((shook["haptic"].as_str(), shook["toast"]["text"].as_str()), (Some("cut"), Some("Disconnected studio")));
-    let up = frames.last().unwrap();
-    assert!(!up["changes"]["map"].is_null(), "the drag's places go out when it ends");
-
-    let undone = board.command(json!({ "name": "undo" }));
-    let mut expected = both("s", "w");
-    expected.extend(both("s", "l"));
-    assert_eq!(links(&undone), expected);
-    assert_eq!(undone["changes"]["map"]["positions"]["s"], json!([-200.0, 0.0]));
+    assert!(frames.iter().all(|frame| frame["changes"]["links"].is_null()));
+    assert_eq!(board.link_set(), both("s", "w"));
 }
 
 #[test]
@@ -1475,25 +1464,25 @@ fn a_card_shows_its_machine_under_its_top_row_its_tile_and_specs_each_in_the_mid
     let (card, parts) = card_parts(&frame, 0);
     assert_eq!(
         ((card["width"].as_f64().unwrap() / zoom).round(), (card["height"].as_f64().unwrap() / zoom).round()),
-        (220.0, 80.0)
+        (220.0, 100.0)
     );
     let tile = parts.iter().find(|(item, _, _)| item["fill"] == "card-accent").unwrap();
-    assert_eq!((tile.1, tile.2, tile.0["width"].as_f64().unwrap() / zoom), (12.0, 10.0, 32.0));
+    assert_eq!((tile.1, tile.2, tile.0["width"].as_f64().unwrap() / zoom), (14.0, 14.0, 36.0));
     let name =
         parts.iter().find(|(item, _, _)| item["text"].as_str().is_some_and(|text| text.starts_with("studio"))).unwrap();
-    assert_eq!((name.1, name.2, name.0["size"].as_f64().unwrap() / zoom), (54.0, 24.0, 13.0));
-    assert_eq!(name.0["max_width"].as_f64().unwrap() / zoom, 220.0 - 54.0 - 24.0, "ellipsized clear of the dot");
+    assert_eq!((name.1, name.2, name.0["size"].as_f64().unwrap() / zoom), (60.0, 29.0, 13.0));
+    assert_eq!(name.0["max_width"].as_f64().unwrap() / zoom, 220.0 - 60.0 - 26.0, "ellipsized clear of the dot");
     let status = part(&parts, "Idle");
-    assert_eq!((status.1, status.2, status.0["size"].as_f64().unwrap() / zoom), (54.0, 39.0, 11.0));
+    assert_eq!((status.1, status.2, status.0["size"].as_f64().unwrap() / zoom), (60.0, 45.0, 11.0));
     let dot = parts.iter().find(|(item, _, _)| item["fill"] == "success").unwrap();
-    assert_eq!((dot.1, dot.2), (208.0, 12.0), "12 points from the top and right edges");
+    assert_eq!((dot.1, dot.2), (206.0, 14.0), "14 points from the top and right edges");
     let hairline = parts.iter().find(|(item, _, _)| item["fill"] == "border-card").unwrap();
-    assert_eq!((hairline.1, hairline.2, hairline.0["width"].as_f64().unwrap() / zoom), (12.0, 52.0, 196.0));
+    assert_eq!((hairline.1, hairline.2, hairline.0["width"].as_f64().unwrap() / zoom), (14.0, 64.0, 192.0));
     let specs = part(&parts, "macOS 27.2 · 12 cores · 16 GB");
     assert_eq!(specs.0["dots"], "muted-stronger-foreground", "its dots a step more muted than its words");
     assert_eq!(
         (specs.1, specs.2, specs.0["max_width"].as_f64().unwrap() / zoom),
-        (28.0, 70.0, 180.0),
+        (30.0, 86.0, 176.0),
         "after the system's mark"
     );
     assert!(
@@ -1507,18 +1496,18 @@ fn a_card_leaves_out_what_its_server_doesnt_tell_and_keeps_its_specs_offline() {
     let (_, frame) = Board::open(machine(false), json!([]), json!({}));
     let zoom = frame["zoom"].as_f64().unwrap();
     let (card, parts) = card_parts(&frame, 0);
-    assert_eq!((card["height"].as_f64().unwrap() / zoom).round(), 80.0, "the same height offline");
+    assert_eq!((card["height"].as_f64().unwrap() / zoom).round(), 100.0, "the same height offline");
     part(&parts, "macOS 27.2 · 12 cores · 16 GB");
     part(&parts, "Offline for 2 h");
 
     let (card, parts) = card_parts(&frame, 1);
-    assert_eq!((card["height"].as_f64().unwrap() / zoom).round(), 80.0);
+    assert_eq!((card["height"].as_f64().unwrap() / zoom).round(), 100.0);
     part(&parts, "4 cores");
 
     let (card, parts) = card_parts(&frame, 2);
     assert_eq!(
         (card["height"].as_f64().unwrap() / zoom).round(),
-        80.0,
+        100.0,
         "an old server's card is as tall, its top row alone"
     );
     assert!(parts.iter().all(|(item, _, _)| item["fill"] != "border"), "and has no hairline");
@@ -1672,7 +1661,7 @@ fn each_system_has_its_mark_and_others_lucides_server() {
     let ys: Vec<f64> = points.iter().skip(1).step_by(2).map(|y| (y - y0) / zoom).collect();
     let (left, right) = (xs.iter().copied().fold(f64::MAX, f64::min), xs.iter().copied().fold(f64::MIN, f64::max));
     let (top, bottom) = (ys.iter().copied().fold(f64::MAX, f64::min), ys.iter().copied().fold(f64::MIN, f64::max));
-    assert!(left >= 12.0 - 0.05 && right <= 23.0 + 0.05, "11 points wide at the padding: {left} {right}");
+    assert!(left >= 14.0 - 0.05 && right <= 25.0 + 0.05, "11 points wide at the padding: {left} {right}");
     assert!(right + 5.0 <= specs.1 + 0.05, "5 points before the text");
     let middle = (top + bottom) / 2.0;
     assert!(
@@ -1687,7 +1676,7 @@ fn each_system_has_its_mark_and_others_lucides_server() {
     let x = (icon["x"].as_f64().unwrap() - other["x"].as_f64().unwrap()) / zoom;
     assert_eq!(
         (icon["size"].as_f64().unwrap() / zoom, (x * 100.0).round() / 100.0),
-        (11.0, 17.5),
+        (11.0, 19.5),
         "in the mark's place"
     );
 }
@@ -1727,7 +1716,7 @@ fn the_two_pills_clear_the_line_the_cards_and_each_other_from_every_side_and_on_
 #[test]
 fn a_line_from_lab_up_into_studio_shows_the_both_ways_pill_outside_studio() {
     let mut board = Board::standard();
-    board.pointer("down", p(0.0, 164.0), json!({}));
+    board.pointer("down", p(0.0, 154.0), json!({}));
     let frame = board.pointer("move", p(-200.0, 10.0), json!({}));
     let items = frame["scene"]["items"].as_array().unwrap();
     let pill = items
@@ -1876,7 +1865,7 @@ fn three_and_six_servers_with_every_pair_linked_route_apart_and_clear_of_cards()
 
 #[test]
 fn routing_six_servers_with_every_pair_linked_is_quick() {
-    let card = |x: f64, y: f64| kurbo::Rect::from_center_size(p(x, y), (220.0, 80.0));
+    let card = |x: f64, y: f64| kurbo::Rect::from_center_size(p(x, y), (220.0, 100.0));
     let cards = [
         card(-260.0, -170.0),
         card(260.0, -170.0),

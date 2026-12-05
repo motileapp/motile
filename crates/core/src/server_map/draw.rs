@@ -25,14 +25,14 @@ const LINK_WIDTH: f64 = 1.5;
 /// and the gap after it, the name's and status's baselines under the tile's top, how far in the
 /// status dot sits and the room kept for it, and the top row of a card with its specs, which ends at
 /// the hairline. The tile is in the middle of its row, and the specs in the middle of the rest.
-const PAD: f64 = 12.0;
-const TILE: f64 = 32.0;
+const PAD: f64 = 14.0;
+const TILE: f64 = 36.0;
 const TILE_GAP: f64 = 10.0;
-const NAME_BASELINE: f64 = 14.0;
-const STATUS_BASELINE: f64 = 16.0 + 2.0 + 11.0;
-const DOT_INSET: f64 = 12.0;
+const NAME_BASELINE: f64 = 15.0;
+const STATUS_BASELINE: f64 = NAME_BASELINE + 16.0;
+const DOT_INSET: f64 = PAD;
 const DOT_ROOM: f64 = 12.0;
-const HAIRLINE: f64 = 52.0;
+const HAIRLINE: f64 = PAD + TILE + PAD;
 const SPECS_BASELINE: f64 = ((HAIRLINE + geometry::CARD_HEIGHT) / 2.0 + CAP_MIDDLE).round();
 /// The system's mark before the specs: its size, the gap after it, and the middle of the specs' capitals
 /// above their baseline, which it is centred on.
