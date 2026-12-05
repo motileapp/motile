@@ -1,6 +1,6 @@
 //! The canvas as a scene in view points: the grid, a lane a way along each pair's route with
 //! dots travelling from its output to its input, the lines being drawn, the cards with their lanes'
-//! sockets and the handle to draw from, the drop zones, the marquee and the cut's trail.
+//! sockets and the ear to draw from, the two ways' pills, the marquee and the cut's trail.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -9,9 +9,8 @@ use kurbo::{Affine, Point, Rect, Vec2};
 use serde_json::Value;
 
 use super::canvas::{
-    BOTH_WAYS, BOTH_WAYS_ICON, CAPTION_SIZE, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, Gesture, HANDLE_AWAY,
-    HANDLE_RADIUS, Hit, LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, SOCKET_RADIUS, Server,
-    TRAIL_FADE, Target,
+    BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, EAR, FADE, GHOST_LOOP, GRID, Gesture, Hit, LABEL_ICON_GAP, Line,
+    ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
 };
 use super::geometry::Side;
 use super::geometry::{self, Route, ease_out};
@@ -21,7 +20,6 @@ use crate::render::openui::canvas::{
 };
 use crate::render::openui::tree::icons;
 
-const GRID: f64 = 20.0;
 const LINK_WIDTH: f64 = 1.5;
 /// A card's layout, in points from its top left corner: padding on every side, the icon's tile and
 /// the gap after it, the name's and status's baselines, how far in the status dot sits and the room
@@ -64,8 +62,7 @@ pub const IDLE: Dots = Dots { spacing: 28.0, speed: 24.0, opacity: 0.55 };
 pub const BUSY: Dots = Dots { spacing: 18.0, speed: 70.0, opacity: 0.95 };
 
 pub fn scene(canvas: &Canvas, lines: &[Line]) -> Scene {
-    let mut scene =
-        Scene { label: Some("Links between your servers".to_owned()), ..Scene::empty(canvas.size.x, canvas.size.y) };
+    let mut scene = Scene { label: Some("Connected servers".to_owned()), ..Scene::empty(canvas.size.x, canvas.size.y) };
     if canvas.cards.len() < 2 {
         return scene;
     }
@@ -84,7 +81,7 @@ pub fn scene(canvas: &Canvas, lines: &[Line]) -> Scene {
     painter.cards();
     painter.lane_ends();
     painter.handles_to_draw_from();
-    painter.drop_zones();
+    painter.drop_pills();
     painter.marquee();
     painter.trail();
     scene.items = painter.items;
@@ -473,7 +470,7 @@ impl Painter<'_> {
     fn machine(&mut self, card: &Card, rect: Rect, unit: f64, dim: f64) {
         let server = &card.server;
         let (left, top, pad) = (rect.x0, rect.y0, PAD * unit);
-        let hairline = 1.0 / self.canvas.scale.max(1.0);
+        let hairline = 1.0;
         let line_y = self.snap(top + HAIRLINE * unit);
         let line = Rect::new(left + pad, line_y, rect.x1 - pad, line_y + hairline);
         self.items.push(Item::Rect {
@@ -483,7 +480,7 @@ impl Painter<'_> {
             height: round(line.height()).max(0.01),
             rx: 0.0,
             ry: 0.0,
-            paint: Paint::fill(Color::token("border")),
+            paint: Paint::fill(Color::token("border-card")),
         });
         let specs = super::text::specs(server.os.as_deref(), server.cores, server.memory);
         if specs.is_empty() {
@@ -494,7 +491,7 @@ impl Painter<'_> {
             (left + pad, baseline - (CAP_MIDDLE + MARK / 2.0) * unit),
             (MARK * unit, MARK * unit),
         );
-        self.system_mark(&server.platform, mark, dim);
+        self.system_mark(&server.platform, server.os.as_deref(), mark, dim);
         let indent = (MARK + MARK_GAP) * unit;
         let room = Some(rect.width() - 2.0 * pad - indent);
         let mut line = text(
@@ -509,14 +506,15 @@ impl Painter<'_> {
         );
         if let Item::Text(text) = &mut line {
             text.opacity = dim as f32;
+            text.dots = Some(Color::token("muted-stronger-foreground"));
         }
         self.items.push(line);
     }
 
-    /// The mark of the server's system in `place`: Apple's, Linux's or Windows's from Simple Icons,
-    /// else Lucide's server; filled in the specs' colour.
-    fn system_mark(&mut self, platform: &str, place: Rect, dim: f64) {
-        let path = logos::of(platform).and_then(|data| kurbo::BezPath::from_svg(data).ok());
+    /// The mark of the server's system in `place`: its distribution's or its platform's from Simple
+    /// Icons, else Lucide's server; filled in the specs' colour.
+    fn system_mark(&mut self, platform: &str, os: Option<&str>, place: Rect, dim: f64) {
+        let path = logos::of(platform, os).and_then(|data| kurbo::BezPath::from_svg(data).ok());
         let Some(path) = path else {
             let Some(glyph) = icons::glyph("server") else { return };
             let center = place.center();
@@ -572,7 +570,7 @@ impl Painter<'_> {
         }
     }
 
-    /// The handle to draw a line from: on a pointer, on the side of the hovered card nearest it; on
+    /// The ear to draw a line from: on a pointer, on the side of the hovered card nearest it; on
     /// touch, on the four sides of each selected card.
     fn handles_to_draw_from(&mut self) {
         let canvas = self.canvas;
@@ -580,13 +578,12 @@ impl Painter<'_> {
         if !idle {
             return;
         }
-        let away = HANDLE_AWAY / self.zoom;
         if canvas.touch {
             let selected =
                 canvas.cards.iter().filter(|card| card.linkable() && canvas.selected.contains(&card.server.id));
             for card in selected {
                 for side in Side::ALL {
-                    self.handle(self.view(card.handle(side, away)), HANDLE_RADIUS + 1.0);
+                    self.ear(card, side, false);
                 }
             }
             return;
@@ -595,47 +592,88 @@ impl Painter<'_> {
             return;
         };
         let Some(card) = canvas.card(id).filter(|card| card.linkable()) else { return };
-        let at = card.handle(card.nearest_side(canvas.world_of(pointer)), away);
         let on = matches!(canvas.hover, Some(Hit::Handle { .. }));
-        self.handle(self.view(at), if on { HANDLE_RADIUS + 1.5 } else { HANDLE_RADIUS });
+        self.ear(card, card.nearest_side(canvas.world_of(pointer)), on);
     }
 
-    fn handle(&mut self, at: Point, r: f64) {
-        let shadow = Shadow {
-            color: Color::token("shadow"),
-            opacity: round(opacity(self.canvas.dark, "shadow-stronger")),
-            y: 1.0,
-            blur: 3.0,
+    /// A half circle growing out of the middle of a card's `side`, in the card's fill and border,
+    /// with a hole in it that fills while the pointer is on it.
+    fn ear(&mut self, card: &Card, side: Side, on: bool) {
+        const ARC: f64 = 0.5523;
+        let selected = self.canvas.selected.contains(&card.server.id);
+        let (center, out) = (card.handle(side), side.out());
+        let across = Vec2::new(-out.y, out.x);
+        let r = EAR * card.grow();
+        let (start, top, end) = (center + across * r, center + out * r, center - across * r);
+        let inside = out * (2.0 / self.zoom);
+        let arc = |path: &mut PathBuilder| {
+            let (c1, c2) = (start + out * (r * ARC), top + across * (r * ARC));
+            path.cubic_to(c1.x, c1.y, c2.x, c2.y, top.x, top.y);
+            let (c1, c2) = (top - across * (r * ARC), end + out * (r * ARC));
+            path.cubic_to(c1.x, c1.y, c2.x, c2.y, end.x, end.y);
         };
-        let paint = Paint {
-            shadow: Some(shadow),
-            stroke: Some(Stroke::new(Color::token("card"), 1.5)),
-            ..Paint::fill(Color::token("primary"))
+        self.path(
+            |path| {
+                let base = start - inside;
+                path.move_to(base.x, base.y);
+                path.line_to(start.x, start.y);
+                arc(path);
+                let base = end - inside;
+                path.line_to(base.x, base.y);
+                path.close();
+            },
+            Paint::fill(Color::token("card")),
+        );
+        let (color, width) = match (on, selected) {
+            (true, _) => ("muted-foreground", 1.0),
+            (false, true) => ("primary", 1.5),
+            (false, false) => ("border-card", 1.0),
         };
-        self.items.push(Item::Circle { cx: round(at.x), cy: round(at.y), r: round(r), paint });
+        self.path(
+            |path| {
+                path.move_to(start.x, start.y);
+                arc(path);
+            },
+            Paint::stroke(Stroke::new(Color::token(color), width)),
+        );
+        let hole = self.view(center + out * (r * 0.4));
+        let (fill, rim) = if on { ("primary", "primary") } else { ("background", "muted-foreground") };
+        let paint = Paint { stroke: Some(Stroke::new(Color::token(rim), 1.0)), ..Paint::fill(Color::token(fill)) };
+        self.items.push(Item::Circle { cx: round(hole.x), cy: round(hole.y), r: round(r * 0.3 * self.zoom), paint });
     }
 
-    /// While a line snaps to a card: "Both ways" beside it, the default, and the "Only this way"
-    /// pill beside its facing side.
-    fn drop_zones(&mut self) {
+    /// While a line snaps to a card, its two ways beside the line's end, the one it links
+    /// selected: "One way" on the card's body or its pill, "Both ways" on that pill.
+    fn drop_pills(&mut self) {
         let canvas = self.canvas;
-        let Some(Gesture::Connect { sources, target: Some(Target { card, one_way }), .. }) = &canvas.gesture else {
+        let Some(Gesture::Connect { sources, target: Some(Target { card, both }), .. }) = &canvas.gesture else {
             return;
         };
         let (Some(source), Some(card)) = (sources.first().and_then(|id| canvas.card(id)), canvas.card(card)) else {
             return;
         };
-        let zones = canvas.drop_zones(source, card);
-        let (caption, pill) = (view_rect(self, zones.caption), view_rect(self, zones.pill));
-        let both = if *one_way { "muted-foreground" } else { "primary" };
-        self.label(BOTH_WAYS_ICON, BOTH_WAYS, caption.center(), CAPTION_SIZE * self.zoom, both, None);
-        let (fill, stroke, words) = match one_way {
-            true => (Color::token("primary"), Color::token("primary"), "primary-foreground"),
-            false => (Color::Wash("primary".into()), Color::token("primary"), "primary"),
+        let pills = canvas.drop_pills(source, card);
+        let shadow = Shadow {
+            color: Color::token("shadow"),
+            opacity: round(opacity(canvas.dark, "shadow-stronger")),
+            y: round(2.0 * self.zoom),
+            blur: round(8.0 * self.zoom),
         };
-        let paint = Paint { stroke: Some(Stroke::new(stroke, 1.0)), ..Paint::fill(fill) };
-        self.items.push(rounded(pill, pill.height() / 2.0, paint));
-        self.label(ONE_WAY_ICON, ONE_WAY, pill.center(), PILL_SIZE * self.zoom, words, Some(pill.width()));
+        let ways = [(pills.one_way, ONE_WAY_ICON, ONE_WAY, !both), (pills.both_ways, BOTH_WAYS_ICON, BOTH_WAYS, *both)];
+        for (pill, icon, words, selected) in ways {
+            let pill = view_rect(self, pill);
+            let (fill, stroke, color) = match selected {
+                true => ("primary", "primary", "primary-foreground"),
+                false => ("popover", "border-popover", "foreground"),
+            };
+            let paint = Paint {
+                stroke: Some(Stroke::new(Color::token(stroke), 1.0)),
+                shadow: Some(shadow.clone()),
+                ..Paint::fill(Color::token(fill))
+            };
+            self.items.push(rounded(pill, pill.height() / 2.0, paint));
+            self.label(icon, words, pill.center(), PILL_SIZE * self.zoom, color, Some(pill.width()));
+        }
     }
 
     /// A Lucide icon and words after it, `size` tall, centred together on `center`.
@@ -736,6 +774,7 @@ fn text(
         color: Color::token(color),
         opacity: 1.0,
         max_width: max_width.map(round),
+        dots: None,
     })
 }
 

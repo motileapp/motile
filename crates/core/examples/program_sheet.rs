@@ -94,5 +94,6 @@ fn label(text: &str, x: f32, y: f32, size: f32, weight: Weight) -> Item {
         color: Color::token("muted-foreground"),
         opacity: 1.0,
         max_width: None,
+        dots: None,
     })
 }

@@ -243,6 +243,8 @@ struct RootView: View {
             if store.settings != nil {
                 ToolbarItem(placement: .navigation) {
                     ActionButton("Back", icon: .arrowLeft, help: "Back to the threads (Esc)", variant: .ghost) { store.closeRoute() }
+                        .opacity(store.linksFullScreen ? 0 : 1)
+                        .allowsHitTesting(!store.linksFullScreen)
                 }
                 .withoutSystemGlass()
             }

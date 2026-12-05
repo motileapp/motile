@@ -62,8 +62,6 @@ pub enum Tool {
     Pointer,
     /// Drags cut the links they cross (touch's scissors).
     Cut,
-    /// Drags on the background select (touch).
-    Select,
 }
 
 /// Which way a pair of servers is linked, `a` and `b` in the order the servers came in.

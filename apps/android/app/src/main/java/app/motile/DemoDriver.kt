@@ -66,7 +66,7 @@ import java.util.concurrent.Executors
  *     links press <x> <y> [<x> <y>…] [hold]   a finger through points of the canvas, lifted at the end unless held
  *     links direction <a> <b> <way>     links two servers by their short names: a_to_b, both, b_to_a or off
  *     links select <a> <b>              selects the link of two servers, which shows its bar
- *     links tool pointer|cut|select     picks the canvas's tool
+ *     links tool pointer|cut            picks the canvas's tool
  *     links <command>                   any other command of the canvas without fields: link_all, unlink_all, arrange, fit, undo…
  *     gateway sign-in claude|codex      starts signing an account in on the gateway
  *     gateway code <code>               finishes Claude's sign-in with the code

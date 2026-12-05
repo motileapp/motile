@@ -562,7 +562,7 @@ impl AskCard {
                 let ask: MoveAsk = serde_json::from_value(input.clone()).ok()?;
                 let (from_name, to_name) = (places.name(&places.server_id), places.name(&ask.to));
                 let links_first =
-                    (!ask.linked).then(|| format!("{from_name} and {to_name} will be linked both ways first."));
+                    (!ask.linked).then(|| format!("{from_name} and {to_name} will be connected both ways first."));
                 let from = places.server_id.clone();
                 Some(Self::Move { from, from_name, to: ask.to, to_name, reason, links_first })
             }
@@ -3569,7 +3569,7 @@ mod tests {
         let card = serde_json::to_value(&waiting.card).unwrap();
         assert_eq!(
             (&card["kind"], &card["from_name"], &card["links_first"]),
-            (&"move".into(), &"studio".into(), &"studio and workshop will be linked both ways first.".into())
+            (&"move".into(), &"studio".into(), &"studio and workshop will be connected both ways first.".into())
         );
 
         let approval = Approval { id: "r3".into(), tool_name: "Edit".into(), input: "{}".into() };

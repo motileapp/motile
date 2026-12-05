@@ -115,5 +115,8 @@ pub struct MovedThread {
     pub head: Option<String>,
     /// The size of the tar that follows: `commits.bundle`, `changes.patch` and `files/`.
     pub work_bytes: u64,
+    /// It has no project: `files/` is its whole folder, and it goes on in a folder of its own.
+    #[serde(default)]
+    pub no_project: bool,
     pub by: Actor,
 }

@@ -14,6 +14,8 @@ struct LinksCanvas: View {
     var close: (() -> Void)?
     /// Opens the canvas over the whole window, from the Mac's settings.
     var enlarge: (() -> Void)?
+    /// The corners of the card it lies in, which its own view is cut to as well.
+    var radius: CGFloat = 0
 
     static let toolbarGap: CGFloat = 12
     private static var toolbarRoom: CGFloat { ControlSize.large.height + toolbarGap * 2 }
@@ -21,7 +23,7 @@ struct LinksCanvas: View {
     static let space = "linksCanvas"
 
     var body: some View {
-        LinksCanvasHost(model: model, interactive: interactive)
+        LinksCanvasHost(model: model, interactive: interactive, radius: radius)
             .overlay(alignment: .topLeading) { floating }
             .overlay {
                 if let hint = model.hint, hint.empty { LinksEmpty(text: hint.text).allowsHitTesting(false) }
@@ -70,8 +72,11 @@ struct LinksCanvas: View {
                 .font(.ui(.xs))
                 .foregroundStyle(Color.themeMutedForeground)
                 .multilineTextAlignment(.center)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .floatingPill()
                 .padding(.horizontal, 24)
-                .padding(.top, 14)
+                .padding(.top, 12)
                 .allowsHitTesting(false)
         }
     }
@@ -139,6 +144,7 @@ private struct LinksControl: ViewModifier {
 private struct LinksCanvasHost {
     let model: LinksCanvasModel
     let interactive: Bool
+    let radius: CGFloat
 
     func make() -> LinksCanvasView {
         let view = LinksCanvasView(frame: .zero)
@@ -151,6 +157,7 @@ private struct LinksCanvasHost {
         #if os(iOS)
         view.isUserInteractionEnabled = interactive
         #endif
+        view.round(radius)
         guard view.model !== model else { return }
         view.model = model
         view.attachment()
@@ -178,7 +185,12 @@ private struct LinksToolbar: View {
         HStack(spacing: 0) {
             ForEach(items.indices, id: \.self) { index in
                 let item = items[index]
-                let startsGroup = index > 0 && items[index - 1].group != item.group
+                if index > 0 && items[index - 1].group != item.group {
+                    Rectangle()
+                        .fill(Color.themePopoverAccentStronger)
+                        .frame(width: 1, height: PillButton.size.height / 2)
+                        .padding(.horizontal, 4)
+                }
                 ActionButton(
                     icon: Symbol(lucide: item.symbol) ?? .circle, help: item.title, variant: .ghost, size: PillButton.size,
                     selected: item.selected == true, round: true, margin: PillButton.margin(first: index == 0, last: index == items.count - 1)
@@ -186,14 +198,6 @@ private struct LinksToolbar: View {
                     model.command(item.command)
                 }
                 .disabled(!item.enabled)
-                .overlay(alignment: .leading) {
-                    if startsGroup {
-                        Rectangle()
-                            .fill(Color.themeBorderPopover)
-                            .frame(width: 1, height: PillButton.size.height / 2)
-                            .offset(x: -0.5)
-                    }
-                }
             }
         }
         .frame(height: ControlSize.large.height)
@@ -237,7 +241,7 @@ private struct LinkBarView: View {
             )
             name(bar.bName)
             ActionButton(
-                icon: .unlink, help: "Remove link", variant: .ghost, size: PillButton.size, round: true,
+                icon: .unlink, help: "Disconnect", variant: .ghost, size: PillButton.size, round: true,
                 margin: PillButton.margin(first: false, last: true)
             ) {
                 model.command(bar.remove)
@@ -301,17 +305,16 @@ private struct LinksToast: View {
 }
 
 extension View {
-    /// The look of a bar floating over the canvas: a capsule of the popover's colour, with its
-    /// line and a shadow.
+    /// The look of a bar floating over the canvas, as the markup bar's on the Mac: a capsule of the
+    /// popover's colour, with its line and a shadow, whose buttons light as a popover's do whatever
+    /// row the canvas lies in.
     func floatingPill() -> some View {
         let shape = Capsule(style: .continuous)
-        return background {
-            shape
-                .fill(Color.themePopover)
-                .shadow(.md, .shadowStronger)
-        }
-        .overlay { shape.strokeBorder(Color.themeBorderPopover, lineWidth: 1) }
-        .environment(\.surface, .popover)
+        return background(Color.themePopover, in: shape)
+            .overlay { shape.strokeBorder(Color.themeBorderPopover, lineWidth: 1) }
+            .shadow(.lg)
+            .environment(\.surface, .popover)
+            .environment(\.row, nil)
     }
 }
 
@@ -336,6 +339,13 @@ struct LinksEmpty: View {
 /// The links canvas as Settings > Servers shows it: a framed card of it, or what to do first when
 /// there are fewer than two servers to link.
 struct LinksCard: View {
+    /// On iOS no less round than the list's cell it lies in, which would cut its corners off.
+    #if os(iOS)
+    private static let radius = Radius.xxl
+    #else
+    private static let radius = Radius.lg
+    #endif
+
     @Environment(AppStore.self) private var store
     let model: LinksCanvasModel
     let height: CGFloat
@@ -344,20 +354,19 @@ struct LinksCard: View {
 
     var body: some View {
         if store.linkableServers.count < 2 {
-            LinksEmpty(text: "Add another server to link them")
+            LinksEmpty(text: "Add another server to connect them")
                 .frame(height: 120)
                 .card()
         } else {
-            let shape = RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
-            LinksCanvas(model: model, interactive: expand == nil, expand: expand, enlarge: enlarge)
+            let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+            LinksCanvas(model: model, interactive: expand == nil, expand: expand, enlarge: enlarge, radius: Self.radius)
                 .frame(height: height)
                 .background(Color.themeBackground)
                 .clipShape(shape)
-                .overlay { shape.strokeBorder(Color.themeBorderCard, lineWidth: 1).allowsHitTesting(false) }
                 .contentShape(shape)
                 .onTapGesture { expand?() }
                 .accessibilityAddTraits(expand == nil ? [] : .isButton)
-                .accessibilityHint(expand == nil ? "" : "Opens the links over the whole screen")
+                .accessibilityHint(expand == nil ? "" : "Opens them over the whole screen")
                 .onAppear { LinksCanvasModel.shown = model }
         }
     }
@@ -372,7 +381,7 @@ struct LinksPane: View {
 
     var body: some View {
         if store.linksFullScreen {
-            LinksEmpty(text: "The links are shown over the whole window")
+            LinksEmpty(text: "Shown over the whole window")
                 .frame(height: height)
                 .card()
         } else {
@@ -381,47 +390,3 @@ struct LinksPane: View {
     }
 }
 #endif
-
-/// A pair of servers that can link and the four ways they can, as a phone lists them under the canvas.
-struct LinkPairRow: View {
-    let pair: LinksFrame.Pair
-    let model: LinksCanvasModel
-
-    private var ways: [(title: String, symbol: Symbol, value: String)] {
-        [
-            ("Only \(pair.aName) commands \(pair.bName)", .arrowRight, "a_to_b"),
-            ("Both ways", .arrowRightLeft, "both"),
-            ("Only \(pair.bName) commands \(pair.aName)", .arrowLeft, "b_to_a"),
-            ("Not linked", .unlink, "off"),
-        ]
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(verbatim: pair.aName)
-                Image(.arrowRightLeft, size: .sm)
-                    .foregroundStyle(Color.themeMutedStrongerForeground)
-                Text(verbatim: pair.bName)
-                if pair.inUse {
-                    Circle()
-                        .fill(Color.themePrimary)
-                        .frame(width: 6, height: 6)
-                        .accessibilityLabel("In use")
-                }
-            }
-            .font(.ui(.sm, weight: .medium))
-            .foregroundStyle(Color.themeForeground)
-            .lineLimit(1)
-            Segmented(
-                symbols: ways,
-                selection: Binding { pair.direction } set: { direction in
-                    model.command("set_direction", ["a": pair.a, "b": pair.b, "direction": direction])
-                },
-                size: .regular, fills: true
-            )
-            .accessibilityLabel("\(pair.aName) and \(pair.bName)")
-        }
-        .padding(.vertical, 4)
-    }
-}

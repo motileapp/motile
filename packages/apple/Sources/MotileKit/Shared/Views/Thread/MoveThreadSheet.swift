@@ -83,16 +83,16 @@ struct MoveThreadSheet: View {
 
     private func detail(of server: Server, from thread: ThreadInfo) -> String {
         guard Self.online(server) else { return "Offline" }
-        return store.serverLinks.links(thread.serverID, to: server.id) ? "Linked" : "Not linked yet"
+        return store.serverLinks.links(thread.serverID, to: server.id) ? "Connected" : "Not connected yet"
     }
 
     @ViewBuilder private func notes(_ thread: ThreadInfo, to: String?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            note(.arrowRightLeft, movedThreadNote)
+            note(.arrowRightLeft, store.project(thread.projectID)?.noProject == true ? movedFolderNote : movedThreadNote)
             note(.lock, "The thread stays here too, read-only.")
             if let to, !store.serverLinks.links(thread.serverID, to: to) {
                 let names = (store.server(thread.serverID)?.shortName ?? "This server", store.server(to)?.shortName ?? "the other")
-                note(.link2, "\(names.0) and \(names.1) will be linked both ways first.")
+                note(.link2, "\(names.0) and \(names.1) will be connected both ways first.")
             }
         }
     }
@@ -111,7 +111,7 @@ struct MoveThreadSheet: View {
     @ViewBuilder private func buttons(_ thread: ThreadInfo, to: String?) -> some View {
         let linked = to.map { store.serverLinks.links(thread.serverID, to: $0) } ?? true
         let move = ActionButton(
-            linked ? "Move" : "Link Both Ways and Move", variant: .primary, pending: moving, fills: Platform.name != "macos",
+            linked ? "Move" : "Connect Both Ways and Move", variant: .primary, pending: moving, fills: Platform.name != "macos",
             margin: Platform.name == "macos" ? .sharing(8, at: 1, of: 2) : EdgeInsets()
         ) {
             guard let to else { return }

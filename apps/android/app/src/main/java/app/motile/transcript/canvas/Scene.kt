@@ -68,10 +68,13 @@ sealed interface SceneItem {
 
     class Circle(val cx: Float, val cy: Float, val r: Float, val paint: ScenePaint) : SceneItem
 
-    /** A line of text whose baseline starts, centres or ends at (`x`, `y`), by `anchor`, cut short with "…" past `maxWidth`. */
+    /**
+     * A line of text whose baseline starts, centres or ends at (`x`, `y`), by `anchor`, cut short with "…" past `maxWidth`, the
+     * " · " between its parts in `dots` when it has one.
+     */
     class Label(
         val text: String, val x: Float, val y: Float, val anchor: Anchor, val font: SceneFont, val color: SceneColor, val opacity: Float,
-        val maxWidth: Float? = null,
+        val maxWidth: Float? = null, val dots: SceneColor? = null,
     ) : SceneItem
 
     /** A character of Lucide's font, `size` tall, centred on (`x`, `y`). */
@@ -92,6 +95,7 @@ sealed interface SceneItem {
                     else -> Anchor.Start
                 },
                 SceneFont(json), SceneColor.of(json["color"]), json.float("opacity", 1f), json.optionalDouble("max_width")?.toFloat(),
+                json["dots"]?.let { SceneColor.of(it) },
             )
             "icon" -> Icon(json.string("glyph"), json.float("x"), json.float("y"), json.float("size"), SceneColor.of(json["color"]), json.float("opacity", 1f))
             else -> null

@@ -22,6 +22,8 @@ pub struct MoveQuestion {
     pub to_name: String,
     /// The thread's server already commands `to`, so nothing is linked first.
     pub linked: bool,
+    /// The thread has no project, so only its folder's files go with it.
+    pub no_project: bool,
 }
 
 impl MoveQuestion {
@@ -32,14 +34,17 @@ impl MoveQuestion {
     pub fn message(&self) -> String {
         let (from, to) = (&self.from_name, &self.to_name);
         let linking =
-            if self.linked { String::new() } else { format!("\n\n{from} and {to} will be linked both ways first.") };
-        format!(
-            "Your commits and uncommitted changes move with it. Ignored files, like .env, stay here.\n\nThe thread stays here too, read-only.{linking}"
-        )
+            if self.linked { String::new() } else { format!("\n\n{from} and {to} will be connected both ways first.") };
+        let moves = if self.no_project {
+            "The files in its folder move with it."
+        } else {
+            "Your commits and uncommitted changes move with it. Ignored files, like .env, stay here."
+        };
+        format!("{moves}\n\nThe thread stays here too, read-only.{linking}")
     }
 
     pub fn answer(&self) -> &'static str {
-        if self.linked { "Move" } else { "Link Both Ways and Move" }
+        if self.linked { "Move" } else { "Connect Both Ways and Move" }
     }
 }
 
@@ -137,6 +142,7 @@ impl Store {
             to: to.to_string(),
             to_name: name(to),
             linked: linked(&self.server_links.links, &thread.server_id, to),
+            no_project: self.project(Some(&thread.project_id)).is_some_and(|project| project.no_project),
         });
     }
 

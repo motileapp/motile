@@ -147,24 +147,23 @@ pub const LANE: f64 = 4.5;
 const PAIR_BEND: f64 = 10.0;
 /// The handle a line is drawn from: its radius and how far out from its card's side, in view
 /// points.
-pub const HANDLE_RADIUS: f64 = 4.0;
-pub const HANDLE_AWAY: f64 = 8.0;
+/// The radius of the ear a line is drawn from, in world points.
+pub const EAR: f64 = 9.0;
 /// How near a handle or a socket the pointer takes it, in view points: a 44 point target on touch.
-const HANDLE_REACH: f64 = 9.0;
+const HANDLE_REACH: f64 = 16.0;
 const HANDLE_REACH_TOUCH: f64 = 22.0;
-/// The drop zones' labels: their words and sizes, the pill's height and padding, and how far
-/// they keep from the card and the line, in world points.
-pub const BOTH_WAYS: &str = "Both ways";
-pub const ONE_WAY: &str = "Only this way";
-/// The Lucide icons before them, and the room an icon and its gap take before the words.
-pub const BOTH_WAYS_ICON: &str = "arrow-right-left";
+/// The two ways a snapped line offers beside the card: their words and Lucide icons, the pills'
+/// size, padding, height and gap, and how far they keep from the card and the line, in world points.
+pub const ONE_WAY: &str = "One way";
 pub const ONE_WAY_ICON: &str = "arrow-right";
-pub const LABEL_ICON_GAP: f64 = 4.0;
-pub const CAPTION_SIZE: f64 = 12.0;
-pub const PILL_SIZE: f64 = 11.0;
-const PILL_HEIGHT: f64 = 22.0;
-const PILL_PADDING: f64 = 8.0;
-const ZONE_AWAY: f64 = 8.0;
+pub const BOTH_WAYS: &str = "Both ways";
+pub const BOTH_WAYS_ICON: &str = "arrow-right-left";
+const PILL_GAP: f64 = 6.0;
+pub const LABEL_ICON_GAP: f64 = 6.0;
+pub const PILL_SIZE: f64 = 12.0;
+pub const PILL_HEIGHT: f64 = 28.0;
+const PILL_PADDING: f64 = 12.0;
+const ZONE_AWAY: f64 = 14.0;
 
 /// A tip's text size, padding and height as the clients draw it, and how far from the pointer it
 /// starts, in view points.
@@ -173,11 +172,6 @@ const TIP_PADDING: f64 = 8.0;
 pub const TIP_HEIGHT: f64 = 26.0;
 const TIP_AWAY: Vec2 = Vec2::new(12.0, 16.0);
 
-/// Where a snapped line's labels go, in world points.
-pub struct DropZones {
-    pub caption: Rect,
-    pub pill: Rect,
-}
 const SLOP: f64 = 3.0;
 const SLOP_TOUCH: f64 = 8.0;
 const LONG_PRESS: f64 = 0.5;
@@ -224,10 +218,9 @@ impl Card {
         self.server.capable
     }
 
-    /// The middle of its `side`, `away` out from it.
-    pub fn handle(&self, side: Side, away: f64) -> Point {
-        let rect = self.shape(0.0).rect();
-        route::middle(rect, side) + side.out() * away
+    /// The middle of its `side`, where the ear to draw a line from grows out of it.
+    pub fn handle(&self, side: Side) -> Point {
+        route::middle(self.shape(0.0).rect(), side)
     }
 
     /// Its side nearest `p`.
@@ -249,6 +242,16 @@ pub struct Wire {
     pub a: String,
     pub b: String,
     pub route: Route,
+}
+
+/// The spacing of the canvas's dots, in world points, which the cards' top left corners snap to.
+pub const GRID: f64 = 20.0;
+
+/// Where a card `height` tall whose middle is near `at` lies with its top left corner on the grid.
+pub fn on_grid(at: Point, height: f64) -> Point {
+    let snap = |corner: f64| (corner / GRID).round() * GRID;
+    let (half_width, half_height) = (geometry::CARD_WIDTH / 2.0, height / 2.0);
+    Point::new(snap(at.x - half_width) + half_width, snap(at.y - half_height) + half_height)
 }
 
 /// Where arranging puts the canvas's cards: linked ones side by side, the offline and unlinked last.
@@ -317,12 +320,19 @@ pub enum Hit {
     Background,
 }
 
-/// Where a line being drawn snaps: a card's body, which links both ways, or its "Only this way"
-/// pill, which links the sources to it alone.
+/// Where a snapped line's two pills go, in world points.
+#[derive(Clone, Copy)]
+pub struct DropPills {
+    pub one_way: Rect,
+    pub both_ways: Rect,
+}
+
+/// Where a line being drawn snaps: a card's body or its "One way" pill, which link the sources to
+/// it alone, or its "Both ways" pill.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Target {
     pub card: String,
-    pub one_way: bool,
+    pub both: bool,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -1162,7 +1172,7 @@ impl Canvas {
         }
         let toast = match sources {
             [source] => text::linked(&self.name(source), &self.name(to), true),
-            _ => format!("Linked {} servers to {}", sources.len(), self.name(to)),
+            _ => format!("Connected {} servers to {}", sources.len(), self.name(to)),
         };
         self.commit_links(next, Some(toast), Some(Haptic::Link), sources.len() > 1)
     }
@@ -1181,7 +1191,7 @@ impl Canvas {
         }
         let toast = match ways.as_slice() {
             [(from, to)] => text::linked(&self.name(from), &self.name(to), false),
-            _ => format!("Linked {} servers to {}", ways.len(), self.name(to)),
+            _ => format!("Connected {} servers to {}", ways.len(), self.name(to)),
         };
         self.commit_links(next, Some(toast), Some(Haptic::Link), sources.len() > 1)
     }
@@ -1211,11 +1221,11 @@ impl Canvas {
 
     fn unlink_server(&mut self, id: &str, haptic: Option<Haptic>) -> bool {
         let name = self.name(id);
-        self.remove_where(|(from, to)| from == id || to == id, |_| format!("Unlinked {name}"), haptic)
+        self.remove_where(|(from, to)| from == id || to == id, |_| format!("Disconnected {name}"), haptic)
     }
 
     fn remove_pair(&mut self, a: &str, b: &str) {
-        let toast = format!("Unlinked {} and {}", self.name(a), self.name(b));
+        let toast = format!("Disconnected {} and {}", self.name(a), self.name(b));
         let key = pair(a, b);
         self.remove_where(|(from, to)| pair(from, to) == key, |_| toast, None);
     }
@@ -1310,14 +1320,13 @@ impl Canvas {
     fn handle_near(&self, world: Point, touch: bool, lines: &[Line]) -> Option<String> {
         let zoom = self.zoom.value;
         let reach = if touch { HANDLE_REACH_TOUCH } else { HANDLE_REACH } / zoom;
-        let away = HANDLE_AWAY / zoom;
         let mut spots: Vec<(Point, &str)> = Vec::new();
         for card in self.cards.iter().filter(|card| card.linkable()) {
             let id = card.server.id.as_str();
             match touch {
-                true if self.selected.contains(id) => spots.extend(Side::ALL.map(|side| (card.handle(side, away), id))),
-                false if geometry::distance_to_card(&card.shape(0.0), world) <= reach + away => {
-                    spots.push((card.handle(card.nearest_side(world), away), id));
+                true if self.selected.contains(id) => spots.extend(Side::ALL.map(|side| (card.handle(side), id))),
+                false if geometry::distance_to_card(&card.shape(0.0), world) <= reach => {
+                    spots.push((card.handle(card.nearest_side(world)), id));
                 }
                 _ => {}
             }
@@ -1344,9 +1353,6 @@ impl Canvas {
         let world = self.world_of(view);
         let zoom = self.zoom.value;
         let lines = self.lines();
-        if let Some(card) = self.handle_near(world, touch, &lines) {
-            return Hit::Handle { card };
-        }
         let reach = if touch { END_REACH_TOUCH } else { END_REACH } / zoom;
         let end = lines
             .iter()
@@ -1356,6 +1362,9 @@ impl Canvas {
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, dir, input)) = end {
             return Hit::End { dir, input };
+        }
+        if let Some(card) = self.handle_near(world, touch, &lines) {
+            return Hit::Handle { card };
         }
         if let Some(card) = self.cards.iter().rev().find(|card| card.shape(0.0).contains(world)) {
             return Hit::Card(card.server.id.clone());
@@ -1382,80 +1391,69 @@ impl Canvas {
             .map(|(_, card)| card.server.id.clone())
     }
 
-    /// Where the drop zones' labels go while a line from `source` snaps to `target`: the "Both
-    /// ways" caption outside the card, on the side away from where the line comes in first, then on
-    /// the sides across; and the "Only this way" pill beside the line's end on the side it comes
-    /// in by, along that side either way, further out as needed. The first two that overlap neither
-    /// each other, the line, a card nor the view's edge; else the first two.
-    pub fn drop_zones(&self, source: &Card, target: &Card) -> DropZones {
-        let rect = target.shape(0.0).rect();
+    /// Where the "One way" and "Both ways" pills go, side by side, while a line from `source` snaps
+    /// to `target`: beside the line's end on the side it comes in by, along that side either way,
+    /// further out as needed. The first place that overlaps neither the line, a card nor the view's
+    /// edge; else the first.
+    pub fn drop_pills(&self, source: &Card, target: &Card) -> DropPills {
+        let width = |words: &str| PILL_SIZE + LABEL_ICON_GAP + text::width(words, PILL_SIZE, true) + 2.0 * PILL_PADDING;
+        let (one, both) = (width(ONE_WAY), width(BOTH_WAYS));
         let line = self.route_between(source, target);
-        let (_, side) = route::facing(source.shape(0.0).rect(), rect);
-        let end = line.end();
-        let caption =
-            Vec2::new(CAPTION_SIZE + LABEL_ICON_GAP + text::width(BOTH_WAYS, CAPTION_SIZE, true), CAPTION_SIZE + 4.0);
-        let words = PILL_SIZE + LABEL_ICON_GAP + text::width(ONE_WAY, PILL_SIZE, true);
-        let pill = Vec2::new(words + 2.0 * PILL_PADDING, PILL_HEIGHT);
-        let beside = |side: Side, size: Vec2| {
-            let center = rect.center();
-            let at = match side {
-                Side::Left => Point::new(rect.x0 - ZONE_AWAY - size.x / 2.0, center.y),
-                Side::Right => Point::new(rect.x1 + ZONE_AWAY + size.x / 2.0, center.y),
-                Side::Top => Point::new(center.x, rect.y0 - ZONE_AWAY - size.y / 2.0),
-                Side::Bottom => Point::new(center.x, rect.y1 + ZONE_AWAY + size.y / 2.0),
+        let (_, side) = route::facing(source.shape(0.0).rect(), target.shape(0.0).rect());
+        let (end, out) = (line.end(), side.out());
+        // A pill `width` wide beside the line's end, `step` further along the side, before (-1) or
+        // after (1) the line.
+        let beside = |width: f64, step: i32, sign: f64| {
+            let along = sign * (LANE + ZONE_AWAY + step as f64 * 24.0);
+            let size = Vec2::new(width, PILL_HEIGHT);
+            let center = match side.across() {
+                true => Point::new(end.x + along + sign * size.x / 2.0, end.y + out.y * (ZONE_AWAY + size.y / 2.0)),
+                false => Point::new(end.x + out.x * (ZONE_AWAY + size.x / 2.0), end.y + along + sign * size.y / 2.0),
             };
-            Rect::from_center_size(at, size.to_size())
+            Rect::from_center_size(center, size.to_size())
         };
-        let opposite = match side {
-            Side::Left => Side::Right,
-            Side::Right => Side::Left,
-            Side::Top => Side::Bottom,
-            Side::Bottom => Side::Top,
-        };
-        let across = if side.across() { [Side::Left, Side::Right] } else { [Side::Top, Side::Bottom] };
-        let captions: Vec<Rect> = [opposite, across[0], across[1]].map(|side| beside(side, caption)).to_vec();
-        let out = side.out();
-        let pills: Vec<Rect> = (0..4)
-            .flat_map(|step| [1.0, -1.0].map(move |sign| (step, sign)))
-            .map(|(step, sign): (i32, f64)| {
-                let along = sign * (LANE + ZONE_AWAY + step as f64 * 24.0);
-                let center = match side.across() {
-                    true => Point::new(end.x + along + sign * pill.x / 2.0, end.y + out.y * (ZONE_AWAY + pill.y / 2.0)),
-                    false => {
-                        Point::new(end.x + out.x * (ZONE_AWAY + pill.x / 2.0), end.y + along + sign * pill.y / 2.0)
-                    }
-                };
-                Rect::from_center_size(center, pill.to_size())
-            })
-            .collect();
+        let side_by_side = (0..4).flat_map(|step| [1.0, -1.0].map(move |sign| (step, sign))).map(|(step, sign)| {
+            let pair = beside(one + PILL_GAP + both, step, sign);
+            match side.across() {
+                true => DropPills {
+                    one_way: Rect::new(pair.x0, pair.y0, pair.x0 + one, pair.y1),
+                    both_ways: Rect::new(pair.x1 - both, pair.y0, pair.x1, pair.y1),
+                },
+                false => DropPills {
+                    one_way: beside(one, step, sign),
+                    both_ways: beside(both, step, sign) + Vec2::new(0.0, sign * (PILL_HEIGHT + PILL_GAP)),
+                },
+            }
+        });
+        let either_side = DropPills { one_way: beside(one, 0, -1.0), both_ways: beside(both, 0, 1.0) };
         let area = self.area();
-        let clear = |zone: Rect| {
+        let clear = |zone: &Rect| {
             let (a, b) = (self.view_of(zone.origin()), self.view_of(Point::new(zone.x1, zone.y1)));
             let inside = a.x >= area.x0 && a.y >= area.y0 && b.x <= area.x1 && b.y <= area.y1;
-            let off_cards = self.cards.iter().all(|card| card.shape(2.0).rect().intersect(zone).area() <= 0.0);
+            let off_cards = self.cards.iter().all(|card| card.shape(2.0).rect().intersect(*zone).area() <= 0.0);
             inside && off_cards && !line.passes_through(&zone.inflate(4.0, 4.0).to_rounded_rect(0.0))
         };
-        for caption in &captions {
-            for pill in &pills {
-                if clear(*caption) && clear(*pill) && caption.inflate(4.0, 4.0).intersect(*pill).area() <= 0.0 {
-                    return DropZones { caption: *caption, pill: *pill };
-                }
-            }
-        }
-        DropZones { caption: captions[0], pill: pills[0] }
+        side_by_side
+            .chain([either_side])
+            .find(|pills| clear(&pills.one_way) && clear(&pills.both_ways))
+            .unwrap_or(either_side)
     }
 
-    /// Where a line drawn from `sources` snaps at `world`: the current target's "Only this way" pill
-    /// while it is on it, else a card's body, both ways.
+    /// Where a line drawn from `sources` snaps at `world`: the current target's pill while it is on
+    /// one, else a card's body, one way.
     fn connect_target(&self, world: Point, sources: &[String], current: Option<&Target>) -> Option<Target> {
         let source = sources.first().and_then(|id| self.card(id));
         if let (Some(source), Some(current)) = (source, current)
             && let Some(card) = self.card(&current.card)
-            && self.drop_zones(source, card).pill.inflate(4.0, 4.0).contains(world)
         {
-            return Some(Target { card: current.card.clone(), one_way: true });
+            let pills = self.drop_pills(source, card);
+            for (pill, both) in [(pills.one_way, false), (pills.both_ways, true)] {
+                if pill.inflate(PILL_GAP / 2.0, 4.0).contains(world) {
+                    return Some(Target { card: current.card.clone(), both });
+                }
+            }
         }
-        self.snap_target(world, sources).map(|card| Target { card, one_way: false })
+        self.snap_target(world, sources).map(|card| Target { card, both: false })
     }
 
     // Pointer.
@@ -1529,7 +1527,7 @@ impl Canvas {
                 touch,
                 shift: modifiers.shift,
             },
-            Hit::Background if (modifiers.shift && !touch) || self.tool == Tool::Select => {
+            Hit::Background if modifiers.shift && !touch => {
                 self.selected_link = None;
                 let base = if modifiers.shift { self.selected.clone() } else { BTreeSet::new() };
                 Gesture::Marquee { start: world, current: world, base }
@@ -1587,10 +1585,12 @@ impl Canvas {
                 Gesture::Pan { last: view }
             }
             Gesture::Drag { ids, grabs, before, mut shake, .. } => {
+                let first = self.card(&ids[0]).map(|card| card.height()).unwrap_or(geometry::CARD_HEIGHT);
+                let raw = world + grabs[0];
+                let snapped = on_grid(raw, first) - raw;
                 for (id, grab) in ids.iter().zip(&grabs) {
-                    let at = world + *grab;
                     if let Some(card) = self.card_mut(id) {
-                        card.at.set(at);
+                        card.at.to(world + *grab + snapped);
                     }
                 }
                 if self.shaken(&mut shake, view) && self.unlink_server(&ids[0].clone(), Some(Haptic::Cut)) {
@@ -1680,9 +1680,9 @@ impl Canvas {
         self.drag(view);
         let Some(gesture) = self.gesture.take() else { return };
         match gesture {
-            Gesture::Press { pressed: Pressed::Card(id), shift, touch, .. } => {
+            Gesture::Press { pressed: Pressed::Card(id), shift, .. } => {
                 self.selected_link = None;
-                if shift || (touch && self.tool == Tool::Select) {
+                if shift {
                     if !self.selected.remove(&id) {
                         self.selected.insert(id);
                     }
@@ -1706,11 +1706,11 @@ impl Canvas {
                     self.record(before);
                 }
             }
-            Gesture::Connect { sources, target: Some(Target { card, one_way: false }), .. } => {
-                self.link(&sources, &card);
-            }
-            Gesture::Connect { sources, target: Some(Target { card, one_way: true }), .. } => {
+            Gesture::Connect { sources, target: Some(Target { card, both: false }), .. } => {
                 self.link_one_way(&sources, &card);
+            }
+            Gesture::Connect { sources, target: Some(Target { card, both: true }), .. } => {
+                self.link(&sources, &card);
             }
             Gesture::Connect { sources, end, .. } => self.retract_to(sources, end),
             Gesture::Reconnect { dir, moved: false, .. } => {
@@ -1786,7 +1786,8 @@ impl Canvas {
             _ => Vec::new(),
         };
         let ringed = match (&self.gesture, &self.keyboard) {
-            (Some(Gesture::Connect { target, .. }), _) => target.as_ref().map(|target| target.card.clone()),
+            (Some(Gesture::Connect { target: Some(Target { card, both: false }), .. }), _) => Some(card.clone()),
+            (Some(Gesture::Connect { .. }), _) => None,
             (Some(Gesture::Reconnect { target, .. }), _) => target.clone(),
             (_, Some(KeyLink { to, .. })) => to.clone(),
             _ => None,
@@ -1956,14 +1957,14 @@ impl Canvas {
         match command {
             Command::LinkAll => {
                 let ids: Vec<String> = self.cards.iter().map(|card| card.server.id.clone()).collect();
-                self.link_among(&ids, "Linked every server".to_owned());
+                self.link_among(&ids, "Connected every server".to_owned());
             }
             Command::UnlinkAll => {
-                self.remove_where(|_| true, |_| "Removed every link".to_owned(), None);
+                self.remove_where(|_| true, |_| "Disconnected every server".to_owned(), None);
             }
             Command::LinkSelected => {
                 let ids: Vec<String> = self.selected.iter().cloned().collect();
-                let toast = format!("Linked {} servers", ids.iter().filter(|id| self.linkable(id)).count());
+                let toast = format!("Connected {} servers", ids.iter().filter(|id| self.linkable(id)).count());
                 self.link_among(&ids, toast);
             }
             Command::Arrange => self.arrange(),
@@ -2006,7 +2007,7 @@ impl Canvas {
                         next.insert((other.clone(), server.clone()));
                     }
                 }
-                let toast = format!("Linked {} to every server", self.name(&server));
+                let toast = format!("Connected {} to every server", self.name(&server));
                 self.commit_links(next, Some(toast), Some(Haptic::Link), true);
             }
             Command::UnlinkServer { server } => {
@@ -2026,7 +2027,8 @@ impl Canvas {
         let before = self.snapshot();
         let points = canvas_layout(self);
         for (card, point) in self.cards.iter_mut().zip(points) {
-            card.at.to(point);
+            let height = card.height();
+            card.at.to(on_grid(point, height));
         }
         if self.snapshot().positions == before.positions {
             return self.fit(true);
@@ -2043,7 +2045,7 @@ impl Canvas {
             Hit::Card(id) | Hit::Handle { card: id } => self.card_menu(id),
             Hit::Link((a, b)) | Hit::End { dir: (a, b), .. } => self.link_menu(a, b),
             Hit::Background => vec![
-                MenuItem::new("Link all", Command::LinkAll).with("link"),
+                MenuItem::new("Connect all", Command::LinkAll).with("link"),
                 MenuItem::new("Arrange", Command::Arrange).with("layout-grid"),
                 MenuItem::new("Fit", Command::Fit).with("maximize"),
             ],
@@ -2074,10 +2076,10 @@ impl Canvas {
         vec![
             MenuItem {
                 disabled: !linkable || others.is_empty(),
-                ..MenuItem::new("Link to all", Command::LinkToAll { server: id.to_owned() }).with("link")
+                ..MenuItem::new("Connect to all", Command::LinkToAll { server: id.to_owned() }).with("link")
             },
             MenuItem {
-                title: "Link to".to_owned(),
+                title: "Connect to".to_owned(),
                 symbol: Some("link-2"),
                 disabled: !linkable || others.is_empty(),
                 children: others,
@@ -2086,7 +2088,7 @@ impl Canvas {
             MenuItem {
                 disabled: !linked,
                 destructive: true,
-                ..MenuItem::new("Unlink all", Command::UnlinkServer { server: id.to_owned() }).with("unlink")
+                ..MenuItem::new("Disconnect all", Command::UnlinkServer { server: id.to_owned() }).with("unlink")
             },
             MenuItem::separator(),
             MenuItem::new("Server settings", Command::ServerSettings { server: id.to_owned() }).with("settings"),
@@ -2133,7 +2135,7 @@ impl Canvas {
             })
             .collect();
         items.push(MenuItem::separator());
-        let remove = MenuItem::new("Remove link", Command::RemoveLink { a, b }).with("unlink");
+        let remove = MenuItem::new("Disconnect", Command::RemoveLink { a, b }).with("unlink");
         items.push(MenuItem { destructive: true, ..remove });
         items
     }
@@ -2176,7 +2178,7 @@ impl Canvas {
         }
         let pointer = self.pointer?;
         let text = match self.hover.as_ref()? {
-            Hit::Handle { .. } => "Drag to another server to link them".to_owned(),
+            Hit::Handle { .. } => "Drag to another server to connect them".to_owned(),
             _ if self.selected_link.is_some() => return None,
             Hit::Link((from, to)) => self.link_tip(from, to),
             Hit::End { dir: (from, to), input: true } => {
@@ -2243,7 +2245,7 @@ impl Canvas {
             ) => {
                 return Cursor::Crosshair;
             }
-            Some(Gesture::Press { pressed: Pressed::Card(_), .. }) => return Cursor::Grab,
+            Some(Gesture::Press { pressed: Pressed::Card(_) | Pressed::Background, .. }) => return Cursor::Grabbing,
             _ => {}
         }
         if self.space {
@@ -2256,8 +2258,8 @@ impl Canvas {
             Some(Hit::Handle { .. }) => Cursor::Crosshair,
             Some(Hit::End { .. } | Hit::Link(_)) => Cursor::Pointer,
             Some(Hit::Card(id)) if !self.linkable(id) => Cursor::Default,
-            Some(Hit::Card(_)) => Cursor::Grab,
-            _ => Cursor::Default,
+            Some(Hit::Card(_) | Hit::Background) => Cursor::Grab,
+            None => Cursor::Default,
         }
     }
 
@@ -2275,10 +2277,10 @@ impl Canvas {
         let mut items = Vec::new();
         let selected = self.selected.iter().filter(|id| self.linkable(id)).count();
         if selected >= 2 {
-            items.push(item(Command::LinkSelected, "Link selected", "link-2", true, 0));
+            items.push(item(Command::LinkSelected, "Connect selected", "link-2", true, 0));
         }
-        items.push(item(Command::LinkAll, "Link all", "link", self.links.len() < pairs, 0));
-        items.push(item(Command::UnlinkAll, "Unlink all", "unlink", !self.links.is_empty(), 0));
+        items.push(item(Command::LinkAll, "Connect all", "link", self.links.len() < pairs, 0));
+        items.push(item(Command::UnlinkAll, "Disconnect all", "unlink", !self.links.is_empty(), 0));
         items.push(item(Command::Arrange, "Arrange", "layout-grid", self.cards.len() >= 2, 0));
         if !self.touch {
             items.push(item(Command::ZoomOut, "Zoom out", "zoom-out", self.zoom.target > ZOOM_MIN + 1e-6, 1));
@@ -2286,12 +2288,8 @@ impl Canvas {
         }
         items.push(item(Command::Fit, "Fit", "maximize", !self.cards.is_empty(), 1));
         if self.touch {
-            for (tool, title, symbol) in
-                [(Tool::Cut, "Cut links", "scissors"), (Tool::Select, "Select", "square-dashed-mouse-pointer")]
-            {
-                let toggle = item(Command::Tool { tool }, title, symbol, true, 2);
-                items.push(ToolbarItem { selected: Some(self.tool == tool), ..toggle });
-            }
+            let cut = item(Command::Tool { tool: Tool::Cut }, "Cut connections", "scissors", true, 2);
+            items.push(ToolbarItem { selected: Some(self.tool == Tool::Cut), ..cut });
         }
         items.push(item(Command::Undo, "Undo", "undo-2", !self.undo.is_empty(), 3));
         items.push(item(Command::Redo, "Redo", "redo-2", !self.redo.is_empty(), 3));
@@ -2393,13 +2391,13 @@ impl Canvas {
                     .filter(|other| other.server.id != *id && other.linkable() && card.linkable())
                     .filter(|other| !(self.has(id, &other.server.id) && self.has(&other.server.id, id)))
                     .map(|other| Action {
-                        title: format!("Link to {}", other.server.name),
+                        title: format!("Connect to {}", other.server.name),
                         command: Command::LinkTo { from: id.clone(), to: other.server.id.clone() },
                     })
                     .collect();
                 if self.links.iter().any(|(from, to)| from == id || to == id) {
                     actions.push(Action {
-                        title: "Unlink all".to_owned(),
+                        title: "Disconnect all".to_owned(),
                         command: Command::UnlinkServer { server: id.clone() },
                     });
                 }
@@ -2442,8 +2440,17 @@ impl Canvas {
                 label: text::commands(&self.name(&from), &self.name(&to), true, false),
                 value: self.link_tip(&from, &to),
                 frame: frame(line.route.bounds()),
-                actions: vec![other_way, Action { title: "Remove link".to_owned(), command: remove }],
+                actions: vec![other_way, Action { title: "Disconnect".to_owned(), command: remove }],
             });
+        }
+        if let Some(Gesture::Connect { sources, target: Some(target), .. }) = &self.gesture
+            && let (Some(source), Some(card)) = (sources.first().and_then(|id| self.card(id)), self.card(&target.card))
+        {
+            let pills = self.drop_pills(source, card);
+            for (id, label, pill) in [("one_way", ONE_WAY, pills.one_way), ("both_ways", BOTH_WAYS, pills.both_ways)] {
+                let (id, label, value) = (id.to_owned(), label.to_owned(), String::new());
+                elements.push(Element { id, label, value, frame: frame(pill), actions: Vec::new() });
+            }
         }
         elements
     }
@@ -2476,16 +2483,14 @@ impl Canvas {
 
     pub fn hint(&self) -> Option<Hint> {
         if self.cards.len() < 2 {
-            return Some(Hint { text: "Add another server to link them".to_owned(), empty: true });
+            return Some(Hint { text: "Add another server to connect them".to_owned(), empty: true });
         }
         if self.cards.iter().filter(|card| card.linkable()).count() < 2 {
-            return Some(Hint { text: "Update your servers to link them".to_owned(), empty: false });
+            return Some(Hint { text: "Update your servers to connect them".to_owned(), empty: false });
         }
         let busy = !matches!(self.gesture, None | Some(Gesture::Press { .. }));
-        (self.links.is_empty() && !busy).then(|| Hint {
-            text: "Drag from one server to another to let their agents command each other".to_owned(),
-            empty: false,
-        })
+        (self.links.is_empty() && !busy)
+            .then(|| Hint { text: "Drag between servers to connect them".to_owned(), empty: false })
     }
 
     /// The two cards the ghost arc runs between while nothing is linked.

@@ -695,8 +695,8 @@ private final class Demo {
         let kept = store.serverLinks.linksJSON
         let pair = "\(names[0]) \(names[1])"
         let steps: [(step: String, shot: String?)] = [
-            ("unlink", nil), ("drag \(pair)", "11-links-drag-snapped"), ("release", "11-links-two-way"),
-            ("one-way \(pair)", "11-links-one-way"), ("select \(pair)", "11-links-link-bar"), ("clear", nil),
+            ("unlink", nil), ("drag \(pair)", "11-links-drag-snapped"), ("both", "11-links-drag-both-ways"),
+            ("release", "11-links-two-way"), ("one-way \(pair)", "11-links-one-way"), ("select \(pair)", "11-links-link-bar"), ("clear", nil),
             ("cut \(pair)", "11-links-cut"), ("release", nil), ("all", "11-links-all"),
         ]
         for (step, shot) in steps {

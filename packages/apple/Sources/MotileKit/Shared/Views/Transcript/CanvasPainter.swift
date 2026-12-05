@@ -147,6 +147,11 @@ enum CanvasPainter {
         context.setFillColor(palette.color(text.color, opacity: text.opacity))
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         context.textPosition = text.origin
-        CTLineDraw(text.line, context)
+        guard let dots = text.dots else { return CTLineDraw(text.line, context) }
+        for run in CTLineGetGlyphRuns(text.line) as? [CTRun] ?? [] {
+            let dot = (CTRunGetAttributes(run) as NSDictionary)[CanvasText.dot] != nil
+            context.setFillColor(palette.color(dot ? dots : text.color, opacity: text.opacity))
+            CTRunDraw(run, context, CFRange())
+        }
     }
 }

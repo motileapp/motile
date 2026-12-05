@@ -248,7 +248,7 @@ fn grid_line(x1: f64, x2: f64, y: f64, dashed: bool) -> Item {
 }
 
 fn text(text: String, x: f64, y: f64, anchor: Anchor, font: Font, color: Color) -> Item {
-    Item::Text(Text { text, x: round(x), y: round(y), anchor, font, color, opacity: 1.0, max_width: None })
+    Item::Text(Text { text, x: round(x), y: round(y), anchor, font, color, opacity: 1.0, max_width: None, dots: None })
 }
 
 fn tick_label(text_: String, x: f64, y: f64, anchor: Anchor) -> Item {

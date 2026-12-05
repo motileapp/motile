@@ -34,24 +34,24 @@ struct SenderCard: View {
             CardLine(text: label, proxied: proxied, pinned: pinned, wraps: true) {
                 AgentIcon(agent: agent, size: ThreadCard.iconSize)
             }
-            if !sender.note.isEmpty {
-                CardLine(text: sender.note, wraps: true) { Image(.messageSquareText, size: ThreadCard.iconSize) }
-            }
-            if let serverID = sender.serverID, let server = sender.server {
-                CardLine(text: "\(agent.name) in \(sending?.title ?? "a thread") on \(server)", wraps: true) {
-                    Image(.server, size: ThreadCard.iconSize)
-                }
-                ActionButton("Open Thread", icon: .squareArrowOutUpRight, size: .small) {
-                    store.openThread(sender.threadID, on: serverID)
-                }
+            if let server = sender.server {
+                CardLine(text: server, wraps: true) { Image(.server, size: ThreadCard.iconSize) }
             }
             if let sending {
                 let project = store.project(sending.projectID)?.seen(from: sending)
                 CardLine(text: project?.name ?? URL(fileURLWithPath: sending.cwd).lastPathComponent, wraps: true) {
                     ProjectIcon(project: project, size: ThreadCard.iconSize)
                 }
-            } else {
+            } else if sender.serverID == nil {
                 CardLine(text: "Its thread was deleted", wraps: true) { Image(.trash2, size: ThreadCard.iconSize) }
+            }
+            if !sender.note.isEmpty {
+                CardLine(text: sender.note, wraps: true) { Image(.messageSquareText, size: ThreadCard.iconSize) }
+            }
+            if let serverID = sender.serverID {
+                ActionButton("Open Thread", icon: .squareArrowOutUpRight, size: .small) {
+                    store.openThread(sender.threadID, on: serverID)
+                }
             }
         }
         .padding(.top, 10)

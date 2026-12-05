@@ -12,10 +12,12 @@ use motile_protocol::wire::Agent;
 
 use crate::models::{agent_name, last_component};
 use crate::store::Store;
-use crate::theme::{IconSize, Surface, TextSize, colors};
+use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
 use crate::ui::dropdown::{backdrop, drop_from, over_content};
 use crate::ui::menu::Anchor;
-use crate::ui::{GatewayMark, divider_on, dropdown_card, icons, logos, overlay_opened, proxied_dotted, tooltip};
+use crate::ui::{
+    ActionButton, GatewayMark, divider_on, dropdown_card, icons, logos, overlay_opened, proxied_dotted, tooltip,
+};
 
 const MAX_WIDTH: f32 = 320.;
 const ICON: IconSize = IconSize::Sm;
@@ -166,14 +168,18 @@ fn agent_lines(
     let model = Some(sender.model.as_str()).filter(|model| !model.is_empty());
     let label = store.label_of_model(model, &sender.account, agent, server_id);
     let mark = store.gateway_mark_of(&sender.account, agent, server_id);
+    // Another server's thread may only be out of reach.
     let where_line = match sending {
         Some(sending) => {
             let project = store.project(Some(&sending.project_id)).map(|project| project.seen(sending));
             let name =
                 project.as_ref().map(|project| project.name.clone()).unwrap_or_else(|| last_component(&sending.cwd));
-            line(name, logos::project_icon(project.as_ref(), ICON, cx), cx)
+            Some(line(name, logos::project_icon(project.as_ref(), ICON, cx), cx))
         }
-        None => line("Its thread was deleted".into(), icons::symbol("trash-2", ICON).into_any_element(), cx),
+        None if sender.server_id.is_empty() => {
+            Some(line("Its thread was deleted".into(), icons::symbol("trash-2", ICON).into_any_element(), cx))
+        }
+        None => None,
     };
     let title = sending.map(|thread| thread.title.clone()).unwrap_or_else(|| agent_name(agent).to_string());
     card.child(title_text(title, cx)).child(
@@ -183,6 +189,10 @@ fn agent_lines(
             .flex_col()
             .gap(px(10.))
             .child(model_line(label, mark, logos::agent_icon(agent, ICON, cx).into_any_element(), cx))
+            .when(!sender.server.is_empty(), |lines| {
+                lines.child(line(sender.server.clone(), icons::symbol("server", ICON).into_any_element(), cx))
+            })
+            .children(where_line)
             .when(!sender.note.is_empty(), |lines| {
                 lines.child(line(
                     sender.note.clone(),
@@ -190,24 +200,20 @@ fn agent_lines(
                     cx,
                 ))
             })
-            .child(where_line)
-            .children(server_line(sender, store_handle, cx)),
+            .children(open_thread(sender, store_handle)),
     )
 }
 
-/// The other server the sending agent is on, which opens its thread there.
-fn server_line(sender: &MessageSender, store: &Entity<Store>, cx: &App) -> Option<Stateful<Div>> {
+/// Opens the sending agent's thread on its server, below what the card says of it.
+fn open_thread(sender: &MessageSender, store: &Entity<Store>) -> Option<ActionButton> {
     if sender.server_id.is_empty() {
         return None;
     }
-    let c = colors(cx);
     let (store, server_id, thread_id) = (store.clone(), sender.server_id.clone(), sender.thread_id.clone());
-    let icon = icons::symbol("server", ICON).into_any_element();
     Some(
-        line(format!("On {}", sender.server), icon, cx)
-            .id("sender-server")
-            .cursor_pointer()
-            .hover(move |line| line.text_color(c.foreground))
+        ActionButton::new("sender-open-thread", "Open Thread")
+            .symbol("square-arrow-out-up-right")
+            .size(ControlSize::Small)
             .on_click(move |_, _, cx| {
                 store.update(cx, |store, cx| {
                     store.open_thread_on(&server_id, &thread_id, cx);

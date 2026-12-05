@@ -288,30 +288,48 @@ fn gradient_background(
     )
 }
 
+/// What `Text::dots` colours, between a text's parts.
+const DOT: &str = " · ";
+
 fn paint_text(text: &Text, origin: Point<Pixels>, palette: &Palette, window: &mut Window, cx: &mut App) {
     if text.text.is_empty() {
         return;
     }
     let (font, size) = text_font(&text.font);
     let color = palette.resolve(&text.color, text.opacity);
-    let run = TextRun {
-        len: text.text.len(),
+    let run = |len: usize, color| TextRun {
+        len,
         font: font.clone(),
         color,
         background_color: None,
         underline: None,
         strikethrough: None,
     };
-    let whole = [run];
+    let whole: Vec<TextRun> = match &text.dots {
+        None => vec![run(text.text.len(), color)],
+        Some(dots) => {
+            let dots = palette.resolve(dots, text.opacity);
+            let mut runs = Vec::new();
+            for (index, part) in text.text.split(DOT).enumerate() {
+                if index > 0 {
+                    runs.push(run(DOT.len(), dots));
+                }
+                if !part.is_empty() {
+                    runs.push(run(part.len(), color));
+                }
+            }
+            runs
+        }
+    };
     let (line, runs) = match text.max_width {
         Some(width) => {
             let system = window.text_system().clone();
-            let mut wrapper = system.line_wrapper(font, px(size));
+            let mut wrapper = system.line_wrapper(font.clone(), px(size));
             let (line, runs) =
                 wrapper.truncate_line(text.text.clone().into(), px(width), "…", &whole, TruncateFrom::End);
             (line, runs.into_owned())
         }
-        None => (SharedString::from(text.text.clone()), whole.to_vec()),
+        None => (SharedString::from(text.text.clone()), whole),
     };
     let shaped = window.text_system().shape_line(line, px(size), &runs, None);
     let left = match text.anchor {

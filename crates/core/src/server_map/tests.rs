@@ -117,10 +117,16 @@ impl Board {
         self.ask(json!({ "op": "key", "key": key, "modifiers": modifiers }))
     }
 
-    /// studio and workshop linked both ways by a drag from studio's handle onto workshop's body.
+    /// studio and workshop linked both ways by a drag from studio's handle onto workshop's "Both
+    /// ways" pill.
     fn linked() -> Board {
         let mut board = Board::standard();
-        board.drag(Point::new(-90.0, 0.0), &[Point::new(0.0, 0.0), Point::new(200.0, 10.0)], json!({}));
+        board.pointer("down", Point::new(-90.0, 0.0), json!({}));
+        board.pointer("move", Point::new(200.0, 10.0), json!({}));
+        let pill =
+            board.with(|canvas| canvas.drop_pills(canvas.card("s").unwrap(), canvas.card("w").unwrap()).both_ways);
+        board.pointer("move", pill.center(), json!({}));
+        board.pointer("up", pill.center(), json!({}));
         board.settle();
         board
     }
@@ -452,7 +458,7 @@ fn opening_fits_the_cards_and_says_how_to_start_while_nothing_is_linked() {
     let (_, frame) = Board::open(servers(), json!([]), json!({}));
     assert_eq!(frame["zoom"], 1.0);
     assert_eq!(frame["hint"]["empty"], false);
-    assert!(frame["hint"]["text"].as_str().unwrap().starts_with("Drag from one server to another"));
+    assert_eq!(frame["hint"]["text"], "Drag between servers to connect them");
     assert_eq!(frame["animating"], true, "the ghost arc goes on");
     assert_eq!(frame["scene"]["grid"]["color"], "canvas-dot");
     assert!(frame["scene"]["items"].as_array().unwrap().iter().any(|item| item["kind"] == "icon"));
@@ -463,12 +469,12 @@ fn opening_fits_the_cards_and_says_how_to_start_while_nothing_is_linked() {
     assert_eq!(frame["pairs"][0]["direction"], "off");
 
     let (_, alone) = Board::open(json!([{ "id": "s", "name": "studio" }]), json!([]), json!({}));
-    assert_eq!(alone["hint"], json!({ "text": "Add another server to link them", "empty": true }));
+    assert_eq!(alone["hint"], json!({ "text": "Add another server to connect them", "empty": true }));
     assert!(alone["scene"]["items"].as_array().unwrap().is_empty());
 }
 
 #[test]
-fn a_line_from_an_output_snaps_within_32_points_of_a_card_and_links_both_ways_on_release() {
+fn a_line_from_an_output_snaps_within_32_points_of_a_card_and_links_that_way_on_release() {
     let mut board = Board::standard();
     let down = board.pointer("down", Point::new(-90.0, 0.0), json!({}));
     assert_eq!(down["cursor"], "crosshair");
@@ -479,17 +485,17 @@ fn a_line_from_an_output_snaps_within_32_points_of_a_card_and_links_both_ways_on
     let still = board.pointer("move", Point::new(200.0 - 110.0 - 28.0, 2.0), json!({}));
     assert_eq!(still["haptic"], Value::Null, "the snap is felt once");
     let up = board.pointer("up", Point::new(200.0 - 110.0 - 28.0, 2.0), json!({}));
-    assert_eq!(links(&up), both("s", "w"));
+    assert_eq!(links(&up), BTreeSet::from([("s".to_owned(), "w".to_owned())]));
     assert_eq!(up["haptic"], "link");
-    assert_eq!(up["toast"]["text"], "Linked studio and workshop");
+    assert_eq!(up["toast"]["text"], "studio now commands workshop");
     assert_eq!(up["toast"]["undo"], true);
     assert_eq!(up["animating"], true, "it draws itself in");
-    assert_eq!(up["pairs"][0]["direction"], "both");
+    assert_eq!(up["pairs"][0]["direction"], "a_to_b");
 
     let undone = board.command(json!({ "name": "undo" }));
     assert!(links(&undone).is_empty());
     let redone = board.key("z", json!({ "cmd": true, "shift": true }));
-    assert_eq!(links(&redone), both("s", "w"));
+    assert_eq!(links(&redone), BTreeSet::from([("s".to_owned(), "w".to_owned())]));
     assert_eq!(redone["handled"], true);
 }
 
@@ -509,7 +515,7 @@ fn option_dragging_a_card_draws_a_line_and_a_selection_draws_one_from_each_card(
     let mut board = Board::standard();
     let frames =
         board.drag(Point::new(-200.0, 0.0), &[Point::new(0.0, 190.0)], json!({ "modifiers": { "alt": true } }));
-    assert_eq!(links(frames.last().unwrap()), both("s", "l"));
+    assert_eq!(links(frames.last().unwrap()), BTreeSet::from([("s".to_owned(), "l".to_owned())]));
 
     let mut board = Board::standard();
     board.click(Point::new(-200.0, 10.0), json!({}));
@@ -519,10 +525,9 @@ fn option_dragging_a_card_draws_a_line_and_a_selection_draws_one_from_each_card(
     assert_eq!(selected["toolbar"]["items"][0]["command"]["name"], "link_selected");
     let frames = board.drag(Point::new(-90.0, 0.0), &[Point::new(150.0, 0.0)], json!({}));
     let up = frames.last().unwrap();
-    let mut expected = both("s", "w");
-    expected.extend(both("l", "w"));
+    let expected = BTreeSet::from([("s".to_owned(), "w".to_owned()), ("l".to_owned(), "w".to_owned())]);
     assert_eq!(links(up), expected);
-    assert_eq!(up["toast"]["text"], "Linked 2 servers to workshop");
+    assert_eq!(up["toast"]["text"], "Connected 2 servers to workshop");
 }
 
 #[test]
@@ -550,7 +555,7 @@ fn a_selected_line_deletes_alone_and_its_end_drags_to_another_card() {
 }
 
 #[test]
-fn a_line_dropped_on_a_body_links_both_ways_and_on_the_only_this_way_pill_that_way_alone() {
+fn a_line_dropped_on_a_body_links_that_way_and_on_the_both_ways_pill_both_ways() {
     let mut board = Board::standard();
     board.pointer("down", p(-90.0, 0.0), json!({}));
     let body = board.pointer("move", p(200.0, 10.0), json!({}));
@@ -562,14 +567,11 @@ fn a_line_dropped_on_a_body_links_both_ways_and_on_the_only_this_way_pill_that_w
             .filter_map(|item| item["text"].as_str().map(str::to_owned))
             .collect()
     };
-    assert!(texts(&body).contains(&"Both ways".to_owned()) && texts(&body).contains(&"Only this way".to_owned()));
+    assert!(texts(&body).contains(&"Both ways".to_owned()), "the pill offers both ways");
     let glyph = |name: &str| crate::render::openui::tree::icons::glyph(name).unwrap().glyph;
     let icons: Vec<&str> =
         body["scene"]["items"].as_array().unwrap().iter().filter_map(|item| item["glyph"].as_str()).collect();
-    assert!(
-        icons.contains(&glyph("arrow-right-left").as_str()) && icons.contains(&glyph("arrow-right").as_str()),
-        "with Lucide arrows"
-    );
+    assert!(icons.contains(&glyph("arrow-right-left").as_str()), "with a Lucide arrow");
     assert!(
         body["scene"]["items"]
             .as_array()
@@ -579,19 +581,28 @@ fn a_line_dropped_on_a_body_links_both_ways_and_on_the_only_this_way_pill_that_w
             .all(|text| !text.contains(['→', '⇄', '←'])),
         "no arrow characters in drawn text"
     );
-    let pill = board.with(|canvas| canvas.drop_zones(canvas.card("s").unwrap(), canvas.card("w").unwrap()).pill);
+    let pill = board.with(|canvas| canvas.drop_pills(canvas.card("s").unwrap(), canvas.card("w").unwrap()).both_ways);
     assert!(pill.x1 <= 90.0, "outside workshop's side facing studio: {pill:?}");
     assert!(!pill.inflate(4.0, 4.0).contains(p(80.0, 2.0)), "not on the way straight at the card");
+    let ring = |frame: &Value| {
+        let items = frame["scene"]["items"].as_array().unwrap();
+        items.iter().any(|item| item["stroke"]["color"] == "primary" && item["stroke"]["width"] == 2.5)
+    };
+    board.settle();
+    assert!(ring(&board.ask(json!({ "op": "tick" }))), "on the card's body, the card lights up");
     let on_pill = board.pointer("move", pill.center(), json!({}));
+    board.settle();
+    let on_pill_settled = board.ask(json!({ "op": "tick" }));
+    assert!(!ring(&on_pill_settled), "on the pill, only the pill does");
     assert_eq!(on_pill["haptic"], "snap", "from the body to the pill snaps again");
     let up = board.pointer("up", pill.center(), json!({}));
-    assert_eq!(links(&up), BTreeSet::from([("s".to_owned(), "w".to_owned())]));
-    assert_eq!(up["toast"]["text"], "studio now commands workshop");
+    assert_eq!(links(&up), both("s", "w"));
+    assert_eq!(up["toast"]["text"], "Connected studio and workshop");
 
     let frames = board.drag(p(0.0, 164.0), &[p(0.0, 100.0), p(-200.0, 10.0)], json!({}));
     assert_eq!(
         links(frames.last().unwrap()),
-        both("s", "l").into_iter().chain([("s".to_owned(), "w".to_owned())]).collect()
+        both("s", "w").into_iter().chain([("l".to_owned(), "s".to_owned())]).collect()
     );
 }
 
@@ -606,7 +617,7 @@ fn a_cut_lights_the_links_it_crosses_and_removes_them_on_release() {
     assert!(moving["scene"]["items"].as_array().unwrap().iter().any(|item| item["stroke"]["color"] == "destructive"));
     let up = frames.last().unwrap();
     assert_eq!(links(up), both("l", "w"));
-    assert_eq!((up["haptic"].as_str(), up["toast"]["text"].as_str()), (Some("cut"), Some("Cut 2 links")));
+    assert_eq!((up["haptic"].as_str(), up["toast"]["text"].as_str()), (Some("cut"), Some("Cut 2 connections")));
 
     board.settle();
     let scissors = board.command(json!({ "name": "tool", "tool": "cut" }));
@@ -637,7 +648,7 @@ fn shaking_a_card_removes_its_links_and_one_undo_puts_back_both_links_and_place(
     let frames = board.drag(Point::new(-200.0, 5.0), &path, json!({}));
     let shook = frames.iter().find(|frame| !frame["changes"]["links"].is_null()).expect("the shake unlinked it");
     assert!(links(shook).is_empty());
-    assert_eq!((shook["haptic"].as_str(), shook["toast"]["text"].as_str()), (Some("cut"), Some("Unlinked studio")));
+    assert_eq!((shook["haptic"].as_str(), shook["toast"]["text"].as_str()), (Some("cut"), Some("Disconnected studio")));
     let up = frames.last().unwrap();
     assert!(!up["changes"]["map"].is_null(), "the drag's places go out when it ends");
 
@@ -656,7 +667,7 @@ fn a_slow_drag_moves_the_card_without_unlinking_and_sends_the_places_once_it_end
     assert!(frames[..frames.len() - 1].iter().all(|frame| frame["changes"].is_null()));
     let up = frames.last().unwrap();
     assert_eq!(up["changes"]["links"], Value::Null);
-    assert_eq!(up["changes"]["map"]["positions"]["s"], json!([-200.0, 100.0]));
+    assert_eq!(up["changes"]["map"]["positions"]["s"], json!([-210.0, 108.0]), "its top left corner on the grid");
     assert!(up["changes"]["map"]["changed_at"].as_f64().unwrap() >= NOW);
     assert_eq!(board.link_set(), both("s", "w"));
 }
@@ -687,7 +698,7 @@ fn keys_select_delete_clear_and_link_from_a_focused_card() {
     assert_eq!(all["selection"]["cards"], json!(["s", "w", "l"]));
     let removed = board.key("delete", json!({}));
     assert!(links(&removed).is_empty());
-    assert_eq!(removed["toast"]["text"], "Removed 2 links");
+    assert_eq!(removed["toast"]["text"], "Removed 2 connections");
     let cleared = board.key("escape", json!({}));
     assert_eq!(cleared["selection"]["cards"], json!([]));
     assert_eq!(board.key("escape", json!({}))["handled"], false, "Esc with nothing to clear goes on");
@@ -720,14 +731,24 @@ fn toolbar_commands_link_everything_unlink_everything_and_arrange() {
 
     let none = board.command(json!({ "name": "unlink_all" }));
     assert!(links(&none).is_empty());
-    assert_eq!(none["toast"]["text"], "Removed every link");
+    assert_eq!(none["toast"]["text"], "Disconnected every server");
 
     let arranged = board.command(json!({ "name": "arrange" }));
     let positions = arranged["changes"]["map"]["positions"].as_object().unwrap();
     assert_eq!(positions.len(), 3);
     let at = |id: &str| [positions[id][0].as_f64().unwrap(), positions[id][1].as_f64().unwrap()];
     assert_eq!(at("s")[1], at("w")[1], "two on a row");
-    assert!(at("l")[0].abs() < 1e-6 && at("l")[1] > at("s")[1], "and the third centred under them");
+    assert!(
+        at("l")[0].abs() <= 10.0 && at("l")[1] > at("s")[1],
+        "and the third under them, as centred as the grid lets it"
+    );
+    for id in ["s", "w", "l"] {
+        let corner = [at(id)[0] - 110.0, at(id)[1] - 28.0];
+        assert!(
+            corner.iter().all(|v| (v / 20.0).fract().abs() < 1e-9),
+            "{id}'s top left corner on the grid: {corner:?}"
+        );
+    }
 }
 
 #[test]
@@ -753,7 +774,7 @@ fn menus_offer_what_fits_where_the_click_was() {
     let card = board.pointer("down", Point::new(-200.0, 0.0), json!({ "button": "secondary" }));
     let titles: Vec<&str> =
         card["menu"]["items"].as_array().unwrap().iter().filter_map(|item| item["title"].as_str()).collect();
-    assert_eq!(titles, ["Link to all", "Link to", "Unlink all", "Server settings"]);
+    assert_eq!(titles, ["Connect to all", "Connect to", "Disconnect all", "Server settings"]);
     let to = &card["menu"]["items"][1]["children"];
     assert_eq!((to[0]["title"].as_str(), to[0]["checked"].as_bool()), (Some("workshop"), Some(true)));
     assert_eq!(to[1]["title"], "lab");
@@ -779,10 +800,10 @@ fn menus_offer_what_fits_where_the_click_was() {
         .join(" ");
     assert!(!titles.contains(['→', '⇄', '←']), "{titles}");
     assert_eq!(link["menu"]["items"][1]["checked"], true);
-    assert_eq!(link["menu"]["items"][4]["title"], "Remove link");
+    assert_eq!(link["menu"]["items"][4]["title"], "Disconnect");
 
     let background = board.pointer("down", Point::new(0.0, -250.0), json!({ "button": "secondary" }));
-    assert_eq!(background["menu"]["items"][0]["title"], "Link all");
+    assert_eq!(background["menu"]["items"][0]["title"], "Connect all");
 }
 
 #[test]
@@ -797,7 +818,7 @@ fn a_long_press_on_touch_opens_the_menu_and_the_touch_does_nothing_more() {
             menu = frame["menu"].clone();
         }
     }
-    assert_eq!(menu["items"][0]["title"], "Link to all");
+    assert_eq!(menu["items"][0]["title"], "Connect to all");
     let up = board.pointer("up", Point::new(0.0, 200.0), json!({ "touch": true }));
     assert_eq!(up["selection"]["cards"], json!([]));
 }
@@ -813,37 +834,28 @@ fn a_line_in_use_says_so_on_hover_and_its_pair_row_too() {
 }
 
 #[test]
-fn hovering_a_card_shows_a_handle_on_its_side_nearest_the_pointer_which_grows_under_it() {
+fn hovering_a_card_shows_an_ear_on_its_side_nearest_the_pointer_which_brightens_under_it() {
     let mut board = Board::standard();
-    let near_right = board.pointer("hover", p(-100.0, 5.0), json!({}));
-    let handles: Vec<&Value> = near_right["scene"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|item| item["kind"] == "circle" && item["fill"] == "primary")
-        .collect();
-    let at = board.view(p(-82.0, 0.0));
-    assert!(handles.len() == 1 && handles[0]["cx"] == at.x && handles[0]["cy"] == at.y, "{handles:?}");
-    let near_top = board.pointer("hover", p(-200.0, -20.0), json!({}));
-    let top = board.view(p(-200.0, -36.0));
-    assert!(
-        near_top["scene"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| item["fill"] == "primary" && item["cx"] == top.x && item["cy"] == top.y)
-    );
+    let ear = |frame: &Value, color: &str| {
+        let items = frame["scene"]["items"].as_array().unwrap();
+        items.iter().any(|item| item["kind"] == "path" && item["stroke"]["color"] == color)
+    };
+    let inside = board.pointer("hover", p(-130.0, 5.0), json!({}));
+    assert!(ear(&inside, "border-card") && !ear(&inside, "muted-foreground"), "an ear in the card's border");
+    assert_eq!(inside["cursor"], "grab");
 
-    let on = board.pointer("hover", p(-82.0, 0.0), json!({}));
-    assert_eq!(on["tip"]["text"], "Drag to another server to link them");
+    let on = board.pointer("hover", p(-90.0, 0.0), json!({}));
+    assert_eq!(on["tip"]["text"], "Drag to another server to connect them");
     assert_eq!(on["cursor"], "crosshair");
-    let grown = on["scene"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["fill"] == "primary" && item["cx"] == at.x)
-        .unwrap();
-    assert!(grown["r"].as_f64().unwrap() > 4.0);
+    assert!(ear(&on, "muted-foreground"), "brighter under the pointer");
+    let hole = |frame: &Value, fill: &str| {
+        let items = frame["scene"]["items"].as_array().unwrap();
+        items.iter().any(|item| item["kind"] == "circle" && item["fill"] == fill)
+    };
+    assert!(hole(&inside, "background") && !hole(&inside, "primary"), "a hole in the ear");
+    assert!(hole(&on, "primary"), "which fills under the pointer");
+    let reached = board.pointer("hover", p(-76.0, 6.0), json!({}));
+    assert_eq!(reached["cursor"], "crosshair", "taken well beyond the ear it draws");
 }
 
 #[test]
@@ -872,7 +884,7 @@ fn updates_take_the_links_and_newer_places_without_sending_them_back() {
     let frame = board.ask(json!({ "op": "update", "servers": more }));
     let texts: Vec<&str> =
         frame["scene"]["items"].as_array().unwrap().iter().filter_map(|item| item["text"].as_str()).collect();
-    assert!(texts.contains(&"Offline for 2 h") && texts.contains(&"Update to link"));
+    assert!(texts.contains(&"Offline for 2 h") && texts.contains(&"Update to connect"));
     assert_eq!(frame["pairs"].as_array().unwrap().len(), 3, "lab can't link");
     let placed = board.with(|canvas| canvas.card("n").unwrap().at.value());
     board.with(|canvas| {
@@ -903,7 +915,7 @@ fn every_card_and_link_is_an_element_with_actions() {
     let elements = frame["accessibility"].as_array().unwrap();
     let studio = elements.iter().find(|element| element["id"] == "server:s").unwrap();
     assert_eq!(studio["label"], "studio");
-    assert_eq!(studio["actions"][0]["title"], "Link to lab");
+    assert_eq!(studio["actions"][0]["title"], "Connect to lab");
     assert!(elements.iter().any(|element| element["id"] == "link:w:s"), "an element a way");
     let link = elements.iter().find(|element| element["id"] == "link:s:w").unwrap();
     assert_eq!(link["label"], "studio commands workshop");
@@ -922,23 +934,23 @@ fn touch_shows_handles_around_the_selected_card_to_drag_from_and_the_phone_list_
             .as_array()
             .unwrap()
             .iter()
-            .filter(|item| item["kind"] == "circle" && item["fill"] == "primary")
+            .filter(|item| item["kind"] == "path" && item["stroke"]["color"] == "primary")
             .count()
     };
-    assert_eq!(handles(&frame), 0, "nothing selected, no handles");
+    assert_eq!(handles(&frame), 0, "nothing selected, no ears");
     let items = frame["toolbar"]["items"].as_array().unwrap();
     assert!(items.iter().any(|item| item["symbol"] == "scissors" && item["selected"] == false));
     let tapped = board.click(p(-200.0, 10.0), json!({ "touch": true }));
     assert_eq!(handles(&tapped), 4, "one on each side");
 
     let frames = board.drag(p(-95.0, 12.0), &[p(0.0, 100.0), p(0.0, 210.0)], json!({ "touch": true }));
-    assert_eq!(links(frames.last().unwrap()), both("s", "l"), "a 44 point target");
+    assert_eq!(links(frames.last().unwrap()), BTreeSet::from([("s".to_owned(), "l".to_owned())]), "a 44 point target");
     let row = board.command(json!({ "name": "set_direction", "a": "w", "b": "l", "direction": "b_to_a" }));
     assert!(links(&row).contains(&("l".to_owned(), "w".to_owned())));
     let pair = row["pairs"].as_array().unwrap().iter().find(|row| row["a"] == "w" && row["b"] == "l").unwrap();
     assert_eq!(pair["direction"], "b_to_a");
     let off = board.command(json!({ "name": "set_direction", "a": "w", "b": "l", "direction": "off" }));
-    assert_eq!(links(&off), both("s", "l"));
+    assert_eq!(links(&off), BTreeSet::from([("s".to_owned(), "l".to_owned())]));
 }
 
 #[test]
@@ -1103,11 +1115,8 @@ fn a_first_layout_of_three_to_six_keeps_cards_readable_on_a_mac_and_shown_on_a_p
     let arranged = board.command(json!({ "name": "arrange" }));
     board.settle();
     assert!(arranged["changes"]["map"].is_object());
-    assert_eq!(
-        board.ask(json!({ "op": "tick" }))["zoom"],
-        1.0,
-        "Arrange lays out to the view as the first layout does"
-    );
+    let zoom = board.ask(json!({ "op": "tick" }))["zoom"].as_f64().unwrap();
+    assert!(zoom >= 0.95, "Arrange lays out to the view as the first layout does, but on the grid: {zoom}");
     all_shown_apart(&board, 770.0, 420.0);
 }
 
@@ -1120,7 +1129,7 @@ fn an_offline_server_reads_offline_even_when_its_protocol_is_unknown() {
     let (_, frame) = Board::open(servers, json!([]), json!({}));
     let texts: Vec<&str> =
         frame["scene"]["items"].as_array().unwrap().iter().filter_map(|item| item["text"].as_str()).collect();
-    assert!(texts.contains(&"Offline") && !texts.contains(&"Update to link"), "{texts:?}");
+    assert!(texts.contains(&"Offline") && !texts.contains(&"Update to connect"), "{texts:?}");
 }
 
 fn grid_board() -> Board {
@@ -1478,9 +1487,10 @@ fn a_card_shows_its_machine_under_its_top_row_with_twelve_points_of_padding() {
     assert_eq!((status.1, status.2, status.0["size"].as_f64().unwrap() / zoom), (54.0, 41.0, 11.0));
     let dot = parts.iter().find(|(item, _, _)| item["fill"] == "success").unwrap();
     assert_eq!((dot.1, dot.2), (208.0, 12.0), "12 points from the top and right edges");
-    let hairline = parts.iter().find(|(item, _, _)| item["fill"] == "border").unwrap();
+    let hairline = parts.iter().find(|(item, _, _)| item["fill"] == "border-card").unwrap();
     assert_eq!((hairline.1, hairline.2, hairline.0["width"].as_f64().unwrap() / zoom), (12.0, 56.0, 196.0));
     let specs = part(&parts, "macOS 27.2 · 12 cores · 16 GB");
+    assert_eq!(specs.0["dots"], "muted-stronger-foreground", "its dots a step more muted than its words");
     assert_eq!(
         (specs.1, specs.2, specs.0["max_width"].as_f64().unwrap() / zoom),
         (28.0, 75.0, 180.0),
@@ -1593,15 +1603,26 @@ fn touch_pinches_to_zoom_so_its_toolbar_has_no_zoom_buttons() {
             .collect()
     };
     let (mut board, frame) = Board::open(servers(), json!([]), json!({ "touch": true }));
-    assert_eq!(names(&frame), ["link_all", "unlink_all", "arrange", "fit", "tool", "tool", "undo", "redo"]);
+    assert_eq!(names(&frame), ["link_all", "unlink_all", "arrange", "fit", "tool", "undo", "redo"]);
     let pointer = board.ask(json!({ "op": "update", "touch": false }));
     assert_eq!(names(&pointer), ["link_all", "unlink_all", "arrange", "zoom_out", "zoom_in", "fit", "undo", "redo"]);
 }
 
 #[test]
 fn each_system_has_its_mark_and_others_lucides_server() {
-    for (platform, mark) in [("macos", "apple"), ("darwin", "apple"), ("linux", "linux"), ("windows", "windows")] {
-        let data = super::logos::of(platform).unwrap_or_else(|| panic!("{platform} has a mark"));
+    let systems = [
+        ("macos", None, "apple"),
+        ("darwin", None, "apple"),
+        ("linux", None, "linux"),
+        ("linux", Some("Gentoo 2.17"), "linux"),
+        ("windows", None, "windows"),
+        ("linux", Some("Ubuntu 26.04"), "ubuntu"),
+        ("linux", Some("Debian 13"), "debian"),
+        ("linux", Some("Fedora 43"), "fedora"),
+        ("linux", Some("NixOS 25.11"), "nixos"),
+    ];
+    for (platform, os, mark) in systems {
+        let data = super::logos::of(platform, os).unwrap_or_else(|| panic!("{platform} has a mark"));
         let path = kurbo::BezPath::from_svg(data).unwrap();
         let bounds = kurbo::Shape::bounding_box(&path);
         assert!(
@@ -1609,7 +1630,8 @@ fn each_system_has_its_mark_and_others_lucides_server() {
             "{mark} in its 24 × 24 box"
         );
     }
-    assert_eq!(super::logos::of("freebsd"), None);
+    assert_ne!(super::logos::of("linux", Some("Ubuntu 26.04")), super::logos::of("linux", None), "Ubuntu's own mark");
+    assert_eq!(super::logos::of("freebsd", None), None);
 
     let servers = json!([
         { "id": "s", "name": "studio", "platform": "macos", "online": true, "os": "macOS 27.2" },
@@ -1653,52 +1675,53 @@ fn each_system_has_its_mark_and_others_lucides_server() {
 }
 
 #[test]
-fn the_drop_zones_labels_clear_each_other_the_line_and_the_cards_from_every_side() {
-    let at = [("left", [-420.0, 0.0]), ("right", [420.0, 0.0]), ("above", [0.0, -260.0]), ("below", [0.0, 260.0])];
-    for (way, source) in at {
+fn the_two_pills_clear_the_line_the_cards_and_each_other_from_every_side_and_on_a_phone() {
+    let wide = [("left", [-420.0, 0.0]), ("right", [420.0, 0.0]), ("above", [0.0, -260.0]), ("below", [0.0, 260.0])];
+    let cases = wide.map(|(way, at)| (way, at, 900.0, 700.0)).into_iter().chain([(
+        "above on a phone",
+        [0.0, -260.0],
+        402.0,
+        760.0,
+    )]);
+    for (way, source, width, height) in cases {
         let positions =
             json!({ "positions": { "s": source, "w": [0.0, 0.0], "l": [900.0, 900.0] }, "changed_at": 5.0 });
-        let (board, _) = Board::open(servers(), json!([]), json!({ "map": positions, "width": 900, "height": 700 }));
+        let options = json!({ "map": positions, "width": width, "height": height });
+        let (board, _) = Board::open(servers(), json!([]), options);
         board.with(|canvas| {
             let (source, target) = (canvas.card("s").unwrap(), canvas.card("w").unwrap());
-            let zones = canvas.drop_zones(source, target);
+            let pills = canvas.drop_pills(source, target);
+            assert!(pills.one_way.intersect(pills.both_ways).area() <= 0.0, "{way}: the pills apart");
             let line = canvas.route_between(source, target);
-            assert!(zones.caption.intersect(zones.pill).area() <= 0.0, "from {way}: the caption and the pill apart");
-            for (name, zone) in [("caption", zones.caption), ("pill", zones.pill)] {
-                assert!(!line.passes_through(&zone.to_rounded_rect(0.0)), "from {way}: the {name} off the line");
+            for (name, pill) in [("one way", pills.one_way), ("both ways", pills.both_ways)] {
+                assert!(!line.passes_through(&pill.to_rounded_rect(0.0)), "{way}: {name} off the line");
                 for card in &canvas.cards {
-                    assert!(
-                        card.shape(0.0).rect().intersect(zone).area() <= 0.0,
-                        "from {way}: the {name} off {}",
-                        card.server.id
-                    );
+                    let apart = card.shape(0.0).rect().intersect(pill).area() <= 0.0;
+                    assert!(apart, "{way}: {name} off {}", card.server.id);
                 }
-                let (a, b) = (canvas.view_of(zone.origin()), canvas.view_of(Point::new(zone.x1, zone.y1)));
-                assert!(a.x >= 0.0 && a.y >= 0.0 && b.x <= 900.0 && b.y <= 700.0, "from {way}: the {name} in the view");
+                let (a, b) = (canvas.view_of(pill.origin()), canvas.view_of(Point::new(pill.x1, pill.y1)));
+                assert!(a.x >= 0.0 && a.y >= 0.0 && b.x <= width && b.y <= height, "{way}: {name} in the view");
             }
         });
     }
 }
 
 #[test]
-fn a_line_from_lab_up_into_studio_shows_its_labels_apart_and_off_the_line() {
+fn a_line_from_lab_up_into_studio_shows_the_both_ways_pill_outside_studio() {
     let mut board = Board::standard();
     board.pointer("down", p(0.0, 164.0), json!({}));
     let frame = board.pointer("move", p(-200.0, 10.0), json!({}));
     let items = frame["scene"]["items"].as_array().unwrap();
-    let caption = items.iter().find(|item| item["text"] == "Both ways").expect("the caption");
     let pill = items
         .iter()
-        .find(|item| item["kind"] == "rect" && item["rx"].as_f64() == Some(11.0 * frame["zoom"].as_f64().unwrap()))
+        .find(|item| item["kind"] == "rect" && item["rx"].as_f64() == Some(14.0 * frame["zoom"].as_f64().unwrap()))
         .expect("the pill");
     let pill = kurbo::Rect::from_origin_size(
         (pill["x"].as_f64().unwrap(), pill["y"].as_f64().unwrap()),
         (pill["width"].as_f64().unwrap(), pill["height"].as_f64().unwrap()),
     );
-    let at = p(caption["x"].as_f64().unwrap(), caption["y"].as_f64().unwrap());
-    assert!(!pill.inflate(8.0, 8.0).contains(at), "the caption {at:?} isn't on the pill {pill:?}");
     let studio = card_rects(&board)[0];
-    assert!(at.y > studio.y1 || at.y < studio.y0 || at.x < studio.x0 || at.x > studio.x1, "the caption outside studio");
+    assert!(studio.intersect(pill).area() <= 0.0, "the pill {pill:?} outside studio {studio:?}");
 }
 
 #[test]

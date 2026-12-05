@@ -78,7 +78,7 @@ struct SettingsSections: View {
 /// One section of the settings as a list of the system's groups, scrolled to the group a search
 /// picked.
 struct SettingsPage: View {
-    static let linksCaption = "Linked servers' agents command each other: they list projects, start threads and agents, and read and change threads there."
+    static let linksCaption = "Agents on connected servers can talk to each other."
 
     @Environment(AppStore.self) private var store
     @Environment(PushNotifications.self) private var push
@@ -1068,36 +1068,30 @@ private struct DeletingRow: View {
     }
 }
 
-/// The links between the account's servers: the canvas in a card, which opens over the whole
-/// screen, and under it a row for each pair of servers with which way they are linked.
+/// The links between the account's servers: what they do, under the title, and the canvas in a
+/// card, which opens over the whole screen.
 private struct LinksSection: View {
     @Environment(AppStore.self) private var store
     @State private var model = LinksCanvasModel()
 
     var body: some View {
-        Group {
-            Section {
-                LinksCard(model: model, height: 360) { store.linksFullScreen = true }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-            } header: {
-                Text("Links")
-            } footer: {
-                Text(SettingsPage.linksCaption)
-                    .foregroundStyle(Color.themeMutedForeground)
-            }
-            if store.linkableServers.count >= 2, !model.pairs.isEmpty {
-                Section {
-                    ForEach(model.pairs) { pair in
-                        LinkPairRow(pair: pair, model: model)
-                    }
+        Section {
+            LinksCard(model: model, height: 360, expand: { store.linksFullScreen = true })
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .onChange(of: store.linksFullScreen) { if !store.linksFullScreen { LinksCanvasModel.shown = model } }
+                .fullScreenCover(isPresented: Binding { store.linksFullScreen } set: { store.linksFullScreen = $0 }) {
+                    LinksFullScreen()
                 }
+        } header: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Connect Servers")
+                Text(SettingsPage.linksCaption)
+                    .font(.footnote)
+                    .foregroundStyle(Color.themeMutedForeground)
+                    .textCase(nil)
             }
-        }
-        .onChange(of: store.linksFullScreen) { if !store.linksFullScreen { LinksCanvasModel.shown = model } }
-        .fullScreenCover(isPresented: Binding { store.linksFullScreen } set: { store.linksFullScreen = $0 }) {
-            LinksFullScreen()
         }
     }
 }

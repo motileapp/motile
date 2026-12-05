@@ -31,7 +31,7 @@ import app.motile.ui.beside
 /**
  * Moves a thread to another of the account's servers: its conversation, its branch's commits and
  * its uncommitted changes go on there, and here it stays to read. A server that isn't linked to
- * yet is linked both ways first, which its button says. The thread opens there once it has moved.
+ * yet is connected both ways first, which its button says. The thread opens there once it has moved.
  */
 @Composable
 fun MoveThreadSheet(thread: ThreadInfo, to: String? = null) {
@@ -63,15 +63,16 @@ fun MoveThreadSheet(thread: ThreadInfo, to: String? = null) {
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Your commits and uncommitted changes move with it. Ignored files, like .env, stay here.", size = TextSize.Sm, color = Theme.colors.mutedForeground)
+                val moves = if (store.project(thread.projectID)?.noProject == true) "The files in its folder move with it." else "Your commits and uncommitted changes move with it. Ignored files, like .env, stay here."
+                Text(moves, size = TextSize.Sm, color = Theme.colors.mutedForeground)
                 Text("The thread stays here too, read-only.", size = TextSize.Sm, color = Theme.colors.mutedForeground)
-                if (!linked) Text("$from and $toName will be linked both ways first.", size = TextSize.Sm, color = Theme.colors.mutedForeground)
+                if (!linked) Text("$from and $toName will be connected both ways first.", size = TextSize.Sm, color = Theme.colors.mutedForeground)
             }
             if (thread.busy) Text("Wait for the agent to finish its turn.", size = TextSize.Xs, color = Theme.colors.mutedForeground)
             error?.let { Text(it, size = TextSize.Xs, color = Theme.colors.destructive) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 ActionButton("Cancel", variant = ButtonVariant.Ghost, size = ControlSize.Large, margin = beside(end = 8.dp), disabled = moving, onClick = close)
-                ActionButton(if (linked) "Move" else "Link Both Ways and Move", variant = ButtonVariant.Primary, size = ControlSize.Large, pending = moving, disabled = !chosenReached || thread.busy) {
+                ActionButton(if (linked) "Move" else "Connect Both Ways and Move", variant = ButtonVariant.Primary, size = ControlSize.Large, pending = moving, disabled = !chosenReached || thread.busy) {
                     val to = chosen ?: return@ActionButton
                     moving = true
                     error = null
@@ -87,6 +88,6 @@ fun MoveThreadSheet(thread: ThreadInfo, to: String? = null) {
 
 private fun moveDetail(store: AppStore, thread: ThreadInfo, server: Server): String = when {
     server.state != Server.State.Connected -> "Offline"
-    store.serverLinks.links(thread.serverID, server.id) -> "Linked"
-    else -> "Not linked yet"
+    store.serverLinks.links(thread.serverID, server.id) -> "Connected"
+    else -> "Not connected yet"
 }
