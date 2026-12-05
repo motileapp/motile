@@ -1901,3 +1901,29 @@ fn a_scroll_that_zooms_zooms_without_keys_and_one_that_doesnt_pans() {
     assert_eq!(board.settle()["zoom"], zoom);
     assert!(board.view(Point::new(0.0, 0.0)) != before, "it panned");
 }
+
+#[test]
+fn a_diagonal_link_crosses_another_rather_than_going_round_the_outside() {
+    let grid = json!({ "s": [-150.0, -90.0], "w": [150.0, -90.0], "l": [-150.0, 90.0], "p": [150.0, 90.0] });
+    let links = json!([
+        { "from": "s", "to": "w" }, { "from": "l", "to": "s" }, { "from": "l", "to": "w" }, { "from": "l", "to": "p" },
+        { "from": "w", "to": "p" }, { "from": "p", "to": "w" }, { "from": "s", "to": "p" },
+    ]);
+    let board = four(grid, links);
+    board.with(|canvas| {
+        let frame = canvas.cards.iter().map(|card| card.shape(0.0).rect()).reduce(|a, b| a.union(b)).unwrap();
+        for wire in canvas.wires() {
+            let bounds = wire.route.bounds();
+            assert!(
+                frame.inflate(1.0, 1.0).contains_rect(bounds),
+                "{}–{} leaves {frame:?}: {:?}",
+                wire.a,
+                wire.b,
+                wire.route.points
+            );
+        }
+    });
+    clear_of_cards(&board);
+    let (beside, _) = clashes(&routed(&board));
+    assert!(beside.is_empty(), "connections share a run: {beside:?}");
+}
