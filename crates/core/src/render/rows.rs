@@ -1443,6 +1443,12 @@ fn present_turn<'a>(
         _ => None,
     };
 
+    // What the turn changed shows before the errors it ended on, so that they are the last thing in it.
+    let changes_at = items.iter().rposition(|item| matches!(item.kind, ItemKind::TurnEnd { .. })).map(|end| {
+        let errors = items[..end].iter().rev().take_while(|item| matches!(item.kind, ItemKind::Error { .. }));
+        (end - errors.count(), end)
+    });
+
     let mut index = work_start;
     if let Some((duration_ms, stopped, shown_from)) = fold {
         let id = format!("{}/fold", items[work_start].id);
@@ -1468,7 +1474,11 @@ fn present_turn<'a>(
             continue;
         }
         if !is_work(&items[index]) {
-            shown.extend(changes_row(&items[index], opened).map(Cow::Owned));
+            if let Some((at, end)) = changes_at
+                && at == index
+            {
+                shown.extend(changes_row(&items[end], opened).map(Cow::Owned));
+            }
             shown.extend(rendered[index].iter().map(|row| match &row.kind {
                 RowKind::TurnEnd { .. } if fold.is_some() => Cow::Owned(folded(row)),
                 _ => Cow::Borrowed(row),
@@ -3244,6 +3254,24 @@ mod tests {
             listed(&transcript),
             ["apps/server/src +50", "crates/core/src/render +5", "  rows.rs +5", "README.md +1"]
         );
+    }
+
+    #[test]
+    fn the_errors_a_turn_ended_on_come_after_what_it_changed() {
+        let file = ChangedFile { path: "a.rs".into(), from: None, change: Change::Modified, added: 1, removed: 0 };
+        let changes = TurnChanges { snapshot: "abc".into(), files: vec![file] };
+        let summary = motile_protocol::wire::TurnSummary { changes: Some(changes), ..Default::default() };
+        let error = |id: &str, seq| item(id, seq, ItemKind::Error { message: "Rate limited".into(), sign_in: None });
+        let mut transcript = Transcript::new("");
+        transcript.load(vec![
+            item("u", 0, said("Go")),
+            assistant("a", 1, "Working."),
+            error("x1", 2),
+            error("x2", 3),
+            item("e", 4, ItemKind::TurnEnd { summary }),
+        ]);
+        let ids = transcript.rows().iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids, ["u/0", "a/0", "e/changes", "x1/0", "x2/0", "e/0"]);
     }
 
     #[test]
