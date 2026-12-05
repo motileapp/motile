@@ -43,6 +43,7 @@ struct ComposerTextView: NSViewRepresentable {
     var heights = Self.minimumHeight...Self.maximumHeight
     /// What the text does with skills. Without it, a `$name` is only text.
     var skills: SkillTyping?
+    var scope = ComposerScope.main
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = ComposerScrollView()
@@ -89,6 +90,7 @@ struct ComposerTextView: NSViewRepresentable {
         view.onFileDrag = onFileDrag
         view.placeholder = placeholder
         view.skills = skills
+        view.scope = scope
         view.string = text
         scroll.documentView = view
         context.coordinator.textView = view
@@ -109,6 +111,7 @@ struct ComposerTextView: NSViewRepresentable {
         view.onFiles = onFiles
         view.onFileDrag = onFileDrag
         view.skills = skills
+        view.scope = scope
         if view.placeholder != placeholder {
             view.placeholder = placeholder
             view.needsDisplay = true
@@ -248,6 +251,7 @@ final class ComposerNSTextView: PointerTextView {
     var onFileDrag: ((Bool) -> Void)?
     var placeholder = ""
     var skills: SkillTyping?
+    var scope = ComposerScope.main
     /// Return sends what is written: the composer's text, not a `TextArea`.
     var sends: Bool { onSubmit != nil }
 

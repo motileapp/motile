@@ -298,6 +298,20 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 3))
     }
 
+    func testAHoldOnSendSendsTheMessageAsASideChat() {
+        openSidebar()
+        guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }
+        thread.tap()
+        let composer = app.textViews.firstMatch
+        composer.tap()
+        composer.typeText("Why a token bucket?")
+        app.buttons["Send"].press(forDuration: 1.2)
+        let sideChat = app.buttons["Send as side chat"]
+        XCTAssertTrue(shown(sideChat))
+        sideChat.tap()
+        XCTAssertTrue(shown(app.buttons["Open as a thread"]))
+    }
+
     func testAHoldOnAPictureInTheMediaTabShowsItInTheChat() {
         let back = app.navigationBars.buttons["Back"]
         openScreenshotInTheMediaTab().press(forDuration: 1.2)

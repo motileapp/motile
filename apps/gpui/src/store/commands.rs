@@ -245,6 +245,15 @@ impl Store {
                 }
                 self.send_message(&scope, true, cx);
             }
+            "composer.sendSideChat" => {
+                if self.typing_in != ComposerScope::Main
+                    || !self.starts_side_chats()
+                    || !self.can_send(&ComposerScope::Main)
+                {
+                    return false;
+                }
+                self.send_as_side_chat();
+            }
             "composer.server" => {
                 let copies = self.draft_project_copies();
                 let current = self.selected_draft().and_then(|draft| draft.project_id.as_deref());
