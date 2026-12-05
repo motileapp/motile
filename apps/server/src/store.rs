@@ -726,6 +726,18 @@ impl Store {
         Ok(items)
     }
 
+    /// The tool calls before `seq` that started agents, in transcript order.
+    pub fn agent_calls_before(&self, thread_id: &str, seq: u64) -> rusqlite::Result<Vec<Item>> {
+        let connection = self.connection();
+        let mut statement = connection.prepare(
+            "SELECT payload FROM items WHERE thread_id = ?1 AND seq < ?2 AND instr(payload, '\"agent\":{') > 0
+             AND json_extract(payload, '$.call.agent') IS NOT NULL ORDER BY seq",
+        )?;
+        let payloads =
+            statement.query_map(params![thread_id, seq.min(i64::MAX as u64) as i64], |row| row.get::<_, String>(0))?;
+        Ok(payloads.flatten().filter_map(|payload| serde_json::from_str(&payload).ok()).collect())
+    }
+
     /// Hands `each` the thread's items from the one at `seq` on, going back when `back`, until it
     /// answers false.
     pub fn walk_items(

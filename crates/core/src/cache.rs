@@ -119,6 +119,17 @@ impl Held {
     }
 }
 
+/// Whether the item at `seq` belongs in the copy: the stretch being copied, or what it holds.
+pub fn copies(copy_from: Option<u64>, held: &Held, seq: u64) -> bool {
+    copy_from.map_or_else(|| held.contains(seq), |from| seq >= from)
+}
+
+/// Whether the item is a tool call that started an agent, which the agents tab lists and keeps
+/// up to date wherever it is in the thread.
+pub fn starts_agent(item: &Item) -> bool {
+    matches!(&item.kind, ItemKind::Tool { call } if call.agent.is_some())
+}
+
 pub struct CachedThread {
     pub thread: Thread,
     pub seen_at: Option<f64>,
@@ -520,10 +531,15 @@ fn from_sql(seq: i64) -> u64 {
     if seq == i64::MAX { u64::MAX } else { seq as u64 }
 }
 
+/// Raised when copies an older client kept may have missed changes, so that clients read their
+/// threads again. 1: the calls that started agents before the stretch a copy holds.
+const COPY_REPAIRS: u32 = 1;
+
 /// Has every thread read again from the start the next time it opens or works, when its items were
-/// kept in an older shape, which lost what that shape didn't have. They show as they were meanwhile.
+/// kept in an older shape, which lost what that shape didn't have, or by a client that missed
+/// changes. They show as they were meanwhile.
 fn refresh_older_items(connection: &Connection) -> rusqlite::Result<()> {
-    let format = ITEMS_FORMAT.to_string();
+    let format = format!("{ITEMS_FORMAT}.{COPY_REPAIRS}");
     let kept: Option<String> =
         connection.query_row("SELECT value FROM kv WHERE key = 'items_format'", [], |row| row.get(0)).optional()?;
     if kept.as_deref() == Some(format.as_str()) {

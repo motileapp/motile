@@ -3396,7 +3396,7 @@ impl Core {
                 }
                 let items: Vec<Item> = items
                     .into_iter()
-                    .filter(|item| open.copy_from.is_some() || open.held.contains(item.seq))
+                    .filter(|item| cache::copies(open.copy_from, &open.held, item.seq) || cache::starts_agent(item))
                     .map(|item| {
                         let agent = open.agent.as_ref().and_then(|(_, transcript)| transcript.item(&item.id));
                         let shown = open.transcript.item(&item.id).or(agent);
@@ -3419,6 +3419,10 @@ impl Core {
                             agent_splices
                                 .extend(workflow.into_iter().filter_map(|child| transcript.upsert(child, false)));
                         }
+                    }
+                    // A call that started an agent outside the copy only goes to the agents and the cache.
+                    if !cache::copies(open.copy_from, &open.held, item.seq) {
+                        continue;
                     }
                     // What an agent did only goes to the cache, unless that agent is being shown.
                     if let Some(parent) = &item.parent {
