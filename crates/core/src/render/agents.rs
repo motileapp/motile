@@ -75,6 +75,7 @@ pub enum AgentState {
 impl AgentState {
     fn of(status: ToolStatus, agent: Option<&Subagent>) -> Self {
         match status {
+            ToolStatus::Failed if agent.is_some_and(|agent| agent.limited) => Self::Limited,
             ToolStatus::Running if agent.is_some_and(|agent| agent.waits.is_some()) => Self::Waiting,
             ToolStatus::Running if agent.is_some_and(|agent| agent.limited) => Self::Limited,
             ToolStatus::Running => Self::Working,
@@ -571,6 +572,17 @@ mod tests {
         };
         call.agent.as_mut().unwrap().workflow = Some(workflow);
         item
+    }
+
+    #[test]
+    fn an_agent_that_ended_at_its_usage_limit_is_labelled_as_limited() {
+        let mut item = workflow_call(ToolStatus::Failed, &[("red", "Ask", ToolStatus::Failed)]);
+        let ItemKind::Tool { call } = &mut item.kind else { unreachable!() };
+        call.agent.as_mut().unwrap().limited = true;
+        let agent = alone(&item).unwrap();
+        assert_eq!(agent.state, AgentState::Limited);
+        assert_eq!(agent.label, "Usage limit");
+        assert_eq!(agent.status, ToolStatus::Failed);
     }
 
     #[test]

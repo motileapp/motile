@@ -53,8 +53,6 @@ struct AgentBar: View {
             line(saying: true)
             line(saying: false)
         }
-        // A pill, whose round avatar and round button keep as far from its top and bottom as from
-        // its ends, so that their curves follow its own.
         .padding(.leading, (Self.height - AgentAvatarDrawing.side) / 2)
         .padding(.trailing, (Self.height - ControlSize.regular.height) / 2)
         .frame(maxWidth: .infinity)
@@ -80,6 +78,9 @@ struct AgentBar: View {
                     .lineLimit(1)
                     .fixedSize()
                     .padding(.trailing, Self.backApart)
+            }
+            if agent.status == .running {
+                ActionButton("Stop All", help: "Stop the thread and its agents", variant: .ghost, round: true) { store.stop() }
             }
             ActionButton("Go Back", icon: .cornerLeftUp, help: "Back to the thread", variant: .primary, gap: Self.backGap, round: true, glass: true) { store.rightPanel.showAgents() }
         }

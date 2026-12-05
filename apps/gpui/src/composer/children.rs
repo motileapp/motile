@@ -6,6 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::WaitingChild;
 use motile_core::render::agents::AgentView;
+use motile_protocol::wire::ToolStatus;
 
 use super::strips::{HEIGHT, margin, strip};
 use crate::models::{ThreadInfo, ask_label, ask_phrase};
@@ -149,12 +150,11 @@ pub fn agent_bar(store: &Entity<Store>, agent: &AgentView, cx: &App) -> impl Int
     let c = colors(cx);
     let height = ControlSize::Large.height() + 8.;
     let store = store.clone();
+    let stopping = store.clone();
     div()
         .w_full()
         .max_w(px(theme::COMPOSER_WIDTH))
         .h(px(height))
-        // A pill, whose round avatar and round button keep as far from its top and bottom as from
-        // its ends, so that their curves follow its own.
         .pl(px((height - crate::ui::agent_avatar::SIDE) / 2.))
         .pr(px((height - ControlSize::Regular.height()) / 2.))
         .flex()
@@ -187,6 +187,16 @@ pub fn agent_bar(store: &Entity<Store>, agent: &AgentView, cx: &App) -> impl Int
                 .truncate()
                 .child("Runs on its own"),
         )
+        .when(agent.status == ToolStatus::Running, |bar| {
+            bar.child(
+                ActionButton::new("stop-agent-thread", "Stop All")
+                    .help("Stop the thread and its agents")
+                    .ghost()
+                    .round(true)
+                    .surface(Surface::Composer)
+                    .on_click(move |_, _, cx| stopping.update(cx, |store, cx| store.stop_thread(cx))),
+            )
+        })
         .child(
             ActionButton::new("go-back", "Go Back")
                 .symbol("corner-left-up")
