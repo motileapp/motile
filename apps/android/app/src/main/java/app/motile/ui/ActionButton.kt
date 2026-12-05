@@ -50,7 +50,12 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -371,6 +376,11 @@ fun ControlLabel(
     prose: Boolean = false,
     /** It is a pill, whose round ends want its symbol as far from its side as its words, and its words further from its sides. */
     round: Boolean = false,
+    /**
+     * Where set, how far its pieces are laid out compact: at 1 its icon, `detail`, `detailMark` and place side by side
+     * without its words and dots, at 0 among them, and in between on their way, so that they slide between the two.
+     */
+    compactness: Float? = null,
 ) {
     val font = if (prose) Theme.proseFont else size.font
     val (wordsShift, chevronShift) = if (prose) proseShifts(size.height) else 0.dp to 0.dp
@@ -391,7 +401,12 @@ fun ControlLabel(
         ) {
             if (icon != null || title != null) {
                 Box(Modifier.weight(1f, fill = false).offset(y = wordsShift), contentAlignment = Alignment.Center) {
-                    ControlWords(title, tinted, proxied, pinned, icon, size, font, markSize, pictureSide, gap, detail, detailMark, place, pending, spins = pending && icon != null, Modifier.alpha(if (waitingTitle == null) 1f else 0f))
+                    val spins = pending && icon != null
+                    if (compactness != null && title != null && !spins) {
+                        LabelPieces(title, compactness, icon, size, font, markSize, pictureSide, gap, detail, detailMark, place, proxied, pinned)
+                    } else {
+                        ControlWords(title, tinted, proxied, pinned, icon, size, font, markSize, pictureSide, gap, detail, detailMark, place, pending, spins, Modifier.alpha(if (waitingTitle == null) 1f else 0f))
+                    }
                     if (waitingTitle != null) ControlWords(waitingTitle, null, false, false, icon, size, font, markSize, pictureSide, gap, null, null, null, pending, spins = true)
                 }
             }
@@ -488,6 +503,88 @@ private fun ControlWords(
                     Text(" · ", style = font, color = dot, maxLines = 1)
                     Text(place, style = font, color = muted, maxLines = 1)
                 }
+            }
+        }
+    }
+}
+
+/** What a piece of a compact label is, in their order. */
+private enum class LabelPiece {
+    Icon, Title, DetailDot, Detail, Mark, PlaceDot, Place;
+
+    /** Shown only among the words. */
+    val wordy get() = this == Title || this == DetailDot || this == PlaceDot
+}
+
+private val COMPACT_GAP = 4.dp
+private val PLACE_GAP = 6.dp
+
+/**
+ * A label's pieces in their order. Among the words, as a line of text with the icon `gap` before it. Compact, the
+ * words and dots take no room and fade, the rest are [COMPACT_GAP] apart and the place [PLACE_GAP] from what is
+ * before it. In between, each piece is on its way from one place to the other.
+ */
+@Composable
+private fun LabelPieces(
+    title: String, compactness: Float, icon: ControlIcon?, size: ControlSize, font: TextStyle, markSize: IconSize, pictureSide: Dp,
+    gap: Dp?, detail: Symbol?, detailMark: (@Composable () -> Unit)?, place: String?, proxied: Boolean, pinned: Boolean,
+) {
+    val muted = LocalPalette.current.mutedStrongerForeground
+    val dot = LocalPalette.current.mutedStrongestForeground
+    val wordy = Modifier.graphicsLayer { alpha = 1 - compactness }
+    Layout(content = {
+        when (icon) {
+            is ControlIcon.Glyph -> Icon(icon.symbol, markSize, Modifier.layoutId(LabelPiece.Icon))
+            is ControlIcon.Picture -> Box(Modifier.layoutId(LabelPiece.Icon).size(pictureSide), contentAlignment = Alignment.Center) { icon.content() }
+            is ControlIcon.Pictures -> Box(Modifier.layoutId(LabelPiece.Icon)) { icon.content() }
+            null -> Unit
+        }
+        Text(
+            words(title, null, proxied, pinned, dot), Modifier.layoutId(LabelPiece.Title).then(wordy), style = font, maxLines = 1,
+            inlineContent = if (proxied) GatewayMark.content(LocalForeground.current, size.textSize, markSize) else emptyMap(),
+        )
+        if (detail != null) {
+            Text(" · ", Modifier.layoutId(LabelPiece.DetailDot).then(wordy), style = font, color = dot, maxLines = 1)
+            Icon(detail, size.smallSymbol, Modifier.layoutId(LabelPiece.Detail), color = muted)
+        }
+        if (detailMark != null) Box(Modifier.layoutId(LabelPiece.Mark)) { detailMark() }
+        if (place != null) {
+            Text(" · ", Modifier.layoutId(LabelPiece.PlaceDot).then(wordy), style = font, color = dot, maxLines = 1)
+            Text(place, Modifier.layoutId(LabelPiece.Place), style = font, color = muted, maxLines = 1)
+        }
+    }) { measurables, _ ->
+        val pieces = measurables.map { it.layoutId as LabelPiece }
+        val placeables = measurables.map { it.measure(Constraints()) }
+        val height = placeables.maxOfOrNull { it.height } ?: 0
+        fun lineUp(compact: Boolean): Pair<Float, FloatArray> {
+            val xs = FloatArray(placeables.size)
+            var x = 0f
+            var last: LabelPiece? = null
+            for (index in pieces.indices.sortedBy { pieces[it] }) {
+                val piece = pieces[index]
+                if (compact && piece.wordy) {
+                    xs[index] = x
+                    continue
+                }
+                if (last != null) {
+                    x += when {
+                        compact -> if (piece == LabelPiece.Place) PLACE_GAP.toPx() else COMPACT_GAP.toPx()
+                        last == LabelPiece.Icon -> (gap ?: size.gap).toPx()
+                        piece == LabelPiece.Mark -> scaled(DETAIL_MARK_GAP).dp.toPx()
+                        else -> 0f
+                    }
+                }
+                xs[index] = x
+                x += placeables[index].width
+                last = piece
+            }
+            return x to xs
+        }
+        val (fullWidth, full) = lineUp(compact = false)
+        val (compactWidth, compact) = lineUp(compact = true)
+        layout(lerp(fullWidth, compactWidth, compactness).roundToInt(), height) {
+            placeables.forEachIndexed { index, placeable ->
+                placeable.place(lerp(full[index], compact[index], compactness).roundToInt(), (height - placeable.height) / 2)
             }
         }
     }
@@ -695,6 +792,8 @@ fun ActionButton(
     onLongClick: (() -> Unit)? = null,
     /** What a long press offers besides what it does. With none it offers nothing. */
     menu: (MenuBuilder.() -> Unit)? = null,
+    /** How far its pieces are laid out compact, as [ControlLabel] says. */
+    compactness: Float? = null,
     onClick: () -> Unit,
 ) {
     val words = title?.takeIf { it.isNotEmpty() }
@@ -705,7 +804,7 @@ fun ActionButton(
             chevronColor = look.chevronColor(LocalPalette.current, alone = words == null && icon == null && picture == null && pictures == null), pending = pending, pendingTitle = pendingTitle, fills = fills,
             alignment = alignment, symbolSize = symbolSize, gap = gap, padding = padding, detail = detail, detailMark = detailMark, place = place,
             tinted = tinted?.let { tail -> tint?.let { tail to it } }, proxied = proxied, pinned = pinned, chevronUp = expanded == true, prose = prose,
-            round = round,
+            round = round, compactness = compactness,
         )
     }
     if (!inline) {

@@ -9,7 +9,7 @@ use kurbo::{Affine, Point, Rect, Vec2};
 use serde_json::Value;
 
 use super::canvas::{
-    BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, GRID, Gesture, HANDLE_RADIUS, Hit,
+    BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, GRID, GRID_ORIGIN, Gesture, HANDLE_RADIUS, Hit,
     LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
 };
 use super::geometry::Side;
@@ -21,18 +21,19 @@ use crate::render::openui::canvas::{
 use crate::render::openui::tree::icons;
 
 const LINK_WIDTH: f64 = 1.5;
-/// A card's layout, in points from its top left corner: padding on every side, the icon's tile and
-/// the gap after it, the name's and status's baselines, how far in the status dot sits and the room
-/// kept for it, the hairline and the specs' baseline.
+/// A card's layout, in points from its top left corner: the padding at its sides, the icon's tile
+/// and the gap after it, the name's and status's baselines under the tile's top, how far in the
+/// status dot sits and the room kept for it, and the top row of a card with its specs, which ends at
+/// the hairline. The tile is in the middle of its row, and the specs in the middle of the rest.
 const PAD: f64 = 12.0;
 const TILE: f64 = 32.0;
 const TILE_GAP: f64 = 10.0;
-const NAME_BASELINE: f64 = PAD + 14.0;
-const STATUS_BASELINE: f64 = PAD + 16.0 + 2.0 + 11.0;
+const NAME_BASELINE: f64 = 14.0;
+const STATUS_BASELINE: f64 = 16.0 + 2.0 + 11.0;
 const DOT_INSET: f64 = 12.0;
 const DOT_ROOM: f64 = 12.0;
-const HAIRLINE: f64 = PAD + TILE + PAD;
-const SPECS_BASELINE: f64 = HAIRLINE + 8.0 + 11.0;
+const HAIRLINE: f64 = 52.0;
+const SPECS_BASELINE: f64 = ((HAIRLINE + geometry::CARD_HEIGHT) / 2.0 + CAP_MIDDLE).round();
 /// The system's mark before the specs: its size, the gap after it, and the middle of the specs' capitals
 /// above their baseline, which it is centred on.
 const MARK: f64 = 11.0;
@@ -45,6 +46,8 @@ const LOGO_BOX: f64 = 24.0;
 /// and over how much of the line it fades in and out.
 const DOT_RADIUS: f64 = 2.0;
 const DOT_CLEAR: f64 = 6.0 + SOCKET_RADIUS;
+/// The line of the ring a line is drawn from, a little heavier than a lane's ring.
+const SOCKET_STROKE: f64 = 1.75;
 const DOT_FADE: f64 = 8.0;
 /// The arrowhead where a lane arrives: its length along the lane and its width across.
 const HEAD_LENGTH: f64 = 6.0;
@@ -92,10 +95,10 @@ pub fn scene(canvas: &Canvas, lines: &[Line]) -> Scene {
 fn grid(canvas: &Canvas) -> Grid {
     let zoom = canvas.zoom.value;
     let spacing = if GRID * zoom < 12.0 { GRID * 2.0 * zoom } else { GRID * zoom };
-    let pan = canvas.pan.value();
+    let origin = canvas.pan.value() + GRID_ORIGIN * zoom;
     Grid {
-        x: round(pan.x.rem_euclid(spacing)),
-        y: round(pan.y.rem_euclid(spacing)),
+        x: round(origin.x.rem_euclid(spacing)),
+        y: round(origin.y.rem_euclid(spacing)),
         spacing: round(spacing),
         r: round(zoom.clamp(0.75, 1.25)),
         color: Color::token("canvas-dot"),
@@ -283,15 +286,14 @@ impl Painter<'_> {
             let lane = self.on_screen(&line.route);
             let (r, head) = (SOCKET_RADIUS * self.zoom, HEAD_LENGTH * self.zoom);
             let length = lane.length();
-            if length <= 2.0 * r + head {
+            if length <= r + head {
                 continue;
             }
-            let visible = lane.trimmed(2.0 * r / length, 1.0 - head / length);
+            let visible = lane.trimmed(r / length, 1.0 - head / length);
             self.screen_route(&visible.trimmed(0.0, drawn), &look);
             // The lane already stops short of its ring and its head: the dots fade out right at them.
             self.screen_dots(&visible, dot, pace, drawn, DOT_RADIUS);
-            let out = (lane.points[1] - lane.start()).normalize();
-            self.ends.push(LaneEnd::Ring { at: lane.start() + out * r, color: end });
+            self.ends.push(LaneEnd::Ring { at: lane.start(), color: end });
             if drawn >= 1.0 {
                 let way = (lane.end() - lane.points[lane.points.len() - 2]).normalize();
                 self.ends.push(LaneEnd::Head { tip: lane.end(), way, color: end });
@@ -420,7 +422,9 @@ impl Painter<'_> {
         let unit = z * grow;
         let (left, top, right) = (rect.x0, rect.y0, rect.x1);
         let pad = PAD * unit;
-        let tile = Rect::from_origin_size((left + pad, top + pad), (TILE * unit, TILE * unit));
+        let row = if server.told() { HAIRLINE } else { geometry::CARD_HEIGHT };
+        let tile_top = (row - TILE) / 2.0;
+        let tile = Rect::from_origin_size((left + pad, top + tile_top * unit), (TILE * unit, TILE * unit));
         let paint = Paint { opacity: dim as f32, ..Paint::fill(Color::token("card-accent")) };
         self.items.push(rounded(tile, 8.0 * unit, paint));
         if let Some(glyph) = icons::glyph(SERVER_ICON) {
@@ -437,8 +441,15 @@ impl Painter<'_> {
         let text_left = tile.x1 + TILE_GAP * unit;
         let status_color = if server.capable || !server.online { "muted-foreground" } else { "warning" };
         let lines = [
-            (server.name.clone(), NAME_BASELINE, 13.0, Weight::Semibold, "foreground", right - (pad + DOT_ROOM * unit)),
-            (canvas.status(card), STATUS_BASELINE, 11.0, Weight::Regular, status_color, right - pad),
+            (
+                server.name.clone(),
+                tile_top + NAME_BASELINE,
+                13.0,
+                Weight::Semibold,
+                "foreground",
+                right - (pad + DOT_ROOM * unit),
+            ),
+            (canvas.status(card), tile_top + STATUS_BASELINE, 11.0, Weight::Regular, status_color, right - pad),
         ];
         for (words, baseline, size, weight, color, end) in lines {
             let room = Some((end - text_left).max(0.0));
@@ -545,8 +556,8 @@ impl Painter<'_> {
         self.items.extend(builder.finish().map(|path| Item::Path { path, paint }));
     }
 
-    /// Each lane's ends just outside its cards: the ring it starts from, touching the card it
-    /// leaves, and the arrowhead it ends in, its tip on the border of the card it arrives at.
+    /// Each lane's ends on its cards' borders: the ring it starts from, centred on the border of the
+    /// card it leaves, and the arrowhead it ends in, its tip on the border of the card it arrives at.
     fn lane_ends(&mut self) {
         let (r, length, half) = (SOCKET_RADIUS * self.zoom, HEAD_LENGTH * self.zoom, HEAD_WIDTH / 2.0 * self.zoom);
         for end in std::mem::take(&mut self.ends) {
@@ -584,9 +595,7 @@ impl Painter<'_> {
             let selected =
                 canvas.cards.iter().filter(|card| card.linkable() && canvas.selected.contains(&card.server.id));
             for card in selected {
-                for side in Side::ALL {
-                    self.socket(card, side, false);
-                }
+                self.socket(card, canvas.touch_side(card), false);
             }
             return;
         }
@@ -598,14 +607,18 @@ impl Painter<'_> {
         self.socket(card, card.nearest_side(canvas.world_of(pointer)), on);
     }
 
-    /// A socket to draw a line from, as Blender's nodes have them: a dot on the middle of the card's
-    /// `side`, half over it, ringed in the canvas's colour, blue and larger while the pointer is on it.
+    /// A socket to draw a line from, as Blender's nodes have them: on the middle of the card's
+    /// `side`, half over it, a ring a little heavier than a line's, and a larger blue dot ringed in
+    /// the canvas's colour while the pointer is on it.
     fn socket(&mut self, card: &Card, side: Side, on: bool) {
         let at = self.view(card.handle(side));
-        let fill = if on { "primary" } else { "muted-foreground" };
-        let r = if on { HANDLE_RADIUS + 1.0 } else { HANDLE_RADIUS };
-        let paint =
-            Paint { stroke: Some(Stroke::new(Color::token("background"), 1.5)), ..Paint::fill(Color::token(fill)) };
+        let (r, paint) = if on {
+            let stroke = Stroke::new(Color::token("background"), 1.5);
+            (HANDLE_RADIUS + 1.0, Paint { stroke: Some(stroke), ..Paint::fill(Color::token("primary")) })
+        } else {
+            let stroke = Stroke::new(Color::token("muted-foreground"), SOCKET_STROKE);
+            (HANDLE_RADIUS, Paint { stroke: Some(stroke), ..Paint::fill(Color::token("card")) })
+        };
         self.items.push(Item::Circle { cx: round(at.x), cy: round(at.y), r: round(r), paint });
     }
 

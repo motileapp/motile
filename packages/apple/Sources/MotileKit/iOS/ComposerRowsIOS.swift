@@ -2,45 +2,48 @@
 import SwiftUI
 
 /// Places the composer's text and the row of its buttons. Collapsed, they are one line: the text
-/// between the button that attaches and the one that sends. Otherwise the text is above the row.
+/// between the button that attaches and the row's settings, then compact, beside the one that sends.
+/// Otherwise the text is above the row. The third view is as wide as the compact settings.
 struct ComposerRows: Layout {
     let collapsed: Bool
 
     private static let sideInset: CGFloat = 14
     private static let topInset: CGFloat = 4
-    /// The room the attach button takes at the row's start, and the send button at its end: a square
-    /// as tall as the folded composer.
-    private static let buttonRoom = floatingHeight
+    /// Collapsed, the text's words start this far from the attach button's circle.
+    private static let attachGap: CGFloat = 4
+    private static let collapsedTextStart = floatingHeight - ComposerView.edge + attachGap - ComposerTextView.horizontalInset
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 0
-        guard subviews.count == 2 else { return CGSize(width: width, height: 0) }
-        let text = subviews[0].sizeThatFits(ProposedViewSize(width: textWidth(in: width), height: nil))
+        guard subviews.count == 3 else { return CGSize(width: width, height: 0) }
+        let text = subviews[0].sizeThatFits(ProposedViewSize(width: textWidth(in: width, subviews: subviews), height: nil))
         let row = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
         return CGSize(width: width, height: collapsed ? max(text.height, row.height) : Self.topInset + text.height + row.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count == 2 else { return }
-        let textProposal = ProposedViewSize(width: textWidth(in: bounds.width), height: nil)
+        guard subviews.count == 3 else { return }
+        let textProposal = ProposedViewSize(width: textWidth(in: bounds.width, subviews: subviews), height: nil)
         let text = subviews[0].sizeThatFits(textProposal)
         let row = subviews[1].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
         subviews[1].place(
             at: CGPoint(x: bounds.minX, y: bounds.maxY - row.height), proposal: ProposedViewSize(width: bounds.width, height: row.height))
+        subviews[2].place(at: bounds.origin, proposal: .unspecified)
         let origin = collapsed
-            ? CGPoint(x: bounds.minX + Self.buttonRoom, y: bounds.midY - text.height / 2)
+            ? CGPoint(x: bounds.minX + Self.collapsedTextStart, y: bounds.midY - text.height / 2)
             : CGPoint(x: bounds.minX + Self.sideInset, y: bounds.minY + Self.topInset)
         subviews[0].place(at: origin, proposal: textProposal)
     }
 
-    private func textWidth(in width: CGFloat) -> CGFloat {
-        max(0, width - 2 * (collapsed ? Self.buttonRoom : Self.sideInset))
+    private func textWidth(in width: CGFloat, subviews: Subviews) -> CGFloat {
+        guard collapsed else { return max(0, width - 2 * Self.sideInset) }
+        let settings = subviews[2].sizeThatFits(.unspecified).width
+        return max(0, width - Self.collapsedTextStart - ComposerView.sendRoom - settings)
     }
 }
 
-/// The row of the composer's buttons: the one that attaches, the model's name with the effort and
-/// the server, which opens the thread's settings, and the ones that stop and send. Collapsed, the text
-/// is in the middle of the row instead of the names.
+/// The row of the composer's buttons: the one that attaches, the thread's settings and the ones that
+/// stop and send. Collapsed, the text is in the middle of the row and the settings are compact.
 struct ComposerTouchControls: View {
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
@@ -49,11 +52,7 @@ struct ComposerTouchControls: View {
     var body: some View {
         HStack(spacing: 0) {
             AttachMenu()
-            // Stays drawn while hidden, so that it moves with the composer as the keyboard comes and goes.
             settings
-                .opacity(collapsed ? 0.001 : 1)
-                .allowsHitTesting(!collapsed)
-                .accessibilityHidden(collapsed)
             ComposerSendButtons()
         }
     }
@@ -61,32 +60,58 @@ struct ComposerTouchControls: View {
     /// A narrow row names the model without its account, then leaves out the server, then the effort,
     /// so that the send button always has its place.
     private var settings: some View {
-        let short = store.composerModel(scope)?.shortName ?? store.composerModelLabel(scope)
+        let label = store.composerModelLabel(scope)
+        let short = store.composerModel(scope)?.shortName ?? label
         return ViewThatFits(in: .horizontal) {
-            settingsButton(store.composerModelLabel(scope), effort: true, server: true)
-            settingsButton(short, effort: true, server: true)
-            settingsButton(short, effort: true, server: false)
-            settingsButton(short, effort: false, server: false)
+            ComposerSettingsButton(title: label, effort: true, server: true, compact: collapsed)
+            ComposerSettingsButton(title: short, effort: true, server: true, compact: collapsed)
+            ComposerSettingsButton(title: short, effort: true, server: false, compact: collapsed)
+            ComposerSettingsButton(title: short, effort: false, server: false, compact: collapsed)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.leading, 8)
     }
+}
 
-    private func settingsButton(_ title: String, effort shown: Bool, server: Bool) -> some View {
+/// The model's name with its symbol, the effort, how full the context is and the server, which opens
+/// the thread's settings. Compact, only the symbols and the server, which slide into place as it opens.
+struct ComposerSettingsButton: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.composerScope) private var scope
+    let title: String
+    let effort: Bool
+    let server: Bool
+    let compact: Bool
+
+    var body: some View {
         let model = store.composerModel(scope)
         let logo = model.map { AnyView(AgentIcon(agent: $0.agent, size: ControlSize.regular.symbol)) }
-        let effort = store.composerEffort(scope).flatMap { $0.isEmpty ? nil : ComposerView.effortSymbol($0) }
+        let effortSymbol = store.composerEffort(scope).flatMap { $0.isEmpty ? nil : ComposerView.effortSymbol($0) }
         let fill = store.composerContextFill(scope)
         let ring = fill.usedPercent.map { AnyView(ContextRing(usedPercent: $0, color: fill.tone.color, size: ControlSize.regular.smallSymbol)) }
-        return ActionButton(
-            title, picture: logo, detail: shown ? effort : nil, detailMark: ring, place: server ? store.composerServer(scope)?.shortName : nil,
-            proxied: store.composerProxied(scope), pinned: store.composerPinned(scope), variant: .ghost, gap: 5
+        ActionButton(
+            title, picture: logo, detail: effort ? effortSymbol : nil, detailMark: ring,
+            place: server ? store.composerServer(scope)?.shortName : nil, proxied: store.composerProxied(scope),
+            pinned: store.composerPinned(scope), variant: .ghost, gap: 5, compact: compact
         ) {
             store.threadSettingsScope = scope
             store.showsThreadSettings = true
         }
         .fixedSize()
         .accessibilityLabel("Thread settings")
+    }
+}
+
+/// As wide as the settings are compact, unseen, for the collapsed text to end before them.
+struct ComposerSettingsRoom: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.composerScope) private var scope
+
+    var body: some View {
+        ComposerSettingsButton(title: store.composerModelLabel(scope), effort: true, server: true, compact: true)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 #endif

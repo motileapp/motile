@@ -207,7 +207,7 @@ pub struct Card {
 impl Card {
     /// Tall with its machine's specs, else its top row alone.
     pub fn height(&self) -> f64 {
-        if self.server.told() { geometry::CARD_TALL } else { geometry::CARD_HEIGHT }
+        geometry::CARD_HEIGHT
     }
 
     pub fn grow(&self) -> f64 {
@@ -248,14 +248,16 @@ pub struct Wire {
     pub route: Route,
 }
 
-/// The spacing of the canvas's dots, in world points, which the cards' top left corners snap to.
+/// The spacing of the canvas's dots, in world points.
 pub const GRID: f64 = 20.0;
+/// Where the dots start, so that a card whose middle is on the grid has its edges on dots.
+pub const GRID_ORIGIN: Vec2 = Vec2::new((geometry::CARD_WIDTH / 2.0) % GRID, (geometry::CARD_HEIGHT / 2.0) % GRID);
 
-/// Where a card `height` tall whose middle is near `at` lies with its top left corner on the grid.
-pub fn on_grid(at: Point, height: f64) -> Point {
-    let snap = |corner: f64| (corner / GRID).round() * GRID;
-    let (half_width, half_height) = (geometry::CARD_WIDTH / 2.0, height / 2.0);
-    Point::new(snap(at.x - half_width) + half_width, snap(at.y - half_height) + half_height)
+/// Where a card whose middle is near `at` lies on the grid: its middle on a multiple of `GRID`, and so
+/// its edges on the dots.
+pub fn on_grid(at: Point) -> Point {
+    let snap = |v: f64| (v / GRID).round() * GRID;
+    Point::new(snap(at.x), snap(at.y))
 }
 
 /// Where arranging puts the canvas's cards: linked ones side by side, the offline and unlinked last.
@@ -553,7 +555,7 @@ impl Canvas {
         if !placed {
             let points = canvas_layout(&canvas);
             for (card, point) in canvas.cards.iter_mut().zip(points) {
-                card.at.set(point);
+                card.at.set(on_grid(point));
             }
         }
         canvas.open_camera();
@@ -616,7 +618,8 @@ impl Canvas {
                     card
                 }
                 None => {
-                    let at = positions.and_then(|positions| positions.get(&id)).map(|[x, y]| Point::new(*x, *y));
+                    let at =
+                        positions.and_then(|positions| positions.get(&id)).map(|[x, y]| on_grid(Point::new(*x, *y)));
                     if at.is_none() {
                         unplaced.push(id.clone());
                     }
@@ -636,7 +639,7 @@ impl Canvas {
         if fresh && unplaced.len() == self.cards.len() {
             let points = canvas_layout(self);
             for (card, point) in self.cards.iter_mut().zip(points) {
-                card.at.set(point);
+                card.at.set(on_grid(point));
             }
             return;
         }
@@ -645,7 +648,7 @@ impl Canvas {
                 self.cards.iter().filter(|card| card.server.id != id).map(|card| card.at.target()).collect();
             let at = arrange::beside(&placed, self.tallest());
             if let Some(card) = self.card_mut(&id) {
-                card.at.set(at);
+                card.at.set(on_grid(at));
             }
         }
         self.selected.retain(|id| self.cards.iter().any(|card| card.server.id == *id));
@@ -697,7 +700,7 @@ impl Canvas {
             };
             for card in self.cards.iter_mut().filter(|card| !dragging.contains(&card.server.id)) {
                 if let Some([x, y]) = map.positions.get(&card.server.id) {
-                    card.at.to(Point::new(*x, *y));
+                    card.at.to(on_grid(Point::new(*x, *y)));
                 }
             }
         }
@@ -1108,7 +1111,7 @@ impl Canvas {
     fn snap_to_grid(&mut self, ids: &[String]) {
         let Some(first) = ids.first().and_then(|id| self.card(id)) else { return };
         let at = first.at.target();
-        let shift = on_grid(at, first.height()) - at;
+        let shift = on_grid(at) - at;
         for id in ids {
             if let Some(card) = self.card_mut(id) {
                 card.at.set(card.at.target() + shift);
@@ -1345,6 +1348,23 @@ impl Canvas {
     /// The handle or socket under `world` of a linkable card: on a pointer, the handle on the side
     /// of a card near it nearest it; on touch, the four of each selected card; and the sockets of
     /// its lanes.
+    /// The side of a selected card that touch draws a line from: the one facing the nearest other
+    /// server it can link to.
+    pub fn touch_side(&self, card: &Card) -> Side {
+        let rect = card.shape(0.0).rect();
+        let nearest = self
+            .cards
+            .iter()
+            .filter(|other| other.linkable() && other.server.id != card.server.id)
+            .map(|other| other.shape(0.0).rect())
+            .min_by(|a, b| (a.center() - rect.center()).hypot().total_cmp(&(b.center() - rect.center()).hypot()));
+        nearest.map_or(Side::Bottom, |other| route::facing(rect, other).0)
+    }
+
+    fn drawing_from_selected(&self, touch: bool) -> bool {
+        touch && self.selected.iter().any(|id| self.linkable(id))
+    }
+
     fn handle_near(&self, world: Point, touch: bool, lines: &[Line]) -> Option<String> {
         let zoom = self.zoom.value;
         let reach = if touch { HANDLE_REACH_TOUCH } else { HANDLE_REACH } / zoom;
@@ -1357,14 +1377,15 @@ impl Canvas {
                 continue;
             }
             match touch {
-                true if self.selected.contains(id) => spots.extend(Side::ALL.map(|side| (card.handle(side), id))),
+                true if self.selected.contains(id) => spots.push((card.handle(self.touch_side(card)), id)),
                 false if geometry::distance_to_card(&card.shape(0.0), world) <= reach => {
                     spots.push((card.handle(card.nearest_side(world)), id));
                 }
                 _ => {}
             }
         }
-        for line in lines.iter().filter(|line| self.linkable(&line.from) && self.linkable(&line.to)) {
+        // On touch only the selected card's socket draws, so that a tap near a line's end selects its card.
+        for line in lines.iter().filter(|line| !touch && self.linkable(&line.from) && self.linkable(&line.to)) {
             spots.push((line.route.start(), line.from.as_str()));
             spots.push((line.route.end(), line.to.as_str()));
         }
@@ -1382,10 +1403,12 @@ impl Canvas {
         route.point(if input { 1.0 - along } else { along })
     }
 
+    /// What is under `view`. On touch with a card selected, only its socket draws a line, so that a
+    /// finger going for it never takes a line's end beside it instead.
     pub fn hit(&self, view: Point, touch: bool) -> Hit {
         let world = self.world_of(view);
         let zoom = self.zoom.value;
-        let lines = self.lines();
+        let lines = if self.drawing_from_selected(touch) { Vec::new() } else { self.lines() };
         let reach = if touch { END_REACH_TOUCH } else { END_REACH } / zoom;
         let end = lines
             .iter()
@@ -1402,6 +1425,7 @@ impl Canvas {
         if let Some(card) = self.cards.iter().rev().find(|card| card.shape(0.0).contains(world)) {
             return Hit::Card(card.server.id.clone());
         }
+        let lines = if lines.is_empty() { self.lines() } else { lines };
         let line = lines
             .iter()
             .map(|line| (line.route.distance(world), line.dir()))
@@ -2058,8 +2082,7 @@ impl Canvas {
         let before = self.snapshot();
         let points = canvas_layout(self);
         for (card, point) in self.cards.iter_mut().zip(points) {
-            let height = card.height();
-            card.at.to(on_grid(point, height));
+            card.at.to(on_grid(point));
         }
         if self.snapshot().positions == before.positions {
             return self.fit(true);
@@ -2318,10 +2341,6 @@ impl Canvas {
             items.push(item(Command::ZoomIn, "Zoom in", "zoom-in", self.zoom.target < ZOOM_MAX - 1e-6, 1));
         }
         items.push(item(Command::Fit, "Fit", "maximize", !self.cards.is_empty(), 1));
-        if self.touch {
-            let cut = item(Command::Tool { tool: Tool::Cut }, "Cut connections", "scissors", true, 2);
-            items.push(ToolbarItem { selected: Some(self.tool == Tool::Cut), ..cut });
-        }
         items.push(item(Command::Undo, "Undo", "undo-2", !self.undo.is_empty(), 3));
         items.push(item(Command::Redo, "Redo", "redo-2", !self.redo.is_empty(), 3));
         let link = self.selected_link.as_ref().filter(|_| self.gesture.is_none()).and_then(|(a, b)| {

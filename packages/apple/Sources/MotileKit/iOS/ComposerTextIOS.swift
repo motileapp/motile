@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 struct ComposerTextView: UIViewRepresentable {
     static let font = UIFont.ui(.md)
     static let verticalInset: CGFloat = 8
+    static let horizontalInset: CGFloat = 2
     /// One line: a phone has no room to spare, and the composer grows with what is typed.
     static let minimumHeight = height(of: 1, in: font)
     static let maximumHeight: CGFloat = 180
@@ -56,7 +57,7 @@ struct ComposerTextView: UIViewRepresentable {
         view.tintColor = Theme.primary
         view.backgroundColor = .clear
         view.textContainerInset = UIEdgeInsets(top: Self.verticalInset, left: 0, bottom: Self.verticalInset, right: 0)
-        view.textContainer.lineFragmentPadding = 2
+        view.textContainer.lineFragmentPadding = Self.horizontalInset
         view.showsVerticalScrollIndicator = false
         view.onSubmit = onSubmit
         view.onFiles = onFiles

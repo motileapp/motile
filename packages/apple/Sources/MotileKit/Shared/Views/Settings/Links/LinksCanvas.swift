@@ -22,7 +22,7 @@ struct LinksCanvas: View {
     var cellRadius: ((CGFloat) -> Void)?
 
     static let toolbarGap: CGFloat = 12
-    private static var toolbarRoom: CGFloat { ControlSize.large.height + toolbarGap * 2 }
+    private static var toolbarRoom: CGFloat { LinksToolbar.height + toolbarGap * 2 }
     /// Where the controls over the canvas are measured, the canvas's own points.
     static let space = "linksCanvas"
 
@@ -187,9 +187,26 @@ extension LinksCanvasHost: UIViewRepresentable {
 #endif
 
 /// The bar floating at the bottom of the canvas: its groups of buttons and toggles, a line between them.
+/// On a phone it is as tall as the composer, with buttons and symbols for fingers.
 private struct LinksToolbar: View {
+    #if os(iOS)
+    static let height = floatingHeight
+    private static let size = ControlSize.large
+    private static let symbol: IconSize? = .lg
+    #else
+    static let height = ControlSize.large.height
+    private static let size = PillButton.size
+    private static let symbol: IconSize? = nil
+    #endif
+
     let items: [LinksFrame.Item]
     let model: LinksCanvasModel
+
+    /// Each button's room out to the bar's edges; toward a neighbour it has none, so that the two touch.
+    private static func margin(first: Bool, last: Bool) -> EdgeInsets {
+        let room = (height - size.height) / 2
+        return EdgeInsets(top: room, leading: first ? room : 0, bottom: room, trailing: last ? room : 0)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -198,19 +215,19 @@ private struct LinksToolbar: View {
                 if index > 0 && items[index - 1].group != item.group {
                     Rectangle()
                         .fill(Color.themePopoverAccentStronger)
-                        .frame(width: 1, height: PillButton.size.height / 2)
+                        .frame(width: 1, height: Self.size.height / 2)
                         .padding(.horizontal, 4)
                 }
                 ActionButton(
-                    icon: Symbol(lucide: item.symbol) ?? .circle, help: item.title, variant: .ghost, size: PillButton.size,
-                    selected: item.selected == true, round: true, margin: PillButton.margin(first: index == 0, last: index == items.count - 1)
+                    icon: Symbol(lucide: item.symbol) ?? .circle, help: item.title, variant: .ghost, size: Self.size, symbolSize: Self.symbol,
+                    selected: item.selected == true, round: true, margin: Self.margin(first: index == 0, last: index == items.count - 1)
                 ) {
                     model.command(item.command)
                 }
                 .disabled(!item.enabled)
             }
         }
-        .frame(height: ControlSize.large.height)
+        .frame(height: Self.height)
         .floatingPill()
     }
 }

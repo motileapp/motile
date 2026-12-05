@@ -121,7 +121,7 @@ struct ServerStatsHeader: View {
         case .downloading(let progress):
             updating(progress)
         case .waiting:
-            Text("Installed, restarts once its agents finish")
+            Text("Update installed, restarts once agents finish")
                 .font(.ui(.xs))
                 .foregroundStyle(Color.themeMutedForeground)
         case .restarting:
