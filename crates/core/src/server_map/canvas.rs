@@ -168,6 +168,10 @@ pub const PILL_SIZE: f64 = 12.0;
 pub const PILL_HEIGHT: f64 = 28.0;
 const PILL_PADDING: f64 = 12.0;
 const ZONE_AWAY: f64 = 14.0;
+/// How far above a fingertip the pills stay while a line is drawn by touch, and how far below each
+/// it still takes the finger, in view points.
+const FINGER: f64 = 48.0;
+const PILL_REACH: f64 = 32.0;
 
 /// A tip's text size, padding and height as the clients draw it, and how far from the pointer it
 /// starts, in view points.
@@ -323,18 +327,19 @@ pub enum Hit {
 }
 
 /// Where a snapped line's two pills go, in world points.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct DropPills {
     pub one_way: Rect,
     pub both_ways: Rect,
 }
 
 /// Where a line being drawn snaps: a card's body or its "One way" pill, which link the sources to
-/// it alone, or its "Both ways" pill.
+/// it alone, or its "Both ways" pill. The pills stay where they were placed as the line snapped.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Target {
     pub card: String,
     pub both: bool,
+    pub pills: DropPills,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -379,6 +384,7 @@ pub enum Gesture {
         pointer: Point,
         end: Spring2,
         target: Option<Target>,
+        touch: bool,
     },
     /// The `input` end (or output end) of the line `dir` follows the pointer.
     Reconnect {
@@ -1435,18 +1441,62 @@ impl Canvas {
             .map(|(_, card)| card.server.id.clone())
     }
 
-    /// Where the "One way" and "Both ways" pills go, side by side, while a line from `source` snaps
-    /// to `target`: beside the line's end on the side it comes in by, along that side either way,
-    /// further out as needed. The first place that overlaps neither the line, a card nor the view's
-    /// edge; else the first.
-    pub fn drop_pills(&self, source: &Card, target: &Card) -> DropPills {
+    /// Where the "One way" and "Both ways" pills go while a line from `source` snaps to `target`:
+    /// side by side above the card, centred on it, further aside as needed; else one over the other
+    /// beside its top; else beside the line's end. Drawn by touch, they stay above the `finger` too,
+    /// so the hand doesn't hide them. The first place that overlaps neither the line, a card nor the
+    /// view's edge; else the first.
+    pub fn drop_pills(&self, source: &Card, target: &Card, finger: Option<Point>) -> DropPills {
         let width = |words: &str| PILL_SIZE + LABEL_ICON_GAP + text::width(words, PILL_SIZE, true) + 2.0 * PILL_PADDING;
         let (one, both) = (width(ONE_WAY), width(BOTH_WAYS));
         let line = self.route_between(source, target);
+        let rect = target.shape(0.0).rect();
+        let lift = finger.map_or(f64::INFINITY, |finger| finger.y - FINGER / self.zoom.value);
+        let bottom = (rect.y0 - ZONE_AWAY).min(lift);
+        let pair = one + PILL_GAP + both;
+        let row = |shift: f64| {
+            let left = rect.center().x + shift - pair / 2.0;
+            DropPills {
+                one_way: Rect::new(left, bottom - PILL_HEIGHT, left + one, bottom),
+                both_ways: Rect::new(left + pair - both, bottom - PILL_HEIGHT, left + pair, bottom),
+            }
+        };
+        let top = rect.y0.min(lift - 2.0 * PILL_HEIGHT - PILL_GAP);
+        let stack = |sign: f64| {
+            let edge = if sign < 0.0 { rect.x0 - ZONE_AWAY } else { rect.x1 + ZONE_AWAY };
+            let pill = |width: f64, y: f64| match sign < 0.0 {
+                true => Rect::new(edge - width, y, edge, y + PILL_HEIGHT),
+                false => Rect::new(edge, y, edge + width, y + PILL_HEIGHT),
+            };
+            DropPills { one_way: pill(one, top), both_ways: pill(both, top + PILL_HEIGHT + PILL_GAP) }
+        };
+        let nearer = if finger.unwrap_or(line.end()).x < rect.center().x { -1.0 } else { 1.0 };
+        let shifts =
+            std::iter::once(0.0).chain((1..9).flat_map(|step| [1.0, -1.0].map(|sign| sign * step as f64 * 24.0)));
+        let above = shifts.map(row).chain([stack(nearer), stack(-nearer)]);
+        let candidates: Vec<DropPills> = above.chain(self.beside_line(&line, source, target, one, both)).collect();
+        let area = self.area();
+        let clear = |zone: &Rect| {
+            let (a, b) = (self.view_of(zone.origin()), self.view_of(Point::new(zone.x1, zone.y1)));
+            let inside = a.x >= area.x0 && a.y >= area.y0 && b.x <= area.x1 && b.y <= area.y1;
+            let off_cards = self.cards.iter().all(|card| card.shape(2.0).rect().intersect(*zone).area() <= 0.0);
+            inside && off_cards && !line.passes_through(&zone.inflate(4.0, 4.0).to_rounded_rect(0.0))
+        };
+        let fits = |pills: &&DropPills| clear(&pills.one_way) && clear(&pills.both_ways);
+        let above_finger = |pills: &&DropPills| pills.one_way.y1.max(pills.both_ways.y1) <= lift;
+        candidates
+            .iter()
+            .find(|pills| fits(pills) && above_finger(pills))
+            .or_else(|| candidates.iter().find(fits))
+            .copied()
+            .unwrap_or(row(0.0))
+    }
+
+    /// The pills `one` and `both` wide beside the end of `line` on the side it comes into `target`
+    /// by, along that side either way, further out each time, then one on either side of it.
+    fn beside_line(&self, line: &Route, source: &Card, target: &Card, one: f64, both: f64) -> Vec<DropPills> {
         let (_, side) = route::facing(source.shape(0.0).rect(), target.shape(0.0).rect());
         let (end, out) = (line.end(), side.out());
-        // A pill `width` wide beside the line's end, `step` further along the side, before (-1) or
-        // after (1) the line.
         let beside = |width: f64, step: i32, sign: f64| {
             let along = sign * (LANE + ZONE_AWAY + step as f64 * 24.0);
             let size = Vec2::new(width, PILL_HEIGHT);
@@ -1456,7 +1506,7 @@ impl Canvas {
             };
             Rect::from_center_size(center, size.to_size())
         };
-        let side_by_side = (0..4).flat_map(|step| [1.0, -1.0].map(move |sign| (step, sign))).map(|(step, sign)| {
+        let along = (0..4).flat_map(|step| [1.0, -1.0].map(move |sign| (step, sign))).map(|(step, sign)| {
             let pair = beside(one + PILL_GAP + both, step, sign);
             match side.across() {
                 true => DropPills {
@@ -1469,35 +1519,52 @@ impl Canvas {
                 },
             }
         });
-        let either_side = DropPills { one_way: beside(one, 0, -1.0), both_ways: beside(both, 0, 1.0) };
-        let area = self.area();
-        let clear = |zone: &Rect| {
-            let (a, b) = (self.view_of(zone.origin()), self.view_of(Point::new(zone.x1, zone.y1)));
-            let inside = a.x >= area.x0 && a.y >= area.y0 && b.x <= area.x1 && b.y <= area.y1;
-            let off_cards = self.cards.iter().all(|card| card.shape(2.0).rect().intersect(*zone).area() <= 0.0);
-            inside && off_cards && !line.passes_through(&zone.inflate(4.0, 4.0).to_rounded_rect(0.0))
-        };
-        side_by_side
-            .chain([either_side])
-            .find(|pills| clear(&pills.one_way) && clear(&pills.both_ways))
-            .unwrap_or(either_side)
+        along.chain([DropPills { one_way: beside(one, 0, -1.0), both_ways: beside(both, 0, 1.0) }]).collect()
+    }
+
+    /// Which of `pills` the pointer at `world` is on: "Both ways" or not. By touch each also reaches
+    /// a fingertip below it, so it lights up before the finger covers it.
+    fn pill_at(&self, pills: &DropPills, world: Point, touch: bool) -> Option<bool> {
+        let below = if touch { PILL_REACH / self.zoom.value } else { 0.0 };
+        let ways = [(pills.one_way, false), (pills.both_ways, true)];
+        let on =
+            |pill: Rect, below: f64| Rect::new(pill.x0, pill.y0, pill.x1, pill.y1 + below).inflate(PILL_GAP / 2.0, 4.0);
+        let exact = ways.iter().find(|(pill, _)| on(*pill, 0.0).contains(world));
+        exact.or_else(|| ways.iter().find(|(pill, _)| on(*pill, below).contains(world))).map(|(_, both)| *both)
     }
 
     /// Where a line drawn from `sources` snaps at `world`: the current target's pill while it is on
-    /// one, else a card's body, one way.
-    fn connect_target(&self, world: Point, sources: &[String], current: Option<&Target>) -> Option<Target> {
-        let source = sources.first().and_then(|id| self.card(id));
-        if let (Some(source), Some(current)) = (source, current)
+    /// one, else a card's body, one way. The current target holds on the way from its card to its
+    /// pills.
+    fn connect_target(
+        &self,
+        world: Point,
+        sources: &[String],
+        current: Option<&Target>,
+        touch: bool,
+    ) -> Option<Target> {
+        let snapped = self.snap_target(world, sources);
+        if let Some(current) = current
             && let Some(card) = self.card(&current.card)
         {
-            let pills = self.drop_pills(source, card);
-            for (pill, both) in [(pills.one_way, false), (pills.both_ways, true)] {
-                if pill.inflate(PILL_GAP / 2.0, 4.0).contains(world) {
-                    return Some(Target { card: current.card.clone(), both });
-                }
+            let pills = current.pills;
+            if let Some(both) = self.pill_at(&pills, world, touch) {
+                return Some(Target { both, ..current.clone() });
+            }
+            let reach = card.shape(0.0).rect().union(pills.one_way).union(pills.both_ways);
+            let holds = match &snapped {
+                Some(id) => *id == current.card,
+                None => reach.contains(world),
+            };
+            if holds {
+                return Some(Target { both: false, ..current.clone() });
             }
         }
-        self.snap_target(world, sources).map(|card| Target { card, both: false })
+        let (Some(source), Some(id)) = (sources.first().and_then(|id| self.card(id)), snapped) else {
+            return None;
+        };
+        let pills = self.drop_pills(source, self.card(&id)?, touch.then_some(world));
+        Some(Target { card: id, both: false, pills })
     }
 
     // Pointer.
@@ -1559,8 +1626,8 @@ impl Canvas {
                 let end = Spring2::new(world, spring::FOLLOW);
                 Gesture::Reconnect { dir, input, start: view, moved: false, pointer: world, end, target: None }
             }
-            Hit::Handle { card } => self.connect_from(&card, world),
-            Hit::Card(id) if modifiers.alt && !touch && self.linkable(&id) => self.connect_from(&id, world),
+            Hit::Handle { card } => self.connect_from(&card, world, touch),
+            Hit::Card(id) if modifiers.alt && !touch && self.linkable(&id) => self.connect_from(&id, world, false),
             Hit::Card(id) => {
                 Gesture::Press { pressed: Pressed::Card(id), start: view, at: self.time, touch, shift: modifiers.shift }
             }
@@ -1586,13 +1653,13 @@ impl Canvas {
         });
     }
 
-    fn connect_from(&mut self, id: &str, world: Point) -> Gesture {
+    fn connect_from(&mut self, id: &str, world: Point, touch: bool) -> Gesture {
         self.selected_link = None;
         let mut sources = vec![id.to_owned()];
         if self.selected.contains(id) && self.selected.len() > 1 {
             sources.extend(self.selected.iter().filter(|other| *other != id && self.linkable(other)).cloned());
         }
-        Gesture::Connect { sources, pointer: world, end: Spring2::new(world, spring::FOLLOW), target: None }
+        Gesture::Connect { sources, pointer: world, end: Spring2::new(world, spring::FOLLOW), target: None, touch }
     }
 
     fn drag(&mut self, view: Point) {
@@ -1645,13 +1712,13 @@ impl Canvas {
                 }
                 Gesture::Marquee { start, current: world, base }
             }
-            Gesture::Connect { sources, mut end, target, .. } => {
-                let next = self.connect_target(world, &sources, target.as_ref());
+            Gesture::Connect { sources, mut end, target, touch, .. } => {
+                let next = self.connect_target(world, &sources, target.as_ref(), touch);
                 if next.is_some() && next != target {
                     self.out.haptic = Some(Haptic::Snap);
                 }
                 end.to(world);
-                Gesture::Connect { sources, pointer: world, end, target: next }
+                Gesture::Connect { sources, pointer: world, end, target: next, touch }
             }
             Gesture::Reconnect { dir, input, start, moved, mut end, target, .. } => {
                 let moved = moved || (view - start).hypot() > SLOP;
@@ -1712,10 +1779,10 @@ impl Canvas {
                     self.record(before);
                 }
             }
-            Gesture::Connect { sources, target: Some(Target { card, both: false }), .. } => {
+            Gesture::Connect { sources, target: Some(Target { card, both: false, .. }), .. } => {
                 self.link_one_way(&sources, &card);
             }
-            Gesture::Connect { sources, target: Some(Target { card, both: true }), .. } => {
+            Gesture::Connect { sources, target: Some(Target { card, both: true, .. }), .. } => {
                 self.link(&sources, &card);
             }
             Gesture::Connect { sources, end, .. } => self.retract_to(sources, end),
@@ -1792,8 +1859,7 @@ impl Canvas {
             _ => Vec::new(),
         };
         let ringed = match (&self.gesture, &self.keyboard) {
-            (Some(Gesture::Connect { target: Some(Target { card, both: false }), .. }), _) => Some(card.clone()),
-            (Some(Gesture::Connect { .. }), _) => None,
+            (Some(Gesture::Connect { target, .. }), _) => target.as_ref().map(|target| target.card.clone()),
             (Some(Gesture::Reconnect { target, .. }), _) => target.clone(),
             (_, Some(KeyLink { to, .. })) => to.clone(),
             _ => None,
@@ -2444,10 +2510,7 @@ impl Canvas {
                 actions: vec![other_way, Action { title: "Disconnect".to_owned(), command: remove }],
             });
         }
-        if let Some(Gesture::Connect { sources, target: Some(target), .. }) = &self.gesture
-            && let (Some(source), Some(card)) = (sources.first().and_then(|id| self.card(id)), self.card(&target.card))
-        {
-            let pills = self.drop_pills(source, card);
+        if let Some(Gesture::Connect { target: Some(Target { pills, .. }), .. }) = &self.gesture {
             for (id, label, pill) in [("one_way", ONE_WAY, pills.one_way), ("both_ways", BOTH_WAYS, pills.both_ways)] {
                 let (id, label, value) = (id.to_owned(), label.to_owned(), String::new());
                 elements.push(Element { id, label, value, frame: frame(pill), actions: Vec::new() });
