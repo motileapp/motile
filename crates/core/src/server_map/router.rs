@@ -1,5 +1,6 @@
 //! Routing every link at once: each connection's candidate routes are scored on bends, length,
-//! crossings and running beside others, and the cheapest set is kept.
+//! crossings, running beside others and growing the frame around them all, and the cheapest set is
+//! kept.
 
 use std::collections::BTreeMap;
 
@@ -29,6 +30,9 @@ const CROWD: f64 = 10.0;
 /// What a straight run between aligned cards saves, so that it stays the first choice.
 const STRAIGHT: f64 = 30.0;
 const FULL: f64 = 300.0;
+/// What each point a route grows the frame around the cards and the other routes by costs, so that
+/// crossing another beats a wide way round the outside.
+const FRAME: f64 = 4.0;
 /// The most candidates a connection keeps, the cheapest by themselves.
 const KEEP: usize = 48;
 const PASSES: usize = 6;
@@ -217,6 +221,11 @@ fn near(a: Rect, b: Rect, reach: f64) -> bool {
     a.x0 - reach <= b.x1 && b.x0 <= a.x1 + reach && a.y0 - reach <= b.y1 && b.y0 <= a.y1 + reach
 }
 
+/// Half the way around `rect`.
+fn girth(rect: Rect) -> f64 {
+    rect.width() + rect.height()
+}
+
 /// How many connections a side of `card` holds at most: two-way ones `PORT_GAP` apart.
 fn holds(card: Rect, side: Side) -> usize {
     let (low, high) = route::span(card, side);
@@ -226,6 +235,7 @@ fn holds(card: Rect, side: Side) -> usize {
 
 /// The route of each connection: the one that, with the others', costs least.
 pub fn route_all(cards: &[Rect], connections: &[Connection]) -> Vec<Choice> {
+    let bounds = cards.iter().copied().reduce(|a, b| a.union(b)).unwrap_or_default();
     let options: Vec<Vec<Candidate>> = connections.iter().map(|connection| candidates(cards, connection)).collect();
     let ends = |index: usize, choice: &Choice| [(connections[index].a, choice.from), (connections[index].b, choice.to)];
     let costs = |index: usize, picked: &[Option<usize>]| -> Vec<f64> {
@@ -235,6 +245,7 @@ pub fn route_all(cards: &[Rect], connections: &[Connection]) -> Vec<Choice> {
             .filter(|(other, _)| *other != index)
             .filter_map(|(other, pick)| Some((&options[other][(*pick)?], other)))
             .collect();
+        let frame = others.iter().map(|(chosen, _)| chosen.bounds).fold(bounds, |frame, other| frame.union(other));
         let mut held: BTreeMap<(usize, Side), usize> = BTreeMap::new();
         for (chosen, other) in &others {
             for side in ends(*other, &chosen.choice) {
@@ -245,7 +256,7 @@ pub fn route_all(cards: &[Rect], connections: &[Connection]) -> Vec<Choice> {
             .iter()
             .map(|option| {
                 let here = ends(index, &option.choice);
-                let mut cost = option.cost;
+                let mut cost = option.cost + FRAME * (girth(frame.union(option.bounds)) - girth(frame));
                 for (chosen, other) in &others {
                     let reach = NEAR + connections[index].width + connections[*other].width;
                     if near(option.bounds, chosen.bounds, reach) {
