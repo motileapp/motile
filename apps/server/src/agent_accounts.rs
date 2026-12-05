@@ -110,6 +110,18 @@ pub fn with_gateway(mut accounts: Vec<AgentAccount>, gateway: Option<(&Path, &[G
     accounts
 }
 
+/// Whether the account is the CLI's usual one, as the server started with it.
+pub fn is_usual(account: &AgentAccount) -> bool {
+    account.id == usual_id(account.agent) && account.folder.is_empty() && account.variables.is_empty()
+}
+
+/// The accounts without the usual ones in `signed_out`, which no one signed in to, as the gateway
+/// serves their agents instead.
+pub fn without_signed_out_usual(mut accounts: Vec<AgentAccount>, signed_out: &[String]) -> Vec<AgentAccount> {
+    accounts.retain(|account| !is_usual(account) || !signed_out.contains(&account.id));
+    accounts
+}
+
 /// The accounts kept in the settings, with the usual one for an agent that has none.
 pub fn with_every_agent(mut kept: Vec<AgentAccount>) -> Vec<AgentAccount> {
     for agent in [Agent::Claude, Agent::Codex] {
@@ -448,6 +460,18 @@ mod tests {
             ids(&with_gateway(accounts, Some((folder, &pool[..1])))),
             ["claude", "codex", "gateway-claude", "gateway-claude:org-1", "gateway-codex"]
         );
+    }
+
+    #[test]
+    fn a_usual_account_no_one_signed_in_to_makes_way_for_the_gateway() {
+        let folder = Path::new("/data/gateway");
+        let moved = account("codex", Agent::Codex, "Default", "~/.codex-elsewhere");
+        let accounts = with_gateway(with_every_agent(vec![moved]), Some((folder, &[])));
+        let signed_out = ["claude".to_string(), "codex".to_string()];
+        let accounts = without_signed_out_usual(accounts, &signed_out);
+        assert_eq!(ids(&accounts), ["codex", "gateway-claude", "gateway-codex"]);
+        assert_eq!(default_of(&accounts, Agent::Claude).id, "gateway-claude");
+        assert_eq!(ids(&with_gateway(accounts, None)), ["codex", "claude"]);
     }
 
     #[test]

@@ -682,6 +682,9 @@ impl Canvas {
         self.touch = touch.unwrap_or(self.touch);
         self.insets = insets.unwrap_or(self.insets);
         if let Some(servers) = servers {
+            if servers.iter().any(|server| self.card(&server.id).is_none()) {
+                self.fitted = true;
+            }
             self.set_servers(servers, map.as_ref());
             let ids: BTreeSet<String> = self.cards.iter().map(|card| card.server.id.clone()).collect();
             self.links.retain(|(a, b)| ids.contains(a) && ids.contains(b));
@@ -748,6 +751,15 @@ impl Canvas {
         let room = self.room();
         let zoom = (room.x / bounds.width()).min(room.y / bounds.height()).clamp(ZOOM_MIN, FIT_MAX);
         (area.center().to_vec2() - bounds.center().to_vec2() * zoom, zoom)
+    }
+
+    /// The canvas came on screen again: it fits its cards as when it opened.
+    pub fn shown(&mut self) {
+        if self.gesture.is_some() {
+            return;
+        }
+        self.fitted = true;
+        self.open_camera();
     }
 
     pub fn fit(&mut self, animated: bool) {
@@ -1090,6 +1102,18 @@ impl Canvas {
             self.selected_link = self.has(&to, &from).then_some((to, from));
         }
         true
+    }
+
+    /// Puts the first of `ids` with its top left corner on the grid, and the others as far with it.
+    fn snap_to_grid(&mut self, ids: &[String]) {
+        let Some(first) = ids.first().and_then(|id| self.card(id)) else { return };
+        let at = first.at.target();
+        let shift = on_grid(at, first.height()) - at;
+        for id in ids {
+            if let Some(card) = self.card_mut(id) {
+                card.at.set(card.at.target() + shift);
+            }
+        }
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -1594,12 +1618,9 @@ impl Canvas {
                 Gesture::Pan { last: view }
             }
             Gesture::Drag { ids, grabs, before, mut shake, .. } => {
-                let first = self.card(&ids[0]).map(|card| card.height()).unwrap_or(geometry::CARD_HEIGHT);
-                let raw = world + grabs[0];
-                let snapped = on_grid(raw, first) - raw;
                 for (id, grab) in ids.iter().zip(&grabs) {
                     if let Some(card) = self.card_mut(id) {
-                        card.at.to(world + *grab + snapped);
+                        card.at.set(world + *grab);
                     }
                 }
                 if self.shaken(&mut shake, view) && self.unlink_server(&ids[0].clone(), Some(Haptic::Cut)) {
@@ -1707,7 +1728,8 @@ impl Canvas {
                 self.selected.clear();
                 self.selected_link = None;
             }
-            Gesture::Drag { before, moved: true, .. } => {
+            Gesture::Drag { ids, before, moved: true, .. } => {
+                self.snap_to_grid(&ids);
                 let after = self.snapshot();
                 if after != before {
                     self.fitted = false;

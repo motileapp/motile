@@ -309,6 +309,12 @@ impl Store {
         }));
     }
 
+    /// Tells the servers that update themselves of the newest release, so they install it now.
+    pub fn tell_servers_of_release(&mut self) {
+        let Some(version) = self.updater.latest.clone() else { return };
+        self.send(Command::ReleaseFound { version });
+    }
+
     /// Opens the sidebar's servers on an update one of them needs: once for each release, or
     /// whenever the user looked for one.
     pub fn show_server_updates(&mut self, asked: bool) {

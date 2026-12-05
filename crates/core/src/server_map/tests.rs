@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
-use kurbo::Point;
+use kurbo::{Point, Vec2};
 use serde_json::{Value, json};
 
-use super::canvas::Canvas;
+use super::canvas::{Canvas, on_grid};
 use kurbo::Rect;
 
 use super::canvas::Canvas as Engine;
@@ -1926,4 +1926,52 @@ fn a_diagonal_link_crosses_another_rather_than_going_round_the_outside() {
     clear_of_cards(&board);
     let (beside, _) = clashes(&routed(&board));
     assert!(beside.is_empty(), "connections share a run: {beside:?}");
+}
+
+#[test]
+fn a_dragged_card_stays_under_the_pointer_and_lands_on_the_grid() {
+    let mut board = Board::standard();
+    let at = |board: &Board| board.with(|canvas| canvas.card("s").unwrap().at.value());
+    let start = at(&board);
+    board.pointer("down", start, json!({}));
+    board.pointer("move", start + Vec2::new(30.0, 7.0), json!({}));
+    assert_eq!(at(&board), start + Vec2::new(30.0, 7.0), "under the pointer at once, off the grid");
+
+    board.pointer("up", start + Vec2::new(30.0, 7.0), json!({}));
+    let landed = at(&board);
+    let height = board.with(|canvas| canvas.card("s").unwrap().height());
+    assert_eq!(landed, on_grid(landed, height));
+}
+
+fn in_view(board: &Board, id: &str) -> bool {
+    let (rect, size) = board.with(|canvas| (canvas.card(id).unwrap().shape(0.0).rect(), canvas.size));
+    let (a, b) = (board.view(Point::new(rect.x0, rect.y0)), board.view(Point::new(rect.x1, rect.y1)));
+    a.x >= 0.0 && a.y >= 0.0 && b.x <= size.x && b.y <= size.y
+}
+
+#[test]
+fn a_new_server_brings_the_canvas_back_to_every_card_after_it_was_zoomed() {
+    let mut board = Board::standard();
+    for _ in 0..6 {
+        board.command(json!({ "name": "zoom_in" }));
+    }
+    board.settle();
+    let mut four = servers();
+    four.as_array_mut().unwrap().push(json!({ "id": "n", "name": "new", "platform": "macos", "online": true }));
+    board.ask(json!({ "op": "update", "servers": four }));
+    board.settle();
+
+    assert!(["s", "w", "l", "n"].iter().all(|id| in_view(&board, id)));
+}
+
+#[test]
+fn shown_again_the_canvas_fits_its_cards() {
+    let mut board = Board::standard();
+    board.ask(json!({ "op": "scroll", "x": 400, "y": 300, "dx": 2000, "dy": 0 }));
+    board.settle();
+    assert!(!in_view(&board, "w"));
+
+    board.ask(json!({ "op": "shown" }));
+    board.settle();
+    assert!(["s", "w", "l"].iter().all(|id| in_view(&board, id)));
 }
