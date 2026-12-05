@@ -36,6 +36,7 @@ function SignIn() {
         </div>
         <div className="flex flex-col gap-3">
           <Button
+            variant="foreground"
             size="lg"
             nativeButton={false}
             render={<a href="/auth/start" />}
