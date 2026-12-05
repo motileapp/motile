@@ -13,11 +13,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
@@ -47,7 +49,11 @@ import kotlin.math.roundToInt
 fun ServerStatsHeader(server: Server, modifier: Modifier = Modifier) {
     val store = LocalStore.current
     val step = store.updateStep(server)
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val updating = step is ServerUpdateStep.Downloading || step == ServerUpdateStep.Waiting || step == ServerUpdateStep.Restarting
+    val line = with(LocalDensity.current) { rememberTextMeasurer().measure("0", Theme.uiDigits(rowText)).size.height.toDp() }
+    // Under the update's line, as much room as the uptime has above it, centred beside the button.
+    val bottom = if (updating) ((ControlSize.Regular.height - line) / 2).coerceAtLeast(0.dp) else 0.dp
+    Column(modifier.padding(bottom = bottom), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = ControlSize.Regular.height),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -88,7 +94,7 @@ private fun UpdateButton(server: Server, step: ServerUpdateStep) {
 private fun UpdateLine(step: ServerUpdateStep) {
     when (step) {
         is ServerUpdateStep.Downloading -> Updating(step.progress)
-        ServerUpdateStep.Waiting -> Text("Installed, restarts once its agents finish", size = TextSize.Xs, color = Theme.colors.mutedForeground)
+        ServerUpdateStep.Waiting -> Text("Update installed, restarts once agents finish", size = TextSize.Xs, color = Theme.colors.mutedForeground)
         ServerUpdateStep.Restarting -> Updating("Restarting")
         else -> Unit
     }

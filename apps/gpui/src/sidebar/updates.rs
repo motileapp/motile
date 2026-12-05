@@ -297,7 +297,7 @@ impl ServerUpdateStatus {
 /// How a server's update goes, under its uptime in its dropdown, and whether a spinner goes with it.
 pub fn update_note(update: &ServerUpdate) -> (String, bool) {
     if update.waiting && !update.restarting {
-        return ("Installed, restarts once its agents finish".into(), false);
+        return ("Update installed, restarts once agents finish".into(), false);
     }
     (progress(update), true)
 }

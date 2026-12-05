@@ -24,7 +24,7 @@ struct ServerStatsSheet: View {
             SettingsList {
                 Section {
                     ServerStatsHeader(server: server, named: false)
-                        .listRowInsets(Self.headerInsets)
+                        .listRowInsets(headerInsets)
                 }
                 Section {
                     ForEach(rows) { row in
@@ -49,12 +49,26 @@ struct ServerStatsSheet: View {
 
     private var rows: [ServerStats.Row] { store.stats(of: server.id)?.rows ?? [] }
 
+    /// Under the update's line, as much room as the uptime has above it, centred beside the button.
+    private var headerInsets: EdgeInsets {
+        var insets = Self.headerInsets
+        switch store.updateStep(of: server) {
+        case .downloading, .waiting, .restarting: insets.bottom += max(0, (ControlSize.regular.height - bodyLine) / 2)
+        case .current, .offered: break
+        }
+        return insets
+    }
+
+    private var bodyLine: CGFloat {
+        (UIFont.preferredFont(forTextStyle: .body).lineHeight * displayScale).rounded(.up) / displayScale
+    }
+
     /// As tall as its list, known before it opens, so that it opens at its height instead of
     /// measuring the list and resizing to it.
     private var height: CGFloat {
-        let line = (UIFont.preferredFont(forTextStyle: .body).lineHeight * displayScale).rounded(.up) / displayScale
-        let header = ServerStatsHeader.height(store.updateStep(of: server), line: line) + Self.headerInsets.top + Self.headerInsets.bottom
-        let parts = rows.reduce(0) { $0 + ServerStatsRow.height(of: $1, line: line) + Self.rowInsets.top + Self.rowInsets.bottom }
+        let insets = headerInsets
+        let header = ServerStatsHeader.height(store.updateStep(of: server), line: bodyLine) + insets.top + insets.bottom
+        let parts = rows.reduce(0) { $0 + ServerStatsRow.height(of: $1, line: bodyLine) + Self.rowInsets.top + Self.rowInsets.bottom }
         return Self.barHeight + 2 * Self.listMargin + header + Self.sectionGap + parts
     }
 }

@@ -68,6 +68,8 @@ import app.motile.core.LinksFrame
 import app.motile.core.json
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
+import app.motile.theme.floatingHeight
+import app.motile.theme.IconSize
 import app.motile.theme.LocalDark
 import app.motile.theme.LocalPalette
 import app.motile.theme.Radius
@@ -84,7 +86,6 @@ import app.motile.ui.MenuBuilder
 import app.motile.ui.MenuPopup
 import app.motile.ui.Segmented
 import app.motile.ui.Text
-import app.motile.ui.ToolbarButton
 import app.motile.ui.floatingSurface
 import app.motile.ui.rememberMenuState
 import kotlin.math.hypot
@@ -353,22 +354,32 @@ private fun MenuBuilder.menuItems(items: List<LinksFrame.MenuItem>, canvas: Link
     }
 }
 
+/** How tall the bar floating at the bottom of the full-screen canvas is: the composer's height, for fingers. */
+val LINKS_TOOLBAR_HEIGHT = floatingHeight
+/** Each toolbar button's room out to the bar's edges; toward a neighbour it has none, so that the two touch. */
+private val TOOLBAR_ROOM = (LINKS_TOOLBAR_HEIGHT - ControlSize.Large.height) / 2
+
 /** The bar floating at the bottom of the full-screen canvas: its buttons and toggles in groups, a line between groups. It scrolls where the screen is narrower. */
 @Composable
 fun LinksToolbar(items: List<LinksFrame.ToolbarItem>, canvas: LinksCanvas, modifier: Modifier = Modifier) {
     if (items.isEmpty()) return
     val palette = LocalPalette.current
     Row(
-        modifier.floatingSurface(CircleShape).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+        modifier.floatingSurface(CircleShape).horizontalScroll(rememberScrollState()).height(LINKS_TOOLBAR_HEIGHT),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items.forEachIndexed { index, item ->
             if (index > 0 && items[index - 1].group != item.group) {
-                Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(20.dp).background(palette.popoverAccentStronger))
+                Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(ControlSize.Large.height / 2).background(palette.popoverAccentStronger))
             }
+            val margin = PaddingValues(
+                start = if (index == 0) TOOLBAR_ROOM else 0.dp, top = TOOLBAR_ROOM,
+                end = if (index == items.lastIndex) TOOLBAR_ROOM else 0.dp, bottom = TOOLBAR_ROOM,
+            )
             ActionButton(
                 icon = Symbol.lucide(item.symbol) ?: Symbol.Circle, help = item.title, variant = ButtonVariant.Ghost,
-                selected = item.selected == true, disabled = !item.enabled, margin = PaddingValues(ToolbarButton.margin),
+                size = ControlSize.Large, symbolSize = IconSize.Lg,
+                selected = item.selected == true, disabled = !item.enabled, margin = margin,
                 modifier = Modifier.semantics { item.selected?.let { stateDescription = if (it) "On" else "Off" } },
             ) { canvas.command(item.command) }
         }

@@ -90,6 +90,7 @@ object ComposerText {
     /** Seventeen, as iOS's composer, with lines a chip fits on. */
     val style = Theme.ui(TextSize.Lg).copy(lineHeight = scaled(19f).sp)
     val verticalInset = 8.dp
+    val horizontalInset = 2.dp
     /** One line: a phone has no room to spare, and the composer grows with what is typed. */
     val minimumHeight = scaled(19f).dp + verticalInset * 2
     val maximumHeight = 180.dp
@@ -325,7 +326,7 @@ fun ComposerTextField(model: ComposerTextModel, placeholder: String, focusReques
         cursorBrush = SolidColor(palette.primary),
         scrollState = scroll,
         decorator = { field ->
-            Box(Modifier.padding(horizontal = 2.dp, vertical = ComposerText.verticalInset)) {
+            Box(Modifier.padding(horizontal = ComposerText.horizontalInset, vertical = ComposerText.verticalInset)) {
                 if (model.state.text.isEmpty()) Text(placeholder, style = style, color = palette.mutedStrongerForeground, maxLines = 1)
                 Box(Modifier.clipToBounds().drawBehind { drawChips(model, layout[0]?.invoke(), scroll, palette, dark) }) { field() }
             }
