@@ -910,7 +910,8 @@ final class ToolRowView: RowView {
         switch row.kind {
         case .tool(let tool):
             icon.show(tool.symbol, size: Self.iconSize)
-            running = tool.status == .running
+            // A call whose server is out of reach has no start: it may not run anymore.
+            running = tool.status == .running && tool.startedAt != nil
             startedAt = tool.startedAt
             if tool.asked.isEmpty {
                 setTitle(tool.verb, target: tool.target, failed: tool.status == .failed)
@@ -2188,7 +2189,7 @@ final class WorkingView: FlippedView {
         shine.sweeps = activity.running && asking == nil
         timer?.invalidate()
         timer = nil
-        guard activity.running, asking == nil else {
+        guard activity.running, !activity.outOfReach, asking == nil else {
             if activity.running, let asking { show(asking.waiting) }
             return
         }

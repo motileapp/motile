@@ -340,10 +340,8 @@ impl CommandPanel {
         };
         let lower = query.to_lowercase();
         let matches = |item: &Item| {
-            query.is_empty()
-                || item.placeholder_lines > 0
-                || item.title.to_lowercase().contains(&lower)
-                || item.detail.to_lowercase().contains(&lower)
+            let text = format!("{} {}", item.title, item.detail).to_lowercase();
+            item.placeholder_lines > 0 || lower.split_whitespace().all(|word| text.contains(word))
         };
         let mut index = 0;
         sections
@@ -759,6 +757,8 @@ impl CommandPanel {
                     "archived".to_string()
                 } else if thread.section == motile_core::api::Section::Snoozed {
                     "snoozed".to_string()
+                } else if thread.out_of_reach && thread.unfinished() {
+                    "offline".to_string()
                 } else if let Some(ask) = thread.waits_for() {
                     ask_phrase(ask).into()
                 } else if thread.working() {

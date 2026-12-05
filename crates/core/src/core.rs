@@ -369,6 +369,8 @@ struct Server {
     away_since: Option<Instant>,
     /// When the connection to the server was lost, in seconds since the epoch, while it is.
     lost_at: Option<f64>,
+    /// The client failed to reach it and hasn't since: its threads show how they last were.
+    out_of_reach: bool,
     info: Option<ServerInfo>,
     /// What its agents' accounts had used when it last said, and when that was.
     limits: Vec<AgentLimits>,
@@ -1637,7 +1639,7 @@ impl Core {
                 .map(|cached| {
                     let children = children_of(&threads, &cached.thread.id);
                     let moved = Moved::of(&cached.thread, |id| self.server_name(id));
-                    view_of(&server_id, &cached.thread, cached.seen_at, children, moved)
+                    view_of(&server_id, &cached.thread, cached.seen_at, children, moved, false)
                 })
                 .collect();
             self.servers.push(Server {
@@ -1647,6 +1649,7 @@ impl Core {
                 status: Status::default(),
                 away_since: Some(Instant::now()),
                 lost_at: self.cache.kept(&seen_key(&server_id)),
+                out_of_reach: false,
                 info: self.cache.server_info(&server_id),
                 limits_read_at: self.limits_read(&server_id).map(|(at, _)| at),
                 limits: self.limits_read(&server_id).map(|(_, limits)| limits).unwrap_or_default(),
@@ -2564,10 +2567,11 @@ impl Core {
     }
 
     fn thread_view(&self, server_id: &str, thread: &Thread) -> ThreadView {
-        let threads = self.servers.iter().find(|server| server.device.public_key == server_id);
-        let children = threads.and_then(|server| children_of(&server.threads, &thread.id));
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        let children = server.and_then(|server| children_of(&server.threads, &thread.id));
         let moved = Moved::of(thread, |id| self.server_name(id));
-        let view = view_of(server_id, thread, self.cache.seen_at(&thread.id), children, moved);
+        let out_of_reach = server.is_some_and(|server| server.out_of_reach);
+        let view = view_of(server_id, thread, self.cache.seen_at(&thread.id), children, moved, out_of_reach);
         ThreadView { deleting: self.deleting.contains(&thread.id), ..view }
     }
 
@@ -3082,11 +3086,21 @@ impl Core {
                     (State::Connected, _) => Some(now()),
                     _ => server.lost_at,
                 };
+                let out_of_reach = match status.state {
+                    State::Connected => false,
+                    State::Connecting => server.out_of_reach,
+                    State::Disconnected | State::Off | State::Refused => true,
+                };
+                let reach_changed = server.out_of_reach != out_of_reach;
+                server.out_of_reach = out_of_reach;
                 server.status = status;
                 if changed {
                     self.cache.keep(&seen_key(server_id), &now());
                 }
                 self.emit_servers();
+                if reach_changed {
+                    self.reach_changed(server_id);
+                }
                 if connected {
                     self.send_outbox();
                     self.send_engaged();
@@ -3326,7 +3340,7 @@ impl Core {
                     open.unsaved.clear();
                 }
                 self.cache.set_activity(thread_id, &activity);
-                let (queued, event) = activity_changed(thread_id, &mut open.transcript, activity);
+                let (queued, event) = activity_changed(thread_id, &mut open.transcript, activity, false);
                 self.carry_out(thread_id, cleared);
                 if reset {
                     self.cache.clear_items(thread_id);
@@ -3446,7 +3460,7 @@ impl Core {
             Message::Activity { activity } => {
                 let settled = if activity.running { None } else { open.transcript.end_streaming() };
                 self.cache.set_activity(thread_id, &activity);
-                let (queued, event) = activity_changed(thread_id, &mut open.transcript, activity);
+                let (queued, event) = activity_changed(thread_id, &mut open.transcript, activity, false);
                 if let Some(settled) = settled {
                     self.emit_rows(thread_id, false, settled);
                 }
@@ -6067,6 +6081,34 @@ impl Core {
         }
     }
 
+    fn out_of_reach(&self, server_id: &str) -> bool {
+        self.servers.iter().any(|server| server.device.public_key == server_id && server.out_of_reach)
+    }
+
+    /// Tells the client how the server's threads last were, or that they are current again.
+    fn reach_changed(&mut self, server_id: &str) {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else { return };
+        let out_of_reach = server.out_of_reach;
+        let views = server.threads.values().map(|thread| self.thread_view(server_id, thread)).collect();
+        self.emit(Event::Threads { server_id: server_id.to_string(), threads: views });
+        let open: Vec<(String, bool)> = self
+            .open
+            .iter()
+            .filter(|(_, open)| open.server_id == server_id)
+            .map(|(thread_id, open)| (thread_id.clone(), open.live))
+            .collect();
+        for (thread_id, streamed) in open {
+            let Some(activity) = self.last_activity(server_id, &thread_id, streamed) else { continue };
+            let Some(open) = self.open.get_mut(&thread_id) else { continue };
+            let frozen = open.transcript.freeze(out_of_reach);
+            let (queued, event) = activity_changed(&thread_id, &mut open.transcript, activity, out_of_reach);
+            for splice in [frozen, queued].into_iter().flatten() {
+                self.emit_rows(&thread_id, false, splice);
+            }
+            self.emit(event);
+        }
+    }
+
     /// What the agent was last seen doing, until the server says what it does now. `streamed` when
     /// the thread's stream is caught up, which then has the last word.
     fn last_activity(&self, server_id: &str, thread_id: &str, streamed: bool) -> Option<Activity> {
@@ -6083,10 +6125,12 @@ impl Core {
     /// first so that the client shows them with the rows, not a moment after.
     fn open_thread(&mut self, server_id: &str, thread_id: &str) -> Result<(), String> {
         let place = self.places.get(&(thread_id.to_string(), None)).map(|place| place.seq);
+        let out_of_reach = self.out_of_reach(server_id);
         if let Some(streamed) = self.open.get(thread_id).map(|open| open.live) {
             let activity = self.last_activity(server_id, thread_id, streamed);
             let open = self.open.get_mut(thread_id).ok_or("The thread closed.")?;
             open.left = None;
+            open.transcript.freeze(out_of_reach);
             if let Some(seq) = place {
                 load_back_to(&self.cache, thread_id, &mut open.transcript, &mut open.earlier, seq);
                 if let Some(earlier) = load_run_to(&self.cache, thread_id, &mut open.transcript, &open.held, seq) {
@@ -6094,7 +6138,8 @@ impl Core {
                 }
                 regap(open);
             }
-            let activity = activity.map(|activity| activity_changed(thread_id, &mut open.transcript, activity).1);
+            let activity =
+                activity.map(|activity| activity_changed(thread_id, &mut open.transcript, activity, out_of_reach).1);
             let rows = open.transcript.rows().to_vec();
             let agents = agents_event(thread_id, &open.agents, &open.threads, open.transcript.places());
             let live = open.live;
@@ -6135,6 +6180,7 @@ impl Core {
         transcript.set_places(places);
         transcript.set_agents(&agents, &threads);
         transcript.load(newest);
+        transcript.freeze(out_of_reach);
         let held = self.cache.held(thread_id);
         if let Some(seq) = place {
             load_back_to(&self.cache, thread_id, &mut transcript, &mut earlier, seq);
@@ -6145,7 +6191,7 @@ impl Core {
         if let (Some(first), Some(last)) = (transcript.first_seq(), transcript.last_seq()) {
             transcript.set_gaps(held.gaps(first, last));
         }
-        let activity = activity.map(|activity| activity_changed(thread_id, &mut transcript, activity).1);
+        let activity = activity.map(|activity| activity_changed(thread_id, &mut transcript, activity, out_of_reach).1);
         let rows = transcript.rows().to_vec();
         let open = OpenThread {
             server_id: server_id.to_string(),
@@ -6275,11 +6321,16 @@ fn transcript_of(event: &Event) -> Option<&str> {
 
 /// What the client is told when a thread's activity changes: the rows of the messages that wait
 /// for the agent, when those changed, and what the agent is doing.
-fn activity_changed(thread_id: &str, transcript: &mut Transcript, activity: Activity) -> (Option<Splice>, Event) {
+fn activity_changed(
+    thread_id: &str,
+    transcript: &mut Transcript,
+    activity: Activity,
+    out_of_reach: bool,
+) -> (Option<Splice>, Event) {
     let queued = transcript.set_queued(activity.queued.clone());
     let waiting = activity.approvals.iter().map(|approval| transcript.waiting(approval)).collect();
     let context = activity.context.map(limits::context_fill);
-    (queued, Event::Activity { thread_id: thread_id.to_string(), activity, waiting, context })
+    (queued, Event::Activity { thread_id: thread_id.to_string(), activity, waiting, context, out_of_reach })
 }
 
 /// Writes an image among a server's files where the client can read it, and answers with where
@@ -6584,13 +6635,15 @@ fn view_of(
     seen_at: Option<f64>,
     children: Option<Children>,
     moved: Option<Moved>,
+    out_of_reach: bool,
 ) -> ThreadView {
     ThreadView {
         moved,
+        out_of_reach,
         read_only: thread.moved_to.is_some(),
         unread: is_unread(thread, seen_at, children.as_ref()),
         woke: thread.woke_at.is_some() && (seen_at.is_none() || after_seen(thread.woke_at, seen_at)),
-        section: section_of(thread, children.as_ref()),
+        section: section_of(thread, children.as_ref(), out_of_reach),
         deleting: false,
         thread: thread.clone(),
         server_id: server_id.to_string(),
@@ -6614,13 +6667,17 @@ fn after_seen(at: Option<f64>, seen_at: Option<f64>) -> bool {
     matches!((at, seen_at), (Some(at), Some(seen)) if at > seen)
 }
 
-/// A thread that waits for the user stays among the active ones while its agents work.
-fn section_of(thread: &Thread, children: Option<&Children>) -> Section {
+/// A thread that waits for the user stays among the active ones while its agents work, and so
+/// does one whose server is out of reach, as no one knows whether it still works.
+fn section_of(thread: &Thread, children: Option<&Children>, out_of_reach: bool) -> Section {
     if thread.archived_at.is_some() {
         return Section::Archived;
     }
     if thread.snoozed_until.is_some() {
         return Section::Snoozed;
+    }
+    if out_of_reach {
+        return Section::Active;
     }
     let waits = thread.needs_approval || children.is_some_and(|children| !children.waiting.is_empty());
     let works = thread.running
@@ -6844,12 +6901,13 @@ mod tests {
 
         let working = children_of(&with(side_chat(true, false)), "lead").unwrap();
         assert_eq!((working.running, working.stop_question.as_deref(), working.side_chats_work), (0, None, true));
-        assert_eq!(section_of(&lead, Some(&working)), Section::Working);
+        assert_eq!(section_of(&lead, Some(&working), false), Section::Working);
+        assert_eq!(section_of(&lead, Some(&working), true), Section::Active);
         let waiting = children_of(&with(side_chat(false, true)), "lead").unwrap();
         assert_eq!(waiting.waiting.len(), 1);
-        assert_eq!(section_of(&lead, Some(&waiting)), Section::Active);
+        assert_eq!(section_of(&lead, Some(&waiting), false), Section::Active);
         let resting = children_of(&with(side_chat(false, false)), "lead").unwrap();
-        assert_eq!(section_of(&lead, Some(&resting)), Section::Active);
+        assert_eq!(section_of(&lead, Some(&resting), false), Section::Active);
     }
 
     #[test]

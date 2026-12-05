@@ -1141,6 +1141,11 @@ struct ThreadStatus: View {
                 symbol(.unlink)
             }
             .tooltip("Its server is unlinked, so this thread can only be read or continued on another server.")
+        } else if thread.outOfReach, thread.unfinished {
+            label("Offline", Color.themeMutedStrongerForeground) {
+                StateRing(tint: .themeMutedForeground)
+            }
+            .tooltip(OfflineStrip.detail)
         } else if let asking = thread.waitsFor {
             label(asking.word, Color.themeWarning) {
                 symbol(asking.symbol)

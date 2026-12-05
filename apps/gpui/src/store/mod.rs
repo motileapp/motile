@@ -945,15 +945,15 @@ impl Store {
                     });
                 }
             }
-            Event::Activity { thread_id, activity, waiting, context } => {
+            Event::Activity { thread_id, activity, waiting, context, out_of_reach } => {
                 if self.side_transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
-                    return self.apply_side_chat_activity(Activity::new(activity, waiting), context, cx);
+                    return self.apply_side_chat_activity(Activity::new(activity, waiting, out_of_reach), context, cx);
                 }
                 if self.transcript.read(cx).thread_id.as_deref() != Some(&thread_id) {
                     return;
                 }
                 self.context = context;
-                let activity = Activity::new(activity, waiting);
+                let activity = Activity::new(activity, waiting, out_of_reach);
                 if self.activity != activity {
                     self.activity = activity.clone();
                 }

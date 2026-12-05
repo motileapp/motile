@@ -653,7 +653,12 @@ pub struct ThreadInfo {
     pub moved: Option<Moved>,
     /// It went on on another server and is kept here to read.
     pub read_only: bool,
+    /// Its server is out of reach: this is how it was when the client last reached it.
+    pub out_of_reach: bool,
 }
+
+/// What a thread whose server is out of reach shows.
+pub const OFFLINE_DETAIL: &str = "This is the last known state.";
 
 impl From<ThreadView> for ThreadInfo {
     fn from(view: ThreadView) -> Self {
@@ -667,6 +672,7 @@ impl From<ThreadView> for ThreadInfo {
             children: view.children,
             moved: view.moved,
             read_only: view.read_only,
+            out_of_reach: view.out_of_reach,
         }
     }
 }
@@ -729,7 +735,11 @@ impl ThreadInfo {
 
     /// The section it is listed in once it is neither archived nor snoozed.
     pub fn awake_section(&self) -> Section {
-        if self.unfinished() && self.waits_for().is_none() { Section::Working } else { Section::Active }
+        if self.unfinished() && self.waits_for().is_none() && !self.out_of_reach {
+            Section::Working
+        } else {
+            Section::Active
+        }
     }
 
     /// What its list is in order of, the highest first: when it was archived, how soon it wakes,
@@ -865,11 +875,14 @@ pub struct Activity {
     pub approvals: Vec<Waiting>,
     /// The messages that wait for the agent to take them.
     pub queued: Vec<Queued>,
+    /// Its server is out of reach: this is what the agent did when the client last reached it.
+    pub out_of_reach: bool,
 }
 
 impl Activity {
-    pub fn new(activity: motile_protocol::wire::Activity, waiting: Vec<Waiting>) -> Self {
+    pub fn new(activity: motile_protocol::wire::Activity, waiting: Vec<Waiting>, out_of_reach: bool) -> Self {
         Self {
+            out_of_reach,
             running: activity.running,
             monitoring: activity.monitoring,
             thinking: activity.thinking,

@@ -410,7 +410,8 @@ struct CommandPanel: View {
 
     private func matches(_ item: PanelItem) -> Bool {
         guard !query.isEmpty, item.placeholderLines == 0 else { return true }
-        return item.title.localizedCaseInsensitiveContains(query) || item.detail.localizedCaseInsensitiveContains(query)
+        let text = "\(item.title) \(item.detail)"
+        return query.split(whereSeparator: \.isWhitespace).allSatisfy { text.localizedCaseInsensitiveContains($0) }
     }
 
     private func serverName(_ id: String) -> String {
@@ -620,7 +621,7 @@ struct CommandPanel: View {
             let project = store.project(thread.projectID)
             let name = project?.name ?? URL(fileURLWithPath: thread.cwd).lastPathComponent
             let from = thread.parentID.flatMap { store.anyThread($0)?.title }.map { " · from \($0)" } ?? ""
-            let state = thread.isArchived ? "archived" : thread.section == .snoozed ? "snoozed" : thread.waitsFor?.phrase ?? (thread.working ? "working" : thread.monitoring ? "monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt))
+            let state = thread.isArchived ? "archived" : thread.section == .snoozed ? "snoozed" : thread.outOfReach && thread.unfinished ? "offline" : thread.waitsFor?.phrase ?? (thread.working ? "working" : thread.monitoring ? "monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt))
             return PanelItem(id: "thread-\(thread.id)", title: thread.title, detail: "\(name)\(from) · \(state)", icon: .project(project)) {
                 store.reveal(thread.id)
             }

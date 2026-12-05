@@ -958,6 +958,8 @@ data class ThreadInfo(
     val moved: MovedThread? = null,
     /** It moved on to another server and is kept here to read: it has no composer. */
     val readOnly: Boolean = false,
+    /** Its server is out of reach: this is how it was when the client last reached it. */
+    val outOfReach: Boolean = false,
 ) {
     val isArchived: Boolean get() = archivedAt != null
 
@@ -983,7 +985,7 @@ data class ThreadInfo(
 
     /** The section it is listed in once it is neither archived nor snoozed. A side chat that works keeps it working. */
     val awakeSection: ThreadSection
-        get() = if ((busy || waitsOnAgents || children?.sideChatsWork == true) && waitsFor == null) ThreadSection.Working else ThreadSection.Active
+        get() = if ((busy || waitsOnAgents || children?.sideChatsWork == true) && waitsFor == null && !outOfReach) ThreadSection.Working else ThreadSection.Active
 
     /** What its list is in order of, the highest first: when it was archived, how soon it wakes, or else its position. Active threads keep their place when something happens in them. */
     val listedAt: Double
@@ -1040,6 +1042,7 @@ data class ThreadInfo(
                 terminals = json.strings("terminals"),
                 moved = MovedThread.of(json.obj("moved")),
                 readOnly = json.bool("read_only"),
+                outOfReach = json.bool("out_of_reach"),
             )
         }
 
@@ -1200,14 +1203,17 @@ data class Activity(
     /** The messages that wait for the agent to take them. */
     val queued: List<QueuedMessage> = emptyList(),
     val context: ContextFill? = null,
+    /** Its server is out of reach: this is what the agent did when the client last reached it. */
+    val outOfReach: Boolean = false,
 ) {
     val busy: Boolean get() = running || monitoring
 
     companion object {
         /** What the thread list says the agent does, until the thread's server says more. */
-        fun of(thread: ThreadInfo) = Activity(running = thread.running, monitoring = thread.monitoring)
+        fun of(thread: ThreadInfo) = Activity(running = thread.running, monitoring = thread.monitoring, outOfReach = thread.outOfReach)
 
-        fun of(json: JSON, waiting: List<JSON>, context: JSON? = null) = Activity(
+        fun of(json: JSON, waiting: List<JSON>, context: JSON? = null, outOfReach: Boolean = false) = Activity(
+            outOfReach = outOfReach,
             running = json.bool("running"),
             monitoring = json.bool("monitoring"),
             thinking = json.bool("thinking"),
