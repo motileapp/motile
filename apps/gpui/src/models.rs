@@ -334,7 +334,7 @@ impl Server {
     /// "Off", and when the client last had it, once that is a while ago.
     pub fn off_label(&self) -> String {
         let Some(since) = self.offline_since.filter(|since| now() - since >= 60.) else { return "Off".into() };
-        format!("Off · seen {} ago", ago(since))
+        format!("Off · Seen {} ago", ago(since))
     }
 
     /// The word or two in the chip by its name.

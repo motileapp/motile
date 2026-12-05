@@ -30,7 +30,7 @@ val Server.stateLabel: String
 val Server.offLabel: String
     get() {
         val since = offlineSince?.takeIf { Time.now() - it >= 60 } ?: return "Off"
-        return "Off · seen ${Time.ago(since)} ago"
+        return "Off · Seen ${Time.ago(since)} ago"
     }
 
 /** The word or two in the chip by its name. */
