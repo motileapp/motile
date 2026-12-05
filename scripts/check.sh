@@ -23,16 +23,16 @@ step() {
     "$@"
 }
 
-# The compose Postgres where there is Docker, else one of its own on a free port, as the dev stack does.
+# This worktree's compose Postgres where there is Docker, on a free port so that other worktrees'
+# checks run beside it, else one of its own on a free port, as the dev stack does.
 database() {
     [ -n "${DATABASE_URL:-}" ] && return
     if command -v docker >/dev/null; then
-        # Stopped again at the end if this started it: the port is one for the whole machine.
         if [ -z "$(docker compose ps -q --status running postgres)" ]; then
             trap 'docker compose stop postgres >/dev/null 2>&1' EXIT
+            MOTILE_POSTGRES_PORT=0 step docker compose up -d --wait postgres
         fi
-        step docker compose up -d --wait postgres
-        export DATABASE_URL=postgres://motile:motile@localhost:5435/motile
+        export DATABASE_URL="postgres://motile:motile@localhost:$(docker compose port postgres 5432 | sed 's/.*://')/motile"
         return
     fi
     command -v initdb >/dev/null || PATH="$(brew --prefix postgresql@17 2>/dev/null)/bin:$PATH"

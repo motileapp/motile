@@ -1,4 +1,5 @@
-# Local Postgres for development and tests: docker compose up -d
+# Local Postgres for development and tests: docker compose up -d, on 5435. Each worktree has a
+# container of its own; scripts/check.sh puts its on a free port, so the checks of several trees run at once.
 services:
   postgres:
     image: postgres:18
@@ -7,7 +8,7 @@ services:
       POSTGRES_PASSWORD: motile
       POSTGRES_DB: motile
     ports:
-      - "5435:5432"
+      - "${MOTILE_POSTGRES_PORT:-5435}:5432"
     volumes:
       - postgres:/var/lib/postgresql
 
