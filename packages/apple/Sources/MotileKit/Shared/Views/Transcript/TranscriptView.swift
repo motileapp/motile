@@ -350,9 +350,9 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Whether the line that says the agent is at work shows under the rows. The row that ends
     /// a turn replaces it right away, a moment before the server says that the agent stopped,
     /// unless agents it started work on. An agent that only monitors is shown by the composer
-    /// instead.
+    /// instead, and so is one whose server is out of reach.
     private var showsWorking: Bool {
-        guard activity.running else { return false }
+        guard activity.running, !activity.outOfReach else { return false }
         return activity.agents > 0 || endOfRunningTurn == nil || rows.last?.id != endOfRunningTurn
     }
 

@@ -133,6 +133,8 @@ fun ComposerView(modifier: Modifier = Modifier) {
                     val sideChat = thread?.takeIf { main }?.let { store.sideChatToShow(it) }
                     CompositionLocalProvider(LocalUnderSkillMenu provides (menu != null)) {
                         when {
+                            main && thread != null && thread.outOfReach && (thread.unfinished || activity.busy) ->
+                                OfflineStrip(store.server(thread.serverID))
                             thread != null && approval != null -> WaitingStrip(approval, activity.approvals.size, Modifier.weight(1f, fill = false))
                             !main -> {}
                             waitingChild != null && waitingText != null -> ChildrenStrip(waitingText, waitingChild, children.waiting.size)

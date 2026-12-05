@@ -83,7 +83,7 @@ class TranscriptModel {
      */
     val showsWorking: Boolean
         get() {
-            if (!activity.running) return false
+            if (!activity.running || activity.outOfReach) return false
             val last = pending ?: rows.lastOrNull()
             return activity.agents > 0 || endOfRunningTurn == null || last?.id != endOfRunningTurn
         }

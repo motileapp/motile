@@ -289,7 +289,8 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
 
     private fun matches(item: PanelItem): Boolean {
         if (query.isEmpty() || item.placeholderLines != 0) return true
-        return item.title.contains(query, ignoreCase = true) || item.detail.contains(query, ignoreCase = true)
+        val text = "${item.title} ${item.detail}"
+        return query.split(Regex("\\s+")).filter { it.isNotEmpty() }.all { text.contains(it, ignoreCase = true) }
     }
 
     private fun serverName(id: String): String = store.server(id)?.shortName ?: "your server"
@@ -471,6 +472,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         val state = when {
             thread.isArchived -> "archived"
             thread.section == app.motile.core.ThreadSection.Snoozed -> "snoozed"
+            thread.outOfReach && thread.unfinished -> "offline"
             waitsFor != null -> waitsFor.phrase
             thread.working -> "working"
             thread.monitoring -> "monitoring"

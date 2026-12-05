@@ -362,6 +362,7 @@ mod tests {
             children: None,
             moved: None,
             read_only: false,
+            out_of_reach: false,
         }
     }
 

@@ -1022,6 +1022,8 @@ struct ThreadInfo: Equatable, Identifiable {
     let moved: MovedThread?
     /// It went on on another server and is kept here to read: it has no composer.
     let readOnly: Bool
+    /// Its server is out of reach: this is how it was when the client last reached it.
+    let outOfReach: Bool
 
     init(json: JSON) {
         id = json.string("id")
@@ -1065,6 +1067,7 @@ struct ThreadInfo: Equatable, Identifiable {
         parentServerID = json.object("parent")?.optionalString("server")
         moved = json.object("moved").map(MovedThread.init(json:))
         readOnly = json.bool("read_only")
+        outOfReach = json.bool("out_of_reach")
     }
 
     var isArchived: Bool { archivedAt != nil }
@@ -1091,7 +1094,7 @@ struct ThreadInfo: Equatable, Identifiable {
     var monitoringSince: Double { turnEndedAt ?? updatedAt }
 
     /// The section it is listed in once it is neither archived nor snoozed.
-    var awakeSection: ThreadSection { (busy || waitsOnAgents) && waitsFor == nil ? .working : .active }
+    var awakeSection: ThreadSection { unfinished && waitsFor == nil && !outOfReach ? .working : .active }
 
     /// What its list is in order of, the highest first: when it was archived, how soon it wakes,
     /// or else its position. Active threads keep their place when something happens in them.
@@ -1277,6 +1280,8 @@ struct Activity: Equatable {
     /// The messages that wait for the agent to take them.
     var queued: [QueuedMessage] = []
     var context: ContextFill?
+    /// Its server is out of reach: this is what the agent did when the client last reached it.
+    var outOfReach = false
 
     var busy: Bool { running || monitoring }
 
@@ -1286,10 +1291,12 @@ struct Activity: Equatable {
     init(thread: ThreadInfo) {
         running = thread.running
         monitoring = thread.monitoring
+        outOfReach = thread.outOfReach
     }
 
-    init(json: JSON, waiting: [JSON], context: JSON?) {
+    init(json: JSON, waiting: [JSON], context: JSON?, outOfReach: Bool) {
         self.context = context.map(ContextFill.init(json:))
+        self.outOfReach = outOfReach
         running = json.bool("running")
         monitoring = json.bool("monitoring")
         thinking = json.bool("thinking")

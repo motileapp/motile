@@ -1324,7 +1324,8 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
                 target: tool.target.clone(),
                 asks,
                 failed: tool.status == ToolStatus::Failed,
-                running: tool.status == ToolStatus::Running,
+                // A call whose server is out of reach has no start: it may not run anymore.
+                running: tool.status == ToolStatus::Running && tool.started_at.is_some(),
                 started_at: tool.started_at,
                 opens: asks || !tool.input.is_empty() || tool.output.is_some() || !tool.images.is_empty(),
                 open: false,

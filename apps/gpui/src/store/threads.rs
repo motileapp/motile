@@ -170,7 +170,12 @@ impl Store {
     fn open(&mut self, thread: &ThreadInfo, cx: &mut Context<Self>) {
         self.open_thread_id = Some(thread.id.clone());
         // What the cached thread says, so Stop and the monitoring strip show at once.
-        self.activity = Activity { running: thread.running, monitoring: thread.monitoring, ..Activity::default() };
+        self.activity = Activity {
+            running: thread.running,
+            monitoring: thread.monitoring,
+            out_of_reach: thread.out_of_reach,
+            ..Activity::default()
+        };
         let id = thread.id.clone();
         self.transcript.update(cx, |transcript, cx| {
             transcript.begin(Some(id.clone()), false, true);

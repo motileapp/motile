@@ -344,7 +344,7 @@ impl Transcript {
     /// it right away, a moment before the server says that the agent stopped, unless agents it
     /// started work on.
     pub fn shows_working(&self) -> bool {
-        if !self.activity.running {
+        if !self.activity.running || self.activity.out_of_reach {
             return false;
         }
         self.activity.agents > 0

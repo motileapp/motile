@@ -14,8 +14,8 @@ use crate::ui::{PickMark, motion};
 type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
 
 const DETAIL_GAP: f32 = 2.;
-const DETAIL_SIZE: TextSize = TextSize::Sm;
-const DETAIL_LINE: f32 = 20.;
+pub const DETAIL_SIZE: TextSize = TextSize::Sm;
+pub const DETAIL_LINE: f32 = 20.;
 
 /// The words under a choice's title that say more of it.
 fn detail_text(detail: SharedString, cx: &App) -> Div {

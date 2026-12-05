@@ -872,7 +872,7 @@ class AppStore(private val context: Context) {
             }
             "activity" -> {
                 val threadID = event.string("thread_id")
-                val activity = Activity.of(event.obj("activity") ?: EmptyJSON, event.objects("waiting"), event.obj("context"))
+                val activity = Activity.of(event.obj("activity") ?: EmptyJSON, event.objects("waiting"), event.obj("context"), event.bool("out_of_reach"))
                 return {
                     if (sideChats.transcript.threadID == threadID) sideChats.transcript.changeActivity(activity)
                     if (transcript.threadID == threadID) {

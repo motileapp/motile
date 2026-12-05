@@ -487,7 +487,8 @@ private fun ToolRow(row: RowModel) {
         fold != null -> null
         else -> Symbol.Brain
     }
-    val running = tool?.status == ToolContent.Status.Running || group?.running == true
+    // A call whose server is out of reach has no start: it may not run anymore.
+    val running = (tool?.status == ToolContent.Status.Running && tool.startedAt != null) || group?.running == true
     val startedAt = tool?.startedAt ?: group?.startedAt
     val hasDetail = when {
         tool != null -> tool.hasDetail
