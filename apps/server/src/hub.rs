@@ -1588,8 +1588,8 @@ impl Hub {
         }
     }
 
-    /// What changed in the thread after revision `since`, or its last turns for a client without a
-    /// copy, and every change from now on.
+    /// What changed in the thread after revision `since`, or its last turns and the calls that
+    /// started agents before them for a client without a copy, and every change from now on.
     pub async fn open(&self, thread_id: &str, since: u64) -> anyhow::Result<ThreadSubscription> {
         let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
         live.flush(&self.store)?;
@@ -1600,7 +1600,9 @@ impl Hub {
         let (items, start) = match since == 0 || reset {
             true => {
                 let last = history::last(&self.store, thread_id)?;
-                (last.items, Some(last.from).filter(|from| *from > 0))
+                let agents = self.store.agent_calls_before(thread_id, last.from)?;
+                let items = agents.into_iter().map(history::for_client).chain(last.items).collect();
+                (items, Some(last.from).filter(|from| *from > 0))
             }
             false => (self.store.items_since(thread_id, since)?.into_iter().map(history::for_client).collect(), None),
         };
