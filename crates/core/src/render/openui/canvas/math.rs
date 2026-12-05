@@ -120,6 +120,7 @@ fn draw(list: &DisplayList, em: f64) -> Vec<Item> {
                         color: color_of(color),
                         opacity: 1.0,
                         max_width: None,
+                        dots: None,
                     }));
                     continue;
                 };

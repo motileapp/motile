@@ -71,6 +71,27 @@ class LinksSurface: PlatformView {
     private var screenScale: CGFloat { traitCollection.displayScale > 0 ? traitCollection.displayScale : 3 }
     #endif
 
+    /// Cuts the view to a card's rounded corners and draws the card's line around it, which a
+    /// SwiftUI clip and line over the view of the system's don't keep in step with it.
+    func round(_ radius: CGFloat) {
+        #if os(macOS)
+        guard let layer else { return }
+        #endif
+        layer.cornerRadius = radius
+        layer.cornerCurve = .continuous
+        layer.masksToBounds = radius > 0
+        layer.borderWidth = radius > 0 ? 1 : 0
+        paintBorder()
+    }
+
+    private func paintBorder() {
+        #if os(macOS)
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.borderColor = Theme.borderCard.cgColor }
+        #else
+        layer.borderColor = Theme.borderCard.resolvedColor(with: traitCollection).cgColor
+        #endif
+    }
+
     /// Frames go to the view while it is on screen.
     func attachment() {
         guard let canvas = self as? LinksCanvasView, let model else { return }
@@ -89,6 +110,7 @@ class LinksSurface: PlatformView {
     }
 
     private func tellSize() {
+        paintBorder()
         sceneLayer.dark = drawsDark
         sceneLayer.setNeedsDisplay()
         guard bounds.width > 0, bounds.height > 0 else { return }

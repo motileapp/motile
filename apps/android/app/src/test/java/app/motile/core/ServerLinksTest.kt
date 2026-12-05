@@ -97,12 +97,12 @@ class ServerLinksTest {
             parseJSON(
                 """{"id": 3, "scene": {"width": 800, "height": 600, "items": []}, "animating": true, "cursor": "grab", "haptic": "link",
                     "toolbar": {"items": [
-                        {"command": {"name": "link_all"}, "title": "Link all", "symbol": "link", "enabled": true, "selected": null, "group": 0},
-                        {"command": {"name": "tool", "tool": "cut"}, "title": "Cut links", "symbol": "scissors", "enabled": true, "selected": false, "group": 2}],
+                        {"command": {"name": "link_all"}, "title": "Connect all", "symbol": "link", "enabled": true, "selected": null, "group": 0},
+                        {"command": {"name": "tool", "tool": "cut"}, "title": "Cut connections", "symbol": "scissors", "enabled": true, "selected": false, "group": 2}],
                       "link": {"a": "a", "b": "b", "a_name": "studio", "b_name": "workshop", "x": 400, "y": 300, "direction": "both", "remove": {"name": "remove_link", "a": "a", "b": "b"},
                         "choices": [{"direction": "a_to_b", "title": "studio → workshop", "command": {"name": "set_direction", "a": "a", "b": "b", "direction": "a_to_b"}}]}},
-                    "menu": {"x": 10, "y": 20, "items": [{"title": "Link to", "children": [{"title": "workshop", "command": {"name": "link_to", "from": "a", "to": "b"}}]},
-                        {"separator": true}, {"title": "Unlink all", "symbol": "unlink", "command": {"name": "unlink_server", "server": "a"}, "destructive": true}]},
+                    "menu": {"x": 10, "y": 20, "items": [{"title": "Connect to", "children": [{"title": "workshop", "command": {"name": "link_to", "from": "a", "to": "b"}}]},
+                        {"separator": true}, {"title": "Disconnect all", "symbol": "unlink", "command": {"name": "unlink_server", "server": "a"}, "destructive": true}]},
                     "tip": null, "toast": {"id": 7, "text": "Linked studio ⇄ workshop", "undo": true, "seconds": 5},
                     "changes": {"links": [{"from": "a", "to": "b"}]},
                     "accessibility": [{"id": "server:a", "label": "studio", "value": "Idle", "frame": [1, 2, 184, 56],
@@ -148,7 +148,7 @@ class ServerLinksTest {
     fun aPairOffersItsFourWaysNamedForItsServers() {
         val pair = LinksFrame.PairRow("a", "b", "studio", "workshop", "both", inUse = false)
         assertEquals(
-            listOf("Only studio commands workshop" to "a_to_b", "Both ways" to "both", "Only workshop commands studio" to "b_to_a", "Not linked" to "off"),
+            listOf("Only studio commands workshop" to "a_to_b", "Both ways" to "both", "Only workshop commands studio" to "b_to_a", "Not connected" to "off"),
             pair.ways,
         )
         assertEquals(

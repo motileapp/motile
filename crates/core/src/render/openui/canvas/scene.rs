@@ -231,6 +231,9 @@ pub struct Text {
     /// Cut short with an ellipsis to fit this wide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_width: Option<f32>,
+    /// The colour of the " · " between its parts, a step more muted than its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dots: Option<Color>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]

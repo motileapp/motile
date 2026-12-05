@@ -47,7 +47,7 @@ impl Hub {
             links.access.refresh().await;
         }
         if !links.access.links_to(links.me(), &to).await {
-            bail!("This server doesn't link to that one. Link them in Settings > Servers first.");
+            bail!("This server isn't connected to that one. Connect them in Settings > Servers first.");
         }
         let thread = {
             let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
@@ -89,9 +89,15 @@ impl Hub {
         let scratch = Scratch::new()?;
         let work = scratch.0.join("work");
         std::fs::create_dir_all(&work)?;
-        let in_repository = git::in_repository(&thread.cwd);
+        let in_repository = !project.no_project && git::in_repository(&thread.cwd);
         if in_repository {
             git::pack_work(&thread.cwd, &self.environment, &work).await?;
+        } else if project.no_project {
+            let (folder, files) = (PathBuf::from(&thread.cwd), work.join("files"));
+            tokio::task::spawn_blocking(move || {
+                std::fs::create_dir_all(&files).and_then(|()| copy_into(&folder, &files))
+            })
+            .await??;
         }
         let tar = scratch.0.join(WORK);
         let packed = (work.clone(), tar.clone());
@@ -110,6 +116,7 @@ impl Hub {
                 false => None,
             },
             work_bytes,
+            no_project: project.no_project,
             by,
         };
         let (mut send, recv) = links.open(to, &LinkRequest::Move { moved: Box::new(moved) }).await?;
@@ -142,8 +149,17 @@ impl Hub {
         let unpacked = (tar.clone(), work.clone());
         tokio::task::spawn_blocking(move || tar::Archive::new(std::fs::File::open(&unpacked.0)?).unpack(&unpacked.1))
             .await??;
-        let project = self.project_for_move(&moved).await?;
-        let (folder, branch) = self.check_out_moved(&project, &moved, &work).await?;
+        let (project, folder, branch) = match moved.no_project {
+            true => {
+                let (project, folder) = self.place_without_project(&moved, &work).await?;
+                (project, folder, None)
+            }
+            false => {
+                let project = self.project_for_move(&moved).await?;
+                let (folder, branch) = self.check_out_moved(&project, &moved, &work).await?;
+                (project, folder, branch)
+            }
+        };
         let source = &moved.thread;
         let account = self.account_of(source);
         let new_thread = NewThread {
@@ -192,9 +208,29 @@ impl Hub {
     /// The project here with the moved thread's repository, cloned when this server lacks it.
     async fn project_for_move(&self, moved: &MovedThread) -> anyhow::Result<Project> {
         let name = &moved.project_name;
-        let origin = moved.origin.as_deref();
-        let origin = origin.with_context(|| format!("{name} has no remote, so this server can't find it."))?;
+        let origin = moved.origin.as_deref().with_context(|| {
+            format!(
+                "Can't move a thread whose project has no remote. Add a remote to {name} and push it, so the other server can get it, then move the thread."
+            )
+        })?;
         self.project_of_origin(origin, name).await
+    }
+
+    /// A moved thread without a project: a folder of its own among this server's, with its files.
+    async fn place_without_project(&self, moved: &MovedThread, work: &Path) -> anyhow::Result<(Project, String)> {
+        let projects = self.projects_of(&self.projects.lock().await);
+        let project = projects
+            .into_iter()
+            .find(|project| project.no_project)
+            .context("This server has no place for threads without a project.")?;
+        let source = &moved.thread;
+        let folder = self.make_no_project_folder(&source.id, &source.title, super::now())?;
+        let files = work.join("files");
+        if files.is_dir() {
+            let (from, to) = (files, PathBuf::from(&folder));
+            tokio::task::spawn_blocking(move || copy_into(&from, &to)).await??;
+        }
+        Ok((project, folder))
     }
 
     /// The project here whose repository `origin` is, cloned when this server lacks it.

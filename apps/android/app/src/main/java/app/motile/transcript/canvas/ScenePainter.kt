@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -15,6 +16,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.translate
@@ -305,5 +307,13 @@ private fun DrawScope.label(canvas: CanvasScene, label: SceneItem.Label, colors:
         SceneItem.Anchor.Middle -> advance / 2
         SceneItem.Anchor.End -> advance
     }
-    drawText(layout, colors.of(label.color, label.opacity), Offset(start, label.y * density - layout.firstBaseline))
+    val at = Offset(start, label.y * density - layout.firstBaseline)
+    val color = colors.of(label.color, label.opacity)
+    val dots = label.dots ?: return drawText(layout, color, at)
+    val shown = layout.getLineEnd(0, visibleEnd = true)
+    val boxes = Path().apply {
+        label.text.indices.filter { label.text[it] == '·' && it < shown }.forEach { addRect(layout.getBoundingBox(it).translate(at)) }
+    }
+    clipPath(boxes, ClipOp.Difference) { drawText(layout, color, at) }
+    clipPath(boxes) { drawText(layout, colors.of(dots, label.opacity), at) }
 }

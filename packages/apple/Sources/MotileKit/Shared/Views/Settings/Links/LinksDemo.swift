@@ -5,7 +5,9 @@ import Foundation
 ///     link <a> <b>          links two servers, by their names, both ways
 ///     one-way <a> <b>       leaves only a → b
 ///     select <a> <b>        selects their link, which shows its bar
-///     drag <a> <b>          drags a line from a's card and holds it snapped to b's
+///     pick <a>              taps a's card, which selects it
+///     drag <a> <b>          drags a line from a's card and holds it snapped to b's, one way
+///     both                  moves the line held onto the "Both ways" pill
 ///     cut <a> <b>           cuts across their link with the scissors and holds the trail
 ///     release               lets go of what is held
 ///     all | unlink | arrange | fit | undo | clear   the toolbar's commands
@@ -38,6 +40,16 @@ enum LinksDemo {
             model.pointer("move", at: CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2), touch: model.touch)
             model.pointer("move", at: end, touch: model.touch)
             held = end
+        case "pick":
+            guard let id = named.first, let card = frame("server:\(id)", in: model) else { return }
+            let at = CGPoint(x: card.midX, y: card.midY)
+            model.pointer("down", at: at, touch: model.touch)
+            model.pointer("up", at: at, touch: model.touch)
+        case "both":
+            guard held != nil, let pill = frame("both_ways", in: model) else { return }
+            let at = CGPoint(x: pill.midX, y: pill.midY)
+            model.pointer("move", at: at, touch: model.touch)
+            held = at
         case "cut":
             guard let (a, b) = pair, let link = frame("link:\(a):\(b)", in: model) ?? frame("link:\(b):\(a)", in: model) else { return }
             if model.tool != "cut" { model.command("tool", ["tool": "cut"]) }

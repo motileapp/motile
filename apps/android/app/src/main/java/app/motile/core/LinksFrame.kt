@@ -31,7 +31,7 @@ class LinksFrame(
     /** The key was the canvas's. */
     val handled: Boolean,
     val zoom: Double,
-    /** "pointer", "cut" or "select". */
+    /** "pointer" or "cut". */
     val tool: String,
     val selectedCards: List<String>,
     val selectedLink: Pair<String, String>?,
@@ -87,7 +87,7 @@ class LinksFrame(
                 "Only $aName commands $bName" to "a_to_b",
                 "Both ways" to "both",
                 "Only $bName commands $aName" to "b_to_a",
-                "Not linked" to "off",
+                "Not connected" to "off",
             )
     }
 

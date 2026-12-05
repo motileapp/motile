@@ -94,8 +94,6 @@ final class LinksCanvasView: LinksSurface, CursorOwner {
             window?.makeFirstResponder(self)
             model.pointer("down", at: at, secondary: true, modifiers: modifiers)
         case .scrollWheel:
-            // A plain scroll is the page's; with ⌘ it zooms the canvas.
-            guard event.modifierFlags.contains(.command) else { return false }
             let lines: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
             model.scroll(at: at, dx: event.scrollingDeltaX * lines, dy: event.scrollingDeltaY * lines, modifiers: modifiers)
         case .magnify:
@@ -191,7 +189,7 @@ final class LinksCanvasView: LinksSurface, CursorOwner {
 
     override func accessibilityRole() -> NSAccessibility.Role? { .group }
 
-    override func accessibilityLabel() -> String? { "Links between your servers" }
+    override func accessibilityLabel() -> String? { "Connected servers" }
 
     override func accessibilityChildren() -> [Any]? {
         if let builtElements { return builtElements }

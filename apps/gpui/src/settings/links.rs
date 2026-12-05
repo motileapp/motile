@@ -502,7 +502,9 @@ impl LinksCanvas {
         let mut bar = div().flex().items_center().p(px(BAR_INSET));
         for (index, item) in items.iter().enumerate() {
             if index > 0 && items[index - 1].group != item.group {
-                bar = bar.child(div().mx(px(4.)).w(px(1.)).h(px(ControlSize::Regular.height() - 8.)).bg(c.border));
+                bar = bar.child(
+                    div().mx(px(4.)).w(px(1.)).h(px(ControlSize::Regular.height() - 8.)).bg(c.popover_accent_stronger),
+                );
             }
             let command = item.command.clone();
             let id = SharedString::from(format!("links-tool-{}", item.symbol));
@@ -547,7 +549,7 @@ impl LinksCanvas {
             }
         });
         let remove = link.remove.clone();
-        let remove = ActionButton::icon("links-remove", "unlink", "Remove link")
+        let remove = ActionButton::icon("links-remove", "unlink", "Disconnect")
             .size(ControlSize::Small)
             .margin(crate::ui::beside(BAR_INSET, 0.))
             .surface(Surface::Popover)
@@ -663,7 +665,10 @@ impl LinksCanvas {
         let line = div().absolute().left_0().right_0().flex().justify_center().px(px(BAR_MARGIN));
         Some(match empty {
             true => line.top_0().bottom_0().items_center().child(text).into_any_element(),
-            false => line.top(px(BAR_MARGIN)).child(text).into_any_element(),
+            false => {
+                let pill = popover_card(div().px(px(10.)).py(px(5.)).child(text), Radius::XXL, cx);
+                line.top(px(BAR_MARGIN)).child(pill).into_any_element()
+            }
         })
     }
 
@@ -759,10 +764,9 @@ fn listen(canvas: &WeakEntity<LinksCanvas>, hitbox: &Hitbox, focus: &FocusHandle
             }
         });
     });
-    // A plain scroll is the page's; only one that zooms is the canvas's.
+    // A scroll over the canvas pans it, or zooms it with ⌘ or Ctrl.
     window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
-        let zooms = event.modifiers.platform || event.modifiers.control;
-        if phase != DispatchPhase::Bubble || !zooms || !over_wheel.is_hovered(window) {
+        if phase != DispatchPhase::Bubble || !over_wheel.is_hovered(window) {
             return;
         }
         let delta = match event.delta {

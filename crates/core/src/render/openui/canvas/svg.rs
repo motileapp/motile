@@ -183,6 +183,7 @@ fn text(props: &Map, transform: Affine, opacity: f64) -> Option<Item> {
         color,
         opacity: opacity as f32,
         max_width: None,
+        dots: None,
     }))
 }
 

@@ -55,20 +55,19 @@ private fun AgentLines(agent: Agent, sender: MessageSender, threadID: String, cl
             pinned = store.modelPinned(sender.account, agent, serverID),
             wraps = true,
         ) { AgentIcon(agent, size = ThreadCard.iconSize) }
+        if (sender.serverID.isNotEmpty()) {
+            CardLine(sender.server, wraps = true) { Icon(Symbol.Server, ThreadCard.iconSize) }
+        }
+        if (sending != null) {
+            val project = store.project(sending.projectID)?.seen(sending)
+            CardLine(project?.name ?: lastComponent(sending.cwd), wraps = true) { ProjectIcon(project, size = ThreadCard.iconSize) }
+        } else if (sender.serverID.isEmpty()) {
+            // Another server's thread may only be out of reach.
+            CardLine("Its thread was deleted", wraps = true) { Icon(Symbol.Trash2, ThreadCard.iconSize) }
+        }
         if (sender.note.isNotEmpty()) {
             CardLine(sender.note, wraps = true) { Icon(Symbol.MessageSquareText, ThreadCard.iconSize) }
         }
-        if (sender.serverID.isNotEmpty()) {
-            val place = sending?.let { "${agent.title} in ${it.title} on ${sender.server}" } ?: "${agent.title} on ${sender.server}"
-            CardLine(place, wraps = true) { Icon(Symbol.Server, ThreadCard.iconSize) }
-        }
-        if (sending == null) {
-            // Another server's thread may only be out of reach.
-            if (sender.serverID.isEmpty()) CardLine("Its thread was deleted", wraps = true) { Icon(Symbol.Trash2, ThreadCard.iconSize) }
-            return@Column
-        }
-        val project = store.project(sending.projectID)?.seen(sending)
-        CardLine(project?.name ?: lastComponent(sending.cwd), wraps = true) { ProjectIcon(project, size = ThreadCard.iconSize) }
         if (sender.serverID.isEmpty()) return@Column
         ActionButton("Open Thread", Symbol.ArrowUpRight, size = ControlSize.Small, variant = ButtonVariant.Outline) {
             close()

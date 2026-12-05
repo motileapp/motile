@@ -90,6 +90,10 @@ struct CanvasText {
     let line: CTLine
     let color: CanvasColor
     let opacity: CGFloat
+    /// The colour of the " · " between its parts, whose runs carry `CanvasText.dot`.
+    let dots: CanvasColor?
+
+    static let dot = NSAttributedString.Key("motileCanvasDot")
 }
 
 /// The text styles of a scene: `tick` 11 regular with tabular digits, `caption` 12 regular, or
@@ -383,6 +387,7 @@ private struct RawItem: Decodable {
     let color: CanvasColor?
     let shadow: RawShadow?
     let maxWidth: CGFloat?
+    let dots: CanvasColor?
     let glyph: String?
 
     var item: CanvasItem? {
@@ -434,12 +439,16 @@ private struct RawItem: Decodable {
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font.font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
         ]
-        let line = fitted(CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes)), attributes: attributes)
+        let string = NSMutableAttributedString(string: text, attributes: attributes)
+        if dots != nil {
+            for found in text.ranges(of: " · ") { string.addAttribute(CanvasText.dot, value: true, range: NSRange(found, in: text)) }
+        }
+        let line = fitted(CTLineCreateWithAttributedString(string), attributes: attributes)
         let advance = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
         let x = x ?? 0
         let start = anchor == "middle" ? x - advance / 2 : anchor == "end" ? x - advance : x
         return CanvasText(
-            origin: CGPoint(x: start, y: y ?? 0), line: line, color: color ?? .current, opacity: opacity ?? 1)
+            origin: CGPoint(x: start, y: y ?? 0), line: line, color: color ?? .current, opacity: opacity ?? 1, dots: dots)
     }
 
     /// The line cut short with a trailing "…" when it is wider than `maxWidth`.

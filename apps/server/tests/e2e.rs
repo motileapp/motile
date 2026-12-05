@@ -7103,6 +7103,34 @@ async fn a_thread_moves_to_a_linked_server_with_its_commits_changes_and_new_file
 }
 
 #[tokio::test]
+async fn a_thread_without_a_project_moves_with_its_folders_files_and_no_remote() {
+    let (studio, workshop, connection, _) = linked_servers(&[(0, 1)]).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let no_project = projects.into_iter().find(|project| project.no_project).expect("every server has No project");
+    let thread_id = send(&connection, None, new_thread_in(&no_project, AgentAccess::Auto), "Say hello").await;
+    finished_transcript(&connection, &thread_id).await;
+    let folder = PathBuf::from(studio.hub.thread(&thread_id).await.unwrap().cwd);
+    std::fs::create_dir_all(folder.join("notes")).unwrap();
+    std::fs::write(folder.join("notes").join("plan.md"), "Greet everyone.\n").unwrap();
+
+    let request = Request::MoveThread { thread_id: thread_id.clone(), to: workshop.key() };
+    let Message::Sent { thread_id: moved_id } = connection.request(&request).await.unwrap() else {
+        panic!("the thread moves")
+    };
+    let moved = workshop.hub.thread(&moved_id).await.unwrap();
+    let theirs = workshop.connect().await;
+    let mut list = theirs.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let no_project = projects.into_iter().find(|project| project.no_project).expect("every server has No project");
+    assert_eq!(moved.project_id, no_project.id, "it goes on without a project there too");
+    assert_eq!(Path::new(&moved.cwd).parent().unwrap(), Path::new(&no_project.path), "in a folder of its own");
+    let there = Path::new(&moved.cwd).join("notes").join("plan.md");
+    assert_eq!(std::fs::read_to_string(there).unwrap(), "Greet everyone.\n");
+    assert_eq!(finished_transcript(&theirs, &moved_id).await.user_texts(), ["Say hello"]);
+}
+
+#[tokio::test]
 async fn a_move_the_other_server_refuses_changes_nothing() {
     let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
     let theirs = workshop.dir.path().join("project");

@@ -78,7 +78,7 @@ const MARKS: [(&str, OsMark); 12] = [
 ];
 
 impl OsMark {
-    fn of(os: &str) -> Option<OsMark> {
+    pub fn of(os: &str) -> Option<OsMark> {
         if os.is_empty() {
             return None;
         }

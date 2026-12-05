@@ -116,7 +116,7 @@ fun LinksCanvasView(canvas: LinksCanvas, interactive: Boolean, modifier: Modifie
             .onSizeChanged { canvas.resize(it.width / density, it.height / density, top, bottom) }
             .then(if (interactive) Modifier.linksInput(canvas, focus).pointerHoverIcon(frame?.cursor.icon) else Modifier),
     ) {
-        Canvas(Modifier.fillMaxSize().semantics { contentDescription = frame?.scene?.label ?: "Links between your servers" }) {
+        Canvas(Modifier.fillMaxSize().semantics { contentDescription = frame?.scene?.label ?: "Connected servers" }) {
             scene?.let { paintScene(it, colors) }
         }
         if (interactive && frame != null) {
@@ -290,7 +290,7 @@ private fun LinkBarView(bar: LinksFrame.LinkBar, canvas: LinksCanvas) {
                 bar.choices.firstOrNull { it.direction == direction }?.let { canvas.command(it.command) }
             }, size = ControlSize.Small, symbols = ::directionSymbol)
             bar.bName?.let { BarName(it) }
-            ActionButton(icon = Symbol.Unlink, help = "Remove link", variant = ButtonVariant.Ghost, size = ControlSize.Small) { canvas.command(bar.remove) }
+            ActionButton(icon = Symbol.Unlink, help = "Disconnect", variant = ButtonVariant.Ghost, size = ControlSize.Small) { canvas.command(bar.remove) }
         }
     }
 }
@@ -358,7 +358,7 @@ fun LinksToolbar(items: List<LinksFrame.ToolbarItem>, canvas: LinksCanvas, modif
     ) {
         items.forEachIndexed { index, item ->
             if (index > 0 && items[index - 1].group != item.group) {
-                Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(20.dp).background(palette.border))
+                Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(20.dp).background(palette.popoverAccentStronger))
             }
             ActionButton(
                 icon = Symbol.lucide(item.symbol) ?: Symbol.Circle, help = item.title, variant = ButtonVariant.Ghost,

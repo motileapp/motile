@@ -87,6 +87,8 @@ struct WaitingTitle: View {
 
 /// What moves with a thread to another server, and what stays.
 let movedThreadNote = "Your commits and uncommitted changes move with it. Ignored files, like .env, stay here."
+/// What moves with a thread that has no project.
+let movedFolderNote = "The files in its folder move with it."
 
 /// An agent's ask to link its server to another, or to move its thread to one: what it asks and
 /// why, and the ways to answer, which link the servers first where that is needed.
