@@ -421,7 +421,7 @@ pub fn view(shown: Shown<'_>, names: &dyn Naming) -> View {
         (_, Some(status)) => match status.state {
             State::Connecting => Reach::Connecting,
             State::Connected => Reach::Connected,
-            State::Disconnected => Reach::Disconnected,
+            State::Disconnected | State::Off => Reach::Disconnected,
             State::Refused => Reach::Refused,
         },
     };
@@ -834,6 +834,7 @@ mod tests {
             name: "Gateway".into(),
             platform: "linux".into(),
             created_at: 1.0,
+            sometimes_off: false,
         }
     }
 

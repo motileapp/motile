@@ -14,6 +14,36 @@ extension Server {
         case .connecting: "Connecting"
         case .disconnected: "Offline"
         case .refused: "This server no longer accepts this \(Platform.device)"
+        case .off: offLabel
+        }
+    }
+
+    /// "Off", and when the client last had it, once that is a while ago.
+    var offLabel: String {
+        guard let offlineSince, Date().timeIntervalSince1970 - offlineSince >= 60 else { return "Off" }
+        return "Off · seen \(Time.ago(offlineSince)) ago"
+    }
+
+    /// The first protocol whose servers keep updates for the servers that are off.
+    static let queuedUpdatesProtocol = 50
+
+    var availabilityLabel: String {
+        sometimesOff ? "Sometimes Off" : "Always On"
+    }
+
+    static let autoUpdateCaption = "A server installs each new release as it comes out, and restarts once no agent works there."
+
+    static let availabilityCaption = "A server that is sometimes off shows as off while it can't be reached, instead of as an error."
+
+    /// The word or two in the chip by its name.
+    var statusLabel: String {
+        guard !deleting else { return "Deleting" }
+        switch state {
+        case .connected: return "Connected"
+        case .connecting: return "Connecting"
+        case .disconnected: return "Offline"
+        case .refused: return "Refused"
+        case .off: return offLabel
         }
     }
 

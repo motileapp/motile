@@ -1872,3 +1872,32 @@ fn routing_six_servers_with_every_pair_linked_is_quick() {
     let limit = if cfg!(debug_assertions) { 150 } else { 5 };
     assert!(took.as_millis() < limit, "routing took {took:?}");
 }
+
+#[test]
+fn the_wheel_pressed_pans_from_over_a_card_and_moves_no_card() {
+    let mut board = Board::standard();
+    let card = |board: &Board| board.with(|canvas| canvas.card("s").unwrap().shape(0.0).rect());
+    let before = card(&board);
+    let start = board.view(before.center());
+    for (phase, x) in [("down", 0.0), ("move", 40.0), ("move", 100.0), ("up", 100.0)] {
+        board.ask(json!({ "op": "pointer", "phase": phase, "x": start.x + x, "y": start.y, "button": "middle" }));
+    }
+    board.settle();
+
+    assert_eq!(card(&board), before);
+    let moved = board.view(before.center()) - start;
+    assert!((moved.x - 100.0).abs() < 0.5 && moved.y.abs() < 0.5, "{moved:?}");
+}
+
+#[test]
+fn a_scroll_that_zooms_zooms_without_keys_and_one_that_doesnt_pans() {
+    let mut board = Board::standard();
+    board.ask(json!({ "op": "scroll", "x": 400, "y": 300, "dx": 0, "dy": 30, "zoom": true }));
+    assert!(board.settle()["zoom"].as_f64().unwrap() > 1.0);
+
+    let before = board.view(Point::new(0.0, 0.0));
+    let zoom = board.settle()["zoom"].clone();
+    board.ask(json!({ "op": "scroll", "x": 400, "y": 300, "dx": 30, "dy": 0 }));
+    assert_eq!(board.settle()["zoom"], zoom);
+    assert!(board.view(Point::new(0.0, 0.0)) != before, "it panned");
+}

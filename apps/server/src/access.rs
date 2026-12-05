@@ -189,14 +189,19 @@ impl Access {
         let servers = me.devices.iter().filter(|device| device.kind == DeviceKind::Server);
         let mut named: HashMap<String, Named> = servers
             .map(|device| {
-                (device.public_key.clone(), Named { name: device.name.clone(), platform: device.platform.clone() })
+                let named = Named {
+                    name: device.name.clone(),
+                    platform: device.platform.clone(),
+                    sometimes_off: device.sometimes_off,
+                };
+                (device.public_key.clone(), named)
             })
             .collect();
         let current = named.clone();
         for removed in &me.removed {
             named.insert(
                 removed.public_key.clone(),
-                Named { name: removed.name.clone(), platform: removed.platform.clone() },
+                Named { name: removed.name.clone(), platform: removed.platform.clone(), sometimes_off: false },
             );
         }
         *self.servers.write().await = named;
@@ -243,6 +248,9 @@ impl Access {
 pub struct Named {
     pub name: String,
     pub platform: String,
+    /// Off some of the time, as a machine that sleeps.
+    #[serde(default)]
+    pub sometimes_off: bool,
 }
 
 /// The account's devices as the auth server last listed them.

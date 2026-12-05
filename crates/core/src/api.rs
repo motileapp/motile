@@ -304,6 +304,16 @@ pub enum Command {
         #[serde(default)]
         when: Option<RestartWhen>,
     },
+    /// Has the account's other servers keep an update to `version` for the server while it is off,
+    /// and hand it over once it is back.
+    QueueUpdate {
+        server_id: String,
+        version: String,
+    },
+    /// Drops the update the other servers keep for the server.
+    CancelQueuedUpdate {
+        server_id: String,
+    },
     /// Commits, pushes, opens a pull request or pulls in the project's folder, or in the worktree
     /// of the thread; the server writes
     /// the commit message that isn't given and the pull request. `git_progress` events say which
@@ -558,6 +568,12 @@ pub enum Command {
         server_id: String,
         settings: PullRequestSettings,
     },
+    /// Takes the server to be off some of the time, as a machine that sleeps, for the whole account:
+    /// out of reach, it shows as off instead of failing.
+    SetSometimesOff {
+        server_id: String,
+        sometimes_off: bool,
+    },
     /// Has every device of the account use this iroh relay; `None` goes back to iroh's public ones.
     SetRelay {
         url: Option<String>,
@@ -578,11 +594,18 @@ pub enum Command {
         server_id: String,
         enabled: bool,
     },
+    /// Has the server install each new release by itself, once no agent works there.
+    SetAutoUpdate {
+        server_id: String,
+        enabled: bool,
+    },
     /// The settings every server of the account has on, those linked later too.
     SetAllServers {
         continue_after_limits: bool,
         continue_after_restarts: bool,
         computer_use: bool,
+        #[serde(default)]
+        auto_update: bool,
     },
     /// Replaces which servers command which. Shown at once; the links as they were come back,
     /// and the answer carries the error, when the auth server doesn't keep them.
@@ -1222,6 +1245,12 @@ pub struct ServerView {
     /// The name cut short, for the places a long name crowds.
     pub short_name: String,
     pub platform: String,
+    /// Off some of the time: out of reach, it shows as off.
+    pub sometimes_off: bool,
+    /// The version the account's other servers keep an update to for it, until it is back.
+    pub queued_update: Option<String>,
+    /// What its machine has, once it has said.
+    pub machine: Option<crate::server_stats::MachineView>,
     /// The server was removed from the account: its threads are copies, which can be read and
     /// searched and go on only on another server.
     pub removed: bool,

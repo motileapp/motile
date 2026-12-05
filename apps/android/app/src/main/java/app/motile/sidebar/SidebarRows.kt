@@ -61,6 +61,7 @@ import app.motile.core.Time
 import app.motile.core.UndoNotice
 import app.motile.core.isSearchingThreads
 import app.motile.platform.Symbol
+import app.motile.settings.offLabel
 import app.motile.platform.scaled
 import app.motile.theme.iconSize
 import app.motile.theme.IconSize
@@ -703,11 +704,17 @@ fun AllServersLine(servers: List<Server>, expanded: Boolean, modifier: Modifier 
     }
 }
 
-/** The worst state among the servers: one out of reach, then one connecting. */
-fun List<Server>.worstTint(palette: Palette): Color = when {
-    any { it.state == Server.State.Disconnected || it.state == Server.State.Refused } -> palette.destructive
-    any { it.state == Server.State.Connecting } -> palette.pending
-    else -> palette.success
+/**
+ * The worst state among the servers: one out of reach, then one connecting. One that is sometimes off
+ * counts only when it refuses this device: being off or on its way back is no outage.
+ */
+fun List<Server>.worstTint(palette: Palette): Color {
+    val counted = filter { !it.sometimesOff || it.state == Server.State.Refused }
+    return when {
+        counted.any { it.state == Server.State.Disconnected || it.state == Server.State.Refused } -> palette.destructive
+        counted.any { it.state == Server.State.Connecting } -> palette.pending
+        else -> palette.success
+    }
 }
 
 /** How the connected ones are reached, "Mixed" if not all alike, and their slowest round trip. */
@@ -732,6 +739,7 @@ fun ServerLine(server: Server, modifier: Modifier = Modifier) {
         Server.State.Connecting -> "Connecting"
         Server.State.Disconnected -> "Offline"
         Server.State.Refused -> "Refused"
+        Server.State.Off -> server.offLabel
     }
     Row(
         modifier.semantics(mergeDescendants = true) { contentDescription = "${server.shortName}, ${server.error ?: detail}" },

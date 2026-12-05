@@ -677,13 +677,18 @@ impl Composer {
         let running = store.composer_runs(&self.scope);
         let can_send = store.can_send(&self.scope);
         let sends = !running || store.has_message(&self.scope);
-        let state = store.composer_server(&self.scope).map(|server| server.state);
+        let server = store.composer_server(&self.scope);
+        let state = server.map(|server| server.state);
         let connecting = matches!(state, Some(State::Connecting | State::Disconnected));
+        let off = state == Some(State::Off);
         let stop_waits = connecting && !sends;
         let steers = store.steers();
         let side_chats = self.scope == ComposerScope::Main && store.starts_side_chats();
         let stop_help = store.shortcuts.help("Stop", "thread.stop");
         let help = store.attachments_hold(&self.scope).map(String::from).unwrap_or_else(|| {
+            if let Some(server) = server.filter(|_| off) {
+                return format!("Sends when {} is back", server.short_name);
+            }
             if !running {
                 return "Send".into();
             }
@@ -716,7 +721,7 @@ impl Composer {
             })
             .when(sends, |buttons| {
                 buttons.child(
-                    send_button(help, connecting)
+                    send_button(help, connecting || off, connecting)
                         .margin(margin(4., 8.))
                         .disabled(!can_send)
                         .context_menu(move |_| {
@@ -864,11 +869,12 @@ pub fn stop_button(waits: bool, c: &theme::Colors) -> ActionButton {
         .surface(Surface::Composer)
 }
 
-/// The round button that sends what is written, which says so while the server isn't reached yet.
-pub fn send_button(help: impl Into<SharedString>, connecting: bool) -> ActionButton {
+/// The round button that sends what is written, which waits while the server isn't reached, and
+/// signals while it is being reached.
+pub fn send_button(help: impl Into<SharedString>, waits: bool, signals: bool) -> ActionButton {
     ActionButton::icon("send", "arrow-up", help)
-        .variant(if connecting { Variant::Waiting } else { Variant::Primary })
-        .signals(connecting)
+        .variant(if waits { Variant::Waiting } else { Variant::Primary })
+        .signals(signals)
         .symbol_size(IconSize::Md)
         .round(true)
         .surface(Surface::Composer)

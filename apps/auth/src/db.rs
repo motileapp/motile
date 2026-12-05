@@ -28,6 +28,7 @@ struct DeviceRow {
     name: String,
     platform: String,
     created_at: DateTime<Utc>,
+    sometimes_off: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -102,7 +103,8 @@ pub async fn device_kind(db: &PgPool, public_key: &str) -> Result<Option<DeviceK
 
 pub async fn me(db: &PgPool, user: &UserRow) -> Result<Me, sqlx::Error> {
     let rows: Vec<DeviceRow> = sqlx::query_as(
-        "SELECT public_key, kind, name, platform, created_at FROM devices WHERE user_id = $1 ORDER BY created_at",
+        "SELECT public_key, kind, name, platform, created_at, sometimes_off FROM devices WHERE user_id = $1
+         ORDER BY created_at",
     )
     .bind(user.id)
     .fetch_all(db)
@@ -114,6 +116,7 @@ pub async fn me(db: &PgPool, user: &UserRow) -> Result<Me, sqlx::Error> {
             name: row.name,
             platform: row.platform,
             created_at: seconds(row.created_at),
+            sometimes_off: row.sometimes_off,
         })
     });
     let gone: Vec<RemovedRow> = sqlx::query_as(
@@ -188,6 +191,24 @@ pub async fn set_server_links(db: &PgPool, user_id: Uuid, links: &[ServerLink]) 
     .await?;
     transaction.commit().await?;
     Ok(true)
+}
+
+/// `false` when `public_key` isn't one of the account's servers.
+pub async fn set_sometimes_off(
+    db: &PgPool,
+    user_id: Uuid,
+    public_key: &str,
+    sometimes_off: bool,
+) -> Result<bool, sqlx::Error> {
+    let updated =
+        sqlx::query("UPDATE devices SET sometimes_off = $3 WHERE user_id = $1 AND public_key = $2 AND kind = $4")
+            .bind(user_id)
+            .bind(public_key)
+            .bind(sometimes_off)
+            .bind(kind_text(DeviceKind::Server))
+            .execute(db)
+            .await?;
+    Ok(updated.rows_affected() > 0)
 }
 
 pub async fn set_relay(db: &PgPool, user_id: Uuid, url: Option<&str>) -> Result<(), sqlx::Error> {

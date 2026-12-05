@@ -962,7 +962,7 @@ async fn a_link_given_a_new_endpoint_leaves_the_old_one_and_connects_again() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let (events, mut received) = mpsc::unbounded_channel();
     let stale = bind(&harness.app_key, true).await.unwrap();
-    let link = Link::connect(stale.clone(), harness.address.clone(), Away::new(), events);
+    let link = Link::connect(stale.clone(), harness.address.clone(), Away::new(), events, false);
     assert_eq!(states_until_connected(&mut received).await, [State::Connected]);
 
     link.redial_on(bind(&harness.app_key, true).await.unwrap());
@@ -979,7 +979,8 @@ async fn a_link_given_a_new_endpoint_leaves_the_old_one_and_connects_again() {
 async fn a_request_made_while_the_link_dials_waits_for_the_connection() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let (events, _received) = mpsc::unbounded_channel();
-    let link = Link::connect(bind(&harness.app_key, true).await.unwrap(), harness.address.clone(), Away::new(), events);
+    let link =
+        Link::connect(bind(&harness.app_key, true).await.unwrap(), harness.address.clone(), Away::new(), events, false);
 
     let add = Request::AddProject { path: harness.folder("project") };
     assert_eq!(link.request(&add).await.unwrap(), Message::Ok);
@@ -990,7 +991,8 @@ async fn a_request_made_while_the_link_dials_waits_for_the_connection() {
 async fn an_upload_the_connection_dropped_on_the_way_is_sent_again() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let (events, mut received) = mpsc::unbounded_channel();
-    let link = Link::connect(bind(&harness.app_key, true).await.unwrap(), harness.address.clone(), Away::new(), events);
+    let link =
+        Link::connect(bind(&harness.app_key, true).await.unwrap(), harness.address.clone(), Away::new(), events, false);
     assert_eq!(states_until_connected(&mut received).await, [State::Connected]);
     let file = harness.dir.path().join("archive.zip");
     let bytes: Vec<u8> = (0..4_000_000u32).map(|index| (index % 251) as u8).collect();
@@ -6077,6 +6079,7 @@ async fn a_server_keeps_the_newest_copy_of_what_every_server_has_on() {
         continue_after_limits: true,
         continue_after_restarts: false,
         computer_use: true,
+        auto_update: true,
         changed_at,
     };
     assert_eq!(all_servers_kept(&mut list).await, AllServers::default());
@@ -6743,7 +6746,11 @@ impl Harness {
     /// Makes the servers the account's, `studio` and `workshop`, linked as `links` says by their
     /// places in `servers`.
     async fn link(servers: &mut [&mut Harness], links: &[(usize, usize)]) {
-        let named = |index: usize| Named { name: SERVER_NAMES[index].to_string(), platform: "linux".to_string() };
+        let named = |index: usize| Named {
+            name: SERVER_NAMES[index].to_string(),
+            platform: "linux".to_string(),
+            sometimes_off: false,
+        };
         let account = AccountLinks {
             servers: servers.iter().enumerate().map(|(index, server)| (server.key(), named(index))).collect(),
             links: links
@@ -7190,4 +7197,94 @@ async fn an_agent_asks_to_move_its_thread_and_goes_on_there_once_allowed() {
     let there = finished_transcript(&workshop_connection, &moved_to.thread_id).await;
     let told = there.user_texts().last().unwrap().to_string();
     assert!(told.starts_with("This thread moved here from studio"), "{told}");
+}
+
+async fn server_until(list: &mut Follow, what: &str, wanted: impl Fn(&ServerInfo) -> bool) -> ServerInfo {
+    let waited = async {
+        loop {
+            if let Message::Server { server } | Message::Welcome { server, .. } = next(list).await
+                && wanted(&server)
+            {
+                return server;
+            }
+        }
+    };
+    tokio::time::timeout(TIMEOUT, waited).await.unwrap_or_else(|_| panic!("timed out waiting until {what}"))
+}
+
+#[tokio::test]
+async fn an_update_queued_for_another_server_is_kept_until_that_server_has_it() {
+    // Nothing listens there, so an update that has to download fails at once.
+    unsafe { std::env::set_var("MOTILE_DOWNLOAD_URL", "http://127.0.0.1:9") };
+    let (studio, workshop, connection, _project) = linked_servers(&[]).await;
+    let mut kept = connection.follow(&Request::Subscribe).await.unwrap();
+    let workshop_connection = workshop.connect().await;
+    let mut updating = workshop_connection.follow(&Request::Subscribe).await.unwrap();
+    let queue = |version: &str| Request::QueueUpdate { server: workshop.key(), version: version.to_string() };
+    let queued =
+        |server: &ServerInfo| server.queued_updates.iter().map(|update| update.version.clone()).collect::<Vec<_>>();
+
+    assert_eq!(connection.request(&queue("999.0.0")).await.unwrap(), Message::Ok);
+    server_until(&mut kept, "studio keeps the update", |server| queued(server) == ["999.0.0"]).await;
+    server_until(&mut updating, "workshop tries it", |server| server.update.is_some()).await;
+    server_until(&mut updating, "its download fails", |server| server.update.is_none()).await;
+    assert_eq!(queued(&studio.hub.server_info()), ["999.0.0"], "a failed update is tried again later");
+
+    assert_eq!(connection.request(&queue("0.0.1")).await.unwrap(), Message::Ok);
+    server_until(&mut kept, "workshop, already past it, has it", |server| queued(server).is_empty()).await;
+
+    assert_eq!(connection.request(&queue("999.0.0")).await.unwrap(), Message::Ok);
+    server_until(&mut kept, "studio keeps it again", |server| !queued(server).is_empty()).await;
+    let cancel = Request::CancelQueuedUpdate { server: workshop.key() };
+    assert_eq!(connection.request(&cancel).await.unwrap(), Message::Ok);
+    server_until(&mut kept, "the update is cancelled", |server| queued(server).is_empty()).await;
+}
+
+#[tokio::test]
+async fn a_server_that_starts_tells_the_others_whose_clients_hear_it_is_back() {
+    let (studio, workshop, connection, _project) = linked_servers(&[]).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let back = server_until(&mut list, "studio says workshop is back", |server| {
+        server.servers_back.contains_key(&workshop.key())
+    })
+    .await;
+    assert!(back.servers_back[&workshop.key()] > 0.0);
+    assert!(!back.servers_back.contains_key(&studio.key()), "a server doesn't hear itself");
+}
+
+/// Answers every request as GitHub's latest release page does: a redirect to the release of `version`.
+async fn latest_release_at(version: &'static str) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut asked = [0u8; 1024];
+                let _ = tokio::io::AsyncReadExt::read(&mut stream, &mut asked).await;
+                let reply = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: https://example.com/releases/tag/v{version}\r\nContent-Length: 0\r\n\r\n"
+                );
+                let _ = tokio::io::AsyncWriteExt::write_all(&mut stream, reply.as_bytes()).await;
+            });
+        }
+    });
+    format!("http://{address}/releases/latest")
+}
+
+#[tokio::test]
+async fn a_server_set_to_update_by_itself_installs_the_latest_release() {
+    // Nothing listens there, so the download fails at once and the test's program stays as it is.
+    unsafe { std::env::set_var("MOTILE_DOWNLOAD_URL", "http://127.0.0.1:9") };
+    unsafe { std::env::set_var("MOTILE_LATEST_URL", latest_release_at("999.0.0").await) };
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    harness.hub.keep_auto_updated();
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    server_until(&mut list, "it starts off", |server| server.auto_update == Some(false)).await;
+
+    let set = connection.request(&Request::SetAutoUpdate { enabled: true }).await.unwrap();
+    assert_eq!(set, Message::Ok);
+    server_until(&mut list, "it says so", |server| server.auto_update == Some(true)).await;
+    server_until(&mut list, "it installs the latest release", |server| server.update.is_some()).await;
+    server_until(&mut list, "its download fails", |server| server.update.is_none()).await;
 }

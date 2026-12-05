@@ -17,8 +17,8 @@ use super::agent_gateway::AgentGatewayPage;
 use super::backup_sheet::BackupSheet;
 use super::keybindings::KeybindingsPage;
 use super::layout::{
-    Cut, END_ROOM, GROUP_GAP, INSET, PAGE_PADDING, Targets, column, footed_label, group, half_gap, label, large_outset,
-    more, note, proxied_label, row, spaced_row, switch_row, target,
+    Cut, END_ROOM, GROUP_GAP, HALF_GAP, INSET, PAGE_PADDING, Targets, column, group, label, large_outset, more, note,
+    proxied_label, row, switch_row, target,
 };
 use super::links::{LinksCanvas, server_target};
 use super::mcp_gateway::McpGatewayPage;
@@ -34,8 +34,8 @@ use crate::ui::menu::Menu;
 use crate::ui::modal::{Answer, Confirmation, confirmation, modal, present_sheet, presented};
 use crate::ui::motion::{SPRING, Tween, spring};
 use crate::ui::{
-    ActionButton, ActionMenu, InputField, Spinner, Switch, TextArea, Variant, beside, card_default, divider_on, icons,
-    logos, text_area_state, tooltip,
+    ActionButton, ActionMenu, Chip, InputField, Spinner, Switch, TextArea, Variant, beside, card_default, divider_on,
+    icons, logos, tabular_numbers, text_area_state, tooltip,
 };
 use crate::updater::UpdateState;
 
@@ -480,8 +480,7 @@ impl SettingsPage {
         let page = cx.weak_entity();
         let mut rows = Vec::new();
         for (index, server) in servers.iter().enumerate() {
-            let row_id = format!("server-row-{index}");
-            let half = half_gap(&row_id, cx);
+            let half = HALF_GAP;
             let status = ServerUpdateStatus::new(&self.store, server)
                 .variant(Variant::Outline)
                 .size(ControlSize::Large)
@@ -496,18 +495,17 @@ impl SettingsPage {
                     .danger_symbol_item("Delete", "trash-2", move |window, cx| delete(window, cx))
             })
             .margin(beside(half, 0.));
-            let sync = server.sync.as_ref().map(|sync| sync_line(sync, cx));
-            let leading =
-                footed_label(server.name.clone(), Some(description(server)), Some("server"), Cut::Wraps, sync, cx);
+            let availability = availability(&self.store, index, server).margin(beside(half, half));
+            let leading = server_summary(server, cx);
             let trailing = if server.deleting {
                 deleting_button(("server-deleting", index), ControlSize::Large).into_any_element()
             } else {
-                div().flex().items_center().child(status).child(menu).into_any_element()
+                div().flex().items_center().child(status).child(availability).child(menu).into_any_element()
             };
             if index > 0 {
                 rows.push(divider_on(Surface::Card, cx).into_any_element());
             }
-            let row = spaced_row(row_id, vec![leading], vec![trailing]).relative();
+            let row = row(vec![leading], vec![trailing]).relative();
             rows.push(row.child(target(server_target(&server.id))).into_any_element());
         }
         let store = self.store.clone();
@@ -528,6 +526,7 @@ impl SettingsPage {
         }));
         groups.extend(self.backup(cx));
         groups.push(self.relay(cx));
+        groups.extend(self.auto_updating(cx));
         groups.extend(self.continuing(cx));
         groups.extend(self.computer_use(cx));
         groups.extend(self.removed_servers(&removed, cx));
@@ -546,7 +545,7 @@ impl SettingsPage {
         let description = relay.unwrap_or_else(|| "iroh's public relays".into());
         let leading = label("Relay", Some(description), Some("radio-tower"), cut, cx);
         let trailing = if on {
-            let half = half_gap("relay-row", cx);
+            let half = HALF_GAP;
             let reset = Self::ask_removal(&cx.weak_entity(), Removal::Relay);
             let menu = more("relay-menu", "What to do with the relay", move |_, _| {
                 let reset = reset.clone();
@@ -560,7 +559,7 @@ impl SettingsPage {
         let caption = on.then_some(
             "Your servers, clients and gateway reach each other through it when they can't connect directly.",
         );
-        let rows = vec![spaced_row("relay-row", vec![leading], vec![trailing]).into_any_element()];
+        let rows = vec![row(vec![leading], vec![trailing]).into_any_element()];
         group("relay", "Relay", caption, true, rows, cx)
     }
 
@@ -586,7 +585,7 @@ impl SettingsPage {
         let cut = if on { Cut::Middle } else { Cut::Wraps };
         let leading = label("S3 Bucket", Some(backup.description), Some("cloud-upload"), cut, cx);
         let trailing = if on {
-            let half = half_gap("backup-row", cx);
+            let half = HALF_GAP;
             let turn_off = Self::ask_removal(&cx.weak_entity(), Removal::Backup);
             let menu = more("backup-menu", "What to do with the backup", move |_, _| {
                 let turn_off = turn_off.clone();
@@ -598,7 +597,7 @@ impl SettingsPage {
             open.into_any_element()
         };
         let caption = on.then_some("Your servers keep their threads, images and files in it, and sync through it.");
-        let rows = vec![spaced_row("backup-row", vec![leading], vec![trailing]).into_any_element()];
+        let rows = vec![row(vec![leading], vec![trailing]).into_any_element()];
         Some(group("backup", "Backup", caption, true, rows, cx))
     }
 
@@ -638,6 +637,33 @@ impl SettingsPage {
             }
         }
         Some(group("removed-servers", "Unlinked", None, true, rows, cx))
+    }
+
+    /// Whether each server installs each new release by itself.
+    fn auto_updating(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let servers: Vec<Server> = self
+            .store
+            .read(cx)
+            .servers
+            .iter()
+            .filter(|server| server.connected() && server.auto_update.is_some())
+            .cloned()
+            .collect();
+        if servers.is_empty() {
+            return None;
+        }
+        let mut rows =
+            self.all_servers_row("auto-update-all", |all| all.auto_update, |all, on| all.auto_update = on, cx);
+        rows.extend(self.switch_rows(
+            "auto-update",
+            &servers,
+            self.store.read(cx).all_servers.auto_update,
+            |server| server.auto_update == Some(true),
+            |store, server, on| store.set_auto_update(on, server),
+            cx,
+        ));
+        let caption = "A server installs each new release as it comes out, and restarts once no agent works there.";
+        Some(group("auto-update", "Update automatically", Some(caption), true, rows, cx))
     }
 
     /// What each server goes on with by itself: threads whose usage limit reset, and threads whose
@@ -1339,6 +1365,21 @@ fn cleanup_title(cleanup: WorktreeCleanup) -> &'static str {
     }
 }
 
+/// Whether the server is always on or sometimes off, for the whole account.
+fn availability(store: &Entity<Store>, index: usize, server: &Server) -> ActionMenu {
+    let (store, server) = (store.clone(), server.clone());
+    ActionMenu::new(("server-availability", index), server.availability_label(), move |_, _| {
+        let choose = |sometimes_off: bool| {
+            let (store, server) = (store.clone(), server.clone());
+            move |_: &mut Window, cx: &mut App| {
+                store.update(cx, |store, _| store.set_sometimes_off(sometimes_off, &server))
+            }
+        };
+        Menu::new().item("Always On", choose(false)).item("Sometimes Off", choose(true))
+    })
+    .button(|button| outline(button).help(Server::AVAILABILITY_CAPTION))
+}
+
 fn outline(button: ActionButton) -> ActionButton {
     button.variant(Variant::Outline).size(ControlSize::Large).surface(Surface::Card)
 }
@@ -1373,6 +1414,7 @@ fn state_label(server: &Server) -> String {
         State::Connecting => "Connecting".into(),
         State::Disconnected => "Offline".into(),
         State::Refused => format!("This server no longer accepts {}", crate::models::THIS_DEVICE),
+        State::Off => server.off_label(),
     }
 }
 
@@ -1401,6 +1443,114 @@ fn sync_line(sync: &SyncView, cx: &App) -> AnyElement {
     match &sync.error {
         Some(error) => line.id("sync-line").tooltip(tooltip(error.clone())).into_any_element(),
         None => line.into_any_element(),
+    }
+}
+
+/// A server in the list: its name with its state, what its machine has and runs, and how its copies
+/// of the other servers' threads stand.
+/// The room a server's row has above and below beyond a settings row's own.
+const SERVER_ROW_PADDING: f32 = 2.;
+
+fn server_summary(server: &Server, cx: &App) -> AnyElement {
+    let c = colors(cx);
+    let dot = if server.deleting { c.muted_foreground } else { server.state_tint(c).unwrap_or(c.success) };
+    let status = Chip::new(server.status_label()).dot(dot).compact(true).surface(Surface::Card);
+    let title = div()
+        .min_h(px(Chip::COMPACT_HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .child(
+            div()
+                .min_w_0()
+                .text_size(TextSize::Sm)
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .child(server.name.clone()),
+        )
+        .child(div().flex_shrink_0().child(status));
+    let refused = (server.state == State::Refused).then(|| {
+        div()
+            .text_size(TextSize::Xs)
+            .text_color(c.muted_foreground)
+            .child(format!("It no longer accepts {}", crate::models::THIS_DEVICE))
+    });
+    let machine = server.machine.as_ref().map(|machine| {
+        let mark = |symbol| icons::symbol(symbol, FACT_MARK).text_color(c.muted_foreground);
+        let os = machine.mark.map_or("monitor", crate::sidebar::mark_symbol);
+        facts(vec![
+            fact(mark(os), machine.os.clone(), None, cx),
+            fact(mark("cpu"), machine.cores.clone(), None, cx),
+            fact(mark("memory-stick"), machine.memory.clone(), None, cx),
+        ])
+    });
+    let programs = server.known.then(|| {
+        let motile = logos::motile_mark(FACT_MARK, cx).text_color(c.muted_foreground);
+        let id = |name: &str| SharedString::from(format!("server-{name}-{}", server.id));
+        let version = (id("motile"), format!("Motile {}", server.version));
+        let agents = models::AGENTS.into_iter().filter_map(|agent| {
+            let version = server.agents.get(&agent)?;
+            let help = (id(agent_name(agent)), format!("{} {version}", agent_name(agent)));
+            Some(fact(logos::agent_icon(agent, FACT_MARK, cx), version.clone(), Some(help), cx))
+        });
+        facts(std::iter::once(fact(motile, server.version.clone(), Some(version), cx)).chain(agents).collect())
+    });
+    let icon = div()
+        .flex_shrink_0()
+        .h(px(Chip::COMPACT_HEIGHT))
+        .flex()
+        .items_center()
+        .text_color(c.muted_foreground)
+        .child(icons::symbol("server", IconSize::Md));
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .py(px(SERVER_ROW_PADDING))
+        .child(icon)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .child(title)
+                .children(refused)
+                .children(machine)
+                .children(programs)
+                .when_some(server.sync.as_ref(), |column, sync| column.child(sync_line(sync, cx))),
+        )
+        .into_any_element()
+}
+
+const FACT_MARK: IconSize = IconSize::Xs;
+
+/// A server's facts on a line, which wraps between them.
+fn facts(facts: Vec<AnyElement>) -> Div {
+    div().flex().flex_wrap().items_center().gap(px(12.)).children(facts)
+}
+
+/// One fact of a server, its mark before it, with what `help` says under the pointer.
+fn fact(mark: impl IntoElement, text: String, help: Option<(SharedString, String)>, cx: &App) -> AnyElement {
+    let c = colors(cx);
+    let fact = div()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .text_size(TextSize::Xs)
+        .font_features(tabular_numbers())
+        .text_color(c.muted_foreground)
+        .whitespace_nowrap()
+        .child(div().flex_shrink_0().flex().child(mark))
+        .child(text);
+    match help {
+        Some((id, help)) => fact.id(id).tooltip(tooltip(help)).into_any_element(),
+        None => fact.into_any_element(),
     }
 }
 

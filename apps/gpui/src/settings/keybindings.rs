@@ -9,8 +9,7 @@ use gpui_kit::*;
 use motile_core::keybindings::{Group, Row};
 
 use super::layout::{
-    END_ROOM, GROUP_GAP, INSET, PAGE_PADDING, ROW_HEIGHT, TITLE_GAP, column, group, group_title, half_gap, note,
-    spaced_row,
+    END_ROOM, GROUP_GAP, HALF_GAP, INSET, PAGE_PADDING, ROW_HEIGHT, TITLE_GAP, column, group, group_title, note, row,
 };
 use crate::store::Store;
 use crate::store::shortcuts::ShortcutCheck;
@@ -24,7 +23,6 @@ use crate::ui::{
 
 /// The field the new shortcut records its keys in.
 const NEW_FIELD: &str = "new-shortcut";
-const NEW_ROW: &str = "new-shortcut-row";
 /// The deferred priority of the condition's editor: over the page, under the menus.
 const POPOVER_PRIORITY: usize = 50;
 const POPOVER_WIDTH: f32 = 420.;
@@ -338,7 +336,7 @@ impl KeybindingsPage {
             .child(div().relative().when(editing, |cell| cell.child(self.anchor.track())).child(condition))
             .into_any_element();
         let can_add = adding.command.is_some() && !adding.key.is_empty() && adding.check.when_error.is_none();
-        let half = half_gap(NEW_ROW, cx);
+        let half = HALF_GAP;
         let buttons = div()
             .flex()
             .items_center()
@@ -376,7 +374,7 @@ impl KeybindingsPage {
             .into_any_element();
         let mut trailing = conflict_mark(&adding.check.conflicts, cx).into_iter().collect::<Vec<_>>();
         trailing.push(buttons);
-        let rows = vec![spaced_row(NEW_ROW, vec![leading], trailing).into_any_element()];
+        let rows = vec![row(vec![leading], trailing).into_any_element()];
         Some(group("new-shortcut", "New shortcut", None, true, rows, cx))
     }
 
@@ -409,8 +407,7 @@ impl KeybindingsPage {
                 ))
             })
             .into_any_element();
-        let row_id = format!("shortcut-row-{id}");
-        let half = half_gap(&row_id, cx);
+        let half = HALF_GAP;
         let menu = self.row_menu(shortcut, half, cx);
         let buttons = div()
             .flex()
@@ -422,7 +419,7 @@ impl KeybindingsPage {
             .into_any_element();
         let mut trailing = conflict_mark(&shortcut.conflicts, cx).into_iter().collect::<Vec<_>>();
         trailing.push(buttons);
-        spaced_row(row_id, vec![leading], trailing).into_any_element()
+        row(vec![leading], trailing).into_any_element()
     }
 
     fn row_menu(&self, shortcut: &Row, half: f32, cx: &mut Context<Self>) -> AnyElement {

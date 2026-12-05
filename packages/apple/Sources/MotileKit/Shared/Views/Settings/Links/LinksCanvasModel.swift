@@ -184,9 +184,9 @@ final class LinksCanvasModel {
     // MARK: Input
 
     /// A pointer's event at `point` in the view. Moves and hovers wait for the next frame.
-    func pointer(_ phase: String, at point: CGPoint, secondary: Bool = false, modifiers: LinksModifiers = LinksModifiers(), touch: Bool = false) {
+    func pointer(_ phase: String, at point: CGPoint, button: LinksButton = .primary, modifiers: LinksModifiers = LinksModifiers(), touch: Bool = false) {
         let fields: JSON = [
-            "phase": phase, "x": point.x, "y": point.y, "button": secondary ? "secondary" : "primary",
+            "phase": phase, "x": point.x, "y": point.y, "button": button.rawValue,
             "modifiers": modifiers.json, "touch": touch,
         ]
         if phase == "move" || phase == "hover", ticker != nil {
@@ -197,9 +197,10 @@ final class LinksCanvasModel {
         apply(engine.send("pointer", fields))
     }
 
-    func scroll(at point: CGPoint, dx: CGFloat, dy: CGFloat, modifiers: LinksModifiers) {
+    /// A scroll about `point`, which pans the canvas, or zooms it with ⌘ or Ctrl or when `zoom` says.
+    func scroll(at point: CGPoint, dx: CGFloat, dy: CGFloat, modifiers: LinksModifiers, zoom: Bool = false) {
         flushMove()
-        apply(engine.send("scroll", ["x": point.x, "y": point.y, "dx": dx, "dy": dy, "modifiers": modifiers.json]))
+        apply(engine.send("scroll", ["x": point.x, "y": point.y, "dx": dx, "dy": dy, "modifiers": modifiers.json, "zoom": zoom]))
     }
 
     /// Fingers or a trackpad pinching about `point`: `scale` since the last, and how far the middle moved.
@@ -359,6 +360,11 @@ final class LinksClock: NSObject {
     }
 
     @objc func tick(_ link: CADisplayLink) { step(link) }
+}
+
+/// The mouse button a press is of: the wheel pressed pans the canvas from anywhere.
+enum LinksButton: String {
+    case primary, secondary, middle
 }
 
 /// The keys held with a pointer's event or a key.

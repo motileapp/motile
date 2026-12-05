@@ -307,11 +307,8 @@ struct SettingsPage: View {
                 NavigationLink {
                     ServerSettingsPage(serverID: server.id, removed: false).glassBackButton()
                 } label: {
-                    SettingsItem(server.name, description: server.settingsDescription, truncates: nil) {
-                        SettingsTile(symbol: .server)
-                    } footer: {
-                        if let sync = server.sync { ServerSyncLine(sync: sync).padding(.top, 2) }
-                    }
+                    ServerSummary(server: server)
+                        .padding(.vertical, 2)
                 }
             }
         }
@@ -320,6 +317,15 @@ struct SettingsPage: View {
             .id("links")
         backup
         relay
+        let updating = store.servers.filter { $0.state == .connected && $0.autoUpdate != nil }
+        if !updating.isEmpty {
+            SettingsToggles(
+                "Update automatically", servers: updating, all: allServers(\.autoUpdate), caption: Server.autoUpdateCaption
+            ) { server in
+                Binding { server.autoUpdate == true } set: { store.setAutoUpdate($0, on: server) }
+            }
+            .id("auto-update")
+        }
         let continuing = store.servers.filter { $0.state == .connected && store.canChooseRestart($0) }
         if !continuing.isEmpty {
             SettingsToggles(
@@ -691,9 +697,17 @@ private struct ServerSettingsPage: View {
                         }
                     }
                 }
-                if store.isOutdated(server) || store.serverUpdate(of: server) != nil {
+                Section {
+                    Picker("Availability", selection: Binding { server.sometimesOff } set: { store.setSometimesOff($0, on: server) }) {
+                        Text("Always On").tag(false)
+                        Text("Sometimes Off").tag(true)
+                    }
+                } footer: {
+                    Text(Server.availabilityCaption)
+                }
+                if store.isOutdated(server) || store.serverUpdate(of: server) != nil || store.canQueueUpdate(server) || store.hasQueuedUpdate(server) {
                     Section {
-                        LabeledContent(store.serverUpdate(of: server) == nil ? "Update available" : "Updating") {
+                        LabeledContent(updateLabel(server)) {
                             ServerUpdateStatus(server: server, variant: .secondary, size: .regular) { EmptyView() }
                         }
                     }
@@ -717,6 +731,12 @@ private struct ServerSettingsPage: View {
             guard left else { return }
             dismiss()
         }
+    }
+
+    private func updateLabel(_ server: Server) -> String {
+        if store.serverUpdate(of: server) != nil { return "Updating" }
+        if store.hasQueuedUpdate(server) { return "Updates when back" }
+        return "Update available"
     }
 }
 
@@ -1102,7 +1122,7 @@ struct LinksFullScreen: View {
     @State private var model = LinksCanvasModel()
 
     var body: some View {
-        LinksCanvas(model: model, close: { dismiss() })
+        LinksCanvas(model: model, close: { dismiss() }, fills: true)
             .background(Color.themeBackground.ignoresSafeArea())
             .onAppear { LinksCanvasModel.shown = model }
     }

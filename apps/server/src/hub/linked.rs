@@ -105,7 +105,10 @@ impl Hub {
         if self.links.set(links.clone()).is_err() {
             return;
         }
-        tokio::spawn(self.clone().deliver_link_notices(links));
+        tokio::spawn(self.clone().deliver_link_notices(links.clone()));
+        tokio::spawn(self.clone().deliver_queued_updates(links.clone()));
+        tokio::spawn(Self::say_back(links.clone()));
+        tokio::spawn(Self::say_back_on_wake(links));
     }
 
     pub fn links(&self) -> Option<Arc<Links>> {
@@ -292,9 +295,17 @@ impl Hub {
         let request = LinkRequest::Tool { caller: remote, tool: tool.to_string(), arguments };
         let reply = links.request(server, &request).await;
         self.count_call(server, false);
+        let sometimes_off = links.access.account_servers().await.get(server).is_some_and(|named| named.sometimes_off);
         let reply = reply.map_err(|error| {
             tracing::info!(server, "couldn't reach a linked server: {error:#}");
-            anyhow::anyhow!("{name} can't be reached now. It may be offline; try again later or use another server.")
+            match sometimes_off {
+                true => anyhow::anyhow!(
+                    "{name} is off now: it is only on some of the time. Try again later or use another server."
+                ),
+                false => anyhow::anyhow!(
+                    "{name} can't be reached now. It may be offline; try again later or use another server."
+                ),
+            }
         });
         let result = match reply? {
             LinkReply::Tool { result } => result,
@@ -419,7 +430,7 @@ impl Hub {
                 }
                 json!({"name": server.name, "key": key, "platform": server.platform,
                        "linked": linked.contains(key), "answers": answering.contains(key),
-                       "agents": working.get(key).copied().unwrap_or(0)})
+                       "sometimes_off": server.sometimes_off, "agents": working.get(key).copied().unwrap_or(0)})
             })
             .collect();
         let note = self.linked_in(caller).await.unwrap_or(HOW_TO_USE);
@@ -618,10 +629,13 @@ impl Hub {
     pub async fn answer_link(self: &Arc<Self>, from: &str, request: LinkRequest, recv: &mut RecvStream) -> LinkReply {
         let Some(links) = self.links() else { return LinkReply::Error { message: NO_LINKS.to_string() } };
         let me = links.me().to_string();
+        if let Some(reply) = self.hear_update(from, &request).await {
+            return reply;
+        }
         let (source, target) = match &request {
             LinkRequest::Tool { .. } | LinkRequest::Move { .. } => (from, me.as_str()),
             LinkRequest::Notice { .. } => (me.as_str(), from),
-            LinkRequest::Ping => return LinkReply::Ok,
+            LinkRequest::Ping | LinkRequest::Update { .. } | LinkRequest::Back => return LinkReply::Ok,
         };
         if !links.access.links_to(source, target).await {
             // The user may have just drawn it.
@@ -641,7 +655,7 @@ impl Hub {
             LinkRequest::Move { moved } => {
                 self.receive_move(from, *moved, recv).await.map(|thread_id| LinkReply::Moved { thread_id })
             }
-            LinkRequest::Ping => Ok(LinkReply::Ok),
+            LinkRequest::Ping | LinkRequest::Update { .. } | LinkRequest::Back => Ok(LinkReply::Ok),
         };
         answered.unwrap_or_else(|error| LinkReply::Error { message: error_text(&error) })
     }

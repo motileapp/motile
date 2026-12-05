@@ -1371,10 +1371,12 @@ struct AllServersLine: View {
 }
 
 extension [Server] {
-    /// The worst state among the servers: one out of reach, then one connecting.
+    /// The worst state among the servers: one out of reach, then one connecting. One that is sometimes
+    /// off counts only when it refuses this device: being off or on its way back is no outage.
     var worstTint: Color {
-        if contains(where: { $0.state == .disconnected || $0.state == .refused }) { return .themeDestructive }
-        if contains(where: { $0.state == .connecting }) { return .themePending }
+        let counted = filter { !$0.sometimesOff || $0.state == .refused }
+        if counted.contains(where: { $0.state == .disconnected || $0.state == .refused }) { return .themeDestructive }
+        if counted.contains(where: { $0.state == .connecting }) { return .themePending }
         return .themeSuccess
     }
 
@@ -1445,6 +1447,7 @@ struct ServerLine: View {
         case .connecting: return "Connecting"
         case .disconnected: return "Offline"
         case .refused: return "Refused"
+        case .off: return server.offLabel
         }
     }
 }

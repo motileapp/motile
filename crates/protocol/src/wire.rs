@@ -1206,6 +1206,16 @@ pub enum Request {
         #[serde(default)]
         when: Option<RestartWhen>,
     },
+    /// Keeps a request to update the server `server` to `version` while it is off, and hands it
+    /// over once that server is back.
+    QueueUpdate {
+        server: String,
+        version: String,
+    },
+    /// Drops the update kept for the server `server`.
+    CancelQueuedUpdate {
+        server: String,
+    },
     /// Has the thread's agent go on with what it was doing.
     Continue {
         thread_id: String,
@@ -1219,6 +1229,10 @@ pub enum Request {
     },
     /// Lets the agents see and use the apps on the server's screen, from each agent's next start.
     SetComputerUse {
+        enabled: bool,
+    },
+    /// Has the server install each new release by itself, once no agent works there.
+    SetAutoUpdate {
         enabled: bool,
     },
     /// Keeps the settings every server of the account has on, when they are newer than its own.
@@ -2448,6 +2462,8 @@ pub struct AllServers {
     pub continue_after_limits: bool,
     pub continue_after_restarts: bool,
     pub computer_use: bool,
+    #[serde(default)]
+    pub auto_update: bool,
     pub changed_at: f64,
 }
 
@@ -3114,6 +3130,9 @@ pub struct ServerInfo {
     /// None from a server that can't give the agents its screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer_use: Option<ComputerUse>,
+    /// Whether it installs each new release by itself. None from a server too old to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_update: Option<bool>,
     /// None from a server that can't show its screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<crate::screen::ScreenInfo>,
@@ -3132,6 +3151,21 @@ pub struct ServerInfo {
     /// What the server's machine has. None from a server older than `LINKS_PROTOCOL`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<Machine>,
+    /// The updates it keeps for the account's servers that were off when they were asked for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_updates: Vec<QueuedUpdate>,
+    /// When each of the account's other servers last said it had started or woken, by key, in
+    /// seconds since 1970: a client dials such a server at once instead of waiting to.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub servers_back: BTreeMap<String, f64>,
+}
+
+/// An update kept for a server until it is back.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+pub struct QueuedUpdate {
+    /// The server's key.
+    pub server: String,
+    pub version: String,
 }
 
 /// A server's machine, as it was when the server started.

@@ -230,7 +230,8 @@ pub struct LinksCanvas {
     given: Given,
     shown: Shown,
     prepared: Option<Arc<Prepared>>,
-    pressed: bool,
+    /// The button a press on it began with, whose drag and release are its own wherever they go.
+    pressed: Option<MouseButton>,
     hovering: bool,
     /// It lies over the whole window.
     full_screen: bool,
@@ -256,7 +257,7 @@ impl LinksCanvas {
             given: Given::default(),
             shown: Shown::default(),
             prepared: None,
-            pressed: false,
+            pressed: None,
             hovering: false,
             full_screen: false,
             moving: Rc::default(),
@@ -449,7 +450,7 @@ impl LinksCanvas {
     /// Lays the canvas over the whole window, or back in its place, its keys still its own.
     fn set_full_screen(&mut self, full_screen: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.full_screen = full_screen;
-        self.pressed = false;
+        self.pressed = None;
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -708,6 +709,14 @@ impl LinksCanvas {
     }
 }
 
+/// The core's name of a button a press holds.
+fn name(button: MouseButton) -> &'static str {
+    match button {
+        MouseButton::Middle => "middle",
+        _ => "primary",
+    }
+}
+
 /// Hands the pointer, the zooming wheel and pinches over the canvas to it; a press on it goes on
 /// to it wherever it is let go. Only the bars' cards take the pointer over it, never the room
 /// around them.
@@ -724,11 +733,12 @@ fn listen(canvas: &WeakEntity<LinksCanvas>, hitbox: &Hitbox, focus: &FocusHandle
         let button = match event.button {
             MouseButton::Left => "primary",
             MouseButton::Right => "secondary",
+            MouseButton::Middle => "middle",
             _ => return,
         };
         window.focus(&focus, cx);
         let _ = down.update(cx, |canvas, cx| {
-            canvas.pressed = button == "primary";
+            canvas.pressed = (button != "secondary").then_some(event.button);
             canvas.pointer("down", event.position, button, event.modifiers, window, cx);
             if button == "secondary" {
                 canvas.pointer("up", event.position, button, event.modifiers, window, cx);
@@ -742,8 +752,8 @@ fn listen(canvas: &WeakEntity<LinksCanvas>, hitbox: &Hitbox, focus: &FocusHandle
         }
         let inside = over_move.is_hovered(window);
         let _ = moved.update(cx, |canvas, cx| {
-            if canvas.pressed {
-                canvas.pointer("move", event.position, "primary", event.modifiers, window, cx);
+            if let Some(pressed) = canvas.pressed {
+                canvas.pointer("move", event.position, name(pressed), event.modifiers, window, cx);
             } else if inside {
                 canvas.hovering = true;
                 canvas.pointer("hover", event.position, "primary", event.modifiers, window, cx);
@@ -754,13 +764,13 @@ fn listen(canvas: &WeakEntity<LinksCanvas>, hitbox: &Hitbox, focus: &FocusHandle
         });
     });
     window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+        if phase != DispatchPhase::Bubble {
             return;
         }
         let _ = up.update(cx, |canvas, cx| {
-            if canvas.pressed {
-                canvas.pressed = false;
-                canvas.pointer("up", event.position, "primary", event.modifiers, window, cx);
+            if canvas.pressed == Some(event.button) {
+                canvas.pressed = None;
+                canvas.pointer("up", event.position, name(event.button), event.modifiers, window, cx);
             }
         });
     });
@@ -769,15 +779,17 @@ fn listen(canvas: &WeakEntity<LinksCanvas>, hitbox: &Hitbox, focus: &FocusHandle
         if phase != DispatchPhase::Bubble || !over_wheel.is_hovered(window) {
             return;
         }
-        let delta = match event.delta {
-            ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
-            ScrollDelta::Lines(lines) => (lines.x * LINE, lines.y * LINE),
+        let (delta, wheel_notches) = match event.delta {
+            ScrollDelta::Pixels(delta) => ((f32::from(delta.x), f32::from(delta.y)), false),
+            ScrollDelta::Lines(lines) => ((lines.x * LINE, lines.y * LINE), true),
         };
         let _ = wheel.update(cx, |canvas, cx| {
             let origin = canvas.bounds.get().origin;
+            // A mouse's wheel zooms the canvas that fills the window, as with ⌘.
+            let zoom = wheel_notches && canvas.full_screen;
             let op = json!({
                 "op": "scroll", "x": f32::from(event.position.x - origin.x), "y": f32::from(event.position.y - origin.y),
-                "dx": delta.0, "dy": delta.1, "modifiers": keys_held(event.modifiers),
+                "dx": delta.0, "dy": delta.1, "modifiers": keys_held(event.modifiers), "zoom": zoom,
             });
             canvas.run(op, Some(window), cx);
         });

@@ -16,6 +16,10 @@ struct LinksCanvas: View {
     var enlarge: (() -> Void)?
     /// The corners of the card it lies in, which its own view is cut to as well.
     var radius: CGFloat = 0
+    /// It fills the window or the screen, where a mouse's wheel zooms it as with ⌘.
+    var fills = false
+    /// Hears the rounding of the list cell it lies in, on iOS.
+    var cellRadius: ((CGFloat) -> Void)?
 
     static let toolbarGap: CGFloat = 12
     private static var toolbarRoom: CGFloat { ControlSize.large.height + toolbarGap * 2 }
@@ -23,7 +27,7 @@ struct LinksCanvas: View {
     static let space = "linksCanvas"
 
     var body: some View {
-        LinksCanvasHost(model: model, interactive: interactive, radius: radius)
+        LinksCanvasHost(model: model, interactive: interactive, radius: radius, fills: fills, cellRadius: cellRadius)
             .overlay(alignment: .topLeading) { floating }
             .overlay {
                 if let hint = model.hint, hint.empty { LinksEmpty(text: hint.text).allowsHitTesting(false) }
@@ -145,6 +149,8 @@ private struct LinksCanvasHost {
     let model: LinksCanvasModel
     let interactive: Bool
     let radius: CGFloat
+    let fills: Bool
+    let cellRadius: ((CGFloat) -> Void)?
 
     func make() -> LinksCanvasView {
         let view = LinksCanvasView(frame: .zero)
@@ -157,7 +163,11 @@ private struct LinksCanvasHost {
         #if os(iOS)
         view.isUserInteractionEnabled = interactive
         #endif
+        #if os(iOS)
+        view.cellRadius = cellRadius
+        #endif
         view.round(radius)
+        view.wheelZooms = fills
         guard view.model !== model else { return }
         view.model = model
         view.attachment()
@@ -339,11 +349,14 @@ struct LinksEmpty: View {
 /// The links canvas as Settings > Servers shows it: a framed card of it, or what to do first when
 /// there are fewer than two servers to link.
 struct LinksCard: View {
-    /// On iOS no less round than the list's cell it lies in, which would cut its corners off.
+    /// On iOS the list's cell it lies in cuts it off: the card takes the cell's own rounding, which the
+    /// canvas's view finds, and draws its line a point inside it, where the cut never reaches.
     #if os(iOS)
     private static let radius = Radius.xxl
+    private static let lineInset: CGFloat = 1
     #else
     private static let radius = Radius.lg
+    private static let lineInset: CGFloat = 0
     #endif
 
     @Environment(AppStore.self) private var store
@@ -351,6 +364,7 @@ struct LinksCard: View {
     let height: CGFloat
     var expand: (() -> Void)?
     var enlarge: (() -> Void)?
+    @State private var cornerRadius = Self.radius
 
     var body: some View {
         if store.linkableServers.count < 2 {
@@ -358,11 +372,19 @@ struct LinksCard: View {
                 .frame(height: 120)
                 .card()
         } else {
-            let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
-            LinksCanvas(model: model, interactive: expand == nil, expand: expand, enlarge: enlarge, radius: Self.radius)
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            LinksCanvas(
+                model: model, interactive: expand == nil, expand: expand, enlarge: enlarge, radius: Self.radius,
+                cellRadius: { cornerRadius = $0 }
+            )
                 .frame(height: height)
                 .background(Color.themeBackground)
+                #if os(macOS)
                 .clipShape(shape)
+                #endif
+                .overlay {
+                    shape.inset(by: Self.lineInset).strokeBorder(Color.themeBorderCard, lineWidth: 1).allowsHitTesting(false)
+                }
                 .contentShape(shape)
                 .onTapGesture { expand?() }
                 .accessibilityAddTraits(expand == nil ? [] : .isButton)

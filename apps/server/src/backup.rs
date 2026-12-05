@@ -684,7 +684,9 @@ mod tests {
     }
 
     fn account(keys: &[&str]) -> HashMap<String, Named> {
-        let named = |key: &&str| (key.to_string(), Named { name: format!("{key}-box"), platform: "linux".into() });
+        let named = |key: &&str| {
+            (key.to_string(), Named { name: format!("{key}-box"), platform: "linux".into(), sometimes_off: false })
+        };
         keys.iter().map(named).collect()
     }
 

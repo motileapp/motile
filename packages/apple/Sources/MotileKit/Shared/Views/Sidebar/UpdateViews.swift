@@ -136,6 +136,14 @@ struct ServerUpdateStatus<Otherwise: View>: View {
                     .foregroundStyle(Color.themeMutedForeground)
             }
             .padding(margin)
+        } else if store.hasQueuedUpdate(server) {
+            ActionMenu("Queued", help: "\(server.shortName) updates when it's back", variant: variant, size: size, margin: margin) {
+                Button("Cancel Update") { store.cancelQueuedUpdate(server) }
+            }
+        } else if store.canQueueUpdate(server) {
+            ActionButton("Update", help: "Update \(server.shortName) when it's back", variant: variant, size: size, margin: margin) {
+                store.queueUpdate(server)
+            }
         } else if store.isOutdated(server), store.isBusy(server), store.canChooseRestart(server) {
             ActionMenu(
                 "Update", help: "Agents are working on \(server.shortName). Update it once they finish, or now: they stop and continue once it is back.",

@@ -10,7 +10,7 @@ use serde::de::DeserializeOwned;
 use crate::auth_api::{
     ApiError, DevLoginRequest, DevLoginResponse, DeviceKind, EnrollRequest, EnrollResponse, EnrollToken,
     ExchangeRequest, Me, PushRegistration, PushTarget, PushWork, RelayRequest, SealedAlert, ServerLink,
-    ServerLinksRequest, enroll_message, link_message,
+    ServerLinksRequest, ServerSettingsRequest, enroll_message, link_message,
 };
 use crate::identity::{DeviceKey, sha256_hex, sign_request};
 use crate::{APP_REDIRECT, now};
@@ -144,6 +144,19 @@ impl AuthClient {
     pub async fn delete_server_completely(&self, key: &DeviceKey, public_key: &str) -> anyhow::Result<()> {
         let path = format!("/api/servers/{public_key}");
         let _: serde_json::Value = self.send(self.signed(key, Method::DELETE, &path, b"")).await?;
+        Ok(())
+    }
+
+    /// Says whether one of the account's servers is off some of the time.
+    pub async fn set_sometimes_off(
+        &self,
+        key: &DeviceKey,
+        public_key: &str,
+        sometimes_off: bool,
+    ) -> anyhow::Result<()> {
+        let path = format!("/api/servers/{public_key}");
+        let body = serde_json::to_vec(&ServerSettingsRequest { sometimes_off })?;
+        let _: serde_json::Value = self.send(self.signed(key, Method::PUT, &path, &body)).await?;
         Ok(())
     }
 

@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -23,6 +24,14 @@ use crate::connection::{Closed, Connection, NOT_CONNECTED, PathKind, ServerAddr,
 
 const RETRY_DELAYS: [Duration; 4] =
     [Duration::from_millis(300), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5)];
+/// How long a server that is sometimes off is left before it is dialed again, while it is off.
+const OFF_RETRY_DELAYS: [Duration; 5] = [
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+];
 const RTT_REFRESH: Duration = Duration::from_secs(5);
 /// How long to wait before asking again a server that turned this device away.
 const REFUSED_RETRY: Duration = Duration::from_secs(10);
@@ -69,6 +78,8 @@ pub enum State {
     Disconnected,
     /// The server turned this device away.
     Refused,
+    /// A server that is sometimes off can't be reached, which is nothing to warn about.
+    Off,
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -101,6 +112,10 @@ pub struct Link {
     give_up: Notify,
     /// Which client this is, which the server is told on each connection.
     client: Mutex<Option<ClientInfo>>,
+    /// The server is off some of the time, and out of reach is shown as off.
+    sometimes_off: AtomicBool,
+    /// Ends the wait before the next dial, for something that needs the server now.
+    wanted: Notify,
 }
 
 #[derive(Default)]
@@ -132,6 +147,7 @@ impl Link {
         server: ServerAddr,
         away: Away,
         events: mpsc::UnboundedSender<(String, LinkEvent)>,
+        sometimes_off: bool,
     ) -> Arc<Self> {
         let link = Arc::new(Self {
             server_id: server.key.clone(),
@@ -144,7 +160,12 @@ impl Link {
             attached: Notify::new(),
             give_up: Notify::new(),
             client: Mutex::new(None),
+            sometimes_off: AtomicBool::new(sometimes_off),
+            wanted: Notify::new(),
         });
+        if sometimes_off {
+            link.lock().status.state = State::Off;
+        }
         let dialer = tokio::spawn(link.clone().dial_forever(server));
         link.lock().dialer = Some(dialer.abort_handle());
         link
@@ -230,6 +251,42 @@ impl Link {
         self.wake.notify_one();
     }
 
+    /// Dials again at once, cutting short a dial that may wait for a machine that was off, unless
+    /// there is a connection. For when the server has said it is back.
+    pub fn dial_now(&self) {
+        if self.lock().status.state != State::Connected {
+            self.restart.notify_one();
+        }
+    }
+
+    fn sometimes_off(&self) -> bool {
+        self.sometimes_off.load(Ordering::Relaxed)
+    }
+
+    /// Takes the server to be off some of the time, or always on, and shows it so at once.
+    pub fn set_sometimes_off(&self, sometimes_off: bool) {
+        if self.sometimes_off.swap(sometimes_off, Ordering::Relaxed) == sometimes_off {
+            return;
+        }
+        self.update_status(|status| match (sometimes_off, status.state) {
+            (true, State::Disconnected | State::Connecting) => {
+                *status = Status { state: State::Off, ..Status::default() }
+            }
+            (false, State::Off) => *status = Status { state: State::Connecting, ..Status::default() },
+            _ => {}
+        });
+        if !sometimes_off {
+            self.retry_now();
+        }
+    }
+
+    /// Dials a server that is off now rather than when its wait ends, as something needs it.
+    fn want(&self) {
+        if self.lock().status.state == State::Off {
+            self.wanted.notify_waiters();
+        }
+    }
+
     fn drop_connection(&self) {
         let mut inner = self.lock();
         for follower in inner.followers.drain(..) {
@@ -247,7 +304,9 @@ impl Link {
         let mut failures = 0;
         loop {
             self.update_status(|status| {
-                *status = Status { state: State::Connecting, error: status.error.take(), ..Status::default() }
+                if status.state != State::Off {
+                    *status = Status { state: State::Connecting, error: status.error.take(), ..Status::default() }
+                }
             });
             let endpoint = self.endpoint.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
             let Some(endpoint) = endpoint else {
@@ -270,6 +329,8 @@ impl Link {
             // A server that turns the device away still completes the handshake first, so only a
             // connection that got its thread list counts as having worked.
             let had_connected = self.lock().status.state == State::Connected;
+            let off = self.sometimes_off() && !closed.refused && !had_connected;
+            let delays: &[Duration] = if off { &OFF_RETRY_DELAYS } else { &RETRY_DELAYS };
             let delay = match (closed.refused, had_connected) {
                 (true, _) => REFUSED_RETRY,
                 (false, true) => {
@@ -278,7 +339,7 @@ impl Link {
                 }
                 (false, false) => {
                     failures += 1;
-                    RETRY_DELAYS[(failures - 1).min(RETRY_DELAYS.len() - 1)]
+                    delays[(failures - 1).min(delays.len() - 1)]
                 }
             };
             // What lived through the client being away ends as it comes back, and says nothing of
@@ -287,10 +348,13 @@ impl Link {
             if quiet {
                 tracing::info!(server = self.server_id, reason = closed.reason, "a connection from while away ended");
             }
+            // A server that is sometimes off and drops is dialed once more before it shows as off.
+            let dropped = self.sometimes_off() && had_connected && !closed.refused;
             self.update_status(|status| {
-                *status = match quiet {
-                    true => Status { state: State::Connecting, ..Status::default() },
-                    false => Status {
+                *status = match (quiet || dropped, off) {
+                    (true, _) => Status { state: State::Connecting, ..Status::default() },
+                    (false, true) => Status { state: State::Off, ..Status::default() },
+                    (false, false) => Status {
                         state: if closed.refused { State::Refused } else { State::Disconnected },
                         error: Some(closed.reason),
                         ..Status::default()
@@ -299,6 +363,7 @@ impl Link {
             });
             tokio::select! {
                 _ = tokio::time::sleep(delay) => {}
+                _ = self.wanted.notified() => {}
                 _ = self.wake.notified() => failures = 0,
                 _ = self.restart.notified() => failures = 0,
             }
@@ -511,6 +576,7 @@ impl Link {
 
     /// Follows the thread from revision `since`, now and after every reconnect.
     pub fn open(self: &Arc<Self>, thread_id: String, since: u64) {
+        self.want();
         let mut inner = self.lock();
         if inner.open.contains_key(&thread_id) {
             return;
@@ -531,6 +597,7 @@ impl Link {
 
     /// The connection there is, or the next one while the link dials again.
     async fn connection(&self) -> anyhow::Result<Connection> {
+        self.want();
         let next = async {
             loop {
                 let attached = self.attached.notified();
@@ -795,7 +862,7 @@ mod tests {
         let (_server, address) = server_that_stops_answering().await;
         let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
         let (events, mut heard) = mpsc::unbounded_channel();
-        let link = Link::connect(endpoint, address, Away::new(), events);
+        let link = Link::connect(endpoint, address, Away::new(), events, false);
         while link.status().state != State::Connected {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -829,7 +896,7 @@ mod tests {
         let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
         let (events, mut heard) = mpsc::unbounded_channel();
         let away = Away::new();
-        let link = Link::connect(endpoint, address, away.clone(), events);
+        let link = Link::connect(endpoint, address, away.clone(), events, false);
         while link.status().state != State::Connected {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -862,7 +929,7 @@ mod tests {
         let key = DeviceKey::generate();
         let stale = bind(&key, true).await.unwrap();
         let (events, mut heard) = mpsc::unbounded_channel();
-        let link = Link::connect(stale.clone(), address, Away::new(), events);
+        let link = Link::connect(stale.clone(), address, Away::new(), events, false);
         while link.status().state != State::Connected {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
@@ -894,7 +961,7 @@ mod tests {
         let (_server, address) = silent_server().await;
         let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
         let (events, mut heard) = mpsc::unbounded_channel();
-        let link = Link::connect(endpoint, address, Away::new(), events);
+        let link = Link::connect(endpoint, address, Away::new(), events, false);
 
         let given_up = tokio::time::timeout(WELCOME_TIMEOUT + Duration::from_secs(10), async {
             while let Some((_, event)) = heard.recv().await {
@@ -910,6 +977,50 @@ mod tests {
         .expect("the link waited for the threads forever");
 
         assert_eq!(given_up.error.as_deref(), Some("Your server didn't send its threads in time."));
+        link.shutdown();
+    }
+
+    /// A server's address with nothing there any more.
+    async fn server_that_is_off() -> ServerAddr {
+        let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
+        let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+        let address = format!("{}@127.0.0.1:{port}", endpoint.id()).parse().unwrap();
+        endpoint.close().await;
+        address
+    }
+
+    async fn next_status(heard: &mut mpsc::UnboundedReceiver<(String, LinkEvent)>, within: Duration) -> Option<Status> {
+        let next = async {
+            while let Some((_, event)) = heard.recv().await {
+                if let LinkEvent::Status(status) = event {
+                    return status;
+                }
+            }
+            panic!("the link stopped");
+        };
+        tokio::time::timeout(within, next).await.ok()
+    }
+
+    #[tokio::test]
+    async fn a_server_that_is_sometimes_off_shows_as_off_until_it_is_taken_to_be_always_on() {
+        let address = server_that_is_off().await;
+        let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
+        let (events, mut heard) = mpsc::unbounded_channel();
+        let link = Link::connect(endpoint, address, Away::new(), events, true);
+        assert_eq!(link.status(), Status { state: State::Off, ..Status::default() });
+
+        let dials = DIAL_TIMEOUT + OFF_RETRY_DELAYS[0] * 2;
+        assert_eq!(next_status(&mut heard, Duration::from_secs(3)).await, None, "an off server said something");
+        assert_eq!(link.status(), Status { state: State::Off, ..Status::default() });
+
+        link.set_sometimes_off(false);
+        assert_eq!(next_status(&mut heard, dials).await.map(|status| status.state), Some(State::Connecting));
+        let failed = next_status(&mut heard, dials).await.expect("the dial never ended");
+        assert_eq!(failed.state, State::Disconnected);
+        assert!(failed.error.is_some());
+
+        link.set_sometimes_off(true);
+        assert_eq!(link.status(), Status { state: State::Off, ..Status::default() });
         link.shutdown();
     }
 }

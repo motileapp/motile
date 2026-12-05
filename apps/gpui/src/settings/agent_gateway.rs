@@ -14,9 +14,7 @@ use motile_core::gateway::{AccountRow, AccountState, View};
 use motile_protocol::gateway_wire::{AccountChange, Capture};
 use motile_protocol::wire::Agent;
 
-use super::layout::{
-    CONTENT_WIDTH, Cut, INSET, PAGE_PADDING, footed_label, group, half_gap, label, more, row, spaced_row,
-};
+use super::layout::{CONTENT_WIDTH, Cut, HALF_GAP, INSET, PAGE_PADDING, footed_label, group, label, more, row};
 use crate::models::{agent_name, now};
 use crate::panel::code_view::{CodeActions, CodeSnapshot, CodeView};
 use crate::panel::state::{CodeDocument, CodeMarks, Loaded};
@@ -137,8 +135,7 @@ impl AgentGatewayPage {
                 cx.notify();
             })
         });
-        let row_id = format!("gateway-account-{}", account.id);
-        let half = half_gap(&row_id, cx);
+        let half = HALF_GAP;
         let signs_in_again = account.status == AccountState::SignInAgain;
         let sign_in_again = signs_in_again.then(|| {
             let (store, agent, again) = (self.store.clone(), account.agent, account.id.clone());
@@ -155,7 +152,7 @@ impl AgentGatewayPage {
         // As tall as an MCP server's card's top row, which has a tile beside the same two lines.
         let leading =
             vec![div().flex_1().min_w_0().flex().py(px(4.)).child(account_label(account, cx)).into_any_element()];
-        let mut rows = vec![spaced_row(row_id, leading, vec![trailing.into_any_element()]).into_any_element()];
+        let mut rows = vec![row(leading, vec![trailing.into_any_element()]).into_any_element()];
         let beside = width >= BESIDE_WIDTH;
         let windows = account.windows.iter().enumerate().map(|(place, window)| {
             let window = LimitWindow::from(window);
@@ -248,7 +245,7 @@ impl AgentGatewayPage {
         let log = &store.gateway.log;
         let (rows, more_rows, loading, error, errors_only) =
             (log.rows.clone(), log.more, log.loading, log.error.clone(), log.errors_only);
-        let half = half_gap("gateway-capture-row", cx);
+        let half = HALF_GAP;
         let handle = self.store.clone();
         let capture = ActionMenu::new("gateway-capture", "Capture", move |_, _| {
             let next = {
@@ -288,11 +285,7 @@ impl AgentGatewayPage {
         });
         let trailing = div().flex().items_center().children(stop).child(capture).into_any_element();
         let leading = label(view.capture.text.clone(), None, None, Cut::Wraps, cx);
-        let capture_card = card_default(div().flex().flex_col(), cx).child(spaced_row(
-            "gateway-capture-row",
-            vec![leading],
-            vec![trailing],
-        ));
+        let capture_card = card_default(div().flex().flex_col(), cx).child(row(vec![leading], vec![trailing]));
 
         let handle = self.store.clone();
         let filter =

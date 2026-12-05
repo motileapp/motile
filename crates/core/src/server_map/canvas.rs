@@ -118,6 +118,8 @@ pub enum Button {
     #[default]
     Primary,
     Secondary,
+    /// The wheel pressed, which pans from anywhere.
+    Middle,
 }
 
 const HISTORY: usize = 100;
@@ -1505,7 +1507,7 @@ impl Canvas {
             self.out.menu = Some(self.menu(&hit, view));
             return;
         }
-        if self.space && !touch {
+        if button == Button::Middle || (self.space && !touch) {
             self.gesture = Some(Gesture::Pan { last: view });
             return;
         }
@@ -1809,8 +1811,8 @@ impl Canvas {
     // Scrolling, pinching, keys.
 
     /// Scrolled by (`dx`, `dy`), how far the content moves; with ⌘ (or Ctrl), zooms about the pointer.
-    pub fn scroll(&mut self, at: Point, delta: Vec2, modifiers: Modifiers) {
-        if modifiers.cmd || modifiers.ctrl {
+    pub fn scroll(&mut self, at: Point, delta: Vec2, modifiers: Modifiers, zoom: bool) {
+        if zoom || modifiers.cmd || modifiers.ctrl {
             return self.zoom_at(at, (delta.y * 0.01).exp());
         }
         self.pan_by(delta);

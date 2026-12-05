@@ -2,7 +2,7 @@
 //! memory, traffic and disk, each with the last minutes as bars or how full it is, and one for its
 //! system.
 
-use motile_protocol::wire::{MachineStats, StatsSample};
+use motile_protocol::wire::{Machine, MachineStats, StatsSample};
 use serde::Serialize;
 
 use crate::limits::Tone;
@@ -76,6 +76,31 @@ const MARKS: [(&str, OsMark); 12] = [
     ("Alpine", OsMark::Alpine),
     ("NixOS", OsMark::Nixos),
 ];
+
+/// What a server's machine has, a fact each, as its row in the settings shows it.
+#[derive(Serialize, Clone, PartialEq, Debug)]
+pub struct MachineView {
+    /// "macOS 27.2", "Ubuntu 24.04".
+    pub os: String,
+    pub mark: Option<OsMark>,
+    /// "12 cores".
+    pub cores: String,
+    /// In whole gigabytes, "16 GB".
+    pub memory: String,
+}
+
+pub fn machine_view(machine: &Machine) -> MachineView {
+    let gigabytes = (machine.memory_total as f64 / (1u64 << 30) as f64).round().max(1.0);
+    MachineView {
+        os: machine.os.clone(),
+        mark: OsMark::of(&machine.os),
+        cores: match machine.cores {
+            1 => "1 core".to_string(),
+            cores => format!("{cores} cores"),
+        },
+        memory: format!("{gigabytes} GB"),
+    }
+}
 
 impl OsMark {
     pub fn of(os: &str) -> Option<OsMark> {

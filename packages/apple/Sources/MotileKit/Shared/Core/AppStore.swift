@@ -1961,6 +1961,33 @@ final class AppStore {
 
     /// Has the server install the newest release and start it: `when` its agents work, once they
     /// have finished or at once. A server that can't choose refuses while they work.
+    /// Whether the server is out of reach on an older version, which another server of the account
+    /// can keep an update for until it is back.
+    func canQueueUpdate(_ server: Server) -> Bool {
+        guard server.state == .off || server.state == .disconnected, !server.removed, server.known else { return false }
+        guard server.protocolVersion >= Server.queuedUpdatesProtocol, Version.isOlder(server.version, than: updater.latest) else { return false }
+        return servers.contains { $0.id != server.id && $0.state == .connected && $0.protocolVersion >= Server.queuedUpdatesProtocol }
+    }
+
+    /// Whether the other servers keep an update for the server, which is out of reach.
+    func hasQueuedUpdate(_ server: Server) -> Bool {
+        server.state != .connected && server.queuedUpdate != nil
+    }
+
+    /// Has the other servers update the server to the latest release once it is back.
+    func queueUpdate(_ server: Server) {
+        guard let version = updater.latest else { return }
+        core.send("queue_update", ["server_id": server.id, "version": version]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
+    func cancelQueuedUpdate(_ server: Server) {
+        core.send("cancel_queued_update", ["server_id": server.id]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
     func update(_ server: Server, when: RestartWhen = .idle) {
         let current = serverUpdate(of: server)
         if current?.waiting == true, when == .now {
@@ -2014,6 +2041,18 @@ final class AppStore {
         }
     }
 
+    func setSometimesOff(_ sometimesOff: Bool, on server: Server) {
+        core.send("set_sometimes_off", ["server_id": server.id, "sometimes_off": sometimesOff]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
+    func setAutoUpdate(_ enabled: Bool, on server: Server) {
+        core.send("set_auto_update", ["server_id": server.id, "enabled": enabled]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
     func setComputerUse(_ enabled: Bool, on server: Server) {
         core.send("set_computer_use", ["server_id": server.id, "enabled": enabled]) { [weak self] result in
             if case .failure(let error) = result { self?.alert(error) }
@@ -2025,6 +2064,7 @@ final class AppStore {
             "continue_after_limits": settings.continueAfterLimits,
             "continue_after_restarts": settings.continueAfterRestarts,
             "computer_use": settings.computerUse,
+            "auto_update": settings.autoUpdate,
         ]
         core.send("set_all_servers", json) { [weak self] result in
             if case .failure(let error) = result { self?.alert(error) }

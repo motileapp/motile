@@ -41,8 +41,8 @@ const CAP_MIDDLE: f64 = 11.0 * 0.36;
 /// The marks' own box, 24 × 24.
 const LOGO_BOX: f64 = 24.0;
 
-/// A travelling dot: its radius, how far from a lane's ends it keeps (past the ring and the head),
-/// and over how much of the lane it fades in and out.
+/// A travelling dot: its radius, how far from a line's ends it keeps (past the ring and the pointer),
+/// and over how much of the line it fades in and out.
 const DOT_RADIUS: f64 = 2.0;
 const DOT_CLEAR: f64 = 6.0 + SOCKET_RADIUS;
 const DOT_FADE: f64 = 8.0;
@@ -196,13 +196,14 @@ impl Painter<'_> {
     /// still with reduced motion.
     fn dots(&mut self, route: &Route, color: &'static str, dots: Dots, until: f64) {
         let on_screen = self.on_screen(route);
-        self.screen_dots(&on_screen, color, dots, until);
+        self.screen_dots(&on_screen, color, dots, until, DOT_CLEAR);
     }
 
-    /// `dots` on a route already on the screen.
-    fn screen_dots(&mut self, route: &Route, color: &'static str, dots: Dots, until: f64) {
+    /// `dots` on a route already on the screen, keeping `clear` from its ends, where they have
+    /// faded out.
+    fn screen_dots(&mut self, route: &Route, color: &'static str, dots: Dots, until: f64, clear: f64) {
         let z = self.zoom;
-        let (clear, fading, spacing) = (DOT_CLEAR * z, DOT_FADE * z, dots.spacing * z);
+        let (clear, fading, spacing) = (clear * z, DOT_FADE * z, dots.spacing * z);
         let length = route.drawn_length();
         if length < 2.0 * clear {
             return;
@@ -287,7 +288,8 @@ impl Painter<'_> {
             }
             let visible = lane.trimmed(2.0 * r / length, 1.0 - head / length);
             self.screen_route(&visible.trimmed(0.0, drawn), &look);
-            self.screen_dots(&visible, dot, pace, drawn);
+            // The lane already stops short of its ring and its head: the dots fade out right at them.
+            self.screen_dots(&visible, dot, pace, drawn, DOT_RADIUS);
             let out = (lane.points[1] - lane.start()).normalize();
             self.ends.push(LaneEnd::Ring { at: lane.start() + out * r, color: end });
             if drawn >= 1.0 {
@@ -421,7 +423,7 @@ impl Painter<'_> {
         let tile = Rect::from_origin_size((left + pad, top + pad), (TILE * unit, TILE * unit));
         let paint = Paint { opacity: dim as f32, ..Paint::fill(Color::token("card-accent")) };
         self.items.push(rounded(tile, 8.0 * unit, paint));
-        if let Some(glyph) = icons::glyph(platform_icon(&server.platform)) {
+        if let Some(glyph) = icons::glyph(SERVER_ICON) {
             let center = tile.center();
             self.items.push(Item::Icon {
                 glyph: glyph.glyph,
@@ -747,14 +749,9 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-/// The Lucide icon of a server's system.
-pub fn platform_icon(platform: &str) -> &'static str {
-    match platform {
-        "macos" => "laptop",
-        "windows" => "monitor",
-        _ => "server",
-    }
-}
+/// A server's Lucide icon, the same for every server as in the clients: what kind of machine it is
+/// isn't known, and its system shows as the logo before its specs.
+const SERVER_ICON: &str = "server";
 
 /// An opacity token of `packages/theme/tokens.json` in the appearance.
 fn opacity(dark: bool, name: &str) -> f64 {

@@ -228,6 +228,10 @@ enum Input {
         server_id: String,
         enabled: bool,
     },
+    AutoUpdateSet {
+        server_id: String,
+        enabled: bool,
+    },
     /// The server took the instructions for naming its branches, or went back to its own.
     BranchInstructionsSet {
         server_id: String,
@@ -1032,6 +1036,11 @@ impl Core {
                 *computer_use = ComputerUse { enabled, state };
                 self.emit_servers();
             }
+            Input::AutoUpdateSet { server_id, enabled } => {
+                let Some(info) = self.server_mut(&server_id).and_then(|server| server.info.as_mut()) else { return };
+                info.auto_update = Some(enabled);
+                self.emit_servers();
+            }
             Input::BranchInstructionsSet { server_id, instructions } => {
                 let Some(server) = self.server_mut(&server_id) else { return };
                 let Some(info) = &mut server.info else { return };
@@ -1464,7 +1473,8 @@ impl Core {
     /// Opens a new endpoint when the one there is has long reached none of the servers. They may
     /// all be down, but an endpoint can also get stuck for good, and only a new one tells.
     fn replace_wedged_endpoint(&mut self) {
-        let linked: Vec<&Server> = self.servers.iter().filter(|server| !server.removed).collect();
+        let linked: Vec<&Server> =
+            self.servers.iter().filter(|server| !server.removed && !server.device.sometimes_off).collect();
         let reaches = linked.iter().any(|server| matches!(server.status.state, State::Connected | State::Refused));
         if reaches || linked.is_empty() || self.endpoint.is_none() {
             self.reached_at = Instant::now();
@@ -1574,6 +1584,7 @@ impl Core {
                 name: gone.name.clone(),
                 platform: gone.platform.clone(),
                 created_at: gone.removed_at,
+                sometimes_off: false,
             };
             wanted.push((device, true));
         }
@@ -1605,6 +1616,9 @@ impl Core {
         for (device, removed) in wanted {
             if let Some(server) = self.servers.iter_mut().find(|server| server.device.public_key == device.public_key) {
                 server.device = device;
+                if let Some(link) = &server.link {
+                    link.set_sometimes_off(server.device.sometimes_off);
+                }
                 if server.removed != removed {
                     server.removed = removed;
                     if let Some(link) = server.link.take().filter(|_| removed) {
@@ -1632,7 +1646,7 @@ impl Core {
                 link: None,
                 status: Status::default(),
                 away_since: Some(Instant::now()),
-                lost_at: None,
+                lost_at: self.cache.kept(&seen_key(&server_id)),
                 info: self.cache.server_info(&server_id),
                 limits_read_at: self.limits_read(&server_id).map(|(at, _)| at),
                 limits: self.limits_read(&server_id).map(|(_, limits)| limits).unwrap_or_default(),
@@ -1970,7 +1984,10 @@ impl Core {
             let direct = self.config.direct_addrs.get(&server_id).or(self.config.direct_addr.as_ref());
             let address =
                 ServerAddr { key: server_id.clone(), direct: direct.and_then(|address| address.parse().ok()) };
-            let link = Link::connect(endpoint.clone(), address, self.away.clone(), self.link_events.clone());
+            let sometimes_off = server.device.sometimes_off;
+            let link =
+                Link::connect(endpoint.clone(), address, self.away.clone(), self.link_events.clone(), sometimes_off);
+            server.status = link.status();
             if let Some(client) = &self.config.client {
                 link.describe(client.info());
             }
@@ -1994,6 +2011,9 @@ impl Core {
             name: server.device.name.clone(),
             short_name: short_name(&server.device.name),
             platform: server.device.platform.clone(),
+            sometimes_off: server.device.sometimes_off,
+            queued_update: self.queued_update(&server.device.public_key),
+            machine: server.info.as_ref().and_then(|info| info.machine.as_ref()).map(crate::server_stats::machine_view),
             removed: server.removed,
             deleting: self.deleting_servers.contains(&server.device.public_key),
             state: server.status.state,
@@ -2336,6 +2356,42 @@ impl Core {
         if let Some(old) = self.watched_terminals.insert(terminal_id, watched) {
             old.task.abort();
         }
+    }
+
+    /// The connected servers that can keep an update for `server_id` until it is back.
+    fn update_holders(&self, server_id: &str) -> Vec<Arc<Link>> {
+        let holds = |server: &&Server| {
+            server.device.public_key != server_id
+                && !server.removed
+                && server.status.state == State::Connected
+                && server.info.as_ref().is_some_and(|info| info.protocol >= motile_protocol::QUEUED_UPDATES_PROTOCOL)
+        };
+        self.servers.iter().filter(holds).filter_map(|server| server.link.clone()).collect()
+    }
+
+    /// Asks every holder at once; answers once one of them has done it, or with the first error.
+    fn ask_holders(&self, id: u64, holders: Vec<Arc<Link>>, request: Request) {
+        let sink = self.sink.clone();
+        tokio::spawn(async move {
+            let mut asked = tokio::task::JoinSet::new();
+            for holder in holders {
+                let request = request.clone();
+                asked.spawn(async move { holder.request(&request).await.map_err(error_text) });
+            }
+            let answers = asked.join_all().await;
+            let done = answers.iter().any(Result::is_ok) || answers.is_empty();
+            let first_error = answers.into_iter().find_map(Result::err).unwrap_or_default();
+            reply(&sink, id, if done { Ok(json!({})) } else { Err(first_error) });
+        });
+    }
+
+    /// The update the connected servers keep for `server_id`, the newest if they differ.
+    fn queued_update(&self, server_id: &str) -> Option<String> {
+        let connected = self.servers.iter().filter(|server| server.status.state == State::Connected);
+        let kept = connected.filter_map(|server| server.info.as_ref()).flat_map(|info| &info.queued_updates);
+        kept.filter(|update| update.server == server_id)
+            .map(|update| update.version.clone())
+            .max_by_key(|version| version.split('.').map(|part| part.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>())
     }
 
     fn link(&self, server_id: &str) -> Result<Arc<Link>, String> {
@@ -3020,12 +3076,16 @@ impl Core {
                     State::Connected => None,
                     _ => server.away_since.or_else(|| Some(Instant::now())),
                 };
+                let changed = (server.status.state == State::Connected) != connected;
                 server.lost_at = match (server.status.state, status.state) {
                     (_, State::Connected) => None,
                     (State::Connected, _) => Some(now()),
                     _ => server.lost_at,
                 };
                 server.status = status;
+                if changed {
+                    self.cache.keep(&seen_key(server_id), &now());
+                }
                 self.emit_servers();
                 if connected {
                     self.send_outbox();
@@ -3099,7 +3159,28 @@ impl Core {
                 self.cache.set_server_info(server_id, &info);
                 let Some(server) = self.server_mut(server_id) else { return };
                 let backup_changed = server.info.as_ref().map(|before| &before.backup) != Some(&info.backup);
+                let before = server.info.as_ref();
+                let handed = before
+                    .iter()
+                    .flat_map(|before| &before.queued_updates)
+                    .filter(|kept| !info.queued_updates.iter().any(|now| now.server == kept.server))
+                    .map(|kept| kept.server.clone());
+                let said_back = info
+                    .servers_back
+                    .iter()
+                    .filter(|(key, at)| {
+                        before.and_then(|before| before.servers_back.get(*key)).is_none_or(|was| was < at)
+                    })
+                    .map(|(key, _)| key.clone());
+                let back: HashSet<String> = handed.chain(said_back).collect();
                 server.info = Some(info);
+                // A server that is back is dialed now, not when its link's wait ends.
+                for back in back {
+                    let other = self.servers.iter().find(|other| other.device.public_key == back);
+                    if let Some(link) = other.and_then(|other| other.link.as_ref()) {
+                        link.dial_now();
+                    }
+                }
                 self.reprogram(server_id, false);
                 self.emit_servers();
                 self.give_backup(server_id);
@@ -4164,6 +4245,20 @@ impl Core {
                     reply(&sink, id, deleted.map(|_| json!({})));
                 });
             }
+            Command::SetSometimesOff { server_id, sometimes_off } => {
+                if let Some(device) = self.me.devices.iter_mut().find(|device| device.public_key == server_id) {
+                    device.sometimes_off = sometimes_off;
+                }
+                self.sync_servers();
+                let (auth, key, sink, inputs) =
+                    (self.auth.clone(), self.key.clone(), self.sink.clone(), self.inputs.clone());
+                tokio::spawn(async move {
+                    let set = auth.set_sometimes_off(&key, &server_id, sometimes_off).await.map_err(error_text);
+                    let result = auth.me(&key).await.map_err(error_text);
+                    let _ = inputs.send(Input::AccountChecked { key: key.public(), result });
+                    reply(&sink, id, set.map(|_| json!({})));
+                });
+            }
             Command::SetRelay { url } => {
                 let (auth, key, sink, inputs) =
                     (self.auth.clone(), self.key.clone(), self.sink.clone(), self.inputs.clone());
@@ -4609,6 +4704,19 @@ impl Core {
                     sink(update_by_hand(id, &name));
                 });
             }
+            Command::QueueUpdate { server_id, version } => {
+                let holders = self.update_holders(&server_id);
+                if holders.is_empty() {
+                    let name = self.server_name(&server_id);
+                    let error = format!("None of your other servers is on to keep the update until {name} is back.");
+                    return self.reply(id, Err(error));
+                }
+                self.ask_holders(id, holders, Request::QueueUpdate { server: server_id, version });
+            }
+            Command::CancelQueuedUpdate { server_id } => {
+                let holders = self.update_holders(&server_id);
+                self.ask_holders(id, holders, Request::CancelQueuedUpdate { server: server_id });
+            }
             Command::GitRun { server_id, project_id, action, thread_id, message, paths, new_branch } => {
                 let link = match self.link(&server_id) {
                     Ok(link) => link,
@@ -4693,9 +4801,14 @@ impl Core {
                     reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
                 });
             }
-            Command::SetAllServers { continue_after_limits, continue_after_restarts, computer_use } => {
-                let settings =
-                    AllServers { continue_after_limits, continue_after_restarts, computer_use, changed_at: now() };
+            Command::SetAllServers { continue_after_limits, continue_after_restarts, computer_use, auto_update } => {
+                let settings = AllServers {
+                    continue_after_limits,
+                    continue_after_restarts,
+                    computer_use,
+                    auto_update,
+                    changed_at: now(),
+                };
                 let keeps = |server: &Server| {
                     let connected = !server.removed && server.status.state == State::Connected;
                     let link = server.link.clone().filter(|_| connected);
@@ -4819,6 +4932,20 @@ impl Core {
                     let set = link.request(&Request::SetComputerUse { enabled }).await;
                     if set.is_ok() {
                         let _ = inputs.send(Input::ComputerUseSet { server_id, enabled });
+                    }
+                    reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
+                });
+            }
+            Command::SetAutoUpdate { server_id, enabled } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
+                tokio::spawn(async move {
+                    let set = link.request(&Request::SetAutoUpdate { enabled }).await;
+                    if set.is_ok() {
+                        let _ = inputs.send(Input::AutoUpdateSet { server_id, enabled });
                     }
                     reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
                 });
@@ -6473,6 +6600,11 @@ fn view_of(
 
 /// A turn ended after the user last looked, and nothing works on. A thread never opened here
 /// doesn't nag.
+/// Where the cache keeps when the client last had the server connected.
+fn seen_key(server_id: &str) -> String {
+    format!("seen:{server_id}")
+}
+
 fn is_unread(thread: &Thread, seen_at: Option<f64>, children: Option<&Children>) -> bool {
     let agents_work = children.is_some_and(|children| children.running > 0);
     after_seen(thread.turn_ended_at, seen_at) && !thread.running && !thread.monitoring && !agents_work

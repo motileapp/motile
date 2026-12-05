@@ -266,8 +266,12 @@ struct ServerStatsRow: View {
         }
     }
 
-    private var mark: Symbol? {
-        switch row.mark {
+    private var mark: Symbol? { row.mark?.symbol }
+}
+
+extension ServerStats.Row.Mark {
+    var symbol: Symbol {
+        switch self {
         case .macos: .macOS
         case .ubuntu: .ubuntu
         case .debian: .debian
@@ -281,7 +285,6 @@ struct ServerStatsRow: View {
         case .alpine: .alpineLinux
         case .nixos: .nixOS
         case .linux: .linux
-        case nil: nil
         }
     }
 }

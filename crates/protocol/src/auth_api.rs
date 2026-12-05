@@ -25,6 +25,9 @@ pub struct Device {
     pub name: String,
     pub platform: String,
     pub created_at: f64,
+    /// A server that is off some of the time: out of reach, it is shown as off instead of failing.
+    #[serde(default)]
+    pub sometimes_off: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -67,6 +70,12 @@ pub struct ServerLink {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct ServerLinksRequest {
     pub links: Vec<ServerLink>,
+}
+
+/// What is set of one of the account's servers.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct ServerSettingsRequest {
+    pub sometimes_off: bool,
 }
 
 /// Sets the account's relay; `None` goes back to iroh's public relays.

@@ -120,6 +120,9 @@ enum Ask {
         dy: f64,
         #[serde(default)]
         modifiers: Modifiers,
+        /// It zooms without ⌘ or Ctrl, as a mouse's wheel does over the canvas that fills the window.
+        #[serde(default)]
+        zoom: bool,
     },
     Pinch {
         id: u64,
@@ -256,7 +259,9 @@ fn answer(ask: Ask, time: f64, now: f64) -> Result<Option<Frame>, &'static str> 
         Ask::Pointer { phase, x, y, button, modifiers, touch, .. } => {
             canvas.pointer(phase, Point::new(x, y), button, modifiers, touch)
         }
-        Ask::Scroll { x, y, dx, dy, modifiers, .. } => canvas.scroll(Point::new(x, y), Vec2::new(dx, dy), modifiers),
+        Ask::Scroll { x, y, dx, dy, modifiers, zoom, .. } => {
+            canvas.scroll(Point::new(x, y), Vec2::new(dx, dy), modifiers, zoom)
+        }
         Ask::Pinch { x, y, scale, dx, dy, .. } => canvas.pinch(Point::new(x, y), scale, Vec2::new(dx, dy)),
         Ask::Key { key, modifiers, down, .. } => canvas.key(&key.to_lowercase(), modifiers, down),
         Ask::Command { command, .. } => canvas.command(command),

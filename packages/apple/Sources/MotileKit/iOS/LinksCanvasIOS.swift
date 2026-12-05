@@ -16,9 +16,13 @@ final class LinksCanvasView: LinksSurface, UIEditMenuInteractionDelegate {
         addGestureRecognizer(LinksTouches(canvas: self))
         addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
         let scroll = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
-        scroll.allowedScrollTypesMask = .all
+        scroll.allowedScrollTypesMask = .continuous
         scroll.allowedTouchTypes = []
         addGestureRecognizer(scroll)
+        let wheel = UIPanGestureRecognizer(target: self, action: #selector(wheeled(_:)))
+        wheel.allowedScrollTypesMask = .discrete
+        wheel.allowedTouchTypes = []
+        addGestureRecognizer(wheel)
         addInteraction(editMenu)
     }
 
@@ -39,13 +43,22 @@ final class LinksCanvasView: LinksSurface, UIEditMenuInteractionDelegate {
     private var scrolledTo = CGPoint.zero
 
     @objc private func scrolled(_ recognizer: UIPanGestureRecognizer) {
+        scroll(recognizer, zoom: false)
+    }
+
+    /// A mouse's wheel, which zooms the canvas while it fills the screen.
+    @objc private func wheeled(_ recognizer: UIPanGestureRecognizer) {
+        scroll(recognizer, zoom: wheelZooms)
+    }
+
+    private func scroll(_ recognizer: UIPanGestureRecognizer, zoom: Bool) {
         if recognizer.state == .began { scrolledTo = .zero }
         let moved = recognizer.translation(in: self)
         defer { scrolledTo = moved }
         guard recognizer.state == .changed else { return }
         model?.scroll(
             at: recognizer.location(in: self), dx: moved.x - scrolledTo.x, dy: moved.y - scrolledTo.y,
-            modifiers: Self.modifiers(recognizer.modifierFlags))
+            modifiers: Self.modifiers(recognizer.modifierFlags), zoom: zoom)
     }
 
     func cursorChanged() {}
@@ -201,7 +214,8 @@ private final class LinksTouches: UIGestureRecognizer {
         if tracked.count == 1, let touch = tracked.first {
             canvas?.becomeFirstResponder()
             let direct = touch.type == .direct || touch.type == .pencil
-            model?.pointer("down", at: point(touch), modifiers: modifiers(event), touch: direct)
+            let button: LinksButton = event.buttonMask.contains(.button(3)) ? .middle : .primary
+            model?.pointer("down", at: point(touch), button: button, modifiers: modifiers(event), touch: direct)
             return
         }
         model?.pointer("cancel", at: point(tracked[0]))

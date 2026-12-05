@@ -337,11 +337,11 @@ struct AgentAccountSheet: View {
             HStack(spacing: 0) {
                 ActionButton(
                     icon: variable.sensitive ? .eyeOff : .eye, help: variable.sensitive ? "Sensitive: hidden and kept on \(server.shortName)" : "Shown: mark it sensitive",
-                    size: .small, selected: variable.sensitive, margin: .beside(trailing: 3)
+                    size: .small, selected: variable.sensitive, margin: .beside(trailing: 4)
                 ) {
                     edited.wrappedValue.variable.sensitive.toggle()
                 }
-                ActionButton(icon: .x, help: "Remove the variable", size: .small, margin: .beside(leading: 3)) {
+                ActionButton(icon: .x, help: "Remove the variable", size: .small, margin: .beside(leading: 4)) {
                     variables.removeAll { $0.id == edited.wrappedValue.id }
                 }
             }

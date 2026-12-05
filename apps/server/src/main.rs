@@ -165,6 +165,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     hub.pull_default_branches();
     hub.keep_limits_continued(LIMITS_CHECK);
     hub.keep_snoozes_woken(SNOOZE_CHECK);
+    hub.keep_auto_updated();
     hub.keep_limits_current();
     hub.keep_prices_current(std::env::var("MOTILE_PRICES_URL").unwrap_or_else(|_| pricing::LIST_URL.to_string()));
     let endpoint = bind(&key, &options).await?;

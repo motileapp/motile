@@ -396,6 +396,7 @@ struct ComposerSendButtons: View {
         let sends = !running || store.hasMessage(scope)
         let state = store.composerServer(scope)?.state
         let connecting = state == .connecting || state == .disconnected
+        let off = state == .off
         HStack(spacing: 0) {
             if running {
                 let waits = connecting && !sends
@@ -411,7 +412,8 @@ struct ComposerSendButtons: View {
             }
             if sends {
                 ActionButton(
-                    icon: .arrowUp, help: store.attachmentsHold(scope) ?? (running ? whileRunning : "Send"), variant: connecting ? .waiting : .primary,
+                    icon: .arrowUp, help: store.attachmentsHold(scope) ?? (off ? offHelp : running ? whileRunning : "Send"),
+                    variant: connecting || off ? .waiting : .primary,
                     symbolSize: .md, round: true, signals: connecting, glass: true, margin: ComposerView.margin(leading: 4, trailing: ComposerView.edge)
                 ) {
                     store.send(in: scope)
@@ -437,6 +439,10 @@ struct ComposerSendButtons: View {
     }
 
     /// What sending does while the agent works, and the keys that do the other.
+    private var offHelp: String {
+        "Sends when \(store.composerServer(scope)?.shortName ?? "the server") is back"
+    }
+
     private var whileRunning: String {
         let what = steers ? "Steer" : "Queue"
         #if os(macOS)

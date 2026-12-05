@@ -23,7 +23,30 @@ val Server.stateLabel: String
         Server.State.Connecting -> "Connecting"
         Server.State.Disconnected -> "Offline"
         Server.State.Refused -> "This server no longer accepts this ${Platform.device}"
+        Server.State.Off -> offLabel
     }
+
+/** "Off", and when the client last had it, once that is a while ago. */
+val Server.offLabel: String
+    get() {
+        val since = offlineSince?.takeIf { Time.now() - it >= 60 } ?: return "Off"
+        return "Off · seen ${Time.ago(since)} ago"
+    }
+
+/** The word or two in the chip by its name. */
+val Server.statusLabel: String
+    get() {
+        if (deleting) return "Deleting"
+        return when (state) {
+            Server.State.Connected -> "Connected"
+            Server.State.Connecting -> "Connecting"
+            Server.State.Disconnected -> "Offline"
+            Server.State.Refused -> "Refused"
+            Server.State.Off -> offLabel
+        }
+    }
+
+const val AVAILABILITY_CAPTION = "A server that is sometimes off shows as off while it can't be reached, instead of as an error."
 
 /** The line under a server, with when it last synced unless it is syncing now. */
 fun ServerSync.line(now: Double): String {

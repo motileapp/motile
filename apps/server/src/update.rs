@@ -1,4 +1,5 @@
-//! Replaces the server's own program with the one in the latest release, and starts it again.
+//! Replaces the server's own program with the one in the latest release, or in one release asked
+//! for, and starts it again.
 
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
@@ -10,6 +11,44 @@ use anyhow::{Context, bail};
 use tokio::io::AsyncWriteExt;
 
 pub const DOWNLOAD_URL: &str = "https://github.com/motileapp/motile/releases/latest/download";
+const RELEASES_URL: &str = "https://github.com/motileapp/motile/releases/download";
+
+/// Where the files of the release of `version` are, or of the latest; `MOTILE_DOWNLOAD_URL` stands
+/// in for every release.
+pub fn download_url(version: Option<&str>) -> String {
+    if let Ok(url) = std::env::var("MOTILE_DOWNLOAD_URL") {
+        return url;
+    }
+    match version {
+        Some(version) => format!("{RELEASES_URL}/v{version}"),
+        None => DOWNLOAD_URL.to_string(),
+    }
+}
+
+/// The latest release's version, as GitHub's page for it says in the address it sends a visitor to,
+/// "…/releases/tag/v0.1.1125".
+pub async fn latest_version() -> anyhow::Result<String> {
+    motile_protocol::tls::install();
+    let url = std::env::var("MOTILE_LATEST_URL").unwrap_or_else(|_| LATEST_URL.to_string());
+    let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).build()?;
+    let response = client.head(&url).send().await.context("The releases couldn't be reached.")?;
+    let location = response.headers().get(reqwest::header::LOCATION).and_then(|value| value.to_str().ok());
+    location.and_then(version_of).context("The latest release didn't say its version.")
+}
+
+const LATEST_URL: &str = "https://github.com/motileapp/motile/releases/latest";
+
+/// "0.1.1125" of a release's address.
+fn version_of(address: &str) -> Option<String> {
+    let version = address.rsplit('/').next()?.strip_prefix('v')?;
+    version.split('.').all(|part| part.parse::<u64>().is_ok()).then(|| version.to_string())
+}
+
+/// Whether `version` comes before `than`, part by part: "0.1.99" before "0.1.100".
+pub fn is_older(version: &str, than: &str) -> bool {
+    let parts = |text: &str| text.split('.').map(|part| part.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    parts(version) < parts(than)
+}
 const REPORT_EVERY: Duration = Duration::from_millis(100);
 
 /// The release's file for this kind of machine.
@@ -191,6 +230,22 @@ mod tests {
         assert_eq!(reports.first(), Some(&(0, Some(size))));
         assert_eq!(reports.last(), Some(&(size, Some(size))));
         assert!(!staging_path(&program).exists());
+    }
+
+    #[test]
+    fn a_releases_address_says_its_version() {
+        let address = "https://github.com/motileapp/motile/releases/tag/v0.1.1125";
+        assert_eq!(version_of(address).as_deref(), Some("0.1.1125"));
+        assert_eq!(version_of("https://github.com/motileapp/motile/releases"), None);
+        assert_eq!(version_of("https://github.com/motileapp/motile/releases/tag/vnext"), None);
+    }
+
+    #[test]
+    fn versions_compare_part_by_part() {
+        assert!(is_older("0.1.99", "0.1.100"));
+        assert!(is_older("0.1.267", "0.2.0"));
+        assert!(!is_older("0.1.100", "0.1.100"));
+        assert!(!is_older("1.0.0", "0.9.9"));
     }
 
     #[test]
