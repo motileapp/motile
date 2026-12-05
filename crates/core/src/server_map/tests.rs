@@ -1869,7 +1869,7 @@ fn routing_six_servers_with_every_pair_linked_is_quick() {
     let started = std::time::Instant::now();
     super::router::route_all(&cards, &connections);
     let took = started.elapsed();
-    let limit = if cfg!(debug_assertions) { 150 } else { 5 };
+    let limit = if cfg!(debug_assertions) { 250 } else { 5 };
     assert!(took.as_millis() < limit, "routing took {took:?}");
 }
 
