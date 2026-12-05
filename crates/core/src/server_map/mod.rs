@@ -38,9 +38,9 @@ enum Appearance {
     Dark,
 }
 
-/// What every op may carry: `time`, the client's clock in seconds, which drives the animations and
-/// tells a shake's turns apart, and `now`, seconds since 1970, which "Offline for 2 h" is counted
-/// from. The core's own clocks stand in for either when it is left out.
+/// What every op may carry: `time`, the client's clock in seconds, which drives the animations, and
+/// `now`, seconds since 1970, which "Offline for 2 h" is counted from. The core's own clocks stand
+/// in for either when it is left out.
 #[derive(Deserialize, Default)]
 struct Clock {
     #[serde(default)]

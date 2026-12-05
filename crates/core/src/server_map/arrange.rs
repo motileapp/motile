@@ -18,7 +18,7 @@ pub const GAP: f64 = CARD_WIDTH * 1.5;
 /// The least it tightens to before the cards have to be shown smaller.
 pub const LEAST_GAP: f64 = CARD_WIDTH;
 /// Rows are closer together than cards in a row: what links them is shorter and steeper.
-pub const ROW_SHARE: f64 = 0.6;
+pub const ROW_SHARE: f64 = 0.45;
 
 /// How far apart two cards `height` tall centred on `a` and `b` are along the way they are furthest
 /// apart.

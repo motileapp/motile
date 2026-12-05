@@ -179,10 +179,6 @@ const TIP_AWAY: Vec2 = Vec2::new(12.0, 16.0);
 const SLOP: f64 = 3.0;
 const SLOP_TOUCH: f64 = 8.0;
 const LONG_PRESS: f64 = 0.5;
-const SHAKE_TURNS: usize = 3;
-const SHAKE_WINDOW: f64 = 0.6;
-/// The least a stroke of a shake goes before it turns, in view points.
-const SHAKE_STROKE: f64 = 10.0;
 /// A card grows this much while a line snaps to it.
 pub const SNAP_GROW: f64 = 0.03;
 pub const DRAW_IN: f64 = 0.35;
@@ -354,14 +350,6 @@ pub struct Snapshot {
     positions: BTreeMap<String, Point>,
 }
 
-pub struct Shake {
-    last: Point,
-    heading: Option<Vec2>,
-    stroke: f64,
-    turns: Vec<f64>,
-    done: bool,
-}
-
 pub enum Gesture {
     /// Down, not yet moved past the slop.
     Press {
@@ -379,7 +367,6 @@ pub enum Gesture {
         grabs: Vec<Vec2>,
         before: Snapshot,
         moved: bool,
-        shake: Shake,
     },
     Marquee {
         start: Point,
@@ -1629,8 +1616,7 @@ impl Canvas {
                         let from = self.world_of(start);
                         let grabs =
                             ids.iter().filter_map(|id| self.card(id)).map(|card| card.at.value() - from).collect();
-                        let shake = Shake { last: start, heading: None, stroke: 0.0, turns: Vec::new(), done: false };
-                        Gesture::Drag { ids, grabs, before: self.snapshot(), moved: false, shake }
+                        Gesture::Drag { ids, grabs, before: self.snapshot(), moved: false }
                     }
                     Pressed::Link(_) | Pressed::Background => Gesture::Pan { last: start },
                 };
@@ -1641,16 +1627,13 @@ impl Canvas {
                 self.pan_by(view - last);
                 Gesture::Pan { last: view }
             }
-            Gesture::Drag { ids, grabs, before, mut shake, .. } => {
+            Gesture::Drag { ids, grabs, before, .. } => {
                 for (id, grab) in ids.iter().zip(&grabs) {
                     if let Some(card) = self.card_mut(id) {
                         card.at.set(world + *grab);
                     }
                 }
-                if self.shaken(&mut shake, view) && self.unlink_server(&ids[0].clone(), Some(Haptic::Cut)) {
-                    self.undo.pop();
-                }
-                Gesture::Drag { ids, grabs, before, moved: true, shake }
+                Gesture::Drag { ids, grabs, before, moved: true }
             }
             Gesture::Marquee { start, base, .. } => {
                 let rect = Rect::from_points(start, world);
@@ -1696,38 +1679,6 @@ impl Canvas {
             Gesture::Spent => Gesture::Spent,
         };
         self.gesture = Some(gesture);
-    }
-
-    /// Counts the drag's turns: three within 600 ms of strokes long enough is a shake, once.
-    fn shaken(&self, shake: &mut Shake, view: Point) -> bool {
-        let step = view - shake.last;
-        shake.last = view;
-        let length = step.hypot();
-        if shake.done || length < 0.5 {
-            return false;
-        }
-        let way = step / length;
-        match shake.heading {
-            Some(heading) if heading.dot(way) < -0.3 => {
-                if shake.stroke >= SHAKE_STROKE {
-                    shake.turns.push(self.time);
-                }
-                shake.heading = Some(way);
-                shake.stroke = length;
-            }
-            Some(heading) => {
-                shake.heading = Some((heading * shake.stroke + step).normalize());
-                shake.stroke += length;
-            }
-            None => (shake.heading, shake.stroke) = (Some(way), length),
-        }
-        let now = self.time;
-        shake.turns.retain(|at| now - at <= SHAKE_WINDOW);
-        if shake.turns.len() < SHAKE_TURNS {
-            return false;
-        }
-        shake.done = true;
-        true
     }
 
     fn up(&mut self, view: Point) {
