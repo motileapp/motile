@@ -243,6 +243,7 @@ pub struct Parser {
     /// The agents it started, by its name for each: the tool call that started one, and whether
     /// it still works.
     tasks: HashMap<String, (String, bool)>,
+    limited_workflows: HashMap<String, String>,
     compacting: bool,
     /// The turn ran a command of Claude Code's own, such as `/compact`, which ends it with a result
     /// of no turns.
@@ -402,6 +403,7 @@ impl Parser {
         // An agent that is sent a message later starts again; it stays with the call that made it.
         let task = self.tasks.entry(task_id.to_string()).or_insert_with(|| (tool_id.to_string(), true));
         task.1 = true;
+        self.limited_workflows.remove(task_id);
         let workflow = (kind == WORKFLOW_TASK).then(|| workflow(&object["description"], &[]));
         let agent =
             Subagent { kind: text(&object["subagent_type"]), workflow, ..subagent(ToolStatus::Running, object) };
@@ -409,23 +411,44 @@ impl Parser {
     }
 
     fn task_progress(&mut self, object: &Value) -> Vec<AgentEvent> {
-        let Some((tool_id, true)) = self.tasks.get(object["task_id"].as_str().unwrap_or_default()) else {
+        let task_id = object["task_id"].as_str().unwrap_or_default();
+        let Some((tool_id, true)) = self.tasks.get(task_id) else {
             return vec![];
         };
         let progress = object["workflow_progress"].as_array();
         let workflow = progress.map(|progress| workflow(&object["summary"], progress));
-        let agent =
-            Subagent { progress: text(&object["description"]), workflow, ..subagent(ToolStatus::Running, object) };
-        vec![AgentEvent::Task { tool_id: tool_id.clone(), agent }]
+        let exhausted = workflow.as_ref().and_then(|workflow| {
+            workflow
+                .agents
+                .iter()
+                .filter(|agent| agent.status == ToolStatus::Failed)
+                .filter_map(|agent| agent.result.as_deref())
+                .find(|error| exhausted_usage(error))
+        });
+        let stop = exhausted.filter(|_| !self.limited_workflows.contains_key(task_id)).map(|error| {
+            self.limited_workflows.insert(task_id.to_string(), error.to_string());
+            AgentEvent::Write(control(json!({"subtype": "stop_task", "task_id": task_id})))
+        });
+        let limited = self.limited_workflows.contains_key(task_id);
+        let progress = match limited {
+            true => Some("Stopping at its usage limit".to_string()),
+            false => text(&object["description"]),
+        };
+        let agent = Subagent { progress, workflow, limited, ..subagent(ToolStatus::Running, object) };
+        std::iter::once(AgentEvent::Task { tool_id: tool_id.clone(), agent }).chain(stop).collect()
     }
 
     fn task_ended(&mut self, object: &Value) -> Vec<AgentEvent> {
-        let Some((tool_id, working)) = self.tasks.get_mut(object["task_id"].as_str().unwrap_or_default()) else {
+        let task_id = object["task_id"].as_str().unwrap_or_default();
+        let Some((tool_id, working)) = self.tasks.get_mut(task_id) else {
             return vec![];
         };
         *working = false;
         let status = if object["status"] == "completed" { ToolStatus::Succeeded } else { ToolStatus::Failed };
-        let agent = Subagent { result: text(&object["summary"]), ..subagent(status, object) };
+        let limit = self.limited_workflows.get(task_id);
+        let result = limit.cloned().or_else(|| text(&object["summary"]));
+        let status = if limit.is_some() { ToolStatus::Failed } else { status };
+        let agent = Subagent { result, limited: limit.is_some(), ..subagent(status, object) };
         vec![AgentEvent::Task { tool_id: tool_id.clone(), agent }]
     }
 
@@ -621,6 +644,12 @@ fn workflow(title: &Value, progress: &[Value]) -> Workflow {
     let phases = listed("workflow_phase").filter_map(|phase| text(&phase["title"])).collect();
     let agents = listed("workflow_agent").map(workflow_agent).collect();
     Workflow { title: text(title).unwrap_or_default(), phases, agents }
+}
+
+fn exhausted_usage(error: &str) -> bool {
+    let gateway = error.starts_with("API Error: Request rejected (429)")
+        && (error.ends_with("account of your gateway is at its limit.") || error.ends_with(" is at its limit."));
+    gateway || error.starts_with("You've hit your limit") || error.starts_with("You've hit your usage limit")
 }
 
 fn workflow_agent(agent: &Value) -> WorkflowAgent {
@@ -872,6 +901,47 @@ mod tests {
         };
         assert_eq!(parser.parse(ended), task(done));
         assert_eq!(parser.parse(progress), vec![]);
+    }
+
+    #[test]
+    fn only_a_workflow_whose_own_agent_exhausts_its_usage_is_stopped_once() {
+        let mut parser = Parser::default();
+        for id in ["w1", "w2"] {
+            parser.parse(
+                &json!({"type":"system", "subtype":"task_started", "task_id":id,
+                "tool_use_id":id, "task_type":"local_workflow"})
+                .to_string(),
+            );
+        }
+        let result = parser.parse(r#"{"type":"result","is_error":true,"api_error_status":429}"#);
+        assert!(result.iter().any(|event| matches!(event, AgentEvent::Limited { .. })));
+        assert!(!result.iter().any(|event| matches!(event, AgentEvent::Write(_))), "the parent's limit stops no child");
+        let progress = |id: &str, state: &str, error: &str| {
+            json!({
+                "type":"system", "subtype":"task_progress", "task_id":id,
+                "workflow_progress":[{"type":"workflow_agent", "label":"review", "state":state, "error":error}]
+            })
+            .to_string()
+        };
+        let transient = parser.parse(&progress("w1", "error", "API Error: Request rejected (429) · Try again later."));
+        assert!(!transient.iter().any(|event| matches!(event, AgentEvent::Write(_))));
+        let error = "API Error: Request rejected (429) · Every Claude account of your gateway is at its limit.";
+        let exhausted = progress("w1", "error", error);
+        let events = parser.parse(&exhausted);
+        let [AgentEvent::Task { agent, .. }, AgentEvent::Write(line)] = &events[..] else { panic!("{events:?}") };
+        assert!(agent.limited);
+        let request: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(request["request"], json!({"subtype":"stop_task", "task_id":"w1"}));
+        assert!(!parser.parse(&exhausted).iter().any(|event| matches!(event, AgentEvent::Write(_))));
+        let healthy = parser.parse(&progress("w2", "start", ""));
+        assert!(
+            matches!(&healthy[..], [AgentEvent::Task { agent, .. }] if !agent.limited && agent.status == ToolStatus::Running)
+        );
+        let ended =
+            parser.parse(r#"{"type":"system","subtype":"task_notification","task_id":"w1","status":"stopped"}"#);
+        assert!(matches!(&ended[..], [AgentEvent::Task { agent, .. }]
+            if agent.limited && agent.status == ToolStatus::Failed && agent.result.as_deref() == Some(error)));
+        assert!(parser.parse(&exhausted).is_empty());
     }
 
     #[test]
