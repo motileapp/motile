@@ -585,7 +585,10 @@ class AppStore(private val context: Context) {
         linear.store = this
         ricrac.store = this
         gateway.store = this
-        updater.onFound = { asked -> showServerUpdates(asked) }
+        updater.onFound = { asked ->
+            tellServersOfRelease()
+            showServerUpdates(asked)
+        }
         AppUpdater.shared = updater
     }
 
@@ -1887,6 +1890,12 @@ class AppStore(private val context: Context) {
 
     /** Whether the server runs an older version than the newest release. */
     fun isOutdated(server: Server): Boolean = server.state == Server.State.Connected && Version.isOlder(server.version, updater.latest)
+
+    /** Tells the servers that update themselves of the newest release, so they install it now. */
+    private fun tellServersOfRelease() {
+        val latest = updater.latest ?: return
+        core.send("release_found", mapOf("version" to latest))
+    }
 
     /** Opens the sidebar's servers on an update one of them needs: once for each release, or whenever the user looked for one. */
     private fun showServerUpdates(asked: Boolean = false) {

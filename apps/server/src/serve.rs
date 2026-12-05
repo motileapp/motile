@@ -433,6 +433,10 @@ impl Server {
             }
             Request::SetComputerUse { enabled } => hub.set_computer_use(enabled).map(|_| Message::Ok),
             Request::SetAutoUpdate { enabled } => hub.set_auto_update(enabled).map(|_| Message::Ok),
+            Request::ReleaseFound => {
+                hub.release_found();
+                Ok(Message::Ok)
+            }
             Request::SetAllServers { settings } => hub.set_all_servers(settings).map(|_| Message::Ok),
             Request::SetServerMap { map } => hub.set_server_map(map).map(|_| Message::Ok),
             Request::QueueUpdate { server, version } => hub.queue_update(&server, &version).map(|_| Message::Ok),
