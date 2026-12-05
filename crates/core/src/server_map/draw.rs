@@ -1,6 +1,6 @@
 //! The canvas as a scene in view points: the grid, a lane a way along each pair's route with
 //! dots travelling from its output to its input, the lines being drawn, the cards with their lanes'
-//! sockets and the ear to draw from, the two ways' pills, the marquee and the cut's trail.
+//! sockets and the socket to draw from, the two ways' pills, the marquee and the cut's trail.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -9,8 +9,8 @@ use kurbo::{Affine, Point, Rect, Vec2};
 use serde_json::Value;
 
 use super::canvas::{
-    BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, EAR, FADE, GHOST_LOOP, GRID, Gesture, Hit, LABEL_ICON_GAP, Line,
-    ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
+    BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, GRID, Gesture, HANDLE_RADIUS, Hit,
+    LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
 };
 use super::geometry::Side;
 use super::geometry::{self, Route, ease_out};
@@ -570,7 +570,7 @@ impl Painter<'_> {
         }
     }
 
-    /// The ear to draw a line from: on a pointer, on the side of the hovered card nearest it; on
+    /// The socket to draw a line from: on a pointer, on the side of the hovered card nearest it; on
     /// touch, on the four sides of each selected card.
     fn handles_to_draw_from(&mut self) {
         let canvas = self.canvas;
@@ -583,7 +583,7 @@ impl Painter<'_> {
                 canvas.cards.iter().filter(|card| card.linkable() && canvas.selected.contains(&card.server.id));
             for card in selected {
                 for side in Side::ALL {
-                    self.ear(card, side, false);
+                    self.socket(card, side, false);
                 }
             }
             return;
@@ -593,53 +593,18 @@ impl Painter<'_> {
         };
         let Some(card) = canvas.card(id).filter(|card| card.linkable()) else { return };
         let on = matches!(canvas.hover, Some(Hit::Handle { .. }));
-        self.ear(card, card.nearest_side(canvas.world_of(pointer)), on);
+        self.socket(card, card.nearest_side(canvas.world_of(pointer)), on);
     }
 
-    /// A half circle growing out of the middle of a card's `side`, in the card's fill and border,
-    /// with a hole in it that fills while the pointer is on it.
-    fn ear(&mut self, card: &Card, side: Side, on: bool) {
-        const ARC: f64 = 0.5523;
-        let selected = self.canvas.selected.contains(&card.server.id);
-        let (center, out) = (card.handle(side), side.out());
-        let across = Vec2::new(-out.y, out.x);
-        let r = EAR * card.grow();
-        let (start, top, end) = (center + across * r, center + out * r, center - across * r);
-        let inside = out * (2.0 / self.zoom);
-        let arc = |path: &mut PathBuilder| {
-            let (c1, c2) = (start + out * (r * ARC), top + across * (r * ARC));
-            path.cubic_to(c1.x, c1.y, c2.x, c2.y, top.x, top.y);
-            let (c1, c2) = (top - across * (r * ARC), end + out * (r * ARC));
-            path.cubic_to(c1.x, c1.y, c2.x, c2.y, end.x, end.y);
-        };
-        self.path(
-            |path| {
-                let base = start - inside;
-                path.move_to(base.x, base.y);
-                path.line_to(start.x, start.y);
-                arc(path);
-                let base = end - inside;
-                path.line_to(base.x, base.y);
-                path.close();
-            },
-            Paint::fill(Color::token("card")),
-        );
-        let (color, width) = match (on, selected) {
-            (true, _) => ("muted-foreground", 1.0),
-            (false, true) => ("primary", 1.5),
-            (false, false) => ("border-card", 1.0),
-        };
-        self.path(
-            |path| {
-                path.move_to(start.x, start.y);
-                arc(path);
-            },
-            Paint::stroke(Stroke::new(Color::token(color), width)),
-        );
-        let hole = self.view(center + out * (r * 0.4));
-        let (fill, rim) = if on { ("primary", "primary") } else { ("background", "muted-foreground") };
-        let paint = Paint { stroke: Some(Stroke::new(Color::token(rim), 1.0)), ..Paint::fill(Color::token(fill)) };
-        self.items.push(Item::Circle { cx: round(hole.x), cy: round(hole.y), r: round(r * 0.3 * self.zoom), paint });
+    /// A socket to draw a line from, as Blender's nodes have them: a dot on the middle of the card's
+    /// `side`, half over it, ringed in the canvas's colour, blue and larger while the pointer is on it.
+    fn socket(&mut self, card: &Card, side: Side, on: bool) {
+        let at = self.view(card.handle(side));
+        let fill = if on { "primary" } else { "muted-foreground" };
+        let r = if on { HANDLE_RADIUS + 1.0 } else { HANDLE_RADIUS };
+        let paint =
+            Paint { stroke: Some(Stroke::new(Color::token("background"), 1.5)), ..Paint::fill(Color::token(fill)) };
+        self.items.push(Item::Circle { cx: round(at.x), cy: round(at.y), r: round(r), paint });
     }
 
     /// While a line snaps to a card, its two ways beside the line's end, the one it links

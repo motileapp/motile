@@ -834,28 +834,24 @@ fn a_line_in_use_says_so_on_hover_and_its_pair_row_too() {
 }
 
 #[test]
-fn hovering_a_card_shows_an_ear_on_its_side_nearest_the_pointer_which_brightens_under_it() {
+fn hovering_a_card_shows_a_socket_on_its_side_nearest_the_pointer_over_its_edge_taken_well_beyond_it() {
     let mut board = Board::standard();
-    let ear = |frame: &Value, color: &str| {
+    let socket = |frame: &Value, fill: &str| {
         let items = frame["scene"]["items"].as_array().unwrap();
-        items.iter().any(|item| item["kind"] == "path" && item["stroke"]["color"] == color)
+        let found = items.iter().find(|item| item["kind"] == "circle" && item["stroke"]["color"] == "background")?;
+        (found["fill"] == fill).then(|| p(found["cx"].as_f64().unwrap(), found["cy"].as_f64().unwrap()))
     };
-    let inside = board.pointer("hover", p(-130.0, 5.0), json!({}));
-    assert!(ear(&inside, "border-card") && !ear(&inside, "muted-foreground"), "an ear in the card's border");
+    let inside = board.pointer("hover", p(-110.0, 0.0), json!({}));
+    assert_eq!(socket(&inside, "muted-foreground"), Some(board.view(p(-90.0, 0.0))), "a dot on the card's edge");
     assert_eq!(inside["cursor"], "grab");
 
     let on = board.pointer("hover", p(-90.0, 0.0), json!({}));
     assert_eq!(on["tip"]["text"], "Drag to another server to connect them");
     assert_eq!(on["cursor"], "crosshair");
-    assert!(ear(&on, "muted-foreground"), "brighter under the pointer");
-    let hole = |frame: &Value, fill: &str| {
-        let items = frame["scene"]["items"].as_array().unwrap();
-        items.iter().any(|item| item["kind"] == "circle" && item["fill"] == fill)
-    };
-    assert!(hole(&inside, "background") && !hole(&inside, "primary"), "a hole in the ear");
-    assert!(hole(&on, "primary"), "which fills under the pointer");
-    let reached = board.pointer("hover", p(-76.0, 6.0), json!({}));
-    assert_eq!(reached["cursor"], "crosshair", "taken well beyond the ear it draws");
+    assert!(socket(&on, "primary").is_some(), "blue under the pointer");
+    for (at, what) in [(p(-74.0, 6.0), "outside"), (p(-97.0, -6.0), "a little over the card")] {
+        assert_eq!(board.pointer("hover", at, json!({}))["cursor"], "crosshair", "taken {what}, well beyond the dot");
+    }
 }
 
 #[test]
@@ -934,10 +930,10 @@ fn touch_shows_handles_around_the_selected_card_to_drag_from_and_the_phone_list_
             .as_array()
             .unwrap()
             .iter()
-            .filter(|item| item["kind"] == "path" && item["stroke"]["color"] == "primary")
+            .filter(|item| item["kind"] == "circle" && item["stroke"]["color"] == "background")
             .count()
     };
-    assert_eq!(handles(&frame), 0, "nothing selected, no ears");
+    assert_eq!(handles(&frame), 0, "nothing selected, no sockets");
     let items = frame["toolbar"]["items"].as_array().unwrap();
     assert!(items.iter().any(|item| item["symbol"] == "scissors" && item["selected"] == false));
     let tapped = board.click(p(-200.0, 10.0), json!({ "touch": true }));

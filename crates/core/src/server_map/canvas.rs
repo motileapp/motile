@@ -147,11 +147,13 @@ pub const LANE: f64 = 4.5;
 const PAIR_BEND: f64 = 10.0;
 /// The handle a line is drawn from: its radius and how far out from its card's side, in view
 /// points.
-/// The radius of the ear a line is drawn from, in world points.
-pub const EAR: f64 = 9.0;
+/// The radius of the socket a line is drawn from, in view points.
+pub const HANDLE_RADIUS: f64 = 5.0;
 /// How near a handle or a socket the pointer takes it, in view points: a 44 point target on touch.
-const HANDLE_REACH: f64 = 16.0;
+const HANDLE_REACH: f64 = 18.0;
 const HANDLE_REACH_TOUCH: f64 = 22.0;
+/// How far over its card a socket reaches, so that the card's middle stays the card's.
+const HANDLE_REACH_OVER: f64 = 8.0;
 /// The two ways a snapped line offers beside the card: their words and Lucide icons, the pills'
 /// size, padding, height and gap, and how far they keep from the card and the line, in world points.
 pub const ONE_WAY: &str = "One way";
@@ -218,7 +220,7 @@ impl Card {
         self.server.capable
     }
 
-    /// The middle of its `side`, where the ear to draw a line from grows out of it.
+    /// The middle of its `side`, where the socket to draw a line from sits.
     pub fn handle(&self, side: Side) -> Point {
         route::middle(self.shape(0.0).rect(), side)
     }
@@ -1323,6 +1325,11 @@ impl Canvas {
         let mut spots: Vec<(Point, &str)> = Vec::new();
         for card in self.cards.iter().filter(|card| card.linkable()) {
             let id = card.server.id.as_str();
+            let rect = card.shape(0.0).rect();
+            let depth = (world.x - rect.x0).min(rect.x1 - world.x).min(world.y - rect.y0).min(rect.y1 - world.y);
+            if depth > HANDLE_REACH_OVER / zoom {
+                continue;
+            }
             match touch {
                 true if self.selected.contains(id) => spots.extend(Side::ALL.map(|side| (card.handle(side), id))),
                 false if geometry::distance_to_card(&card.shape(0.0), world) <= reach => {
