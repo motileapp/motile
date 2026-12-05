@@ -45,6 +45,7 @@ import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
@@ -156,7 +157,7 @@ private fun Modifier.linksInput(canvas: LinksCanvas, focus: FocusRequester): Mod
         val points = density
         awaitPointerEventScope {
             var tracked: PointerId? = null
-            var secondary = false
+            var button = LinksCanvas.Button.Primary
             var pinching = false
             var centre = Offset.Zero
             var span = 0f
@@ -171,7 +172,8 @@ private fun Modifier.linksInput(canvas: LinksCanvas, focus: FocusRequester): Mod
                 val mouse = first.type == PointerType.Mouse
                 if (event.type == PointerEventType.Scroll) {
                     val delta = first.scrollDelta
-                    canvas.scroll(first.position.x / points, first.position.y / points, -delta.x * WHEEL_STEP, -delta.y * WHEEL_STEP, held)
+                    // The canvas that takes input fills the screen, where a mouse's wheel zooms it.
+                    canvas.scroll(first.position.x / points, first.position.y / points, -delta.x * WHEEL_STEP, -delta.y * WHEEL_STEP, held, zoom = mouse)
                     changes.forEach { it.consume() }
                     continue
                 }
@@ -203,15 +205,19 @@ private fun Modifier.linksInput(canvas: LinksCanvas, focus: FocusRequester): Mod
                 when {
                     change.changedToDown() -> {
                         tracked = change.id
-                        secondary = mouse && event.buttons.isSecondaryPressed
-                        canvas.pointer("down", x, y, touch = !mouse, time = time, secondary = secondary, modifiers = held)
+                        button = when {
+                            mouse && event.buttons.isSecondaryPressed -> LinksCanvas.Button.Secondary
+                            mouse && event.buttons.isTertiaryPressed -> LinksCanvas.Button.Middle
+                            else -> LinksCanvas.Button.Primary
+                        }
+                        canvas.pointer("down", x, y, touch = !mouse, time = time, button = button, modifiers = held)
                     }
                     change.changedToUp() && change.id == tracked -> {
-                        canvas.pointer("up", x, y, touch = !mouse, time = time, secondary = secondary, modifiers = held)
+                        canvas.pointer("up", x, y, touch = !mouse, time = time, button = button, modifiers = held)
                         tracked = null
                     }
                     change.pressed && change.id == tracked && change.positionChanged() ->
-                        canvas.pointer("move", x, y, touch = !mouse, time = time, secondary = secondary, modifiers = held)
+                        canvas.pointer("move", x, y, touch = !mouse, time = time, button = button, modifiers = held)
                     mouse && !change.pressed && event.type == PointerEventType.Exit -> canvas.pointer("exit", x, y, touch = false, time = time)
                     mouse && !change.pressed && change.positionChanged() -> canvas.pointer("hover", x, y, touch = false, time = time, modifiers = held)
                 }

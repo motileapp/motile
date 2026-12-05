@@ -256,7 +256,8 @@ fn symbol(kind: StatsKind) -> &'static str {
     }
 }
 
-fn mark_symbol(mark: OsMark) -> &'static str {
+/// The symbol of a system's mark.
+pub fn mark_symbol(mark: OsMark) -> &'static str {
     match mark {
         OsMark::Macos => "macos",
         OsMark::Ubuntu => "ubuntu",

@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use motile_protocol::link::LinkRequest;
 use motile_protocol::wire::{
-    Access, Agent, Item, ItemKind, Media, Queued, Thread, ThreadAt, ThreadParent, Tokens, UsageBucket,
+    Access, Agent, Item, ItemKind, Media, Queued, QueuedUpdate, Thread, ThreadAt, ThreadParent, Tokens, UsageBucket,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
@@ -47,6 +47,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0032_side_chats.sql"),
     include_str!("../migrations/0033_worktree_setup_due.sql"),
     include_str!("../migrations/0034_links.sql"),
+    include_str!("../migrations/0035_queued_updates.sql"),
 ];
 
 pub struct Store {
@@ -910,6 +911,34 @@ impl Store {
         self.connection().execute("DELETE FROM link_notices WHERE id = ?1", [id])?;
         Ok(())
     }
+
+    /// Keeps an update for `server` until it is back, in place of the one kept before.
+    pub fn queue_update(&self, server: &str, version: &str) -> rusqlite::Result<()> {
+        self.connection().execute(
+            "INSERT INTO queued_updates (server, version, queued_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(server) DO UPDATE SET version = excluded.version, queued_at = excluded.queued_at",
+            params![server, version, motile_protocol::now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn queued_updates(&self) -> rusqlite::Result<Vec<QueuedUpdate>> {
+        let connection = self.connection();
+        let mut statement = connection.prepare("SELECT server, version FROM queued_updates ORDER BY queued_at")?;
+        let rows = statement.query_map([], |row| Ok(QueuedUpdate { server: row.get(0)?, version: row.get(1)? }))?;
+        rows.collect()
+    }
+
+    /// Drops the update kept for `server`; with `version`, only if it is still that one.
+    pub fn forget_queued_update(&self, server: &str, version: Option<&str>) -> rusqlite::Result<bool> {
+        let forgotten = match version {
+            Some(version) => self
+                .connection()
+                .execute("DELETE FROM queued_updates WHERE server = ?1 AND version = ?2", [server, version])?,
+            None => self.connection().execute("DELETE FROM queued_updates WHERE server = ?1", [server])?,
+        };
+        Ok(forgotten > 0)
+    }
 }
 
 /// The threads, with `filter` after their `WHERE` and `tail` after it, each with the change that
@@ -1301,5 +1330,23 @@ mod tests {
             .query_row("SELECT sessions_folder, account FROM thread_sessions", [], |row| Ok((row.get(0)?, row.get(1)?)))
             .unwrap();
         assert_eq!((sessions_folder.as_str(), account.as_str()), ("/data/gateway/gateway-claude", "gateway-claude"));
+    }
+
+    #[test]
+    fn a_queued_update_replaces_the_one_before_and_is_forgotten_only_as_delivered() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.db")).unwrap();
+        store.queue_update("laptop", "0.1.10").unwrap();
+        store.queue_update("laptop", "0.1.12").unwrap();
+        store.queue_update("desktop", "0.1.12").unwrap();
+        let kept =
+            |store: &Store| store.queued_updates().unwrap().into_iter().map(|update| (update.server, update.version));
+        assert_eq!(kept(&store).collect::<Vec<_>>().len(), 2);
+        assert!(kept(&store).any(|kept| kept == ("laptop".into(), "0.1.12".into())));
+
+        assert!(!store.forget_queued_update("laptop", Some("0.1.10")).unwrap(), "a newer one was asked for since");
+        assert!(store.forget_queued_update("laptop", Some("0.1.12")).unwrap());
+        assert!(store.forget_queued_update("desktop", None).unwrap());
+        assert_eq!(kept(&store).count(), 0);
     }
 }

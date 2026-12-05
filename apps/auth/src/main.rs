@@ -50,7 +50,7 @@ fn router(state: AppState) -> Router {
         .route("/api/enroll-tokens", post(api::create_enroll_token))
         .route("/api/enroll", post(api::enroll))
         .route("/api/devices/{public_key}", delete(api::remove_device))
-        .route("/api/servers/{public_key}", delete(api::delete_server_completely))
+        .route("/api/servers/{public_key}", delete(api::delete_server_completely).put(api::set_server))
         .route("/api/relay", put(api::set_relay))
         .route("/api/server-links", put(api::set_server_links))
         .route("/api/push", put(api::set_push).delete(api::remove_push))

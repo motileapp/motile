@@ -185,6 +185,12 @@ data class Server(
     val removed: Boolean,
     /** It is being deleted completely. */
     val deleting: Boolean = false,
+    /** It is off some of the time, as a machine that sleeps. */
+    val sometimesOff: Boolean = false,
+    /** What its machine has, once it has said. */
+    val machine: Machine? = null,
+    /** The version the other servers keep an update to for it, until it is back. */
+    val queuedUpdate: String? = null,
     val state: State,
     val error: String?,
     /** "relay" or "direct". */
@@ -203,6 +209,8 @@ data class Server(
     val cleanMergedWorktrees: WorktreeCleanup,
     val pullDefaultBranch: Boolean,
     val continueAfterLimits: Boolean,
+    /** It installs each new release by itself; null for a server too old to. */
+    val autoUpdate: Boolean? = null,
     val continueAfterRestarts: Boolean,
     /** How the writer there is told to name branches, and what that is until it is changed. */
     val branchInstructions: String,
@@ -236,8 +244,29 @@ data class Server(
     /** It keeps terminals for its threads. */
     val terminals: Boolean = false,
 ) {
+    /** What a server's machine has, a fact each. */
+    data class Machine(
+        /** "macOS 27.2". */
+        val os: String,
+        val mark: ServerStats.Row.Mark?,
+        /** "12 cores". */
+        val cores: String,
+        /** "16 GB". */
+        val memory: String,
+    ) {
+        constructor(json: JSON) : this(
+            os = json.string("os"),
+            mark = ServerStats.Row.Mark.entries.firstOrNull { it.raw == json.optionalString("mark") },
+            cores = json.string("cores"),
+            memory = json.string("memory"),
+        )
+    }
+
     enum class State(val raw: String) {
-        Connecting("connecting"), Connected("connected"), Disconnected("disconnected"), Refused("refused");
+        Connecting("connecting"), Connected("connected"), Disconnected("disconnected"), Refused("refused"),
+
+        /** It is sometimes off and can't be reached now, which is nothing to warn about. */
+        Off("off");
 
         companion object {
             fun of(raw: String) = entries.firstOrNull { it.raw == raw } ?: Connecting
@@ -312,6 +341,9 @@ data class Server(
     fun runsPinned(account: String?, of: Agent): Boolean = account(account, of)?.let { it.gateway && it.pin != null } ?: false
 
     companion object {
+        /** The first protocol whose servers keep updates for the servers that are off. */
+        const val QUEUED_UPDATES_PROTOCOL = 50
+
         operator fun invoke(json: JSON): Server {
             val info = json.obj("info")
             val version = info?.string("version") ?: ""
@@ -332,6 +364,9 @@ data class Server(
                 platform = json.string("platform"),
                 removed = json.bool("removed"),
                 deleting = json.bool("deleting"),
+                sometimesOff = json.bool("sometimes_off"),
+                machine = json.obj("machine")?.let(::Machine),
+                queuedUpdate = json.optionalString("queued_update"),
                 state = State.of(json.string("state")),
                 error = json.optionalString("error"),
                 path = json.optionalString("path"),
@@ -346,6 +381,7 @@ data class Server(
                 cleanMergedWorktrees = WorktreeCleanup.of(settings?.optionalString("clean_merged_worktrees")),
                 pullDefaultBranch = settings?.bool("pull_default_branch") ?: false,
                 continueAfterLimits = continues?.bool("after_limits") ?: false,
+                autoUpdate = info?.optionalBool("auto_update"),
                 continueAfterRestarts = continues?.bool("after_restarts") ?: false,
                 branchInstructions = naming?.string("text") ?: "",
                 defaultBranchInstructions = naming?.string("default") ?: "",
@@ -460,12 +496,14 @@ data class AllServers(
     val continueAfterLimits: Boolean = false,
     val continueAfterRestarts: Boolean = false,
     val computerUse: Boolean = false,
+    val autoUpdate: Boolean = false,
 ) {
     constructor(json: JSON) : this(
         json.bool("available"),
         json.bool("continue_after_limits"),
         json.bool("continue_after_restarts"),
         json.bool("computer_use"),
+        json.bool("auto_update"),
     )
 }
 

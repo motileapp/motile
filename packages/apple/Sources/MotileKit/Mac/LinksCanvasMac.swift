@@ -10,10 +10,15 @@ final class LinksCanvasView: LinksSurface, CursorOwner {
     private var monitor: Any?
     /// A press began on the canvas: its drag and its release are the canvas's wherever they go.
     private var pressing = false
+    /// The wheel was pressed on the canvas, which pans it until it is let go.
+    private var panning = false
     /// The pointer was over the canvas at its last move.
     private var inside = false
 
-    private static let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .scrollWheel, .magnify]
+    private static let events: NSEvent.EventTypeMask = [
+        .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .otherMouseDragged, .otherMouseUp,
+        .scrollWheel, .magnify,
+    ]
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -72,6 +77,15 @@ final class LinksCanvasView: LinksSurface, CursorOwner {
             pressing = false
             model.pointer("up", at: at, modifiers: modifiers)
             return true
+        case .otherMouseDragged:
+            guard panning else { return false }
+            model.pointer("move", at: at, button: .middle, modifiers: modifiers)
+            return true
+        case .otherMouseUp:
+            guard panning else { return false }
+            panning = false
+            model.pointer("up", at: at, button: .middle, modifiers: modifiers)
+            return true
         case .mouseMoved:
             let over = takes(at: at)
             defer { inside = over }
@@ -92,10 +106,16 @@ final class LinksCanvasView: LinksSurface, CursorOwner {
             model.pointer("down", at: at, modifiers: modifiers)
         case .rightMouseDown:
             window?.makeFirstResponder(self)
-            model.pointer("down", at: at, secondary: true, modifiers: modifiers)
+            model.pointer("down", at: at, button: .secondary, modifiers: modifiers)
+        case .otherMouseDown:
+            guard event.buttonNumber == 2, !pressing else { return false }
+            panning = true
+            model.pointer("down", at: at, button: .middle, modifiers: modifiers)
         case .scrollWheel:
-            let lines: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 10
-            model.scroll(at: at, dx: event.scrollingDeltaX * lines, dy: event.scrollingDeltaY * lines, modifiers: modifiers)
+            let wheel = !event.hasPreciseScrollingDeltas
+            let lines: CGFloat = wheel ? 10 : 1
+            let (dx, dy) = (event.scrollingDeltaX * lines, event.scrollingDeltaY * lines)
+            model.scroll(at: at, dx: dx, dy: dy, modifiers: modifiers, zoom: wheel && wheelZooms)
         case .magnify:
             model.pinch(at: at, scale: 1 + event.magnification)
         default:
@@ -118,6 +138,8 @@ final class LinksCanvasView: LinksSurface, CursorOwner {
     override func mouseUp(with event: NSEvent) {}
 
     override func rightMouseDown(with event: NSEvent) {}
+
+    override func otherMouseDown(with event: NSEvent) {}
 
     func cursor(at point: CGPoint) -> NSCursor {
         switch model?.cursor {

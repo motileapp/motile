@@ -14,6 +14,7 @@ pub struct AllServersView {
     pub continue_after_limits: bool,
     pub continue_after_restarts: bool,
     pub computer_use: bool,
+    pub auto_update: bool,
 }
 
 /// The account's settings: the copy changed last.
@@ -28,6 +29,7 @@ pub fn view<'a>(infos: impl Iterator<Item = &'a ServerInfo>) -> AllServersView {
         continue_after_limits: all.continue_after_limits,
         continue_after_restarts: all.continue_after_restarts,
         computer_use: all.computer_use,
+        auto_update: all.auto_update,
     }
 }
 
@@ -51,6 +53,10 @@ pub fn catch_up(info: &mut ServerInfo, all: &AllServers) -> Vec<Request> {
         *computer_use = ComputerUse { enabled: true, state: ComputerUseState::Starting };
         requests.push(Request::SetComputerUse { enabled: true });
     }
+    if let Some(auto_update) = info.auto_update.as_mut().filter(|auto_update| all.auto_update && !**auto_update) {
+        *auto_update = true;
+        requests.push(Request::SetAutoUpdate { enabled: true });
+    }
     if let Some(kept) = info.all_servers.as_mut().filter(|kept| kept.changed_at < all.changed_at) {
         *kept = *all;
         requests.push(Request::SetAllServers { settings: *all });
@@ -73,13 +79,20 @@ mod tests {
             "models": [],
             "continue_settings": { "after_limits": false, "after_restarts": false },
             "computer_use": { "enabled": false, "state": { "state": "off" } },
+            "auto_update": false,
             "all_servers": all_servers,
         }))
         .unwrap()
     }
 
     fn all(changed_at: f64) -> AllServers {
-        AllServers { continue_after_limits: true, continue_after_restarts: false, computer_use: true, changed_at }
+        AllServers {
+            continue_after_limits: true,
+            continue_after_restarts: false,
+            computer_use: true,
+            auto_update: true,
+            changed_at,
+        }
     }
 
     #[test]
@@ -94,10 +107,12 @@ mod tests {
     fn a_server_with_the_settings_off_has_them_turned_on_and_keeps_the_newer_copy() {
         let mut server = info(42, Some(AllServers::default()));
         let requests = catch_up(&mut server, &all(9.0));
-        assert_eq!(requests.len(), 3);
+        assert_eq!(requests.len(), 4);
         assert!(matches!(requests[0], Request::SetContinueSettings { after_limits: Some(true), after_restarts: None }));
         assert!(matches!(requests[1], Request::SetComputerUse { enabled: true }));
-        assert!(matches!(requests[2], Request::SetAllServers { settings } if settings == all(9.0)));
+        assert!(matches!(requests[2], Request::SetAutoUpdate { enabled: true }));
+        assert!(matches!(requests[3], Request::SetAllServers { settings } if settings == all(9.0)));
+        assert_eq!(server.auto_update, Some(true));
         assert_eq!(server.continue_settings, ContinueSettings { after_limits: true, after_restarts: false });
         assert!(server.computer_use.as_ref().unwrap().enabled);
         assert!(catch_up(&mut server, &all(9.0)).is_empty());
@@ -107,7 +122,7 @@ mod tests {
     fn a_server_too_old_to_keep_the_copy_still_has_the_settings_turned_on() {
         let mut server = info(41, None);
         let requests = catch_up(&mut server, &all(9.0));
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), 3);
         assert!(server.all_servers.is_none());
     }
 

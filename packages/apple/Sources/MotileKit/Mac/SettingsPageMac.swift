@@ -224,10 +224,14 @@ struct SettingsPage: View {
         }
         backup
         relay
+        autoUpdating
         continuing
         computerUse
         removedServers
     }
+
+    /// The room a server's row has above and below beyond a settings row's own.
+    private static let serverRowPadding: CGFloat = 2
 
     static let linksCaption = "Agents on connected servers can talk to each other."
 
@@ -235,15 +239,15 @@ struct SettingsPage: View {
         VStack(spacing: 0) {
             ForEach(store.servers) { server in
                 SettingsRow {
-                    SettingsLabel(server.name, description: server.settingsDescription, icon: .server) {
-                        if let sync = server.sync { ServerSyncLine(sync: sync).padding(.top, 2) }
-                    }
+                    ServerSummary(server: server)
+                        .padding(.vertical, Self.serverRowPadding)
                 } controls: { half in
                     if server.deleting {
                         DeletingButton(size: .large)
                     } else {
                         HStack(spacing: 0) {
                             ServerUpdateStatus(server: server, variant: .outline, size: .large, margin: .beside(trailing: half)) { EmptyView() }
+                            availability(server, margin: .beside(leading: half, trailing: half))
                             more("What to do with \(server.name)", margin: .beside(leading: half)) {
                                 MenuItem("Unlink Server", symbol: .unlink, role: .destructive) { removal = .server(server) }
                                 MenuItem("Delete", symbol: .trash2, role: .destructive) { removal = .serverCompletely(server) }
@@ -317,6 +321,25 @@ struct SettingsPage: View {
                         }
                     }
                     if server.id != removed.last?.id { ThemeDivider() }
+                }
+            }
+        }
+    }
+
+    /// Whether each server installs each new release by itself.
+    @ViewBuilder private var autoUpdating: some View {
+        let servers = store.servers.filter { $0.state == .connected && $0.autoUpdate != nil }
+        if !servers.isEmpty {
+            SettingsGroup("auto-update", "Update automatically", caption: Server.autoUpdateCaption) {
+                allServersRow(\.autoUpdate)
+                ForEach(servers) { server in
+                    SettingsRow(control: Switch.height) {
+                        serverName(server)
+                    } trailing: {
+                        Switch(isOn: Binding { store.allServers.autoUpdate || server.autoUpdate == true } set: { store.setAutoUpdate($0, on: server) })
+                            .disabled(store.allServers.autoUpdate)
+                    }
+                    if server.id != servers.last?.id { ThemeDivider() }
                 }
             }
         }
@@ -548,6 +571,13 @@ struct SettingsPage: View {
         }
     }
 
+    private func availability(_ server: Server, margin: EdgeInsets) -> some View {
+        ActionMenu(server.availabilityLabel, help: Server.availabilityCaption, variant: .outline, size: .large, margin: margin) {
+            Button("Always On") { store.setSometimesOff(false, on: server) }
+            Button("Sometimes Off") { store.setSometimesOff(true, on: server) }
+        }
+    }
+
     private func serverName(_ server: Server) -> some View {
         SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: .server)
     }
@@ -603,10 +633,13 @@ let settingsInset: CGFloat = 14
 let settingsListHeight: CGFloat = 420
 let settingsRowHeight: CGFloat = scaled(52)
 private let settingsRowSpacing: CGFloat = 10
+/// The room between the buttons of a row.
+let settingsButtonGap: CGFloat = 8
 
-/// What stands a control this tall as far from its row's right as from its top and bottom.
-func rowOutset(for height: CGFloat, in row: CGFloat = settingsRowHeight) -> CGFloat {
-    settingsInset - (row - height) / 2
+/// What stands a control this tall as far from a row's right as from the top and bottom of a row of
+/// one line.
+func rowOutset(for height: CGFloat) -> CGFloat {
+    settingsInset - (settingsRowHeight - height) / 2
 }
 
 /// How a server's writer is told to name the branches it makes, to change and to put back.
@@ -795,16 +828,16 @@ extension SettingsLabel where Footer == EmptyView {
     }
 }
 
-/// What the row is about on the left, its controls on the right. Every row is as tall as the
-/// tallest, with the same room above and below.
+/// What the row is about on the left, its controls on the right, centred on its height. The last
+/// control stands as far from the row's right as it would in a row of one line, whatever its height,
+/// so that the controls of every row line up.
 struct SettingsRow<Leading: View, Trailing: View>: View {
-    /// How tall the trailing control is, which stands as far from the row's right as from its top and bottom.
+    /// How tall the trailing control is.
     let control: CGFloat
     let leading: Leading
-    /// The controls, given half the room between them, which is as wide as the room between the last and
-    /// the row's right.
+    /// The controls, given half the room between them, which each takes so that a click between them
+    /// still lands on one.
     let controls: (_ halfGap: CGFloat) -> Trailing
-    @State private var height = settingsRowHeight
 
     init(control: CGFloat = ControlSize.large.height, @ViewBuilder leading: () -> Leading, @ViewBuilder trailing: () -> Trailing) {
         let trailing = trailing()
@@ -820,20 +853,19 @@ struct SettingsRow<Leading: View, Trailing: View>: View {
         self.controls = controls
     }
 
-    private var edge: CGFloat { settingsInset - rowOutset(for: control, in: height) }
+    private var edge: CGFloat { settingsInset - rowOutset(for: control) }
 
     var body: some View {
         HStack(spacing: settingsRowSpacing) {
             leading
                 .padding(.vertical, scaled(10))
             Spacer(minLength: 12)
-            HStack(spacing: edge) { controls(edge / 2) }
+            HStack(spacing: settingsButtonGap) { controls(settingsButtonGap / 2) }
                 .fixedSize()
                 .padding(.trailing, edge - settingsInset)
         }
         .padding(.horizontal, settingsInset)
         .frame(minHeight: settingsRowHeight)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
     }
 }
 

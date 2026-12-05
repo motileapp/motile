@@ -1954,12 +1954,40 @@ class AppStore(private val context: Context) {
         updatingByHand = UpdateByHand(serverID, error.message, install)
     }
 
+    /** Whether the server is out of reach on an older version, which another server of the account can keep an update for until it is back. */
+    fun canQueueUpdate(server: Server): Boolean {
+        if (server.state != Server.State.Off && server.state != Server.State.Disconnected || server.removed || !server.known) return false
+        if (server.protocolVersion < Server.QUEUED_UPDATES_PROTOCOL || !Version.isOlder(server.version, updater.latest)) return false
+        return servers.any { it.id != server.id && it.state == Server.State.Connected && it.protocolVersion >= Server.QUEUED_UPDATES_PROTOCOL }
+    }
+
+    /** Whether the other servers keep an update for the server, which is out of reach. */
+    fun hasQueuedUpdate(server: Server): Boolean = server.state != Server.State.Connected && server.queuedUpdate != null
+
+    /** Has the other servers update the server to the latest release once it is back. */
+    fun queueUpdate(server: Server) {
+        val version = updater.latest ?: return
+        core.send("queue_update", mapOf("server_id" to server.id, "version" to version)) { alert(it) }
+    }
+
+    fun cancelQueuedUpdate(server: Server) {
+        core.send("cancel_queued_update", mapOf("server_id" to server.id)) { alert(it) }
+    }
+
     /** The update a server is putting in place: as it says, or, from a server too old to say, as the request that began it goes. */
     fun serverUpdate(server: Server): ServerUpdate? = server.update ?: serverUpdates[server.id]
 
     /** Has a server that waits for its agents to update stop them and restart now. The request that started the update answers once it restarts. */
     private fun restartNow(server: Server) {
         core.send("update_server", json("server_id" to server.id, "when" to RestartWhen.Now.raw)) { alert(it) }
+    }
+
+    fun setSometimesOff(sometimesOff: Boolean, server: Server) {
+        core.send("set_sometimes_off", mapOf("server_id" to server.id, "sometimes_off" to sometimesOff)) { alert(it) }
+    }
+
+    fun setAutoUpdate(enabled: Boolean, server: Server) {
+        core.send("set_auto_update", mapOf("server_id" to server.id, "enabled" to enabled)) { alert(it) }
     }
 
     fun setComputerUse(enabled: Boolean, server: Server) {
@@ -1971,6 +1999,7 @@ class AppStore(private val context: Context) {
             "continue_after_limits" to settings.continueAfterLimits,
             "continue_after_restarts" to settings.continueAfterRestarts,
             "computer_use" to settings.computerUse,
+            "auto_update" to settings.autoUpdate,
         )
         core.send("set_all_servers", json) { alert(it) }
     }

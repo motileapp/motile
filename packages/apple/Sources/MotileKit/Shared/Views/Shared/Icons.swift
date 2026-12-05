@@ -269,6 +269,7 @@ extension Server {
         case .connected: nil
         case .connecting: .themePending
         case .disconnected, .refused: .themeDestructive
+        case .off: .themeMutedForeground
         }
     }
 }

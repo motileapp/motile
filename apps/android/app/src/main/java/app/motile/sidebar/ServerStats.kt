@@ -142,7 +142,7 @@ fun ServerStatsRow(row: ServerStats.Row, modifier: Modifier = Modifier) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Icon(row.symbol, IconSize.Md, Modifier.padding(end = symbolGap), color = colors.mutedForeground)
             Text(label(row, colors.mutedForeground, colors.mutedStrongerForeground), Modifier.weight(1f).padding(end = 8.dp), style = style, maxLines = 1)
-            row.markSymbol?.let { Icon(it, IconSize.Md, Modifier.padding(end = symbolGap), color = colors.foreground) }
+            row.mark?.symbol?.let { Icon(it, IconSize.Md, Modifier.padding(end = symbolGap), color = colors.foreground) }
             Text(value(row, colors.mutedForeground, colors.mutedStrongerForeground, colors.foreground), style = Theme.uiDigits(rowText, FontWeight.Medium), maxLines = 1)
         }
         val fill = row.fill
@@ -187,8 +187,8 @@ private val ServerStats.Row.symbol: Symbol
         ServerStats.Row.Kind.Os -> Symbol.Monitor
     }
 
-private val ServerStats.Row.markSymbol: Symbol?
-    get() = when (mark) {
+val ServerStats.Row.Mark.symbol: Symbol
+    get() = when (this) {
         ServerStats.Row.Mark.Macos -> Symbol.MacOS
         ServerStats.Row.Mark.Ubuntu -> Symbol.Ubuntu
         ServerStats.Row.Mark.Debian -> Symbol.Debian
@@ -202,7 +202,6 @@ private val ServerStats.Row.markSymbol: Symbol?
         ServerStats.Row.Mark.AlpineLinux -> Symbol.AlpineLinux
         ServerStats.Row.Mark.NixOS -> Symbol.NixOS
         ServerStats.Row.Mark.Linux -> Symbol.Linux
-        null -> null
     }
 
 private const val BARS_HEIGHT = 12

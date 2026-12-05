@@ -214,6 +214,7 @@ struct AllServers: Equatable {
     var continueAfterLimits = false
     var continueAfterRestarts = false
     var computerUse = false
+    var autoUpdate = false
 
     init() {}
 
@@ -222,6 +223,7 @@ struct AllServers: Equatable {
         continueAfterLimits = json.bool("continue_after_limits")
         continueAfterRestarts = json.bool("continue_after_restarts")
         computerUse = json.bool("computer_use")
+        autoUpdate = json.bool("auto_update")
     }
 }
 
@@ -300,8 +302,28 @@ struct ServerSync: Equatable {
 }
 
 struct Server: Equatable, Identifiable {
+    /// What a server's machine has, a fact each.
+    struct Machine: Equatable {
+        /// "macOS 27.2".
+        let os: String
+        let mark: ServerStats.Row.Mark?
+        /// "12 cores".
+        let cores: String
+        /// "16 GB".
+        let memory: String
+
+        init(json: JSON) {
+            os = json.string("os")
+            mark = json.optionalString("mark").flatMap(ServerStats.Row.Mark.init(rawValue:))
+            cores = json.string("cores")
+            memory = json.string("memory")
+        }
+    }
+
     enum State: String {
         case connecting, connected, disconnected, refused
+        /// It is sometimes off and can't be reached now, which is nothing to warn about.
+        case off
     }
 
     let id: String
@@ -314,6 +336,12 @@ struct Server: Equatable, Identifiable {
     let removed: Bool
     /// It is being deleted completely.
     let deleting: Bool
+    /// It is off some of the time, as a machine that sleeps.
+    let sometimesOff: Bool
+    /// What its machine has, once it has said.
+    let machine: Machine?
+    /// The version the other servers keep an update to for it, until it is back.
+    let queuedUpdate: String?
     let state: State
     let error: String?
     /// "relay" or "direct".
@@ -333,6 +361,8 @@ struct Server: Equatable, Identifiable {
     /// What the server goes on with by itself: threads whose usage limit reset, and threads whose
     /// agents worked when it restarted.
     let continueAfterLimits: Bool
+    /// It installs each new release by itself; nil for a server too old to.
+    let autoUpdate: Bool?
     let continueAfterRestarts: Bool
     /// How the writer there is told to name branches, and what that is until it is changed.
     let branchInstructions: String
@@ -375,6 +405,9 @@ struct Server: Equatable, Identifiable {
         platform = json.string("platform")
         removed = json.bool("removed")
         deleting = json.bool("deleting")
+        sometimesOff = json.bool("sometimes_off")
+        machine = json.object("machine").map(Machine.init(json:))
+        queuedUpdate = json.optionalString("queued_update")
         state = State(rawValue: json.string("state")) ?? .connecting
         error = json.optionalString("error")
         path = json.optionalString("path")
@@ -405,6 +438,7 @@ struct Server: Equatable, Identifiable {
         pullDefaultBranch = settings?.bool("pull_default_branch") ?? false
         let continues = info?.object("continue_settings")
         continueAfterLimits = continues?.bool("after_limits") ?? false
+        autoUpdate = info?["auto_update"] as? Bool
         continueAfterRestarts = continues?.bool("after_restarts") ?? false
         let naming = info?.object("branch_instructions")
         branchInstructions = naming?.string("text") ?? ""

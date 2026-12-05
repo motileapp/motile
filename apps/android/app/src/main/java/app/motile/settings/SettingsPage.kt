@@ -174,15 +174,13 @@ private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator
     group("servers") {
         row { SettingsLink({ navigator.push(SettingsRoute.AddServer) }) { SettingsActionLabel("Add a Server", Symbol.Plus) } }
         for (server in store.servers) row {
-            SettingsLink({ navigator.push(SettingsRoute.ServerPage(server.id)) }) {
-                val sync = server.sync
-                SettingsItem(server.name, server.settingsDescription, lines = Int.MAX_VALUE, footer = sync?.let { { ServerSyncLine(it) } }) { SettingsTile(Symbol.Server) }
-            }
+            SettingsLink({ navigator.push(SettingsRoute.ServerPage(server.id)) }) { ServerSummary(server) }
         }
     }
     links?.let { links(it) }
     backup(store, navigator, remove)
     relay(store, navigator, remove)
+    autoUpdating(store)
     continuing(store)
     computerUse(store)
     group("removed-servers", header = "Unlinked") {
@@ -192,6 +190,18 @@ private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator
             }
         }
     }
+}
+
+/** Whether each server installs each new release by itself. */
+private fun SettingsGroups.autoUpdating(store: AppStore) {
+    val servers = store.servers.filter { it.state == Server.State.Connected && it.autoUpdate != null }
+    if (servers.isEmpty()) return
+    toggles(
+        "auto-update", "Update automatically", servers,
+        caption = "A server installs each new release as it comes out, and restarts once no agent works there.",
+        all = allServers(store, AllServers::autoUpdate) { copy(autoUpdate = it) },
+        isOn = { it.autoUpdate == true },
+    ) { server, on -> store.setAutoUpdate(on, server) }
 }
 
 /** What each server goes on with by itself: threads whose usage limit reset, and threads a restart cut off. */
@@ -497,10 +507,13 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
                     for (agent in Agent.entries.filter { server.agents[it] != null }) row { SettingsLabeled(agent.title, server.agents[agent] ?: "") }
                 }
             }
-            if (store.isOutdated(server) || store.serverUpdate(server) != null) {
+            group(footer = AVAILABILITY_CAPTION) {
+                row { SettingsPicker("Availability", listOf("Always On" to false, "Sometimes Off" to true), server.sometimesOff) { store.setSometimesOff(it, server) } }
+            }
+            if (store.isOutdated(server) || store.serverUpdate(server) != null || store.canQueueUpdate(server) || store.hasQueuedUpdate(server)) {
                 group {
                     row {
-                        SettingsLabeled(if (store.serverUpdate(server) == null) "Update available" else "Updating") {
+                        SettingsLabeled(updateLabel(store, server)) {
                             ServerUpdateStatus(server, ButtonVariant.Secondary, ControlSize.Regular) {}
                         }
                     }
@@ -520,6 +533,12 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
 }
 
 /** Stands in for a server's Delete while it is deleted completely. */
+private fun updateLabel(store: AppStore, server: Server): String = when {
+    store.serverUpdate(server) != null -> "Updating"
+    store.hasQueuedUpdate(server) -> "Updates when back"
+    else -> "Update available"
+}
+
 @Composable
 private fun DeletingRow() {
     SettingsLabeled("Deleting") { Spinner(IconSize.Sm, color = LocalPalette.current.mutedForeground) }

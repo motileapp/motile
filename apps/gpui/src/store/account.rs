@@ -2,6 +2,7 @@
 
 use gpui_kit::prelude::*;
 use motile_core::api::{AccountView, Command};
+use motile_core::link::State;
 
 use motile_protocol::wire::RestartWhen;
 
@@ -210,6 +211,45 @@ impl Store {
     /// Whether the server runs an older version than the newest release.
     pub fn is_outdated(&self, server: &Server) -> bool {
         server.connected() && is_older(&server.version, self.updater.latest.as_deref())
+    }
+
+    /// Whether the server is out of reach on an older version, which another server of the account
+    /// can keep an update for until it is back.
+    pub fn can_queue_update(&self, server: &Server) -> bool {
+        if !matches!(server.state, State::Off | State::Disconnected) || server.removed || !server.known {
+            return false;
+        }
+        if server.protocol_version < Server::QUEUED_UPDATES_PROTOCOL
+            || !is_older(&server.version, self.updater.latest.as_deref())
+        {
+            return false;
+        }
+        self.servers.iter().any(|other| {
+            other.id != server.id && other.connected() && other.protocol_version >= Server::QUEUED_UPDATES_PROTOCOL
+        })
+    }
+
+    /// Whether the other servers keep an update for the server, which is out of reach.
+    pub fn has_queued_update(&self, server: &Server) -> bool {
+        !server.connected() && server.queued_update.is_some()
+    }
+
+    /// Has the other servers update the server to the latest release once it is back.
+    pub fn queue_update(&mut self, server: &Server) {
+        let Some(version) = self.updater.latest.clone() else { return };
+        self.ask(Command::QueueUpdate { server_id: server.id.clone(), version }, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+    }
+
+    pub fn cancel_queued_update(&mut self, server: &Server) {
+        self.ask(Command::CancelQueuedUpdate { server_id: server.id.clone() }, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
     }
 
     /// The update a server is putting in place: as it says itself, or as this client started it.

@@ -14,7 +14,7 @@ struct LinksFullScreenOverlay: View {
     var body: some View {
         GeometryReader { window in
             let bar = window.safeAreaInsets.top
-            LinksCanvas(model: store.linksCanvas)
+            LinksCanvas(model: store.linksCanvas, fills: true)
                 .background(Color.themeBackground.ignoresSafeArea())
                 .onAppear { LinksCanvasModel.shown = store.linksCanvas }
                 .overlay(alignment: .topTrailing) {

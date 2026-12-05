@@ -22,9 +22,10 @@ pub const END_ROOM: f32 = 80.;
 pub const GROUP_GAP: f32 = 22.;
 /// The room between a group's title and its rows.
 pub const TITLE_GAP: f32 = 12.;
-/// The room between a row's controls, which buttons side by side share as their margins: as wide as
-/// the room between the last and the row's right.
-pub const TRAILING_GAP: f32 = (ROW_HEIGHT - ControlSize::Large.height()) / 2.;
+/// The room between a row's controls, which buttons side by side share as their margins so that a
+/// click between them still lands on one.
+pub const BUTTON_GAP: f32 = 8.;
+pub const HALF_GAP: f32 = BUTTON_GAP / 2.;
 
 /// What stands a control this tall as far from its row's right as from its top and bottom.
 pub fn row_outset(height: f32) -> f32 {
@@ -34,40 +35,6 @@ pub fn row_outset(height: f32) -> f32 {
 /// How far a large control is pulled past the row's inset.
 pub fn large_outset() -> f32 {
     row_outset(ControlSize::Large.height())
-}
-
-/// How tall the rows that space their controls were drawn last, by their ids.
-#[derive(Default)]
-struct RowHeights(HashMap<SharedString, f32>);
-
-impl Global for RowHeights {}
-
-/// Half the room between the controls of the row `id`, which each takes so that a click between
-/// them still lands on one. Together they are as wide as the room between the last and the row's
-/// right, which grows with a row taller than `ROW_HEIGHT`.
-pub fn half_gap(id: &str, cx: &App) -> f32 {
-    let height = cx.try_global::<RowHeights>().and_then(|heights| heights.0.get(id).copied()).unwrap_or(ROW_HEIGHT);
-    (TRAILING_GAP + (height - ROW_HEIGHT).max(0.) / 2.) / 2.
-}
-
-/// A row whose controls stand `half_gap(id)` twice apart, drawn again when its height changes it.
-pub fn spaced_row(id: impl Into<SharedString>, leading: Vec<AnyElement>, trailing: Vec<AnyElement>) -> Div {
-    let id = id.into();
-    let measure = canvas(
-        move |bounds, window, cx| {
-            let height = f32::from(bounds.size.height);
-            let heights = &mut cx.default_global::<RowHeights>().0;
-            if heights.get(&id).is_some_and(|last| (last - height).abs() < 0.5) {
-                return;
-            }
-            heights.insert(id.clone(), height);
-            window.refresh();
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full();
-    row(leading, trailing).relative().child(measure)
 }
 
 /// Where the groups and rows a search can scroll to were drawn last, by their ids.
@@ -162,7 +129,8 @@ pub fn switch_row(leading: Vec<AnyElement>, switch: Switch) -> Div {
     row_with(leading, vec![switch.into_any_element()], row_outset(Switch::HEIGHT))
 }
 
-/// A row whose last control, `outset` past the row's inset, is as far from its right as from its top and bottom.
+/// A row whose last control, `outset` past the row's inset, stands as far from its right as in a row of
+/// one line, however tall the row is, so that every row's controls line up.
 pub fn row_with(leading: Vec<AnyElement>, trailing: Vec<AnyElement>, outset: f32) -> Div {
     div()
         .px(px(INSET))
@@ -181,79 +149,17 @@ pub fn row_with(leading: Vec<AnyElement>, trailing: Vec<AnyElement>, outset: f32
             })
         }))
         .when(!trailing.is_empty(), |row| {
-            row.child(TallRowInset(
+            row.child(
                 div()
                     .self_stretch()
                     .flex_shrink_0()
                     .mr(px(-outset))
                     .flex()
                     .items_center()
-                    .gap(px(TRAILING_GAP))
-                    .children(trailing)
-                    .into_any_element(),
-            ))
+                    .gap(px(BUTTON_GAP))
+                    .children(trailing),
+            )
         })
-}
-
-/// A row's controls, moved left by half of what the row is taller than `ROW_HEIGHT`, so that the last
-/// stays as far from the row's right as from its top and bottom.
-struct TallRowInset(AnyElement);
-
-impl IntoElement for TallRowInset {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
-impl Element for TallRowInset {
-    type RequestLayoutState = ();
-    type PrepaintState = ();
-
-    fn id(&self) -> Option<ElementId> {
-        None
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        None
-    }
-
-    fn request_layout(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, ()) {
-        (self.0.request_layout(window, cx), ())
-    }
-
-    fn prepaint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        let shift = ((bounds.size.height - px(ROW_HEIGHT)) / 2.).max(px(0.));
-        window.with_element_offset(point(-shift, px(0.)), |window| self.0.prepaint(window, cx));
-    }
-
-    fn paint(
-        &mut self,
-        _: Option<&GlobalElementId>,
-        _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
-        _: &mut (),
-        _: &mut (),
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.0.paint(window, cx);
-    }
 }
 
 /// How a description that doesn't fit its line is cut, where it isn't wrapped: a path at its

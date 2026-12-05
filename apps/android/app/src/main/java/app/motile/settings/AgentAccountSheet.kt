@@ -225,9 +225,9 @@ private fun VariableRow(edited: EditedVariable, kept: Boolean, server: Server, r
             ActionButton(
                 icon = if (variable.sensitive) Symbol.EyeOff else Symbol.Eye,
                 help = if (variable.sensitive) "Sensitive: hidden and kept on ${server.shortName}" else "Shown: mark it sensitive",
-                selected = variable.sensitive, margin = beside(end = 12.dp),
+                selected = variable.sensitive, margin = beside(end = 4.dp),
             ) { edited.variable = variable.copy(sensitive = !variable.sensitive) }
-            ActionButton(icon = Symbol.X, help = "Remove the variable", onClick = remove)
+            ActionButton(icon = Symbol.X, help = "Remove the variable", margin = beside(start = 4.dp), onClick = remove)
         }
     }
 }

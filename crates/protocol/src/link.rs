@@ -83,6 +83,12 @@ pub enum LinkRequest {
         moved: Box<MovedThread>,
     },
     Ping,
+    /// Updates the server that hears it to `version`, as a client asked while it was off.
+    Update {
+        version: String,
+    },
+    /// The server that sends it has just started: what is kept for it is due now.
+    Back,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

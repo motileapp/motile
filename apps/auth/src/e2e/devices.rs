@@ -335,3 +335,28 @@ async fn a_client_sets_the_relay_every_device_of_the_account_follows(db: PgPool)
     auth.client.set_relay(&client, None).await.unwrap();
     assert_eq!(auth.client.me(&server).await.unwrap().relay, None);
 }
+
+#[sqlx::test]
+async fn a_client_marks_its_server_sometimes_off_for_the_whole_account(db: PgPool) {
+    let auth = Auth::start(db).await;
+    let (client, _) = auth.new_client(&ANN).await;
+    let server = DeviceKey::generate();
+    let token = auth.client.create_enroll_token(&client).await.unwrap();
+    auth.client.enroll(&server, &token.token, &LINUX).await.unwrap();
+    let sometimes_off = |me: &motile_protocol::auth_api::Me| me.devices[1].sometimes_off;
+    assert!(!sometimes_off(&auth.client.me(&client).await.unwrap()));
+
+    auth.client.set_sometimes_off(&client, &server.public(), true).await.unwrap();
+    assert!(sometimes_off(&auth.client.me(&client).await.unwrap()));
+    assert!(sometimes_off(&auth.client.me(&server).await.unwrap()));
+
+    let from_server = auth.client.set_sometimes_off(&server, &server.public(), false).await;
+    assert_eq!(from_server.unwrap_err().to_string(), "A server is set from a client.");
+    let (stranger, _) = auth.new_client(&BOB).await;
+    assert!(auth.client.set_sometimes_off(&stranger, &server.public(), false).await.is_err());
+    assert!(auth.client.set_sometimes_off(&client, &client.public(), true).await.is_err());
+    assert!(sometimes_off(&auth.client.me(&client).await.unwrap()));
+
+    auth.client.set_sometimes_off(&client, &server.public(), false).await.unwrap();
+    assert!(!sometimes_off(&auth.client.me(&client).await.unwrap()));
+}

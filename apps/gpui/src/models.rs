@@ -11,6 +11,7 @@ use motile_core::git::Control;
 use motile_core::link::State;
 use motile_core::render::agents::AgentView;
 use motile_core::render::rows::Waiting;
+use motile_core::server_stats::MachineView;
 use motile_protocol::screen::ScreenState;
 use motile_protocol::wire::{
     Access, Agent, AgentAccount, Ask, ContinueSettings, GitStatus, Interruption, ModelContext, ModelInfo, PullRequest,
@@ -37,6 +38,12 @@ pub struct Server {
     pub removed: bool,
     /// It is being deleted completely.
     pub deleting: bool,
+    /// It is off some of the time, as a machine that sleeps.
+    pub sometimes_off: bool,
+    /// What its machine has, once it has said.
+    pub machine: Option<MachineView>,
+    /// The version the other servers keep an update to for it, until it is back.
+    pub queued_update: Option<String>,
     pub state: State,
     pub error: Option<String>,
     /// "relay" or "direct".
@@ -61,6 +68,8 @@ pub struct Server {
     /// What the server goes on with by itself: threads whose usage limit reset, and threads whose
     /// agents worked when it restarted.
     pub continue_settings: ContinueSettings,
+    /// It installs each new release by itself; None for a server too old to.
+    pub auto_update: Option<bool>,
     /// The agents installed on the server, with their versions.
     pub agents: HashMap<Agent, String>,
     /// The agents' accounts, the default ones first.
@@ -107,6 +116,9 @@ impl From<ServerView> for Server {
             platform: view.platform,
             removed: view.removed,
             deleting: view.deleting,
+            sometimes_off: view.sometimes_off,
+            machine: view.machine,
+            queued_update: view.queued_update,
             state: view.state,
             error: view.error,
             path,
@@ -137,6 +149,7 @@ impl From<ServerView> for Server {
                 .unwrap_or_default(),
             pull_request_settings: info.as_ref().map(|info| info.pull_request_settings).unwrap_or_default(),
             continue_settings: info.as_ref().map(|info| info.continue_settings).unwrap_or_default(),
+            auto_update: info.as_ref().and_then(|info| info.auto_update),
             agents: info
                 .map(|info| info.agents.into_iter().filter_map(|agent| Some((agent.agent, agent.version?))).collect())
                 .unwrap_or_default(),
@@ -298,6 +311,12 @@ impl ModelInfoExt for ModelInfo {
 }
 
 impl Server {
+    /// The first protocol whose servers keep updates for the servers that are off.
+    pub const QUEUED_UPDATES_PROTOCOL: u32 = 50;
+
+    pub const AVAILABILITY_CAPTION: &str =
+        "A server that is sometimes off shows as off while it can't be reached, instead of as an error.";
+
     pub fn connected(&self) -> bool {
         self.state == State::Connected
     }
@@ -308,7 +327,32 @@ impl Server {
             State::Connected => None,
             State::Connecting => Some(c.pending),
             State::Disconnected | State::Refused => Some(c.destructive),
+            State::Off => Some(c.muted_foreground),
         }
+    }
+
+    /// "Off", and when the client last had it, once that is a while ago.
+    pub fn off_label(&self) -> String {
+        let Some(since) = self.offline_since.filter(|since| now() - since >= 60.) else { return "Off".into() };
+        format!("Off · seen {} ago", ago(since))
+    }
+
+    /// The word or two in the chip by its name.
+    pub fn status_label(&self) -> String {
+        if self.deleting {
+            return "Deleting".into();
+        }
+        match self.state {
+            State::Connected => "Connected".into(),
+            State::Connecting => "Connecting".into(),
+            State::Disconnected => "Offline".into(),
+            State::Refused => "Refused".into(),
+            State::Off => self.off_label(),
+        }
+    }
+
+    pub fn availability_label(&self) -> &'static str {
+        if self.sometimes_off { "Sometimes Off" } else { "Always On" }
     }
 
     /// The colour of the server's state while it can't be reached, which a connecting server
@@ -1373,6 +1417,9 @@ mod tests {
             platform: "macos".into(),
             removed: false,
             deleting: false,
+            sometimes_off: false,
+            machine: None,
+            queued_update: None,
             state: State::Connected,
             error: None,
             path: None,
@@ -1454,6 +1501,9 @@ mod tests {
             platform: "linux".into(),
             removed: true,
             deleting: false,
+            sometimes_off: false,
+            machine: None,
+            queued_update: None,
             state: State::Disconnected,
             error: None,
             path: None,

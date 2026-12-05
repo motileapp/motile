@@ -64,6 +64,7 @@ mod linked;
 mod moves;
 mod side_chats;
 mod threads;
+mod updates;
 
 pub use children::{LONGEST_WAIT, WAIT};
 pub use linked::Caller;
@@ -100,6 +101,9 @@ const CONTINUE_AFTER_LIMITS: &str = "continue_after_limits";
 const CONTINUE_AFTER_RESTARTS: &str = "continue_after_restarts";
 const COMPUTER_USE: &str = "computer_use";
 const ALL_SERVERS: &str = "all_servers";
+const AUTO_UPDATE: &str = "auto_update";
+/// How often a server that updates itself looks for a new release.
+const AUTO_UPDATE_EVERY: Duration = Duration::from_secs(30 * 60);
 /// Set while the server restarts after its agents were stopped for it, whatever the settings say.
 const CONTINUE_AFTER_THIS_RESTART: &str = "continue_after_this_restart";
 /// How long a stopped agent has to save its session before it is killed.
@@ -227,6 +231,14 @@ pub struct Hub {
     link_use: std::sync::Mutex<linked::LinkUse>,
     /// Wakes the task that delivers the notices other servers wait for.
     notices_due: tokio::sync::Notify,
+    /// Wakes the task that hands the queued updates to their servers.
+    updates_due: tokio::sync::Notify,
+    /// When each of the account's other servers last said it had started or woken, by key.
+    servers_back: std::sync::Mutex<std::collections::BTreeMap<String, f64>>,
+    /// An update is being downloaded and put in place.
+    pub(crate) updating: std::sync::atomic::AtomicBool,
+    /// Wakes the task that looks for a new release, as the setting was just turned on.
+    auto_update_due: tokio::sync::Notify,
 }
 
 struct GatewayWay {
@@ -515,6 +527,10 @@ impl Hub {
             links: std::sync::OnceLock::new(),
             link_use: std::sync::Mutex::new(linked::LinkUse::read(&store)),
             notices_due: tokio::sync::Notify::new(),
+            updates_due: tokio::sync::Notify::new(),
+            servers_back: std::sync::Mutex::default(),
+            updating: std::sync::atomic::AtomicBool::new(false),
+            auto_update_due: tokio::sync::Notify::new(),
             agent_accounts: std::sync::Mutex::new(accounts),
             models: std::sync::Mutex::new(
                 store.setting(MODELS).and_then(|models| serde_json::from_str(&models).ok()).unwrap_or_default(),
@@ -849,12 +865,15 @@ impl Hub {
             update: *self.update.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
             backup: self.backup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
             computer_use: Some(self.computer_use.info()),
+            auto_update: Some(self.auto_updates()),
             screen: self.screen.info(),
             terminals: true,
             all_servers: Some(self.all_servers()),
             server_map: Some(self.server_map()),
             link_activity: self.link_activity(),
             machine: Some(crate::stats::machine()),
+            queued_updates: self.store.queued_updates().unwrap_or_default(),
+            servers_back: self.servers_back.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
         }
     }
 
@@ -870,7 +889,7 @@ impl Hub {
         self.announce_server();
     }
 
-    fn announce_server(&self) {
+    pub(crate) fn announce_server(&self) {
         let _ = self.list_updates.send(Message::Server { server: self.server_info() });
     }
 
@@ -1269,6 +1288,44 @@ impl Hub {
         self.computer_use.set_enabled(enabled);
         self.announce_server();
         Ok(())
+    }
+
+    fn auto_updates(&self) -> bool {
+        self.store.setting(AUTO_UPDATE).is_some_and(|value| value == "true")
+    }
+
+    /// Has the server install each new release by itself, looking for one at once when turned on.
+    pub fn set_auto_update(&self, enabled: bool) -> anyhow::Result<()> {
+        self.store.set_setting(AUTO_UPDATE, Some(if enabled { "true" } else { "false" }))?;
+        self.announce_server();
+        if enabled {
+            self.auto_update_due.notify_one();
+        }
+        Ok(())
+    }
+
+    /// Looks for a new release when the server starts, every `AUTO_UPDATE_EVERY` and when the
+    /// setting is turned on, and installs it while the setting is on: the server restarts once no
+    /// agent works there.
+    pub fn keep_auto_updated(self: &Arc<Self>) {
+        let hub = self.clone();
+        tokio::spawn(async move {
+            loop {
+                if hub.auto_updates() {
+                    let installed = async {
+                        let latest = crate::update::latest_version().await?;
+                        crate::serve::update_to(hub.clone(), &latest).await
+                    };
+                    if let Err(error) = installed.await {
+                        tracing::warn!("couldn't update by itself: {error:#}");
+                    }
+                }
+                tokio::select! {
+                    _ = tokio::time::sleep(AUTO_UPDATE_EVERY) => {}
+                    _ = hub.auto_update_due.notified() => {}
+                }
+            }
+        });
     }
 
     fn all_servers(&self) -> AllServers {

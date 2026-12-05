@@ -92,6 +92,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "links", title: "Connect Servers", section: .servers, keywords: "link linked command each other canvas connect agents another server move"),
         SettingsEntry(id: "backup", title: "Backup", section: .servers, keywords: "s3 bucket r2 b2 minio storage sync media restore"),
         SettingsEntry(id: "relay", title: "Relay", section: .servers, keywords: "iroh relay network connection nat direct"),
+        SettingsEntry(id: "auto-update", title: "Update automatically", section: .servers, keywords: "auto update upgrade new version release install"),
         SettingsEntry(id: "continue-limits", title: "Continue after usage limits", section: .servers, keywords: "rate limit reset resume quota wait"),
         SettingsEntry(id: "continue-restarts", title: "Continue after restarts", section: .servers, keywords: "restart update crash resume interrupted"),
         SettingsEntry(id: "computer-use", title: "Computer use", section: .servers, keywords: "screen apps desktop click type screenshot accessibility cua"),

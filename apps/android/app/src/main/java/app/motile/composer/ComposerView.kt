@@ -353,8 +353,10 @@ fun ComposerSendButtons() {
     val scope = LocalComposerScope.current
     val running = store.composerActivity(scope).running && store.composerThread(scope) != null
     val sends = !running || store.hasMessage(scope)
-    val state = store.composerServer(scope)?.state
+    val server = store.composerServer(scope)
+    val state = server?.state
     val connecting = state == Server.State.Connecting || state == Server.State.Disconnected
+    val off = state == Server.State.Off
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (running) {
             val waits = connecting && !sends
@@ -367,7 +369,8 @@ fun ComposerSendButtons() {
         if (sends) {
             Disabled(!store.canSend(scope)) {
                 ActionButton(
-                    icon = Symbol.ArrowUp, help = "Send", variant = if (connecting) ButtonVariant.Waiting else ButtonVariant.Primary,
+                    icon = Symbol.ArrowUp, help = if (off) "Sends when ${server?.shortName ?: "the server"} is back" else "Send",
+                    variant = if (connecting || off) ButtonVariant.Waiting else ButtonVariant.Primary,
                     symbolSize = IconSize.Md, round = true, margin = ComposerView.margin(leading = 4.dp, trailing = ComposerView.edge), signals = connecting,
                     menu = {
                         if (running) sendsOtherWay(store, scope)

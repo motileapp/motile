@@ -287,6 +287,11 @@ impl ServerUpdateStatus {
             })
         }
     }
+
+    fn queued(&self, act: fn(&mut Store, &Server)) -> impl Fn(&mut Window, &mut App) + Clone + 'static {
+        let (store, server) = (self.store.clone(), self.server.clone());
+        move |_, cx| store.update(cx, |store, _| act(store, &server))
+    }
 }
 
 /// How a server's update goes, under its uptime in its dropdown, and whether a spinner goes with it.
@@ -354,6 +359,33 @@ impl RenderOnce for ServerUpdateStatus {
                 .text_color(c.muted_foreground)
                 .child(div().text_size(TextSize::Xs).font_features(tabular_numbers()).child(progress(&update)))
                 .child(Spinner::new(self.size.symbol()).render(cx))
+                .into_any_element();
+        }
+        if store.has_queued_update(server) {
+            let cancel = self.queued(Store::cancel_queued_update);
+            return ActionMenu::new(id("queued-menu"), "Queued", move |_, _| {
+                let cancel = cancel.clone();
+                Menu::new().item("Cancel Update", move |window, cx| cancel(window, cx))
+            })
+            .margin(beside(margin.left, margin.right))
+            .button(|button| {
+                button
+                    .help(format!("{} updates when it's back", server.short_name))
+                    .variant(self.variant)
+                    .size(self.size)
+                    .surface(self.surface)
+            })
+            .into_any_element();
+        }
+        if store.can_queue_update(server) {
+            let queue = self.queued(Store::queue_update);
+            return ActionButton::new(id("queue-update"), "Update")
+                .help(format!("Update {} when it's back", server.short_name))
+                .variant(self.variant)
+                .size(self.size)
+                .surface(self.surface)
+                .margin(beside(margin.left, margin.right))
+                .on_click(move |_, window, cx| queue(window, cx))
                 .into_any_element();
         }
         if !store.is_outdated(server) {

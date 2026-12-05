@@ -3,8 +3,8 @@
 //! `LINK_ALPN`, for what their agents do here and this server's agents do there.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
@@ -432,8 +432,11 @@ impl Server {
                 hub.set_continue_settings(after_limits, after_restarts).map(|_| Message::Ok)
             }
             Request::SetComputerUse { enabled } => hub.set_computer_use(enabled).map(|_| Message::Ok),
+            Request::SetAutoUpdate { enabled } => hub.set_auto_update(enabled).map(|_| Message::Ok),
             Request::SetAllServers { settings } => hub.set_all_servers(settings).map(|_| Message::Ok),
             Request::SetServerMap { map } => hub.set_server_map(map).map(|_| Message::Ok),
+            Request::QueueUpdate { server, version } => hub.queue_update(&server, &version).map(|_| Message::Ok),
+            Request::CancelQueuedUpdate { server } => hub.cancel_queued_update(&server).map(|_| Message::Ok),
             Request::RefreshAccess => {
                 self.access.refresh().await;
                 Ok(Message::Ok)
@@ -563,8 +566,30 @@ fn kind_of(request: &Request) -> String {
     value.get("type").and_then(|kind| kind.as_str()).unwrap_or_default().to_string()
 }
 
-/// The update is in place: the server restarts once its agents have finished.
-static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// The update in place, which the server restarts into once its agents have finished.
+static INSTALLED: Mutex<Option<Installed>> = Mutex::new(None);
+
+#[derive(Clone)]
+struct Installed {
+    /// Where the program is: asked of the system once it is replaced, the answer is the old file.
+    program: PathBuf,
+    /// None for the latest release, whose version isn't known.
+    version: Option<String>,
+}
+
+fn installed() -> Option<Installed> {
+    INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+}
+
+/// Whether `version` is to be installed over the server at `current`, with what is installed
+/// already: only a newer one, and never over the latest of an update asked for by hand.
+fn installs(current: &str, installed: Option<Option<&str>>, version: &str) -> bool {
+    match installed {
+        None => update::is_older(current, version),
+        Some(None) => false,
+        Some(Some(installed)) => update::is_older(installed, version),
+    }
+}
 /// The installed update is to restart the server at once.
 static RESTART_NOW: Notify = Notify::const_new();
 /// Becomes true just before the server restarts.
@@ -574,11 +599,10 @@ static RESTARTING: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sende
 /// new program in this one's place: once the agents have finished, or at once when the client says
 /// so. Without `when`, as older clients ask, it refuses while agents work.
 async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<RestartWhen>) -> anyhow::Result<()> {
-    if !INSTALLED.load(Ordering::SeqCst) {
-        static UPDATING: AtomicBool = AtomicBool::new(false);
+    if installed().is_none() {
         let refusal = if when.is_none() && hub.any_running().await {
             Some("Agents are still working. Update your server when they have finished.")
-        } else if UPDATING.swap(true, Ordering::SeqCst) {
+        } else if hub.updating.swap(true, Ordering::SeqCst) {
             Some("This server is already updating.")
         } else {
             None
@@ -589,8 +613,11 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
             return Ok(());
         }
         hub.set_update(Some(ServerUpdate::Installing { percent: None }));
-        let installed = install(&mut send, &hub).await;
-        UPDATING.store(false, Ordering::SeqCst);
+        let installed = match std::env::current_exe() {
+            Ok(program) => install(Some(&mut send), &hub, None, program).await,
+            Err(error) => Err(error.into()),
+        };
+        hub.updating.store(false, Ordering::SeqCst);
         let program = match installed {
             Ok(program) => program,
             Err(error) => {
@@ -600,7 +627,8 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
                 return Ok(());
             }
         };
-        INSTALLED.store(true, Ordering::SeqCst);
+        *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(Installed { program: program.clone(), version: None });
         tokio::spawn(restart_when_idle(hub.clone(), program));
     }
     if when == Some(RestartWhen::Now) {
@@ -616,12 +644,52 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
     Ok(())
 }
 
-/// Puts the latest release in place of the program, telling the client how far the download is,
-/// and every client each percent. Answers with where the program is.
-async fn install(send: &mut SendStream, hub: &Hub) -> anyhow::Result<PathBuf> {
-    // Where the program is, asked before it is replaced: afterwards the answer is the old file.
-    let program = std::env::current_exe()?;
-    let download_url = std::env::var("MOTILE_DOWNLOAD_URL").unwrap_or_else(|_| update::DOWNLOAD_URL.to_string());
+/// Updates the server to `version`, as it does by itself or as a client asked while it was off, and
+/// restarts it once no agent works. A newer release than one installed and waiting takes its place,
+/// so the server restarts once, into the newest. Nothing to do when it is there already or an update
+/// is under way.
+pub(crate) async fn update_to(hub: Arc<Hub>, version: &str) -> anyhow::Result<()> {
+    let waiting = installed();
+    let waiting_version = waiting.as_ref().map(|installed| installed.version.as_deref());
+    if !installs(env!("CARGO_PKG_VERSION"), waiting_version, version) {
+        return Ok(());
+    }
+    if hub.updating.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    tracing::info!(version, "installing an update");
+    hub.set_update(Some(ServerUpdate::Installing { percent: None }));
+    let program = match &waiting {
+        Some(waiting) => Ok(waiting.program.clone()),
+        None => std::env::current_exe().map_err(anyhow::Error::from),
+    };
+    let installed = match program {
+        Ok(program) => install(None, &hub, Some(version), program).await,
+        Err(error) => Err(error),
+    };
+    hub.updating.store(false, Ordering::SeqCst);
+    let still_waiting = || if waiting.is_some() { Some(ServerUpdate::Waiting) } else { None };
+    let program = installed.inspect_err(|_| hub.set_update(still_waiting()))?;
+    *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        Some(Installed { program: program.clone(), version: Some(version.to_string()) });
+    match waiting {
+        Some(_) => hub.set_update(Some(ServerUpdate::Waiting)),
+        None => {
+            tokio::spawn(restart_when_idle(hub, program));
+        }
+    }
+    Ok(())
+}
+
+/// Puts the release of `version`, or the latest, in place of the program, telling the client that
+/// asked how far the download is, and every client each percent. Answers with where the program is.
+async fn install(
+    mut send: Option<&mut SendStream>,
+    hub: &Hub,
+    version: Option<&str>,
+    program: PathBuf,
+) -> anyhow::Result<PathBuf> {
+    let download_url = update::download_url(version);
     let (reports, mut progress) = tokio::sync::mpsc::unbounded_channel();
     let installing = tokio::spawn({
         let program = program.clone();
@@ -640,14 +708,17 @@ async fn install(send: &mut SendStream, hub: &Hub) -> anyhow::Result<PathBuf> {
             hub.set_update(Some(ServerUpdate::Installing { percent }));
         }
         // The client may have gone; the update goes on without it.
-        let _ = write_frame(send, &Message::Updating { received, total }).await;
+        if let Some(send) = send.as_deref_mut() {
+            let _ = write_frame(send, &Message::Updating { received, total }).await;
+        }
     }
     installing.await??;
     Ok(program)
 }
 
 /// Starts the installed program once no agent works, or at once when asked: the agents are then
-/// stopped, and their threads continue after the restart.
+/// stopped, and their threads continue after the restart. A newer release that is being put in
+/// place meanwhile is waited for.
 async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf) {
     let mut now = false;
     if hub.any_running().await {
@@ -658,6 +729,9 @@ async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf) {
             _ = tokio::time::sleep(IDLE_CHECK) => {}
             _ = RESTART_NOW.notified() => now = true,
         }
+    }
+    while hub.updating.load(Ordering::SeqCst) {
+        tokio::time::sleep(IDLE_CHECK).await;
     }
     hub.set_update(Some(ServerUpdate::Restarting));
     hub.close(now).await;
@@ -822,4 +896,19 @@ async fn follow_with(
     }
     send.finish()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::installs;
+
+    #[test]
+    fn a_newer_release_takes_the_place_of_one_that_waits_and_nothing_older_does() {
+        assert!(installs("0.1.10", None, "0.1.12"), "nothing waits");
+        assert!(!installs("0.1.12", None, "0.1.12"), "the server is on it");
+        assert!(installs("0.1.10", Some(Some("0.1.11")), "0.1.12"), "a newer one replaces the one that waits");
+        assert!(!installs("0.1.10", Some(Some("0.1.12")), "0.1.12"));
+        assert!(!installs("0.1.10", Some(Some("0.1.12")), "0.1.11"));
+        assert!(!installs("0.1.10", Some(None), "0.1.12"), "the latest asked for by hand waits");
+    }
 }

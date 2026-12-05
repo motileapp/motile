@@ -17,8 +17,8 @@ use serde_json::{Map, Value};
 
 use super::agent_gateway::{GatewayHeader, MCP_CAPTION, large};
 use super::layout::{
-    Cut, END_ROOM, GROUP_GAP, INSET, PAGE_PADDING, ROW_HEIGHT, column, group, half_gap, label, more, row, row_outset,
-    row_with, spaced_row,
+    Cut, END_ROOM, GROUP_GAP, HALF_GAP, INSET, PAGE_PADDING, ROW_HEIGHT, column, group, label, more, row, row_outset,
+    row_with,
 };
 use crate::panel::code_view::{CodeActions, CodeSnapshot, CodeView};
 use crate::panel::state::{CodeDocument, CodeMarks, Loaded};
@@ -521,8 +521,7 @@ impl McpGatewayPage {
         let off = !mcp_server.enabled;
         let dim = move |part: Div| part.when(off, |part| part.opacity(c.opacity(Opacity::Disabled)));
         let id = mcp_server.id.clone();
-        let row_id = format!("mcp-server-row-{id}");
-        let half = half_gap(&row_id, cx);
+        let half = HALF_GAP;
         let store = self.store.clone();
         let signs_in_again = mcp_server.state == McpServerState::SignInAgain;
         let sign_in_again = signs_in_again.then(|| {
@@ -572,7 +571,7 @@ impl McpGatewayPage {
             dim(tile(&mcp_server.monogram, &mcp_server.tint, TILE, cx)).into_any_element(),
             dim(label).into_any_element(),
         ];
-        spaced_row(row_id, leading, vec![trailing.into_any_element()]).into_any_element()
+        row(leading, vec![trailing.into_any_element()]).into_any_element()
     }
 
     fn menu(&self, mcp_server: &McpServerRow, cx: &mut Context<Self>) -> ActionMenu {

@@ -96,7 +96,7 @@ pub const ALERT_CHOICES: &str = "Alert me when an agent";
 const WORKING_SHELF: &str = "sidebar.workingShelf";
 const TURN_CHANGES: &str = "transcript.turnChanges";
 
-const ENTRIES: [(&str, &str, SettingsSection, &str); 33] = [
+const ENTRIES: [(&str, &str, SettingsSection, &str); 34] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
     ("updates", "Updates", SettingsSection::General, "version check for updates release"),
     ("appearance", "Theme", SettingsSection::General, "appearance light dark system mode"),
@@ -138,6 +138,12 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 33] = [
     ),
     ("backup", "Backup", SettingsSection::Servers, "s3 bucket r2 b2 minio storage sync media restore"),
     ("relay", "Relay", SettingsSection::Servers, "iroh relay network connection nat direct"),
+    (
+        "auto-update",
+        "Update automatically",
+        SettingsSection::Servers,
+        "auto update upgrade new version release install",
+    ),
     ("continue-limits", "Continue after usage limits", SettingsSection::Servers, "rate limit reset resume quota wait"),
     (
         "continue-restarts",
@@ -317,6 +323,26 @@ impl Store {
         });
     }
 
+    /// Takes the server to be off some of the time, or always on, for the whole account.
+    pub fn set_sometimes_off(&mut self, sometimes_off: bool, server: &Server) {
+        let command = Command::SetSometimesOff { server_id: server.id.clone(), sometimes_off };
+        self.ask(command, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+    }
+
+    /// Has the server install each new release by itself, once no agent works there.
+    pub fn set_auto_update(&mut self, enabled: bool, server: &Server) {
+        let command = Command::SetAutoUpdate { server_id: server.id.clone(), enabled };
+        self.ask(command, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+    }
+
     /// Lets the server's agents see and use the apps on its screen, from each agent's next start.
     pub fn set_computer_use(&mut self, enabled: bool, server: &Server) {
         let command = Command::SetComputerUse { server_id: server.id.clone(), enabled };
@@ -333,6 +359,7 @@ impl Store {
             continue_after_limits: settings.continue_after_limits,
             continue_after_restarts: settings.continue_after_restarts,
             computer_use: settings.computer_use,
+            auto_update: settings.auto_update,
         };
         self.ask(command, |store, result, _| {
             if let Err(error) = result {

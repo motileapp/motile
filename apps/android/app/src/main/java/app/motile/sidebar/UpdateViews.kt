@@ -74,6 +74,12 @@ fun ServerUpdateStatus(
             Text(progress(update), style = Theme.uiDigits(TextSize.Xs), color = muted)
             Spinner(size.symbol, color = muted)
         }
+        store.hasQueuedUpdate(server) -> ActionMenu("Queued", help = "${server.shortName} updates when it's back", variant = variant, size = size) {
+            item("Cancel Update") { store.cancelQueuedUpdate(server) }
+        }
+        store.canQueueUpdate(server) -> ActionButton("Update", help = "Update ${server.shortName} when it's back", variant = variant, size = size) {
+            store.queueUpdate(server)
+        }
         store.isOutdated(server) && store.isBusy(server) && store.canChooseRestart(server) -> ActionMenu("Update", variant = variant, size = size) {
             item("Update when agents finish") { store.update(server, RestartWhen.Idle) }
             item("Update now and auto-resume agents") { store.update(server, RestartWhen.Now) }

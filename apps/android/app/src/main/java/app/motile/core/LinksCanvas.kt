@@ -68,14 +68,18 @@ class LinksCanvas(private val text: CanvasText) {
 
     private fun update(fields: Map<String, Any?>) = op("update", fields)
 
-    fun pointer(phase: String, x: Float, y: Float, touch: Boolean, time: Double, secondary: Boolean = false, modifiers: Modifiers = Modifiers()) =
-        op("pointer", mapOf("phase" to phase, "x" to x, "y" to y, "touch" to touch, "button" to if (secondary) "secondary" else "primary", "modifiers" to modifiers.json, "time" to time))
+    /** The mouse button a press is of: the wheel pressed pans the canvas from anywhere. */
+    enum class Button(val json: String) { Primary("primary"), Secondary("secondary"), Middle("middle") }
+
+    fun pointer(phase: String, x: Float, y: Float, touch: Boolean, time: Double, button: Button = Button.Primary, modifiers: Modifiers = Modifiers()) =
+        op("pointer", mapOf("phase" to phase, "x" to x, "y" to y, "touch" to touch, "button" to button.json, "modifiers" to modifiers.json, "time" to time))
 
     fun pinch(x: Float, y: Float, scale: Float, dx: Float, dy: Float) =
         op("pinch", mapOf("x" to x, "y" to y, "scale" to scale, "dx" to dx, "dy" to dy))
 
-    fun scroll(x: Float, y: Float, dx: Float, dy: Float, modifiers: Modifiers) =
-        op("scroll", mapOf("x" to x, "y" to y, "dx" to dx, "dy" to dy, "modifiers" to modifiers.json))
+    /** A scroll about (x, y), which pans the canvas, or zooms it with Ctrl or ⌘ or when [zoom] says. */
+    fun scroll(x: Float, y: Float, dx: Float, dy: Float, modifiers: Modifiers, zoom: Boolean = false) =
+        op("scroll", mapOf("x" to x, "y" to y, "dx" to dx, "dy" to dy, "modifiers" to modifiers.json, "zoom" to zoom))
 
     fun command(command: JSON) = op("command", mapOf("command" to command))
 

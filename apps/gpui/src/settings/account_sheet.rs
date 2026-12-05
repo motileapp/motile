@@ -331,7 +331,7 @@ impl AccountSheet {
                 ActionButton::icon(("sensitive", index), if sensitive { "eye-off" } else { "eye" }, help)
                     .small()
                     .selected(sensitive)
-                    .margin(beside(0., 3.))
+                    .margin(beside(0., 4.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(edited) = this.variables.iter_mut().find(|edited| edited.id == id) {
                             edited.sensitive = !edited.sensitive;
@@ -342,7 +342,7 @@ impl AccountSheet {
             .child(
                 ActionButton::icon(("remove-variable", index), "x", "Remove the variable")
                     .small()
-                    .margin(beside(3., 0.))
+                    .margin(beside(4., 0.))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.variables.retain(|edited| edited.id != id);
                         cx.notify();
