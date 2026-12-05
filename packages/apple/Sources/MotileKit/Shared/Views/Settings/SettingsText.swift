@@ -21,7 +21,7 @@ extension Server {
     /// "Off", and when the client last had it, once that is a while ago.
     var offLabel: String {
         guard let offlineSince, Date().timeIntervalSince1970 - offlineSince >= 60 else { return "Off" }
-        return "Off · seen \(Time.ago(offlineSince)) ago"
+        return "Off · Seen \(Time.ago(offlineSince)) ago"
     }
 
     /// The first protocol whose servers keep updates for the servers that are off.
