@@ -134,6 +134,7 @@ struct ComposerView: View {
                     .focusing(on: pressed + store.composerPress)
                     .frame(height: textHeight)
                 ComposerTouchControls(collapsed: collapsed)
+                ComposerSettingsRoom()
             }
             .geometryGroup()
             .onChange(of: keyboardShown, initial: true) {
@@ -351,6 +352,10 @@ struct ComposerView: View {
     /// How far the buttons at the ends of the row stand from the composer's edges, as from its top
     /// and bottom, so that the row is `floatingHeight` tall.
     static let edge = (floatingHeight - ControlSize.regular.height) / 2
+    /// Between the button that sends and what is before it.
+    static let sendGap: CGFloat = 4
+    /// The width the button that sends takes at the row's end, its room included.
+    static let sendRoom = sendGap + ControlSize.regular.height + edge
 
     static func margin(leading: CGFloat = 1, trailing: CGFloat = 1) -> EdgeInsets {
         EdgeInsets(top: edge, leading: leading, bottom: edge, trailing: trailing)
@@ -403,7 +408,7 @@ struct ComposerSendButtons: View {
                 ActionButton(
                     "", picture: AnyView(RoundedRectangle(cornerRadius: 2.5).frame(width: 11, height: 11)),
                     help: store.shortcuts.help("Stop", "thread.stop"), variant: waits ? .waiting : .danger, round: true,
-                    signals: waits, glass: true, margin: ComposerView.margin(leading: 4, trailing: sends ? 4 : ComposerView.edge)
+                    signals: waits, glass: true, margin: ComposerView.margin(leading: ComposerView.sendGap, trailing: sends ? ComposerView.sendGap : ComposerView.edge)
                 ) {
                     store.stop(scope)
                 }
@@ -414,7 +419,7 @@ struct ComposerSendButtons: View {
                 ActionButton(
                     icon: .arrowUp, help: store.attachmentsHold(scope) ?? (off ? offHelp : running ? whileRunning : "Send"),
                     variant: connecting || off ? .waiting : .primary,
-                    symbolSize: .md, round: true, signals: connecting, glass: true, margin: ComposerView.margin(leading: 4, trailing: ComposerView.edge)
+                    symbolSize: .md, round: true, signals: connecting, glass: true, margin: ComposerView.margin(leading: ComposerView.sendGap, trailing: ComposerView.edge)
                 ) {
                     store.send(in: scope)
                 }

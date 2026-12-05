@@ -5,11 +5,10 @@ use kurbo::{Point, Rect, RoundedRect, Shape, Vec2};
 
 use crate::render::openui::canvas::PathBuilder;
 
+/// A card's sizes are whole cells of the canvas's grid, so that a card on it fills its cells. Every
+/// card is as tall, a server that tells nothing of its machine with its top row in the middle.
 pub const CARD_WIDTH: f64 = 220.0;
-/// A card of a server that tells nothing of its machine: its top row alone.
-pub const CARD_HEIGHT: f64 = 56.0;
-/// A card with its machine's specs under its top row.
-pub const CARD_TALL: f64 = 90.0;
+pub const CARD_HEIGHT: f64 = 80.0;
 pub const CARD_RADIUS: f64 = 12.0;
 
 /// A card `height` tall centred on `center`, grown by `grow` (1 is its own size) and by `outset`

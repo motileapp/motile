@@ -173,11 +173,11 @@ fn a_pair_leaves_and_enters_the_sides_that_face_each_other_in_straight_runs() {
     let s = route::step(start, Side::Bottom, end, 0.5);
     assert_eq!(
         s.points,
-        vec![p(0.0, 28.0), p(0.0, 150.0), p(250.0, 150.0), p(250.0, 272.0)],
+        vec![p(0.0, 40.0), p(0.0, 150.0), p(250.0, 150.0), p(250.0, 260.0)],
         "an S, its middle halfway"
     );
 
-    let left = rect_at(-500.0, -60.0);
+    let left = rect_at(-500.0, -100.0);
     assert_eq!(route::facing(a, left), (Side::Left, Side::Right));
     let [start, end] = route::level(a, Side::Left, left, Side::Right);
     let s = route::step(start, Side::Left, end, 0.5);
@@ -186,7 +186,7 @@ fn a_pair_leaves_and_enters_the_sides_that_face_each_other_in_straight_runs() {
     let above = rect_at(0.0, -200.0);
     assert_eq!(route::facing(a, above), (Side::Top, Side::Bottom));
     let [start, end] = route::level(a, Side::Top, above, Side::Bottom);
-    assert_eq!(route::step(start, Side::Top, end, 0.5).points, vec![p(0.0, -28.0), p(0.0, -172.0)]);
+    assert_eq!(route::step(start, Side::Top, end, 0.5).points, vec![p(0.0, -40.0), p(0.0, -160.0)]);
 }
 
 #[test]
@@ -667,7 +667,7 @@ fn a_slow_drag_moves_the_card_without_unlinking_and_sends_the_places_once_it_end
     assert!(frames[..frames.len() - 1].iter().all(|frame| frame["changes"].is_null()));
     let up = frames.last().unwrap();
     assert_eq!(up["changes"]["links"], Value::Null);
-    assert_eq!(up["changes"]["map"]["positions"]["s"], json!([-210.0, 108.0]), "its top left corner on the grid");
+    assert_eq!(up["changes"]["map"]["positions"]["s"], json!([-200.0, 100.0]), "its middle on the grid");
     assert!(up["changes"]["map"]["changed_at"].as_f64().unwrap() >= NOW);
     assert_eq!(board.link_set(), both("s", "w"));
 }
@@ -743,11 +743,7 @@ fn toolbar_commands_link_everything_unlink_everything_and_arrange() {
         "and the third under them, as centred as the grid lets it"
     );
     for id in ["s", "w", "l"] {
-        let corner = [at(id)[0] - 110.0, at(id)[1] - 28.0];
-        assert!(
-            corner.iter().all(|v| (v / 20.0).fract().abs() < 1e-9),
-            "{id}'s top left corner on the grid: {corner:?}"
-        );
+        assert!(at(id).iter().all(|v| (v / 20.0).fract().abs() < 1e-9), "{id}'s middle on the grid: {:?}", at(id));
     }
 }
 
@@ -836,19 +832,25 @@ fn a_line_in_use_says_so_on_hover_and_its_pair_row_too() {
 #[test]
 fn hovering_a_card_shows_a_socket_on_its_side_nearest_the_pointer_over_its_edge_taken_well_beyond_it() {
     let mut board = Board::standard();
-    let socket = |frame: &Value, fill: &str| {
+    let socket = |frame: &Value, fill: &str, stroke: &str| {
         let items = frame["scene"]["items"].as_array().unwrap();
-        let found = items.iter().find(|item| item["kind"] == "circle" && item["stroke"]["color"] == "background")?;
-        (found["fill"] == fill).then(|| p(found["cx"].as_f64().unwrap(), found["cy"].as_f64().unwrap()))
+        let found = items
+            .iter()
+            .find(|item| item["kind"] == "circle" && item["fill"] == fill && item["stroke"]["color"] == stroke)?;
+        Some(p(found["cx"].as_f64().unwrap(), found["cy"].as_f64().unwrap()))
     };
     let inside = board.pointer("hover", p(-110.0, 0.0), json!({}));
-    assert_eq!(socket(&inside, "muted-foreground"), Some(board.view(p(-90.0, 0.0))), "a dot on the card's edge");
+    assert_eq!(
+        socket(&inside, "card", "muted-foreground"),
+        Some(board.view(p(-90.0, 0.0))),
+        "a ring on the card's edge"
+    );
     assert_eq!(inside["cursor"], "grab");
 
     let on = board.pointer("hover", p(-90.0, 0.0), json!({}));
     assert_eq!(on["tip"]["text"], "Drag to another server to connect them");
     assert_eq!(on["cursor"], "crosshair");
-    assert!(socket(&on, "primary").is_some(), "blue under the pointer");
+    assert!(socket(&on, "primary", "background").is_some(), "a blue dot under the pointer");
     for (at, what) in [(p(-74.0, 6.0), "outside"), (p(-97.0, -6.0), "a little over the card")] {
         assert_eq!(board.pointer("hover", at, json!({}))["cursor"], "crosshair", "taken {what}, well beyond the dot");
     }
@@ -923,23 +925,25 @@ fn every_card_and_link_is_an_element_with_actions() {
 }
 
 #[test]
-fn touch_shows_handles_around_the_selected_card_to_drag_from_and_the_phone_list_sets_directions() {
+fn touch_shows_a_handle_on_the_selected_card_facing_the_nearest_server_and_the_phone_list_sets_directions() {
     let (mut board, frame) = Board::open(servers(), json!([]), json!({ "touch": true }));
-    let handles = |frame: &Value| {
+    let handles = |frame: &Value| -> Vec<Point> {
         frame["scene"]["items"]
             .as_array()
             .unwrap()
             .iter()
-            .filter(|item| item["kind"] == "circle" && item["stroke"]["color"] == "background")
-            .count()
+            .filter(|item| item["kind"] == "circle" && item["stroke"]["color"] == "muted-foreground")
+            .map(|item| p(item["cx"].as_f64().unwrap(), item["cy"].as_f64().unwrap()))
+            .collect()
     };
-    assert_eq!(handles(&frame), 0, "nothing selected, no sockets");
+    assert!(handles(&frame).is_empty(), "nothing selected, no sockets");
     let items = frame["toolbar"]["items"].as_array().unwrap();
-    assert!(items.iter().any(|item| item["symbol"] == "scissors" && item["selected"] == false));
+    assert!(items.iter().all(|item| item["symbol"] != "scissors"), "no cut tool: a link's bar removes it");
     let tapped = board.click(p(-200.0, 10.0), json!({ "touch": true }));
-    assert_eq!(handles(&tapped), 4, "one on each side");
+    let bottom = board.with(|canvas| canvas.card("s").unwrap().handle(Side::Bottom));
+    assert_eq!(handles(&tapped), vec![board.view(bottom)], "one, on the side facing lab, the nearest");
 
-    let frames = board.drag(p(-95.0, 12.0), &[p(0.0, 100.0), p(0.0, 210.0)], json!({ "touch": true }));
+    let frames = board.drag(bottom + Vec2::new(5.0, 12.0), &[p(0.0, 100.0), p(0.0, 210.0)], json!({ "touch": true }));
     assert_eq!(links(frames.last().unwrap()), BTreeSet::from([("s".to_owned(), "l".to_owned())]), "a 44 point target");
     let row = board.command(json!({ "name": "set_direction", "a": "w", "b": "l", "direction": "b_to_a" }));
     assert!(links(&row).contains(&("l".to_owned(), "w".to_owned())));
@@ -1094,7 +1098,7 @@ fn a_first_layout_of_three_to_six_keeps_cards_readable_on_a_mac_and_shown_on_a_p
     for count in [3, 4, 6] {
         let (board, frame) = open_unplaced(count, 770.0, 420.0);
         let zoom = frame["zoom"].as_f64().unwrap();
-        assert!(zoom >= 0.8, "{count} servers open at {zoom}");
+        assert!(zoom >= 0.65, "{count} servers open at {zoom}");
         if count <= 4 {
             assert_eq!(zoom, 1.0, "{count} servers fit at full size");
         }
@@ -1181,13 +1185,13 @@ fn both_ways(pairs: &[(&str, &str)]) -> Value {
 
 #[test]
 fn a_sides_connections_are_centred_on_it_and_a_level_pair_runs_straight_at_its_slot() {
-    let positions = json!({ "s": [-350.0, 0.0], "w": [100.0, 0.0], "l": [-250.0, 150.0], "p": [100.0, 600.0] });
+    let positions = json!({ "s": [-340.0, 0.0], "w": [100.0, 0.0], "l": [-240.0, 140.0], "p": [100.0, 600.0] });
     let board = four(positions, both_ways(&[("s", "w"), ("l", "w")]));
     let middles =
         board.with(|canvas| canvas.wires().into_iter().map(|wire| (wire.a, wire.b, wire.route)).collect::<Vec<_>>());
     let level = &middles.iter().find(|(a, b, _)| a == "s" && b == "w").unwrap().2;
     assert_eq!(level.points.len(), 2, "straight: {:?}", level.points);
-    assert_eq!((level.start().x, level.end().x), (-240.0, -10.0), "from studio's right side to workshop's left");
+    assert_eq!((level.start().x, level.end().x), (-230.0, -10.0), "from studio's right side to workshop's left");
     assert_eq!(board.line("s", "w").points.len(), 2, "and so are its lanes");
     let bending = &middles.iter().find(|(a, b, _)| a == "l" && b == "w").unwrap().2;
     match bending.end().x == -10.0 {
@@ -1465,31 +1469,31 @@ fn part<'a>(parts: &'a [(Value, f64, f64)], text: &str) -> &'a (Value, f64, f64)
 }
 
 #[test]
-fn a_card_shows_its_machine_under_its_top_row_with_twelve_points_of_padding() {
+fn a_card_shows_its_machine_under_its_top_row_its_tile_and_specs_each_in_the_middle_of_theirs() {
     let (_, frame) = Board::open(machine(true), json!([]), json!({}));
     let zoom = frame["zoom"].as_f64().unwrap();
     let (card, parts) = card_parts(&frame, 0);
     assert_eq!(
         ((card["width"].as_f64().unwrap() / zoom).round(), (card["height"].as_f64().unwrap() / zoom).round()),
-        (220.0, 90.0)
+        (220.0, 80.0)
     );
     let tile = parts.iter().find(|(item, _, _)| item["fill"] == "card-accent").unwrap();
-    assert_eq!((tile.1, tile.2, tile.0["width"].as_f64().unwrap() / zoom), (12.0, 12.0, 32.0));
+    assert_eq!((tile.1, tile.2, tile.0["width"].as_f64().unwrap() / zoom), (12.0, 10.0, 32.0));
     let name =
         parts.iter().find(|(item, _, _)| item["text"].as_str().is_some_and(|text| text.starts_with("studio"))).unwrap();
-    assert_eq!((name.1, name.2, name.0["size"].as_f64().unwrap() / zoom), (54.0, 26.0, 13.0));
+    assert_eq!((name.1, name.2, name.0["size"].as_f64().unwrap() / zoom), (54.0, 24.0, 13.0));
     assert_eq!(name.0["max_width"].as_f64().unwrap() / zoom, 220.0 - 54.0 - 24.0, "ellipsized clear of the dot");
     let status = part(&parts, "Idle");
-    assert_eq!((status.1, status.2, status.0["size"].as_f64().unwrap() / zoom), (54.0, 41.0, 11.0));
+    assert_eq!((status.1, status.2, status.0["size"].as_f64().unwrap() / zoom), (54.0, 39.0, 11.0));
     let dot = parts.iter().find(|(item, _, _)| item["fill"] == "success").unwrap();
     assert_eq!((dot.1, dot.2), (208.0, 12.0), "12 points from the top and right edges");
     let hairline = parts.iter().find(|(item, _, _)| item["fill"] == "border-card").unwrap();
-    assert_eq!((hairline.1, hairline.2, hairline.0["width"].as_f64().unwrap() / zoom), (12.0, 56.0, 196.0));
+    assert_eq!((hairline.1, hairline.2, hairline.0["width"].as_f64().unwrap() / zoom), (12.0, 52.0, 196.0));
     let specs = part(&parts, "macOS 27.2 · 12 cores · 16 GB");
     assert_eq!(specs.0["dots"], "muted-stronger-foreground", "its dots a step more muted than its words");
     assert_eq!(
         (specs.1, specs.2, specs.0["max_width"].as_f64().unwrap() / zoom),
-        (28.0, 75.0, 180.0),
+        (28.0, 70.0, 180.0),
         "after the system's mark"
     );
     assert!(
@@ -1503,21 +1507,25 @@ fn a_card_leaves_out_what_its_server_doesnt_tell_and_keeps_its_specs_offline() {
     let (_, frame) = Board::open(machine(false), json!([]), json!({}));
     let zoom = frame["zoom"].as_f64().unwrap();
     let (card, parts) = card_parts(&frame, 0);
-    assert_eq!((card["height"].as_f64().unwrap() / zoom).round(), 90.0, "the same height offline");
+    assert_eq!((card["height"].as_f64().unwrap() / zoom).round(), 80.0, "the same height offline");
     part(&parts, "macOS 27.2 · 12 cores · 16 GB");
     part(&parts, "Offline for 2 h");
 
     let (card, parts) = card_parts(&frame, 1);
-    assert_eq!((card["height"].as_f64().unwrap() / zoom).round(), 90.0);
+    assert_eq!((card["height"].as_f64().unwrap() / zoom).round(), 80.0);
     part(&parts, "4 cores");
 
     let (card, parts) = card_parts(&frame, 2);
-    assert_eq!((card["height"].as_f64().unwrap() / zoom).round(), 56.0, "an old server's card is its top row");
+    assert_eq!(
+        (card["height"].as_f64().unwrap() / zoom).round(),
+        80.0,
+        "an old server's card is as tall, its top row alone"
+    );
     assert!(parts.iter().all(|(item, _, _)| item["fill"] != "border"), "and has no hairline");
 }
 
 #[test]
-fn a_lane_starts_at_a_ring_touching_its_card_and_ends_in_an_arrowhead_whose_tip_is_on_the_other() {
+fn a_lane_starts_at_a_ring_centred_on_its_card_and_ends_in_an_arrowhead_whose_tip_is_on_the_other() {
     let apart =
         json!({ "positions": { "s": [-300.0, -150.0], "w": [300.0, 150.0], "l": [0.0, 300.0] }, "changed_at": 5.0 });
     let links = json!([{ "from": "s", "to": "w" }, { "from": "w", "to": "s" }, { "from": "l", "to": "w" }]);
@@ -1572,8 +1580,8 @@ fn a_lane_starts_at_a_ring_touching_its_card_and_ends_in_an_arrowhead_whose_tip_
         let (start, next) = (lane[0], lane[1]);
         let out = (next - start).normalize();
         let ring = rings.iter().find(|ring| (**ring + out * r - start).hypot() < 0.01);
-        let ring = ring.unwrap_or_else(|| panic!("a ring the lane starts at the edge of, centred on it: {start:?}"));
-        assert!((apart_from_cards(*ring) - r).abs() < 0.01, "the ring touches its card from outside");
+        let ring = ring.unwrap_or_else(|| panic!("a ring the lane starts at the edge of: {start:?}"));
+        assert!(apart_from_cards(*ring) < 0.01, "the ring centred on its card's border");
 
         let (end, before) = (lane[lane.len() - 1], lane[lane.len() - 2]);
         let way = (end - before).normalize();
@@ -1589,6 +1597,20 @@ fn a_lane_starts_at_a_ring_touching_its_card_and_ends_in_an_arrowhead_whose_tip_
 }
 
 #[test]
+fn touch_with_a_card_selected_draws_from_its_socket_even_beside_the_end_of_a_line() {
+    let (mut board, _) = Board::open(servers(), json!([{ "from": "s", "to": "l" }]), json!({ "touch": true }));
+    board.click(p(-200.0, 10.0), json!({ "touch": true }));
+    assert!(board.with(|canvas| canvas.selected.contains("s")), "a tap near where its line leaves selects the card");
+    let socket = board.with(|canvas| canvas.card("s").unwrap().handle(Side::Bottom));
+    let frames = board.drag(socket + Vec2::new(0.0, 10.0), &[p(0.0, 0.0), p(200.0, 0.0)], json!({ "touch": true }));
+    assert_eq!(
+        links(frames.last().unwrap()),
+        BTreeSet::from([("s".to_owned(), "l".to_owned()), ("s".to_owned(), "w".to_owned())]),
+        "a new line, the one to lab kept"
+    );
+}
+
+#[test]
 fn touch_pinches_to_zoom_so_its_toolbar_has_no_zoom_buttons() {
     let names = |frame: &Value| -> Vec<String> {
         frame["toolbar"]["items"]
@@ -1599,7 +1621,7 @@ fn touch_pinches_to_zoom_so_its_toolbar_has_no_zoom_buttons() {
             .collect()
     };
     let (mut board, frame) = Board::open(servers(), json!([]), json!({ "touch": true }));
-    assert_eq!(names(&frame), ["link_all", "unlink_all", "arrange", "fit", "tool", "undo", "redo"]);
+    assert_eq!(names(&frame), ["link_all", "unlink_all", "arrange", "fit", "undo", "redo"]);
     let pointer = board.ask(json!({ "op": "update", "touch": false }));
     assert_eq!(names(&pointer), ["link_all", "unlink_all", "arrange", "zoom_out", "zoom_in", "fit", "undo", "redo"]);
 }
@@ -1854,7 +1876,7 @@ fn three_and_six_servers_with_every_pair_linked_route_apart_and_clear_of_cards()
 
 #[test]
 fn routing_six_servers_with_every_pair_linked_is_quick() {
-    let card = |x: f64, y: f64| kurbo::Rect::from_center_size(p(x, y), (220.0, 90.0));
+    let card = |x: f64, y: f64| kurbo::Rect::from_center_size(p(x, y), (220.0, 80.0));
     let cards = [
         card(-260.0, -170.0),
         card(260.0, -170.0),
@@ -1913,8 +1935,7 @@ fn a_dragged_card_stays_under_the_pointer_and_lands_on_the_grid() {
 
     board.pointer("up", start + Vec2::new(30.0, 7.0), json!({}));
     let landed = at(&board);
-    let height = board.with(|canvas| canvas.card("s").unwrap().height());
-    assert_eq!(landed, on_grid(landed, height));
+    assert_eq!(landed, on_grid(landed));
 }
 
 fn in_view(board: &Board, id: &str) -> bool {

@@ -34,7 +34,6 @@ import app.motile.usage.color
 import app.motile.thread.effortSymbol
 import app.motile.ui.ActionButton
 import app.motile.ui.AgentIcon
-import app.motile.ui.Appearing
 import app.motile.ui.ButtonVariant
 import kotlin.math.PI
 import kotlin.math.max
@@ -42,20 +41,24 @@ import kotlin.math.roundToInt
 
 private val sideInset = 14.dp
 private val topInset = 4.dp
-/** The room the attach button takes at the row's start, and the send button at its end: a square as tall as the folded composer. */
-private val buttonRoom = floatingHeight
+/** Collapsed, the text's words start this far from the attach button's circle. */
+private val attachGap = 4.dp
+private val collapsedTextStart = floatingHeight - ComposerView.edge + attachGap - ComposerText.horizontalInset
 
 /**
- * Places the composer's text and the row of its buttons. Collapsed, they are one line: the text
- * between the button that attaches and the one that sends. Otherwise the text is above the row.
+ * Places the composer's text and the row of its buttons. Collapsed, they are one line: the text between the button
+ * that attaches and the row's settings, then compact, beside the one that sends. Otherwise the text is above the row.
+ * The row is told how far it is collapsed, for its settings to slide between the two.
  */
 @Composable
-fun ComposerRows(collapsed: Boolean, text: @Composable () -> Unit, controls: @Composable () -> Unit) {
+fun ComposerRows(collapsed: Boolean, text: @Composable () -> Unit, controls: @Composable (compactness: Float) -> Unit) {
     val expanded by animateFloatAsState(if (collapsed) 0f else 1f, tween(220, easing = FastOutSlowInEasing), label = "rows")
-    Layout(contents = listOf(text, controls)) { (texts, rows), constraints ->
+    Layout(contents = listOf(text, { controls(1 - expanded) }, { SettingsRoom() })) { (texts, rows, rooms), constraints ->
         val width = constraints.maxWidth
-        val inset = lerp(buttonRoom.toPx(), sideInset.toPx(), expanded)
-        val textWidth = max(0, (width - 2 * inset).roundToInt())
+        val room = rooms.first().measure(Constraints())
+        val leading = lerp(collapsedTextStart.toPx(), sideInset.toPx(), expanded)
+        val trailing = lerp(ComposerView.sendRoom.toPx() + room.width, sideInset.toPx(), expanded)
+        val textWidth = max(0, (width - leading - trailing).roundToInt())
         val textPlaced = texts.first().measure(Constraints(minWidth = textWidth, maxWidth = textWidth))
         val row = rows.first().measure(Constraints(minWidth = width, maxWidth = width))
         val oneLine = max(textPlaced.height, row.height)
@@ -64,45 +67,53 @@ fun ComposerRows(collapsed: Boolean, text: @Composable () -> Unit, controls: @Co
         layout(width, height) {
             row.place(0, height - row.height)
             val y = lerp((height - textPlaced.height) / 2f, topInset.toPx(), expanded)
-            textPlaced.place(inset.roundToInt(), y.roundToInt())
+            textPlaced.place(leading.roundToInt(), y.roundToInt())
         }
     }
 }
 
 /**
- * The row of the composer's buttons: the one that attaches, the model's name with the effort and the server,
- * which opens the thread's settings, and the ones that stop and send. Collapsed, the text is in the
- * middle of the row instead of the names.
+ * The row of the composer's buttons: the one that attaches, the thread's settings and the ones that stop and send.
+ * Collapsed, the text is in the middle of the row and the settings are compact.
  */
 @Composable
-fun ComposerTouchControls(collapsed: Boolean) {
+fun ComposerTouchControls(compactness: Float) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         AttachMenu()
-        Box(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) {
-            Appearing(!collapsed) { Settings() }
-        }
+        Box(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) { Settings(compactness) }
         ComposerSendButtons()
     }
 }
 
 /** A narrow row names the model without its account, then leaves out the server, then the effort, so that the send button always has its place. */
 @Composable
-private fun Settings() {
+private fun Settings(compactness: Float) {
     val store = LocalStore.current
     val scope = LocalComposerScope.current
     val label = store.composerModelLabel(scope)
     val short = store.composerModel(scope)?.shortName ?: label
     FirstThatFits(
         Modifier,
-        { SettingsButton(label, effortShown = true, server = true) },
-        { SettingsButton(short, effortShown = true, server = true) },
-        { SettingsButton(short, effortShown = true, server = false) },
-        { SettingsButton(short, effortShown = false, server = false) },
+        { SettingsButton(label, effortShown = true, server = true, compactness) },
+        { SettingsButton(short, effortShown = true, server = true, compactness) },
+        { SettingsButton(short, effortShown = true, server = false, compactness) },
+        { SettingsButton(short, effortShown = false, server = false, compactness) },
     )
 }
 
+/** As wide as the settings are compact, measured and never shown, for the collapsed text to end before them. */
 @Composable
-private fun SettingsButton(title: String, effortShown: Boolean, server: Boolean) {
+private fun SettingsRoom() {
+    val store = LocalStore.current
+    SettingsButton(store.composerModelLabel(LocalComposerScope.current), effortShown = true, server = true, compactness = 1f)
+}
+
+/**
+ * The model's name with its symbol, the effort, how full the context is and the server, which opens the thread's
+ * settings. Compact, only the symbols and the server, which slide into place as it opens.
+ */
+@Composable
+private fun SettingsButton(title: String, effortShown: Boolean, server: Boolean, compactness: Float) {
     val store = LocalStore.current
     val scope = LocalComposerScope.current
     val model = store.composerModel(scope)
@@ -114,6 +125,7 @@ private fun SettingsButton(title: String, effortShown: Boolean, server: Boolean)
         ActionButton(
             title, picture = logo, detail = effort, detailMark = ring, place = store.composerServer(scope)?.shortName?.takeIf { server },
             proxied = store.composerProxied(scope), pinned = store.composerPinned(scope), variant = ButtonVariant.Ghost, gap = 5.dp,
+            compactness = compactness,
         ) { store.openThreadSettings(scope) }
     }
 }

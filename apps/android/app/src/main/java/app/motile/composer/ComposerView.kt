@@ -81,6 +81,12 @@ object ComposerView {
     /** How far the buttons at the ends of the row stand from the composer's edges, as from its top and bottom, so that the row is [floatingHeight] tall. */
     val edge = (floatingHeight - ControlSize.Regular.height) / 2
 
+    /** Between the button that sends and what is before it. */
+    val sendGap = 4.dp
+
+    /** The width the button that sends takes at the row's end, its room included. */
+    val sendRoom = sendGap + ControlSize.Regular.height + edge
+
     /** The room around a control in the composer's rows, which is the control's to press. */
     fun margin(leading: Dp = 1.dp, trailing: Dp = 1.dp) = PaddingValues(start = leading, top = edge, end = trailing, bottom = edge)
 }
@@ -187,7 +193,7 @@ private fun ComposerBox(model: ComposerTextModel, focus: FocusRequester, press: 
         ComposerRows(
             collapsed,
             text = { ComposerTextField(model, placeholder(store, scope), focus) },
-            controls = { ComposerTouchControls(collapsed) },
+            controls = { compactness -> ComposerTouchControls(compactness) },
         )
     }
 }
@@ -362,7 +368,7 @@ fun ComposerSendButtons() {
             val waits = connecting && !sends
             ActionButton(
                 "", picture = { StopMark() }, help = "Stop", variant = if (waits) ButtonVariant.Waiting else ButtonVariant.Danger, round = true,
-                margin = ComposerView.margin(leading = 4.dp, trailing = if (sends) 4.dp else ComposerView.edge), disabled = state != Server.State.Connected,
+                margin = ComposerView.margin(leading = ComposerView.sendGap, trailing = if (sends) ComposerView.sendGap else ComposerView.edge), disabled = state != Server.State.Connected,
                 signals = waits,
             ) { store.stop(scope) }
         }
@@ -371,7 +377,7 @@ fun ComposerSendButtons() {
                 ActionButton(
                     icon = Symbol.ArrowUp, help = if (off) "Sends when ${server?.shortName ?: "the server"} is back" else "Send",
                     variant = if (connecting || off) ButtonVariant.Waiting else ButtonVariant.Primary,
-                    symbolSize = IconSize.Md, round = true, margin = ComposerView.margin(leading = 4.dp, trailing = ComposerView.edge), signals = connecting,
+                    symbolSize = IconSize.Md, round = true, margin = ComposerView.margin(leading = ComposerView.sendGap, trailing = ComposerView.edge), signals = connecting,
                     menu = {
                         if (running) sendsOtherWay(store, scope)
                         val thread = store.selectedThread

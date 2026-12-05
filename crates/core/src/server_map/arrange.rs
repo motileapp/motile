@@ -422,7 +422,7 @@ mod tests {
         }
         let six = arrange(6, &[], DESK, &[], CARD_HEIGHT);
         assert!(
-            zoom_to_fit(&six, DESK, CARD_HEIGHT) >= 0.8,
+            zoom_to_fit(&six, DESK, CARD_HEIGHT) >= 0.7,
             "six stay readable: {}",
             zoom_to_fit(&six, DESK, CARD_HEIGHT)
         );
@@ -432,7 +432,7 @@ mod tests {
         assert_eq!(column[0].x, column[1].x, "a phone stacks two");
         assert_eq!(zoom_to_fit(&column, PHONE, CARD_HEIGHT), 1.0);
         let three = arrange(3, &[], PHONE, &[], CARD_HEIGHT);
-        assert!(zoom_to_fit(&three, PHONE, CARD_HEIGHT) >= 0.65, "{}", zoom_to_fit(&three, PHONE, CARD_HEIGHT));
+        assert!(zoom_to_fit(&three, PHONE, CARD_HEIGHT) >= 0.6, "{}", zoom_to_fit(&three, PHONE, CARD_HEIGHT));
         let six = arrange(6, &[], PHONE, &[], CARD_HEIGHT);
         assert!(zoom_to_fit(&six, PHONE, CARD_HEIGHT) >= 0.4);
     }
