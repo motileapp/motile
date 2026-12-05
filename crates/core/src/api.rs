@@ -1194,6 +1194,9 @@ pub enum Event {
         /// How much of its context window the session takes, worded.
         #[serde(skip_serializing_if = "Option::is_none")]
         context: Option<limits::ContextFill>,
+        /// Its server is out of reach: this is what the agent did when the client last reached it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        out_of_reach: bool,
     },
     /// The thread couldn't be opened on its server.
     ThreadError {
@@ -1363,6 +1366,9 @@ pub struct ThreadView {
     /// It moved on to another server and is kept here to read: it has no composer.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// Its server is out of reach: this is how the thread was when the client last reached it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub out_of_reach: bool,
 }
 
 /// The part of the sidebar a thread is listed in.
@@ -1481,6 +1487,7 @@ mod tests {
                 children: None,
                 moved: None,
                 read_only: false,
+                out_of_reach: false,
             }),
         };
         let json = serde_json::to_value(event).unwrap();

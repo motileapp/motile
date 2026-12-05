@@ -69,7 +69,9 @@ struct ComposerView: View {
 
     @ViewBuilder private var topStrip: some View {
         let activity = store.composerActivity(scope)
-        if store.composerThread(scope) != nil, let approval = activity.approvals.first {
+        if scope == .main, let thread = store.selectedThread, thread.outOfReach, thread.unfinished || activity.busy {
+            OfflineStrip(server: store.server(thread.serverID))
+        } else if store.composerThread(scope) != nil, let approval = activity.approvals.first {
             WaitingStrip(approval: approval, count: activity.approvals.count)
         } else if scope != .main {
             EmptyView()

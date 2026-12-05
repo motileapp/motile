@@ -746,6 +746,16 @@ pub fn thread_status(thread: &ThreadInfo, read_only: bool, cx: &App) -> AnyEleme
             .tooltip(tooltip("Its server is unlinked, so this thread can only be read or continued on another server."))
             .into_any_element();
     }
+    if thread.out_of_reach && thread.unfinished() {
+        return label(
+            "Offline".into(),
+            c.muted_stronger_foreground,
+            super::shelves::state_ring(c.muted_foreground, cx).into_any_element(),
+        )
+        .id(SharedString::from(format!("offline-{}", thread.id)))
+        .tooltip(tooltip(crate::models::OFFLINE_DETAIL))
+        .into_any_element();
+    }
     if let Some(ask) = thread.waits_for() {
         let (word, name) = ask_label(ask);
         let status = label(word.into(), c.warning, symbol(name));

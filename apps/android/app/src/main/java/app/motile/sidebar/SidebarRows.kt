@@ -60,6 +60,7 @@ import app.motile.core.ThreadInfo
 import app.motile.core.Time
 import app.motile.core.UndoNotice
 import app.motile.core.isSearchingThreads
+import app.motile.composer.OFFLINE_DETAIL
 import app.motile.platform.Symbol
 import app.motile.settings.offLabel
 import app.motile.platform.scaled
@@ -566,6 +567,8 @@ fun ThreadStatus(thread: ThreadInfo, readOnly: Boolean = false) {
     when {
         thread.deleting -> StatusLabel("Deleting", palette.destructive) { Spinner(statusSymbol) }
         readOnly -> StatusLabel("Read-only", palette.warning, Modifier.semantics { contentDescription = readOnlyHelp }) { Icon(Symbol.Unlink, statusSymbol) }
+        thread.outOfReach && thread.unfinished ->
+            StatusLabel("Offline", palette.mutedStrongerForeground, Modifier.semantics { contentDescription = OFFLINE_DETAIL }) { StateRing(palette.mutedForeground) }
         asking != null -> {
             val help = thread.children?.waitingText?.takeIf { thread.asking == null }
             val described = if (help == null) Modifier else Modifier.semantics { contentDescription = help }

@@ -1103,8 +1103,11 @@ impl Render for Composer {
         let skill_menu_open = store.skills.scope == self.scope && (store.skills.menu.is_some() || store.skills.loading);
         let unlinked = store.open_thread_removed_server().cloned().filter(|_| main);
         let moved = thread.as_ref().filter(|thread| main && thread.read_only).and_then(|thread| thread.moved.clone());
+        let offline = parent.filter(|thread| thread.out_of_reach && (thread.unfinished() || activity.busy()));
         let top_strip: Option<Div> = if unlinked.is_some() || moved.is_some() {
             None
+        } else if let Some(thread) = offline {
+            Some(strips::offline_strip(store.server(Some(&thread.server_id)), cx))
         } else if let Some(approval) = &approval {
             let room = self.skills.room() - crate::thread::OVERLAY_GAP;
             let room = StripRoom {

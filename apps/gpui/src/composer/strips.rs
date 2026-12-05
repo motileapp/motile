@@ -272,6 +272,48 @@ pub fn interruption_strip(store: &Entity<Store>, interruption: Interruption, cx:
         .children(reset)
 }
 
+/// Above the composer of a thread whose agent was at work when its server went out of reach: what
+/// the transcript shows is how the thread last was, not what it does now.
+pub fn offline_strip(server: Option<&Server>, cx: &App) -> Div {
+    let c = colors(cx);
+    let title = format!("{} is offline", server.map_or("Its server", |server| server.short_name.as_str()));
+    let detail = match server.and_then(|server| server.offline_since) {
+        Some(since) => format!("This is the last known state, as of {}.", crate::format::stamp(since)),
+        None => crate::models::OFFLINE_DETAIL.to_string(),
+    };
+    let help = format!("{title}. {detail}");
+    use crate::ui::pick::{DETAIL_LINE, DETAIL_SIZE};
+    strip(true, None, cx).child(
+        div()
+            .id("offline")
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .min_w_0()
+            .px(px(14.))
+            .py(px(10.))
+            .tooltip(crate::ui::tooltip(help))
+            .child(
+                div()
+                    .h(px(DETAIL_LINE))
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .child(crate::sidebar::state_ring(c.muted_foreground, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .text_size(DETAIL_SIZE)
+                    .line_height(px(DETAIL_LINE))
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(c.foreground).child(title))
+                    .child(div().text_color(c.muted_foreground).child(detail)),
+            ),
+    )
+}
+
 /// The open thread, and the resets of its account that can refill the limit that stopped its agent.
 fn limit_resets(store: &Entity<Store>, interruption: Interruption, cx: &App) -> Option<(String, Resets)> {
     if !matches!(interruption, Interruption::Limit { .. }) {

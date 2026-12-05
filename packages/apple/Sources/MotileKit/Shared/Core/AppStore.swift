@@ -899,7 +899,10 @@ final class AppStore {
             }
         case "activity":
             let threadID = event.string("thread_id")
-            let activity = Activity(json: event.object("activity") ?? [:], waiting: event.objects("waiting"), context: event.object("context"))
+            let activity = Activity(
+                json: event.object("activity") ?? [:], waiting: event.objects("waiting"), context: event.object("context"),
+                outOfReach: event.bool("out_of_reach")
+            )
             return { [weak self] in
                 guard let self else { return }
                 if let sideChat = self.sideChat, sideChat.threadID == threadID {

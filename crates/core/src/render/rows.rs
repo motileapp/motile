@@ -823,6 +823,8 @@ pub struct Transcript {
     settled: bool,
     /// The rows that say what each turn changed are left out, though the turns still have them.
     changes_hidden: bool,
+    /// Its server is out of reach, so what still runs shows no clock: no one knows how long it has.
+    frozen: bool,
     /// The agents the thread's agent started, as they are now.
     agents: Started,
     places: Places,
@@ -914,6 +916,14 @@ impl Transcript {
 
     pub fn hide_changes(&mut self, hidden: bool) -> Option<Splice> {
         self.changes_hidden = hidden;
+        self.show()
+    }
+
+    pub fn freeze(&mut self, frozen: bool) -> Option<Splice> {
+        if self.frozen == frozen {
+            return None;
+        }
+        self.frozen = frozen;
         self.show()
     }
 
@@ -1135,6 +1145,9 @@ impl Transcript {
             shown.push(Cow::Owned(Row { id: "moved/to".to_string(), item, nested: false, kind, after: None }));
         }
         name_servers(&mut shown, &self.places);
+        if self.frozen {
+            shown.iter_mut().for_each(stop_clock);
+        }
         let same_start = self.rows.iter().zip(&shown).take_while(|(before, after)| *before == after.as_ref()).count();
         if same_start == self.rows.len() && same_start == shown.len() {
             return None;
@@ -1691,6 +1704,24 @@ fn folded(row: &Row) -> Row {
         *folded = true;
     }
     row
+}
+
+/// Leaves out when what still runs started, which its clock counts from, and stills its group.
+fn stop_clock(row: &mut Cow<Row>) {
+    let ticks = match &row.kind {
+        RowKind::Group { started_at, .. } | RowKind::Agents { started_at, .. } => started_at.is_some(),
+        RowKind::Tool { tool } => tool.started_at.is_some(),
+        _ => false,
+    };
+    if !ticks {
+        return;
+    }
+    match &mut row.to_mut().kind {
+        RowKind::Group { started_at, running, .. } => (*started_at, *running) = (None, false),
+        RowKind::Agents { started_at, .. } => *started_at = None,
+        RowKind::Tool { tool } => tool.started_at = None,
+        _ => {}
+    }
 }
 
 fn group(run: &[Vec<Row>], live: bool, open: bool) -> RowKind {
@@ -2761,6 +2792,26 @@ mod tests {
         apply(&mut shown, transcript.toggle("t1/group").unwrap());
         assert_eq!(shown, transcript.rows());
         assert_eq!(shown.len(), 5);
+    }
+
+    #[test]
+    fn a_frozen_transcript_counts_no_time_until_it_thaws() {
+        let mut transcript = working_turn();
+        let clock = |transcript: &Transcript| match &transcript.rows().last().unwrap().kind {
+            RowKind::Group { running, started_at, .. } => (*running, started_at.is_some()),
+            kind => panic!("{kind:?}"),
+        };
+        assert_eq!(clock(&transcript), (true, true));
+
+        let mut shown = transcript.rows().to_vec();
+        apply(&mut shown, transcript.freeze(true).unwrap());
+        assert_eq!(shown, transcript.rows());
+        assert_eq!(clock(&transcript), (false, false));
+        assert!(transcript.freeze(true).is_none());
+
+        apply(&mut shown, transcript.freeze(false).unwrap());
+        assert_eq!(shown, transcript.rows());
+        assert_eq!(clock(&transcript), (true, true));
     }
 
     fn agent_call(id: &str, seq: u64, description: &str, progress: Option<&str>, status: ToolStatus) -> Item {
