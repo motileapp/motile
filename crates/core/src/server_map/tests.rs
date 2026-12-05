@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use kurbo::{Point, Vec2};
 use serde_json::{Value, json};
 
-use super::canvas::{Canvas, on_grid};
+use super::canvas::{Canvas, Gesture, on_grid};
 use kurbo::Rect;
 
 use super::canvas::Canvas as Engine;
@@ -123,8 +123,8 @@ impl Board {
         let mut board = Board::standard();
         board.pointer("down", Point::new(-90.0, 0.0), json!({}));
         board.pointer("move", Point::new(200.0, 10.0), json!({}));
-        let pill =
-            board.with(|canvas| canvas.drop_pills(canvas.card("s").unwrap(), canvas.card("w").unwrap()).both_ways);
+        let pill = board
+            .with(|canvas| canvas.drop_pills(canvas.card("s").unwrap(), canvas.card("w").unwrap(), None).both_ways);
         board.pointer("move", pill.center(), json!({}));
         board.pointer("up", pill.center(), json!({}));
         board.settle();
@@ -581,9 +581,14 @@ fn a_line_dropped_on_a_body_links_that_way_and_on_the_both_ways_pill_both_ways()
             .all(|text| !text.contains(['→', '⇄', '←'])),
         "no arrow characters in drawn text"
     );
-    let pill = board.with(|canvas| canvas.drop_pills(canvas.card("s").unwrap(), canvas.card("w").unwrap()).both_ways);
-    assert!(pill.x1 <= 90.0, "outside workshop's side facing studio: {pill:?}");
-    assert!(!pill.inflate(4.0, 4.0).contains(p(80.0, 2.0)), "not on the way straight at the card");
+    let (pills, workshop) = board.with(|canvas| {
+        let workshop = canvas.card("w").unwrap();
+        (canvas.drop_pills(canvas.card("s").unwrap(), workshop, None), workshop.shape(0.0).rect())
+    });
+    let pill = pills.both_ways;
+    assert!(pill.y1 <= workshop.y0, "above workshop: {pill:?}");
+    let middle = (pills.one_way.x0 + pills.both_ways.x1) / 2.0;
+    assert!((middle - workshop.center().x).abs() < 0.5, "centred on workshop: {middle} {workshop:?}");
     let ring = |frame: &Value| {
         let items = frame["scene"]["items"].as_array().unwrap();
         items.iter().any(|item| item["stroke"]["color"] == "primary" && item["stroke"]["width"] == 2.5)
@@ -593,7 +598,7 @@ fn a_line_dropped_on_a_body_links_that_way_and_on_the_both_ways_pill_both_ways()
     let on_pill = board.pointer("move", pill.center(), json!({}));
     board.settle();
     let on_pill_settled = board.ask(json!({ "op": "tick" }));
-    assert!(!ring(&on_pill_settled), "on the pill, only the pill does");
+    assert!(ring(&on_pill_settled), "on the pill, the card stays lit");
     assert_eq!(on_pill["haptic"], "snap", "from the body to the pill snaps again");
     let up = board.pointer("up", pill.center(), json!({}));
     assert_eq!(links(&up), both("s", "w"));
@@ -1697,7 +1702,7 @@ fn the_two_pills_clear_the_line_the_cards_and_each_other_from_every_side_and_on_
         let (board, _) = Board::open(servers(), json!([]), options);
         board.with(|canvas| {
             let (source, target) = (canvas.card("s").unwrap(), canvas.card("w").unwrap());
-            let pills = canvas.drop_pills(source, target);
+            let pills = canvas.drop_pills(source, target, None);
             assert!(pills.one_way.intersect(pills.both_ways).area() <= 0.0, "{way}: the pills apart");
             let line = canvas.route_between(source, target);
             for (name, pill) in [("one way", pills.one_way), ("both ways", pills.both_ways)] {
@@ -1711,6 +1716,43 @@ fn the_two_pills_clear_the_line_the_cards_and_each_other_from_every_side_and_on_
             }
         });
     }
+}
+
+#[test]
+fn a_line_drawn_up_into_a_card_by_touch_shows_its_pills_above_the_finger_and_they_stay_while_it_slides_to_them() {
+    let positions =
+        json!({ "positions": { "s": [0.0, 260.0], "w": [0.0, 0.0], "l": [0.0, 520.0] }, "changed_at": 5.0 });
+    let touch = json!({ "touch": true });
+    let options = json!({ "map": positions, "width": 402, "height": 760, "touch": true });
+    let (mut board, _) = Board::open(servers(), json!([]), options);
+    board.click(p(0.0, 260.0), touch.clone());
+    let handle = board.with(|canvas| canvas.card("s").unwrap().handle(Side::Top));
+    let workshop = board.with(|canvas| canvas.card("w").unwrap().shape(0.0).rect());
+    let finger = p(20.0, workshop.y1 - 4.0);
+    board.pointer("down", handle, touch.clone());
+    board.pointer("move", finger, touch.clone());
+    let target = |board: &Board| {
+        board.with(|canvas| match &canvas.gesture {
+            Some(Gesture::Connect { target: Some(target), .. }) => target.clone(),
+            _ => panic!("the line snaps to workshop"),
+        })
+    };
+    let placed = target(&board).pills;
+    let zoom = board.with(|canvas| canvas.zoom.value);
+    for pill in [placed.one_way, placed.both_ways] {
+        assert!(pill.y1 <= finger.y - 48.0 / zoom, "above the finger: {pill:?}");
+        assert!(pill.intersect(workshop).area() <= 0.0, "off the card: {pill:?}");
+    }
+    let middle = (placed.one_way.x0 + placed.both_ways.x1) / 2.0;
+    assert!((middle - workshop.center().x).abs() < 0.5, "centred on the card: {placed:?} {workshop:?}");
+    board.pointer("move", workshop.center(), touch.clone());
+    assert!(!target(&board).both, "on the card's body, one way");
+    let short = p(placed.both_ways.center().x, placed.both_ways.y1 + 24.0 / zoom);
+    board.pointer("move", short, touch.clone());
+    assert!(target(&board).both, "a fingertip short of the pill takes it");
+    assert_eq!(target(&board).pills, placed, "where they were placed, as the finger slides to them");
+    let up = board.pointer("up", short, touch);
+    assert_eq!(links(&up), both("s", "w"));
 }
 
 #[test]

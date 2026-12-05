@@ -7,7 +7,7 @@ import Foundation
 ///     select <a> <b>        selects their link, which shows its bar
 ///     pick <a>              taps a's card, which selects it
 ///     drag <a> <b>          drags a line from a's card and holds it snapped to b's, one way
-///     both                  moves the line held onto the "Both ways" pill
+///     both                  moves the line held onto the "Both ways" pill, by touch a fingertip below it
 ///     cut <a> <b>           cuts across their link with the scissors and holds the trail
 ///     release               lets go of what is held
 ///     all | unlink | arrange | fit | undo | clear   the toolbar's commands
@@ -33,8 +33,8 @@ enum LinksDemo {
             model.command("select_link", ["a": row.a, "b": row.b])
         case "drag":
             guard let (a, b) = pair, let from = frame("server:\(a)", in: model), let to = frame("server:\(b)", in: model) else { return }
-            let start = CGPoint(x: from.maxX - 1, y: from.midY)
-            let end = CGPoint(x: to.minX - 14, y: to.midY + 6)
+            let (start, end) = model.touch ? touchDrag(from: from, to: to) : (CGPoint(x: from.maxX - 1, y: from.midY), CGPoint(x: to.minX - 14, y: to.midY + 6))
+            if model.touch { run("pick \(words[1])", store: store) }
             if !model.touch { model.pointer("hover", at: start) }
             model.pointer("down", at: start, touch: model.touch)
             model.pointer("move", at: CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2), touch: model.touch)
@@ -47,7 +47,7 @@ enum LinksDemo {
             model.pointer("up", at: at, touch: model.touch)
         case "both":
             guard held != nil, let pill = frame("both_ways", in: model) else { return }
-            let at = CGPoint(x: pill.midX, y: pill.midY)
+            let at = CGPoint(x: pill.midX, y: model.touch ? pill.maxY + 20 : pill.midY)
             model.pointer("move", at: at, touch: model.touch)
             held = at
         case "cut":
@@ -72,6 +72,18 @@ enum LinksDemo {
         case "clear": model.command("clear")
         default: break
         }
+    }
+
+    /// By touch, from the handle on the middle of `from`'s side facing `to` to a finger on `to`'s
+    /// side facing it, a little off its middle.
+    private static func touchDrag(from: CGRect, to: CGRect) -> (CGPoint, CGPoint) {
+        let (dx, dy) = (to.midX - from.midX, to.midY - from.midY)
+        guard abs(dy) > abs(dx) else {
+            let start = CGPoint(x: dx > 0 ? from.maxX : from.minX, y: from.midY)
+            return (start, CGPoint(x: dx > 0 ? to.minX + 8 : to.maxX - 8, y: to.midY + 12))
+        }
+        let start = CGPoint(x: from.midX, y: dy > 0 ? from.maxY : from.minY)
+        return (start, CGPoint(x: to.midX + 20, y: dy > 0 ? to.minY + 8 : to.maxY - 8))
     }
 
     /// The phone list's row of the two servers, which says which of them is `a`.

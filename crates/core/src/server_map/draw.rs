@@ -626,13 +626,9 @@ impl Painter<'_> {
     /// selected: "One way" on the card's body or its pill, "Both ways" on that pill.
     fn drop_pills(&mut self) {
         let canvas = self.canvas;
-        let Some(Gesture::Connect { sources, target: Some(Target { card, both }), .. }) = &canvas.gesture else {
+        let Some(Gesture::Connect { target: Some(Target { both, pills, .. }), .. }) = &canvas.gesture else {
             return;
         };
-        let (Some(source), Some(card)) = (sources.first().and_then(|id| canvas.card(id)), canvas.card(card)) else {
-            return;
-        };
-        let pills = canvas.drop_pills(source, card);
         let shadow = Shadow {
             color: Color::token("shadow"),
             opacity: round(opacity(canvas.dark, "shadow-stronger")),
