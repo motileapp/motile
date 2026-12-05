@@ -345,12 +345,9 @@ tests and build, the Apple kit's tests and the web projects' lint, typecheck and
 everything. It takes minutes, so run it in the background. `cargo test` needs the compose Postgres,
 which it starts. With `cargo-nextest` installed it runs the tests with it, every test binary at once.
 
-The compose Postgres's port, 5435, is one for the whole machine. Stop the compose Postgres you start
-as soon as you are done with it (`docker compose stop postgres`; `scripts/check.sh` does it itself).
-When another tree's holds the port, it was left behind: unless something is connected to it
-(`docker exec <container> psql -U motile -tc "select count(*) from pg_stat_activity where datname is
-not null and pid <> pg_backend_pid()"` says more than 0), stop it with `docker stop <container>` and
-start yours. Never work around it with a Postgres of your own on another port.
+Each worktree has a compose Postgres of its own. `scripts/check.sh` starts this tree's on a free port
+and stops it again, so several trees' checks run at once; sharing one would not do, as a test's
+database is named after the test. `docker compose up -d` puts it on 5435, for the auth server by hand.
 
     scripts/check.sh                 # before every push
     scripts/compare-frames.sh        # after changing how a client lays out a program
