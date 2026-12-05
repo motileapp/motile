@@ -114,8 +114,11 @@ extension AppStore {
             guard let number = shownPullRequest?.number else { return false }
             Platform.copy("#\(number)")
         case "composer.sendAlternate":
-            guard selectedThread != nil, activity.running, canSend else { return false }
-            send(alternate: true)
+            guard composerThread(typingIn) != nil, composerActivity(typingIn).running, canSend(typingIn) else { return false }
+            send(alternate: true, in: typingIn)
+        case "composer.sendSideChat":
+            guard typingIn == .main, startsSideChats, canSend else { return false }
+            sendAsSideChat()
         case "composer.server":
             let copies = draftProjectCopies
             guard let index = copies.firstIndex(where: { $0.id == selectedDraft?.projectID }) else { return false }

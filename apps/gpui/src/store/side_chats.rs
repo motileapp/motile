@@ -326,14 +326,12 @@ impl Store {
         self.starts_side_chats() && motile_core::skills::side_question(text).is_some()
     }
 
-    /// Opens the side chat a message of the thread started with `/side` or `/btw`, which shows its
-    /// question on its way.
-    pub(super) fn open_started_side_chat(&mut self, answer: &Value, text: &str, cx: &mut Context<Self>) {
+    /// Opens the side chat a message of the thread started, which shows its question on its way.
+    pub(super) fn open_started_side_chat(&mut self, answer: &Value, question: &str, cx: &mut Context<Self>) {
         let Some(thread_id) = answer["thread_id"].as_str().filter(|_| answer["side_chat_of"].is_string()) else {
             return;
         };
         self.open_side_chat(thread_id.to_string(), cx);
-        let question = motile_core::skills::side_question(text).unwrap_or_default();
         if answer["message_id"].is_null() || question.is_empty() {
             return;
         }

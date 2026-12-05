@@ -50,7 +50,8 @@ final class ShortcutMonitor {
         // The server's screen takes every key while it has the keyboard.
         if responder is ScreenPictureView { return false }
         let editing = (responder as? NSTextView)?.isEditable == true
-        let composing = (responder as? ComposerNSTextView)?.sends == true
+        let composer = (responder as? ComposerNSTextView).flatMap { $0.sends ? $0 : nil }
+        let composing = composer != nil
         // The skills' menu takes its own keys.
         if composing, store.skillMenuTakesKeys, SkillMenuKey(event) != nil { return false }
         var context = store.shortcutContext(composerFocus: composing, editableFocus: editing)
@@ -59,6 +60,7 @@ final class ShortcutMonitor {
         // The command panel takes its own keys, the digits of its rows among them.
         guard store.panel == nil || command == "commandPalette.toggle" || command == "threadPicker.toggle" else { return false }
         if event.isARepeat, !Self.repeating.contains(command) { return true }
+        store.typingIn = composer?.scope ?? .main
         return store.perform(command)
     }
 

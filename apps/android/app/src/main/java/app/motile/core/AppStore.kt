@@ -3028,14 +3028,24 @@ class AppStore(private val context: Context) {
         }
     }
 
-    /** Starts a side chat of the thread with what was written, `/side <question>` or `/btw <question>`, and opens it. Without a question it opens empty, for one. */
-    private fun startSideChat(text: String, attached: List<Attachment>, thread: ThreadInfo) {
+    /** Starts a side chat of the open thread with what is written, and the files attached, and opens it. */
+    fun sendAsSideChat() {
+        val thread = selectedThread ?: return
+        if (asking != null || !canSend || !canHaveSideChats(thread)) return
+        startSideChat(draft.trim(), attachments, thread, typed = false)
+    }
+
+    /**
+     * Starts a side chat of the thread with what was written and opens it: the whole message, or the question of a
+     * `typed` `/side <question>` or `/btw <question>`. Without a question it opens empty, for one.
+     */
+    private fun startSideChat(text: String, attached: List<Attachment>, thread: ThreadInfo, typed: Boolean = true) {
         val key = thread.id
         draft = ""
         attachmentsByKey = attachmentsByKey - key
         val command = mapOf(
-            "server_id" to thread.serverID, "thread_id" to thread.id, "text" to text, "attachments" to attached.mapNotNull { it.path },
-            "shown" to OutgoingMessage.shown(attached.map { it.attached }, null),
+            "server_id" to thread.serverID, (if (typed) "thread_id" else "side_chat_of") to thread.id, "text" to text,
+            "attachments" to attached.mapNotNull { it.path }, "shown" to OutgoingMessage.shown(attached.map { it.attached }, null),
         )
         core.send("send", command) { result ->
             val answer = result.getOrNull()

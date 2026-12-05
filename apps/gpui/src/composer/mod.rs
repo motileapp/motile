@@ -681,6 +681,7 @@ impl Composer {
         let connecting = matches!(state, Some(State::Connecting | State::Disconnected));
         let stop_waits = connecting && !sends;
         let steers = store.steers();
+        let side_chats = self.scope == ComposerScope::Main && store.starts_side_chats();
         let stop_help = store.shortcuts.help("Stop", "thread.stop");
         let help = store.attachments_hold(&self.scope).map(String::from).unwrap_or_else(|| {
             if !running {
@@ -693,7 +694,8 @@ impl Composer {
                 None => what.into(),
             }
         });
-        let (stop, send, alternate) = (self.store.clone(), self.store.clone(), self.store.clone());
+        let (stop, send, alternate, side) =
+            (self.store.clone(), self.store.clone(), self.store.clone(), self.store.clone());
         let (stop_scope, send_scope, alternate_scope) = (self.scope.clone(), self.scope.clone(), self.scope.clone());
         div()
             .flex()
@@ -718,16 +720,25 @@ impl Composer {
                         .margin(margin(4., 8.))
                         .disabled(!can_send)
                         .context_menu(move |_| {
-                            let (alternate, scope) = (alternate.clone(), alternate_scope.clone());
-                            Menu::new().when(running, |menu| {
-                                let (title, symbol) = if steers { ("Queue", "clock") } else { ("Steer", "zap") };
-                                menu.symbol_item(title, symbol, move |_, cx| {
-                                    alternate.update(cx, |store, cx| {
-                                        store.send_message(&scope, true, cx);
-                                        cx.notify();
+                            let (alternate, scope, side) = (alternate.clone(), alternate_scope.clone(), side.clone());
+                            Menu::new()
+                                .when(running, |menu| {
+                                    let (title, symbol) = if steers { ("Queue", "clock") } else { ("Steer", "zap") };
+                                    menu.symbol_item(title, symbol, move |_, cx| {
+                                        alternate.update(cx, |store, cx| {
+                                            store.send_message(&scope, true, cx);
+                                            cx.notify();
+                                        })
                                     })
                                 })
-                            })
+                                .when(side_chats, |menu| {
+                                    menu.symbol_item("Send as side chat", "message-square-text", move |_, cx| {
+                                        side.update(cx, |store, cx| {
+                                            store.send_as_side_chat();
+                                            cx.notify();
+                                        })
+                                    })
+                                })
                         })
                         .on_click(move |_, _, cx| {
                             send.update(cx, |store, cx| {

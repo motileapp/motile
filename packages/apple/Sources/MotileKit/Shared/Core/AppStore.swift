@@ -338,6 +338,8 @@ final class AppStore {
     var skillMenu: SkillMenu?
     /// The composer the skill menu is of.
     var skillMenuScope = ComposerScope.main
+    /// The composer that has the keys, for the shortcuts that send.
+    @ObservationIgnored var typingIn = ComposerScope.main
     let skillHighlight = Highlight()
     /// The skill the composer's text puts in place of the word typed, once.
     var skillPick: SkillPick?
@@ -2908,7 +2910,9 @@ final class AppStore {
         let existing = selectedThread
         let steers = existing != nil && (defaults.object(forKey: AppStore.steersKey) as? Bool ?? AppStore.steersByDefault) != alternate
         if let thread = existing, startsSideChats, AppStore.asksOnTheSide(text) {
-            return askOnTheSide(command, in: thread, key: key)
+            command["server_id"] = thread.serverID
+            command["thread_id"] = thread.id
+            return askOnTheSide(command, key: key)
         }
         if let thread = existing {
             command["server_id"] = thread.serverID
@@ -2975,12 +2979,19 @@ final class AppStore {
         }
     }
 
-    /// Starts a side chat of the thread with what is written after `/side` or `/btw`, and the files
-    /// attached, and shows it beside the thread.
-    private func askOnTheSide(_ command: JSON, in thread: ThreadInfo, key: String) {
-        var command = command
-        command["server_id"] = thread.serverID
-        command["thread_id"] = thread.id
+    /// Starts a side chat of the open thread with what is written, and the files attached.
+    func sendAsSideChat() {
+        guard asking == nil, canSend, startsSideChats, let thread = selectedThread else { return }
+        let attached = attachments
+        let command: JSON = [
+            "server_id": thread.serverID, "side_chat_of": thread.id, "text": draft.trimmingCharacters(in: .whitespacesAndNewlines),
+            "attachments": attached.compactMap(\.path), "shown": OutgoingMessage.shown(attached.map(\.attached)),
+        ]
+        askOnTheSide(command, key: draftKey)
+    }
+
+    /// Starts the side chat the command asks for, and shows it beside the thread.
+    private func askOnTheSide(_ command: JSON, key: String) {
         let (text, attached) = (draft, attachments)
         draft = ""
         attachmentsByKey[key] = nil

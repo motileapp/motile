@@ -375,7 +375,8 @@ impl Store {
         self.draft_version += 1;
         self.attachments_by_key.remove(&key);
         if asks_on_the_side {
-            return self.ask_on_the_side(command, key, text, attached);
+            let question = motile_core::skills::side_question(&text).unwrap_or_default().to_string();
+            return self.ask_on_the_side(command, key, text, question, attached);
         }
         // The server queues what is sent while the agent works, unless the message steers it.
         let queued = existing.is_some() && self.activity.running && !steers;
@@ -419,12 +420,45 @@ impl Store {
         });
     }
 
-    /// Starts a side chat of the open thread with what is written after `/side` or `/btw`, and the
-    /// files attached, and shows it beside the thread.
-    fn ask_on_the_side(&mut self, command: Command, key: String, text: String, attached: Vec<Attachment>) {
+    /// Starts a side chat of the open thread with what is written, and the files attached.
+    pub fn send_as_side_chat(&mut self) {
+        let main = ComposerScope::Main;
+        if self.asking(&main).is_some() || !self.can_send(&main) || !self.starts_side_chats() {
+            return;
+        }
+        let Some(thread) = self.selected_thread().cloned() else { return };
+        let text = self.draft(&main).trim().to_string();
+        let attached = self.attachments(&main);
+        let key = self.draft_key();
+        let command = Command::Send {
+            server_id: thread.server_id.clone(),
+            thread_id: None,
+            new_thread: None,
+            text: text.clone(),
+            attachments: attached.iter().filter_map(|attachment| attachment.path.clone()).collect(),
+            now: false,
+            shown: shown_value(&attached),
+            side_chat_of: Some(thread.id.clone()),
+            side_chats: Vec::new(),
+        };
+        self.set_draft(&main, String::new());
+        self.draft_version += 1;
+        self.attachments_by_key.remove(&key);
+        self.ask_on_the_side(command, key, text.clone(), text, attached);
+    }
+
+    /// Starts the side chat the command asks for, and shows it beside the thread with its question.
+    fn ask_on_the_side(
+        &mut self,
+        command: Command,
+        key: String,
+        text: String,
+        question: String,
+        attached: Vec<Attachment>,
+    ) {
         self.ask(command, move |store, result, cx| {
             let error = match result {
-                Ok(answer) => return store.open_started_side_chat(&answer, &text, cx),
+                Ok(answer) => return store.open_started_side_chat(&answer, &question, cx),
                 Err(error) => error,
             };
             store.set_text(text, &key);

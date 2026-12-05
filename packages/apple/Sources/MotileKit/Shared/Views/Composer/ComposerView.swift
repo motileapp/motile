@@ -94,7 +94,7 @@ struct ComposerView: View {
     private var box: some View {
         @Bindable var store = store
         let scope = scope
-        let text = ComposerTextView(
+        var text = ComposerTextView(
             text: Binding { store.draft(scope) } set: { store.setDraft($0, in: scope) },
             height: $textHeight,
             placeholder: placeholder,
@@ -104,6 +104,9 @@ struct ComposerView: View {
             onFileDrag: { if scope == .main { store.composerDropTargeted = $0 } },
             skills: store.skillTyping(scope)
         )
+        #if os(macOS)
+        text.scope = scope
+        #endif
         return VStack(alignment: .leading, spacing: 0) {
             #if os(macOS)
             VStack(alignment: .leading, spacing: 0) {
@@ -413,11 +416,19 @@ struct ComposerSendButtons: View {
                 ) {
                     store.send(in: scope)
                 }
-                .menu(running ? [alternate] : [])
+                .menu(menu(running: running))
                 .disabled(!store.canSend(scope))
                 .accessibilityLabel("Send")
             }
         }
+    }
+
+    private func menu(running: Bool) -> [MenuItem] {
+        var items = running ? [alternate] : []
+        if scope == .main, store.startsSideChats {
+            items.append(MenuItem("Send as side chat", symbol: .messageSquareText) { store.sendAsSideChat() })
+        }
+        return items
     }
 
     /// Sends this once the other way, as the keys in `whileRunning` do.

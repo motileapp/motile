@@ -121,6 +121,11 @@ fun AppStore.perform(command: String): Boolean {
             if (selectedThread == null || !activity.running || !canSend) return false
             send(alternate = true)
         }
+        "composer.sendSideChat" -> {
+            val thread = selectedThread ?: return false
+            if (!canHaveSideChats(thread) || !canSend) return false
+            sendAsSideChat()
+        }
         "composer.server" -> {
             val copies = draftProjectCopies
             val index = copies.indexOfFirst { it.id == selectedDraft?.projectID }
