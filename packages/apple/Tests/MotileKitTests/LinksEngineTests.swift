@@ -84,12 +84,23 @@ final class LinksEngineTests: XCTestCase {
         XCTAssertNotNil(fullScreen.shownScene, "the view that came is painted with the last frame at once")
         model.attach(settings)
         model.detach(fullScreen)
-        let before = settings.shownScene?.items.count
+        let before = Self.drawing(settings.shownScene)
         model.command("link_all")
         XCTAssertTrue(model.view === settings)
-        XCTAssertNotNil(before)
-        XCTAssertNotEqual(settings.shownScene?.items.count, before, "the view back on screen gets the frames after")
+        XCTAssertFalse(before.isEmpty)
+        XCTAssertNotEqual(Self.drawing(settings.shownScene), before, "the view back on screen gets the frames after")
         model.close()
+    }
+
+    /// Where each of a scene's shapes, icons and labels lies, which the fit's animation changes
+    /// too, so a new line is told apart by what it draws, not by how many items there are.
+    private static func drawing(_ scene: CanvasScene?) -> [CGRect] {
+        (scene?.items ?? []).map {
+            switch $0 {
+            case .shape(let path, _), .icon(let path, _, _): path.boundingBoxOfPath
+            case .text(let text): CGRect(origin: text.origin, size: .zero)
+            }
+        }
     }
 
     private static var input: LinksInput {
