@@ -326,6 +326,7 @@ final class LinksCanvasModel {
         self.view = view
         if let scene { view.show(scene) }
         view.elementsChanged(named: true)
+        if opened { apply(engine.send("shown")) }
         if animating || pendingMove != nil { startTicking() }
     }
 
