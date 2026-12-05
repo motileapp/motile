@@ -335,7 +335,7 @@ struct ControlLabel: View {
         // Hidden words stay drawn, so that they move with the rest and fade in where they are.
         let hidden = compact ? 0.001 : 1
         let dot = Text(verbatim: " · ").foregroundStyle(Color.themeMutedStrongestForeground).opacity(hidden)
-        return LabelPieces(compact: compact, gap: gap ?? size.gap, markGap: scaled(Self.detailMarkGap)) {
+        return LabelPieces(compact: compact, gap: gap ?? size.gap) {
             if let icon { mark(icon).layoutValue(key: LabelPiece.self, value: .icon) }
             text(title, tinted: nil)
                 .lineLimit(1)
@@ -425,7 +425,6 @@ private enum LabelPiece: LayoutValueKey, Comparable {
 private struct LabelPieces: Layout {
     let compact: Bool
     let gap: CGFloat
-    let markGap: CGFloat
 
     private static let compactGap: CGFloat = 4
     private static let placeGap: CGFloat = 6
@@ -465,7 +464,7 @@ private struct LabelPieces: Layout {
     private func space(after last: LabelPiece, before piece: LabelPiece) -> CGFloat {
         guard compact else {
             if last == .icon { return gap }
-            return piece == .mark ? markGap : 0
+            return piece == .mark ? Self.compactGap : 0
         }
         return piece == .place ? Self.placeGap : Self.compactGap
     }

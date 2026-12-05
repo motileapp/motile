@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.AgentInfo
 import app.motile.core.ThreadChildren
+import app.motile.core.ToolStatus
 import app.motile.panel.AgentTime
 import app.motile.platform.Symbol
 import app.motile.theme.TextSize
@@ -64,7 +65,6 @@ fun AgentBar(agent: AgentInfo, modifier: Modifier = Modifier) {
         modifier
             .widthIn(max = Theme.composerWidth)
             .fillMaxWidth()
-            // A pill, whose round avatar and round button keep as far from its top and bottom as from its ends, so that their curves follow its own.
             .composerSurface(RoundedCornerShape(percent = 50), ShadowSize.Md)
             .height(height)
             .padding(start = (height - AgentAvatar.side) / 2, end = (height - ControlSize.Regular.height) / 2),
@@ -93,6 +93,9 @@ fun AgentBar(agent: AgentInfo, modifier: Modifier = Modifier) {
                 }
             },
         )
+        if (agent.status == ToolStatus.Running) {
+            ActionButton("Stop All", help = "Stop the thread and its agents", variant = ButtonVariant.Ghost, round = true) { store.stop() }
+        }
         // The way back's arrow stands close to its words.
         ActionButton("Go Back", Symbol.CornerLeftUp, help = "Back to the thread", variant = ButtonVariant.Primary, gap = 4.dp, round = true) { store.rightPanel.showAgents() }
     }

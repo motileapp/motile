@@ -1806,6 +1806,35 @@ async fn an_error_from_a_sign_in_that_stopped_working_names_the_account_to_sign_
 }
 
 #[tokio::test]
+async fn an_exhausted_workflow_stops_retrying_without_stopping_a_healthy_sibling() {
+    let harness = Harness::start_with(fixture(Agent::Claude), "0", &[("FAKE_AGENT_RESET", "600")]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let thread_id = send(&connection, None, new_thread, "Workflow hits the limit").await;
+    thread_where(&mut list, |thread| thread.id == thread_id && thread.interruption.is_some() && thread.agents == 0)
+        .await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    let agents: Vec<_> = transcript
+        .items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::Tool { call } => call.agent.as_ref(),
+            _ => None,
+        })
+        .collect();
+    let healthy = agents.iter().find(|agent| agent.workflow.is_none()).unwrap();
+    assert_eq!(healthy.status, ToolStatus::Succeeded);
+    assert_eq!(healthy.result.as_deref(), Some("The healthy agent finished its work."));
+    let workflow = agents.iter().find(|agent| agent.workflow.is_some()).unwrap();
+    assert_eq!(workflow.status, ToolStatus::Failed);
+    assert!(workflow.limited);
+    assert_eq!(workflow.workflow.as_ref().unwrap().agents.len(), 1, "the workflow stops before retrying");
+    assert_eq!(transcript.user_texts(), ["Workflow hits the limit"]);
+}
+
+#[tokio::test]
 async fn a_thread_whose_agents_the_usage_limit_stopped_after_its_turn_rests_and_continues() {
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     let connection = harness.connect().await;
