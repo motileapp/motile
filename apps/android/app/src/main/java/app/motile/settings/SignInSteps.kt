@@ -104,7 +104,7 @@ fun SignInPage(signIn: AccountSignIn, agent: Agent, canFinish: Boolean = true, s
             SettingsBar("Sign In to ${agent.title}")
         }
         SettingsList(Modifier.weight(1f)) { signInGroups(signIn, agent, start, finish) }
-        if (signIn.pastesCode) SettingsBottomButton("Sign In", pending = signIn.finishing, disabled = !signIn.canFinish || !canFinish, onClick = finish)
+        if (signIn.pastesCode) SettingsBottomButton("Sign in", pending = signIn.finishing, disabled = !signIn.canFinish || !canFinish, onClick = finish)
     }
 }
 
@@ -114,7 +114,7 @@ fun SettingsGroups.signInGroups(signIn: AccountSignIn, agent: Agent, start: () -
     if (step !is AccountSignIn.Step.Waiting) {
         val error = signIn.error
         if (error != null) {
-            group(failure = error) { row { SettingsPressRow(start) { SettingsActionLabel("Try Again", Symbol.RotateCw) } } }
+            group(failure = error) { row { SettingsPressRow(start) { SettingsActionLabel("Try again", Symbol.RotateCw) } } }
             return
         }
         group {
@@ -128,19 +128,19 @@ fun SettingsGroups.signInGroups(signIn: AccountSignIn, agent: Agent, start: () -
         }
         return
     }
-    group(header = "1. Sign In on the Page", footer = "Opens ${AccountSignIn.page(agent)}. Copy the link to sign in on another device.") {
-        row { SettingsPressRow({ Platform.open(step.url) }) { SettingsActionLabel("Open the Page", Symbol.SquareArrowOutUpRight) } }
+    group(header = "1. Sign in on the page", footer = "Opens ${AccountSignIn.page(agent)}. Copy the link to sign in on another device.") {
+        row { SettingsPressRow({ Platform.open(step.url) }) { SettingsActionLabel("Open the page", Symbol.SquareArrowOutUpRight) } }
         row { CopyLinkRow(step.url) }
     }
     val deviceCode = step.deviceCode
     if (deviceCode != null) {
-        group(header = "2. Enter This Code on the Page", failure = signIn.error, footerContent = { WaitingForCode() }) {
+        group(header = "2. Enter this code on the page", failure = signIn.error, footerContent = { WaitingForCode() }) {
             row { SettingsRow(Modifier.padding(vertical = 4.dp)) { DeviceCode(deviceCode, Modifier.weight(1f)) } }
         }
         return
     }
     group(
-        header = "2. Paste the Code",
+        header = "2. Paste the code",
         footer = "The page shows a code once you sign in.",
         failure = signIn.error,
     ) {
@@ -162,7 +162,7 @@ private fun CopyLinkRow(url: String) {
         copied = true
         copies += 1
     }) {
-        SettingsActionLabel(if (copied) "Copied" else "Copy the Link", if (copied) Symbol.Check else Symbol.Copy)
+        SettingsActionLabel(if (copied) "Copied" else "Copy the link", if (copied) Symbol.Check else Symbol.Copy)
     }
 }
 

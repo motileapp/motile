@@ -152,7 +152,7 @@ struct SignInAgainSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .bottomButton("Sign In", pending: signIn.finishing, disabled: !signIn.canFinish, shown: signIn.pastesCode, action: finish)
+            .bottomButton("Sign in", pending: signIn.finishing, disabled: !signIn.canFinish, shown: signIn.pastesCode, action: finish)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

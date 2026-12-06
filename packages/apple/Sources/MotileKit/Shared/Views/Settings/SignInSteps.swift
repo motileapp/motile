@@ -124,7 +124,7 @@ struct SignInPage: View {
             SignInSections(signIn: signIn, agent: agent, start: start, finish: finish)
         }
         .scrollDismissesKeyboard(.interactively)
-        .bottomButton("Sign In", pending: signIn.finishing, disabled: !signIn.canFinish || !canFinish, shown: signIn.pastesCode, action: finish)
+        .bottomButton("Sign in", pending: signIn.finishing, disabled: !signIn.canFinish || !canFinish, shown: signIn.pastesCode, action: finish)
         .navigationTitle("Sign In to \(agent.name)")
         .navigationBarTitleDisplayMode(.inline)
         .glassBackButton()
@@ -163,7 +163,7 @@ struct SignInSections: View {
             if let error = signIn.error {
                 Section {
                     Button(action: start) {
-                        SettingsActionLabel("Try Again", symbol: .rotateCw)
+                        SettingsActionLabel("Try again", symbol: .rotateCw)
                     }
                 } footer: {
                     Text(error)
@@ -184,21 +184,21 @@ struct SignInSections: View {
     private func page(_ url: URL) -> some View {
         Section {
             Link(destination: url) {
-                SettingsActionLabel("Open the Page", symbol: .squareArrowOutUpRight)
+                SettingsActionLabel("Open the page", symbol: .squareArrowOutUpRight)
             }
             Button {
                 Platform.copy(url.absoluteString)
                 copied = true
                 copies += 1
             } label: {
-                SettingsActionLabel(copied ? "Copied" : "Copy the Link", symbol: copied ? .check : .copy)
+                SettingsActionLabel(copied ? "Copied" : "Copy the link", symbol: copied ? .check : .copy)
             }
             .task(id: copies) {
                 guard copied, (try? await Task.sleep(for: .seconds(1.2))) != nil else { return }
                 copied = false
             }
         } header: {
-            Text("1. Sign In on the Page")
+            Text("1. Sign in on the page")
         } footer: {
             Text("Opens \(AccountSignIn.page(of: agent)). Copy the link to sign in on another device.")
                 .foregroundStyle(Color.themeMutedForeground)
@@ -215,7 +215,7 @@ struct SignInSections: View {
                 .focused($codeFocused)
                 .onReturn(finish)
         } header: {
-            Text("2. Paste the Code")
+            Text("2. Paste the code")
         } footer: {
             Text(signIn.error ?? "The page shows a code once you sign in.")
                 .foregroundStyle(signIn.error == nil ? Color.themeMutedForeground : Color.themeDestructive)
@@ -227,7 +227,7 @@ struct SignInSections: View {
             DeviceCode(code: code)
                 .padding(.vertical, 4)
         } header: {
-            Text("2. Enter This Code on the Page")
+            Text("2. Enter this code on the page")
         } footer: {
             if let error = signIn.error {
                 Text(error)

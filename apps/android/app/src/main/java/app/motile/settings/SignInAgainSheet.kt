@@ -108,7 +108,7 @@ fun SignInAgainSheet(request: ThreadSignIn) {
             }
         }
         if (signsInHere && signIn.pastesCode) {
-            SettingsBottomButton("Sign In", pending = signIn.finishing, disabled = !signIn.canFinish, onClick = ::finish)
+            SettingsBottomButton("Sign in", pending = signIn.finishing, disabled = !signIn.canFinish, onClick = ::finish)
         }
     }
 }
