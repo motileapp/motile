@@ -240,6 +240,9 @@ pub struct Parser {
     anonymous_blocks: u64,
     /// The turn has ended; the next one starts in the same process.
     ended: bool,
+    /// The turn ended with an error, such as the usage limit, after which a task that settles
+    /// doesn't always wake the agent.
+    ended_in_error: bool,
     /// The agents it started, by its name for each: the tool call that started one, and whether
     /// it still works.
     tasks: HashMap<String, (String, bool)>,
@@ -310,6 +313,7 @@ impl Parser {
             Some("result") if missing_session(&object) => vec![AgentEvent::SessionMissing],
             Some("result") => {
                 self.ended = true;
+                self.ended_in_error = object["is_error"] == true;
                 self.local_command = false;
                 self.compacted = false;
                 let usage = self.parse_usage(&object["modelUsage"]);
@@ -452,6 +456,16 @@ impl Parser {
         vec![AgentEvent::Task { tool_id: tool_id.clone(), agent }]
     }
 
+    /// A task of its own that settles once the turn has ended well wakes the agent with it, before
+    /// the task leaves the background and the next turn starts.
+    fn woken_by_task(&mut self, object: &Value) -> Option<AgentEvent> {
+        let settled = matches!(object["status"].as_str(), Some("completed" | "failed"));
+        if !settled || object["owned_by_subagent"] == true || self.ended_in_error {
+            return None;
+        }
+        std::mem::take(&mut self.ended).then_some(AgentEvent::Woke)
+    }
+
     fn set_compacting(&mut self, active: bool) -> Vec<AgentEvent> {
         if std::mem::replace(&mut self.compacting, active) == active {
             return vec![];
@@ -494,7 +508,11 @@ impl Parser {
         match object["subtype"].as_str() {
             Some("task_started") => self.task_started(object),
             Some("task_progress") => self.task_progress(object),
-            Some("task_notification") => self.task_ended(object),
+            Some("task_notification") => {
+                let mut events = self.task_ended(object);
+                events.extend(self.woken_by_task(object));
+                events
+            }
             Some("status") => self.set_compacting(object["status"] == "compacting"),
             Some("compact_boundary") => self.compacted(&object["compact_metadata"]),
             Some("init") => {
@@ -842,6 +860,36 @@ mod tests {
         assert!(matches!(ended[..], [AgentEvent::Completed { .. }]));
         assert_eq!(parser.parse(init), vec![session.clone(), AgentEvent::Woke]);
         assert_eq!(parser.parse(init), vec![session]);
+    }
+
+    #[test]
+    fn a_watch_that_ends_after_the_turn_wakes_the_agent_before_it_leaves_the_background() {
+        let mut parser = Parser::default();
+        let result = r#"{"type":"result","subtype":"success","is_error":false}"#;
+        let notification = |status: &str, owner: bool| {
+            format!(
+                r#"{{"type":"system","subtype":"task_notification","task_id":"b1","status":"{status}","owned_by_subagent":{owner}}}"#
+            )
+        };
+        let init = r#"{"type":"system","subtype":"init","session_id":"s1"}"#;
+        let session = AgentEvent::Session { id: "s1".to_string(), model: None };
+
+        assert_eq!(parser.parse(&notification("completed", false)), vec![], "a task that ends in the turn");
+        parser.parse(result);
+        assert_eq!(parser.parse(&notification("completed", true)), vec![], "a task of an agent it started");
+        assert_eq!(parser.parse(&notification("stopped", false)), vec![], "a task the user stopped");
+        assert_eq!(parser.parse(&notification("completed", false)), vec![AgentEvent::Woke]);
+        assert_eq!(parser.parse(init), vec![session]);
+
+        parser.parse(result);
+        assert_eq!(parser.parse(&notification("failed", false)), vec![AgentEvent::Woke]);
+
+        parser.parse(r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429}"#);
+        assert_eq!(parser.parse(&notification("failed", false)), vec![], "a task the usage limit stopped");
+        assert_eq!(
+            parser.parse(init),
+            vec![AgentEvent::Session { id: "s1".to_string(), model: None }, AgentEvent::Woke]
+        );
     }
 
     #[test]

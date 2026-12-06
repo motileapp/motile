@@ -2467,7 +2467,13 @@ async fn an_agent_that_monitors_takes_messages_and_wakes_by_itself() {
     send(&connection, Some(thread_id.clone()), None, "How far is it?").await;
     thread_where(&mut list, |thread| thread.running).await;
     thread_where(&mut list, |thread| thread.monitoring).await;
-    let woken = thread_where(&mut list, |thread| thread.running).await;
+    let woken = loop {
+        let thread = next_thread(&mut list).await;
+        if thread.running {
+            break thread;
+        }
+        assert!(thread.monitoring, "it monitors until the watch that ended wakes it");
+    };
     assert!(!woken.monitoring);
     let ended = thread_where(&mut list, |thread| !thread.running).await;
     assert!(!ended.monitoring);

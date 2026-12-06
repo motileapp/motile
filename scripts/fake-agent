@@ -965,6 +965,8 @@ def watch_the_deploy():
         turn.text(f"Still rolling out; 2 of 3 services are up. You said: {said}")
         turn.done()
 
+    emit({"type": "system", "subtype": "task_notification", "task_id": "b1", "status": "completed",
+          "summary": 'Monitor "deploy status" stream ended'})
     background([])
     turn = Turn(session_id)
     turn.text("The deploy finished: all 3 services are healthy.")
