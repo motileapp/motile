@@ -1,0 +1,206 @@
+[
+  {
+    "name": "a click opens with nothing lit, and the arrows start at the ends",
+    "items": ["Apple", "Banana", "Cherry"],
+    "steps": [
+      { "highlighted": null },
+      { "key": "down", "outcome": "moved", "highlighted": 0 },
+      { "key": "up", "outcome": "moved", "highlighted": 2 }
+    ]
+  },
+  {
+    "name": "an open from the keys lights the first row",
+    "items": [{ "label": "Apple", "disabled": true }, "Banana", "Cherry"],
+    "open": { "keys": true },
+    "steps": [{ "highlighted": 1 }]
+  },
+  {
+    "name": "it opens on the chosen row",
+    "items": ["Apple", "Banana", "Cherry"],
+    "open": { "chosen": 2 },
+    "steps": [{ "highlighted": 2 }, { "key": "down", "highlighted": 0 }]
+  },
+  {
+    "name": "a chosen row that is off is not lit",
+    "items": ["Apple", { "label": "Banana", "disabled": true }],
+    "open": { "chosen": 1 },
+    "steps": [{ "highlighted": null }]
+  },
+  {
+    "name": "the arrows wrap round and skip what is off",
+    "items": ["Apple", { "label": "Banana", "disabled": true }, "Cherry", { "label": "Date", "disabled": true }],
+    "steps": [
+      { "key": "up", "outcome": "moved", "highlighted": 2 },
+      { "key": "down", "outcome": "moved", "highlighted": 0 },
+      { "key": "down", "highlighted": 2 },
+      { "key": "down", "highlighted": 0 },
+      { "key": "up", "highlighted": 2 }
+    ]
+  },
+  {
+    "name": "nothing to light leaves the arrows nothing to do",
+    "items": [{ "label": "Apple", "disabled": true }],
+    "steps": [
+      { "key": "down", "outcome": "ignored", "highlighted": null },
+      { "key": "end", "outcome": "ignored", "highlighted": null },
+      { "key": "enter", "outcome": "ignored" }
+    ]
+  },
+  {
+    "name": "home and end go to the ends that can be picked",
+    "items": [{ "label": "Apple", "disabled": true }, "Banana", "Cherry", { "label": "Date", "disabled": true }],
+    "steps": [
+      { "key": "end", "outcome": "moved", "highlighted": 2 },
+      { "key": "home", "outcome": "moved", "highlighted": 1 }
+    ]
+  },
+  {
+    "name": "enter and space pick the lit row, and do nothing with none",
+    "items": ["Apple", "Banana"],
+    "steps": [
+      { "key": "enter", "outcome": "ignored" },
+      { "key": "down" },
+      { "key": "down" },
+      { "key": "enter", "outcome": "activate 1" },
+      { "key": "space", "outcome": "activate 1" }
+    ]
+  },
+  {
+    "name": "escape and tab close",
+    "items": ["Apple"],
+    "steps": [
+      { "key": "escape", "outcome": "close" },
+      { "key": "tab", "outcome": "close" }
+    ]
+  },
+  {
+    "name": "the side arrows go into and out of what the row opens",
+    "items": ["Apple"],
+    "steps": [
+      { "key": "right", "outcome": "into" },
+      { "key": "left", "outcome": "out" }
+    ]
+  },
+  {
+    "name": "letters typed together find the row that starts with them",
+    "items": ["Cherry", "Banana", "Blueberry", "Blackberry"],
+    "steps": [
+      { "key": "b", "outcome": "moved", "highlighted": 1 },
+      { "key": "l", "outcome": "moved", "highlighted": 2 },
+      { "key": "a", "outcome": "moved", "highlighted": 3 },
+      { "wait": 600, "key": "c", "outcome": "moved", "highlighted": 0 }
+    ]
+  },
+  {
+    "name": "typing ignores case and finds nothing that is off",
+    "items": ["apple", { "label": "Banana", "disabled": true }, "Blueberry"],
+    "steps": [{ "key": "B", "outcome": "moved", "highlighted": 2 }]
+  },
+  {
+    "name": "the same letter again goes on to the next row with it, round to the first",
+    "items": ["Banana", "Cherry", "Blueberry", "Blackberry"],
+    "steps": [
+      { "key": "b", "highlighted": 0 },
+      { "key": "b", "highlighted": 2 },
+      { "key": "b", "highlighted": 3 },
+      { "key": "b", "highlighted": 0 }
+    ]
+  },
+  {
+    "name": "a letter after a pause starts a new search from the lit row",
+    "items": ["Banana", "Blueberry", "Cherry"],
+    "steps": [
+      { "key": "b", "highlighted": 0 },
+      { "wait": 600, "key": "b", "highlighted": 1 }
+    ]
+  },
+  {
+    "name": "letters typed right after an arrow search from the row it lit",
+    "items": ["Banana", "Cherry", "Blueberry", "Cranberry"],
+    "steps": [
+      { "key": "b", "highlighted": 0 },
+      { "key": "down", "highlighted": 1 },
+      { "key": "c", "outcome": "moved", "highlighted": 3 }
+    ]
+  },
+  {
+    "name": "an open from the keys whose chosen row is off lights the first row",
+    "items": ["Apple", { "label": "Banana", "disabled": true }],
+    "open": { "chosen": 1, "keys": true },
+    "steps": [{ "highlighted": 0 }]
+  },
+  {
+    "name": "typing what nothing starts with leaves the light",
+    "items": ["Apple", "Banana"],
+    "steps": [
+      { "key": "down", "highlighted": 0 },
+      { "key": "z", "outcome": "ignored", "highlighted": 0 }
+    ]
+  },
+  {
+    "name": "space while typing is part of what is typed",
+    "items": ["Red wine", "Red", "Rose"],
+    "steps": [
+      { "key": "r", "highlighted": 0 },
+      { "key": "e", "highlighted": 0 },
+      { "key": "d", "highlighted": 0 },
+      { "key": "space", "outcome": "moved", "highlighted": 0 },
+      { "wait": 600, "key": "space", "outcome": "activate 0" }
+    ]
+  },
+  {
+    "name": "the pointer lights a row the keys go on from, and leaving lets go of it",
+    "items": ["Apple", "Banana", { "label": "Cherry", "disabled": true }, "Date"],
+    "steps": [
+      { "hover": 1, "highlighted": 1 },
+      { "key": "down", "highlighted": 3 },
+      { "hover": 2, "highlighted": 3 },
+      { "leave": 1, "highlighted": 3 },
+      { "leave": 3, "highlighted": null }
+    ]
+  },
+  {
+    "name": "a search field types letters and space, and gives the list the arrows and enter",
+    "items": ["Apple", "Banana"],
+    "search": { "empty": false, "at_start": false, "at_end": false },
+    "steps": [
+      { "key": "b", "outcome": "ignored", "highlighted": null },
+      { "key": "space", "outcome": "ignored" },
+      { "key": "down", "outcome": "moved", "highlighted": 0 },
+      { "key": "enter", "outcome": "activate 0" },
+      { "key": "escape", "outcome": "close" }
+    ]
+  },
+  {
+    "name": "a search field keeps home and end and the side arrows for its words",
+    "items": ["Apple", "Banana"],
+    "search": { "empty": false, "at_start": false, "at_end": false },
+    "steps": [
+      { "key": "down", "highlighted": 0 },
+      { "key": "end", "outcome": "ignored", "highlighted": 0 },
+      { "key": "home", "outcome": "ignored", "highlighted": 0 },
+      { "key": "right", "outcome": "ignored" },
+      { "key": "left", "outcome": "ignored" }
+    ]
+  },
+  {
+    "name": "an empty search field gives the list home and end and both side arrows",
+    "items": ["Apple", "Banana", "Cherry"],
+    "search": { "empty": true, "at_start": true, "at_end": true },
+    "steps": [
+      { "key": "end", "outcome": "moved", "highlighted": 2 },
+      { "key": "home", "outcome": "moved", "highlighted": 0 },
+      { "key": "right", "outcome": "into" },
+      { "key": "left", "outcome": "out" }
+    ]
+  },
+  {
+    "name": "a search field leaves by the arrow at the end of its words, and not the other",
+    "items": ["Apple"],
+    "search": { "empty": false, "at_start": false, "at_end": true },
+    "steps": [
+      { "key": "right", "outcome": "into" },
+      { "key": "left", "outcome": "ignored" }
+    ]
+  }
+]

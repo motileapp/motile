@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use crate::theme::{self, IconSize, Opacity, Radius, Surface, TextSize, colors};
 use crate::ui::icons;
+use crate::ui::navigator::{NavItem, NavKey, NavMode, NavOutcome, Navigator};
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -286,7 +287,8 @@ impl Menu {
         window.focus(&focus, cx);
         crate::ui::overlay_opened(cx);
         let opened = button.map(|(_, opened)| opened);
-        let highlighted = if opened == Some(Opened::Keys) { self.runnable().first().copied() } else { None };
+        let mut nav = Navigator::default();
+        nav.open(&self.items(), None, opened == Some(Opened::Keys));
         let open = Open {
             menu: Rc::new(self),
             position,
@@ -297,16 +299,15 @@ impl Menu {
             returns,
             button: button.map(|(bounds, _)| bounds),
             held: (opened == Some(Opened::Press)).then(Instant::now),
-            highlighted,
+            nav,
             submenu: None,
-            sub_highlighted: None,
+            sub_nav: Navigator::default(),
+            scroll: ScrollHandle::new(),
+            sub_scroll: ScrollHandle::new(),
             sub_card: Anchor::default(),
             leaving: None,
             crossing: None,
             moved_at: Instant::now(),
-            typed: String::new(),
-            typed_at: None,
-            typed_from: None,
         };
         cx.set_global(Layer(Some(open)));
         window.refresh();
@@ -326,23 +327,15 @@ impl Menu {
         rows + 2. * PADDING + 2.
     }
 
-    /// The first runnable row after `after`, going round, whose label starts with `typed`.
-    fn starting_with(&self, typed: &str, after: Option<usize>) -> Option<usize> {
-        let runnable = self.runnable();
-        let start = after.and_then(|after| runnable.iter().position(|&index| index == after)).map_or(0, |at| at + 1);
-        let (before, from) = runnable.split_at(start.min(runnable.len()));
-        from.iter().chain(before).copied().find(|&index| match &self.entries[index] {
-            Entry::Item { label, .. } | Entry::Submenu { label, .. } => label.to_lowercase().starts_with(typed),
-            _ => false,
-        })
-    }
-
-    fn runnable(&self) -> Vec<usize> {
+    /// Its rows as the keys see them, one for each entry.
+    fn items(&self) -> Vec<NavItem<'_>> {
         self.entries
             .iter()
-            .enumerate()
-            .filter(|(_, entry)| matches!(entry, Entry::Item { enabled: true, .. } | Entry::Submenu { .. }))
-            .map(|(index, _)| index)
+            .map(|entry| match entry {
+                Entry::Item { label, enabled, .. } => NavItem::new(label).enabled(*enabled),
+                Entry::Submenu { label, .. } => NavItem::new(label),
+                Entry::Note(_) | Entry::Separator => NavItem::new("").enabled(false),
+            })
             .collect()
     }
 }
@@ -371,10 +364,13 @@ struct Open {
     button: Option<Bounds<Pixels>>,
     /// When the press on its button that opened it went down, while it is held.
     held: Option<Instant>,
-    highlighted: Option<usize>,
-    /// The row whose menu is open beside this one, and the row of that menu that is lit.
+    nav: Navigator,
+    /// The row whose menu is open beside this one, and the keys of that menu.
     submenu: Option<usize>,
-    sub_highlighted: Option<usize>,
+    sub_nav: Navigator,
+    /// Each card's rows, one for each entry, to keep the row the keys light in sight.
+    scroll: ScrollHandle,
+    sub_scroll: ScrollHandle,
     /// Where the open submenu is drawn.
     sub_card: Anchor,
     /// Where the pointer left the row of the open submenu, while it heads for the submenu.
@@ -383,10 +379,6 @@ struct Open {
     /// turns away or rests.
     crossing: Option<usize>,
     moved_at: Instant,
-    /// What was typed to find a row, when last, and the row lit when the typing began.
-    typed: String,
-    typed_at: Option<Instant>,
-    typed_from: Option<usize>,
 }
 
 impl Open {
@@ -412,13 +404,24 @@ impl Open {
 
     /// Lights a row of the top menu, closing a submenu of another row.
     fn light(&mut self, index: usize) {
-        self.highlighted = Some(index);
+        self.nav.hover(index, &self.menu.items());
         self.leaving = None;
         self.crossing = None;
         if self.submenu != Some(index) {
-            self.submenu = None;
-            self.sub_highlighted = None;
+            self.close_submenu();
         }
+    }
+
+    fn close_submenu(&mut self) {
+        self.submenu = None;
+        self.sub_nav = Navigator::default();
+    }
+
+    /// Opens the row's menu beside this one, lit at its first row when the keys open it.
+    fn open_submenu(&mut self, index: usize, from_keys: bool) {
+        let Some(Entry::Submenu { menu, .. }) = self.menu.entries.get(index) else { return };
+        self.sub_nav.open(&menu.items(), None, from_keys);
+        self.submenu = Some(index);
     }
 }
 
@@ -465,8 +468,7 @@ fn open_mut(cx: &mut App) -> Option<&mut Open> {
 /// Esc closes the submenu that is open, or else the menu.
 fn back(window: &mut Window, cx: &mut App) {
     let Some(open) = open_mut(cx).filter(|open| open.submenu.is_some()) else { return close(window, cx) };
-    open.submenu = None;
-    open.sub_highlighted = None;
+    open.close_submenu();
     open.leaving = None;
     open.crossing = None;
 }
@@ -510,94 +512,54 @@ fn pick(level: Level, index: usize, window: &mut Window, cx: &mut App) {
             give_back(Some(&open), window, cx);
             run(window, cx)
         }
-        Some(Entry::Submenu { menu, .. }) => {
-            let first = menu.runnable().first().copied();
+        Some(Entry::Submenu { .. }) if level == Level::Top => {
             let mut open = open;
-            open.submenu = Some(index);
-            open.sub_highlighted = first;
+            open.open_submenu(index, true);
             cx.set_global(Layer(Some(open)));
         }
         _ => give_back(Some(&open), window, cx),
     }
 }
 
-fn next(runnable: &[usize], at: Option<usize>, forward: bool) -> Option<usize> {
-    if runnable.is_empty() {
-        return None;
-    }
-    let at = at.and_then(|index| runnable.iter().position(|&candidate| candidate == index));
-    let next = match (at, forward) {
-        (None, true) => 0,
-        (None, false) => runnable.len() - 1,
-        (Some(at), true) => (at + 1) % runnable.len(),
-        (Some(at), false) => (at + runnable.len() - 1) % runnable.len(),
+/// What a key does in the menu in front: the submenu once one of its rows is lit, else the menu.
+fn navigate(key: &NavKey, window: &mut Window, cx: &mut App) {
+    let Some(open) = open_mut(cx) else { return };
+    let sub = open.submenu().cloned().filter(|_| open.sub_nav.highlighted().is_some());
+    let outcome = match &sub {
+        Some(sub) => open.sub_nav.key(key, &sub.items(), NavMode::Menu),
+        None => open.nav.key(key, &open.menu.items(), NavMode::Menu),
     };
-    Some(runnable[next])
-}
-
-fn step(forward: bool, cx: &mut App) {
-    let Some(open) = cx.global_mut::<Layer>().0.as_mut() else { return };
-    if let Some(menu) = open.submenu().filter(|_| open.sub_highlighted.is_some()) {
-        open.sub_highlighted = next(&menu.runnable(), open.sub_highlighted, forward);
-        return;
+    let level = if sub.is_some() { Level::Sub } else { Level::Top };
+    match outcome {
+        NavOutcome::Moved => {
+            let (nav, scroll) = match level {
+                Level::Top => (&open.nav, &open.scroll),
+                Level::Sub => (&open.sub_nav, &open.sub_scroll),
+            };
+            if let Some(index) = nav.highlighted() {
+                scroll.scroll_to_item(index);
+            }
+            if level == Level::Top {
+                open.close_submenu();
+            }
+        }
+        NavOutcome::Activate(index) => pick(level, index, window, cx),
+        NavOutcome::Close => back(window, cx),
+        NavOutcome::Into if level == Level::Top => {
+            if let Some(index) = open.nav.highlighted() {
+                open.open_submenu(index, true);
+            }
+        }
+        NavOutcome::Out => open.close_submenu(),
+        _ => {}
     }
-    open.highlighted = next(&open.menu.runnable(), open.highlighted, forward);
-    open.submenu = None;
 }
 
-/// How long typed letters keep adding up to one search.
-const TYPING_PAUSE: Duration = Duration::from_millis(500);
 /// How long the press that opened a menu is held before letting go on a row picks it.
 const HOLD_TO_PICK: Duration = Duration::from_millis(200);
 /// How long the pointer stays on a row before its submenu opens, and rests on its way to an open
 /// submenu before the row under it takes over.
 const SUBMENU_DELAY: Duration = Duration::from_millis(100);
-
-/// Lights the row of the menu in front that starts with what was typed, from the one after the
-/// row lit when the typing began. The same letter typed again goes on to the next row with it.
-fn type_select(typed: &str, cx: &mut App) {
-    let Some(open) = cx.global_mut::<Layer>().0.as_mut() else { return };
-    let in_submenu = open.submenu.is_some() && open.sub_highlighted.is_some();
-    let lit = if in_submenu { open.sub_highlighted } else { open.highlighted };
-    let fresh = open.typed_at.is_none_or(|at| at.elapsed() > TYPING_PAUSE);
-    if fresh {
-        open.typed.clear();
-        open.typed_from = lit;
-    }
-    open.typed.push_str(&typed.to_lowercase());
-    open.typed_at = Some(Instant::now());
-    let menu = if in_submenu { open.submenu().cloned() } else { Some(open.menu.clone()) };
-    let Some(menu) = menu else { return };
-    let mut letters = open.typed.chars();
-    let first = letters.next();
-    let repeated = first.filter(|first| letters.all(|letter| letter == *first)).map(String::from);
-    let found = menu
-        .starting_with(&open.typed, open.typed_from)
-        .or_else(|| repeated.and_then(|letter| menu.starting_with(&letter, lit)));
-    let Some(found) = found else { return };
-    if in_submenu {
-        open.sub_highlighted = Some(found);
-    } else {
-        open.highlighted = Some(found);
-        open.submenu = None;
-    }
-}
-
-/// → opens the lit row's menu, ← goes back from it.
-fn step_level(into: bool, cx: &mut App) {
-    let Some(open) = cx.global_mut::<Layer>().0.as_mut() else { return };
-    if !into {
-        open.sub_highlighted = None;
-        open.submenu = None;
-        return;
-    }
-    let Some(index) = open.highlighted else { return };
-    if !matches!(open.menu.entries.get(index), Some(Entry::Submenu { .. })) {
-        return;
-    }
-    open.submenu = Some(index);
-    open.sub_highlighted = open.submenu().and_then(|menu| menu.runnable().first().copied());
-}
 
 const MENU_WIDTH: (f32, f32) = (180., 340.);
 /// The deferred priority of what drops from a control: over the modals too.
@@ -631,7 +593,7 @@ fn placement(open: &Open, height: f32, window: &Window) -> (Pixels, Pixels) {
 
 /// The open menu over the window, for the root to draw last.
 pub fn layer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    let (menu, position, right_aligned, focus, highlighted, submenu, sub_highlighted, sub_card, max_height) = {
+    let (menu, position, right_aligned, focus, highlighted, submenu, sub_highlighted, sub_card, max_height, scrolls) = {
         let open = cx.try_global::<Layer>()?.0.as_ref()?;
         let (top, max_height) = placement(open, open.menu.height(), window);
         let submenu = open.submenu.zip(open.submenu().cloned());
@@ -640,17 +602,19 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             point(open.position.x, top),
             open.right_aligned,
             open.focus.clone(),
-            open.highlighted,
+            open.nav.highlighted(),
             submenu,
-            open.sub_highlighted,
+            open.sub_nav.highlighted(),
             open.sub_card.clone(),
             max_height,
+            (open.scroll.clone(), open.sub_scroll.clone()),
         )
     };
     if !focus.is_focused(window) {
         window.focus(&focus, cx);
     }
-    let top = card(&menu, Level::Top, highlighted, submenu.as_ref().map(|(index, _)| *index), cx).max_h(max_height);
+    let top = card(&menu, Level::Top, highlighted, submenu.as_ref().map(|(index, _)| *index), &scrolls.0, cx)
+        .max_h(max_height);
     let placed = anchored()
         .position(position)
         .anchor(if right_aligned { gpui_kit::Anchor::TopRight } else { gpui_kit::Anchor::TopLeft })
@@ -659,7 +623,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let beside = submenu.and_then(|(index, sub)| {
         let Some(Entry::Submenu { anchor, .. }) = menu.entries.get(index) else { return None };
         let row = anchor.bounds();
-        let card = card(&sub, Level::Sub, sub_highlighted, None, cx).child(sub_card.track());
+        let card = card(&sub, Level::Sub, sub_highlighted, None, &scrolls.1, cx).child(sub_card.track());
         Some(
             anchored()
                 .position(point(row.right() + px(PADDING + 2.), row.origin.y - px(PADDING + 1.)))
@@ -674,31 +638,8 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         .occlude()
         .track_focus(&focus)
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
-            match event.keystroke.key.as_str() {
-                "escape" => back(window, cx),
-                "up" => step(false, cx),
-                "down" => step(true, cx),
-                "right" => step_level(true, cx),
-                "left" => step_level(false, cx),
-                "enter" => {
-                    let picked =
-                        cx.try_global::<Layer>().and_then(|layer| layer.0.as_ref()).and_then(|open| {
-                            match open.sub_highlighted.filter(|_| open.submenu.is_some()) {
-                                Some(index) => Some((Level::Sub, index)),
-                                None => open.highlighted.map(|index| (Level::Top, index)),
-                            }
-                        });
-                    if let Some((level, index)) = picked {
-                        pick(level, index, window, cx);
-                    }
-                }
-                _ => {
-                    let modifiers = event.keystroke.modifiers;
-                    let typed = event.keystroke.key_char.clone().filter(|_| !modifiers.platform && !modifiers.control);
-                    let Some(typed) = typed.filter(|typed| !typed.trim().is_empty()) else { return };
-                    type_select(&typed, cx);
-                }
-            }
+            let Some(key) = NavKey::from_keystroke(&event.keystroke) else { return };
+            navigate(&key, window, cx);
             window.refresh();
             cx.stop_propagation();
         })
@@ -727,12 +668,13 @@ fn hover(level: Level, index: usize, inside: bool, window: &mut Window, cx: &mut
     let mut crossing = false;
     match (level, inside) {
         (Level::Sub, true) => {
-            open.sub_highlighted = Some(index);
+            if let Some(sub) = open.submenu().cloned() {
+                open.sub_nav.hover(index, &sub.items());
+            }
             open.leaving = None;
             open.crossing = None;
         }
-        (Level::Sub, false) if open.sub_highlighted == Some(index) => open.sub_highlighted = None,
-        (Level::Sub, false) => {}
+        (Level::Sub, false) => open.sub_nav.leave(index),
         (Level::Top, true) if open.heads_for_submenu(index, pointer) => {
             crossing = open.crossing.is_none();
             open.crossing = Some(index);
@@ -748,8 +690,8 @@ fn hover(level: Level, index: usize, inside: bool, window: &mut Window, cx: &mut
             }
             if open.submenu == Some(index) {
                 open.leaving = Some(pointer);
-            } else if open.highlighted == Some(index) {
-                open.highlighted = None;
+            } else {
+                open.nav.leave(index);
             }
         }
     }
@@ -768,11 +710,10 @@ fn open_submenu_soon(index: usize, window: &mut Window, cx: &mut App) {
             cx.background_executor().timer(SUBMENU_DELAY).await;
             let _ = cx.update(|window, cx| {
                 let Some(open) = open_mut(cx) else { return };
-                if open.highlighted != Some(index) || open.submenu == Some(index) || !open.opens_submenu(index) {
+                if !open.nav.is_highlighted(index) || open.submenu == Some(index) {
                     return;
                 }
-                open.submenu = Some(index);
-                open.sub_highlighted = None;
+                open.open_submenu(index, false);
                 window.refresh();
             });
         })
@@ -843,7 +784,14 @@ fn let_go_inside(cx: &mut App) {
 }
 
 /// The card of a menu's rows.
-fn card(menu: &Menu, level: Level, highlighted: Option<usize>, open_submenu: Option<usize>, cx: &App) -> Stateful<Div> {
+fn card(
+    menu: &Menu,
+    level: Level,
+    highlighted: Option<usize>,
+    open_submenu: Option<usize>,
+    scroll: &ScrollHandle,
+    cx: &App,
+) -> Stateful<Div> {
     let c = colors(cx);
     let any_checked = menu.entries.iter().any(|entry| matches!(entry, Entry::Item { checked: true, .. }));
     let check_column = |checked: bool| {
@@ -947,6 +895,7 @@ fn card(menu: &Menu, level: Level, highlighted: Option<usize>, open_submenu: Opt
         .min_w(px(MENU_WIDTH.0))
         .max_w(px(MENU_WIDTH.1))
         .overflow_y_scroll()
+        .track_scroll(scroll)
         .p(px(PADDING))
         .flex()
         .flex_col()

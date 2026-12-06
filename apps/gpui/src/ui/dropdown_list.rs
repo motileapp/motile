@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
+use crate::ui::navigator::Navigator;
 use crate::ui::{Highlight, edges, icons};
 
 /// The room between the card's edge and its rows.
@@ -46,14 +47,32 @@ pub fn row(id: impl Into<ElementId>, group: impl Into<SharedString>, cx: &App) -
         .text_color(colors(cx).foreground)
 }
 
-/// The light of a row, under the pointer or the arrow keys when `lit`.
+/// The light of a row, on while the list's navigator has it, which the pointer and the keys move
+/// alike (`follow_pointer`).
 pub fn light(group: impl Into<SharedString>, lit: bool, cx: &App) -> Div {
     Highlight::new()
         .radius(Radius::SM)
         .inset(edges(LIGHT_INSET, 0., LIGHT_INSET, 0.))
         .surface(Surface::Popover)
-        .lit(lit)
+        .hovered(lit)
         .render(group, cx)
+}
+
+/// Lights the row in the list's navigator as the pointer goes over it, and lets go of it as the
+/// pointer leaves, so that the keys go on from where the pointer was.
+pub fn follow_pointer(row: Stateful<Div>, nav: &Entity<Navigator>, index: usize) -> Stateful<Div> {
+    let nav = nav.clone();
+    row.on_hover(move |inside, window, cx| {
+        let inside = *inside;
+        nav.update(cx, |nav, _| {
+            if inside {
+                nav.set(Some(index));
+            } else {
+                nav.leave(index);
+            }
+        });
+        window.refresh();
+    })
 }
 
 /// The check at a row's end, there only while the row is the one chosen.

@@ -11,6 +11,7 @@ pub mod logos;
 pub mod menu;
 pub mod modal;
 pub mod motion;
+pub mod navigator;
 pub mod parts;
 pub mod pick;
 pub mod reorder;

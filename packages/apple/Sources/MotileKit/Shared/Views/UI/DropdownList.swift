@@ -33,12 +33,25 @@ extension View {
             .frame(minHeight: DropdownList.rowHeight)
             .contentShape(Rectangle())
     }
+
+    /// Makes it the row at `index` of a dropdown's list, lit while `navigator` has it, which the
+    /// pointer moves as the keys do.
+    func dropdownItem(_ index: Int, navigator: Binding<Navigator>, items: [NavItem], action: @escaping () -> Void) -> some View {
+        button(.dropdownLight(lit: navigator.wrappedValue.isHighlighted(index)), action: action)
+            .onHover { inside in
+                if inside {
+                    navigator.wrappedValue.hover(index, items: items)
+                } else {
+                    navigator.wrappedValue.leave(index)
+                }
+            }
+    }
 }
 
 extension ButtonStyle where Self == HighlightButtonStyle {
-    /// The light of a dropdown's row, under the pointer or the arrow keys.
-    static func dropdownLight(lit: Bool = false) -> HighlightButtonStyle {
-        .highlight(radius: Radius.sm, lit: lit, inset: DropdownList.light)
+    /// The light of a dropdown's row, where its navigator is: under the pointer or the arrow keys.
+    static func dropdownLight(lit: Bool) -> HighlightButtonStyle {
+        .highlight(radius: Radius.sm, lit: lit, inset: DropdownList.light, hovered: false)
     }
 }
 

@@ -314,7 +314,9 @@ struct BranchPicker: View {
     var base: String?
     @State private var query = ""
     @State private var problem: String?
-    @State private var highlighted = Highlight()
+    @State private var navigator = Navigator()
+    /// The row the list brings into sight: the one the keys moved to, never one under the pointer.
+    @State private var scrollTarget: Int?
     @State private var switching = false
     @FocusState private var searching: Bool
 
@@ -364,8 +366,18 @@ struct BranchPicker: View {
         return choices
     }
 
+    private static func items(_ choices: [Choice]) -> [NavItem] {
+        choices.map { choice in
+            switch choice {
+            case .branch(let branch): NavItem(branch.name)
+            case .create(let name): NavItem(name)
+            }
+        }
+    }
+
     var body: some View {
         let choices = self.choices
+        let items = Self.items(choices)
         VStack(spacing: 0) {
             #if os(macOS)
             HStack(spacing: DropdownList.gap) {
@@ -375,25 +387,13 @@ struct BranchPicker: View {
                     .placeholder(prompt, shown: query.isEmpty)
                     .font(DropdownList.font)
                     .focused($searching)
-                    .onReturn { choose(choices, at: highlighted.index) }
-                    .onLineKey(.downArrow) {
-                        highlighted.key(min(highlighted.index + 1, max(0, choices.count - 1)))
-                        return .handled
-                    }
-                    .onLineKey(.upArrow) {
-                        highlighted.key(max(highlighted.index - 1, 0))
-                        return .handled
-                    }
-                    .onLineKey(.escape) {
-                        store.showsBranches = false
-                        return .handled
-                    }
+                    .onLineNavigate { key, mode in navigate(key, mode: mode, choices: choices) }
             }
             .padding(.horizontal, DropdownList.searchPadding)
             .frame(height: DropdownList.searchHeight)
             ThemeDivider()
             #endif
-            list(choices)
+            list(choices, items: items)
             let note: String? = working ? "An agent is working in this project. Switch when it has finished." : problem
             if let note {
                 ThemeDivider()
@@ -419,14 +419,31 @@ struct BranchPicker: View {
         .environment(\.surface, .background)
         .navigationTitle(base == nil ? "Branch" : "Start From")
         .navigationBarTitleDisplayMode(.inline)
-        .bottomSearch(text: $query, prompt: prompt) { choose(choices, at: highlighted.index) }
+        .bottomSearch(text: $query, prompt: prompt) { choose(choices, at: navigator.highlighted) }
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         #endif
-        .onChange(of: query) { highlighted.key(0) }
+        .onChange(of: query) { navigator.highlightFirst(items) }
+        .onChange(of: choices.map(\.id), initial: true) {
+            navigator.fit(items)
+            guard navigator.highlighted == nil else { return }
+            navigator.highlightFirst(items)
+        }
     }
 
-    @ViewBuilder private func list(_ choices: [Choice]) -> some View {
+    #if os(macOS)
+    private func navigate(_ key: NavKey, mode: NavMode, choices: [Choice]) -> Bool {
+        switch navigator.key(key, items: Self.items(choices), mode: mode) {
+        case .moved: scrollTarget = navigator.highlighted
+        case .activate(let index): choose(choices, at: index)
+        case .close: store.showsBranches = false
+        case .into, .out, .ignored: return false
+        }
+        return true
+    }
+    #endif
+
+    @ViewBuilder private func list(_ choices: [Choice], items: [NavItem]) -> some View {
         if store.listedBranches == nil {
             VStack(spacing: 0) {
                 ForEach(0..<Self.placeholderCount, id: \.self) { index in
@@ -456,8 +473,7 @@ struct BranchPicker: View {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
                             row(choice, index: index)
-                                .button(.dropdownLight(lit: index == highlighted.index)) { choose(choices, at: index) }
-                                .onHover { if $0 { highlighted.point(index) } }
+                                .dropdownItem(index, navigator: $navigator, items: items) { choose(choices, at: index) }
                                 .id(choice.id)
                         }
                     }
@@ -468,9 +484,10 @@ struct BranchPicker: View {
                 #if os(macOS)
                 .frame(height: listHeight)
                 #endif
-                .onChange(of: highlighted.shown) { _, shown in
-                    guard let shown, choices.indices.contains(shown) else { return }
-                    proxy.scrollTo(choices[shown].id)
+                .onChange(of: scrollTarget) { _, target in
+                    guard let target, choices.indices.contains(target) else { return }
+                    scrollTarget = nil
+                    proxy.scrollTo(choices[target].id)
                 }
             }
         }
@@ -510,8 +527,8 @@ struct BranchPicker: View {
         .opacity(.disabled, when: working)
     }
 
-    private func choose(_ choices: [Choice], at index: Int) {
-        guard !switching, !working, choices.indices.contains(index) else { return }
+    private func choose(_ choices: [Choice], at index: Int?) {
+        guard !switching, !working, let index, choices.indices.contains(index) else { return }
         let (name, create) = switch choices[index] {
         case .branch(let branch): (branch.name, false)
         case .create(let name): (name, true)
