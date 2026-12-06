@@ -1,44 +1,93 @@
 //! Where the agent CLIs are and the environment to run them in. A service starts with a bare
 //! `PATH`, so the user's login shell is asked for its environment.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, SystemTime};
 
 use motile_protocol::wire::{Agent, AgentInfo};
 use tokio::process::Command;
 
 use super::executable_name;
 
+/// Clones share what is installed, so a CLI installed while the server runs reaches them all.
 #[derive(Clone)]
 pub struct Environment {
     pub variables: HashMap<String, String>,
-    executables: HashMap<Agent, PathBuf>,
-    versions: HashMap<Agent, String>,
+    installed: Arc<RwLock<HashMap<Agent, Installed>>>,
     /// A stand-in for GitHub's `gh` from `MOTILE_GH_PATH`, for the dev apps.
     gh: Option<PathBuf>,
 }
 
+#[derive(Clone, PartialEq)]
+struct Installed {
+    path: PathBuf,
+    version: String,
+    stamp: Stamp,
+}
+
+/// What changes when a CLI is installed again: where its link leads, and that file's time and size.
+#[derive(Clone, PartialEq)]
+struct Stamp {
+    target: PathBuf,
+    modified: Option<SystemTime>,
+    size: u64,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Self> {
+        let target = path.canonicalize().ok()?;
+        let metadata = target.metadata().ok()?;
+        Some(Self { modified: metadata.modified().ok(), size: metadata.len(), target })
+    }
+}
+
 impl Environment {
     pub async fn resolve() -> Self {
-        let variables = shell_environment().await;
-        let mut executables = HashMap::new();
-        let mut versions = HashMap::new();
-        for agent in crate::agent_accounts::AGENTS {
-            let Some(path) = locate(agent, &variables) else { continue };
-            let Some(version) = version(&path, &variables).await else { continue };
-            executables.insert(agent, path);
-            versions.insert(agent, version);
-        }
         let gh = std::env::var_os("MOTILE_GH_PATH").map(PathBuf::from);
-        Self { variables, executables, versions, gh }
+        let environment = Self { variables: shell_environment().await, installed: Arc::default(), gh };
+        environment.refresh().await;
+        environment
     }
 
     /// Skips the lookup, for tests that stand in for the agents.
     pub fn fixed(variables: HashMap<String, String>, executables: HashMap<Agent, PathBuf>) -> Self {
-        let versions = executables.keys().map(|agent| (*agent, "test".to_string())).collect();
-        Self { variables, executables, versions, gh: None }
+        let installed = executables.into_iter().map(|(agent, path)| {
+            let stamp = Stamp { target: path.clone(), modified: None, size: 0 };
+            (agent, Installed { path, version: "test".to_string(), stamp })
+        });
+        Self { variables, installed: Arc::new(RwLock::new(installed.collect())), gh: None }
+    }
+
+    /// Looks for the agents' CLIs again, asking only a new or changed one its version. True when
+    /// what is installed changed.
+    pub async fn refresh(&self) -> bool {
+        let known = self.read_installed().clone();
+        let mut found = HashMap::new();
+        for agent in crate::agent_accounts::AGENTS {
+            let Some(path) = locate(agent, &self.variables) else { continue };
+            let Some(stamp) = Stamp::of(&path) else { continue };
+            if let Some(same) = known.get(&agent).filter(|known| known.path == path && known.stamp == stamp) {
+                found.insert(agent, same.clone());
+                continue;
+            }
+            let Some(version) = version(&path, &self.variables).await else { continue };
+            found.insert(agent, Installed { path, version, stamp });
+        }
+        let changed = found != known;
+        *self.installed.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = found;
+        changed
+    }
+
+    /// The folders a CLI would be installed in.
+    pub fn search_folders(&self) -> HashSet<PathBuf> {
+        crate::agent_accounts::AGENTS.into_iter().flat_map(|agent| search_folders(agent, &self.variables)).collect()
+    }
+
+    fn read_installed(&self) -> std::sync::RwLockReadGuard<'_, HashMap<Agent, Installed>> {
+        self.installed.read().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The same, with these variables set besides.
@@ -56,8 +105,8 @@ impl Environment {
         }
     }
 
-    pub fn executable(&self, agent: Agent) -> Option<&Path> {
-        self.executables.get(&agent).map(PathBuf::as_path)
+    pub fn executable(&self, agent: Agent) -> Option<PathBuf> {
+        self.read_installed().get(&agent).map(|installed| installed.path.clone())
     }
 
     pub fn hostname() -> String {
@@ -70,14 +119,15 @@ impl Environment {
         String::from_utf8_lossy(&buffer[..length]).into_owned()
     }
 
-    pub fn version(&self, agent: Agent) -> Option<&str> {
-        self.versions.get(&agent).map(String::as_str)
+    pub fn version(&self, agent: Agent) -> Option<String> {
+        self.read_installed().get(&agent).map(|installed| installed.version.clone())
     }
 
     pub fn agents(&self) -> Vec<AgentInfo> {
+        let installed = self.read_installed();
         crate::agent_accounts::AGENTS
             .into_iter()
-            .map(|agent| AgentInfo { agent, version: self.versions.get(&agent).cloned() })
+            .map(|agent| AgentInfo { agent, version: installed.get(&agent).map(|installed| installed.version.clone()) })
             .collect()
     }
 }
@@ -95,10 +145,21 @@ fn locate(agent: Agent, variables: &HashMap<String, String>) -> Option<PathBuf> 
         return is_executable(Path::new(&path)).then(|| PathBuf::from(path));
     }
     let name = executable_name(agent);
+    search_folders(agent, variables).into_iter().map(|folder| folder.join(name)).find(|path| is_executable(path))
+}
+
+fn search_folders(agent: Agent, variables: &HashMap<String, String>) -> Vec<PathBuf> {
+    if let Ok(path) = std::env::var(override_variable(agent)) {
+        return Path::new(&path).parent().map(Path::to_path_buf).into_iter().collect();
+    }
     let home = variables.get("HOME").cloned().unwrap_or_default();
-    let on_path = variables.get("PATH").map(String::as_str).unwrap_or_default().split(':').map(PathBuf::from);
+    let on_path = variables.get("PATH").map(String::as_str).unwrap_or_default().split(':');
     let usual = [format!("{home}/.local/bin"), "/usr/local/bin".to_string(), format!("{home}/.bun/bin")];
-    on_path.chain(usual.into_iter().map(PathBuf::from)).map(|folder| folder.join(name)).find(|path| is_executable(path))
+    on_path
+        .filter(|folder| folder.starts_with('/'))
+        .map(PathBuf::from)
+        .chain(usual.into_iter().map(PathBuf::from))
+        .collect()
 }
 
 fn is_executable(path: &Path) -> bool {

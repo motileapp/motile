@@ -144,7 +144,7 @@ async fn claude_request(
     let url = format!("{}{path}", stand_in().as_deref().unwrap_or(CLAUDE_URL));
     let request = reqwest::Client::builder().timeout(TIMEOUT).build()?.request(method, url);
     let request = request.bearer_auth(&token.access).header("anthropic-beta", CLAUDE_OAUTH_BETA);
-    let claude_code = resets::claude_code_headers(environment.version(Agent::Claude));
+    let claude_code = resets::claude_code_headers(environment.version(Agent::Claude).as_deref());
     let request = claude_code.into_iter().fold(request, |request, (name, value)| request.header(name, value));
     let request = match body {
         Some(body) => request.json(&body),
