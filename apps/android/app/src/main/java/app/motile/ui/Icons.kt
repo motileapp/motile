@@ -34,7 +34,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.core.Agent
+import app.motile.LocalStore
 import app.motile.core.Project
+import app.motile.core.ProjectImage
 import app.motile.core.PullRequest
 import app.motile.core.Server
 import app.motile.platform.Platform
@@ -232,6 +234,23 @@ fun ProjectIcon(project: Project?, modifier: Modifier = Modifier, size: IconSize
             Image(image, project?.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, filterQuality = FilterQuality.High)
         } else {
             Icon(project.menuSymbol, size, color = LocalPalette.current.mutedForeground)
+        }
+    }
+}
+
+/** An image in a project's folder as it would be the project's icon, or an image symbol until it is fetched or when it can't be. */
+@Composable
+fun ProjectImageIcon(image: ProjectImage, project: Project, modifier: Modifier = Modifier, size: IconSize = ControlSize.Regular.symbol) {
+    val store = LocalStore.current
+    val loaded by produceState<Pair<String, ImageBitmap>?>(null, image.path) {
+        value = store.file(image, project)?.let { file -> ImageFiles.load(file)?.let { image.path to it } }
+    }
+    val picture = loaded?.takeIf { it.first == image.path }?.second
+    Box(modifier.size(symbolSide(size)), contentAlignment = Alignment.Center) {
+        if (picture != null) {
+            Image(picture, image.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, filterQuality = FilterQuality.High)
+        } else {
+            Icon(Symbol.Image, size, color = LocalPalette.current.mutedForeground)
         }
     }
 }

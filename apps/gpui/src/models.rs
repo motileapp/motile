@@ -1293,6 +1293,13 @@ pub struct ProjectImage {
     pub path: String,
 }
 
+impl ProjectImage {
+    /// Its path inside the project's folder.
+    pub fn inside(&self) -> String {
+        if self.folder.is_empty() { self.name.clone() } else { format!("{}/{}", self.folder, self.name) }
+    }
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct ListedFolder {
     pub name: String,

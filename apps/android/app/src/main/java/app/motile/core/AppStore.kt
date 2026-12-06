@@ -23,6 +23,8 @@ import java.io.File
 import java.util.TimeZone
 import java.util.UUID
 import kotlin.concurrent.thread
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 sealed interface Selection {
     val id: String
@@ -2215,6 +2217,13 @@ class AppStore(private val context: Context) {
     fun images(project: Project, query: String, done: (Result<List<ProjectImage>>) -> Unit) {
         core.send("project_images", json("server_id" to project.serverID, "project_id" to project.id, "query" to query)) { result ->
             done(result.map { answer -> answer.objects("images").map(::ProjectImage) })
+        }
+    }
+
+    /** Where the image is on this device, fetched from the project's server the first time. */
+    suspend fun file(image: ProjectImage, project: Project): String? = suspendCoroutine { done ->
+        core.send("project_image", json("server_id" to project.serverID, "project_id" to project.id, "path" to image.inside)) { result ->
+            done.resume(result.getOrNull()?.string("file")?.takeIf { it.isNotEmpty() })
         }
     }
 

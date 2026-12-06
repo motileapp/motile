@@ -1784,6 +1784,9 @@ data class ProjectImage(
     val path: String,
 ) {
     constructor(json: JSON) : this(json.string("name"), json.string("folder"), json.string("path"))
+
+    /** Its path inside the project's folder. */
+    val inside: String get() = if (folder.isEmpty()) name else "$folder/$name"
 }
 
 /** "820", "1.5K", "45.7M", "123B", "1.2T": at most three significant digits. */

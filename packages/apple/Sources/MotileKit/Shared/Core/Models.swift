@@ -1936,6 +1936,8 @@ struct ProjectImage {
     /// The folder it is in, inside the project's. Empty at its top.
     let folder: String
     let path: String
+    /// Its path inside the project's folder.
+    var inside: String { folder.isEmpty ? name : "\(folder)/\(name)" }
 
     init(json: JSON) {
         name = json.string("name")
