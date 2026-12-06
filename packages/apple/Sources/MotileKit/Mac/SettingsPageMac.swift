@@ -55,7 +55,7 @@ struct SettingsPage: View {
             SetupSheet(project: project)
         }
         .modal(item: $editedAccount) { edited in
-            AgentAccountSheet(server: edited.server, account: edited.account)
+            AgentAccountSheet(server: edited.server, account: edited.account, signsIn: edited.signsIn)
         }
         .modal(item: section == .servers ? Bindable(store).editedBackup : .constant(nil)) { edited in
             BackupSheet(bucket: edited.bucket)
@@ -551,18 +551,28 @@ struct SettingsPage: View {
                     SettingsLabel(
                         account.settingsTitle, description: account.settingsDescription(isDefault: server.isDefault(account)), proxied: account.gateway
                     )
-                } trailing: {
-                    if !account.gateway || !server.isDefault(account) {
-                        more("What to do with the account") {
-                            if !account.gateway {
-                                MenuItem("Edit", symbol: .pencil) { editedAccount = EditedAccount(server: server, account: account) }
+                } controls: { half in
+                    HStack(spacing: 0) {
+                        if account.needsSignIn {
+                            ActionButton("Sign In", variant: .outline, size: .large, margin: .beside(trailing: half)) {
+                                editedAccount = EditedAccount(server: server, account: account, signsIn: true)
                             }
-                            if !server.isDefault(account) {
-                                MenuItem("Make Default", symbol: .circleCheck) { store.makeAgentAccountDefault(account, on: server) }
-                            }
-                            if !account.gateway {
-                                Divider()
-                                MenuItem("Remove Account", symbol: .trash2, role: .destructive) { removal = .account(account, on: server) }
+                        }
+                        if !account.gateway || !server.isDefault(account) {
+                            more("What to do with the account", margin: .beside(leading: account.needsSignIn ? half : 0)) {
+                                if let signIn = account.signInLabel {
+                                    MenuItem(signIn, symbol: .circleUser) { editedAccount = EditedAccount(server: server, account: account, signsIn: true) }
+                                }
+                                if !account.gateway {
+                                    MenuItem("Edit", symbol: .pencil) { editedAccount = EditedAccount(server: server, account: account) }
+                                }
+                                if !server.isDefault(account) {
+                                    MenuItem("Make Default", symbol: .circleCheck) { store.makeAgentAccountDefault(account, on: server) }
+                                }
+                                if !account.gateway {
+                                    Divider()
+                                    MenuItem("Remove Account", symbol: .trash2, role: .destructive) { removal = .account(account, on: server) }
+                                }
                             }
                         }
                     }

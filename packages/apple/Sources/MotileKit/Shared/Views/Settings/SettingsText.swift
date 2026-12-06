@@ -101,6 +101,15 @@ extension AgentAccount {
         gateway ? agent.name : "\(agent.name) · \(name)"
     }
 
+    /// It signs in with no sign-in and no variables, so nothing works until it is signed in.
+    var needsSignIn: Bool { !gateway && email == nil && variables.isEmpty }
+
+    /// What signing it in is called, or nil for the gateway's, which signs in on the gateway.
+    var signInLabel: String? {
+        guard !gateway else { return nil }
+        return email == nil ? "Sign In" : "Sign In Again"
+    }
+
     func settingsDescription(isDefault: Bool) -> String {
         let signedIn = email.map { [$0, plan].compactMap { $0 }.joined(separator: " · ") }
         let who = gateway ? "Your gateway's accounts" : signedIn ?? (variables.isEmpty ? "Not signed in" : "Signs in with its variables")

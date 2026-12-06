@@ -4,6 +4,8 @@ import SwiftUI
 struct EditedAccount: Identifiable {
     let server: Server
     let account: AgentAccount
+    /// Opened to sign the account in, which starts at once.
+    var signsIn = false
 
     var id: String { "\(server.id)/\(account.id)" }
 }
@@ -15,6 +17,7 @@ struct AgentAccountSheet: View {
     @Environment(\.closeModal) private var close
     let server: Server
     private let opened: AgentAccount
+    private let startsSignIn: Bool
     @State private var account: AgentAccount
     @State private var signIn = AccountSignIn()
     /// The account as signing in saved it, until something else changes.
@@ -25,9 +28,10 @@ struct AgentAccountSheet: View {
     @State private var copied = false
     @State private var copies = 0
 
-    init(server: Server, account: AgentAccount) {
+    init(server: Server, account: AgentAccount, signsIn: Bool = false) {
         self.server = server
         opened = account
+        startsSignIn = signsIn
         _account = State(initialValue: account)
         _variables = State(initialValue: account.variables.map { EditedVariable(variable: $0) })
     }
@@ -79,6 +83,10 @@ struct AgentAccountSheet: View {
                 suggestFolder()
             }
             .onChange(of: account.folder) { signIn.cancel(in: store) }
+            .onAppear {
+                guard startsSignIn, signsInHere, signIn.step == .idle else { return }
+                startSignIn()
+            }
             .onDisappear { signIn.cancel(in: store) }
     }
 

@@ -95,7 +95,7 @@ fun SettingsPage(section: SettingsSection) {
                 Preferences.managesNewThreads = it
             }
             SettingsSection.Servers -> servers(store, navigator, links) { removal = it }
-            SettingsSection.Accounts -> agentAccounts(store, edit = { server, account -> edited = EditedAccount(server, account) }) { removal = it }
+            SettingsSection.Accounts -> agentAccounts(store, edit = { server, account, signsIn -> edited = EditedAccount(server, account, signsIn) }) { removal = it }
             SettingsSection.TextGeneration -> textGeneration(store, navigator)
             SettingsSection.PullRequests -> pullRequests(store)
             SettingsSection.Integrations -> integrations(store)
@@ -104,7 +104,7 @@ fun SettingsPage(section: SettingsSection) {
     }
     ConfirmsRemoval(removal) { removal = null }
     links?.let { LinksFullScreen(it) }
-    Modal(edited, onDismiss = { edited = null }) { AgentAccountSheet(it.server, it.account) }
+    Modal(edited, onDismiss = { edited = null }) { AgentAccountSheet(it.server, it.account, it.signsIn) }
 }
 
 private fun SettingsGroups.general(
@@ -287,7 +287,7 @@ private fun SettingsGroups.backup(store: AppStore, navigator: SettingsNavigator,
     }
 }
 
-private fun SettingsGroups.agentAccounts(store: AppStore, edit: (Server, AgentAccount) -> Unit, remove: (Removal) -> Unit) {
+private fun SettingsGroups.agentAccounts(store: AppStore, edit: (Server, AgentAccount, Boolean) -> Unit, remove: (Removal) -> Unit) {
     if (store.servers.isEmpty()) return note("The accounts your agents work with are set on each of your servers, once you have one.")
     store.servers.forEachIndexed { index, server ->
         group(
@@ -307,14 +307,15 @@ private fun SettingsGroups.agentAccounts(store: AppStore, edit: (Server, AgentAc
             }
             val installed = Agent.entries.filter { server.agents[it] != null }
             row {
-                SettingsPressRow({ edit(server, AgentAccount.new(installed.firstOrNull() ?: Agent.Claude)) }, enabled = installed.isNotEmpty()) {
+                SettingsPressRow({ edit(server, AgentAccount.new(installed.firstOrNull() ?: Agent.Claude), false) }, enabled = installed.isNotEmpty()) {
                     SettingsActionLabel("Add Account", Symbol.Plus)
                 }
             }
             for (account in server.agentAccounts.filter { it.agent in installed && it.pin == null }) row {
                 AccountRow(
                     account, isDefault = server.isDefault(account),
-                    edit = { if (account.gateway) store.openSettings(SettingsSection.AgentGateway) else edit(server, account) },
+                    edit = { if (account.gateway) store.openSettings(SettingsSection.AgentGateway) else edit(server, account, account.needsSignIn) },
+                    signIn = { edit(server, account, true) },
                     makeDefault = { store.makeAgentAccountDefault(account, server) }, remove = { remove(Removal.OfAccount(account, server)) },
                 )
             }
@@ -324,7 +325,7 @@ private fun SettingsGroups.agentAccounts(store: AppStore, edit: (Server, AgentAc
 
 /** An account: pressed it opens to change, held it offers the same, making it its agent's default and its removal. The gateway's opens the gateway's page and is only made default. */
 @Composable
-private fun AccountRow(account: AgentAccount, isDefault: Boolean, edit: () -> Unit, makeDefault: () -> Unit, remove: () -> Unit) {
+private fun AccountRow(account: AgentAccount, isDefault: Boolean, edit: () -> Unit, signIn: () -> Unit, makeDefault: () -> Unit, remove: () -> Unit) {
     val menu = rememberMenuState()
     val description = if (isDefault) "Default · ${account.settingsDescription}" else account.settingsDescription
     Box(Modifier.pressPosition(menu)) {
@@ -334,6 +335,7 @@ private fun AccountRow(account: AgentAccount, isDefault: Boolean, edit: () -> Un
             }
         }
         MenuPopup(menu) {
+            account.signInLabel?.let { item(it, Symbol.CircleUser, run = signIn) }
             if (!account.gateway) item("Edit", Symbol.Pencil, run = edit)
             if (!isDefault) item("Make Default", Symbol.CircleCheck, run = makeDefault)
             if (account.gateway) return@MenuPopup

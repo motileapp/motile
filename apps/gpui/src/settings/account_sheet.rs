@@ -49,6 +49,7 @@ impl AccountSheet {
         store: Entity<Store>,
         server: Server,
         account: AgentAccount,
+        signs_in: bool,
         page: WeakEntity<SettingsPage>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -91,6 +92,9 @@ impl AccountSheet {
         };
         for variable in &account.variables {
             sheet.add_variable(variable.clone(), window, cx);
+        }
+        if signs_in && sheet.signs_in_here(&account) {
+            sheet.start_sign_in(cx);
         }
         sheet
     }

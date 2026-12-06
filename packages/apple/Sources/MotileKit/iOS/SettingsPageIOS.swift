@@ -114,7 +114,7 @@ struct SettingsPage: View {
         .onAppear { store.refreshMediaStorage() }
         .confirmsRemoval($removal)
         .sheet(item: $editedAccount) { edited in
-            AgentAccountSheet(server: edited.server, account: edited.account)
+            AgentAccountSheet(server: edited.server, account: edited.account, signsIn: edited.signsIn)
                 .sheetSurface()
         }
     }
@@ -484,7 +484,7 @@ struct SettingsPage: View {
             ForEach(server.agentAccounts.filter { installed.contains($0.agent) && $0.pin == nil }) { account in
                 Button {
                     guard !account.gateway else { return store.openSettings(.agentGateway) }
-                    editedAccount = EditedAccount(server: server, account: account)
+                    editedAccount = EditedAccount(server: server, account: account, signsIn: account.needsSignIn)
                 } label: {
                     SettingsItem(
                         account.settingsTitle, description: account.settingsDescription(isDefault: server.isDefault(account)), proxied: account.gateway
@@ -500,6 +500,9 @@ struct SettingsPage: View {
                     }
                 }
                 .contextMenu {
+                    if let signIn = account.signInLabel {
+                        Button(signIn) { editedAccount = EditedAccount(server: server, account: account, signsIn: true) }
+                    }
                     if !account.gateway {
                         Button("Edit") { editedAccount = EditedAccount(server: server, account: account) }
                     }

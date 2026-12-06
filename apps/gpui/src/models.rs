@@ -222,6 +222,10 @@ pub trait AgentAccountExt {
     fn settings_title(&self) -> String;
     /// Who is signed in, or how it signs in, and its folder: what the settings say of it.
     fn settings_description(&self) -> String;
+    /// It signs in with no sign-in and no variables, so nothing works until it is signed in.
+    fn needs_sign_in(&self) -> bool;
+    /// What signing it in is called, or none for the gateway's, which signs in on the gateway.
+    fn sign_in_label(&self) -> Option<&'static str>;
     /// The variable the account's folder is given to its agent as.
     fn folder_variable(&self) -> &'static str;
     /// The folder the agent's CLI keeps its sign-in in when the account has none.
@@ -237,6 +241,17 @@ impl AgentAccountExt for AgentAccount {
     fn settings_title(&self) -> String {
         let agent = agent_name(self.agent);
         if self.gateway { agent.to_string() } else { format!("{agent} · {}", self.name) }
+    }
+
+    fn needs_sign_in(&self) -> bool {
+        !self.gateway && self.email.is_none() && self.variables.is_empty()
+    }
+
+    fn sign_in_label(&self) -> Option<&'static str> {
+        if self.gateway {
+            return None;
+        }
+        Some(if self.email.is_none() { "Sign In" } else { "Sign In Again" })
     }
 
     fn settings_description(&self) -> String {
@@ -1426,10 +1441,16 @@ mod tests {
     fn an_account_says_who_is_signed_in() {
         let mut account = new_account(Agent::Claude);
         assert_eq!(account.settings_description(), "Not signed in");
+        assert!(account.needs_sign_in());
+        assert_eq!(account.sign_in_label(), Some("Sign In"));
         account.email = Some("a@b.c".into());
         account.plan = Some("Max".into());
         account.folder = "~/.claude-work".into();
         assert_eq!(account.settings_description(), "a@b.c · Max · ~/.claude-work");
+        assert!(!account.needs_sign_in());
+        assert_eq!(account.sign_in_label(), Some("Sign In Again"));
+        account.gateway = true;
+        assert_eq!(account.sign_in_label(), None);
     }
 
     #[test]

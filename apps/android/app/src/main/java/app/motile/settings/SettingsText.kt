@@ -81,6 +81,14 @@ val Server.textModelName: String
 val AgentAccount.settingsTitle: String
     get() = if (gateway) agent.title else "${agent.title} · $name"
 
+/** It signs in with no sign-in and no variables, so nothing works until it is signed in. */
+val AgentAccount.needsSignIn: Boolean
+    get() = !gateway && email == null && variables.isEmpty()
+
+/** What signing it in is called, or null for the gateway's, which signs in on the gateway. */
+val AgentAccount.signInLabel: String?
+    get() = if (gateway) null else if (email == null) "Sign In" else "Sign In Again"
+
 val AgentAccount.settingsDescription: String
     get() {
         if (gateway) return "Works through your gateway's accounts"
