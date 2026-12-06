@@ -3284,7 +3284,10 @@ impl Core {
     fn read_limits(&self, server_id: &str) {
         let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else { return };
         let (Some(link), Some(info)) = (server.link.clone(), server.info.as_ref()) else { return };
-        if info.protocol < LIMITS_PROTOCOL || self.kept_limits(server_id).is_some_and(|(fresh, _)| fresh) {
+        if server.status.state != State::Connected
+            || info.protocol < LIMITS_PROTOCOL
+            || self.kept_limits(server_id).is_some_and(|(fresh, _)| fresh)
+        {
             return;
         }
         let (inputs, server_id) = (self.inputs.clone(), server_id.to_string());
@@ -5309,7 +5312,8 @@ impl Core {
                     .servers
                     .iter()
                     .filter(|server| servers.as_ref().is_none_or(|ids| ids.contains(&server.device.public_key)))
-                    .filter(|server| server.info.as_ref().is_some_and(|info| info.protocol >= USAGE_PROTOCOL));
+                    .filter(|server| server.info.as_ref().is_some_and(|info| info.protocol >= USAGE_PROTOCOL))
+                    .filter(|server| server.status.state == State::Connected);
                 let mut links: Vec<(String, Arc<Link>)> = Vec::new();
                 for server in asked {
                     let Some(link) = server.link.clone() else { continue };
@@ -5415,7 +5419,8 @@ impl Core {
                     .servers
                     .iter()
                     .filter(|server| servers.as_ref().is_none_or(|ids| ids.contains(&server.device.public_key)))
-                    .filter(|server| server.info.as_ref().is_some_and(|info| info.protocol >= ACTIVITY_PROTOCOL));
+                    .filter(|server| server.info.as_ref().is_some_and(|info| info.protocol >= ACTIVITY_PROTOCOL))
+                    .filter(|server| server.status.state == State::Connected);
                 let mut links: Vec<(String, Arc<Link>)> = Vec::new();
                 for server in asked {
                     let Some(link) = server.link.clone() else { continue };
@@ -5431,7 +5436,10 @@ impl Core {
                     links.extend(self.peers().get(holder).map(|link| (holder.clone(), link.clone())));
                 }
                 if links.is_empty() {
-                    let outdated = self.servers.iter().any(|server| server.info.is_some());
+                    let outdated = self.servers.iter().any(|server| {
+                        server.status.state == State::Connected
+                            && server.info.as_ref().is_some_and(|info| info.protocol < ACTIVITY_PROTOCOL)
+                    });
                     let why = if outdated {
                         "Update your servers to see what was done on them."
                     } else {
@@ -5512,6 +5520,10 @@ impl Core {
                 let mut account_ids: HashMap<(String, Agent, String), String> = HashMap::new();
                 for server in chosen {
                     let Some(info) = server.info.as_ref() else { continue };
+                    // The gateway itself answers for the Gateway accounts.
+                    if info.agent_accounts.iter().all(|account| account.gateway) {
+                        continue;
+                    }
                     let name = server.device.name.clone();
                     let server_id = server.device.public_key.clone();
                     for account in &info.agent_accounts {
@@ -5524,7 +5536,8 @@ impl Core {
                         notes.push(format!("Update {} to see its limits.", short_name(&name)));
                         continue;
                     }
-                    let Some(link) = server.link.clone().filter(|_| !kept) else {
+                    let connected = server.status.state == State::Connected;
+                    let Some(link) = server.link.clone().filter(|_| !kept && connected) else {
                         let agents = self.limits_read(&server_id).map(|(_, agents)| agents).unwrap_or_default();
                         reads.extend(agents.into_iter().map(|limits| (server_id.clone(), name.clone(), limits)));
                         continue;
@@ -5533,7 +5546,10 @@ impl Core {
                 }
                 let kept_accounts =
                     self.gateway.state.as_ref().map(|(_, state)| state.accounts.clone()).unwrap_or_default();
-                let gateway_link = self.gateway.link.clone().filter(|_| !kept && self.gateway_device().is_some());
+                let gateway_down =
+                    matches!(self.gateway.status.state, State::Disconnected | State::Refused | State::Off);
+                let gateway_link =
+                    self.gateway.link.clone().filter(|_| !kept && !gateway_down && self.gateway_device().is_some());
                 let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
                 let told = inputs.clone();
                 let asked_gateway = tokio::spawn(async move {
