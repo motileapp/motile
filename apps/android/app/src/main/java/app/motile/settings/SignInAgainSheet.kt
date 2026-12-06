@@ -10,6 +10,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import app.motile.theme.IconSize
+import app.motile.ui.Icon
 import app.motile.LocalCloseSheet
 import app.motile.LocalStore
 import app.motile.core.AccountSignIn
@@ -18,8 +22,7 @@ import app.motile.platform.Symbol
 import app.motile.theme.LocalPalette
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
-import app.motile.ui.ActionButton
-import app.motile.ui.ButtonVariant
+import app.motile.ui.SheetBarButton
 import app.motile.ui.Text
 
 /**
@@ -46,11 +49,7 @@ fun SignInAgainSheet(request: ThreadSignIn) {
         else -> agentName
     }
     val message = "$accountTitle on $serverName was signed out, so the agent stopped. Sign in again and it goes on where it left off."
-    val caption = when {
-        !signsInHere -> "Run it in a terminal on $serverName, then continue."
-        signedIn -> "Continue has the agent go on where it left off."
-        else -> signIn.waitingCaption ?: "Opens ${AccountSignIn.page(account.agent)}."
-    }
+    val caption = if (signsInHere) "Continue has the agent go on where it left off." else "Run it in a terminal on $serverName, then continue."
 
     fun start() {
         if (!signsInHere || signIn.step != AccountSignIn.Step.Idle) return
@@ -70,29 +69,46 @@ fun SignInAgainSheet(request: ThreadSignIn) {
     LaunchedEffect(Unit) { start() }
     DisposableEffect(Unit) { onDispose { signIn.cancel(store) } }
     val trailing: (@Composable () -> Unit)? = if (signedIn || !signsInHere) {
-        { ActionButton("Continue", variant = ButtonVariant.Primary, onClick = ::goOn) }
+        { SheetBarButton("Continue", onClick = ::goOn) }
     } else null
+    val palette = LocalPalette.current
     Column(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Sign In to $agentName", trailing) }
         SettingsList(Modifier.weight(1f)) {
+            if (signsInHere && account != null) {
+                group(bare = true) { row { Text(message, Modifier.padding(horizontal = 16.dp), size = NOTE_TEXT, color = palette.mutedForeground) } }
+                if (signedInAs != null) {
+                    group(footer = caption) {
+                        row {
+                            SettingsRow {
+                                Icon(Symbol.Check, IconSize.Md, color = palette.success)
+                                RowText("Signed in as $signedInAs", color = palette.foreground, maxLines = 1)
+                            }
+                        }
+                    }
+                } else {
+                    signInGroups(signIn, account.agent, start = ::start, finish = ::finish)
+                }
+                return@SettingsList
+            }
             group(
-                headerContent = { Text(message, size = NOTE_TEXT, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground) },
+                headerContent = { Text(message, size = NOTE_TEXT, weight = FontWeight.Medium, color = palette.mutedForeground) },
                 footer = caption,
-                failure = signIn.error,
             ) {
-                if (signsInHere) {
-                    signInRows(signIn, signedInAs, signsInAgain = false, start = ::start, finish = ::finish)
-                } else if (account != null) {
+                if (account != null) {
                     row {
                         SettingsRow {
                             SelectionContainer(Modifier.weight(1f)) {
-                                Text(account.signInCommand, style = Theme.uiMono(TextSize.Sm), color = LocalPalette.current.foreground)
+                                Text(account.signInCommand, style = Theme.uiMono(TextSize.Sm), color = palette.foreground)
                             }
                         }
                     }
                     row { SettingsPressRow({ shareText(account.signInCommand) }) { SettingsActionLabel("Share Command", Symbol.Share) } }
                 }
             }
+        }
+        if (signsInHere && signIn.pastesCode) {
+            SettingsBottomButton("Sign In", pending = signIn.finishing, disabled = !signIn.canFinish, onClick = ::finish)
         }
     }
 }

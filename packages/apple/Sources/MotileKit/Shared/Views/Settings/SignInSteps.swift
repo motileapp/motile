@@ -81,29 +81,110 @@ struct SignInSteps: View {
     }
 }
 #else
-/// Signing an account in, as rows of a section: the page to sign in on and the code to paste or
-/// to enter there, or who is signed in with the way to sign in again.
+/// Who an account is signed in as, with the row that pushes the page it signs in on.
 struct SignInRows: View {
     @Bindable var signIn: AccountSignIn
+    let agent: Agent
     let signedInAs: String?
     /// Whatever else the code waits for besides being typed.
     var canFinish = true
-    /// Once signed in, it offers to sign in again.
-    var signsInAgain = true
+    let start: () -> Void
+    let finish: () -> Void
+
+    var body: some View {
+        if let signedInAs {
+            Text("Signed in as \(signedInAs)")
+                .foregroundStyle(Color.themeForeground)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        NavigationLink {
+            SignInPage(signIn: signIn, agent: agent, canFinish: canFinish, start: start, finish: finish)
+        } label: {
+            Text(signedInAs == nil ? "Sign In" : "Sign In Again")
+                .foregroundStyle(Color.themeForeground)
+        }
+        .disabled(!canFinish)
+    }
+}
+
+/// The page an account signs in on: it starts the sign-in, goes back once it is done, and stops
+/// it when left before.
+struct SignInPage: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @Bindable var signIn: AccountSignIn
+    let agent: Agent
+    var canFinish = true
+    let start: () -> Void
+    let finish: () -> Void
+
+    var body: some View {
+        SettingsList {
+            SignInSections(signIn: signIn, agent: agent, start: start, finish: finish)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .bottomButton("Sign In", pending: signIn.finishing, disabled: !signIn.canFinish || !canFinish, shown: signIn.pastesCode, action: finish)
+        .navigationTitle("Sign In to \(agent.name)")
+        .navigationBarTitleDisplayMode(.inline)
+        .glassBackButton()
+        .onAppear {
+            guard !signIn.pending else { return }
+            start()
+        }
+        .onDisappear { signIn.leave(in: store) }
+        .onChange(of: signIn.step) { old, new in
+            guard case .waiting = old, case .signedIn = new else { return }
+            dismiss()
+        }
+    }
+}
+
+/// Signing in, step by step: the page to sign in on, then the code to paste here or to enter there.
+struct SignInSections: View {
+    @Bindable var signIn: AccountSignIn
+    let agent: Agent
     let start: () -> Void
     let finish: () -> Void
     @State private var copied = false
     @State private var copies = 0
+    @FocusState private var codeFocused: Bool
 
     var body: some View {
         switch signIn.step {
         case .waiting(_, let url, let deviceCode):
-            Text(url.absoluteString)
-                .font(.system(.callout, design: .monospaced))
-                .foregroundStyle(Color.themeMutedForeground)
-                .lineLimit(1)
+            page(url)
+            if let deviceCode {
+                codeToEnter(deviceCode)
+            } else {
+                codeToPaste
+            }
+        default:
+            if let error = signIn.error {
+                Section {
+                    Button(action: start) {
+                        SettingsActionLabel("Try Again", symbol: .rotateCw)
+                    }
+                } footer: {
+                    Text(error)
+                        .foregroundStyle(Color.themeDestructive)
+                }
+            } else {
+                Section {
+                    HStack(spacing: 10) {
+                        Spinner(size: .md)
+                        Text("Starting the sign-in")
+                            .foregroundStyle(Color.themeMutedForeground)
+                    }
+                }
+            }
+        }
+    }
+
+    private func page(_ url: URL) -> some View {
+        Section {
             Link(destination: url) {
-                SettingsActionLabel("Open the Sign-In Page", symbol: .squareArrowOutUpRight)
+                SettingsActionLabel("Open the Page", symbol: .squareArrowOutUpRight)
             }
             Button {
                 Platform.copy(url.absoluteString)
@@ -116,44 +197,43 @@ struct SignInRows: View {
                 guard copied, (try? await Task.sleep(for: .seconds(1.2))) != nil else { return }
                 copied = false
             }
-            if let deviceCode {
-                DeviceCode(code: deviceCode)
-                    .padding(.vertical, 4)
-                WaitingForCode()
-            } else {
-                codeField
-            }
-        default:
-            if let signedInAs {
-                Text("Signed in as \(signedInAs)")
-                    .foregroundStyle(Color.themeForeground)
-            }
-            if signedInAs == nil || signsInAgain {
-                Button(action: start) {
-                    HStack {
-                        SettingsActionLabel(signedInAs == nil ? "Sign In" : "Sign In Again", symbol: .circleUser)
-                        Spacer()
-                        if signIn.step == .starting { Spinner(size: .xl) }
-                    }
-                }
-                .disabled(signIn.step == .starting || !canFinish)
-            }
+        } header: {
+            Text("1. Sign In on the Page")
+        } footer: {
+            Text("Opens \(AccountSignIn.page(of: agent)). Copy the link to sign in on another device.")
+                .foregroundStyle(Color.themeMutedForeground)
         }
     }
 
-    private var codeField: some View {
-        HStack {
-            TextField("Paste the code", text: $signIn.code)
+    private var codeToPaste: some View {
+        Section {
+            TextField("Code", text: $signIn.code)
                 .font(.system(.body, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.done)
+                .focused($codeFocused)
                 .onReturn(finish)
-            if signIn.finishing {
-                Spinner(size: .xl)
+        } header: {
+            Text("2. Paste the Code")
+        } footer: {
+            Text(signIn.error ?? "The page shows a code once you sign in.")
+                .foregroundStyle(signIn.error == nil ? Color.themeMutedForeground : Color.themeDestructive)
+        }
+    }
+
+    private func codeToEnter(_ code: String) -> some View {
+        Section {
+            DeviceCode(code: code)
+                .padding(.vertical, 4)
+        } header: {
+            Text("2. Enter This Code on the Page")
+        } footer: {
+            if let error = signIn.error {
+                Text(error)
+                    .foregroundStyle(Color.themeDestructive)
             } else {
-                Button("Sign In", action: finish)
-                    .disabled(!signIn.canFinish || !canFinish)
+                WaitingForCode()
             }
         }
     }

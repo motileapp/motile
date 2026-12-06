@@ -55,23 +55,16 @@ struct RelaySheet: View {
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
+                    .onReturn(save)
             } footer: {
                 Text(error ?? caption)
                     .foregroundStyle(error == nil ? Color.themeMutedForeground : Color.themeDestructive)
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        .bottomButton("Save", pending: saving, action: save)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                if saving {
-                    Spinner(size: .xl)
-                } else {
-                    Button("Save") { save() }
-                }
-            }
-        }
         #endif
     }
 

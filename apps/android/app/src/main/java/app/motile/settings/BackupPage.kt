@@ -8,10 +8,7 @@ import androidx.compose.runtime.setValue
 import app.motile.LocalStore
 import app.motile.core.BackupBucket
 import app.motile.platform.Platform
-import app.motile.theme.IconSize
-import app.motile.ui.ActionButton
-import app.motile.ui.ButtonVariant
-import app.motile.ui.Spinner
+import app.motile.ui.SheetBarButton
 
 /** The S3 bucket every server backs up to and syncs through, to set up or change. */
 @Composable
@@ -40,8 +37,7 @@ fun BackupPage() {
     }
 
     val trailing: @Composable () -> Unit = {
-        if (saving) Spinner(IconSize.Xl)
-        else ActionButton("Save", variant = ButtonVariant.Primary, disabled = !canSave) { save() }
+        SheetBarButton("Save", pending = saving, disabled = !canSave) { save() }
     }
     SettingsScreen("S3 Backup", trailing) {
         SettingsList {

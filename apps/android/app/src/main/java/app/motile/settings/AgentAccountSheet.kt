@@ -29,19 +29,17 @@ import app.motile.core.Server
 import app.motile.layout.KeyboardFocus
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
-import app.motile.theme.IconSize
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.ui.ActionButton
+import app.motile.ui.SheetBarButton
 import app.motile.ui.beside
-import app.motile.ui.ButtonVariant
 import app.motile.ui.InputField
 import app.motile.ui.HoldsModal
 import app.motile.ui.InputVariant
 import app.motile.ui.LocalCloseModal
-import app.motile.ui.Spinner
 import app.motile.ui.Text
 import kotlinx.coroutines.delay
 import java.util.UUID
@@ -74,6 +72,7 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount) {
     val signIn = remember { AccountSignIn() }
     // The account as signing in saved it, until something else changes.
     var savedBySignIn by remember { mutableStateOf<AgentAccount?>(null) }
+    var signingIn by remember { mutableStateOf(false) }
     val installed = Agent.entries.filter { server.agents[it] != null }
     val isNew = account.id.isEmpty()
     val title = if (isNew) "New Account" else "${account.agent.title} Account"
@@ -89,7 +88,7 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount) {
     val step = signIn.step
     val signedInAs = (step as? AccountSignIn.Step.SignedIn)?.who
         ?: initial.email?.takeIf { account.folder == initial.folder }?.let { listOfNotNull(it, initial.plan).joinToString(" · ") }
-    val signInCaption = signIn.waitingCaption ?: when {
+    val signInCaption = when {
         savedAsIs -> "Signing in saved the account."
         else -> "Opens ${AccountSignIn.page(account.agent)}. Signing in saves the account on ${server.shortName}."
     }
@@ -133,12 +132,10 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount) {
     }
 
     val trailing: @Composable () -> Unit = {
-        when {
-            saving -> Spinner(IconSize.Xl)
-            savedAsIs -> ActionButton("Done", variant = ButtonVariant.Primary) { close() }
-            else -> ActionButton("Save", variant = ButtonVariant.Primary, disabled = !canSave) { save() }
-        }
+        if (savedAsIs) SheetBarButton("Done") { close() }
+        else SheetBarButton("Save", pending = saving, disabled = !canSave) { save() }
     }
+    PushedPage(signingIn, base = {
     Column(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(title, trailing) }
         SettingsList(Modifier.weight(1f)) {
@@ -177,7 +174,7 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount) {
             }
             if (signsInHere) {
                 group(header = "Sign In", footer = signInCaption, failure = signIn.error) {
-                    signInRows(signIn, signedInAs, canFinish = canSave, start = ::startSignIn, finish = ::finishSignIn)
+                    signInRows(signedInAs, canFinish = canSave) { signingIn = true }
                 }
             } else group(header = "Sign In", footer = "Run it in a terminal on ${server.shortName}. Who is signed in shows in the list once the agent says.") {
                 row {
@@ -199,6 +196,9 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount) {
                 row { SettingsPressRow({ shareText(account.signInCommand) }) { SettingsActionLabel("Share Command", Symbol.Share) } }
             }
         }
+    }
+    }) {
+        SignInPage(signIn, account.agent, canFinish = canSave, start = ::startSignIn, finish = ::finishSignIn) { signingIn = false }
     }
 }
 

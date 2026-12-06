@@ -1,15 +1,14 @@
 package app.motile.settings
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import app.motile.LocalStore
-import app.motile.theme.IconSize
-import app.motile.ui.ActionButton
-import app.motile.ui.ButtonVariant
-import app.motile.ui.Spinner
 
 /** The iroh relay every device of the account uses, to set up, change or clear. */
 @Composable
@@ -30,18 +29,17 @@ fun RelayPage() {
         }
     }
 
-    val trailing: @Composable () -> Unit = {
-        if (saving) Spinner(IconSize.Xl)
-        else ActionButton("Save", variant = ButtonVariant.Primary) { save() }
-    }
-    SettingsScreen("Relay", trailing) {
-        SettingsList {
-            group(
-                footer = "Every device of your account uses this iroh relay in place of iroh's public ones. Leave it empty to go back to them.",
-                failure = error,
-            ) {
-                row { SettingsField("https://relay.example.com", address, { address = it }, monospaced = true, keyboardOptions = urlKeyboard) }
+    SettingsScreen("Relay") {
+        Column(Modifier.fillMaxSize()) {
+            SettingsList(Modifier.weight(1f)) {
+                group(
+                    footer = "Every device of your account uses this iroh relay in place of iroh's public ones. Leave it empty to go back to them.",
+                    failure = error,
+                ) {
+                    row { SettingsField("https://relay.example.com", address, { address = it }, monospaced = true, keyboardOptions = urlKeyboard) }
+                }
             }
+            SettingsBottomButton("Save", pending = saving, onClick = ::save)
         }
     }
 }

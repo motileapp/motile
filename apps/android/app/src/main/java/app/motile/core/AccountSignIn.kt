@@ -30,13 +30,11 @@ class AccountSignIn {
     /** Who signed in before this sign-in, who still is if it fails. */
     private var before: Step = Step.Idle
 
-    /** What to do on the page while the sign-in waits. */
-    val waitingCaption: String?
-        get() {
-            val waiting = step as? Step.Waiting ?: return null
-            if (waiting.deviceCode == null) return "Sign in on the page, then paste the code it shows."
-            return "Sign in on the page and enter the code shown here."
-        }
+    /** It started and hasn't finished yet. */
+    val pending: Boolean get() = step == Step.Starting || step is Step.Waiting
+
+    /** It waits for the code to be pasted here, not entered on the page. */
+    val pastesCode: Boolean get() = (step as? Step.Waiting)?.let { it.deviceCode == null } == true
 
     val canFinish: Boolean
         get() {
@@ -108,6 +106,14 @@ class AccountSignIn {
         finishing = false
         code = ""
         error = null
+    }
+
+    /** Stops a sign-in that hasn't finished, as going back from its page does: who was signed in before still is. */
+    fun leave(store: AppStore) {
+        if (!pending) return
+        val signedIn = before
+        cancel(store)
+        step = signedIn
     }
 
     private fun fail(message: String) {

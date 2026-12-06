@@ -57,7 +57,7 @@ import app.motile.platform.Symbol
 import app.motile.theme.LocalPalette
 import app.motile.theme.Radius
 import app.motile.theme.SurfaceBox
-import app.motile.ui.ActionButton
+import app.motile.ui.SheetBarButton
 import app.motile.ui.AgentIcon
 import app.motile.ui.ButtonVariant
 import app.motile.ui.Icon
@@ -609,7 +609,7 @@ internal fun WorktreeSetupPage(projectID: String) {
     val project = store.projects.firstOrNull { it.id == projectID }
     var script by remember { mutableStateOf(project?.setup ?: "") }
     val save: @Composable () -> Unit = {
-        ActionButton("Save", variant = ButtonVariant.Primary, disabled = project == null || script == (project.setup ?: "")) {
+        SheetBarButton("Save", disabled = project == null || script == (project.setup ?: "")) {
             project?.let { store.setSetup(it, script) }
             navigator.pop()
         }
@@ -634,7 +634,7 @@ internal fun BranchNamesPage(serverID: String) {
     var text by remember { mutableStateOf(server?.branchInstructions ?: "") }
     val changed = server != null && text.trim() != server.branchInstructions
     val save: @Composable () -> Unit = {
-        ActionButton("Save", variant = ButtonVariant.Primary, disabled = !changed) {
+        SheetBarButton("Save", disabled = !changed) {
             server?.let { store.setBranchInstructions(text, it) }
             navigator.pop()
         }

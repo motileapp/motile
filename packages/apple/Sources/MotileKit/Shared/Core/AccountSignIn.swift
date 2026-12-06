@@ -41,6 +41,20 @@ final class AccountSignIn {
         }
     }
 
+    /// It started and hasn't finished yet.
+    var pending: Bool {
+        switch step {
+        case .starting, .waiting: true
+        default: false
+        }
+    }
+
+    /// It waits for the code to be pasted here, not entered on the page.
+    var pastesCode: Bool {
+        if case .waiting(_, _, nil) = step { return true }
+        return false
+    }
+
     var canFinish: Bool {
         guard !finishing else { return false }
         if case .waiting(_, _, _?) = step { return true }
@@ -119,6 +133,15 @@ final class AccountSignIn {
         finishing = false
         code = ""
         error = nil
+    }
+
+    /// Stops a sign-in that hasn't finished, as going back from its page does: who was signed in
+    /// before still is.
+    func leave(in store: AppStore) {
+        guard pending else { return }
+        let signedIn = before
+        cancel(in: store)
+        step = signedIn
     }
 
     private func fail(_ message: String) {
