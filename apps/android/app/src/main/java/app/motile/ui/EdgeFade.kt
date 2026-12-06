@@ -41,8 +41,8 @@ fun Modifier.edgeFade(above: () -> Float, below: () -> Float, length: Dp = EdgeF
         }
 
 /** Fades a scrolling column out at an edge with more behind it. Put it before the `verticalScroll` of the same state. */
-fun Modifier.fadesHiddenEdges(state: ScrollState): Modifier =
-    edgeFade(above = { state.value.toFloat() }, below = { (state.maxValue - state.value).toFloat() })
+fun Modifier.fadesHiddenEdges(state: ScrollState, length: Dp = EdgeFade.length): Modifier =
+    edgeFade(above = { state.value.toFloat() }, below = { (state.maxValue - state.value).toFloat() }, length)
 
 /** Fades a lazy list out at an edge with more behind it. */
 fun Modifier.fadesHiddenEdges(state: LazyListState): Modifier = edgeFade(

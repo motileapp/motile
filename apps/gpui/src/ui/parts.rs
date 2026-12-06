@@ -547,16 +547,16 @@ impl RenderOnce for PickMark {
 /// How far a scroll fades out at an edge with more behind it.
 pub const EDGE_FADE: f32 = 24.;
 
-/// The fade over a scroll's edge, by how much of its content is hidden past it, up to
-/// `EDGE_FADE`, into the colour of what it lies on.
-pub fn edge_fade(top: bool, hidden: f32, color: Hsla) -> Div {
-    let shown = color.opacity((hidden / EDGE_FADE).clamp(0., 1.));
+/// The fade over a scroll's edge, `length` tall, by how much of its content is hidden past it, up
+/// to `length`, into the colour of what it lies on.
+pub fn edge_fade(top: bool, hidden: f32, length: f32, color: Hsla) -> Div {
+    let shown = color.opacity((hidden / length).clamp(0., 1.));
     let (from, to) = if top { (shown, color.opacity(0.)) } else { (color.opacity(0.), shown) };
     div()
         .absolute()
         .left_0()
         .right_0()
-        .h(px(EDGE_FADE))
+        .h(px(length))
         .when(top, |fade| fade.top_0())
         .when(!top, |fade| fade.bottom_0())
         .bg(linear_gradient(180., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
@@ -570,16 +570,21 @@ pub fn hidden_edges(handle: &ScrollHandle) -> (Pixels, Pixels) {
 
 /// Lays an `edge_fade` over each edge of `scroll` that hides some of its content, into `fill`,
 /// and draws them again as it scrolls. `scroll` is what holds the scroll, positioned.
-pub fn with_edge_fades(scroll: Div, (above, below): (Pixels, Pixels), fill: Hsla) -> Div {
+pub fn with_edge_fades(scroll: Div, hidden: (Pixels, Pixels), fill: Hsla) -> Div {
+    with_edge_fades_of(scroll, hidden, EDGE_FADE, fill)
+}
+
+fn with_edge_fades_of(scroll: Div, (above, below): (Pixels, Pixels), length: f32, fill: Hsla) -> Div {
     scroll
         .on_scroll_wheel(|_, window, _| window.refresh())
-        .when(above > px(0.), |scroll| scroll.child(edge_fade(true, f32::from(above), fill)))
-        .when(below > px(0.), |scroll| scroll.child(edge_fade(false, f32::from(below), fill)))
+        .when(above > px(0.), |scroll| scroll.child(edge_fade(true, f32::from(above), length, fill)))
+        .when(below > px(0.), |scroll| scroll.child(edge_fade(false, f32::from(below), length, fill)))
 }
 
 /// Content as tall as it is up to `max_height`, past which it scrolls, fading out at an edge
-/// with more behind it. `padding` insets the content inside the scrolling edges. A mouse wheel
-/// over it scrolls it alone, never what it lies in; a trackpad's goes on to that at an end.
+/// with more behind it. `padding` insets the content inside the scrolling edges, and the fade
+/// stays within it. A mouse wheel over it scrolls it alone, never what it lies in; a trackpad's
+/// goes on to that at an end.
 #[derive(IntoElement)]
 pub struct FadingScroll {
     id: ElementId,
@@ -683,7 +688,8 @@ impl RenderOnce for FadingScroll {
                     .p(px(self.padding))
                     .children(self.children),
             );
-        with_edge_fades(scroll, (above, below), fill)
+        let length = if self.padding > 0. { self.padding } else { EDGE_FADE };
+        with_edge_fades_of(scroll, (above, below), length, fill)
     }
 }
 

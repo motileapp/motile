@@ -18,8 +18,9 @@ import androidx.compose.ui.unit.dp
 /**
  * Content as tall as it is up to `maxHeight`, past which it scrolls, fading out at an edge with more
  * behind it. With `anchor` at the bottom it starts at the end and stays there while it grows, as an
- * output that streams does. `padding` insets the content inside the scrolling edges. It scrolls to
- * its end whenever `endOn` changes, as the answer written into a question's last row does.
+ * output that streams does. `padding` insets the content inside the scrolling edges, and the fade
+ * stays within it. It scrolls to its end whenever `endOn` changes, as the answer written into a
+ * question's last row does.
  */
 @Composable
 fun FadingScroll(
@@ -49,7 +50,7 @@ fun FadingScroll(
     Box(
         modifier
             .heightIn(max = maxHeight)
-            .fadesHiddenEdges(scroll)
+            .fadesHiddenEdges(scroll, if (padding > 0.dp) padding else EdgeFade.length)
             .verticalScroll(scroll)
             .padding(padding),
         content = content,
