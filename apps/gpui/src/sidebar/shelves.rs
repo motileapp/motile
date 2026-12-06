@@ -640,7 +640,7 @@ impl Sidebar {
             .flex()
             .items_center()
             .gap(px(7.))
-            .child(line_mark(state_ring(tint, cx)))
+            .child(line_mark(icons::symbol(server.icon, IconSize::Sm).text_color(tint)))
             .child(
                 div()
                     .min_w_0()
