@@ -27,13 +27,14 @@ enum TranscriptColumn {
 /// What stands beside a message the user didn't write: the logo of the agent that sent it, or
 /// the server's.
 enum MessageAvatar: String {
-    case none, claude, codex, server
+    case none, claude, codex, antigravity, server
 
     var symbol: Symbol? {
         switch self {
         case .none: nil
         case .claude: Agent.claude.symbol
         case .codex: Agent.codex.symbol
+        case .antigravity: Agent.antigravity.symbol
         case .server: .server
         }
     }
@@ -43,6 +44,7 @@ enum MessageAvatar: String {
         case .none, .server: Theme.foreground
         case .claude: Agent.claude.platformColor
         case .codex: Agent.codex.platformColor
+        case .antigravity: Agent.antigravity.platformColor
         }
     }
 
@@ -50,6 +52,7 @@ enum MessageAvatar: String {
         switch self {
         case .claude: .claude
         case .codex: .codex
+        case .antigravity: .antigravity
         case .none, .server: nil
         }
     }

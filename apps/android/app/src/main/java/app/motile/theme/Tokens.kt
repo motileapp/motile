@@ -104,38 +104,45 @@ class Palette private constructor(colors: List<Color>) {
     val markupInk: Color = colors[95]
     val claude: Color = colors[96]
     val openai: Color = colors[97]
-    val googleBlue: Color = colors[98]
-    val googleRed: Color = colors[99]
-    val googleYellow: Color = colors[100]
-    val googleGreen: Color = colors[101]
-    val linear: Color = colors[102]
-    val windowClose: Color = colors[103]
-    val windowMinimize: Color = colors[104]
-    val windowZoom: Color = colors[105]
-    val syntaxComment: Color = colors[106]
-    val syntaxKeyword: Color = colors[107]
-    val syntaxString: Color = colors[108]
-    val syntaxConstant: Color = colors[109]
-    val syntaxFunction: Color = colors[110]
-    val syntaxType: Color = colors[111]
-    val syntaxTag: Color = colors[112]
-    val terminalBlack: Color = colors[113]
-    val terminalRed: Color = colors[114]
-    val terminalGreen: Color = colors[115]
-    val terminalYellow: Color = colors[116]
-    val terminalBlue: Color = colors[117]
-    val terminalMagenta: Color = colors[118]
-    val terminalCyan: Color = colors[119]
-    val terminalWhite: Color = colors[120]
-    val terminalBrightBlack: Color = colors[121]
-    val terminalBrightRed: Color = colors[122]
-    val terminalBrightGreen: Color = colors[123]
-    val terminalBrightYellow: Color = colors[124]
-    val terminalBrightBlue: Color = colors[125]
-    val terminalBrightMagenta: Color = colors[126]
-    val terminalBrightCyan: Color = colors[127]
-    val terminalBrightWhite: Color = colors[128]
-    val terminalSelection: Color = colors[129]
+    val antigravity: Color = colors[98]
+    val antigravityYellow: Color = colors[99]
+    val antigravityLemon: Color = colors[100]
+    val antigravityAmber: Color = colors[101]
+    val antigravityRed: Color = colors[102]
+    val antigravityGreen: Color = colors[103]
+    val antigravityPeriwinkle: Color = colors[104]
+    val googleBlue: Color = colors[105]
+    val googleRed: Color = colors[106]
+    val googleYellow: Color = colors[107]
+    val googleGreen: Color = colors[108]
+    val linear: Color = colors[109]
+    val windowClose: Color = colors[110]
+    val windowMinimize: Color = colors[111]
+    val windowZoom: Color = colors[112]
+    val syntaxComment: Color = colors[113]
+    val syntaxKeyword: Color = colors[114]
+    val syntaxString: Color = colors[115]
+    val syntaxConstant: Color = colors[116]
+    val syntaxFunction: Color = colors[117]
+    val syntaxType: Color = colors[118]
+    val syntaxTag: Color = colors[119]
+    val terminalBlack: Color = colors[120]
+    val terminalRed: Color = colors[121]
+    val terminalGreen: Color = colors[122]
+    val terminalYellow: Color = colors[123]
+    val terminalBlue: Color = colors[124]
+    val terminalMagenta: Color = colors[125]
+    val terminalCyan: Color = colors[126]
+    val terminalWhite: Color = colors[127]
+    val terminalBrightBlack: Color = colors[128]
+    val terminalBrightRed: Color = colors[129]
+    val terminalBrightGreen: Color = colors[130]
+    val terminalBrightYellow: Color = colors[131]
+    val terminalBrightBlue: Color = colors[132]
+    val terminalBrightMagenta: Color = colors[133]
+    val terminalBrightCyan: Color = colors[134]
+    val terminalBrightWhite: Color = colors[135]
+    val terminalSelection: Color = colors[136]
 
     companion object {
         val light = Palette(
@@ -238,6 +245,13 @@ class Palette private constructor(colors: List<Color>) {
                 Color(0xFF1C1D22),
                 Color(0xFFD97757),
                 Color(0xFF22242B),
+                Color(0xFF3186FF),
+                Color(0xFFFFE432),
+                Color(0xFFFFEE48),
+                Color(0xFFFBBC04),
+                Color(0xFFFC413D),
+                Color(0xFF00B95C),
+                Color(0xFF749BFF),
                 Color(0xFF4285F4),
                 Color(0xFFEA4335),
                 Color(0xFFFBBC05),
@@ -373,6 +387,13 @@ class Palette private constructor(colors: List<Color>) {
                 Color(0xFF1C1D22),
                 Color(0xFFD97757),
                 Color(0xFFD0D2D9),
+                Color(0xFF3186FF),
+                Color(0xFFFFE432),
+                Color(0xFFFFEE48),
+                Color(0xFFFBBC04),
+                Color(0xFFFC413D),
+                Color(0xFF00B95C),
+                Color(0xFF749BFF),
                 Color(0xFF4285F4),
                 Color(0xFFEA4335),
                 Color(0xFFFBBC05),
@@ -509,6 +530,13 @@ class Palette private constructor(colors: List<Color>) {
         "markup-ink" -> markupInk
         "claude" -> claude
         "openai" -> openai
+        "antigravity" -> antigravity
+        "antigravity-yellow" -> antigravityYellow
+        "antigravity-lemon" -> antigravityLemon
+        "antigravity-amber" -> antigravityAmber
+        "antigravity-red" -> antigravityRed
+        "antigravity-green" -> antigravityGreen
+        "antigravity-periwinkle" -> antigravityPeriwinkle
         "google-blue" -> googleBlue
         "google-red" -> googleRed
         "google-yellow" -> googleYellow

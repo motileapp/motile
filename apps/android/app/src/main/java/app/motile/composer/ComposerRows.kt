@@ -35,7 +35,6 @@ import app.motile.usage.color
 import app.motile.thread.effortSymbol
 import app.motile.ui.ActionButton
 import app.motile.ui.AgentIcon
-import app.motile.ui.color
 import app.motile.ui.ButtonVariant
 import kotlin.math.PI
 import kotlin.math.max
@@ -121,7 +120,7 @@ private fun SettingsButton(title: String, effortShown: Boolean, server: Boolean,
     val model = store.composerModel(scope)
     val effort = store.composerEffort(scope)?.takeIf { effortShown && it.isNotEmpty() }?.let(::effortSymbol)
     val muted = LocalPalette.current.mutedStrongerForeground
-    val logo: (@Composable () -> Unit)? = model?.let { { AgentIcon(it.agent, color = lerp(it.agent.color, muted, compactness)) } }
+    val logo: (@Composable () -> Unit)? = model?.let { { AgentIcon(it.agent, muted = compactness) } }
     val fill = store.composerContextFill(scope)
     val ring: (@Composable () -> Unit)? = fill.usedPercent?.let {
         { ContextRing(it, lerp(fill.tone.color, muted, compactness), ControlSize.Regular.smallSymbol) }

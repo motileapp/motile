@@ -1,6 +1,7 @@
 //! How much of their plans the agents' accounts have used, as their CLIs say: `codex app-server`
 //! answers `account/read` and `account/rateLimits/read`, and Claude Code answers the `initialize`
 //! and `get_usage` control requests. Neither spends tokens. Claude's resets are asked of Claude.
+//! Antigravity's limits aren't read: Google's terms don't allow other apps to.
 
 use motile_protocol::gateway_wire::GatewayAccount;
 use motile_protocol::wire::{Agent, AgentAccount, AgentLimits, LimitWindow};
@@ -92,6 +93,7 @@ async fn read_account(account: &AgentAccount, environment: &Environment) -> Opti
     let read = match agent {
         Agent::Claude => read_claude(environment).await,
         Agent::Codex => read_codex(environment).await,
+        Agent::Antigravity => return None,
     };
     let read = read.map(|limits| AgentLimits { account_name: account.name.clone(), ..limits });
     Some(read.unwrap_or_else(|error| AgentLimits {
@@ -122,7 +124,14 @@ pub async fn login(agent: Agent, environment: &Environment) -> anyhow::Result<(O
     match agent {
         Agent::Claude => claude_login(environment).await,
         Agent::Codex => codex_login(environment).await,
+        Agent::Antigravity => antigravity_login(environment).await,
     }
+}
+
+/// Antigravity says the plan of who is signed in, not who it is: its sign-in does.
+async fn antigravity_login(environment: &Environment) -> anyhow::Result<(Option<String>, Option<String>)> {
+    let (_, signed_in) = ask::Acp::signed_in(environment).await?;
+    Ok((None, signed_in["_meta"]["antigravity"]["tier"]["name"].as_str().map(String::from)))
 }
 
 async fn codex_login(environment: &Environment) -> anyhow::Result<(Option<String>, Option<String>)> {

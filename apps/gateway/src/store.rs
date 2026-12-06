@@ -565,6 +565,7 @@ pub fn agent_name(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
+        Agent::Antigravity => "antigravity",
     }
 }
 

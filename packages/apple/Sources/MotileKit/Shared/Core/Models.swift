@@ -46,12 +46,17 @@ struct Account: Equatable {
 }
 
 enum Agent: String, CaseIterable {
-    case claude, codex
+    case claude, codex, antigravity
+
+    /// The agents the gateway holds accounts of. Google allows Antigravity only through its own
+    /// sign-in on the server.
+    static let gatewayCases: [Agent] = [.claude, .codex]
 
     var name: String {
         switch self {
         case .claude: "Claude Code"
         case .codex: "Codex"
+        case .antigravity: "Antigravity"
         }
     }
 }
@@ -186,23 +191,38 @@ struct AgentAccount: Equatable, Identifiable {
     }
 
     /// The variable the account's folder is given to its agent as.
-    var folderVariable: String { agent == .claude ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME" }
-    var usualFolder: String { agent == .claude ? "~/.claude" : "~/.codex" }
+    var folderVariable: String {
+        switch agent {
+        case .claude: "CLAUDE_CONFIG_DIR"
+        case .codex: "CODEX_HOME"
+        case .antigravity: "GEMINI_HOME"
+        }
+    }
+
+    var usualFolder: String { "~/.\(folderName)" }
+
+    /// What the agent's folders are called, as `~/.gemini` is Antigravity's.
+    private var folderName: String { agent == .antigravity ? "gemini" : agent.rawValue }
 
     /// The folder the name suggests, as `~/.claude-personal`, with a number when another account
     /// keeps that one.
     func suggestedFolder(besides accounts: [AgentAccount]) -> String {
         guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return "" }
         let words = name.lowercased().split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
-        let base = "~/.\(agent.rawValue)-\(words.isEmpty ? "account" : words.joined(separator: "-"))"
+        let base = "~/.\(folderName)-\(words.isEmpty ? "account" : words.joined(separator: "-"))"
         let taken = Set(accounts.map(\.folder))
         return (1...).lazy.map { $0 == 1 ? base : "\(base)-\($0)" }.first { !taken.contains($0) } ?? base
     }
 
     /// What signs the account in, run on its server.
     var signInCommand: String {
-        let folder = folder.isEmpty ? "" : "\(folderVariable)=\(folder) "
-        return folder + (agent == .claude ? "claude auth login" : "codex login")
+        switch agent {
+        case .claude, .codex:
+            let folder = folder.isEmpty ? "" : "\(folderVariable)=\(folder) "
+            return folder + (agent == .claude ? "claude auth login" : "codex login")
+        case .antigravity:
+            return "agy acp --login" + (folder.isEmpty ? "" : " --gemini-dir \(folder)")
+        }
     }
 }
 
@@ -450,7 +470,8 @@ struct Server: Equatable, Identifiable {
         }
         agents = installed
         let accounts = (info?.objects("agent_accounts") ?? []).map(AgentAccount.init(json:))
-        agentAccounts = accounts.isEmpty ? Agent.allCases.map(Server.defaultAccount(of:)) : accounts
+        // A server from before accounts runs only Claude Code and Codex.
+        agentAccounts = accounts.isEmpty ? [Agent.claude, .codex].map(Server.defaultAccount(of:)) : accounts
     }
 
     /// The account a server from before accounts has for each agent.
@@ -467,9 +488,14 @@ struct Server: Equatable, Identifiable {
     /// Whether it signs its agents' accounts in for the client.
     var signsInAccounts: Bool { protocolVersion >= 31 }
 
-    /// Whether it signs the agent's accounts in for the client: Claude Code's, and Codex's later.
+    /// Whether it signs the agent's accounts in for the client: Claude Code's, then Codex's, then
+    /// Antigravity's.
     func signsIn(_ agent: Agent) -> Bool {
-        agent == .claude ? signsInAccounts : protocolVersion >= 42
+        switch agent {
+        case .claude: signsInAccounts
+        case .codex: protocolVersion >= 42
+        case .antigravity: protocolVersion >= 52
+        }
     }
 
     /// Whether the server keeps where the user moves its threads in the sidebar.

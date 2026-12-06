@@ -1,6 +1,7 @@
 //! The models each agent's accounts can run, and the effort each runs at when it isn't given one.
 //! Claude Code is asked for what its model picker lists, which depends on who is signed in, and
-//! for the settings it would apply to each; `codex app-server` for its list and its config.
+//! for the settings it would apply to each; `codex app-server` for its list and its config;
+//! `agy acp` for those a new session offers.
 
 use motile_protocol::wire::{Agent, ModelContext, ModelInfo};
 use serde::Deserialize;
@@ -163,6 +164,22 @@ fn codex_list(models: Vec<CodexModel>, configured: Option<&str>) -> Vec<ModelInf
         }
     });
     models.collect()
+}
+
+/// What Antigravity offers a new session under the account of `environment`, each model with the
+/// efforts it takes and the one it runs at, as the session says once switched to it. `None` when
+/// it doesn't answer.
+pub async fn antigravity_models(environment: &Environment) -> Option<Vec<ModelInfo>> {
+    let (mut acp, _) = ask::Acp::signed_in(environment).await.ok()?;
+    let session = acp.ask("session/new", json!({"cwd": std::env::temp_dir(), "mcpServers": []})).await.ok()?;
+    let session_id = session["sessionId"].as_str()?.to_string();
+    let mut models = super::antigravity::models(&session);
+    for model in &mut models {
+        let params = json!({"sessionId": session_id, "configId": "model", "value": model.id});
+        let Ok(switched) = acp.ask("session/set_config_option", params).await else { continue };
+        (model.efforts, model.default_effort) = super::antigravity::efforts(&switched);
+    }
+    Some(models)
 }
 
 #[cfg(test)]

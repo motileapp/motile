@@ -25,7 +25,7 @@ impl Environment {
         let variables = shell_environment().await;
         let mut executables = HashMap::new();
         let mut versions = HashMap::new();
-        for agent in [Agent::Claude, Agent::Codex] {
+        for agent in crate::agent_accounts::AGENTS {
             let Some(path) = locate(agent, &variables) else { continue };
             let Some(version) = version(&path, &variables).await else { continue };
             executables.insert(agent, path);
@@ -75,7 +75,7 @@ impl Environment {
     }
 
     pub fn agents(&self) -> Vec<AgentInfo> {
-        [Agent::Claude, Agent::Codex]
+        crate::agent_accounts::AGENTS
             .into_iter()
             .map(|agent| AgentInfo { agent, version: self.versions.get(&agent).cloned() })
             .collect()
@@ -86,6 +86,7 @@ fn override_variable(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "MOTILE_CLAUDE_PATH",
         Agent::Codex => "MOTILE_CODEX_PATH",
+        Agent::Antigravity => "MOTILE_ANTIGRAVITY_PATH",
     }
 }
 

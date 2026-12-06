@@ -496,6 +496,7 @@ enum TintedSymbol {
         let key = "\(name.rawValue)/\(side)/\(ObjectIdentifier(color).hashValue)"
         if let cached = cache[key] { return cached }
         let symbol = PlatformImage.symbol(name, side: side)
+        guard !name.colored else { return symbol }
         #if os(macOS)
         let tinted = NSImage(size: symbol.size, flipped: false) { rect in
             symbol.draw(in: rect)

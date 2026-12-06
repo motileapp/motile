@@ -123,7 +123,7 @@ struct ComposerSettings: View {
 /// of its words in a model's name or its account's, in any order.
 private struct ComposerPicker: View {
     private static let railWidth: CGFloat = 44
-    private static let listWidth: CGFloat = 232
+    private static let listWidth: CGFloat = 272
     private static let settingsWidth: CGFloat = 200
     private static let checkGap: CGFloat = 12
     private static let height: CGFloat = 348

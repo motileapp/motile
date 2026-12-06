@@ -402,7 +402,7 @@ impl Composer {
             return format!("Waiting for {}", server.short_name);
         }
         if server.models.is_empty() && server.known {
-            return "Install Claude Code or Codex".into();
+            return "Install Claude Code, Codex or Antigravity".into();
         }
         if store.asking(scope).is_some() {
             return "Type your own answer".into();
@@ -586,7 +586,7 @@ impl Composer {
         look.selected = open;
         let group = SharedString::from("composer-settings");
         let symbol = ControlSize::Regular.symbol();
-        let logo = model.as_ref().map(|model| logos::agent_icon(model.agent, symbol, cx).into_any_element());
+        let logo = model.as_ref().map(|model| logos::agent_icon(model.agent, symbol, cx));
         let divider =
             || div().flex_shrink_0().pl(px(ROOM_AFTER_WORDS)).pr(px(ROOM_BEFORE_SYMBOL)).child(composer_divider(c));
         let store = self.store.clone();

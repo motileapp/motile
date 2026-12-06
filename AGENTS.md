@@ -1,7 +1,7 @@
 ## What is this?
 
-Motile is the open-source command center for coding agents. The agents (Claude Code and Codex)
-run on machines the user owns, called servers. Native clients connect straight to their servers
+Motile is the open-source command center for coding agents. The agents (Claude Code, Codex and
+Antigravity) run on machines the user owns, called servers. Native clients connect straight to their servers
 over [iroh](https://www.iroh.computer) and keep a local copy of every thread. There is no local
 mode; a client always talks to a server.
 
@@ -131,7 +131,10 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   which may command which; a link goes one way and doesn't chain.
 - `alerts.rs`: which changes of a thread alert the user, sent to the connected clients and pushed
   to the phones, and what its agents do, for the Live Activities.
-- `agents/`: running Claude Code and Codex and parsing what they say.
+- `agents/`: running Claude Code, Codex and Antigravity (`agy acp`) and parsing what they say.
+  Google allows Antigravity only unmodified and signed in with its own `agy acp --login`, so it
+  runs on the server's own accounts and never through the gateway, its usage limits aren't read,
+  and it doesn't write titles or commit messages.
 - `agent_accounts.rs`, `sign_in.rs`: the agents' accounts and signing them in.
 - `handoff.rs`: what an agent is told of a thread that went on without it, and what a side chat
   is told of its thread when it doesn't go on from the thread's session.
@@ -395,8 +398,10 @@ client by the pid in `build/dev/app.pid`. Judge speed with `scripts/ci-demo.sh`,
 
 ### The fake agent
 
-`scripts/fake-agent` stands in for Claude Code and Codex in the tests, the demo and the dev
-clients. It replays the recorded output in `fixtures/` or makes up a turn, depending on the prompt:
+`scripts/fake-agent` stands in for Claude Code, Codex and Antigravity in the tests, the demo and
+the dev clients. It replays the recorded output in `fixtures/` or makes up a turn, depending on the
+prompt. As Antigravity (`acp`) it only looks around and answers, but for "run greet.py" and
+"which color":
 
 | Prompt | What it does |
 | --- | --- |
@@ -443,13 +448,14 @@ clients. It replays the recorded output in `fixtures/` or makes up a turn, depen
 | "show a broken ui" | Shows a program with an unknown component and a missing prop; told its errors, replies with a patch that fixes them (Claude Code) |
 | "$ship-it", "$review" | Says it followed the skill: the project's in `.claude/skills` (`.agents/skills` for Codex), or one it makes up |
 
-As `claude auth login` it takes any code without "wrong" in it.
+As `claude auth login` and `agy acp --login` it takes any code without "wrong" in it.
 
 Other stand-ins in the dev apps: `scripts/fake-gh` for `gh` (its pull requests in
 `build/dev/github.json`, which you can edit), `scripts/fake-s3` for S3 (endpoint
 `http://127.0.0.1:<S3_PORT>`), `scripts/fake-linear` and `scripts/fake-ricrac` for Linear and
 Ricrac (`MOTILE_DEV_LINEAR=real` or `MOTILE_DEV_RICRAC=real` after a `--stop` uses the real ones),
 `scripts/fake-cua-driver` for Cua Driver, the computer use driver (`MOTILE_DEV_CUA=real` the real one),
+the fake agent for Antigravity (`MOTILE_DEV_ANTIGRAVITY=real` the real `agy`, signed in to `~/.gemini`),
 a moving picture for the server's screen in `build/dev/screen`, which locks while a `locked` file is
 there, is the agents' empty screen while an `empty` file is, and writes the input it gets to
 `input.jsonl` (`MOTILE_DEV_SCREEN=real` shows the Mac's own),

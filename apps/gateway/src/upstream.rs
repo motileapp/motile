@@ -16,7 +16,7 @@ use motile_protocol::wire::Agent;
 use serde_json::{Value, json};
 
 use crate::accounts::Tokens;
-use crate::gateway::{Asked, CLAUDE_CACHE, CLAUDE_LONG_CACHE, CODEX_CACHE, Gateway, agent_title};
+use crate::gateway::{Asked, CLAUDE_CACHE, CLAUDE_LONG_CACHE, CODEX_CACHE, Gateway, NOT_PROXIED, agent_title};
 use crate::limits::{self, header};
 use crate::oauth::CLAUDE_OAUTH_BETA;
 use crate::router::ThreadKey;
@@ -313,6 +313,7 @@ pub fn cache_lifetime(agent: Agent, body: &[u8]) -> f64 {
         Agent::Codex => CODEX_CACHE,
         Agent::Claude if contains(body, br#""ttl":"1h""#) => CLAUDE_LONG_CACHE,
         Agent::Claude => CLAUDE_CACHE,
+        Agent::Antigravity => unreachable!("{NOT_PROXIED}"),
     }
 }
 
@@ -356,6 +357,7 @@ pub fn upstream_url(gateway: &Gateway, agent: Agent, path: &str) -> String {
     match agent {
         Agent::Claude => format!("{}{path}", gateway.upstreams.anthropic),
         Agent::Codex => format!("{}/codex{path}", gateway.upstreams.chatgpt),
+        Agent::Antigravity => unreachable!("{NOT_PROXIED}"),
     }
 }
 
@@ -386,6 +388,7 @@ pub fn upstream_headers(agent: Agent, incoming: &[(String, String)], tokens: &To
                 headers.push(("originator".into(), "codex_cli_rs".into()));
             }
         }
+        Agent::Antigravity => unreachable!("{NOT_PROXIED}"),
     }
     headers
 }
@@ -414,6 +417,7 @@ fn upstream_name(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "Anthropic",
         Agent::Codex => "OpenAI",
+        Agent::Antigravity => "Google",
     }
 }
 
@@ -476,6 +480,7 @@ pub fn limit_reply(gateway: &Gateway, agent: Agent, pin: Option<&str>) -> Option
         Agent::Codex => {
             json!({"error": {"type": "usage_limit_reached", "message": message, "resets_at": until as u64}})
         }
+        Agent::Antigravity => return None,
     };
     Some(Made { headers, body: body.to_string().into_bytes() })
 }

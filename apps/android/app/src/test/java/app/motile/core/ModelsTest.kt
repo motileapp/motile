@@ -99,6 +99,17 @@ class ModelsTest {
     }
 
     @Test
+    fun anAntigravityAccountKeepsItsSignInInAGeminiFolder() {
+        val account = AgentAccount(json("id" to "work", "agent" to "antigravity", "name" to "Work", "folder" to ""))
+        assertEquals(Agent.Antigravity, account.agent)
+        assertEquals("~/.gemini-work", account.suggestedFolder(emptyList()))
+        assertEquals("agy acp --login", account.signInCommand)
+        assertEquals("agy acp --login --gemini-dir ~/.gemini-work", account.copy(folder = "~/.gemini-work").signInCommand)
+        val server = { protocol: Int -> Server(json("id" to "s", "name" to "studio", "state" to "connected", "info" to mapOf("protocol" to protocol))) }
+        assertEquals(listOf(true, false), listOf(52, 51).map { server(it).signsIn(Agent.Antigravity) })
+    }
+
+    @Test
     fun reposRankByTheNameAfterTheOwnerFirst() {
         val repo = Repo("motileapp/motile", "The command center", false)
         assertEquals(0, repo.rank("mot"))

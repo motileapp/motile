@@ -10,8 +10,9 @@ use futures_util::StreamExt;
 use iroh::endpoint::{Connection, PathEvent, PathEventStream, RecvStream, SendStream, presets};
 use iroh::{Endpoint, SecretKey};
 use motile_protocol::frame::{read_frame, write_frame};
-use motile_protocol::gateway_wire::{GatewayReply, GatewayRequest};
+use motile_protocol::gateway_wire::{GatewayReply, GatewayRequest, Manage};
 use motile_protocol::identity::DeviceKey;
+use motile_protocol::wire::Agent;
 use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_ZSTD};
 
 use crate::access::{Access, Role};
@@ -115,6 +116,9 @@ async fn handle_stream(
 ) -> anyhow::Result<()> {
     let request: GatewayRequest = read_frame(&mut recv).await?.context("The stream ended before a request.")?;
     let reply = match (request, role) {
+        (request, _) if names_antigravity(&request) => {
+            GatewayReply::Error { message: crate::gateway::NOT_PROXIED.to_string() }
+        }
         (GatewayRequest::Http { thread, agent, method, path, headers, pin }, Role::Server) => {
             let incoming = Incoming { server: device, thread, agent, method, path, headers, pin, compressed };
             return upstream::serve(gateway, incoming, send, recv).await;
@@ -150,4 +154,16 @@ async fn handle_stream(
     write_frame(&mut send, &reply).await?;
     send.finish()?;
     Ok(())
+}
+
+fn names_antigravity(request: &GatewayRequest) -> bool {
+    let agent = match request {
+        GatewayRequest::Http { agent, .. }
+        | GatewayRequest::WebSocket { agent, .. }
+        | GatewayRequest::Pool { agent }
+        | GatewayRequest::UseReset { agent, .. }
+        | GatewayRequest::Manage { command: Manage::SignIn { agent } } => agent,
+        _ => return false,
+    };
+    *agent == Agent::Antigravity
 }

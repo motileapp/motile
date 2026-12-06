@@ -55,6 +55,7 @@ pub fn from_headers(agent: Agent, headers: &[(String, String)]) -> Option<Readin
                 )
             })
             .collect(),
+        Agent::Antigravity => return None,
     };
     (!windows.is_empty()).then_some(Reading { windows, resets: None, whole: false })
 }
@@ -195,6 +196,7 @@ pub fn limit_reached(agent: Agent, status: u16, headers: &[(String, String)], bo
     let said = match agent {
         Agent::Claude => number(headers, "anthropic-ratelimit-unified-reset"),
         Agent::Codex => body["error"]["resets_at"].as_f64(),
+        Agent::Antigravity => None,
     };
     let retry_after = number(headers, "retry-after").map(|seconds| now + seconds);
     Some(said.or(retry_after).filter(|until| *until > now).unwrap_or(now + REST_UNSAID))

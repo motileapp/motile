@@ -23,6 +23,7 @@ pub fn agent_name(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",
+        Agent::Antigravity => "Antigravity",
     }
 }
 
@@ -154,7 +155,7 @@ impl From<ServerView> for Server {
                 .map(|info| info.agents.into_iter().filter_map(|agent| Some((agent.agent, agent.version?))).collect())
                 .unwrap_or_default(),
             agent_accounts: if accounts.is_empty() {
-                AGENTS.into_iter().map(default_account).collect()
+                [Agent::Claude, Agent::Codex].into_iter().map(default_account).collect()
             } else {
                 accounts
             },
@@ -171,12 +172,12 @@ pub enum ComposerPickerPart {
 }
 
 /// Every agent, in the order they are offered.
-pub const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
+pub const AGENTS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Antigravity];
 
 /// The account a server from before accounts has for each agent.
 fn default_account(agent: Agent) -> AgentAccount {
     AgentAccount {
-        id: if agent == Agent::Claude { "claude" } else { "codex" }.into(),
+        id: agent_id(agent).into(),
         agent,
         name: "Default".into(),
         folder: String::new(),
@@ -186,6 +187,15 @@ fn default_account(agent: Agent) -> AgentAccount {
         plan: None,
         gateway: false,
         pin: None,
+    }
+}
+
+/// The agent as its CLI is named, and as a server from before accounts names its account.
+fn agent_id(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => "claude",
+        Agent::Codex => "codex",
+        Agent::Antigravity => "antigravity",
     }
 }
 
@@ -244,11 +254,15 @@ impl AgentAccountExt for AgentAccount {
     }
 
     fn folder_variable(&self) -> &'static str {
-        if self.agent == Agent::Claude { "CLAUDE_CONFIG_DIR" } else { "CODEX_HOME" }
+        match self.agent {
+            Agent::Claude => "CLAUDE_CONFIG_DIR",
+            Agent::Codex => "CODEX_HOME",
+            Agent::Antigravity => "GEMINI_HOME",
+        }
     }
 
     fn usual_folder(&self) -> &'static str {
-        if self.agent == Agent::Claude { "~/.claude" } else { "~/.codex" }
+        usual_folder(self.agent)
     }
 
     fn suggested_folder(&self, besides: &[AgentAccount]) -> String {
@@ -258,7 +272,10 @@ impl AgentAccountExt for AgentAccount {
         let name = self.name.to_lowercase();
         let words: Vec<&str> =
             name.split(|character: char| !character.is_ascii_alphanumeric()).filter(|word| !word.is_empty()).collect();
-        let agent = if self.agent == Agent::Claude { "claude" } else { "codex" };
+        let agent = match self.agent {
+            Agent::Antigravity => "gemini",
+            agent => agent_id(agent),
+        };
         let base = format!("~/.{agent}-{}", if words.is_empty() { "account".into() } else { words.join("-") });
         (1..)
             .map(|number| if number == 1 { base.clone() } else { format!("{base}-{number}") })
@@ -267,10 +284,25 @@ impl AgentAccountExt for AgentAccount {
     }
 
     fn sign_in_command(&self) -> String {
+        if self.agent == Agent::Antigravity {
+            if self.folder.is_empty() {
+                return "agy acp --login".into();
+            }
+            return format!("agy acp --login --gemini-dir {}", self.folder);
+        }
         let folder =
             if self.folder.is_empty() { String::new() } else { format!("{}={} ", self.folder_variable(), self.folder) };
         let login = if self.agent == Agent::Claude { "claude auth login" } else { "codex login" };
         format!("{folder}{login}")
+    }
+}
+
+/// The folder the agent's CLI keeps its sign-in in when the account has none.
+pub fn usual_folder(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => "~/.claude",
+        Agent::Codex => "~/.codex",
+        Agent::Antigravity => "~/.gemini",
     }
 }
 
@@ -377,9 +409,14 @@ impl Server {
         self.protocol_version >= 31
     }
 
-    /// Whether it signs the agent's accounts in for the client: Claude Code's, and Codex's later.
+    /// Whether it signs the agent's accounts in for the client: Claude Code's, then Codex's, then
+    /// Antigravity's.
     pub fn signs_in(&self, agent: Agent) -> bool {
-        if agent == Agent::Claude { self.signs_in_accounts() } else { self.protocol_version >= 42 }
+        match agent {
+            Agent::Claude => self.signs_in_accounts(),
+            Agent::Codex => self.protocol_version >= 42,
+            Agent::Antigravity => self.protocol_version >= 52,
+        }
     }
 
     /// Whether the server keeps where the user moves its threads in the sidebar.
@@ -1369,6 +1406,12 @@ mod tests {
         account.folder = "~/.codex-work".into();
         assert_eq!(account.sign_in_command(), "CODEX_HOME=~/.codex-work codex login");
         assert_eq!(new_account(Agent::Claude).sign_in_command(), "claude auth login");
+        let mut antigravity = new_account(Agent::Antigravity);
+        assert_eq!(antigravity.sign_in_command(), "agy acp --login");
+        antigravity.name = "Personal".into();
+        assert_eq!(antigravity.suggested_folder(&[]), "~/.gemini-personal");
+        antigravity.folder = "~/.gemini-personal".into();
+        assert_eq!(antigravity.sign_in_command(), "agy acp --login --gemini-dir ~/.gemini-personal");
     }
 
     #[test]

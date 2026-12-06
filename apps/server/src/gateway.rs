@@ -80,6 +80,7 @@ pub fn variables(agent: Agent, port: u16, token: &str) -> Vec<(String, String)> 
             ("ENABLE_PROMPT_CACHING_1H", "1".to_string()),
         ],
         Agent::Codex => vec![(CODEX_TOKEN_VARIABLE, token.to_string())],
+        Agent::Antigravity => vec![],
     };
     variables.into_iter().map(|(name, value)| (name.to_string(), value)).collect()
 }
@@ -89,6 +90,7 @@ pub fn token_variable(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "ANTHROPIC_AUTH_TOKEN",
         Agent::Codex => CODEX_TOKEN_VARIABLE,
+        Agent::Antigravity => unreachable!("Antigravity has no Gateway account"),
     }
 }
 

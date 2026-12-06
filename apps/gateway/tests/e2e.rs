@@ -1030,6 +1030,25 @@ async fn only_the_accounts_servers_send_traffic_and_only_its_clients_manage() {
 }
 
 #[tokio::test]
+async fn antigravity_is_never_signed_in_or_passed_through() {
+    let harness = Harness::start().await;
+    let server = harness.server().await;
+    let request = GatewayRequest::Http {
+        thread: "t1".into(),
+        agent: Agent::Antigravity,
+        method: "POST".into(),
+        path: "/v1/messages".into(),
+        headers: vec![],
+        pin: None,
+    };
+    let refused =
+        |reply: GatewayReply| matches!(reply, GatewayReply::Error { message } if message.contains("Antigravity"));
+    assert!(refused(ask(&server, &request).await));
+    assert!(refused(ask(&server, &GatewayRequest::Pool { agent: Agent::Antigravity }).await));
+    assert!(refused(harness.manage(Manage::SignIn { agent: Agent::Antigravity }).await));
+}
+
+#[tokio::test]
 async fn a_new_account_shows_its_limits_at_once() {
     let harness = Harness::start().await;
     let state = harness.sign_in_claude("alpha").await;

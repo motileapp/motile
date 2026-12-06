@@ -20,7 +20,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
@@ -65,9 +67,18 @@ import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
-val Agent.symbol: Symbol get() = if (this == Agent.Claude) Symbol.Claude else Symbol.OpenAI
+val Agent.symbol: Symbol
+    get() = when (this) {
+        Agent.Claude -> Symbol.Claude
+        Agent.Codex -> Symbol.OpenAI
+        Agent.Antigravity -> Symbol.Antigravity
+    }
 
-fun Agent.color(palette: Palette): Color = if (this == Agent.Claude) palette.claude else palette.openai
+fun Agent.color(palette: Palette): Color = when (this) {
+    Agent.Claude -> palette.claude
+    Agent.Codex -> palette.openai
+    Agent.Antigravity -> palette.antigravity
+}
 
 val Agent.color: Color
     @Composable @ReadOnlyComposable get() = color(LocalPalette.current)
@@ -80,9 +91,22 @@ fun LogoMark(path: Path, side: Float, color: Color, modifier: Modifier = Modifie
     }
 }
 
+/**
+ * The agent's logo in its colour, or `muted` of the way to the muted one. Antigravity's own colours can't be blended,
+ * so its logo fades in over its mark in the muted colour.
+ */
 @Composable
-fun AgentIcon(agent: Agent, modifier: Modifier = Modifier, size: IconSize = ControlSize.Regular.symbol, color: Color = agent.color) {
-    Icon(agent.symbol, size, modifier.semantics { contentDescription = agent.title }, color = color)
+fun AgentIcon(agent: Agent, modifier: Modifier = Modifier, size: IconSize = ControlSize.Regular.symbol, muted: Float = 0f) {
+    val mutedColor = LocalPalette.current.mutedStrongerForeground
+    val described = modifier.semantics { contentDescription = agent.title }
+    if (agent != Agent.Antigravity) {
+        Icon(agent.symbol, size, described, color = lerp(agent.color, mutedColor, muted))
+        return
+    }
+    Box(described) {
+        Icon(Symbol.AntigravityMark, size, color = mutedColor)
+        Icon(Symbol.Antigravity, size, Modifier.alpha(1f - muted))
+    }
 }
 
 /** Images read from files, each read once and off the main thread. SVGs are drawn by Coil's SVG decoder. */

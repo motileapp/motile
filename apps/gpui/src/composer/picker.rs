@@ -24,7 +24,7 @@ use crate::ui::{
 };
 
 const RAIL_WIDTH: f32 = 44.;
-const LIST_WIDTH: f32 = 232.;
+const LIST_WIDTH: f32 = 272.;
 const SETTINGS_WIDTH: f32 = 200.;
 const CHECK_GAP: f32 = 12.;
 const HEIGHT: f32 = 348.;

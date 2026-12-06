@@ -1,7 +1,8 @@
 //! The agents' accounts on this server. An agent's CLI keeps its sign-in in a folder, so each
-//! account is a folder: `CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME` for Codex, or none for
-//! the CLI's usual one. An agent's first account is its default. While the server's account has a
-//! gateway, each agent also has a Gateway account, which the server makes and keeps as it is.
+//! account is a folder: `CLAUDE_CONFIG_DIR` for Claude Code, `CODEX_HOME` for Codex,
+//! `GEMINI_HOME` for Antigravity, or none for the CLI's usual one. An agent's first account is its
+//! default. While the server's account has a gateway, Claude Code and Codex also have a Gateway
+//! account each, which the server makes and keeps as it is. Antigravity never has one.
 
 use std::path::{Path, PathBuf};
 
@@ -23,12 +24,16 @@ const SHARED: [&str; 9] =
 
 /// What the Gateway accounts are called.
 pub const GATEWAY_NAME: &str = "Gateway";
+/// The agents the gateway serves. Google allows Antigravity only through its own sign-in.
+pub const GATEWAY_AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
+pub const AGENTS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Antigravity];
 
 /// The id of the account a server starts with, in the CLI's usual folder.
 pub fn usual_id(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
+        Agent::Antigravity => "antigravity",
     }
 }
 
@@ -53,6 +58,7 @@ pub fn gateway_id(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "gateway-claude",
         Agent::Codex => "gateway-codex",
+        Agent::Antigravity => "gateway-antigravity",
     }
 }
 
@@ -93,7 +99,7 @@ pub fn with_gateway(mut accounts: Vec<AgentAccount>, gateway: Option<(&Path, &[G
         accounts.retain(|account| !account.gateway);
         return with_every_agent(accounts);
     };
-    let made: Vec<AgentAccount> = [Agent::Claude, Agent::Codex]
+    let made: Vec<AgentAccount> = GATEWAY_AGENTS
         .into_iter()
         .flat_map(|agent| {
             let pinned = pool.iter().filter(move |account| account.agent == agent);
@@ -124,7 +130,7 @@ pub fn without_signed_out_usual(mut accounts: Vec<AgentAccount>, signed_out: &[S
 
 /// The accounts kept in the settings, with the usual one for an agent that has none.
 pub fn with_every_agent(mut kept: Vec<AgentAccount>) -> Vec<AgentAccount> {
-    for agent in [Agent::Claude, Agent::Codex] {
+    for agent in AGENTS {
         if !kept.iter().any(|account| account.agent == agent) {
             kept.push(usual_account(agent));
         }
@@ -181,7 +187,7 @@ pub fn checked(mut account: AgentAccount, accounts: &[AgentAccount]) -> anyhow::
         bail!("Another {} account is called {}.", agent_name(account.agent), account.name);
     }
     if !account.folder.is_empty() && !account.folder.starts_with('/') && !account.folder.starts_with("~/") {
-        bail!("The folder has to be a full path, like ~/.claude-personal.");
+        bail!("The folder has to be a full path, like {}.", example_folder(account.agent));
     }
     if others.iter().any(|other| other.folder == account.folder) {
         let folder = if account.folder.is_empty() { "the usual folder" } else { &account.folder };
@@ -232,8 +238,7 @@ pub fn signing_in(mut account: AgentAccount, accounts: &[AgentAccount]) -> anyho
     }
     keep_sensitive_values(&mut account, existing)?;
     if !account.folder.is_empty() && !account.folder.starts_with('/') && !account.folder.starts_with("~/") {
-        let usual = if account.agent == Agent::Claude { "claude" } else { "codex" };
-        bail!("Give the account a full folder first, like ~/.{usual}-personal.");
+        bail!("Give the account a full folder first, like {}.", example_folder(account.agent));
     }
     Ok(account)
 }
@@ -242,6 +247,15 @@ pub fn agent_name(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",
+        Agent::Antigravity => "Antigravity",
+    }
+}
+
+fn example_folder(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => "~/.claude-personal",
+        Agent::Codex => "~/.codex-personal",
+        Agent::Antigravity => "~/.gemini-personal",
     }
 }
 
@@ -249,6 +263,7 @@ fn folder_variable(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "CLAUDE_CONFIG_DIR",
         Agent::Codex => "CODEX_HOME",
+        Agent::Antigravity => crate::agents::antigravity::FOLDER_VARIABLE,
     }
 }
 
@@ -287,6 +302,7 @@ fn usual_folder(agent: Agent, base: &Environment) -> PathBuf {
     match agent {
         Agent::Claude => home.join(".claude"),
         Agent::Codex => home.join(".codex"),
+        Agent::Antigravity => home.join(".gemini"),
     }
 }
 
@@ -380,9 +396,9 @@ mod tests {
     #[test]
     fn an_agent_without_an_account_gets_the_usual_one() {
         let personal = account("claude-personal", Agent::Claude, "Personal", "~/.claude-personal");
-        assert_eq!(ids(&with_every_agent(vec![personal.clone()])), ["claude-personal", "codex"]);
+        assert_eq!(ids(&with_every_agent(vec![personal.clone()])), ["claude-personal", "codex", "antigravity"]);
         assert_eq!(default_of(&with_every_agent(vec![personal]), Agent::Claude).id, "claude-personal");
-        assert_eq!(ids(&with_every_agent(vec![])), ["claude", "codex"]);
+        assert_eq!(ids(&with_every_agent(vec![])), ["claude", "codex", "antigravity"]);
     }
 
     #[test]
@@ -405,20 +421,20 @@ mod tests {
         let folder = Path::new("/data/gateway");
         let work = account("work", Agent::Claude, "Work", "~/.claude-work");
         let accounts = with_gateway(with_every_agent(vec![work]), Some((folder, &[])));
-        assert_eq!(ids(&accounts), ["work", "codex", "gateway-claude", "gateway-codex"]);
-        assert_eq!(accounts[2].folder, "/data/gateway/claude");
-        assert_eq!(accounts[3].folder, "/data/gateway/codex");
-        assert!(accounts[2].gateway && accounts[2].name == "Gateway");
+        assert_eq!(ids(&accounts), ["work", "codex", "antigravity", "gateway-claude", "gateway-codex"]);
+        assert_eq!(accounts[3].folder, "/data/gateway/claude");
+        assert_eq!(accounts[4].folder, "/data/gateway/codex");
+        assert!(accounts[3].gateway && accounts[3].name == "Gateway");
 
         let accounts = made_default(accounts, "gateway-codex").unwrap();
         assert_eq!(
             ids(&with_gateway(accounts.clone(), Some((folder, &[])))),
-            ["work", "gateway-codex", "codex", "gateway-claude"]
+            ["work", "gateway-codex", "codex", "antigravity", "gateway-claude"]
         );
-        assert_eq!(ids(&with_gateway(accounts, None)), ["work", "codex"]);
+        assert_eq!(ids(&with_gateway(accounts, None)), ["work", "codex", "antigravity"]);
 
         let only_gateway = vec![gateway_account(Agent::Claude, folder), gateway_account(Agent::Codex, folder)];
-        assert_eq!(ids(&with_gateway(only_gateway, None)), ["claude", "codex"]);
+        assert_eq!(ids(&with_gateway(only_gateway, None)), ["claude", "codex", "antigravity"]);
     }
 
     #[test]
@@ -446,6 +462,7 @@ mod tests {
             [
                 "claude",
                 "codex",
+                "antigravity",
                 "gateway-claude",
                 "gateway-claude:org-1",
                 "gateway-claude:org-2",
@@ -453,12 +470,12 @@ mod tests {
                 "gateway-codex:acct-1"
             ]
         );
-        let pinned = &accounts[3];
+        let pinned = &accounts[4];
         assert_eq!((pinned.name.as_str(), pinned.pin.as_deref(), pinned.gateway), ("org-1@b.c", Some("org-1"), true));
         assert_eq!(pinned.folder, "/data/gateway/claude", "it runs where the Gateway account does");
         assert_eq!(
             ids(&with_gateway(accounts, Some((folder, &pool[..1])))),
-            ["claude", "codex", "gateway-claude", "gateway-claude:org-1", "gateway-codex"]
+            ["claude", "codex", "antigravity", "gateway-claude", "gateway-claude:org-1", "gateway-codex"]
         );
     }
 
@@ -469,15 +486,15 @@ mod tests {
         let accounts = with_gateway(with_every_agent(vec![moved]), Some((folder, &[])));
         let signed_out = ["claude".to_string(), "codex".to_string()];
         let accounts = without_signed_out_usual(accounts, &signed_out);
-        assert_eq!(ids(&accounts), ["codex", "gateway-claude", "gateway-codex"]);
+        assert_eq!(ids(&accounts), ["codex", "antigravity", "gateway-claude", "gateway-codex"]);
         assert_eq!(default_of(&accounts, Agent::Claude).id, "gateway-claude");
-        assert_eq!(ids(&with_gateway(accounts, None)), ["codex", "claude"]);
+        assert_eq!(ids(&with_gateway(accounts, None)), ["codex", "antigravity", "claude"]);
     }
 
     #[test]
     fn a_gateway_account_is_never_changed_signed_in_or_made_by_a_client() {
         let accounts = with_gateway(with_every_agent(vec![]), Some((Path::new("/data/gateway"), &[])));
-        let mut renamed = accounts[2].clone();
+        let mut renamed = accounts[3].clone();
         renamed.name = "Mine".into();
         assert!(checked(renamed.clone(), &accounts).is_err());
         renamed.gateway = false;

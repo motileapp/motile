@@ -1,5 +1,6 @@
 //! Asking an agent's CLI what it knows without running a turn: Claude Code answers control
-//! requests and `codex app-server` JSON-RPC requests, one JSON object a line. Neither spends tokens.
+//! requests, `codex app-server` and `agy acp` JSON-RPC requests, one JSON object a line. None of
+//! them spends tokens.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -8,8 +9,8 @@ use std::time::Duration;
 
 use motile_protocol::wire::Agent;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use super::environment::Environment;
 
@@ -73,6 +74,61 @@ pub async fn codex(environment: &Environment, requests: &[(&str, Value)]) -> any
         Some((id.to_string(), answer))
     })
     .await
+}
+
+/// `agy acp`, asked one request at a time once it has signed in with the account's Google sign-in.
+pub struct Acp {
+    _child: Child,
+    stdin: ChildStdin,
+    lines: Lines<BufReader<ChildStdout>>,
+    asked: u64,
+}
+
+impl Acp {
+    /// Starts it and signs it in, with what `authenticate` answered.
+    pub async fn signed_in(environment: &Environment) -> anyhow::Result<(Self, Value)> {
+        let executable =
+            environment.executable(Agent::Antigravity).ok_or_else(|| anyhow::anyhow!("It isn't installed."))?;
+        let mut command = Command::new(executable);
+        command.arg("acp");
+        super::antigravity::prepare(&mut command, environment);
+        let mut child = command
+            .current_dir(std::env::temp_dir())
+            .env_clear()
+            .envs(&environment.variables)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()?;
+        let stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
+        let stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no stdout"))?;
+        let mut acp = Self { _child: child, stdin, lines: BufReader::new(stdout).lines(), asked: 0 };
+        acp.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {}})).await?;
+        let signed_in = acp.ask("authenticate", json!({"methodId": "oauth-personal"})).await?;
+        Ok((acp, signed_in))
+    }
+
+    pub async fn ask(&mut self, method: &str, params: Value) -> anyhow::Result<Value> {
+        self.asked += 1;
+        let id = self.asked;
+        let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        self.stdin.write_all(format!("{request}\n").as_bytes()).await?;
+        let answer = async {
+            loop {
+                let Some(line) = self.lines.next_line().await? else { anyhow::bail!("It stopped before it answered.") };
+                let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+                if message["id"] != id {
+                    continue;
+                }
+                if let Some(error) = message["error"]["message"].as_str() {
+                    anyhow::bail!("{error}");
+                }
+                return Ok(message["result"].clone());
+            }
+        };
+        tokio::time::timeout(ANSWER_WITHIN, answer).await.map_err(|_| anyhow::anyhow!("It didn't answer in time."))?
+    }
 }
 
 /// Writes `requests` to the agent's CLI and gathers what `answer` picks out of its lines, until

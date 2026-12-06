@@ -14,6 +14,7 @@ use crate::service;
 
 const CLAUDE_INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 const CODEX_INSTALL: &str = "curl -fsSL https://chatgpt.com/codex/install.sh | sh";
+const ANTIGRAVITY_INSTALL: &str = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 
 pub struct Options {
     pub token: Option<String>,
@@ -49,16 +50,18 @@ async fn ensure_agents(assume_defaults: bool) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    println!("Neither Claude Code nor Codex is installed on this machine. Motile needs at least one.");
+    println!("No agent is installed on this machine: Claude Code, Codex or Antigravity. Motile needs at least one.");
     if assume_defaults {
-        println!("Install one, then sign in to it:\n  {CLAUDE_INSTALL}\n  {CODEX_INSTALL}");
+        println!("Install one, then sign in to it:\n  {CLAUDE_INSTALL}\n  {CODEX_INSTALL}\n  {ANTIGRAVITY_INSTALL}");
         return Ok(());
     }
-    let choice = ask("Install [1] Claude Code, [2] Codex, [3] both, or [s]kip? [1] ")?;
+    let choice =
+        ask("Install [1] Claude Code, [2] Codex, [3] Antigravity, [4] Claude Code and Codex, or [s]kip? [1] ")?;
     let agents: &[Agent] = match choice.trim().to_lowercase().as_str() {
         "" | "1" => &[Agent::Claude],
         "2" => &[Agent::Codex],
-        "3" => &[Agent::Claude, Agent::Codex],
+        "3" => &[Agent::Antigravity],
+        "4" => &[Agent::Claude, Agent::Codex],
         _ => &[],
     };
     for agent in agents {
@@ -74,6 +77,7 @@ fn install_agent(agent: Agent) -> anyhow::Result<()> {
     let (script, sign_in) = match agent {
         Agent::Claude => (CLAUDE_INSTALL, "claude"),
         Agent::Codex => (CODEX_INSTALL, "codex login"),
+        Agent::Antigravity => (ANTIGRAVITY_INSTALL, "agy acp --login"),
     };
     println!("\nInstalling {}…", agent_name(agent));
     let status = Command::new("sh")
@@ -126,8 +130,5 @@ async fn enroll(data_dir: &DataDir, options: &Options) -> anyhow::Result<()> {
 }
 
 fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Claude => "Claude Code",
-        Agent::Codex => "Codex",
-    }
+    crate::agent_accounts::agent_name(agent)
 }
