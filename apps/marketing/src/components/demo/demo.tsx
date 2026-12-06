@@ -265,8 +265,8 @@ function GitButton() {
         <GitCommitHorizontalIcon className="size-3.5" />
         Commit
       </span>
-      <span className="flex h-full items-center justify-center border-l border-border px-[11px] text-muted-foreground hover:bg-background-accent hover:text-foreground">
-        <MenuChevron />
+      <span className="flex h-full items-center justify-center border-l border-border px-[11px] hover:bg-background-accent">
+        <MenuChevron className="text-foreground" />
       </span>
     </span>
   )
