@@ -875,7 +875,8 @@ impl SettingsPage {
             let start_sign_in = self.edit_account(server, account.clone(), true, cx);
             let sign_in = account.needs_sign_in().then(|| {
                 let start = start_sign_in.clone();
-                large(("account-sign-in", index * 1000 + place), "Sign In").on_click(move |_, window, cx| start(window, cx))
+                large(("account-sign-in", index * 1000 + place), "Sign In")
+                    .on_click(move |_, window, cx| start(window, cx))
             });
             let is_default = server.is_default_account(account);
             let make_default = (!is_default).then(|| self.make_default(server, account));
@@ -933,7 +934,8 @@ impl SettingsPage {
             let (store, server, account) = (store.clone(), server.clone(), account.clone());
             let _ = page.update(cx, |page, cx| {
                 let closing = cx.weak_entity();
-                page.account = Some(cx.new(|cx| AccountSheet::new(store, server, account, signs_in, closing, window, cx)));
+                page.account =
+                    Some(cx.new(|cx| AccountSheet::new(store, server, account, signs_in, closing, window, cx)));
                 cx.notify();
             });
         })
