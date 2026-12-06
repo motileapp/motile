@@ -315,7 +315,7 @@ impl Server {
     pub const QUEUED_UPDATES_PROTOCOL: u32 = 50;
 
     pub const AVAILABILITY_CAPTION: &str =
-        "A server that is sometimes off shows as off while it can't be reached, instead of as an error.";
+        "A server that is sometimes on shows as off while it can't be reached, with its threads as they last were.";
 
     pub fn connected(&self) -> bool {
         self.state == State::Connected
@@ -352,7 +352,7 @@ impl Server {
     }
 
     pub fn availability_label(&self) -> &'static str {
-        if self.sometimes_off { "Sometimes Off" } else { "Always On" }
+        if self.sometimes_off { "Sometimes On" } else { "Always On" }
     }
 
     /// The colour of the server's state while it can't be reached, which a connecting server

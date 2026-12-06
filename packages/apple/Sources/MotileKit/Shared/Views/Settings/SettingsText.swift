@@ -28,12 +28,12 @@ extension Server {
     static let queuedUpdatesProtocol = 50
 
     var availabilityLabel: String {
-        sometimesOff ? "Sometimes Off" : "Always On"
+        sometimesOff ? "Sometimes On" : "Always On"
     }
 
     static let autoUpdateCaption = "A server installs each new release as it comes out, and restarts once no agent works there."
 
-    static let availabilityCaption = "A server that is sometimes off shows as off while it can't be reached, instead of as an error."
+    static let availabilityCaption = "A server that is sometimes on shows as off while it can't be reached, with its threads as they last were."
 
     /// The word or two in the chip by its name.
     var statusLabel: String {
