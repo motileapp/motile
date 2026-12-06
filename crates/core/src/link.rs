@@ -11,16 +11,18 @@ use std::time::{Duration, SystemTime};
 use futures_lite::StreamExt;
 use iroh::endpoint::PathEvent;
 use iroh::{Endpoint, TransportAddr};
+use motile_protocol::PROTOCOL_VERSION;
 use motile_protocol::alerts::Alert;
 use motile_protocol::screen::{Packet, ScreenInput, read_packet};
 use motile_protocol::terminal::{TerminalInput, TerminalUpdate};
 use motile_protocol::wire::{ClientInfo, FileKind, GitStage, Item, MachineStats, Message, Request, RestartWhen};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::AbortHandle;
 
 use crate::away::Away;
 use crate::connection::{Closed, Connection, NOT_CONNECTED, PathKind, ServerAddr, lost, offline};
+use crate::releases::is_older;
 
 const RETRY_DELAYS: [Duration; 4] =
     [Duration::from_millis(300), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5)];
@@ -80,6 +82,16 @@ pub enum State {
     Refused,
     /// A server that is sometimes off can't be reached, which is nothing to warn about.
     Off,
+    /// The server runs a newer Motile than this client can read: the client has to be updated.
+    ClientOutdated,
+    /// The server runs an older Motile than this client can read: the server has to be updated.
+    ServerOutdated,
+}
+
+impl State {
+    pub fn is_outdated(self) -> bool {
+        matches!(self, State::ClientOutdated | State::ServerOutdated)
+    }
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
@@ -190,6 +202,14 @@ impl Link {
         });
     }
 
+    fn client_version(&self) -> Option<String> {
+        self.client
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_ref()
+            .map(|client| client.version.clone())
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -254,7 +274,8 @@ impl Link {
     /// Dials again at once, cutting short a dial that may wait for a machine that was off, unless
     /// there is a connection. For when the server has said it is back.
     pub fn dial_now(&self) {
-        if self.lock().status.state != State::Connected {
+        let state = self.lock().status.state;
+        if state != State::Connected && !state.is_outdated() {
             self.restart.notify_one();
         }
     }
@@ -381,7 +402,8 @@ impl Link {
         self.attach(&connection);
         let welcomed = async {
             tokio::time::sleep(WELCOME_TIMEOUT).await;
-            if self.status().state == State::Connected {
+            let state = self.status().state;
+            if state == State::Connected || state.is_outdated() {
                 std::future::pending::<()>().await;
             }
         };
@@ -453,12 +475,26 @@ impl Link {
         // The stream ends when the client fell behind; following again starts from a fresh list.
         while let Ok(mut follow) = connection.follow(&Request::Subscribe).await {
             loop {
-                let message = match follow.next().await {
-                    Ok(Some(message)) => message,
+                let body = match follow.next_body().await {
+                    Ok(Some(body)) => body,
                     Ok(None) => break,
                     Err(error) => {
                         tracing::warn!(server = self.server_id, "the thread list stopped: {error:#}");
                         break;
+                    }
+                };
+                let message = match serde_json::from_slice::<Message>(&body) {
+                    Ok(message) => message,
+                    Err(error) => {
+                        let Some(outdated) = outdated(&body, self.client_version().as_deref()) else {
+                            tracing::warn!(server = self.server_id, "the thread list stopped: {error:#}");
+                            break;
+                        };
+                        tracing::warn!(server = self.server_id, state = ?outdated.state, "can't read the server: {error}");
+                        self.update_status(|status| *status = outdated);
+                        // Nothing more can be read until one of them is updated. The connection
+                        // stays, for the server's update.
+                        return std::future::pending().await;
                     }
                 };
                 let welcomed = matches!(message, Message::Welcome { .. });
@@ -508,6 +544,9 @@ impl Link {
 
     async fn follow_thread(self: Arc<Self>, connection: Connection, thread_id: String) {
         loop {
+            if self.status().state.is_outdated() {
+                return;
+            }
             let Some(since) = self.lock().open.get(&thread_id).map(|open| open.synced) else { return };
             let request = Request::Open { thread_id: thread_id.clone(), since };
             let Ok(mut follow) = connection.follow(&request).await else { return };
@@ -797,6 +836,40 @@ impl Link {
     }
 }
 
+/// As much of a welcome as says which Motile the server runs, read from one the client can't read.
+#[derive(Deserialize)]
+struct Peek {
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(alias = "host")]
+    server: Option<PeekServer>,
+}
+
+#[derive(Deserialize)]
+struct PeekServer {
+    #[serde(default)]
+    version: String,
+    protocol: u32,
+}
+
+/// Which of the two has to be updated, when the client couldn't read the server's welcome `body`
+/// because one of them is behind the other.
+fn outdated(body: &[u8], client_version: Option<&str>) -> Option<Status> {
+    let peek: Peek = serde_json::from_slice(body).ok()?;
+    let server = peek.server.filter(|_| peek.kind == "welcome")?;
+    let client_behind = if server.protocol != PROTOCOL_VERSION {
+        server.protocol > PROTOCOL_VERSION
+    } else {
+        let client = client_version.filter(|client| *client != server.version)?;
+        is_older(client, &server.version)
+    };
+    let (state, error) = match client_behind {
+        true => (State::ClientOutdated, "This server is newer than this app. Update the app to connect."),
+        false => (State::ServerOutdated, "This server is older than this app. Update the server to connect."),
+    };
+    Some(Status { state, error: Some(error.to_string()), ..Status::default() })
+}
+
 #[cfg(test)]
 mod tests {
     use motile_protocol::ALPN;
@@ -954,6 +1027,84 @@ mod tests {
         }
         assert!(said.iter().all(|status| status.error.is_none() && status.state != State::Disconnected), "{said:?}");
         link.shutdown();
+    }
+
+    /// A server that answers the thread list with `welcome`, and never answers anything else.
+    async fn server_that_welcomes(welcome: serde_json::Value) -> (Endpoint, ServerAddr) {
+        let endpoint =
+            Endpoint::builder(iroh::endpoint::presets::Minimal).alpns(vec![ALPN.to_vec()]).bind().await.unwrap();
+        let accepting = endpoint.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = accepting.accept().await {
+                let Ok(connection) = incoming.await else { continue };
+                let welcome = welcome.clone();
+                tokio::spawn(async move {
+                    let mut streams = Vec::new();
+                    while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                        let request: Option<Request> = motile_protocol::frame::read_frame(&mut recv).await.unwrap();
+                        if request == Some(Request::Subscribe) {
+                            motile_protocol::frame::write_frame(&mut send, &welcome).await.unwrap();
+                        }
+                        streams.push((send, recv));
+                    }
+                });
+            }
+        });
+        let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+        let address = format!("{}@127.0.0.1:{port}", endpoint.id()).parse().unwrap();
+        (endpoint, address)
+    }
+
+    fn welcome(version: &str, protocol: u32, agent: &str) -> serde_json::Value {
+        serde_json::json!({
+            "type": "welcome", "projects": [],
+            "server": {"version": version, "protocol": protocol, "hostname": "studio", "home": "/", "agents": [], "models": []},
+            "threads": [{
+                "id": "t", "title": "", "project_id": "p", "cwd": "/", "agent": agent, "model": null, "effort": null,
+                "access": "full", "created_at": 1.0, "updated_at": 1.0, "done_at": null, "running": false,
+                "needs_approval": false, "turn_ended_at": null, "rev": 1,
+            }],
+        })
+    }
+
+    #[tokio::test]
+    async fn a_server_too_new_to_read_says_the_client_needs_an_update_and_stays_connected() {
+        let (_server, address) = server_that_welcomes(welcome("9.0.0", PROTOCOL_VERSION + 1, "hal")).await;
+        let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
+        let (events, _heard) = mpsc::unbounded_channel();
+        let link = Link::connect(endpoint, address, Away::new(), events, false);
+
+        let outdated = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let status = link.status();
+                if status.state != State::Connecting {
+                    return status;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the link kept connecting");
+
+        assert_eq!(outdated.state, State::ClientOutdated);
+        assert_eq!(outdated.error.as_deref(), Some("This server is newer than this app. Update the app to connect."));
+        assert!(link.connection().await.is_ok(), "the connection was let go");
+        link.shutdown();
+    }
+
+    #[test]
+    fn an_unreadable_welcome_says_which_side_is_behind() {
+        let body = |version: &str, protocol: u32| serde_json::to_vec(&welcome(version, protocol, "hal")).unwrap();
+        let state = |body: Vec<u8>, client: Option<&str>| outdated(&body, client).map(|status| status.state);
+
+        assert_eq!(state(body("2.0.0", PROTOCOL_VERSION + 1), Some("1.0.0")), Some(State::ClientOutdated));
+        assert_eq!(state(body("2.0.0", PROTOCOL_VERSION - 1), Some("3.0.0")), Some(State::ServerOutdated));
+        assert_eq!(state(body("1.0.10", PROTOCOL_VERSION), Some("1.0.9")), Some(State::ClientOutdated));
+        assert_eq!(state(body("1.0.9", PROTOCOL_VERSION), Some("1.0.10")), Some(State::ServerOutdated));
+        assert_eq!(state(body("1.0.9", PROTOCOL_VERSION), Some("1.0.9")), None, "neither is behind");
+        assert_eq!(state(body("1.0.9", PROTOCOL_VERSION), None), None, "the client's version isn't known");
+        let other = serde_json::to_vec(&serde_json::json!({"type": "thread_upsert", "thread": {}})).unwrap();
+        assert_eq!(state(other, Some("1.0.0")), None, "only a welcome says which program the server runs");
     }
 
     #[tokio::test]

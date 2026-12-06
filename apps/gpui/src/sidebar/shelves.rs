@@ -215,6 +215,8 @@ fn server_detail(server: &Server) -> String {
         State::Disconnected => "Offline".into(),
         State::Refused => "Refused".into(),
         State::Off => server.off_label(),
+        State::ClientOutdated => "App outdated".into(),
+        State::ServerOutdated => "Outdated".into(),
     }
 }
 
@@ -255,7 +257,7 @@ fn reach(servers: &[Server]) -> String {
     [path, slowest].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-/// The worst state among the servers: one out of reach, then one connecting. One that is sometimes off
+/// The worst state among the servers: one out of reach, then one that needs an update, then one connecting. One that is sometimes off
 /// counts only when it refuses this device: being off or on its way back is no outage.
 fn worst_tint(servers: &[Server], cx: &App) -> Hsla {
     let c = colors(cx);
@@ -263,6 +265,9 @@ fn worst_tint(servers: &[Server], cx: &App) -> Hsla {
         servers.iter().filter(|server| !server.sometimes_off || server.state == State::Refused).collect();
     if counted.iter().any(|server| matches!(server.state, State::Disconnected | State::Refused)) {
         return c.destructive;
+    }
+    if servers.iter().any(Server::is_incompatible) {
+        return c.warning;
     }
     if counted.iter().any(|server| server.state == State::Connecting) {
         return c.pending;

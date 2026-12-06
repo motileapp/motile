@@ -259,6 +259,7 @@ val Server.stateTint: Color?
         Server.State.Connected -> null
         Server.State.Connecting -> LocalPalette.current.pending
         Server.State.Disconnected, Server.State.Refused -> LocalPalette.current.destructive
+        Server.State.ClientOutdated, Server.State.ServerOutdated -> LocalPalette.current.warning
         Server.State.Off -> LocalPalette.current.mutedForeground
     }
 

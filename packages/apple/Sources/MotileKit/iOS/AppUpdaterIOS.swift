@@ -18,6 +18,12 @@ final class AppUpdater {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lastCheck: Date?
 
+    /// Opens TestFlight, which updates the client.
+    func update() {
+        guard let testFlight = URL(string: "itms-beta://") else { return }
+        Platform.open(testFlight)
+    }
+
     /// Looks for a new release now and every few minutes.
     func start() {
         check()

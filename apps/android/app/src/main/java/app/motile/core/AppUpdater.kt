@@ -57,6 +57,8 @@ class AppUpdater {
     @Volatile
     private var downloading: String? = null
     private var lastCheck: Long? = null
+    /** The user asked for the update before it was found: it installs once it is. */
+    private var installWhenFound = false
 
     /** Looks for a new release now and every few minutes. */
     fun start() {
@@ -99,6 +101,8 @@ class AppUpdater {
 
     private fun found(version: String?, asked: Boolean) {
         if (asked) checking = false
+        val installs = installWhenFound
+        installWhenFound = false
         if (version == null) {
             if (asked) state = State.Failed("GitHub couldn’t be reached to look for a new version.")
             return
@@ -106,7 +110,10 @@ class AppUpdater {
         latest = version
         onFound?.invoke(asked)
         when {
-            Version.isOlder(current, version) -> state = State.Available(version)
+            Version.isOlder(current, version) -> {
+                state = State.Available(version)
+                if (installs) install()
+            }
             asked -> {
                 state = State.UpToDate
                 main.postDelayed({ if (state == State.UpToDate) state = State.Idle }, 4000)
@@ -146,6 +153,18 @@ class AppUpdater {
     fun allowInstalling() {
         val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${Platform.context.packageName}".toUri())
         Platform.context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Installs the newest release, looking for it first if it isn't known. */
+    fun update() {
+        when (state) {
+            is State.Available -> install()
+            is State.Downloading, is State.Installing -> return
+            else -> {
+                installWhenFound = true
+                check(asked = true)
+            }
+        }
     }
 
     fun install() {

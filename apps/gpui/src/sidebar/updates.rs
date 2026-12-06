@@ -3,6 +3,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use motile_core::link::State;
 use motile_protocol::wire::RestartWhen;
 
 use crate::models::{Server, ServerUpdate};
@@ -386,6 +387,20 @@ impl RenderOnce for ServerUpdateStatus {
                 .surface(self.surface)
                 .margin(beside(margin.left, margin.right))
                 .on_click(move |_, window, cx| queue(window, cx))
+                .into_any_element();
+        }
+        if server.state == State::ClientOutdated {
+            let store = self.store.clone();
+            let mut button = ActionButton::new(id("update-app"), "Update App");
+            if let Some(error) = server.error.clone() {
+                button = button.help(error);
+            }
+            return button
+                .variant(self.variant)
+                .size(self.size)
+                .surface(self.surface)
+                .margin(beside(margin.left, margin.right))
+                .on_click(move |_, _, cx| store.update(cx, |store, cx| store.updater.update(cx)))
                 .into_any_element();
         }
         if !store.is_outdated(server) {

@@ -49,6 +49,9 @@ fun RowScope.ServerSummary(server: Server) {
             if (server.state == Server.State.Refused) {
                 Text("It no longer accepts this ${Platform.device}", size = NOTE_TEXT, color = palette.mutedForeground)
             }
+            server.error?.takeIf { server.isIncompatible }?.let {
+                Text(it, size = NOTE_TEXT, color = palette.mutedForeground)
+            }
             server.machine?.let { machine ->
                 Facts {
                     Fact(machine.os) { MutedMark(machine.mark?.symbol ?: Symbol.Monitor) }

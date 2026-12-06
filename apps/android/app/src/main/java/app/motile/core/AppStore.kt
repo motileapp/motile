@@ -957,6 +957,7 @@ class AppStore(private val context: Context) {
     private fun apply(all: List<Server>) {
         val composerWasConnected = composerServer?.state == Server.State.Connected
         val wereConnected = this.servers.filter { it.state == Server.State.Connected }.map { it.id }.toSet()
+        val wereIncompatible = this.servers.filter { it.isIncompatible }.map { it.id }.toSet()
         val servers = all.filter { !it.removed }
         if (this.servers != servers) this.servers = servers
         val removed = all.filter { it.removed }
@@ -981,10 +982,19 @@ class AppStore(private val context: Context) {
             if (update.restarting && server.version != update.from) serverUpdates.remove(server.id)
         }
         showServerUpdates()
+        showIncompatible(servers.filter { it.isIncompatible && it.id !in wereIncompatible })
         showOutages(servers)
         ensureDraftProject()
         // The server has arrived; the install command has done its job.
         if (showsAddServer && servers.size > addServerCount) showsAddServer = false
+    }
+
+    /** Opens the sidebar's servers on one that can't connect until it or this client is updated, and looks for the client's update at once. */
+    private fun showIncompatible(servers: List<Server>) {
+        if (servers.isEmpty()) return
+        Preferences.set("sidebar.serversExpanded", true)
+        serversExpandedRequests += 1
+        if (servers.any { it.state == Server.State.ClientOutdated }) updater.check()
     }
 
     /** Says a server can't be reached until it is back, unless the user closed it for this outage. A git toast that waits or failed stays. */
@@ -996,11 +1006,15 @@ class AppStore(private val context: Context) {
                 continue
             }
             val error = server.error ?: continue
-            if (server.state != Server.State.Disconnected && server.state != Server.State.Refused) continue
+            if (server.state != Server.State.Disconnected && server.state != Server.State.Refused && !server.isIncompatible) continue
             if (server.id in dismissedOutages) continue
             val current = toast
             if (current != null && current.serverID != server.id && (current.failed || current.pending)) continue
-            val title = "Couldn't reach ${server.shortName}"
+            val title = when (server.state) {
+                Server.State.ClientOutdated -> "Update the app to reach ${server.shortName}"
+                Server.State.ServerOutdated -> "Update ${server.shortName} to reach it"
+                else -> "Couldn't reach ${server.shortName}"
+            }
             if (current?.serverID == server.id && current.title == title && current.description == error) continue
             toast = Toast(serverID = server.id, title = title, description = error, failed = true)
         }
@@ -1888,8 +1902,9 @@ class AppStore(private val context: Context) {
         if (servers.size != addServerCount) enrollToken = null
     }
 
-    /** Whether the server runs an older version than the newest release. */
-    fun isOutdated(server: Server): Boolean = server.state == Server.State.Connected && Version.isOlder(server.version, updater.latest)
+    /** Whether the server runs an older version than the newest release, or one this client can't read. */
+    fun isOutdated(server: Server): Boolean =
+        server.state == Server.State.ServerOutdated || server.state == Server.State.Connected && Version.isOlder(server.version, updater.latest)
 
     /** Tells the servers that update themselves of the newest release, so they install it now. */
     private fun tellServersOfRelease() {

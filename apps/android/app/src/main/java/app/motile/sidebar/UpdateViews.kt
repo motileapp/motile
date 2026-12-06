@@ -93,6 +93,9 @@ fun ServerUpdateStatus(
             }
             ActionButton("Update", help = help, variant = variant, size = size) { store.update(server) }
         }
+        server.state == Server.State.ClientOutdated -> ActionButton("Update App", help = server.error, variant = variant, size = size) {
+            store.updater.update()
+        }
         else -> otherwise()
     }
 }
