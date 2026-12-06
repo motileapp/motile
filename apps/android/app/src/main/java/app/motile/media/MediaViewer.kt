@@ -4,6 +4,8 @@ import kotlinx.coroutines.CoroutineStart
 import app.motile.core.AppStore
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.EaseInOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.geometry.Rect
@@ -46,6 +48,8 @@ import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
@@ -203,6 +207,12 @@ private object Viewer {
     val edgeGap = 16.dp
     /** How the picture flies out of its thumbnail and back into it: about a quarter of a second. */
     val flight = spring<Float>(dampingRatio = 0.9f, stiffness = 700f)
+    /** How the buttons slide off their edge and fade as a tap hides them, as Telegram's do. */
+    val slide = tween<IntOffset>(400, easing = CubicBezierEasing(0.38f, 0.7f, 0.125f, 1f))
+    val topFade = tween<Float>(300, easing = EaseInOut)
+    val bottomFade = tween<Float>(200, easing = EaseInOut)
+    /** How long after a tap lifts another may land to make it a double tap, as in Telegram's gallery. */
+    const val QUICK_TAP_MS = 160L
     /** How long the black takes to fade in, and out as the viewer closes. */
     const val FADE_IN = 250
     const val FADE_OUT = 200
@@ -557,8 +567,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
             val chromePalette = LocalPalette.current
             AnimatedVisibility(
                 buttonsShown, Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = min(buttonsOpacity, black.value) },
-                enter = fadeIn(tween(300)) + slideInVertically(spring()) { -it * 2 },
-                exit = fadeOut(tween(300)) + slideOutVertically(spring()) { -it * 2 },
+                enter = fadeIn(Viewer.topFade) + slideInVertically(Viewer.slide) { -it },
+                exit = fadeOut(Viewer.topFade) + slideOutVertically(Viewer.slide) { -it },
             ) {
                 Box(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).padding(start = 16.dp, end = 16.dp, top = Viewer.barGap)) {
                     val session = markup
@@ -597,8 +607,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
             val file = files[page]
             AnimatedVisibility(
                 buttonsShown && file != null && markup == null, Modifier.align(Alignment.BottomEnd).graphicsLayer { alpha = min(buttonsOpacity, black.value) },
-                enter = fadeIn(tween(300)) + slideInVertically(spring()) { it },
-                exit = fadeOut(tween(300)) + slideOutVertically(spring()) { it },
+                enter = fadeIn(Viewer.bottomFade) + slideInVertically(Viewer.slide) { it },
+                exit = fadeOut(Viewer.bottomFade) + slideOutVertically(Viewer.slide) { it },
             ) {
                 val shown = file ?: return@AnimatedVisibility
                 Row(
@@ -1067,9 +1077,9 @@ private fun ZoomableImage(image: ImageBitmap, svgSize: Pair<Float, Float>?, pixe
     val gestures = if (markup == null) {
         Modifier
             .pointerInput(image) {
-                detectTapGestures(
+                detectQuickTaps(
+                    onTap = tapped,
                     onDoubleTap = { point -> framing.zoom(if (framing.fitted) framing.fit * 2.5f else framing.fit, point) },
-                    onTap = { tapped() },
                 )
             }
             .pointerInput(image) {
@@ -1143,6 +1153,17 @@ private fun ZoomableImage(image: ImageBitmap, svgSize: Pair<Float, Float>?, pixe
 }
 
 /** The marks of an image being marked up, painted from the session's scene over the picture where `framing` puts it. */
+/** A tap, told as soon as no other has landed 160 ms after it lifts, as in Telegram's gallery, rather than once the system's double tap timeout has passed. */
+private suspend fun PointerInputScope.detectQuickTaps(onTap: () -> Unit, onDoubleTap: (Offset) -> Unit) = awaitEachGesture {
+    awaitFirstDown().consume()
+    waitForUpOrCancellation()?.consume() ?: return@awaitEachGesture
+    val second = withTimeoutOrNull(Viewer.QUICK_TAP_MS) { awaitFirstDown() } ?: return@awaitEachGesture onTap()
+    second.consume()
+    val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+    up.consume()
+    onDoubleTap(up.position)
+}
+
 @Composable
 private fun MarkupCanvas(session: MarkupSession, image: ImageBitmap, framing: Framing, modifier: Modifier) {
     val context = LocalContext.current
