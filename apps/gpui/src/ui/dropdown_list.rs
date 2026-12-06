@@ -20,7 +20,9 @@ pub const TEXT_SIZE: TextSize = TextSize::Sm;
 pub const SYMBOL: IconSize = IconSize::Md;
 pub const CHECK: IconSize = IconSize::Sm;
 /// The room above and below a row with a line under its title.
-pub const DETAIL_PADDING: f32 = 6.;
+pub const DETAIL_PADDING: f32 = 8.;
+/// How tall a row's title line is, which its icon stands beside.
+pub const TITLE_LINE: f32 = TEXT_SIZE.points() * crate::theme::LINE_HEIGHT;
 /// The search over the list stands where a row would, its symbol over the rows' symbols.
 pub const SEARCH_HEIGHT: f32 = ROW_HEIGHT + 2. * PADDING;
 pub const SEARCH_PADDING: f32 = PADDING + ROW_PADDING;
