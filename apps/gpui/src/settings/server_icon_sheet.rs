@@ -53,7 +53,7 @@ impl Render for ServerIconSheet {
             let tile = OptionCard::new(("server-icon", index), *label, *icon == shown)
                 .symbol(icon)
                 .surface(Surface::Popover)
-                .when(*icon == detected, |tile| tile.detail("Detected"));
+                .when(*icon == detected, |tile| tile.mark("search-check", c.success, "Detected"));
             let sheet = cx.weak_entity();
             let icon = *icon;
             tile.on_press(move |_, cx| {

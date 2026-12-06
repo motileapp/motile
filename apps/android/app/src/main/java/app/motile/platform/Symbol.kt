@@ -171,6 +171,7 @@ enum class Symbol(val character: String?) {
     ScrollText("\uE45F"),
     Scissors("\uE14E"),
     Search("\uE151"),
+    SearchCheck("\uE4AA"),
     Server("\uE153"),
     Settings("\uE154"),
     Share("\uE155"),

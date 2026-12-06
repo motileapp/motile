@@ -33,7 +33,7 @@ struct ServerIconSheet: View {
                     .padding(.top, 4)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.gap), count: 5), spacing: Self.gap) {
                     ForEach(ServerIcon.allCases) { icon in
-                        IconOption(title: icon.label, symbol: icon.symbol, detail: detail(icon, of: server), selected: icon == (picked ?? server.icon)) {
+                        IconOption(title: icon.label, symbol: icon.symbol, mark: icon == server.detectedIcon ? Self.detected : nil, selected: icon == (picked ?? server.icon)) {
                             picked = icon
                         }
                     }
@@ -63,14 +63,11 @@ struct ServerIconSheet: View {
                         } label: {
                             HStack(spacing: 12) {
                                 SettingsTile(symbol: icon.symbol)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(icon.label)
-                                        .foregroundStyle(Color.themeForeground)
-                                    if let detail = detail(icon, of: server) {
-                                        Text(detail)
-                                            .font(.ui(.sm))
-                                            .foregroundStyle(Color.themeMutedForeground)
-                                    }
+                                Text(icon.label)
+                                    .foregroundStyle(Color.themeForeground)
+                                if icon == server.detectedIcon {
+                                    Image(Self.detected.symbol, size: .md)
+                                        .foregroundStyle(Self.detected.color)
                                 }
                                 Spacer()
                                 if icon == server.icon {
@@ -79,6 +76,7 @@ struct ServerIconSheet: View {
                                 }
                             }
                         }
+                        .accessibilityLabel(icon == server.detectedIcon ? "\(icon.label), \(Self.detected.help)" : icon.label)
                         .accessibilityAddTraits(icon == server.icon ? .isSelected : [])
                     }
                 } footer: {
@@ -95,7 +93,6 @@ struct ServerIconSheet: View {
     private static let gap: CGFloat = 8
     #endif
 
-    private func detail(_ icon: ServerIcon, of server: Server) -> String? {
-        icon == server.detectedIcon ? "Detected" : nil
-    }
+    /// Marks the icon the server's machine says it is.
+    private static let detected = (symbol: Symbol.searchCheck, color: Color.themeSuccess, help: "Detected")
 }

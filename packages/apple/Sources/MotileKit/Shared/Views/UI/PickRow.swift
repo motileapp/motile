@@ -84,41 +84,45 @@ struct OptionCard: View {
     }
 }
 
-/// A choice as a tile, for a grid of them: its symbol over its title, and what it means under
-/// that, drawn as an `OptionCard` is. Every tile keeps room for the detail, so a row's line up.
+/// A choice as a tile, for a grid of them: its symbol over its title, drawn as an `OptionCard` is,
+/// with a mark in its corner that says what sets it apart.
 struct IconOption: View {
     let title: String
     let symbol: Symbol
-    var detail: String?
+    var mark: (symbol: Symbol, color: Color, help: String)?
     let selected: Bool
     let action: () -> Void
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 0) {
+            VStack(spacing: 8) {
                 Image(symbol, size: .xxl)
                     .foregroundStyle(Color.themeForeground)
                 Text(title)
                     .lines(PickText.detail.lineHeight, font: PlatformFont.ui(.sm, weight: .medium))
                     .foregroundStyle(Color.themeForeground)
                     .lineLimit(1)
-                    .padding(.top, 8)
-                Text(detail ?? " ")
-                    .lines(PickText.detail.lineHeight, font: PlatformFont.ui(.xs))
-                    .foregroundStyle(Color.themeMutedForeground)
-                    .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, PickText.cardPadding.ends + 2)
-            .padding(.bottom, PickText.cardPadding.ends - 4)
+            .padding(.vertical, PickText.cardPadding.ends)
             .padding(.horizontal, 6)
+            .overlay(alignment: .topTrailing) {
+                if let mark {
+                    Image(mark.symbol, size: .sm)
+                        .foregroundStyle(mark.color)
+                        .padding(Self.markInset)
+                        .tooltip(mark.help)
+                }
+            }
         }
         .buttonStyle(OptionCardStyle(selected: selected))
         .opacity(.disabled, when: !enabled)
-        .accessibilityLabel(detail.map { "\(title), \($0)" } ?? title)
+        .accessibilityLabel(mark.map { "\(title), \($0.help)" } ?? title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
+
+    private static let markInset: CGFloat = 8
 }
 
 private struct OptionCardStyle: ButtonStyle {

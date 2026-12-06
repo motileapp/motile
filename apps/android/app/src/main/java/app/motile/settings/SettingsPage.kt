@@ -560,7 +560,11 @@ internal fun ServerIconPage(serverID: String) {
                         store.setServerIcon(icon, server)
                         navigator.pop()
                     }) {
-                        SettingsItem(icon.label, if (icon == server.detectedIcon) "Detected" else null) { SettingsTile(icon.symbol) }
+                        val detected = icon == server.detectedIcon
+                        SettingsItem(
+                            icon.label, null, picture = { SettingsTile(icon.symbol) },
+                            mark = if (detected) ({ Icon(Symbol.SearchCheck, iconSize(text = ROW_TEXT), color = LocalPalette.current.success) }) else null,
+                        )
                         if (icon == server.icon) Icon(Symbol.Check, iconSize(text = ROW_TEXT), color = LocalPalette.current.foreground)
                     }
                 }

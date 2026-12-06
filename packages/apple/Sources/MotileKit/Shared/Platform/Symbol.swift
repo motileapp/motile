@@ -170,6 +170,7 @@ enum Symbol: String {
     case scrollText = "\u{e45f}"
     case scissors = "\u{e14e}"
     case search = "\u{e151}"
+    case searchCheck = "\u{e4aa}"
     case server = "\u{e153}"
     case settings = "\u{e154}"
     case share = "\u{e155}"
