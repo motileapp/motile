@@ -537,6 +537,9 @@ private struct PeopleRow<Chips: View>: View {
 /// Lays its views out in rows, as many to a row as fit.
 struct FlowRow: Layout {
     var spacing: CGFloat = 6
+    var lineSpacing: CGFloat?
+
+    private var lineGap: CGFloat { lineSpacing ?? spacing }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
@@ -544,7 +547,7 @@ struct FlowRow: Layout {
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
             if x > 0, x + size.width > width {
-                y += rowHeight + spacing
+                y += rowHeight + lineGap
                 x = 0
                 rowHeight = 0
             }
@@ -560,7 +563,7 @@ struct FlowRow: Layout {
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
             if x > bounds.minX, x + size.width > bounds.maxX {
-                y += rowHeight + spacing
+                y += rowHeight + lineGap
                 x = bounds.minX
                 rowHeight = 0
             }

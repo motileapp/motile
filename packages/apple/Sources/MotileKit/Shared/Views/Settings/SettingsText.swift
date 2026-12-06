@@ -110,11 +110,15 @@ extension AgentAccount {
         return email == nil ? "Sign In" : "Sign In Again"
     }
 
-    func settingsDescription(isDefault: Bool) -> String {
+    /// What its chip says beside its name while nothing works until it is signed in.
+    var signInWarning: String? { needsSignIn ? "Not signed in" : nil }
+
+    /// Nil when there is nothing to say: a default account that isn't signed in says so in its chip.
+    func settingsDescription(isDefault: Bool) -> String? {
         let signedIn = email.map { [$0, plan].compactMap { $0 }.joined(separator: " · ") }
-        let who = gateway ? "Your gateway's accounts" : signedIn ?? (variables.isEmpty ? "Not signed in" : "Signs in with its variables")
-        let parts = [isDefault ? "Default" : nil, who, gateway || folder.isEmpty ? nil : folder]
-        return parts.compactMap { $0 }.joined(separator: " · ")
+        let who = gateway ? "Your gateway's accounts" : signedIn ?? (variables.isEmpty ? nil : "Signs in with its variables")
+        let parts = [isDefault ? "Default" : nil, who, gateway || folder.isEmpty ? nil : folder].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 }
 

@@ -220,8 +220,11 @@ pub trait AgentAccountExt {
     /// "Claude Code · Work". The Gateway account has no name of its own to show: the gateway's symbol
     /// after its agent's says it.
     fn settings_title(&self) -> String;
-    /// Who is signed in, or how it signs in, and its folder: what the settings say of it.
-    fn settings_description(&self) -> String;
+    /// Whether it is the default, who is signed in, or how it signs in, and its folder: what the
+    /// settings say of it. None when there is nothing to say, as a chip says it isn't signed in.
+    fn settings_description(&self, is_default: bool) -> Option<String>;
+    /// What its chip says beside its name while nothing works until it is signed in.
+    fn sign_in_warning(&self) -> Option<&'static str>;
     /// It signs in with no sign-in and no variables, so nothing works until it is signed in.
     fn needs_sign_in(&self) -> bool;
     /// What signing it in is called, or none for the gateway's, which signs in on the gateway.
@@ -254,18 +257,22 @@ impl AgentAccountExt for AgentAccount {
         Some(if self.email.is_none() { "Sign In" } else { "Sign In Again" })
     }
 
-    fn settings_description(&self) -> String {
-        if self.gateway {
-            return "Your gateway's accounts".into();
-        }
-        let signed_in = self.email.as_ref().map(|email| match &self.plan {
-            Some(plan) => format!("{email} · {plan}"),
-            None => email.clone(),
-        });
-        let who = signed_in.unwrap_or_else(|| {
-            if self.variables.is_empty() { "Not signed in".into() } else { "Signs in with its variables".into() }
-        });
-        if self.folder.is_empty() { who } else { format!("{who} · {}", self.folder) }
+    fn settings_description(&self, is_default: bool) -> Option<String> {
+        let who = match (&self.email, &self.plan) {
+            _ if self.gateway => Some("Your gateway's accounts".to_string()),
+            (Some(email), Some(plan)) => Some(format!("{email} · {plan}")),
+            (Some(email), None) => Some(email.clone()),
+            (None, _) if !self.variables.is_empty() => Some("Signs in with its variables".to_string()),
+            (None, _) => None,
+        };
+        let folder = (!self.gateway && !self.folder.is_empty()).then(|| self.folder.clone());
+        let parts: Vec<String> =
+            [is_default.then(|| "Default".to_string()), who, folder].into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
+
+    fn sign_in_warning(&self) -> Option<&'static str> {
+        self.needs_sign_in().then_some("Not signed in")
     }
 
     fn folder_variable(&self) -> &'static str {
@@ -1440,13 +1447,16 @@ mod tests {
     #[test]
     fn an_account_says_who_is_signed_in() {
         let mut account = new_account(Agent::Claude);
-        assert_eq!(account.settings_description(), "Not signed in");
+        assert_eq!(account.settings_description(false), None);
+        assert_eq!(account.settings_description(true).as_deref(), Some("Default"));
+        assert_eq!(account.sign_in_warning(), Some("Not signed in"));
         assert!(account.needs_sign_in());
         assert_eq!(account.sign_in_label(), Some("Sign In"));
         account.email = Some("a@b.c".into());
         account.plan = Some("Max".into());
         account.folder = "~/.claude-work".into();
-        assert_eq!(account.settings_description(), "a@b.c · Max · ~/.claude-work");
+        assert_eq!(account.settings_description(false).as_deref(), Some("a@b.c · Max · ~/.claude-work"));
+        assert_eq!(account.sign_in_warning(), None);
         assert!(!account.needs_sign_in());
         assert_eq!(account.sign_in_label(), Some("Sign In Again"));
         account.gateway = true;

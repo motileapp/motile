@@ -8,7 +8,7 @@ use gpui_kit::*;
 
 use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
 use crate::ui::menu::Menu;
-use crate::ui::{ActionMenu, Switch, card_default, icons};
+use crate::ui::{ActionMenu, Chip, Switch, card_default, icons};
 
 /// How far a group's rows stand from the card's sides.
 pub const INSET: f32 = 14.;
@@ -184,11 +184,32 @@ pub fn label(
 
 /// A label whose title names what runs through the gateway where `proxied`, which its symbol after
 /// the title says. Such a title is cut on its line rather than wrapped.
-pub fn proxied_label(title: String, description: Option<String>, proxied: bool, cx: &App) -> AnyElement {
+/// `warning` says what keeps it from working, in a chip beside the title that never makes its line taller.
+pub fn proxied_label(
+    title: String,
+    description: Option<String>,
+    proxied: bool,
+    warning: Option<&'static str>,
+    cx: &App,
+) -> AnyElement {
     let title = if proxied {
         crate::ui::proxied(title, crate::ui::GatewayMark::Gateway, TextSize::Sm).into_any_element()
     } else {
         title.into_any_element()
+    };
+    let title = match warning {
+        None => title,
+        Some(warning) => {
+            let chip = Chip::new(warning).tone(colors(cx).warning).compact(true).surface(Surface::Card);
+            let past_line = (Chip::COMPACT_HEIGHT - 13. * crate::theme::LINE_HEIGHT).max(0.) / 2.;
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(title)
+                .child(div().flex_shrink_0().my(px(-past_line)).child(chip))
+                .into_any_element()
+        }
     };
     titled_label(title, description, None, Cut::Wraps, None, cx)
 }

@@ -34,6 +34,7 @@ import app.motile.ui.stateTint
 
 private val markSize = IconSize.Xs
 private val factGap = 12.dp
+private val lineGap = 5.dp
 
 /** A server in the settings' list: its name with its state, what its machine has and what it runs, each fact behind its mark, and how its copies of the other servers' threads stand. */
 @Composable
@@ -41,7 +42,7 @@ fun RowScope.ServerSummary(server: Server) {
     val palette = LocalPalette.current
     Row(Modifier.weight(1f).padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.height(Chip.compactHeight).wrapContentHeight(unbounded = true)) { SettingsTile(Symbol.Server) }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(lineGap)) {
             Row(Modifier.heightIn(min = Chip.compactHeight), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(server.name, Modifier.weight(1f, fill = false), size = ROW_TEXT, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
                 Chip(server.statusLabel, dot = if (server.deleting) palette.mutedForeground else server.stateTint ?: palette.success, compact = true)
@@ -76,7 +77,7 @@ fun RowScope.ServerSummary(server: Server) {
 /** A line of a server's facts, which wraps between them. */
 @Composable
 private fun Facts(content: @Composable () -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(factGap), verticalArrangement = Arrangement.spacedBy(factGap)) { content() }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(factGap), verticalArrangement = Arrangement.spacedBy(lineGap)) { content() }
 }
 
 /** One fact of a server, its mark before it. */
