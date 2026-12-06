@@ -154,13 +154,31 @@ struct ResetMenu: View {
 
     #if os(macOS)
     private var card: some View {
+        ResetList(options: resets.options, thread: thread) { option in
+            open = false
+            picked = option
+        }
+    }
+    #endif
+}
+
+#if os(macOS)
+/// The resets a `ResetMenu` drops, which the keys go through as the pointer does.
+private struct ResetList: View {
+    let options: [LimitResets.Option]
+    let thread: ThreadInfo?
+    let pick: (LimitResets.Option) -> Void
+    @State private var navigator = Navigator()
+
+    var body: some View {
+        let items = options.map { NavItem($0.title, enabled: usable($0)) }
         VStack(spacing: 0) {
-            ForEach(resets.options) { option in
+            ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
                 VStack(alignment: .leading, spacing: 1) {
                     Text(option.title)
                         .font(DropdownList.font)
                         .foregroundStyle(Color.themeForeground)
-                    Text(detail(of: option))
+                    Text(option.shown(at: thread != nil))
                         .font(.ui(.xs))
                         .foregroundStyle(Color.themeMutedForeground)
                 }
@@ -169,24 +187,24 @@ struct ResetMenu: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .dropdownRow()
                 .opacity(.disabled, when: !usable(option))
-                .button(.dropdownLight()) {
-                    open = false
-                    picked = option
-                }
+                .dropdownItem(index, navigator: $navigator, items: items) { pick(option) }
                 .disabled(!usable(option))
             }
         }
         .padding(DropdownList.padding)
         .fixedSize()
         .dropdownCard()
-    }
-
-    private func detail(of option: LimitResets.Option) -> String {
-        option.shown(at: thread != nil)
+        .dropdownKeys { key in
+            let outcome = navigator.key(key, items: items, mode: .menu)
+            if case .activate(let index) = outcome {
+                pick(options[index])
+            }
+            return outcome
+        }
     }
 
     private func usable(_ option: LimitResets.Option) -> Bool {
         option.usable(at: thread != nil)
     }
-    #endif
 }
+#endif

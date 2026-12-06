@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.unit.dp
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -41,7 +43,7 @@ fun CheckMenu(
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         ActionButton(title, icon, help = help, variant = variant, size = size, selected = open, opens = true, tint = tint, margin = margin) { open = true }
-        CheckList(open, { open = false }, checks)
+        CheckList(open, { open = false }, checks, picks = false)
     }
 }
 
@@ -51,7 +53,7 @@ fun GlassCheckMenu(symbol: Symbol, help: String, checks: List<Check>, modifier: 
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         GlassButton(symbol, help, onClick = { open = true }, bare = bare)
-        CheckList(open, { open = false }, checks)
+        CheckList(open, { open = false }, checks, picks = false)
     }
 }
 
@@ -61,24 +63,49 @@ fun GlassPickMenu(symbol: Symbol, help: String, choices: List<Check>, modifier: 
     var open by remember { mutableStateOf(false) }
     Box(modifier) {
         GlassButton(symbol, help, onClick = { open = true }, bare = bare, state = choices.firstOrNull { it.checked }?.title)
-        CheckList(open, { open = false }, choices.map { it.copy(toggle = { open = false; it.toggle() }) })
+        CheckList(open, { open = false }, choices.map { it.copy(toggle = { open = false; it.toggle() }) }, picks = true)
     }
 }
 
+/** The checks as a dropdown, which the keys go through. One that `picks` one opens on the one checked. */
 @Composable
-private fun CheckList(open: Boolean, onDismiss: () -> Unit, checks: List<Check>) {
-    Dropdown(open, onDismiss = onDismiss) {
+private fun CheckList(open: Boolean, onDismiss: () -> Unit, checks: List<Check>, picks: Boolean) {
+    if (!open) return
+    val keyboard = keyboardDriven()
+    val items = checks.map { NavItem(it.title) }
+    val keys = remember {
+        val chosen = checks.indexOfFirst { it.checked }.takeIf { picks && it >= 0 }
+        MenuKeys().apply { navigator.open(items, chosen, keyboard) }
+    }
+    SideEffect { keys.navigator.fit(items) }
+
+    fun onKey(event: KeyEvent): Boolean {
+        when (val outcome = keys.press(event, items) ?: return false) {
+            NavOutcome.Moved -> Unit
+            is NavOutcome.Activate -> checks[outcome.index].toggle()
+            NavOutcome.Close -> onDismiss()
+            else -> return false
+        }
+        return true
+    }
+
+    Dropdown(true, onDismiss = onDismiss, onKey = ::onKey) {
         DropdownCard(Modifier.width(IntrinsicSize.Max).widthIn(min = 160.dp)) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(DropdownList.padding)) {
-                for (check in checks) CheckRow(check)
+                checks.forEachIndexed { index, check ->
+                    CheckRow(check, Modifier.navRow(keys, index, items), keys.navigator.isHighlighted(index)) {
+                        keys.navigator.hover(index, items)
+                        check.toggle()
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun CheckRow(check: Check) {
-    DropdownRow(onClick = check.toggle) {
+private fun CheckRow(check: Check, modifier: Modifier, lit: Boolean, onClick: () -> Unit) {
+    DropdownRow(onClick, modifier, lit = lit, hovered = false) {
         Text(check.title, Modifier.weight(1f), size = DropdownList.textSize, maxLines = 1)
         Spacer(Modifier.width(12.dp))
         Icon(Symbol.Check, DropdownList.check, Modifier.alpha(if (check.checked) 1f else 0f))

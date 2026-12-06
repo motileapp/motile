@@ -28,6 +28,7 @@ use crate::ui::dropdown::{backdrop, drop_from, light, over_content};
 use crate::ui::dropdown_list as list;
 use crate::ui::menu::Anchor;
 use crate::ui::motion::pulsing;
+use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
 use crate::ui::parts::{hidden_edges, with_edge_fades};
 use crate::ui::rich_text::RichText;
 use crate::ui::{
@@ -1112,6 +1113,15 @@ enum Choice {
     Create(String),
 }
 
+impl Choice {
+    fn name(self) -> String {
+        match self {
+            Self::Branch(branch) => branch.name,
+            Self::Create(name) => name,
+        }
+    }
+}
+
 /// The branches of the project's repository, to switch to one or make a new one. What is typed
 /// narrows the list, and becomes the name of a branch to make when it matches none. When the
 /// open draft starts in a new worktree it picks the branch that starts from instead, and
@@ -1120,7 +1130,7 @@ pub struct BranchPicker {
     store: Entity<Store>,
     query: Entity<InputState>,
     problem: Option<String>,
-    highlighted: usize,
+    nav: Navigator,
     switching: bool,
     scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
@@ -1139,19 +1149,30 @@ impl BranchPicker {
         let subscriptions = vec![
             cx.subscribe_in(&query, window, |this, _, event: &InputEvent, _, cx| match event {
                 InputEvent::Change => {
-                    this.highlighted = 0;
+                    this.light_first(cx);
                     cx.notify();
                 }
-                InputEvent::PressEnter { .. } => this.choose(this.highlighted, cx),
+                InputEvent::PressEnter { .. } => {
+                    if let Some(index) = this.nav.highlighted() {
+                        this.choose(index, cx);
+                    }
+                }
                 _ => {}
             }),
-            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe(&store, |this, _, cx| {
+                let labels = this.labels(cx);
+                this.nav.fit(&nav_items(&labels));
+                if this.nav.highlighted().is_none() {
+                    this.nav.highlight_first(&nav_items(&labels));
+                }
+                cx.notify()
+            }),
         ];
         Self {
             store,
             query,
             problem: None,
-            highlighted: 0,
+            nav: Navigator::default(),
             switching: false,
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -1250,13 +1271,32 @@ impl BranchPicker {
         });
     }
 
-    fn move_highlight(&mut self, step: isize, cx: &mut Context<Self>) {
-        let count = self.choices(cx).len();
-        if count == 0 {
-            return;
+    fn labels(&self, cx: &App) -> Vec<String> {
+        self.choices(cx).into_iter().map(Choice::name).collect()
+    }
+
+    /// Lights the first branch, as a search does with what it finds.
+    fn light_first(&mut self, cx: &App) {
+        let labels = self.labels(cx);
+        self.nav.highlight_first(&nav_items(&labels));
+    }
+
+    /// The keys the search gives the list. Enter is the search's own, which picks the lit branch.
+    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(key) = NavKey::from_keystroke(&event.keystroke).filter(|key| *key != NavKey::Enter) else { return };
+        let labels = self.labels(cx);
+        let empty = self.query.read(cx).value().is_empty();
+        let mode = NavMode::Search { at_start: false, at_end: false, empty };
+        match self.nav.key(&key, &nav_items(&labels), mode) {
+            NavOutcome::Moved => {
+                if let Some(index) = self.nav.highlighted() {
+                    self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+                }
+            }
+            NavOutcome::Close => self.close(cx),
+            _ => return,
         }
-        self.highlighted = (self.highlighted as isize + step).clamp(0, count as isize - 1) as usize;
-        self.scroll.scroll_to_item(self.highlighted, ScrollStrategy::Nearest);
+        cx.stop_propagation();
         cx.notify();
     }
 
@@ -1272,11 +1312,11 @@ impl BranchPicker {
         let group = SharedString::from(format!("branch-choice-{index}"));
         let row = list::row(("branch-choice", index), group.clone(), cx)
             .w_full()
-            .child(list::light(group, index == self.highlighted, cx))
+            .child(list::light(group, self.nav.is_highlighted(index), cx))
             .when(working, |row| row.opacity(c.opacity(theme::Opacity::Disabled)))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
-                    this.highlighted = index;
+                    this.nav.set(Some(index));
                     cx.notify();
                 }
             }))
@@ -1396,15 +1436,7 @@ impl Render for BranchPicker {
             .occlude()
             .flex()
             .flex_col()
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| match event.keystroke.key.as_str() {
-                "down" => this.move_highlight(1, cx),
-                "up" => this.move_highlight(-1, cx),
-                "escape" => {
-                    cx.stop_propagation();
-                    this.close(cx)
-                }
-                _ => {}
-            }))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx)))
             .child(list::search("branch-search", &self.query, cx))
             .child(crate::ui::divider_on(Surface::Popover, cx))
             .child(list)

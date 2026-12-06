@@ -55,20 +55,49 @@ struct CheckMenu: View {
     }
 
     private var card: some View {
-        ViewThatFits(in: .vertical) {
-            list
-            ScrollView { list }
+        CheckList(checks: checks)
+    }
+}
+
+/// The checks a `CheckMenu` drops, which the keys go through as the pointer does.
+private struct CheckList: View {
+    let checks: [Check]
+    @State private var navigator = Navigator()
+    @State private var scrollTarget: Int?
+
+    var body: some View {
+        let items = checks.map { NavItem($0.title) }
+        ScrollViewReader { proxy in
+            ViewThatFits(in: .vertical) {
+                list(items)
+                ScrollView { list(items) }
+            }
+            .onChange(of: scrollTarget) { _, target in
+                guard let target, checks.indices.contains(target) else { return }
+                scrollTarget = nil
+                proxy.scrollTo(checks[target].id)
+            }
         }
         .frame(minWidth: 160)
         .fixedSize(horizontal: true, vertical: false)
         .dropdownCard()
+        .dropdownKeys { key in
+            let outcome = navigator.key(key, items: items, mode: .menu)
+            switch outcome {
+            case .moved: scrollTarget = navigator.highlighted
+            case .activate(let index): checks[index].toggle()
+            default: break
+            }
+            return outcome
+        }
     }
 
-    private var list: some View {
+    private func list(_ items: [NavItem]) -> some View {
         VStack(spacing: 0) {
-            ForEach(checks) { check in
+            ForEach(Array(checks.enumerated()), id: \.element.id) { index, check in
                 row(check)
-                    .button(.dropdownLight()) { check.toggle() }
+                    .dropdownItem(index, navigator: $navigator, items: items) { check.toggle() }
+                    .id(check.id)
             }
         }
         .padding(DropdownList.padding)
@@ -112,6 +141,28 @@ struct OpenDropdown: PreferenceKey {
     }
 }
 
+/// What the open dropdown's list does with a key while the list has the keys, as its navigator
+/// says. A dropdown without one, or whose search field has the keys, leaves them to Esc.
+struct DropdownKeys: PreferenceKey {
+    static var defaultValue: ((NavKey) -> NavOutcome)? { nil }
+
+    static func reduce(value: inout ((NavKey) -> NavOutcome)?, nextValue: () -> ((NavKey) -> NavOutcome)?) {
+        value = nextValue() ?? value
+    }
+
+    /// Whether the open dropdown took the key: every key is its list's, and without a list Esc
+    /// closes it.
+    static func take(_ key: NavKey, by list: ((NavKey) -> NavOutcome)?, close: () -> Void) -> Bool {
+        guard let list else {
+            guard key == .escape else { return false }
+            close()
+            return true
+        }
+        if list(key) == .close { close() }
+        return true
+    }
+}
+
 extension View {
     /// Draws the dropdown open inside it under its button, over everything else. A click or a tap
     /// anywhere else only closes it, and so does Esc.
@@ -141,6 +192,11 @@ extension View {
                 }
                 .padding(inset)
         }
+    }
+
+    /// Gives the dropdown it lies in the keys, while it is open, for `handle` to say what they do.
+    func dropdownKeys(_ handle: @escaping (NavKey) -> NavOutcome) -> some View {
+        preference(key: DropdownKeys.self, value: handle)
     }
 
     /// The look of what drops from a button or lies over the window: the popover's colour, a line
@@ -227,9 +283,6 @@ private struct DropdownLayer: View {
     private let close: () -> Void
     private let closeAll: (() -> Void)?
     private let place: (GeometryProxy) -> CGRect
-    #if os(macOS)
-    @State private var escape: Any?
-    #endif
 
     init(open: OpenDropdown.Shown) {
         content = open.content
@@ -270,22 +323,81 @@ private struct DropdownLayer: View {
                 DropdownPlacement(button: place(proxy), up: up, trailing: trailing) { content }
             }
         }
-        #if os(macOS)
-        // Before the shortcuts, so that Esc closes the dropdown and not what it lies on.
-        .onAppear {
-            escape = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                guard event.keyCode == 53 else { return event }
-                close()
+        .backgroundPreferenceValue(DropdownKeys.self) { list in
+            DropdownKeyCatcher(list: list, close: close)
+        }
+    }
+}
+
+#if os(macOS)
+/// Takes the keys before the shortcuts and the view with the keys see them, so that the dropdown's
+/// list gets them and Esc closes the dropdown and not what it lies on. Keys held with ⌘, ⌃ or ⌥
+/// go on.
+private struct DropdownKeyCatcher: NSViewRepresentable {
+    let list: ((NavKey) -> NavOutcome)?
+    let close: () -> Void
+
+    final class Catcher: NSView {
+        var take: (NavKey) -> Bool = { _ in false }
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        func start() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let key = NavKey(event), self.take(key) else { return event }
                 return nil
             }
         }
-        .onDisappear {
-            guard let escape else { return }
-            NSEvent.removeMonitor(escape)
+
+        func stop() {
+            guard let monitor else { return }
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
         }
-        #endif
+    }
+
+    func makeNSView(context: Context) -> Catcher {
+        let catcher = Catcher()
+        catcher.start()
+        return catcher
+    }
+
+    func updateNSView(_ catcher: Catcher, context: Context) {
+        let (list, close) = (list, close)
+        catcher.take = { DropdownKeys.take($0, by: list, close: close) }
+    }
+
+    static func dismantleNSView(_ catcher: Catcher, coordinator: ()) {
+        catcher.stop()
     }
 }
+#else
+/// Takes a hardware keyboard's keys for the dropdown's list while it is open. A dropdown without a
+/// list leaves the keyboard where it is.
+private struct DropdownKeyCatcher: View {
+    let list: ((NavKey) -> NavOutcome)?
+    let close: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        if let list {
+            Color.clear
+                .focusable()
+                .focusEffectDisabled()
+                .focused($focused)
+                .onKeyPress(phases: [.down, .repeat]) { press in
+                    guard let key = NavKey(press), DropdownKeys.take(key, by: list, close: close) else { return .ignored }
+                    return .handled
+                }
+                .onAppear {
+                    DispatchQueue.main.async { focused = true }
+                }
+        }
+    }
+}
+#endif
 
 /// Places a dropdown against its button: on the side it prefers, `up` or under it, unless it only
 /// fits on the other, which has more room; lined up with the button's leading or `trailing` edge;

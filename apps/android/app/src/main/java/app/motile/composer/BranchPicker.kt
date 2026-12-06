@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,7 +50,13 @@ import app.motile.theme.Theme
 import app.motile.theme.opacity
 import app.motile.ui.DropdownList
 import app.motile.ui.DropdownRow
-import app.motile.ui.Highlight
+import app.motile.ui.MenuKeys
+import app.motile.ui.NavItem
+import app.motile.ui.NavMode
+import app.motile.ui.NavOutcome
+import app.motile.ui.keyboardDriven
+import app.motile.ui.navRow
+import app.motile.ui.rememberMenuKeys
 import app.motile.ui.Icon
 import app.motile.ui.InputField
 import app.motile.ui.Text
@@ -84,7 +92,9 @@ fun BranchPicker(project: Project, base: String? = null) {
     var query by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     var switching by remember { mutableStateOf(false) }
-    val highlighted = remember { Highlight() }
+    val keys = rememberMenuKeys()
+    val field = remember { FocusRequester() }
+    val keyboard = keyboardDriven()
     val working = base == null && store.isWorking(project)
     val prompt = if (base == null) "Switch or create a branch" else "Start from a branch"
     val listed = store.listedBranches
@@ -96,7 +106,9 @@ fun BranchPicker(project: Project, base: String? = null) {
         val made = matching.map<Branch, BranchChoice> { BranchChoice.Existing(it) }
         if (base == null && needle.isNotEmpty() && all.none { it.name == needle }) made + BranchChoice.Create(needle) else made
     }
-    LaunchedEffect(query) { highlighted.index = 0 }
+    val items = remember(choices) { choices.map { NavItem(it.id.substringAfter(':')) } }
+    LaunchedEffect(items) { keys.navigator.highlightFirst(items) }
+    LaunchedEffect(Unit) { if (keyboard) field.requestFocus() }
 
     fun choose(index: Int) {
         if (switching || working || index !in choices.indices) return
@@ -137,7 +149,7 @@ fun BranchPicker(project: Project, base: String? = null) {
                         size = TextSize.Xs, color = palette.destructive,
                     )
                     choices.isEmpty() -> Text("No branch matches.", Modifier.fillMaxWidth().padding(16.dp), size = TextSize.Xs, color = palette.mutedForeground)
-                    else -> BranchList(choices, base, working, highlighted, ::choose)
+                    else -> BranchList(choices, items, base, working, keys, ::choose)
                 }
             }
             val note = if (working) "An agent is working in this project. Switch when it has finished." else problem
@@ -149,20 +161,33 @@ fun BranchPicker(project: Project, base: String? = null) {
                 )
             }
             InputField(
-                prompt, query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                icon = Symbol.Search, clearable = true,
+                prompt, query, { query = it },
+                Modifier
+                    .fillMaxWidth()
+                    .onPreviewKeyEvent { event ->
+                        val empty = query.isEmpty()
+                        when (val outcome = keys.press(event, items, NavMode.Search(atStart = empty, atEnd = empty, empty = empty))) {
+                            NavOutcome.Moved -> Unit
+                            is NavOutcome.Activate -> choose(outcome.index)
+                            NavOutcome.Close -> store.showsBranches = false
+                            else -> return@onPreviewKeyEvent false
+                        }
+                        true
+                    }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                icon = Symbol.Search, clearable = true, focusRequester = field,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Search),
-                onSubmit = { choose(highlighted.index) },
+                onSubmit = { keys.navigator.highlighted?.let(::choose) },
             )
         }
     }
 }
 
 @Composable
-private fun BranchList(choices: List<BranchChoice>, base: String?, working: Boolean, highlighted: Highlight, choose: (Int) -> Unit) {
+private fun BranchList(choices: List<BranchChoice>, items: List<NavItem>, base: String?, working: Boolean, keys: MenuKeys, choose: (Int) -> Unit) {
     val list = rememberLazyListState()
-    LaunchedEffect(highlighted.index) {
-        val index = highlighted.index
+    LaunchedEffect(keys.moves) {
+        val index = keys.navigator.highlighted ?: return@LaunchedEffect
         if (index !in choices.indices) return@LaunchedEffect
         val shown = list.layoutInfo.visibleItemsInfo.map { it.index }
         if (index !in shown) list.scrollToItem(index)
@@ -173,7 +198,10 @@ private fun BranchList(choices: List<BranchChoice>, base: String?, working: Bool
         contentPadding = PaddingValues(start = DropdownList.padding, end = DropdownList.padding, top = DropdownList.padding, bottom = DropdownList.padding + 24.dp),
     ) {
         itemsIndexed(choices, key = { _, choice -> choice.id }) { index, choice ->
-            DropdownRow({ choose(index) }, Modifier.opacity(Opacity.Disabled, on = working), lit = index == highlighted.index) {
+            DropdownRow(
+                { choose(index) }, Modifier.navRow(keys, index, items).opacity(Opacity.Disabled, on = working),
+                lit = keys.navigator.isHighlighted(index), hovered = false,
+            ) {
                 BranchRow(choice, base)
             }
         }

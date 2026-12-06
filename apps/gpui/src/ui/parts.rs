@@ -15,6 +15,7 @@ use crate::theme::{Colors, ControlSize, IconSize, Layer, Opacity, Radius, Shadow
 use crate::ui::control::{ActionButton, Variant, dotted};
 use crate::ui::dropdown_list as list;
 use crate::ui::menu::Anchor;
+use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
 use crate::ui::{edges, icons, motion};
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -912,6 +913,8 @@ struct Dropdown {
     anchor: Anchor,
     focus: FocusHandle,
     returns: Option<FocusHandle>,
+    nav: Entity<Navigator>,
+    scroll: ScrollHandle,
 }
 
 impl RenderOnce for CheckMenu {
@@ -921,13 +924,23 @@ impl RenderOnce for CheckMenu {
             anchor: Anchor::default(),
             focus: cx.focus_handle(),
             returns: None,
+            nav: cx.new(|_| Navigator::default()),
+            scroll: ScrollHandle::new(),
         });
-        let (open, anchor, focus) = {
+        let (open, anchor, focus, nav, scroll) = {
             let dropdown = state.read(cx);
-            (dropdown.open, dropdown.anchor.clone(), dropdown.focus.clone())
+            (
+                dropdown.open,
+                dropdown.anchor.clone(),
+                dropdown.focus.clone(),
+                dropdown.nav.clone(),
+                dropdown.scroll.clone(),
+            )
         };
+        let labels: Rc<Vec<SharedString>> = Rc::new(self.checks.iter().map(|check| check.title.clone()).collect());
         let show = {
             let state = state.clone();
+            let (nav, labels) = (nav.clone(), labels.clone());
             move |shown: bool, window: &mut Window, cx: &mut App| {
                 let had = window.focused(cx);
                 let (focus, returns) = state.update(cx, |dropdown, _| {
@@ -941,6 +954,7 @@ impl RenderOnce for CheckMenu {
                 if shown {
                     crate::ui::overlay_opened(cx);
                     window.focus(&focus, cx);
+                    nav.update(cx, |nav, _| nav.open(&nav_items(&labels), None, false));
                 } else if let Some(returns) = returns {
                     window.focus(&returns, cx);
                 }
@@ -967,11 +981,13 @@ impl RenderOnce for CheckMenu {
         let dropdown = (shown > 0.).then(|| {
             let bounds = anchor.bounds();
             let viewport = crate::window_frame::content_bounds(window).size;
+            let toggles: Vec<_> = self.checks.iter().map(|check| check.toggle.clone()).collect();
             let rows = self.checks.into_iter().enumerate().map(|(index, check)| {
                 let group = SharedString::from(format!("check-{index}"));
                 let toggle = check.toggle;
-                list::row(("check", index), group.clone(), cx)
-                    .child(list::light(group, false, cx))
+                let row = list::row(("check", index), group.clone(), cx);
+                list::follow_pointer(row, &nav, index)
+                    .child(list::light(group, nav.read(cx).is_highlighted(index), cx))
                     .child(div().relative().flex_1().whitespace_nowrap().pr(px(12.)).child(check.title))
                     .child(list::check(check.checked))
                     .when(open, |row| {
@@ -986,6 +1002,7 @@ impl RenderOnce for CheckMenu {
                 .min_w(px(160.))
                 .max_h(crate::ui::dropdown::room(bounds, window))
                 .overflow_y_scroll()
+                .track_scroll(&scroll)
                 .p(px(list::PADDING))
                 .opacity(shown)
                 .occlude()
@@ -1002,11 +1019,19 @@ impl RenderOnce for CheckMenu {
                         .occlude()
                         .track_focus(&focus)
                         .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                            if event.keystroke.key != "escape" {
-                                return;
-                            }
+                            let Some(key) = NavKey::from_keystroke(&event.keystroke) else { return };
                             cx.stop_propagation();
-                            escape(false, window, cx)
+                            match nav.update(cx, |nav, _| nav.key(&key, &nav_items(&labels), NavMode::Menu)) {
+                                NavOutcome::Moved => {
+                                    if let Some(index) = nav.read(cx).highlighted() {
+                                        scroll.scroll_to_item(index);
+                                    }
+                                }
+                                NavOutcome::Activate(index) => toggles[index](window, cx),
+                                NavOutcome::Close => escape(false, window, cx),
+                                _ => {}
+                            }
+                            window.refresh();
                         })
                         .on_mouse_down(MouseButton::Left, move |_, window, cx| close(false, window, cx))
                 })

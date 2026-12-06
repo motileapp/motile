@@ -5,6 +5,9 @@ extension EnvironmentValues {
     @Entry var lineReturn: (() -> Void)?
     /// What the keys `onLineKey` names do in the lines to type in inside a view.
     @Entry var lineKey: ((KeyEquivalent) -> KeyPress.Result)?
+    /// What a dropdown's navigator does with the keys of the lines to type in inside a view, which
+    /// `onLineNavigate` says.
+    @Entry var lineNavigate: ((NavKey, NavMode) -> Bool)?
 }
 
 extension View {
@@ -22,6 +25,15 @@ extension View {
     func onLineKey(_ key: KeyEquivalent, action: @escaping () -> KeyPress.Result) -> some View {
         modifier(LineKeyAction(key: key, action: action))
     }
+
+    #if os(macOS)
+    /// Gives a dropdown's navigator the keys of the lines to type in inside this view that a list
+    /// over them takes: the arrows, Home, End, Return, Esc and Tab, with where the caret stands,
+    /// before the line and an `onLineKey`. The line takes a key `action` doesn't.
+    func onLineNavigate(_ action: @escaping (NavKey, NavMode) -> Bool) -> some View {
+        environment(\.lineNavigate, action)
+    }
+    #endif
 }
 
 private struct ReturnAction: ViewModifier {

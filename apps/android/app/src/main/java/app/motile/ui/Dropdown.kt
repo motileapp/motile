@@ -7,16 +7,26 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -61,11 +71,12 @@ fun DropdownCard(modifier: Modifier = Modifier, radius: Dp = Radius.md, content:
 
 /**
  * Drops `content` from the view it lies in, under it, or above it where there is no room below,
- * over everything else. A press anywhere else closes it, and so does back. `at` puts it at a point
- * of the view instead, as a menu held open on a row is.
+ * over everything else. A press anywhere else closes it, and so does back or Esc. `at` puts it at a
+ * point of the view instead, as a menu held open on a row is. It takes the keys while open, and
+ * gives them to `onKey` first; what had them gets them back once it closes.
  */
 @Composable
-fun Dropdown(expanded: Boolean, onDismiss: () -> Unit, at: IntOffset? = null, content: @Composable () -> Unit) {
+fun Dropdown(expanded: Boolean, onDismiss: () -> Unit, at: IntOffset? = null, onKey: ((KeyEvent) -> Boolean)? = null, content: @Composable () -> Unit) {
     if (!expanded) return
     val density = LocalDensity.current
     val room = with(density) { shadowRoom.roundToPx() }
@@ -77,9 +88,23 @@ fun Dropdown(expanded: Boolean, onDismiss: () -> Unit, at: IntOffset? = null, co
             shown,
             enter = fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.96f, transformOrigin = TransformOrigin(0f, 0f)),
         ) {
-            Column(Modifier.padding(shadowRoom)) { content() }
+            val focus = remember { FocusRequester() }
+            Column(
+                Modifier
+                    .onPreviewKeyEvent { event -> onKey?.invoke(event) == true || dismissesOnEscape(event, onDismiss) }
+                    .focusRequester(focus)
+                    .focusable()
+                    .padding(shadowRoom),
+            ) { content() }
+            LaunchedEffect(focus) { focus.requestFocus() }
         }
     }
+}
+
+private fun dismissesOnEscape(event: KeyEvent, onDismiss: () -> Unit): Boolean {
+    if (event.key != Key.Escape) return false
+    if (event.type == KeyEventType.KeyDown) onDismiss()
+    return true
 }
 
 private class DropdownPosition(val at: IntOffset?, val room: Int, val gap: Int) : PopupPositionProvider {

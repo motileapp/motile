@@ -17,18 +17,36 @@ struct ChoiceDropdown: View {
     let title: String
     let choices: [DropdownChoice]
     let close: () -> Void
+    @State private var navigator = Navigator()
 
     var body: some View {
+        let items = choices.map { NavItem($0.title) }
         VStack(alignment: .leading, spacing: 0) {
             DropdownTitle(title)
-            ForEach(choices) { choice in
+            ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
                 row(choice)
+                    .dropdownItem(index, navigator: $navigator, items: items) { choose(choice) }
             }
         }
         .padding(DropdownList.padding)
         .frame(minWidth: 200, alignment: .leading)
         .fixedSize()
         .dropdownCard()
+        .onAppear {
+            navigator.open(items: items, chosen: choices.firstIndex { $0.chosen }, fromKeys: false)
+        }
+        .dropdownKeys { key in
+            let outcome = navigator.key(key, items: items, mode: .menu)
+            if case .activate(let index) = outcome {
+                choose(choices[index])
+            }
+            return outcome
+        }
+    }
+
+    private func choose(_ choice: DropdownChoice) {
+        choice.choose()
+        close()
     }
 
     private func row(_ choice: DropdownChoice) -> some View {
@@ -52,10 +70,6 @@ struct ChoiceDropdown: View {
         }
         .padding(.vertical, choice.detail == nil ? 0 : 8)
         .dropdownRow()
-        .button(.dropdownLight()) {
-            choice.choose()
-            close()
-        }
     }
 
     /// The icon stands beside the title's line, above the line under it.

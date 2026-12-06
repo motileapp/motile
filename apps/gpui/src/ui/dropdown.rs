@@ -10,6 +10,7 @@ use gpui_kit::*;
 use crate::theme::{TextSize, colors};
 use crate::ui::dropdown_list as list;
 use crate::ui::menu::Anchor;
+use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
 use crate::ui::{ActionButton, Variant, dropdown_card, icons};
 use crate::window_frame::content_bounds;
 
@@ -220,6 +221,7 @@ struct Dropped {
     open: bool,
     anchor: Anchor,
     focus: FocusHandle,
+    nav: Entity<Navigator>,
 }
 
 impl ChoiceDropdown {
@@ -263,13 +265,14 @@ impl ChoiceDropdown {
         self.button.natural_width(window, cx)
     }
 
-    fn row(index: usize, choice: DropdownChoice, close: Run, cx: &App) -> Stateful<Div> {
+    fn row(index: usize, choice: DropdownChoice, close: Run, nav: &Entity<Navigator>, cx: &App) -> Stateful<Div> {
         let c = colors(cx);
         let group = SharedString::from(format!("choice-{index}"));
         let choose = choice.choose;
-        list::row(("choice", index), group.clone(), cx)
+        let row = list::row(("choice", index), group.clone(), cx);
+        list::follow_pointer(row, nav, index)
             .when(choice.detail.is_some(), |row| row.py(px(list::DETAIL_PADDING)))
-            .child(list::light(group, false, cx))
+            .child(list::light(group, nav.read(cx).is_highlighted(index), cx))
             .child(
                 div()
                     .relative()
@@ -306,14 +309,18 @@ impl RenderOnce for ChoiceDropdown {
             open: false,
             anchor: Anchor::default(),
             focus: cx.focus_handle(),
+            nav: cx.new(|_| Navigator::default()),
         });
-        let (open, anchor, focus) = {
+        let (open, anchor, focus, nav) = {
             let dropped = state.read(cx);
-            (dropped.open, dropped.anchor.clone(), dropped.focus.clone())
+            (dropped.open, dropped.anchor.clone(), dropped.focus.clone(), dropped.nav.clone())
         };
+        let labels: Rc<Vec<SharedString>> = Rc::new(self.choices.iter().map(|choice| choice.title.clone()).collect());
+        let chosen = self.choices.iter().position(|choice| choice.chosen);
         let on_close = self.on_close.clone();
         let show = Rc::new({
             let state = state.clone();
+            let (nav, labels) = (nav.clone(), labels.clone());
             move |shown: bool, window: &mut Window, cx: &mut App| {
                 let focus = state.update(cx, |dropped, _| {
                     dropped.open = shown;
@@ -322,6 +329,7 @@ impl RenderOnce for ChoiceDropdown {
                 if shown {
                     crate::ui::overlay_opened(cx);
                     window.focus(&focus, cx);
+                    nav.update(cx, |nav, _| nav.open(&nav_items(&labels), chosen, false));
                 } else if let Some(on_close) = &on_close {
                     on_close(window, cx);
                 }
@@ -342,8 +350,12 @@ impl RenderOnce for ChoiceDropdown {
                 let show = show.clone();
                 Rc::new(move |window, cx| show(false, window, cx))
             };
-            let rows =
-                self.choices.into_iter().enumerate().map(|(index, choice)| Self::row(index, choice, close.clone(), cx));
+            let chooses: Vec<Run> = self.choices.iter().map(|choice| choice.choose.clone()).collect();
+            let rows = self
+                .choices
+                .into_iter()
+                .enumerate()
+                .map(|(index, choice)| Self::row(index, choice, close.clone(), &nav, cx));
             let card = dropdown_card(div(), cx)
                 .id("choice-dropdown")
                 .min_w(px(200.))
@@ -354,16 +366,24 @@ impl RenderOnce for ChoiceDropdown {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(list::title(self.title, None, cx))
                 .children(rows);
-            let escape = close.clone();
+            let keys = {
+                let close = close.clone();
+                move |event: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                    let Some(key) = NavKey::from_keystroke(&event.keystroke) else { return };
+                    cx.stop_propagation();
+                    match nav.update(cx, |nav, _| nav.key(&key, &nav_items(&labels), NavMode::Menu)) {
+                        NavOutcome::Activate(index) => {
+                            chooses[index](window, cx);
+                            close(window, cx)
+                        }
+                        NavOutcome::Close => close(window, cx),
+                        _ => window.refresh(),
+                    }
+                }
+            };
             let layer = backdrop("choice-dropdown-layer", move |window, cx| close(window, cx), window)
                 .track_focus(&focus)
-                .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.key != "escape" {
-                        return;
-                    }
-                    cx.stop_propagation();
-                    escape(window, cx)
-                })
+                .on_key_down(keys)
                 .child(drop_from(light(anchor.bounds(), margin), self.trailing, window).child(card));
             over_content(layer, window)
         });

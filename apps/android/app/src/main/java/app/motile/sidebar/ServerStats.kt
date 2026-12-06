@@ -94,7 +94,7 @@ private fun UpdateButton(server: Server, step: ServerUpdateStep) {
 private fun UpdateLine(step: ServerUpdateStep) {
     when (step) {
         is ServerUpdateStep.Downloading -> Updating(step.progress)
-        ServerUpdateStep.Waiting -> Text("Update installed, restarts once agents finish", size = TextSize.Xs, color = Theme.colors.mutedForeground)
+        ServerUpdateStep.Waiting -> Text("Update installed, restarts once agents finish.", size = TextSize.Xs, color = Theme.colors.mutedForeground)
         ServerUpdateStep.Restarting -> Updating("Restarting")
         else -> Unit
     }

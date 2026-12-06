@@ -144,6 +144,7 @@ private struct LineFieldRepresentable: NSViewRepresentable {
         context.coordinator.autocorrects = !context.environment.autocorrectionDisabled
         context.coordinator.onReturn = context.environment.lineReturn
         context.coordinator.onKey = context.environment.lineKey
+        context.coordinator.onNavigate = context.environment.lineNavigate
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
@@ -157,6 +158,7 @@ private struct LineFieldRepresentable: NSViewRepresentable {
         var autocorrects = true
         var onReturn: (() -> Void)?
         var onKey: ((KeyEquivalent) -> KeyPress.Result)?
+        var onNavigate: ((NavKey, NavMode) -> Bool)?
 
         /// The keys `onLineKey` can name, by what the editor would do with them.
         static let keys: [Selector: KeyEquivalent] = [
@@ -165,6 +167,22 @@ private struct LineFieldRepresentable: NSViewRepresentable {
             #selector(NSResponder.moveLeft(_:)): .leftArrow,
             #selector(NSResponder.moveRight(_:)): .rightArrow,
             #selector(NSResponder.cancelOperation(_:)): .escape,
+        ]
+
+        /// The keys `onLineNavigate` takes, by what the editor would do with them.
+        static let navigation: [Selector: NavKey] = [
+            #selector(NSResponder.moveUp(_:)): .up,
+            #selector(NSResponder.moveDown(_:)): .down,
+            #selector(NSResponder.moveLeft(_:)): .left,
+            #selector(NSResponder.moveRight(_:)): .right,
+            #selector(NSResponder.scrollToBeginningOfDocument(_:)): .home,
+            #selector(NSResponder.scrollPageUp(_:)): .home,
+            #selector(NSResponder.scrollToEndOfDocument(_:)): .end,
+            #selector(NSResponder.scrollPageDown(_:)): .end,
+            #selector(NSResponder.insertNewline(_:)): .enter,
+            #selector(NSResponder.cancelOperation(_:)): .escape,
+            #selector(NSResponder.insertTab(_:)): .tab,
+            #selector(NSResponder.insertBacktab(_:)): .tab,
         ]
 
         init(parent: LineFieldRepresentable) {
@@ -184,6 +202,7 @@ private struct LineFieldRepresentable: NSViewRepresentable {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if let navigate = onNavigate, let key = Self.navigation[selector], Self.unmodified, navigate(key, Self.mode(of: textView)) { return true }
             if let key = Self.keys[selector], onKey?(key) == .handled { return true }
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
@@ -197,6 +216,18 @@ private struct LineFieldRepresentable: NSViewRepresentable {
             default:
                 return false
             }
+        }
+
+        /// Whether the key pressed is held with none of ⌘, ⌃ and ⌥, which make it a shortcut.
+        private static var unmodified: Bool {
+            (NSApp.currentEvent?.modifierFlags ?? []).isDisjoint(with: [.command, .control, .option])
+        }
+
+        private static func mode(of editor: NSTextView) -> NavMode {
+            let length = (editor.string as NSString).length
+            let selection = editor.selectedRange()
+            let caret = selection.length == 0 ? selection.location : nil
+            return .search(atStart: caret == 0, atEnd: caret == length, empty: length == 0)
         }
     }
 }

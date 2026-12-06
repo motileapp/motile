@@ -4,7 +4,9 @@
 //! goes through every agent's models, and finds each of its words in a model's name or its
 //! account's, in any order.
 
-use gpui_kit::component::input::{Enter, Escape, InputEvent, InputState, MoveDown, MoveLeft, MoveRight, MoveUp};
+use gpui_kit::component::input::{
+    Enter, Escape, InputEvent, InputState, MoveDown, MoveEnd, MoveHome, MoveLeft, MoveRight, MoveUp,
+};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::limits::{self, ContextFill};
@@ -18,6 +20,7 @@ use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
 use crate::ui::dropdown::{GAP, backdrop, over_content};
 use crate::ui::dropdown_list::{self as list, PADDING};
 use crate::ui::menu::Anchor;
+use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
 use crate::ui::parts::{hidden_edges, with_edge_fades};
 use crate::ui::{
     ActionButton, Chip, Highlight, KeyCaps, Segmented, divider_on, edges, icons, limit_pill, logos, tooltip,
@@ -77,7 +80,8 @@ pub struct ComposerPicker {
     agent: Option<Agent>,
     part: ComposerPickerPart,
     column: ComposerPickerPart,
-    lit: Option<usize>,
+    /// The keys of the column that has them.
+    nav: Navigator,
     /// The access the pointer is on in the access menu, which it names.
     shown_access: Option<Access>,
     access_open: bool,
@@ -106,7 +110,8 @@ impl ComposerPicker {
                     return;
                 }
                 this.column = ComposerPickerPart::Model;
-                this.lit = (!this.rows(cx).is_empty()).then_some(0);
+                let labels = this.labels(ComposerPickerPart::Model, cx);
+                this.nav.highlight_first(&nav_items(&labels));
                 cx.notify();
             }),
             cx.observe_in(&store, window, |this, _, window, cx| this.follow_store(window, cx)),
@@ -120,7 +125,7 @@ impl ComposerPicker {
             agent,
             part,
             column: part,
-            lit: None,
+            nav: Navigator::default(),
             shown_access: None,
             access_open: false,
             list: ScrollHandle::new(),
@@ -130,7 +135,7 @@ impl ComposerPicker {
             _subscriptions: subscriptions,
         };
         picker.follow_store(window, cx);
-        picker.lit = picker.chosen_index(part, cx);
+        picker.nav.set(picker.chosen_index(part, cx));
         picker.scroll_to_lit(cx);
         picker
     }
@@ -144,14 +149,14 @@ impl ComposerPicker {
         if let Some(part) = part.filter(|part| *part != self.part) {
             self.part = part;
             self.column = part;
-            self.lit = self.chosen_index(part, cx);
+            self.nav.set(self.chosen_index(part, cx));
         }
         if access_open != self.access_open {
             self.access_open = access_open;
             self.shown_access = None;
             if access_open {
                 self.column = ComposerPickerPart::Access;
-                self.lit = self.chosen_index(ComposerPickerPart::Access, cx);
+                self.nav.set(self.chosen_index(ComposerPickerPart::Access, cx));
             }
         }
         if let Some(jump) = jump {
@@ -297,7 +302,7 @@ impl ComposerPicker {
             cx.notify();
         });
         self.column = ComposerPickerPart::Access;
-        self.lit = if open { self.chosen_index(ComposerPickerPart::Access, cx) } else { Some(0) };
+        self.nav.set(if open { self.chosen_index(ComposerPickerPart::Access, cx) } else { Some(0) });
         self.shown_access = None;
         cx.notify();
     }
@@ -314,14 +319,15 @@ impl ComposerPicker {
             query.focus(window, cx);
         });
         self.column = ComposerPickerPart::Model;
-        self.lit = Some(0);
+        let labels = self.labels(ComposerPickerPart::Model, cx);
+        self.nav.highlight_first(&nav_items(&labels));
         self.scroll_to_lit(cx);
         cx.notify();
     }
 
     /// Keeps the model the arrow keys are on in sight.
     fn scroll_to_lit(&self, cx: &App) {
-        let Some(lit) = self.lit.filter(|_| self.column == ComposerPickerPart::Model) else { return };
+        let Some(lit) = self.nav.highlighted().filter(|_| self.column == ComposerPickerPart::Model) else { return };
         let mut child = 0;
         for (number, group) in self.groups(cx).iter().enumerate() {
             child += if number == 0 { 1 } else { 2 };
@@ -332,16 +338,23 @@ impl ComposerPicker {
         }
     }
 
-    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+    /// The rows of a column as the keys see them.
+    fn labels(&self, column: ComposerPickerPart, cx: &App) -> Vec<String> {
+        match column {
+            ComposerPickerPart::Model => self.rows(cx).iter().map(|row| self.short_name(&row.model, cx)).collect(),
+            _ => (0..self.count(column, cx)).map(|_| String::new()).collect(),
+        }
+    }
+
+    /// The arrows, Home and End move in the column that has the keys; the access menu is a row.
+    fn step(&mut self, key: NavKey, cx: &mut Context<Self>) {
         if self.access_open {
             return;
         }
-        let count = self.count(self.column, cx);
-        if count == 0 {
+        let labels = self.labels(self.column, cx);
+        if self.nav.key(&key, &nav_items(&labels), NavMode::Menu) != NavOutcome::Moved {
             return;
         }
-        let from = self.lit.map_or(-by, |lit| lit as isize);
-        self.lit = Some((from + by).clamp(0, count as isize - 1) as usize);
         self.scroll_to_lit(cx);
         cx.notify();
     }
@@ -350,9 +363,9 @@ impl ComposerPicker {
     /// Whether they did.
     fn move_column(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
         if self.access_open {
-            let at = self.lit.unwrap_or(0) as isize + by;
+            let at = self.nav.highlighted().unwrap_or(0) as isize + by;
             let lit = at.clamp(0, ACCESSES.len() as isize - 1) as usize;
-            self.lit = Some(lit);
+            self.nav.set(Some(lit));
             self.shown_access = Some(ACCESSES[lit]);
             cx.notify();
             return true;
@@ -369,7 +382,7 @@ impl ComposerPicker {
         let next = columns[(at as isize + by).clamp(0, columns.len() as isize - 1) as usize];
         if next != self.column {
             self.column = next;
-            self.lit = self.chosen_index(next, cx).or(Some(0));
+            self.nav.set(self.chosen_index(next, cx).or(Some(0)));
             self.scroll_to_lit(cx);
             cx.notify();
         }
@@ -377,7 +390,7 @@ impl ComposerPicker {
     }
 
     fn pick_lit(&mut self, cx: &mut Context<Self>) {
-        let Some(lit) = self.lit else { return };
+        let Some(lit) = self.nav.highlighted() else { return };
         match self.column {
             ComposerPickerPart::Model => {
                 let Some(row) = self.rows(cx).get(lit).cloned() else { return };
@@ -498,7 +511,7 @@ impl ComposerPicker {
         let key = (row.index < 9)
             .then(|| store.shortcuts.label_in(&format!("modelPicker.jump.{}", row.index + 1), &context))
             .flatten();
-        let lit = self.column == ComposerPickerPart::Model && self.lit == Some(row.index);
+        let lit = self.column == ComposerPickerPart::Model && self.nav.is_highlighted(row.index);
         let group = SharedString::from(format!("picker-model-{}", row.index));
         let index = row.index;
         let chosen_row = row.clone();
@@ -522,7 +535,7 @@ impl ComposerPicker {
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.column = ComposerPickerPart::Model;
-                    this.lit = Some(index);
+                    this.nav.set(Some(index));
                     cx.notify();
                 }
             }))
@@ -596,7 +609,7 @@ impl ComposerPicker {
                 store.composer_context(&self.scope).as_ref() == Some(context),
             ),
         };
-        let lit = self.column == ComposerPickerPart::Effort && self.lit == Some(index);
+        let lit = self.column == ComposerPickerPart::Effort && self.nav.is_highlighted(index);
         let group = SharedString::from(format!("picker-setting-{index}"));
         let picked = setting.clone();
         let label = div()
@@ -619,7 +632,7 @@ impl ComposerPicker {
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
                     this.column = ComposerPickerPart::Effort;
-                    this.lit = Some(index);
+                    this.nav.set(Some(index));
                     cx.notify();
                 }
             }))
@@ -691,7 +704,7 @@ impl ComposerPicker {
         let switcher = Segmented::symbols("picker-access-modes", options, selected)
             .fills(true)
             .compact(true)
-            .lit(self.lit.filter(|_| self.column == ComposerPickerPart::Access))
+            .lit(self.nav.highlighted().filter(|_| self.column == ComposerPickerPart::Access))
             .on_select({
                 let this = this.clone();
                 move |index, _, cx| {
@@ -897,11 +910,23 @@ impl Render for ComposerPicker {
             .occlude()
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 cx.stop_propagation();
-                this.step(-1, cx);
+                this.step(NavKey::Up, cx);
             }))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
                 cx.stop_propagation();
-                this.step(1, cx);
+                this.step(NavKey::Down, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveHome, _, cx| {
+                if this.query.read(cx).value().is_empty() {
+                    cx.stop_propagation();
+                    this.step(NavKey::Home, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &MoveEnd, _, cx| {
+                if this.query.read(cx).value().is_empty() {
+                    cx.stop_propagation();
+                    this.step(NavKey::End, cx);
+                }
             }))
             .capture_action(cx.listener(|this, _: &MoveLeft, _, cx| {
                 if this.move_column(-1, cx) {

@@ -39,15 +39,19 @@ object DropdownList {
     val light = PaddingValues(top = 1.dp, bottom = 1.dp)
 }
 
-/** A row of a dropdown's list, lit while pressed or `lit`, as by the arrow keys. */
+/**
+ * A row of a dropdown's list, lit while pressed or `lit`, as by the arrow keys. One whose light a
+ * navigator keeps passes `hovered` false, as the navigator follows the pointer itself.
+ */
 @Composable
 fun DropdownRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     lit: Boolean = false,
+    hovered: Boolean? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
-    HighlightButton(onClick, modifier.fillMaxWidth(), radius = Radius.sm, lit = lit, inset = DropdownList.light) {
+    HighlightButton(onClick, modifier.fillMaxWidth(), radius = Radius.sm, lit = lit, inset = DropdownList.light, hovered = hovered) {
         CompositionLocalProvider(LocalForeground provides LocalPalette.current.foreground) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = DropdownList.rowHeight).padding(horizontal = DropdownList.rowPadding),

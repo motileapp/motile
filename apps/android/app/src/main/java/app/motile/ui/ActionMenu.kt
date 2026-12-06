@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -155,23 +157,88 @@ fun Modifier.pressPosition(state: MenuState): Modifier = pointerInput(state) {
     }
 }
 
-/** The menu while `state` is open, dropped from the view it lies in. */
+/**
+ * The menu while `state` is open, dropped from the view it lies in. Its keys are a navigator's:
+ * opened from the keys, or on the one row checked, it starts lit there; → opens a submenu and ←
+ * goes back from it.
+ */
 @Composable
 fun MenuPopup(state: MenuState, items: MenuBuilder.() -> Unit) {
     var pages by remember { mutableStateOf(listOf<MenuEntry.Submenu>()) }
-    LaunchedEffect(state.expanded) { if (!state.expanded) pages = emptyList() }
-    Dropdown(state.expanded, onDismiss = state::close, at = state.at) {
-        val root = MenuBuilder().apply(items).entries
-        val page = pages.lastOrNull()
+    var turnedByKeys by remember { mutableStateOf(false) }
+    var leftFrom by remember { mutableStateOf<String?>(null) }
+    val keyboard = keyboardDriven()
+    LaunchedEffect(state.expanded) {
+        if (state.expanded) return@LaunchedEffect
+        pages = emptyList()
+        leftFrom = null
+    }
+    if (!state.expanded) return
+    val page = pages.lastOrNull()
+    val rows = flatten(page?.entries ?: MenuBuilder().apply(items).entries)
+    val navItems = rows.map(::navItem)
+    val keys = remember(pages) {
+        val from = leftFrom?.let { title -> rows.indexOfFirst { it is MenuEntry.Submenu && it.title == title } }?.takeIf { it >= 0 }
+        MenuKeys().apply { navigator.open(navItems, from ?: chosen(rows), if (pages.isEmpty() && from == null) keyboard else turnedByKeys) }
+    }
+    SideEffect { keys.navigator.fit(navItems) }
+
+    fun turn(to: List<MenuEntry.Submenu>, byKeys: Boolean) {
+        leftFrom = pages.lastOrNull()?.takeIf { to.size < pages.size }?.title
+        turnedByKeys = byKeys
+        pages = to
+    }
+
+    fun pick(index: Int, byKeys: Boolean) {
+        when (val row = rows.getOrNull(index)) {
+            is MenuEntry.Item -> {
+                state.close()
+                row.run()
+            }
+            is MenuEntry.Submenu -> turn(pages + row, byKeys)
+            else -> Unit
+        }
+    }
+
+    fun onKey(event: KeyEvent): Boolean {
+        when (val outcome = keys.press(event, navItems) ?: return false) {
+            NavOutcome.Moved -> Unit
+            is NavOutcome.Activate -> pick(outcome.index, byKeys = true)
+            NavOutcome.Close -> state.close()
+            NavOutcome.Into -> {
+                val row = keys.navigator.highlighted?.let(rows::getOrNull) as? MenuEntry.Submenu ?: return false
+                turn(pages + row, byKeys = true)
+            }
+            NavOutcome.Out -> {
+                if (pages.isEmpty()) return false
+                turn(pages.dropLast(1), byKeys = true)
+            }
+            NavOutcome.Ignored -> return false
+        }
+        return true
+    }
+
+    Dropdown(true, onDismiss = state::close, at = state.at, onKey = ::onKey) {
         MenuPage(
             title = page?.title,
-            entries = page?.entries ?: root,
-            back = { pages = pages.dropLast(1) },
-            open = { pages = pages + it },
-            close = state::close,
+            rows = rows,
+            keys = keys,
+            items = navItems,
+            back = { turn(pages.dropLast(1), byKeys = false) },
+            pick = { pick(it, byKeys = false) },
         )
     }
 }
+
+private fun navItem(row: MenuEntry): NavItem = when (row) {
+    is MenuEntry.Item -> NavItem(row.title, enabled = !row.disabled)
+    is MenuEntry.Submenu -> NavItem(row.title)
+    else -> NavItem("", enabled = false)
+}
+
+/** The row a menu that picks one opens on: the only one checked. */
+private fun chosen(rows: List<MenuEntry>): Int? =
+    rows.indices.filter { (rows[it] as? MenuEntry.Item)?.checked == true }.singleOrNull()
 
 private val menuPadding = 4.dp
 private val menuText = TextSize.Md
@@ -179,8 +246,7 @@ private val menuText = TextSize.Md
 val menuIconSize = iconSize(text = menuText)
 
 @Composable
-private fun MenuPage(title: String?, entries: List<MenuEntry>, back: () -> Unit, open: (MenuEntry.Submenu) -> Unit, close: () -> Unit) {
-    val rows = flatten(entries)
+private fun MenuPage(title: String?, rows: List<MenuEntry>, keys: MenuKeys, items: List<NavItem>, back: () -> Unit, pick: (Int) -> Unit) {
     val checks = rows.any { it is MenuEntry.Item && it.checked != null }
     val palette = LocalPalette.current
     DropdownCard(Modifier.width(IntrinsicSize.Max).widthIn(min = 200.dp, max = 320.dp), radius = Radius.lg) {
@@ -192,10 +258,12 @@ private fun MenuPage(title: String?, entries: List<MenuEntry>, back: () -> Unit,
                 }
                 ThemeDivider(Modifier.padding(vertical = menuPadding))
             }
-            for (row in rows) {
+            rows.forEachIndexed { index, row ->
+                val navigated = Modifier.navRow(keys, index, items)
+                val lit = keys.navigator.isHighlighted(index)
                 when (row) {
-                    is MenuEntry.Item -> ItemRow(row, checks, close)
-                    is MenuEntry.Submenu -> MenuRow(onClick = { open(row) }) {
+                    is MenuEntry.Item -> ItemRow(row, checks, navigated, lit) { pick(index) }
+                    is MenuEntry.Submenu -> MenuRow(onClick = { pick(index) }, navigated, lit = lit) {
                         if (checks) Box(Modifier.size(symbolSide(menuIconSize)))
                         Mark(row.symbol, null)
                         Text(row.title, Modifier.weight(1f), size = menuText, maxLines = 2)
@@ -236,17 +304,10 @@ private fun flatten(entries: List<MenuEntry>): List<MenuEntry> {
 }
 
 @Composable
-private fun ItemRow(item: MenuEntry.Item, checks: Boolean, close: () -> Unit) {
+private fun ItemRow(item: MenuEntry.Item, checks: Boolean, modifier: Modifier, lit: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val color = if (item.destructive) palette.destructive else palette.foreground
-    MenuRow(
-        onClick = {
-            close()
-            item.run()
-        },
-        disabled = item.disabled,
-        color = color,
-    ) {
+    MenuRow(onClick, modifier, disabled = item.disabled, lit = lit, color = color) {
         if (checks) Icon(Symbol.Check, menuIconSize, Modifier.alpha(if (item.checked == true) 1f else 0f))
         Mark(item.symbol, item.picture)
         Column(Modifier.weight(1f)) {
@@ -266,14 +327,20 @@ private fun Mark(symbol: Symbol?, picture: (@Composable () -> Unit)?) {
     Box(Modifier.size(symbolSide(menuIconSize)), contentAlignment = Alignment.Center) { picture() }
 }
 
+/** A row of a menu. One `lit` by its navigator, which follows the pointer, isn't lit by the pointer itself. */
 @Composable
 private fun MenuRow(
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     disabled: Boolean = false,
+    lit: Boolean? = null,
     color: Color = LocalPalette.current.foreground,
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
-    HighlightButton(onClick, Modifier.fillMaxWidth().opacity(Opacity.Disabled, on = disabled), enabled = !disabled, radius = Radius.sm) {
+    HighlightButton(
+        onClick, modifier.fillMaxWidth().opacity(Opacity.Disabled, on = disabled), enabled = !disabled, radius = Radius.sm,
+        lit = lit == true, hovered = if (lit == null) null else false,
+    ) {
         CompositionLocalProvider(LocalForeground provides color) {
             Row(
                 Modifier.heightIn(min = pressable(28f)).padding(horizontal = 8.dp, vertical = menuPadding),

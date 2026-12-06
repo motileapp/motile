@@ -149,7 +149,8 @@ private struct ComposerPicker: View {
         _agent = State(initialValue: agent)
     }
     @State private var column = ComposerPickerPart.model
-    @State private var lit: Int?
+    /// Each column's keys and light; the access column's is its button, or its menu while open.
+    @State private var navigators: [ComposerPickerPart: Navigator] = [:]
     @State private var shownAccess: Access?
     /// The model row the list shows next. Only the keys and opening move the list, never the pointer.
     @State private var scrollTarget: Int?
@@ -225,21 +226,16 @@ private struct ComposerPicker: View {
             }
         }
         .onAppear {
-            column = part
-            lit = chosenIndex(in: part, rows: rows, settings: settings)
-            scrollTarget = lit
+            enter(part, rows: rows, settings: settings, fromKeys: false)
             searching = true
         }
         .onChange(of: part) { _, part in
-            column = part
-            lit = chosenIndex(in: part, rows: rows, settings: settings)
-            scrollTarget = lit
+            enter(part, rows: rows, settings: settings, fromKeys: false)
         }
         .onChange(of: store.composerAccessOpen) { _, open in
             shownAccess = nil
             guard open else { return }
-            column = .access
-            lit = chosenIndex(in: .access, rows: rows, settings: settings)
+            enter(.access, rows: rows, settings: settings, fromKeys: false)
         }
         .onChange(of: store.composerPickerJump) { _, jump in
             guard let jump else { return }
@@ -257,7 +253,7 @@ private struct ComposerPicker: View {
             agent = agents[next]
             query = ""
             column = .model
-            lit = 0
+            navigators[.model, default: Navigator()].set(0)
             scrollTarget = 0
             store.composerAccessOpen = false
             searching = true
@@ -315,7 +311,7 @@ private struct ComposerPicker: View {
                         agent = shown
                         query = ""
                         column = .model
-                        lit = 0
+                        navigators[.model, default: Navigator()].set(0)
                         searching = true
                     }
                     .tooltip(shown.name)
@@ -337,13 +333,9 @@ private struct ComposerPicker: View {
                 .focused($searching)
                 .onChange(of: query) {
                     column = .model
-                    lit = rows.isEmpty ? nil : 0
+                    navigators[.model, default: Navigator()].highlightFirst(groups.flatMap(\.rows).map(Self.item))
                 }
-                .onReturn { pickLit(rows: rows, settings: settings) }
-                .onLineKey(.downArrow) { step(1, rows: rows, settings: settings) }
-                .onLineKey(.upArrow) { step(-1, rows: rows, settings: settings) }
-                .onLineKey(.rightArrow) { move(1, rows: rows, settings: settings) }
-                .onLineKey(.leftArrow) { move(-1, rows: rows, settings: settings) }
+                .onLineNavigate { key, mode in navigate(key, mode: mode, rows: rows, settings: settings) }
         }
         .padding(.leading, DropdownList.searchPadding - Self.searchNudge)
         .padding(.trailing, DropdownList.searchPadding)
@@ -353,7 +345,8 @@ private struct ComposerPicker: View {
     }
 
     private func list(_ groups: [Group]) -> some View {
-        ScrollViewReader { proxy in
+        let items = groups.flatMap(\.rows).map(Self.item)
+        return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(groups) { group in
@@ -362,7 +355,7 @@ private struct ComposerPicker: View {
                         }
                         header(group)
                         ForEach(group.rows) { row in
-                            modelRow(row)
+                            modelRow(row, items: items)
                                 .id(row.id)
                         }
                     }
@@ -429,7 +422,11 @@ private struct ComposerPicker: View {
         .padding(.bottom, group.windows.isEmpty ? 4 : Self.headerGap + Self.titleDescent - DropdownList.light.top)
     }
 
-    private func modelRow(_ row: Row) -> some View {
+    private static func item(_ row: Row) -> NavItem {
+        NavItem(row.model.shortName)
+    }
+
+    private func modelRow(_ row: Row, items: [NavItem]) -> some View {
         let chosen = row.model.id == store.composerModel(scope)?.id && row.account.id == store.composerAccount(scope)?.id
         let key = row.index < 9 ? store.shortcuts.label("modelPicker.jump.\(row.index + 1)", in: store.shortcutContext(composerFocus: false, editableFocus: true)) : nil
         return HStack(spacing: DropdownList.gap) {
@@ -445,11 +442,9 @@ private struct ComposerPicker: View {
                 .opacity(chosen ? 1 : 0)
         }
         .dropdownRow()
-        .button(.dropdownLight(lit: column == .model && lit == row.index)) { choose(row) }
+        .button(.dropdownLight(lit: isLit(row.index, in: .model))) { choose(row) }
         .onHover { inside in
-            guard inside else { return }
-            column = .model
-            lit = row.index
+            hover(row.index, in: .model, inside: inside, items: items)
         }
     }
 
@@ -487,7 +482,7 @@ private struct ComposerPicker: View {
                     }
                     DropdownTitle("Context window")
                 }
-                settingRow(setting, index: index, model: model)
+                settingRow(setting, index: index, model: model, settings: settings)
             }
             if settings.isEmpty {
                 Text("\(model?.name ?? "This model") has no settings to choose")
@@ -506,7 +501,14 @@ private struct ComposerPicker: View {
         return true
     }
 
-    private func settingRow(_ setting: Setting, index: Int, model: ModelInfo?) -> some View {
+    private static func item(_ setting: Setting) -> NavItem {
+        switch setting {
+        case .effort(let effort): NavItem(ComposerView.effortLabel(effort))
+        case .context(let context): NavItem(context.label)
+        }
+    }
+
+    private func settingRow(_ setting: Setting, index: Int, model: ModelInfo?, settings: [Setting]) -> some View {
         let (title, symbol, isDefault, chosen): (String, Symbol?, Bool, Bool) = switch setting {
         case .effort(let effort):
             (ComposerView.effortLabel(effort), ComposerView.effortSymbol(effort), effort == model?.defaultEffort, effort == store.composerEffort(scope))
@@ -531,11 +533,9 @@ private struct ComposerPicker: View {
                 .opacity(chosen ? 1 : 0)
         }
         .dropdownRow()
-        .button(.dropdownLight(lit: column == .effort && lit == index)) { pick(setting) }
+        .button(.dropdownLight(lit: isLit(index, in: .effort))) { pick(setting) }
         .onHover { inside in
-            guard inside else { return }
-            column = .effort
-            lit = index
+            hover(index, in: .effort, inside: inside, items: settings.map(Self.item))
         }
     }
 
@@ -619,16 +619,16 @@ private struct ComposerPicker: View {
         .dropdownCard()
     }
 
-    /// `lit` counts the access modes only while the access column has the keys.
+    /// The access column's light counts the access modes only while their menu is open.
     private var litAccess: Access? {
-        guard column == .access, let lit, Access.allCases.indices.contains(lit) else { return nil }
+        guard column == .access, store.composerAccessOpen, let lit = navigators[.access]?.highlighted,
+              Access.allCases.indices.contains(lit) else { return nil }
         return Access.allCases[lit]
     }
 
     private func openAccess(_ open: Bool) {
         store.composerAccessOpen = open
-        column = .access
-        lit = open ? Access.allCases.firstIndex(of: store.composerAccess(scope)) : 0
+        enter(.access, rows: [], settings: [], fromKeys: false)
         shownAccess = nil
     }
 
@@ -639,11 +639,11 @@ private struct ComposerPicker: View {
 
     // MARK: Keys
 
-    private func count(of column: ComposerPickerPart, rows: [Row], settings: [Setting]) -> Int {
+    private func items(of column: ComposerPickerPart, rows: [Row], settings: [Setting]) -> [NavItem] {
         switch column {
-        case .model: rows.count
-        case .effort: settings.count
-        case .access: store.composerAccessOpen ? Access.allCases.count : 1
+        case .model: rows.map(Self.item)
+        case .effort: settings.map(Self.item)
+        case .access: store.composerAccessOpen ? Access.allCases.map { NavItem($0.label) } : [NavItem(store.composerAccess(scope).label)]
         }
     }
 
@@ -658,47 +658,92 @@ private struct ComposerPicker: View {
         }
     }
 
-    private func step(_ by: Int, rows: [Row], settings: [Setting]) -> KeyPress.Result {
-        guard !store.composerAccessOpen else { return .handled }
-        let count = count(of: column, rows: rows, settings: settings)
-        guard count > 0 else { return .handled }
-        lit = min(max((lit ?? -by) + by, 0), count - 1)
-        scrollTarget = lit
-        return .handled
+    private func isLit(_ index: Int, in column: ComposerPickerPart) -> Bool {
+        self.column == column && navigators[column]?.isHighlighted(index) == true
     }
 
-    /// Left and right go between the columns, while there is no search whose text they move in.
-    private func move(_ by: Int, rows: [Row], settings: [Setting]) -> KeyPress.Result {
-        if store.composerAccessOpen {
-            lit = min(max((litAccess.flatMap(Access.allCases.firstIndex) ?? 0) + by, 0), Access.allCases.count - 1)
-            column = .access
-            shownAccess = lit.map { Access.allCases[$0] }
-            return .handled
+    private func hover(_ index: Int, in column: ComposerPickerPart, inside: Bool, items: [NavItem]) {
+        guard inside else {
+            guard self.column == column else { return }
+            return navigators[column, default: Navigator()].leave(index)
         }
-        guard query.isEmpty else { return .ignored }
-        let columns: [ComposerPickerPart] = [.model, .effort, .access].filter { count(of: $0, rows: rows, settings: settings) > 0 }
-        guard let at = columns.firstIndex(of: column) else { return .handled }
-        let next = columns[min(max(at + by, 0), columns.count - 1)]
-        guard next != column else { return .handled }
-        column = next
-        lit = chosenIndex(in: next, rows: rows, settings: settings) ?? 0
-        scrollTarget = lit
-        return .handled
+        self.column = column
+        navigators[column, default: Navigator()].hover(index, items: items)
     }
 
-    private func pickLit(rows: [Row], settings: [Setting]) {
-        guard let lit else { return }
+    /// Gives the column the keys, on its chosen row.
+    private func enter(_ column: ComposerPickerPart, rows: [Row], settings: [Setting], fromKeys: Bool) {
+        self.column = column
+        let items = items(of: column, rows: rows, settings: settings)
+        navigators[column, default: Navigator()].open(items: items, chosen: chosenIndex(in: column, rows: rows, settings: settings), fromKeys: fromKeys)
+        guard column == .model else { return }
+        scrollTarget = navigators[column]?.highlighted
+    }
+
+    /// The keys the search passes on: the column's navigator takes them, and → and ← go between
+    /// the columns. While the access menu is open, they go through its modes instead.
+    private func navigate(_ key: NavKey, mode: NavMode, rows: [Row], settings: [Setting]) -> Bool {
+        guard !store.composerAccessOpen else { return navigateAccess(key) }
+        let items = items(of: column, rows: rows, settings: settings)
+        switch navigators[column, default: Navigator()].key(key, items: items, mode: mode) {
+        case .moved:
+            guard column == .model else { return true }
+            scrollTarget = navigators[.model]?.highlighted
+        case .activate(let index):
+            pick(index, in: column, rows: rows, settings: settings)
+        case .close:
+            store.composerPicker = nil
+        case .into:
+            move(1, rows: rows, settings: settings)
+        case .out:
+            move(-1, rows: rows, settings: settings)
+        case .ignored:
+            return false
+        }
+        return true
+    }
+
+    /// The access modes lie in a row, so ← and → go through them.
+    private func navigateAccess(_ key: NavKey) -> Bool {
+        let step: NavKey
+        switch key {
+        case .up, .down: return true
+        case .left: step = .up
+        case .right: step = .down
+        default: step = key
+        }
+        let items = Access.allCases.map { NavItem($0.label) }
+        switch navigators[.access, default: Navigator()].key(step, items: items, mode: .menu) {
+        case .moved:
+            shownAccess = litAccess
+        case .activate(let index):
+            setAccess(Access.allCases[index])
+        case .close:
+            openAccess(false)
+        default:
+            break
+        }
+        return true
+    }
+
+    private func move(_ by: Int, rows: [Row], settings: [Setting]) {
+        let columns: [ComposerPickerPart] = [.model, .effort, .access].filter { !items(of: $0, rows: rows, settings: settings).isEmpty }
+        guard let at = columns.firstIndex(of: column) else { return }
+        let next = columns[min(max(at + by, 0), columns.count - 1)]
+        guard next != column else { return }
+        enter(next, rows: rows, settings: settings, fromKeys: true)
+    }
+
+    private func pick(_ index: Int, in column: ComposerPickerPart, rows: [Row], settings: [Setting]) {
         switch column {
         case .model:
-            guard rows.indices.contains(lit) else { return }
-            choose(rows[lit])
+            guard rows.indices.contains(index) else { return }
+            choose(rows[index])
         case .effort:
-            guard settings.indices.contains(lit) else { return }
-            pick(settings[lit])
+            guard settings.indices.contains(index) else { return }
+            pick(settings[index])
         case .access:
-            guard store.composerAccessOpen else { return openAccess(true) }
-            guard let access = litAccess else { return }
-            setAccess(access)
+            openAccess(true)
         }
     }
 }
