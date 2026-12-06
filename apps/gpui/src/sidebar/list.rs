@@ -176,8 +176,8 @@ impl RecycledList {
                     .inset_0()
                     .child(Scrollbar::vertical(&self.scroll).id((id, "scroller")).viewport_from_layout()),
             )
-            .when(above > 0., |list| list.child(edge_fade(true, above, fill)))
-            .when(below > 0., |list| list.child(edge_fade(false, below, fill)))
+            .when(above > 0., |list| list.child(edge_fade(true, above, EDGE_FADE, fill)))
+            .when(below > 0., |list| list.child(edge_fade(false, below, EDGE_FADE, fill)))
     }
 }
 

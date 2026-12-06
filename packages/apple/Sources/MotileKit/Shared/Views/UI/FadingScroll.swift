@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Content as tall as it is up to `maxHeight`, past which it scrolls, fading out at an edge
-/// with more behind it. `padding` insets the content inside the scrolling edges. A mouse wheel
-/// over it scrolls it alone, never what it lies in, even at its ends.
+/// with more behind it. `padding` insets the content inside the scrolling edges, and the fade
+/// stays within it. A mouse wheel over it scrolls it alone, never what it lies in, even at its ends.
 struct FadingScroll<Content: View>: View {
     let maxHeight: CGFloat
     var anchor: UnitPoint = .top
@@ -21,7 +21,7 @@ struct FadingScroll<Content: View>: View {
                 }
                     .contentMargins(padding, for: .scrollContent)
                     .defaultScrollAnchor(anchor)
-                    .fadesHiddenEdges()
+                    .fadesHiddenEdges(length: padding > 0 ? padding : EdgeFade.length)
             }
         }
     }
@@ -48,6 +48,7 @@ private struct HiddenEdges: Equatable {
 }
 
 private struct FadesHiddenEdges: ViewModifier {
+    let length: CGFloat
     @State private var hidden = HiddenEdges()
 
     func body(content: Content) -> some View {
@@ -60,7 +61,7 @@ private struct FadesHiddenEdges: ViewModifier {
             content.onScrollGeometryChange(for: HiddenEdges.self) { geometry in
                 let above = geometry.contentOffset.y + geometry.contentInsets.top
                 let below = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.contentOffset.y - geometry.containerSize.height
-                return HiddenEdges(above: min(EdgeFade.length, max(0, above)), below: min(EdgeFade.length, max(0, below)))
+                return HiddenEdges(above: min(length, max(0, above)), below: min(length, max(0, below)))
             } action: { _, edges in
                 hidden = edges
             }
@@ -71,19 +72,19 @@ private struct FadesHiddenEdges: ViewModifier {
 
     private var mask: some View {
         VStack(spacing: 0) {
-            LinearGradient(colors: [.black.opacity(1 - hidden.above / EdgeFade.length), .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: EdgeFade.length)
+            LinearGradient(colors: [.black.opacity(1 - hidden.above / length), .black], startPoint: .top, endPoint: .bottom)
+                .frame(height: length)
             Color.black
-            LinearGradient(colors: [.black, .black.opacity(1 - hidden.below / EdgeFade.length)], startPoint: .top, endPoint: .bottom)
-                .frame(height: EdgeFade.length)
+            LinearGradient(colors: [.black, .black.opacity(1 - hidden.below / length)], startPoint: .top, endPoint: .bottom)
+                .frame(height: length)
         }
     }
 }
 
 extension View {
     /// Fades a scroll view's content out at an edge with more behind it, as a recycled list does.
-    func fadesHiddenEdges() -> some View {
-        modifier(FadesHiddenEdges())
+    func fadesHiddenEdges(length: CGFloat = EdgeFade.length) -> some View {
+        modifier(FadesHiddenEdges(length: length))
     }
 
     /// Fades a scroll view's content out under the window's top bar, as the transcript does.
