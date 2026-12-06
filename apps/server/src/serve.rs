@@ -829,7 +829,7 @@ async fn follow_thread(mut send: SendStream, subscription: ThreadSubscription) -
         write_frame(&mut send, &Message::Items { items: items.to_vec() }).await?;
     }
     write_frame(&mut send, &Message::Synced { rev: subscription.rev }).await?;
-    follow_with(send, subscription.updates, |message| match message {
+    follow_with(send, subscription.updates, |message| match std::sync::Arc::unwrap_or_clone(message) {
         Message::Items { items } => Message::Items { items: items.into_iter().map(history::for_client).collect() },
         other => other,
     })
@@ -883,10 +883,10 @@ async fn follow(send: SendStream, updates: tokio::sync::broadcast::Receiver<Mess
 }
 
 /// Sends every update as `prepare` makes it, until the client stops listening.
-async fn follow_with(
+async fn follow_with<T: Clone>(
     mut send: SendStream,
-    mut updates: tokio::sync::broadcast::Receiver<Message>,
-    prepare: impl Fn(Message) -> Message,
+    mut updates: tokio::sync::broadcast::Receiver<T>,
+    prepare: impl Fn(T) -> Message,
 ) -> anyhow::Result<()> {
     loop {
         tokio::select! {

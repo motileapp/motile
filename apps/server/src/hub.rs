@@ -327,7 +327,8 @@ struct Live {
     held: HashMap<String, String>,
     last_delivery: Option<Instant>,
     activity: Activity,
-    updates: broadcast::Sender<Message>,
+    /// Carries what changes to the clients that have the thread open, and exists only while one does.
+    updates: Option<broadcast::Sender<Arc<Message>>>,
     /// The tool call that started the agent whose items are being added.
     parent: Option<String>,
     run: Option<Run>,
@@ -448,7 +449,7 @@ pub struct ThreadSubscription {
     /// Where `items` start, when the client has no copy and they are only the last turns.
     pub start: Option<u64>,
     pub rev: u64,
-    pub updates: broadcast::Receiver<Message>,
+    pub updates: broadcast::Receiver<Arc<Message>>,
 }
 
 impl Hub {
@@ -1610,7 +1611,7 @@ impl Hub {
             false => (self.store.items_since(thread_id, since)?.into_iter().map(history::for_client).collect(), None),
         };
         let activity = live.activity();
-        Ok(ThreadSubscription { reset, activity, items, start, rev, updates: live.updates.subscribe() })
+        Ok(ThreadSubscription { reset, activity, items, start, rev, updates: live.subscribe() })
     }
 
     /// A page of the thread's transcript, as clients are sent it.
@@ -5269,7 +5270,6 @@ impl Hub {
 
 impl Live {
     fn new(stored: StoredThread, media: MediaStore) -> Self {
-        let (updates, _) = broadcast::channel(UPDATES_BUFFER);
         Self {
             stored,
             media,
@@ -5279,7 +5279,7 @@ impl Live {
             held: HashMap::new(),
             last_delivery: None,
             activity: Activity::default(),
-            updates,
+            updates: None,
             parent: None,
             run: None,
             preparing: None,
@@ -5400,8 +5400,23 @@ impl Live {
         Activity { queued: self.queued.clone(), context: self.context, ..self.activity.clone() }
     }
 
-    fn send_activity(&self) {
-        let _ = self.updates.send(Message::Activity { activity: self.activity() });
+    fn subscribe(&mut self) -> broadcast::Receiver<Arc<Message>> {
+        self.updates.get_or_insert_with(|| broadcast::channel(UPDATES_BUFFER).0).subscribe()
+    }
+
+    /// Sends to the clients that have the thread open, and lets go of the channel once none do.
+    fn publish(&mut self, message: Message) {
+        let Some(updates) = &self.updates else { return };
+        if updates.send(Arc::new(message)).is_err() {
+            self.updates = None;
+        }
+    }
+
+    fn send_activity(&mut self) {
+        if self.updates.is_none() {
+            return;
+        }
+        self.publish(Message::Activity { activity: self.activity() });
     }
 
     fn save_queued(&self, store: &Store) -> rusqlite::Result<()> {
@@ -5656,9 +5671,9 @@ impl Live {
     }
 
     /// Keeps the item and sends it to everyone with the thread open.
-    fn save(&self, store: &Store, item: Item) -> anyhow::Result<()> {
+    fn save(&mut self, store: &Store, item: Item) -> anyhow::Result<()> {
         store.save_item(&self.stored.thread.id, &item)?;
-        let _ = self.updates.send(Message::Items { items: vec![item] });
+        self.publish(Message::Items { items: vec![item] });
         Ok(())
     }
 
@@ -5689,7 +5704,7 @@ impl Live {
         store.save_item(&self.stored.thread.id, &item)?;
         self.ended = Some(item.id.clone());
         self.keep_turn(store, item.id.clone(), outcome);
-        let _ = self.updates.send(Message::Items { items: vec![item] });
+        self.publish(Message::Items { items: vec![item] });
         Ok(())
     }
 
@@ -5720,7 +5735,7 @@ impl Live {
         summary.changes = Some(changes);
         item.rev = self.next_rev();
         store.save_item(&self.stored.thread.id, &item)?;
-        let _ = self.updates.send(Message::Items { items: vec![item] });
+        self.publish(Message::Items { items: vec![item] });
         Ok(())
     }
 
@@ -5817,7 +5832,7 @@ impl Live {
             store.save_item(&self.stored.thread.id, &item)?;
             taken.push(item);
         }
-        let _ = self.updates.send(Message::Items { items: taken });
+        self.publish(Message::Items { items: taken });
         Ok(())
     }
 
@@ -5870,7 +5885,7 @@ impl Live {
         }
         self.unsaved.remove(&id);
         store.save_item(&self.stored.thread.id, &item)?;
-        let _ = self.updates.send(Message::Items { items: vec![item] });
+        self.publish(Message::Items { items: vec![item] });
         Ok(())
     }
 
@@ -5940,11 +5955,11 @@ impl Live {
             let item = self.open[&id].clone();
             self.unsaved.remove(&id);
             store.save_item(&self.stored.thread.id, &item)?;
-            let _ = self.updates.send(Message::Items { items: vec![item] });
+            self.publish(Message::Items { items: vec![item] });
             return Ok(());
         }
         self.unsaved.insert(id.clone());
-        let _ = self.updates.send(Message::TextDelta { id, text, rev });
+        self.publish(Message::TextDelta { id, text, rev });
         Ok(())
     }
 

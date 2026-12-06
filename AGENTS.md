@@ -314,7 +314,13 @@ GPUI and wgpu carry patches of ours in `patches/`. `scripts/patch-crates.sh` unp
 - Do not slow the machine to a crawl; other sessions work on it too. Before a dev app, a simulator
   or a big build, check what runs and how much memory is free (`memory_pressure`,
   `xcrun simctl list devices booted`, `pgrep -fl build/dev`), and wait if there is no headroom.
-  Use one simulator or emulator at a time, and stop what you started (`scripts/dev-app.sh --stop`).
+  Use one simulator or emulator at a time.
+- Leave nothing running when your work is done. Before you end, stop what you started: the dev apps
+  (`scripts/dev-app.sh --stop`), simulators and emulators, dev servers (`pnpm dev`, `vite`,
+  `cargo run`), this tree's Postgres (`docker compose stop postgres`), the Gradle daemons after
+  an Android build (`./gradlew --stop` in `apps/android`), and Colima if you started it and
+  `docker ps -q` lists nothing. A command killed before it ends, as a timed out background command
+  is, skips its cleanup, so check after one with `docker compose ps` and `pgrep -fl "$PWD"`.
 - Before every push, run `scripts/check.sh` and push only once it passes. It runs what CI runs on
   what the branch changed, however small the change. Never decide a test can't be affected: the
   GPUI app and the Android app have tests of their own that `cargo test --workspace` doesn't reach.
