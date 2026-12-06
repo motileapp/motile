@@ -41,7 +41,7 @@ private val lineGap = 5.dp
 fun RowScope.ServerSummary(server: Server) {
     val palette = LocalPalette.current
     Row(Modifier.weight(1f).padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.height(Chip.compactHeight).wrapContentHeight(unbounded = true)) { SettingsTile(Symbol.Server) }
+        Box(Modifier.height(Chip.compactHeight).wrapContentHeight(unbounded = true)) { SettingsTile(server.icon.symbol) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(lineGap)) {
             Row(Modifier.heightIn(min = Chip.compactHeight), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(server.name, Modifier.weight(1f, fill = false), size = ROW_TEXT, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)

@@ -2,11 +2,10 @@ import {
   FolderGit2Icon,
   GitBranchIcon,
   GitPullRequestIcon,
-  ServerIcon,
 } from "lucide-react"
 import { useRef, useState, type ReactNode, type RefObject } from "react"
 import { Dotted } from "./composer"
-import { AgentIcon, ProjectIcon } from "./icons"
+import { AgentIcon, ProjectIcon, ServerMark } from "./icons"
 import { shortName, type ShelvedThread, type Thread } from "./threads"
 import { cn } from "@/lib/utils"
 
@@ -111,7 +110,7 @@ function ThreadCard({
         <Line icon={<AgentIcon agent={thread.agent} size={14} />}>
           <Dotted text={thread.model} />
         </Line>
-        <Line icon={<ServerIcon className="size-3.5" />}>
+        <Line icon={<ServerMark server={thread.server} />}>
           {shortName(thread.server)}
         </Line>
       </div>

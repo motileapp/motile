@@ -14,6 +14,8 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
@@ -111,6 +113,8 @@ fun DrawScope.drawSymbol(symbol: Symbol, side: Float, color: Color, trimmed: Boo
         Symbol.OpenSUSE -> drawPath(logo(openSUSELogo, side, share = 20f / 24), drawn)
         Symbol.AlpineLinux -> drawPath(logo(alpineLinuxLogo, side, share = 20f / 24), drawn)
         Symbol.NixOS -> drawPath(logo(nixOSLogo, side, share = 20f / 24), drawn)
+        Symbol.MacMini -> stroked(macMini, side, drawn)
+        Symbol.MacStudio -> stroked(macStudio, side, drawn)
         Symbol.EffortLow -> level(1, side, drawn)
         Symbol.EffortMedium -> level(2, side, drawn)
         Symbol.EffortHigh -> level(3, side, drawn)
@@ -184,6 +188,17 @@ private fun logo(mark: Path, side: Float, share: Float): Path {
         translate(-12f, -12f)
     })
     return placed
+}
+
+private val macMini: Path by lazy { PathParser().parsePathString("M4 16.5H3C2.44772 16.5 2 16.0523 2 15.5V5.5C2 4.94772 2.44772 4.5 3 4.5H21C21.5523 4.5 22 4.94772 22 5.5V15.5C22 16.0523 21.5523 16.5 21 16.5H20M4 16.5L5.70313 19.0547C5.8886 19.3329 6.20083 19.5 6.53518 19.5H17.4648C17.7992 19.5 18.1114 19.3329 18.2969 19.0547L20 16.5M4 16.5H20M6 10.5V12.5M10 10.5V12.5M18 11.5H18.01").toPath() }
+
+private val macStudio: Path by lazy { PathParser().parsePathString("M4 17H3C2.44772 17 2 16.5523 2 16L2 5C2 4.44772 2.44772 4 3 4H21C21.5523 4 22 4.44772 22 5V16C22 16.5523 21.5523 17 21 17H20M4 17L5.70313 19.5547C5.8886 19.8329 6.20083 20 6.53518 20H17.4648C17.7992 20 18.1114 19.8329 18.2969 19.5547L20 17M4 17H20M6 11V13M10 11V13M14 13H16").toPath() }
+
+/** An SVG's path in a square of 24 stroked as Lucide's icons are: 2 wide with round ends and corners. */
+private fun DrawScope.stroked(path: Path, side: Float, color: Color) {
+    scale(side / 24, side / 24, pivot = Offset.Zero) {
+        drawPath(path, color, style = Stroke(width = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
 }
 
 /**

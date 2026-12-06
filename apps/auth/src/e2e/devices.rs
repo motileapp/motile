@@ -360,3 +360,30 @@ async fn a_client_marks_its_server_sometimes_off_for_the_whole_account(db: PgPoo
     auth.client.set_sometimes_off(&client, &server.public(), false).await.unwrap();
     assert!(!sometimes_off(&auth.client.me(&client).await.unwrap()));
 }
+
+#[sqlx::test]
+async fn a_client_chooses_its_servers_icon_for_the_whole_account(db: PgPool) {
+    let auth = Auth::start(db).await;
+    let (client, _) = auth.new_client(&ANN).await;
+    let server = DeviceKey::generate();
+    let token = auth.client.create_enroll_token(&client).await.unwrap();
+    auth.client.enroll(&server, &token.token, &LINUX).await.unwrap();
+    let icon = |me: motile_protocol::auth_api::Me| me.devices[1].icon.clone();
+    assert_eq!(icon(auth.client.me(&client).await.unwrap()), None);
+
+    auth.client.set_server_icon(&client, &server.public(), Some("mac-studio")).await.unwrap();
+    assert_eq!(icon(auth.client.me(&client).await.unwrap()).as_deref(), Some("mac-studio"));
+    assert_eq!(icon(auth.client.me(&server).await.unwrap()).as_deref(), Some("mac-studio"));
+
+    let unknown = auth.client.set_server_icon(&client, &server.public(), Some("toaster")).await;
+    assert_eq!(unknown.unwrap_err().to_string(), "That isn't one of the servers' icons.");
+    let from_server = auth.client.set_server_icon(&server, &server.public(), Some("laptop")).await;
+    assert_eq!(from_server.unwrap_err().to_string(), "A server's icon is chosen from a client.");
+    let (stranger, _) = auth.new_client(&BOB).await;
+    assert!(auth.client.set_server_icon(&stranger, &server.public(), Some("laptop")).await.is_err());
+    assert!(auth.client.set_server_icon(&client, &client.public(), Some("laptop")).await.is_err());
+    assert_eq!(icon(auth.client.me(&client).await.unwrap()).as_deref(), Some("mac-studio"));
+
+    auth.client.set_server_icon(&client, &server.public(), None).await.unwrap();
+    assert_eq!(icon(auth.client.me(&client).await.unwrap()), None);
+}

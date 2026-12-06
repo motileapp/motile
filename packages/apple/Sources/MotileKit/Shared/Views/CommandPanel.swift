@@ -476,7 +476,7 @@ struct CommandPanel: View {
         return servers.map(\.element).map { server in
             let projects = store.projects.filter { $0.serverID == server.id }.count
             let detail = server.state != .connected ? "Offline" : projects == 1 ? "1 project" : "\(projects) projects"
-            var item = PanelItem(id: "server-\(server.id)", title: server.shortName, detail: detail, icon: .symbol(.server), keepsOpen: true) {
+            var item = PanelItem(id: "server-\(server.id)", title: server.shortName, detail: detail, icon: .symbol(server.icon.symbol), keepsOpen: true) {
                 open(.sources(server.id))
             }
             item.off = server.state != .connected

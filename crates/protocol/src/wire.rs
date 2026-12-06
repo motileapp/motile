@@ -3181,6 +3181,10 @@ pub struct Machine {
     pub cores: u32,
     /// In bytes.
     pub memory_total: u64,
+    /// The icon its kind of machine is shown with, one of `auth_api::SERVER_ICONS`. None from a
+    /// server older than this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// Where the account's servers sit on the links canvas, by key, in points from its middle. Each

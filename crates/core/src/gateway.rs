@@ -835,6 +835,7 @@ mod tests {
             platform: "linux".into(),
             created_at: 1.0,
             sometimes_off: false,
+            icon: None,
         }
     }
 

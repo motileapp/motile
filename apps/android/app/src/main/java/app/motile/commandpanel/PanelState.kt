@@ -343,7 +343,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                 val count = store.projects.count { it.serverID == server.id }
                 val offline = server.state != Server.State.Connected
                 val detail = if (offline) "Offline" else if (count == 1) "1 project" else "$count projects"
-                PanelItem("server-${server.id}", server.shortName, detail, PanelIcon.Glyph(Symbol.Server), keepsOpen = true) {
+                PanelItem("server-${server.id}", server.shortName, detail, PanelIcon.Glyph(server.icon.symbol), keepsOpen = true) {
                     open(PanelPage.Sources(server.id))
                 }.apply { off = offline }
             }

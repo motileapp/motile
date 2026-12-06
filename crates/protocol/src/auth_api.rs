@@ -28,6 +28,40 @@ pub struct Device {
     /// A server that is off some of the time: out of reach, it is shown as off instead of failing.
     #[serde(default)]
     pub sometimes_off: bool,
+    /// The icon a server is shown with, one of `SERVER_ICONS`, when someone chose one: else the one
+    /// its machine says it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+/// The icons a server can be shown with, in the order they are offered, and what each is called.
+/// Lucide's names, but for the two Macs Lucide doesn't draw.
+pub const SERVER_ICONS: [(&str, &str); 10] = [
+    ("server", "Server"),
+    ("mac-mini", "Mac mini"),
+    ("mac-studio", "Mac Studio"),
+    ("laptop", "Laptop"),
+    ("monitor", "Desktop"),
+    ("pc-case", "Tower"),
+    ("hard-drive", "Storage"),
+    ("cpu", "Board"),
+    ("cloud", "Cloud"),
+    ("container", "Container"),
+];
+
+/// The icon of a server that says nothing of its machine, or names one this side doesn't know.
+pub const DEFAULT_SERVER_ICON: &str = "server";
+
+/// The icon named, if it is one of `SERVER_ICONS`.
+pub fn server_icon(name: &str) -> Option<&'static str> {
+    SERVER_ICONS.iter().find(|(icon, _)| *icon == name).map(|(icon, _)| *icon)
+}
+
+/// Chooses the icon one of the account's servers is shown with; `None` goes back to the one its
+/// machine says it is.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct ServerIconRequest {
+    pub icon: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

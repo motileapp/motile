@@ -23,6 +23,7 @@ use super::layout::{
 use super::links::{LinksCanvas, server_target};
 use super::mcp_gateway::McpGatewayPage;
 use super::relay_sheet::RelaySheet;
+use super::server_icon_sheet::ServerIconSheet;
 use crate::format;
 use crate::models::{self, AGENTS, AgentAccountExt, Project, Server, agent_name, new_account};
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
@@ -143,6 +144,7 @@ pub struct SettingsPage {
     account: Option<Entity<AccountSheet>>,
     backup: Option<Entity<BackupSheet>>,
     relay: Option<Entity<RelaySheet>>,
+    server_icon: Option<Entity<ServerIconSheet>>,
     removal: Option<Removal>,
     keybindings: Option<Entity<KeybindingsPage>>,
     /// The links between the servers, while their section is open.
@@ -174,6 +176,7 @@ impl SettingsPage {
             account: None,
             backup: None,
             relay: None,
+            server_icon: None,
             removal: None,
             keybindings: None,
             links: None,
@@ -488,9 +491,15 @@ impl SettingsPage {
                 .margin(beside(0., half));
             let remove = Self::ask_removal(&page, Removal::Server(Box::new(server.clone())));
             let delete = Self::ask_removal(&page, Removal::ServerCompletely(Box::new(server.clone())));
+            let (icon_page, icon_server) = (page.clone(), server.id.clone());
             let menu = more(("server-menu", index), format!("What to do with {}", server.name), move |_, _| {
                 let (remove, delete) = (remove.clone(), delete.clone());
+                let (page, server_id) = (icon_page.clone(), icon_server.clone());
                 Menu::new()
+                    .symbol_item("Choose an Icon", "image", move |_, cx| {
+                        let _ = page.update(cx, |page, cx| page.open_server_icon_sheet(server_id.clone(), cx));
+                    })
+                    .separator()
                     .danger_symbol_item("Unlink Server", "unlink", move |window, cx| remove(window, cx))
                     .danger_symbol_item("Delete", "trash-2", move |window, cx| delete(window, cx))
             })
@@ -571,6 +580,17 @@ impl SettingsPage {
 
     pub fn close_relay_sheet(&mut self, cx: &mut Context<Self>) {
         self.relay = None;
+        cx.notify();
+    }
+
+    fn open_server_icon_sheet(&mut self, server_id: String, cx: &mut Context<Self>) {
+        let (store, page) = (self.store.clone(), cx.weak_entity());
+        self.server_icon = Some(cx.new(|_| ServerIconSheet::new(store, page, server_id)));
+        cx.notify();
+    }
+
+    pub fn close_server_icon_sheet(&mut self, cx: &mut Context<Self>) {
+        self.server_icon = None;
         cx.notify();
     }
 
@@ -1311,6 +1331,13 @@ impl Render for SettingsPage {
             present_sheet("agent-account", self.account.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
         let backup = present_sheet("backup", self.backup.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
         let relay = present_sheet("relay", self.relay.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
+        let server_icon = present_sheet(
+            "server-icon",
+            self.server_icon.clone(),
+            |sheet, leaving| sheet.leaving = leaving,
+            window,
+            cx,
+        );
         div()
             .size_full()
             .pt(px(theme::TOP_BAR))
@@ -1337,6 +1364,7 @@ impl Render for SettingsPage {
             .children(account)
             .children(backup)
             .children(relay)
+            .children(server_icon)
             .children(removal)
     }
 }
@@ -1531,7 +1559,7 @@ fn server_summary(server: &Server, cx: &App) -> AnyElement {
         .flex()
         .items_center()
         .text_color(c.muted_foreground)
-        .child(icons::symbol("server", IconSize::Md));
+        .child(icons::symbol(server.icon, IconSize::Md));
     div()
         .flex_1()
         .min_w_0()
@@ -1608,7 +1636,7 @@ fn accounts_unavailable(server: &Server) -> Option<String> {
 
 fn server_label(server: &Server, cx: &App) -> AnyElement {
     let deleting = server.deleting.then(|| "Deleting".to_string());
-    label(server.name.clone(), deleting, Some("server"), Cut::Wraps, cx)
+    label(server.name.clone(), deleting, Some(server.icon), Cut::Wraps, cx)
 }
 
 /// Stands in for a server's menu while it is deleted completely.

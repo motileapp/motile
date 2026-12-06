@@ -205,6 +205,10 @@ data class Server(
     val deleting: Boolean = false,
     /** It is off some of the time, as a machine that sleeps. */
     val sometimesOff: Boolean = false,
+    /** The icon it is shown with: the one chosen for it, else `detectedIcon`. */
+    val icon: ServerIcon = ServerIcon.Server,
+    /** The icon its machine says it is. */
+    val detectedIcon: ServerIcon = ServerIcon.Server,
     /** What its machine has, once it has said. */
     val machine: Machine? = null,
     /** The version the other servers keep an update to for it, until it is back. */
@@ -396,6 +400,8 @@ data class Server(
                 removed = json.bool("removed"),
                 deleting = json.bool("deleting"),
                 sometimesOff = json.bool("sometimes_off"),
+                icon = ServerIcon.of(json.string("icon")),
+                detectedIcon = ServerIcon.of(json.string("detected_icon")),
                 machine = json.obj("machine")?.let(::Machine),
                 queuedUpdate = json.optionalString("queued_update"),
                 state = State.of(json.string("state")),

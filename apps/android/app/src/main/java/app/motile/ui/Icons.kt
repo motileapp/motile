@@ -248,7 +248,7 @@ fun ServerLabel(server: Server, modifier: Modifier = Modifier, size: TextSize = 
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Symbol.Server, iconSize(text = size), color = (if (showsState) server.stateTint else null) ?: muted)
+        Icon(server.icon.symbol, iconSize(text = size), color = (if (showsState) server.stateTint else null) ?: muted)
         Text(server.shortName, size = size, weight = weight, color = muted, maxLines = 1)
     }
 }

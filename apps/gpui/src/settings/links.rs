@@ -895,7 +895,7 @@ fn given(store: &Entity<Store>, cx: &App) -> Given {
         .live_servers()
         .map(|server| {
             let mut card = json!({
-                "id": server.id, "name": server.short_name, "platform": server.platform,
+                "id": server.id, "name": server.short_name, "platform": server.platform, "icon": server.icon,
                 "online": server.connected(), "capable": links.capable.contains(&server.id),
                 "agents": working.get(server.id.as_str()).copied().unwrap_or(0),
                 "offline_since": server.offline_since,

@@ -207,8 +207,7 @@ data class ControlLook(
             ButtonVariant.Warning -> filled(palette.warning)
             ButtonVariant.Waiting -> filled(palette.pending)
             ButtonVariant.Ghost -> when {
-                selected -> surface.color(Surface.Layer.ControlLit, palette)
-                lit -> ghostLit(palette)
+                selected || lit -> ghostLit(palette)
                 else -> Color.Transparent
             }
             ButtonVariant.Link -> if (lit) palette.primary.at(Opacity.ColorTint, dark) else Color.Transparent

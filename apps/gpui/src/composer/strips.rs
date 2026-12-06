@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Children;
 use motile_core::render::rows::{AskCard, Waiting};
+use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 use motile_protocol::link::BOTH_WAYS;
 use motile_protocol::wire::{Branch, Interruption};
 
@@ -824,6 +825,7 @@ pub fn context_strip(
                 id: copy.id.clone(),
                 name: server.map(|server| server.short_name.clone()).unwrap_or_default(),
                 tint: server.and_then(|server| server.down_tint(&c)),
+                icon: server.map_or(DEFAULT_SERVER_ICON, |server| server.icon),
                 current: copy.id == project.id,
             }
         })
@@ -835,6 +837,7 @@ pub fn context_strip(
         id: String,
         name: String,
         tint: Option<Hsla>,
+        icon: &'static str,
         current: bool,
     }
     /// Where the thread works, which is told and can't be changed here.
@@ -907,12 +910,13 @@ pub fn context_strip(
     let server_menu = |server: &Server, title: String| {
         let help = server_help.clone();
         let tint = server.down_tint(&c);
-        let symbol = icons::symbol("server", mark).when_some(tint, |symbol, tint| symbol.text_color(tint));
+        let symbol = icons::symbol(server.icon, mark).when_some(tint, |symbol, tint| symbol.text_color(tint));
         let choices = copies
             .iter()
             .map(|copy| {
                 let (choose, id) = (store.clone(), copy.id.clone());
-                let symbol = icons::symbol("server", mark).when_some(copy.tint, |symbol, tint| symbol.text_color(tint));
+                let symbol =
+                    icons::symbol(copy.icon, mark).when_some(copy.tint, |symbol, tint| symbol.text_color(tint));
                 DropdownChoice::new(copy.name.clone(), copy.current, move |_, cx| {
                     choose.update(cx, |store, cx| {
                         store.set_new_thread_project(Some(id.clone()), cx);
@@ -1026,7 +1030,7 @@ pub fn context_strip(
             .flex_shrink_0()
             .pl(px(14.))
             .tooltip(crate::ui::tooltip(format!("On {}", server.short_name)))
-            .child(part(title, icons::symbol("server", mark).text_color(tint).into_any_element(), cx))
+            .child(part(title, icons::symbol(server.icon, mark).text_color(tint).into_any_element(), cx))
             .into_any_element()
     });
     let project_part = div()

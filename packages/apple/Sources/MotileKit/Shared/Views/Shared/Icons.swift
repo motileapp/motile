@@ -259,7 +259,7 @@ struct ServerLabel: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(.server, size: IconSize(text: size))
+            Image(server.icon.symbol, size: IconSize(text: size))
                 .foregroundStyle(showsState ? server.stateTint ?? .themeMutedStrongerForeground : .themeMutedStrongerForeground)
             Text(server.shortName)
                 .font(.ui(size, weight: weight))
@@ -277,7 +277,7 @@ struct ServerSymbol: View {
     var size: IconSize = ControlSize.regular.symbol
 
     var body: some View {
-        let image = Image(.server, size: size)
+        let image = Image(server.icon.symbol, size: size)
         if let tint = server.stateTint, server.state != .connecting {
             image.foregroundStyle(tint)
         } else {

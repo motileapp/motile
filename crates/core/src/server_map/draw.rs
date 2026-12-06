@@ -19,6 +19,7 @@ use crate::render::openui::canvas::{
     Anchor, Color, Font, Grid, Item, Paint, PathBuilder, Scene, Shadow, Stroke, Text, Weight, round,
 };
 use crate::render::openui::tree::icons;
+use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 
 const LINK_WIDTH: f64 = 1.5;
 /// A card's layout, in points from its top left corner: the padding at its sides, the icon's tile
@@ -427,17 +428,7 @@ impl Painter<'_> {
         let tile = Rect::from_origin_size((left + pad, top + tile_top * unit), (TILE * unit, TILE * unit));
         let paint = Paint { opacity: dim as f32, ..Paint::fill(Color::token("card-accent")) };
         self.items.push(rounded(tile, 8.0 * unit, paint));
-        if let Some(glyph) = icons::glyph(SERVER_ICON) {
-            let center = tile.center();
-            self.items.push(Item::Icon {
-                glyph: glyph.glyph,
-                x: round(center.x),
-                y: round(center.y),
-                size: round(16.0 * unit),
-                color: Color::token("foreground"),
-                opacity: dim as f32,
-            });
-        }
+        self.server_icon(&server.icon, tile.center(), 16.0 * unit, dim);
         let text_left = tile.x1 + TILE_GAP * unit;
         let status_color = if server.capable || !server.online { "muted-foreground" } else { "warning" };
         let lines = [
@@ -524,12 +515,34 @@ impl Painter<'_> {
         self.items.push(line);
     }
 
+    /// The server's icon, `size` points wide and centred on `center`: Lucide's, or one of the two
+    /// Macs Lucide doesn't draw, stroked as Lucide's are.
+    fn server_icon(&mut self, icon: &str, center: Point, size: f64, dim: f64) {
+        if let Some(data) = logos::mac(icon) {
+            let place = Rect::from_center_size(center, (size, size));
+            let stroke = Stroke::new(Color::token("foreground"), 2.0 * size / LOGO_BOX).round();
+            let paint = Paint { opacity: dim as f32, ..Paint::stroke(stroke) };
+            self.items.extend(svg_path(data, place).map(|path| Item::Path { path, paint }));
+            return;
+        }
+        let glyph = icons::glyph(icon).or_else(|| icons::glyph(DEFAULT_SERVER_ICON));
+        let Some(glyph) = glyph else { return };
+        self.items.push(Item::Icon {
+            glyph: glyph.glyph,
+            x: round(center.x),
+            y: round(center.y),
+            size: round(size),
+            color: Color::token("foreground"),
+            opacity: dim as f32,
+        });
+    }
+
     /// The mark of the server's system in `place`: its distribution's or its platform's from Simple
     /// Icons, else Lucide's server; filled in the specs' colour.
     fn system_mark(&mut self, platform: &str, os: Option<&str>, place: Rect, dim: f64) {
-        let path = logos::of(platform, os).and_then(|data| kurbo::BezPath::from_svg(data).ok());
+        let path = logos::of(platform, os).and_then(|data| svg_path(data, place));
         let Some(path) = path else {
-            let Some(glyph) = icons::glyph("server") else { return };
+            let Some(glyph) = icons::glyph(DEFAULT_SERVER_ICON) else { return };
             let center = place.center();
             self.items.push(Item::Icon {
                 glyph: glyph.glyph,
@@ -541,19 +554,8 @@ impl Painter<'_> {
             });
             return;
         };
-        let mut builder =
-            PathBuilder::new(Affine::translate(place.origin().to_vec2()) * Affine::scale(place.height() / LOGO_BOX));
-        for element in path.elements() {
-            match *element {
-                kurbo::PathEl::MoveTo(p) => builder.move_to(p.x, p.y),
-                kurbo::PathEl::LineTo(p) => builder.line_to(p.x, p.y),
-                kurbo::PathEl::QuadTo(c, p) => builder.quad_to(c.x, c.y, p.x, p.y),
-                kurbo::PathEl::CurveTo(c1, c2, p) => builder.cubic_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y),
-                kurbo::PathEl::ClosePath => builder.close(),
-            }
-        }
         let paint = Paint { opacity: dim as f32, ..Paint::fill(Color::token("muted-foreground")) };
-        self.items.extend(builder.finish().map(|path| Item::Path { path, paint }));
+        self.items.push(Item::Path { path, paint });
     }
 
     /// Each lane's ends on its cards' borders: the ring it starts from, centred on the border of the
@@ -758,9 +760,22 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-/// A server's Lucide icon, the same for every server as in the clients: what kind of machine it is
-/// isn't known, and its system shows as the logo before its specs.
-const SERVER_ICON: &str = "server";
+/// SVG path data in a square of 24, drawn into `place`.
+fn svg_path(data: &str, place: Rect) -> Option<crate::render::openui::canvas::Path> {
+    let path = kurbo::BezPath::from_svg(data).ok()?;
+    let mut builder =
+        PathBuilder::new(Affine::translate(place.origin().to_vec2()) * Affine::scale(place.height() / LOGO_BOX));
+    for element in path.elements() {
+        match *element {
+            kurbo::PathEl::MoveTo(p) => builder.move_to(p.x, p.y),
+            kurbo::PathEl::LineTo(p) => builder.line_to(p.x, p.y),
+            kurbo::PathEl::QuadTo(c, p) => builder.quad_to(c.x, c.y, p.x, p.y),
+            kurbo::PathEl::CurveTo(c1, c2, p) => builder.cubic_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y),
+            kurbo::PathEl::ClosePath => builder.close(),
+        }
+    }
+    builder.finish()
+}
 
 /// An opacity token of `packages/theme/tokens.json` in the appearance.
 fn opacity(dark: bool, name: &str) -> f64 {

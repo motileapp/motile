@@ -12,13 +12,12 @@ import {
   LoaderIcon,
   RefreshCwIcon,
   SearchIcon,
-  ServerIcon,
   SettingsIcon,
   ShieldIcon,
   type LucideIcon,
 } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { AgentIcon, ProjectIcon } from "./icons"
+import { AgentIcon, ProjectIcon, ServerMark } from "./icons"
 import { ServerStatsCard } from "./server-stats"
 import {
   archivedThreads,
@@ -707,7 +706,7 @@ function ThreadRow({
             <PullRequest number={thread.pullRequest.number} />
           )}
           <span className="flex items-center gap-[3px] text-(length:--type-xs)">
-            <ServerIcon className="size-3.5" />
+            <ServerMark server={thread.server} />
             {shortName(thread.server)}
           </span>
           <AgentIcon agent={thread.agent} size={14} />

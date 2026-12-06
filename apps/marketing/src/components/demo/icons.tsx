@@ -1,6 +1,7 @@
+import { ServerIcon } from "lucide-react"
 import { useId } from "react"
 
-import type { Agent, AgentState, Project } from "./threads"
+import type { Agent, AgentState, Project, Server } from "./threads"
 import { cn } from "@/lib/utils"
 
 const CLAUDE =
@@ -22,6 +23,28 @@ export function MenuChevron({ className = "text-muted-stronger-foreground" }: { 
       aria-hidden="true"
     >
       <path d="m6 9 6 6 6-6" />
+    </svg>
+  )
+}
+
+const MAC_STUDIO =
+  "M4 17H3C2.44772 17 2 16.5523 2 16L2 5C2 4.44772 2.44772 4 3 4H21C21.5523 4 22 4.44772 22 5V16C22 16.5523 21.5523 17 21 17H20M4 17L5.70313 19.5547C5.8886 19.8329 6.20083 20 6.53518 20H17.4648C17.7992 20 18.1114 19.8329 18.2969 19.5547L20 17M4 17H20M6 11V13M10 11V13M14 13H16"
+
+/** A server's icon, as the apps show it: the one chosen for it or the one its machine says it is. */
+export function ServerMark({ server }: { server: Server }) {
+  if (server.icon === "server") return <ServerIcon className="size-3.5 shrink-0" />
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="size-3.5 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={MAC_STUDIO} />
     </svg>
   )
 }

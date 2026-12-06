@@ -333,6 +333,17 @@ impl Store {
         });
     }
 
+    /// Shows the server with `icon` on every device of the account; its machine's goes back to
+    /// following what the machine says.
+    pub fn set_server_icon(&mut self, icon: &str, server: &Server) {
+        let command = Command::SetServerIcon { server_id: server.id.clone(), icon: Some(icon.to_string()) };
+        self.ask(command, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+    }
+
     /// Has the server install each new release by itself, once no agent works there.
     pub fn set_auto_update(&mut self, enabled: bool, server: &Server) {
         let command = Command::SetAutoUpdate { server_id: server.id.clone(), enabled };

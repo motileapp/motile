@@ -84,6 +84,43 @@ struct OptionCard: View {
     }
 }
 
+/// A choice as a tile, for a grid of them: its symbol over its title, and what it means under
+/// that, drawn as an `OptionCard` is. Every tile keeps room for the detail, so a row's line up.
+struct IconOption: View {
+    let title: String
+    let symbol: Symbol
+    var detail: String?
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                Image(symbol, size: .xxl)
+                    .foregroundStyle(Color.themeForeground)
+                Text(title)
+                    .lines(PickText.detail.lineHeight, font: PlatformFont.ui(.sm, weight: .medium))
+                    .foregroundStyle(Color.themeForeground)
+                    .lineLimit(1)
+                    .padding(.top, 8)
+                Text(detail ?? " ")
+                    .lines(PickText.detail.lineHeight, font: PlatformFont.ui(.xs))
+                    .foregroundStyle(Color.themeMutedForeground)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, PickText.cardPadding.ends + 2)
+            .padding(.bottom, PickText.cardPadding.ends - 4)
+            .padding(.horizontal, 6)
+        }
+        .buttonStyle(OptionCardStyle(selected: selected))
+        .opacity(.disabled, when: !enabled)
+        .accessibilityLabel(detail.map { "\(title), \($0)" } ?? title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
 private struct OptionCardStyle: ButtonStyle {
     let selected: Bool
 

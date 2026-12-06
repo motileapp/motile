@@ -49,6 +49,13 @@ pub struct Server {
     /// Its memory, in bytes.
     #[serde(default)]
     pub memory: Option<u64>,
+    /// The icon it is shown with, one of `SERVER_ICONS`.
+    #[serde(default = "server_icon")]
+    pub icon: String,
+}
+
+fn server_icon() -> String {
+    motile_protocol::auth_api::DEFAULT_SERVER_ICON.to_string()
 }
 
 impl Server {

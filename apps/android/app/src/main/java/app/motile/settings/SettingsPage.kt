@@ -36,6 +36,7 @@ import app.motile.core.Integration
 import app.motile.core.LinksCanvas
 import app.motile.core.Preferences
 import app.motile.core.Server
+import app.motile.core.ServerIcon
 import app.motile.core.SettingsSection
 import app.motile.core.logDescription
 import app.motile.core.matching
@@ -186,7 +187,7 @@ private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator
     group("removed-servers", header = "Unlinked") {
         for (server in store.removedServers) row {
             SettingsLink({ navigator.push(SettingsRoute.ServerPage(server.id, removed = true)) }) {
-                SettingsItem(server.name, if (server.deleting) "Deleting" else "Its threads stay readable from the copies") { SettingsTile(Symbol.Server) }
+                SettingsItem(server.name, if (server.deleting) "Deleting" else "Its threads stay readable from the copies") { SettingsTile(server.icon.symbol) }
             }
         }
     }
@@ -508,6 +509,15 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
                     for (agent in Agent.entries.filter { server.agents[it] != null }) row { SettingsLabeled(agent.title, server.agents[agent] ?: "") }
                 }
             }
+            group {
+                row {
+                    SettingsLink({ navigator.push(SettingsRoute.ServerIcon(server.id)) }) {
+                        RowText("Icon", Modifier.weight(1f), maxLines = 1)
+                        Icon(server.icon.symbol, iconSize(text = ROW_TEXT), color = LocalPalette.current.mutedForeground)
+                        Text(server.icon.label, size = ROW_TEXT, color = LocalPalette.current.mutedForeground, maxLines = 1)
+                    }
+                }
+            }
             group(footer = AVAILABILITY_CAPTION) {
                 row { SettingsPicker("Availability", listOf("Always On" to false, "Sometimes On" to true), server.sometimesOff) { store.setSometimesOff(it, server) } }
             }
@@ -533,6 +543,30 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
         }
     }
     ConfirmsRemoval(removal) { removal = null }
+}
+
+/** The icon a server is shown with on every device of the account, set at a tap. The one its machine says it is is marked. */
+@Composable
+internal fun ServerIconPage(serverID: String) {
+    val store = LocalStore.current
+    val navigator = LocalSettingsNavigator.current
+    val server = store.server(serverID)
+    SettingsScreen("Icon") {
+        SettingsList {
+            if (server == null) return@SettingsList
+            group(footer = "Shown on every device of your account.") {
+                for (icon in ServerIcon.entries) row {
+                    SettingsPressRow({
+                        store.setServerIcon(icon, server)
+                        navigator.pop()
+                    }) {
+                        SettingsItem(icon.label, if (icon == server.detectedIcon) "Detected" else null) { SettingsTile(icon.symbol) }
+                        if (icon == server.icon) Icon(Symbol.Check, iconSize(text = ROW_TEXT), color = LocalPalette.current.foreground)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Stands in for a server's Delete while it is deleted completely. */

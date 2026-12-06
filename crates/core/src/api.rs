@@ -568,6 +568,13 @@ pub enum Command {
         server_id: String,
         settings: PullRequestSettings,
     },
+    /// Shows the server with one of `SERVER_ICONS` on every device of the account; `None`, or the
+    /// icon its machine says it is, goes back to that one.
+    SetServerIcon {
+        server_id: String,
+        #[serde(default)]
+        icon: Option<String>,
+    },
     /// Takes the server to be off some of the time, as a machine that sleeps, for the whole account:
     /// out of reach, it shows as off instead of failing.
     SetSometimesOff {
@@ -1254,6 +1261,10 @@ pub struct ServerView {
     pub platform: String,
     /// Off some of the time: out of reach, it shows as off.
     pub sometimes_off: bool,
+    /// The icon it is shown with, one of `SERVER_ICONS`: the one chosen for it, else `detected_icon`.
+    pub icon: String,
+    /// The icon its machine says it is, or the default one.
+    pub detected_icon: String,
     /// The version the account's other servers keep an update to for it, until it is back.
     pub queued_update: Option<String>,
     /// What its machine has, once it has said.

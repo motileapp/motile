@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{ControlSize, Layer, Opacity, Radius, Surface, TextSize, colors};
+use crate::theme::{ControlSize, IconSize, Layer, Opacity, Radius, Surface, TextSize, colors};
 use crate::ui::{PickMark, motion};
 
 type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -163,12 +163,15 @@ impl RenderOnce for PickRow {
 }
 
 /// An option drawn as a card: its title and the detail under it, in the surface's border, lit
-/// under the pointer, and in the primary colour's border and wash once chosen.
+/// under the pointer, and in the primary colour's border and wash once chosen. With a symbol it is
+/// a tile for a grid of them: the symbol over its title, and room for the detail kept, so a row's
+/// line up.
 #[derive(IntoElement)]
 pub struct OptionCard {
     id: ElementId,
     title: SharedString,
     detail: Option<SharedString>,
+    symbol: Option<&'static str>,
     selected: bool,
     surface: Surface,
     radius: f32,
@@ -187,6 +190,7 @@ impl OptionCard {
             id: id.into(),
             title: title.into(),
             detail: None,
+            symbol: None,
             selected,
             surface: Surface::Background,
             radius: Radius::LG,
@@ -202,6 +206,12 @@ impl OptionCard {
 
     pub fn surface(mut self, surface: Surface) -> Self {
         self.surface = surface;
+        self
+    }
+
+    /// Makes it a tile with `symbol` over its title.
+    pub fn symbol(mut self, symbol: &'static str) -> Self {
+        self.symbol = Some(symbol);
         self
     }
 
@@ -251,26 +261,52 @@ impl RenderOnce for OptionCard {
         let card = div()
             .id(named("card"))
             .w_full()
-            .pt(inset(Self::PADDING_Y))
-            .pb(inset(Self::PADDING_Y))
-            .pl(inset(Self::PADDING_X))
-            .pr(inset(Self::PADDING_X))
             .rounded(px(self.radius))
             .border(px(Self::BORDER))
             .border_color(border)
             .bg(fill)
             .when(!disabled && !selected, |card| card.active(move |card| card.bg(pressed)))
             .flex()
-            .flex_col()
-            .child(
-                div()
-                    .text_size(crate::theme::PROSE_SIZE)
-                    .font_weight(FontWeight::MEDIUM)
-                    .line_height(px(Self::TITLE_LINE))
-                    .text_color(c.foreground)
-                    .child(self.title.clone()),
-            )
-            .children(self.detail.map(|detail| detail_text(detail, cx)));
+            .flex_col();
+        let card = match self.symbol {
+            Some(symbol) => card
+                .items_center()
+                .pt(inset(Self::PADDING_Y + 2.))
+                .pb(inset(Self::PADDING_Y - 4.))
+                .px(inset(6.))
+                .child(crate::ui::icons::symbol(symbol, IconSize::Xxl).text_color(c.foreground))
+                .child(
+                    div()
+                        .mt(px(8.))
+                        .text_size(TextSize::Sm)
+                        .font_weight(FontWeight::MEDIUM)
+                        .line_height(px(Self::TITLE_LINE))
+                        .text_color(c.foreground)
+                        .truncate()
+                        .child(self.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(TextSize::Xs)
+                        .line_height(px(Self::TITLE_LINE))
+                        .text_color(c.muted_foreground)
+                        .child(self.detail.unwrap_or_else(|| " ".into())),
+                ),
+            None => card
+                .pt(inset(Self::PADDING_Y))
+                .pb(inset(Self::PADDING_Y))
+                .pl(inset(Self::PADDING_X))
+                .pr(inset(Self::PADDING_X))
+                .child(
+                    div()
+                        .text_size(crate::theme::PROSE_SIZE)
+                        .font_weight(FontWeight::MEDIUM)
+                        .line_height(px(Self::TITLE_LINE))
+                        .text_color(c.foreground)
+                        .child(self.title.clone()),
+                )
+                .children(self.detail.map(|detail| detail_text(detail, cx))),
+        };
         let option = div()
             .id(self.id.clone())
             .relative()

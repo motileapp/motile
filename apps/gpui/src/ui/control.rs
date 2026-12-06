@@ -151,9 +151,7 @@ impl Look {
             Variant::Warning => filled(c.warning),
             Variant::Waiting => filled(c.pending),
             Variant::Ghost => {
-                if self.selected {
-                    self.surface.layer(Layer::ControlLit, c)
-                } else if lit {
+                if self.selected || lit {
                     self.ghost_lit(c)
                 } else {
                     transparent_black()

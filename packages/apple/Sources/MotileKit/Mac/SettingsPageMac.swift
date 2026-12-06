@@ -10,6 +10,7 @@ struct SettingsPage: View {
     @AppStorage(AppStore.managesNewThreadsKey) private var managesNewThreads = false
     @State private var setupProject: Project?
     @State private var editedAccount: EditedAccount?
+    @State private var editedIcon: EditedServerIcon?
     @State private var removal: Removal?
     @State private var projectQuery = ""
 
@@ -51,6 +52,9 @@ struct SettingsPage: View {
         }
         .onAppear { store.refreshMediaStorage() }
         .confirmsRemoval($removal)
+        .modal(item: $editedIcon) { edited in
+            ServerIconSheet(serverID: edited.serverID)
+        }
         .modal(item: $setupProject) { project in
             SetupSheet(project: project)
         }
@@ -249,6 +253,8 @@ struct SettingsPage: View {
                             ServerUpdateStatus(server: server, variant: .outline, size: .large, margin: .beside(trailing: half)) { EmptyView() }
                             availability(server, margin: .beside(leading: half, trailing: half))
                             more("What to do with \(server.name)", margin: .beside(leading: half)) {
+                                MenuItem("Choose an Icon", symbol: .image) { editedIcon = EditedServerIcon(serverID: server.id) }
+                                Divider()
                                 MenuItem("Unlink Server", symbol: .unlink, role: .destructive) { removal = .server(server) }
                                 MenuItem("Delete", symbol: .trash2, role: .destructive) { removal = .serverCompletely(server) }
                             }
@@ -590,7 +596,7 @@ struct SettingsPage: View {
     }
 
     private func serverName(_ server: Server) -> some View {
-        SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: .server)
+        SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: server.icon.symbol)
     }
 
     @ViewBuilder private var projects: some View {
@@ -666,7 +672,7 @@ private struct BranchInstructionsEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if named {
-                SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: .server)
+                SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: server.icon.symbol)
                     .padding(.bottom, 4)
             }
             TextArea("How to name a branch", text: $text, maxLines: 16)
