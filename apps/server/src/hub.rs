@@ -1292,6 +1292,19 @@ impl Hub {
         });
     }
 
+    /// Picks up an agent's CLI installed, upgraded or removed while the server runs, and tells the
+    /// clients and asks its accounts their models.
+    pub fn keep_agents_found(self: &Arc<Self>) {
+        let hub = Arc::downgrade(self);
+        crate::agents::installs::watch(self.environment.clone(), move || {
+            let Some(hub) = hub.upgrade() else { return false };
+            tracing::info!("the installed agents changed: {:?}", hub.environment.agents());
+            hub.announce_server();
+            tokio::spawn(async move { hub.refresh_models().await });
+            true
+        });
+    }
+
     /// Keeps whether the screen can be shown current, and tells every client when it changes.
     pub fn keep_screen_checked(self: &Arc<Self>) {
         self.screen.keep_checking();

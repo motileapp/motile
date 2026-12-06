@@ -8,6 +8,7 @@ pub mod ask;
 pub mod claude;
 pub mod codex;
 pub mod environment;
+pub mod installs;
 pub mod models;
 pub mod skills;
 
