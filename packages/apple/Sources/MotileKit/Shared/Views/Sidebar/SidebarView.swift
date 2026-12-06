@@ -821,7 +821,8 @@ private struct DraftRow: View {
     }
 }
 
-/// The offer to undo archiving or snoozing threads: a line above the archived threads.
+/// The offer to undo archiving, snoozing or deleting threads, or discarding a draft: a line above
+/// the archived threads.
 struct UndoRow: View {
     @Environment(AppStore.self) private var store
     let notice: UndoNotice

@@ -2,7 +2,7 @@
 //! background a moment after something changes, so that a burst of changes, like a window
 //! being resized, is written once and never turned into text on the main thread.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde::Serialize;
@@ -82,15 +82,24 @@ impl Prefs {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(200));
             *writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = false;
-            let kept = values.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-            let Ok(text) = serde_json::to_string_pretty(&kept) else { return };
-            if let Some(folder) = file.parent() {
-                let _ = std::fs::create_dir_all(folder);
-            }
-            let temporary = file.with_extension("json.new");
-            if std::fs::write(&temporary, text).is_ok() {
-                let _ = std::fs::rename(&temporary, &file);
-            }
+            write(&values, &file);
         });
+    }
+
+    /// Writes the values at once, for when the app is about to end.
+    pub fn write_now(&self) {
+        write(&self.values, &self.file);
+    }
+}
+
+fn write(values: &Mutex<Map<String, Value>>, file: &Path) {
+    let kept = values.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let Ok(text) = serde_json::to_string_pretty(&kept) else { return };
+    if let Some(folder) = file.parent() {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    let temporary = file.with_extension("json.new");
+    if std::fs::write(&temporary, text).is_ok() {
+        let _ = std::fs::rename(&temporary, file);
     }
 }

@@ -69,6 +69,7 @@ impl Store {
             self.linear_read(&server_id);
             self.ricrac_read(&server_id);
         }
+        self.send_deletions();
         if !composer_was_connected && self.composer_server(&ComposerScope::Main).is_some_and(Server::connected) {
             self.read_git(
                 true,
@@ -188,6 +189,10 @@ impl Store {
 
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         self.close_settings();
+        self.clear_undo();
+        self.deletions.clear();
+        self.save_deletions();
+        self.deleted_threads.clear();
         self.drafts.clear();
         self.attachments_by_key.clear();
         self.thread_drafts.clear();

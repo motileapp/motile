@@ -135,6 +135,15 @@ enum Platform {
         #endif
     }
 
+    /// The client quits, or goes to the background where the system may end it.
+    static var goesAway: Notification.Name {
+        #if os(macOS)
+        NSApplication.willTerminateNotification
+        #else
+        UIApplication.didEnterBackgroundNotification
+        #endif
+    }
+
     static var deviceName: String {
         #if os(macOS)
         Foundation.Host.current().localizedName ?? "Mac"

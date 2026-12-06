@@ -50,6 +50,9 @@ impl Store {
         if self.find.shown {
             context.push("findOpen");
         }
+        if self.undo_takes_keys() {
+            context.push("undoOffered");
+        }
         context
     }
 

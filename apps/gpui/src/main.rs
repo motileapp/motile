@@ -138,6 +138,10 @@ fn main() {
             cx.quit();
         }
         cx.on_app_quit(move |cx| {
+            store.update(cx, |store, _| {
+                store.save_deletion_offer();
+                store.prefs.write_now();
+            });
             store.read(cx).stop();
             async {}
         })

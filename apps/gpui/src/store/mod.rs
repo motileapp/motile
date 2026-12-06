@@ -248,10 +248,20 @@ pub struct MediaStorage {
     pub limit: u64,
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum UndoKind {
     Archive,
     Snooze,
+    /// The draft, where it was among the drafts, and whether it was open.
+    Discard {
+        draft: Box<ThreadDraft>,
+        at: usize,
+        was_open: bool,
+    },
+    /// Its threads are only deleted on their servers once the offer goes.
+    Delete {
+        was_open: bool,
+    },
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -405,6 +415,14 @@ pub struct Store {
     pub opened_draft_preview: Option<String>,
     pub undo: Option<UndoNotice>,
     undo_task: Option<Task<()>>,
+    /// Something was typed since the offer to undo came, so ⌘Z is the text's again.
+    typed_since_undo: bool,
+    /// The servers of the threads deleted here that their servers haven't deleted yet: hidden while
+    /// the offer to undo it lasts, and until their servers are connected after it.
+    deletions: HashMap<String, String>,
+    /// The deleted threads as their servers last had them, to bring back on undo.
+    deleted_threads: HashMap<String, ThreadInfo>,
+    sending_deletions: HashSet<String>,
     /// The account's picture as a file on this device, once it has been fetched.
     pub account_picture: Option<PathBuf>,
     /// Unknown until Settings asks for it.
@@ -585,6 +603,10 @@ impl Store {
             opened_draft_preview: None,
             undo: None,
             undo_task: None,
+            typed_since_undo: false,
+            deletions: HashMap::new(),
+            deleted_threads: HashMap::new(),
+            sending_deletions: HashSet::new(),
             account_picture: None,
             media_storage: None,
             drafts: HashMap::new(),
@@ -640,6 +662,7 @@ impl Store {
             _side_chat_watch: cx.observe_self(|store, cx| store.follow_side_chat(cx)),
         };
         store.load_preferences();
+        store.resume_deletion_offer(cx);
         store.show_sending_message(cx);
         store
     }
@@ -1076,6 +1099,14 @@ impl Store {
 
     /// Changes one thread, and moves it in its list only when its place there changed.
     fn set_thread(&mut self, thread: Option<ThreadInfo>, id: &str) {
+        if self.deletions.contains_key(id) {
+            let Some(thread) = thread else {
+                self.deleted_threads.remove(id);
+                return self.drop_deletion(id);
+            };
+            self.deleted_threads.insert(id.to_string(), thread);
+            return;
+        }
         let thread = thread.map(|thread| self.shelved(thread));
         let before = match &thread {
             Some(thread) => self.threads.insert(id.to_string(), thread.clone()),
@@ -1437,6 +1468,9 @@ impl Store {
     }
 
     pub(super) fn set_text(&mut self, text: String, key: &str) {
+        if self.drafts.get(key).map_or("", String::as_str) != text {
+            self.typed_since_undo = true;
+        }
         if text.is_empty() {
             self.drafts.remove(key);
         } else {
@@ -1486,6 +1520,7 @@ impl Store {
         }
         self.set_selection(Selection::Draft(opened.id.clone()));
         self.set_opened_draft_preview(restored.and(restored_preview));
+        self.deletions = self.prefs.get("deletions").unwrap_or_default();
     }
 
     /// Opens the draft or the thread, kept for the next launch.
@@ -1645,17 +1680,21 @@ impl Store {
     }
 
     fn remove_draft(&mut self, id: &str) {
-        let draft = self.thread_drafts.iter().find(|draft| draft.id == id);
-        let server_id =
-            self.project(draft.and_then(|draft| draft.project_id.as_deref())).map(|project| project.server_id.clone());
-        if let Some(server_id) = server_id {
-            self.close_draft_terminals(id, &server_id);
-        }
-        self.forget_tabs(id);
-        self.thread_drafts.retain(|draft| draft.id != id);
-        self.attachments_by_key.remove(id);
-        self.set_text(String::new(), id);
+        let Some(index) = self.thread_drafts.iter().position(|draft| draft.id == id) else { return };
+        let draft = self.thread_drafts.remove(index);
         self.save_thread_drafts();
+        self.forget_draft(&draft);
+    }
+
+    /// Closes what a draft that is gone had open, and forgets what was written in it.
+    fn forget_draft(&mut self, draft: &ThreadDraft) {
+        let server_id = self.project(draft.project_id.as_deref()).map(|project| project.server_id.clone());
+        if let Some(server_id) = server_id {
+            self.close_draft_terminals(&draft.id, &server_id);
+        }
+        self.forget_tabs(&draft.id);
+        self.attachments_by_key.remove(&draft.id);
+        self.set_text(String::new(), &draft.id);
     }
 
     /// Keeps the open draft pointing at a project that exists, once the projects are known.

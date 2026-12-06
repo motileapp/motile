@@ -18,6 +18,7 @@ fun AppStore.shortcutContext(composerFocus: Boolean, editableFocus: Boolean): Se
     if (showsUsage) add("usagePageOpen")
     if (showsThreadSettings) add("modelPickerOpen")
     if (find.shown) add("findOpen")
+    if (undoTakesKeys) add("undoOffered")
 }
 
 /** The threads the jump keys and the next and previous thread go through: the sidebar's, as it lists them, or what its search found. */

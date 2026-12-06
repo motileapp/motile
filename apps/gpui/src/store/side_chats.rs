@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use motile_core::api::Command;
 use motile_core::limits::ContextFill;
 use motile_core::outbox::Outgoing;
-use motile_protocol::wire::{NewThread, SideChatMention, Thread, ThreadParent};
+use motile_protocol::wire::{NewThread, Request, SideChatMention, Thread, ThreadParent};
 use serde_json::Value;
 
 use super::{ComposerScope, SendingDraft, Store};
@@ -394,9 +394,9 @@ impl Store {
         self.follow_side_chat(cx);
         self.set_text(String::new(), thread_id);
         self.attachments_by_key.remove(thread_id);
-        if self.threads.contains_key(thread_id) {
-            self.delete(thread_id);
-        }
+        let Some(thread) = self.threads.get(thread_id).filter(|thread| !self.on_removed_server(thread)) else { return };
+        let server_id = thread.server_id.clone();
+        self.request(&server_id, Request::Delete { thread_id: thread_id.to_string() });
     }
 
     /// Opens the side chat in the thread's place, as a thread of its own. Its tab stays, to be

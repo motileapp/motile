@@ -673,7 +673,7 @@ fun ShelfTitle(title: String, expanded: Boolean) {
 fun shelfTint(expanded: Boolean): Color =
     if (expanded || LocalRow.current != null) Theme.colors.foreground else Theme.colors.mutedForeground
 
-/** The offer to undo archiving or snoozing threads, held while a finger or the pointer is on it. */
+/** The offer to undo archiving, snoozing or deleting threads, or discarding a draft, held while a finger or the pointer is on it. */
 @Composable
 fun UndoRow(notice: UndoNotice, modifier: Modifier = Modifier) {
     val store = LocalStore.current

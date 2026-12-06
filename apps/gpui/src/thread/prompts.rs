@@ -131,7 +131,7 @@ impl ThreadPrompts {
                 let asked = Confirmation::new(format!("Delete “{title}”?")).message(message).answer(
                     Answer::new("Delete", move |_, cx| {
                         store.update(cx, |store, cx| {
-                            store.delete(&thread_id);
+                            store.delete(&thread_id, cx);
                             cx.notify();
                         })
                     })

@@ -1,6 +1,7 @@
 //! The lines of the working, the snoozed and the archived threads in the list, and the shelf of
 //! the servers under it: a line that opens into a list, which the line above it makes taller or
-//! shorter. The offer to undo archiving or snoozing stands above the servers.
+//! shorter. The offer to undo archiving, snoozing or deleting threads, or discarding a draft, stands
+//! above the servers.
 
 use std::time::Duration;
 
@@ -276,8 +277,8 @@ fn worst_tint(servers: &[Server], cx: &App) -> Hsla {
 }
 
 impl Sidebar {
-    /// The offer to undo archiving or snoozing threads: a line above the shelves, which stays
-    /// while the pointer is on it. It comes and goes as one piece.
+    /// The offer to undo archiving, snoozing or deleting threads, or discarding a draft: a line above
+    /// the shelves, which stays while the pointer is on it. It comes and goes as one piece.
     pub(super) fn undo_row(
         &self,
         notice: &UndoNotice,

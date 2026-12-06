@@ -35,6 +35,7 @@ class Lifecycle {
             override fun onStop(owner: LifecycleOwner) {
                 store.core.send("background")
                 store.screen.background(true)
+                store.saveDeletionOffer()
             }
         })
         val connectivity = context.getSystemService(ConnectivityManager::class.java)

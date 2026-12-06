@@ -17,7 +17,7 @@ const MAX_DEPTH: usize = 64;
 const GROUPS: [&str; 7] = ["Navigation", "Threads", "Composer", "Right panel", "Usage", "Viewer", "Mark up"];
 
 /// What the conditions can ask about the client. Any other name is false.
-pub const CONDITIONS: [&str; 12] = [
+pub const CONDITIONS: [&str; 13] = [
     "composerFocus",
     "editableFocus",
     "turnRunning",
@@ -30,6 +30,7 @@ pub const CONDITIONS: [&str; 12] = [
     "viewerOpen",
     "markingUp",
     "imageShown",
+    "undoOffered",
 ];
 
 /// Every command, by group, in the order the settings list them.
@@ -58,7 +59,7 @@ const COMMANDS: &[(&str, &str, usize)] = &[
     ("thread.jump.8", "Go to the 8th thread", 1),
     ("thread.jump.9", "Go to the 9th thread", 1),
     ("thread.done", "Archive or unarchive", 1),
-    ("thread.undo", "Undo archive", 1),
+    ("thread.undo", "Undo", 1),
     ("thread.stop", "Stop the agent", 1),
     ("thread.steerQueuedMessage", "Steer with the first queued message", 1),
     ("thread.editQueuedMessage", "Edit the last queued message", 1),
@@ -162,7 +163,7 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("mod+8", "thread.jump.8", Some("!modelPickerOpen")),
     ("mod+9", "thread.jump.9", Some("!modelPickerOpen")),
     ("mod+shift+s", "thread.done", None),
-    ("mod+z", "thread.undo", Some("!editableFocus")),
+    ("mod+z", "thread.undo", Some("undoOffered")),
     ("mod+.", "thread.stop", None),
     ("mod+shift+enter", "thread.steerQueuedMessage", None),
     ("alt+arrowup", "thread.editQueuedMessage", Some("composerFocus")),

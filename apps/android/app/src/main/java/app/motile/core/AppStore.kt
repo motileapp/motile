@@ -3,6 +3,7 @@ package app.motile.core
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -142,7 +143,14 @@ data class AddingProject(val serverID: String, val name: String)
 data class MediaStorage(val used: Long, val limit: Long)
 
 data class UndoNotice(val kind: Kind, val threadIDs: List<String>, val text: String) {
-    enum class Kind { Archive, Snooze }
+    sealed interface Kind {
+        data object Archive : Kind
+        data object Snooze : Kind
+        /** The draft, where it was among the drafts, and whether it was open. */
+        data class Discard(val draft: ThreadDraft, val index: Int, val wasOpen: Boolean) : Kind
+        /** Its threads are only deleted on their servers once the offer goes. */
+        data class Delete(val wasOpen: Boolean) : Kind
+    }
 }
 
 /** The threads a custom snooze is being set for. */
@@ -569,6 +577,18 @@ class AppStore(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var undoTimer: Runnable? = null
     private var undoHeld = false
+    /** Something was typed since the offer to undo came, so Ctrl+Z is the text's again. */
+    private var typedSinceUndo = false
+    private var undoEndsAt = Long.MAX_VALUE
+    /** The servers of the threads deleted here that their servers haven't deleted yet: hidden while the offer to undo it lasts, and until their servers are connected after it. */
+    private var deletions: Map<String, String> = emptyMap()
+        set(value) {
+            field = value
+            Preferences.set("deletions", value)
+        }
+    /** The deleted threads as their servers last had them, to bring back on undo. */
+    private val deletedThreads = mutableMapOf<String, ThreadInfo>()
+    private val sendingDeletions = mutableSetOf<String>()
     private var openThreadID: String? = null
     /** The thread that was open when the client was last closed, until it has been opened again. */
     private var lastSelection: String? = null
@@ -967,6 +987,7 @@ class AppStore(private val context: Context) {
             linear.read(server.id)
             ricrac.read(server.id)
         }
+        sendDeletions()
         if (!composerWasConnected && composerServer?.state == Server.State.Connected) {
             readGit(fetch = true)
             readWorktreeStart(fetch = true)
@@ -1023,6 +1044,9 @@ class AppStore(private val context: Context) {
     private fun applyThreads(new: List<ThreadInfo>, serverID: String) {
         val kept = everyThread.filterValues { it.serverID != serverID }.toMutableMap()
         for (thread in new) kept[thread.id] = thread
+        for ((id, deletedOn) in deletions) {
+            if (deletedOn == serverID) keepDeleted(id, kept.remove(id))
+        }
         terminals.listed(new)
         replaceThreads(kept)
         openArrivedThreads()
@@ -1131,6 +1155,7 @@ class AppStore(private val context: Context) {
 
     /** Changes one thread, and moves it in its list only when its place there changed. */
     private fun setThread(given: ThreadInfo?, id: String) {
+        if (id in deletions) return keepDeleted(id, given)
         val thread = given?.let(::shelved)
         val before = anyThread(id)
         if ((thread ?: before)?.parentID != null) {
@@ -1657,6 +1682,7 @@ class AppStore(private val context: Context) {
     fun written(key: String): String = drafts[key] ?: ""
 
     fun setText(text: String, key: String) {
+        if (written(key) != text) typedSinceUndo = true
         drafts = if (text.isEmpty()) drafts - key else drafts + (key to text)
         Preferences.set("drafts", drafts)
     }
@@ -1679,6 +1705,8 @@ class AppStore(private val context: Context) {
         selection = Selection.Draft(opened.id)
         openedDraftPreview = if (restored == null) null else restoredPreview
         showSendingMessage()
+        deletions = Preferences.strings("deletions")
+        resumeDeletionOffer()
     }
 
     private fun saveThreadDrafts() {
@@ -1766,12 +1794,18 @@ class AppStore(private val context: Context) {
     }
 
     private fun removeDraft(id: String) {
-        project(threadDrafts.firstOrNull { it.id == id }?.projectID)?.let { terminals.closeAll(id, it.serverID) }
-        rightPanel.forget(id)
+        val draft = threadDrafts.firstOrNull { it.id == id } ?: return
         threadDrafts = threadDrafts.filter { it.id != id }
-        attachmentsByKey = attachmentsByKey - id
-        setText("", id)
         saveThreadDrafts()
+        forget(draft)
+    }
+
+    /** Closes what a draft that is gone had open, and forgets what was written in it. */
+    private fun forget(draft: ThreadDraft) {
+        project(draft.projectID)?.let { terminals.closeAll(draft.id, it.serverID) }
+        rightPanel.forget(draft.id)
+        attachmentsByKey = attachmentsByKey - draft.id
+        setText("", draft.id)
     }
 
     /** Keeps the open draft pointing at a project of the account's servers, once the projects are known. */
@@ -1867,6 +1901,10 @@ class AppStore(private val context: Context) {
 
     fun signOut() {
         closeSettings()
+        undo = null
+        deletions = emptyMap()
+        deletedThreads.clear()
+        saveDeletionOffer()
         drafts = emptyMap()
         attachmentsByKey = emptyMap()
         threadDrafts = emptyList()
@@ -2923,8 +2961,13 @@ class AppStore(private val context: Context) {
 
     fun discard(draft: ThreadDraft) {
         if (isSending(draft)) return
+        val index = threadDrafts.indexOfFirst { it.id == draft.id }
+        if (index < 0) return
         val wasOpen = selection == Selection.Draft(draft.id)
-        removeDraft(draft.id)
+        val removed = threadDrafts[index]
+        threadDrafts = threadDrafts.toMutableList().also { it.removeAt(index) }
+        saveThreadDrafts()
+        showUndo(UndoNotice(UndoNotice.Kind.Discard(removed, index, wasOpen), emptyList(), "Discarded"))
         if (!wasOpen) return
         threadDrafts.lastOrNull { !isSending(it) }?.let { return select(Selection.Draft(it.id)) }
         listedThreads.firstOrNull()?.let { return select(Selection.Thread(it.id)) }
@@ -3325,12 +3368,72 @@ class AppStore(private val context: Context) {
     /** Deletes the side chat and closes its tab. */
     fun deleteSideChat(id: String) {
         rightPanel.close(PanelTab.SideChat(id))
-        anyThread(id)?.let(::delete)
+        val thread = anyThread(id) ?: return
+        if (onRemovedServer(thread)) return
+        request(thread.serverID, mapOf("type" to "delete", "thread_id" to id))
     }
 
+    /** Hides the thread at once, and deletes it on its server once the offer to undo it goes. */
     fun delete(thread: ThreadInfo) {
-        if (onRemovedServer(thread)) return
-        request(thread.serverID, mapOf("type" to "delete", "thread_id" to thread.id))
+        if (onRemovedServer(thread) || thread.id in deletions) return
+        endUndo()
+        val wasOpen = selection == Selection.Thread(thread.id)
+        leave(listOf(thread))
+        setThread(null, thread.id)
+        deletions = deletions + (thread.id to thread.serverID)
+        deletedThreads[thread.id] = thread
+        showUndo(UndoNotice(UndoNotice.Kind.Delete(wasOpen), listOf(thread.id), "Deleted"))
+    }
+
+    /** Deletes the threads whose offer to undo it has gone on their servers, once they are connected. */
+    private fun sendDeletions() {
+        val offered = offeredDeletions
+        for ((id, serverID) in deletions) {
+            if (id in offered || id in sendingDeletions || server(serverID)?.state != Server.State.Connected) continue
+            sendingDeletions += id
+            request(serverID, mapOf("type" to "delete", "thread_id" to id), done = { sendingDeletions -= id }, failed = {
+                sendingDeletions -= id
+                restoreDeleted(id)
+            })
+        }
+    }
+
+    private val offeredDeletions: List<String>
+        get() {
+            val notice = undo ?: return emptyList()
+            return if (notice.kind is UndoNotice.Kind.Delete) notice.threadIDs else emptyList()
+        }
+
+    private fun restoreDeleted(id: String) {
+        deletions = deletions - id
+        val thread = deletedThreads.remove(id) ?: return
+        setThread(thread, id)
+    }
+
+    /** Keeps a deleted thread as its server last had it, or lets it go once its server has deleted it. */
+    private fun keepDeleted(id: String, thread: ThreadInfo?) {
+        if (thread != null) {
+            deletedThreads[id] = thread
+            return
+        }
+        deletedThreads.remove(id)
+        deletions = deletions - id
+    }
+
+    /** Keeps the time left of the offer to undo a deletion, for it to go on from there after a restart. */
+    fun saveDeletionOffer() {
+        val notice = undo
+        val kind = notice?.kind as? UndoNotice.Kind.Delete ?: return Preferences.remove("deletionOffer")
+        val left = if (undoHeld) UNDO_FOR else maxOf(0L, undoEndsAt - SystemClock.uptimeMillis())
+        Preferences.set("deletionOffer", json("threads" to notice.threadIDs, "wasOpen" to kind.wasOpen, "left" to left).toString())
+    }
+
+    private fun resumeDeletionOffer() {
+        val saved = Preferences.string("deletionOffer")?.let(::parseJSON) ?: return
+        val threadIDs = saved.strings("threads").filter { it in deletions }
+        if (threadIDs.isEmpty()) return saveDeletionOffer()
+        val left = saved.optionalDouble("left")?.toLong() ?: UNDO_FOR
+        showUndo(UndoNotice(UndoNotice.Kind.Delete(saved.bool("wasOpen")), threadIDs, "Deleted"), left)
     }
 
     /** Has the thread or the draft work with `model` under `account`. A thread that moves to an account without its session goes on in a new one, which is told what was said. */
@@ -3387,10 +3490,7 @@ class AppStore(private val context: Context) {
                 if (archived) awake.copy(archivedAt = now, section = ThreadSection.Archived) else awake.copy(section = awake.awakeSection)
             }
         }
-        if (!archived) {
-            undo = null
-            return
-        }
+        if (!archived) return endUndo()
         val text = if (changed.size == 1) "Archived" else "Archived ${changed.size} threads"
         showUndo(UndoNotice(UndoNotice.Kind.Archive, changed.map { it.id }, text))
     }
@@ -3511,10 +3611,15 @@ class AppStore(private val context: Context) {
         update(thread, mapOf("position" to position)) { it.copy(position = position) }
     }
 
-    private fun showUndo(notice: UndoNotice) {
+    private fun showUndo(notice: UndoNotice, time: Long = UNDO_FOR) {
+        endUndo()
         undo = notice
-        scheduleUndoDismissal()
+        typedSinceUndo = false
+        scheduleUndoDismissal(time)
     }
+
+    /** Whether Ctrl+Z undoes what the offer says: until something is typed, even from a field. */
+    val undoTakesKeys: Boolean get() = undo != null && !typedSinceUndo
 
     /** Keeps the offer to undo while a finger is on it, and gives it its full time again once it lets go. */
     fun holdUndo(held: Boolean) {
@@ -3522,20 +3627,45 @@ class AppStore(private val context: Context) {
         scheduleUndoDismissal()
     }
 
-    private fun scheduleUndoDismissal() {
+    private fun scheduleUndoDismissal(time: Long = UNDO_FOR) {
         undoTimer?.let(main::removeCallbacks)
+        undoEndsAt = SystemClock.uptimeMillis() + time
+        saveDeletionOffer()
         if (undo == null || undoHeld) return
-        val timer = Runnable { undo = null }
+        val timer = Runnable { endUndo() }
         undoTimer = timer
-        main.postDelayed(timer, 5000)
+        main.postDelayed(timer, time)
+    }
+
+    /** Takes the offer away and carries out what it held back. */
+    private fun endUndo() {
+        val notice = undo ?: return
+        undo = null
+        saveDeletionOffer()
+        when (val kind = notice.kind) {
+            UndoNotice.Kind.Archive, UndoNotice.Kind.Snooze -> Unit
+            is UndoNotice.Kind.Discard -> forget(kind.draft)
+            is UndoNotice.Kind.Delete -> sendDeletions()
+        }
     }
 
     fun performUndo() {
         val notice = undo ?: return
         undo = null
-        when (notice.kind) {
+        saveDeletionOffer()
+        when (val kind = notice.kind) {
             UndoNotice.Kind.Archive -> setArchived(notice.threadIDs, false)
             UndoNotice.Kind.Snooze -> wake(notice.threadIDs)
+            is UndoNotice.Kind.Discard -> {
+                threadDrafts = threadDrafts.toMutableList().also { it.add(minOf(kind.index, it.size), kind.draft) }
+                saveThreadDrafts()
+                if (kind.wasOpen) select(Selection.Draft(kind.draft.id))
+            }
+            is UndoNotice.Kind.Delete -> {
+                notice.threadIDs.forEach(::restoreDeleted)
+                val id = notice.threadIDs.firstOrNull()
+                if (kind.wasOpen && id != null && anyThread(id) != null) select(Selection.Thread(id))
+            }
         }
     }
 
@@ -3739,6 +3869,8 @@ class AppStore(private val context: Context) {
         /** Whether a message sent while the agent works steers the turn that runs instead of waiting for it. */
         const val STEERS_KEY = "send.steers"
         private const val PUSH_REGISTERED_KEY = "push.registered"
+        /** How long the offer to undo lasts, in milliseconds. */
+        private const val UNDO_FOR = 10_000L
         /** It steers until the setting says otherwise. */
         const val STEERS_BY_DEFAULT = true
         const val NO_FOLDER_YET = "A thread without a project gets its folder once you send its first message."

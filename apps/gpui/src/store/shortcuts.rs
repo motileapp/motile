@@ -610,6 +610,17 @@ mod tests {
     }
 
     #[test]
+    fn undo_takes_the_key_only_while_offered_even_from_a_field() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let keys: Shortcuts = motile_core::keybindings::Keybindings::load(&path, "macos").view().into();
+        let undo = press("cmd-z");
+        assert_eq!(keys.command_for(&undo, &[]), None);
+        assert_eq!(keys.command_for(&undo, &["composerFocus", "editableFocus"]), None);
+        assert_eq!(keys.command_for(&undo, &["undoOffered"]), Some("thread.undo"));
+        assert_eq!(keys.command_for(&undo, &["composerFocus", "editableFocus", "undoOffered"]), Some("thread.undo"));
+    }
+
+    #[test]
     fn signs_match_by_their_key_with_or_without_shift() {
         let keys = shortcuts(vec![rule("thread.next", "]", "cmd-shift", None, &["⇧", "⌘", "]"])]);
         assert_eq!(keys.command_for(&press("cmd-shift-]"), &[]), Some("thread.next"));

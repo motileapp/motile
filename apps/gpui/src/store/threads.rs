@@ -1,6 +1,7 @@
 //! The threads and drafts: opening them, sending, and changing a thread's settings.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use motile_core::api::{Command, Section};
@@ -10,6 +11,7 @@ use motile_protocol::wire::{
     ThreadChange,
 };
 
+use super::sidebar::UNDO_FOR;
 use super::{
     ComposerScope, Continuation, CustomSnooze, PanelPage, Selection, SendingDraft, StopQuestion, Store, ThreadDraft,
     UndoKind, UndoNotice, shown_files,
@@ -33,6 +35,16 @@ impl Store {
             self.threads.drain().filter(|(_, thread)| thread.server_id != server_id).collect();
         for thread in new {
             kept.insert(thread.id.clone(), thread);
+        }
+        let deleted: Vec<String> =
+            self.deletions.iter().filter(|(_, server)| *server == server_id).map(|(id, _)| id.clone()).collect();
+        for id in deleted {
+            let Some(thread) = kept.remove(&id) else {
+                self.deleted_threads.remove(&id);
+                self.drop_deletion(&id);
+                continue;
+            };
+            self.deleted_threads.insert(id, thread);
         }
         self.set_threads(kept);
         self.open_arrived_threads(cx);
@@ -270,8 +282,13 @@ impl Store {
         if self.is_sending(&draft.id) {
             return;
         }
+        let Some(at) = self.thread_drafts.iter().position(|kept| kept.id == draft.id) else { return };
         let was_open = self.selection == Selection::Draft(draft.id.clone());
-        self.remove_draft(&draft.id);
+        let draft = self.thread_drafts.remove(at);
+        self.save_thread_drafts();
+        let kind = UndoKind::Discard { draft: Box::new(draft), at, was_open };
+        let notice = UndoNotice { kind, thread_ids: Vec::new(), text: "Discarded".to_string() };
+        self.show_undo(notice, UNDO_FOR, cx);
         if !was_open {
             return;
         }
@@ -755,10 +772,74 @@ impl Store {
         self.update_thread(&thread, change, |thread| thread.thread.title = title);
     }
 
-    pub fn delete(&mut self, thread_id: &str) {
-        let Some(thread) = self.threads.get(thread_id).filter(|thread| !self.on_removed_server(thread)) else { return };
-        let server_id = thread.server_id.clone();
-        self.request(&server_id, Request::Delete { thread_id: thread_id.to_string() });
+    /// Hides the thread at once, and deletes it on its server once the offer to undo it goes.
+    pub fn delete(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        let Some(thread) = self.threads.get(thread_id).filter(|thread| !self.on_removed_server(thread)).cloned() else {
+            return;
+        };
+        if self.deletions.contains_key(thread_id) {
+            return;
+        }
+        // The offer this one replaces sends its deletions, which this one's must not join.
+        self.end_undo();
+        let was_open = self.selection == Selection::Thread(thread.id.clone());
+        self.leave(std::slice::from_ref(&thread), cx);
+        self.set_thread(None, thread_id);
+        self.deletions.insert(thread.id.clone(), thread.server_id.clone());
+        self.save_deletions();
+        self.deleted_threads.insert(thread.id.clone(), thread);
+        let kind = UndoKind::Delete { was_open };
+        let notice = UndoNotice { kind, thread_ids: vec![thread_id.to_string()], text: "Deleted".to_string() };
+        self.show_undo(notice, UNDO_FOR, cx);
+    }
+
+    /// Deletes the threads whose offer to undo it has gone on their servers, once they are connected.
+    pub(super) fn send_deletions(&mut self) {
+        let offered = self.offered_deletions();
+        let ready: Vec<(String, String)> = self
+            .deletions
+            .iter()
+            .filter(|(id, server_id)| {
+                !offered.contains(id)
+                    && !self.sending_deletions.contains(*id)
+                    && self.server(Some(server_id.as_str())).is_some_and(Server::connected)
+            })
+            .map(|(id, server_id)| (id.clone(), server_id.clone()))
+            .collect();
+        for (id, server_id) in ready {
+            self.sending_deletions.insert(id.clone());
+            self.request_then(&server_id, Request::Delete { thread_id: id.clone() }, move |store, result, _| {
+                store.sending_deletions.remove(&id);
+                if let Err(error) = result {
+                    store.restore_deleted(&id);
+                    store.fail(error);
+                }
+            });
+        }
+    }
+
+    fn offered_deletions(&self) -> Vec<String> {
+        match &self.undo {
+            Some(UndoNotice { kind: UndoKind::Delete { .. }, thread_ids, .. }) => thread_ids.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn restore_deleted(&mut self, id: &str) {
+        self.drop_deletion(id);
+        let Some(thread) = self.deleted_threads.remove(id) else { return };
+        self.set_thread(Some(thread), id);
+    }
+
+    pub(super) fn drop_deletion(&mut self, id: &str) {
+        if self.deletions.remove(id).is_some() {
+            self.save_deletions();
+        }
+    }
+
+    pub(super) fn save_deletions(&mut self) {
+        let deletions = self.deletions.clone();
+        self.prefs.set("deletions", deletions);
     }
 
     /// Has the thread or the draft work with `model` under `account`. A thread that moves to an
@@ -885,13 +966,12 @@ impl Store {
             });
         }
         if !archived {
-            self.clear_undo();
-            return;
+            return self.end_undo();
         }
         let text =
             if changed.len() == 1 { "Archived".to_string() } else { format!("Archived {} threads", changed.len()) };
         let thread_ids = changed.iter().map(|thread| thread.id.clone()).collect();
-        self.show_undo(UndoNotice { kind: UndoKind::Archive, thread_ids, text }, cx);
+        self.show_undo(UndoNotice { kind: UndoKind::Archive, thread_ids, text }, UNDO_FOR, cx);
     }
 
     /// Snoozes threads until `until`, out of the sidebar's way until then.
@@ -915,7 +995,7 @@ impl Store {
         let text =
             if changed.len() == 1 { "Snoozed".to_string() } else { format!("Snoozed {} threads", changed.len()) };
         let thread_ids = changed.iter().map(|thread| thread.id.clone()).collect();
-        self.show_undo(UndoNotice { kind: UndoKind::Snooze, thread_ids, text }, cx);
+        self.show_undo(UndoNotice { kind: UndoKind::Snooze, thread_ids, text }, UNDO_FOR, cx);
     }
 
     /// Brings snoozed threads back among the active ones.
@@ -978,9 +1058,11 @@ impl Store {
         self.set_archived(&[id], !archived, false, cx);
     }
 
-    fn show_undo(&mut self, notice: UndoNotice, cx: &mut Context<Self>) {
+    pub(super) fn show_undo(&mut self, notice: UndoNotice, time: Duration, cx: &mut Context<Self>) {
+        self.end_undo();
         self.undo = Some(notice);
-        self.schedule_undo_dismissal(cx);
+        self.typed_since_undo = false;
+        self.schedule_undo_dismissal(time, cx);
     }
 
     pub fn perform_undo(&mut self, cx: &mut Context<Self>) {
@@ -988,6 +1070,23 @@ impl Store {
         match notice.kind {
             UndoKind::Archive => self.set_archived(&notice.thread_ids, false, false, cx),
             UndoKind::Snooze => self.wake(&notice.thread_ids),
+            UndoKind::Discard { draft, at, was_open } => {
+                let id = draft.id.clone();
+                self.thread_drafts.insert(at.min(self.thread_drafts.len()), *draft);
+                self.save_thread_drafts();
+                if was_open {
+                    self.select(Selection::Draft(id), cx);
+                }
+            }
+            UndoKind::Delete { was_open } => {
+                for id in &notice.thread_ids {
+                    self.restore_deleted(id);
+                }
+                let reopened = notice.thread_ids.first().filter(|id| was_open && self.threads.contains_key(*id));
+                if let Some(id) = reopened {
+                    self.select(Selection::Thread(id.clone()), cx);
+                }
+            }
         }
     }
 
