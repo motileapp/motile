@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +35,7 @@ import app.motile.usage.color
 import app.motile.thread.effortSymbol
 import app.motile.ui.ActionButton
 import app.motile.ui.AgentIcon
+import app.motile.ui.color
 import app.motile.ui.ButtonVariant
 import kotlin.math.PI
 import kotlin.math.max
@@ -110,7 +112,7 @@ private fun SettingsRoom() {
 
 /**
  * The model's name with its symbol, the effort, how full the context is and the server, which opens the thread's
- * settings. Compact, only the symbols and the server, which slide into place as it opens.
+ * settings. Compact, only the symbols and the server, all muted, which slide into place as it opens.
  */
 @Composable
 private fun SettingsButton(title: String, effortShown: Boolean, server: Boolean, compactness: Float) {
@@ -118,14 +120,18 @@ private fun SettingsButton(title: String, effortShown: Boolean, server: Boolean,
     val scope = LocalComposerScope.current
     val model = store.composerModel(scope)
     val effort = store.composerEffort(scope)?.takeIf { effortShown && it.isNotEmpty() }?.let(::effortSymbol)
-    val logo: (@Composable () -> Unit)? = model?.let { { AgentIcon(it.agent) } }
+    val muted = LocalPalette.current.mutedStrongerForeground
+    val logo: (@Composable () -> Unit)? = model?.let { { AgentIcon(it.agent, color = lerp(it.agent.color, muted, compactness)) } }
     val fill = store.composerContextFill(scope)
-    val ring: (@Composable () -> Unit)? = fill.usedPercent?.let { { ContextRing(it, fill.tone.color, ControlSize.Regular.smallSymbol) } }
-    Box(Modifier.semantics { contentDescription = "Thread settings" }) {
+    val ring: (@Composable () -> Unit)? = fill.usedPercent?.let {
+        { ContextRing(it, lerp(fill.tone.color, muted, compactness), ControlSize.Regular.smallSymbol) }
+    }
+    val inert = compactness > 0f
+    Box(if (inert) Modifier else Modifier.semantics { contentDescription = "Thread settings" }) {
         ActionButton(
             title, picture = logo, detail = effort, detailMark = ring, place = store.composerServer(scope)?.shortName?.takeIf { server },
             proxied = store.composerProxied(scope), pinned = store.composerPinned(scope), variant = ButtonVariant.Ghost, gap = 5.dp,
-            compactness = compactness,
+            compactness = compactness, inert = inert,
         ) { store.openThreadSettings(scope) }
     }
 }

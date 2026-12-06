@@ -81,8 +81,8 @@ fun LogoMark(path: Path, side: Float, color: Color, modifier: Modifier = Modifie
 }
 
 @Composable
-fun AgentIcon(agent: Agent, modifier: Modifier = Modifier, size: IconSize = ControlSize.Regular.symbol) {
-    Icon(agent.symbol, size, modifier.semantics { contentDescription = agent.title }, color = agent.color)
+fun AgentIcon(agent: Agent, modifier: Modifier = Modifier, size: IconSize = ControlSize.Regular.symbol, color: Color = agent.color) {
+    Icon(agent.symbol, size, modifier.semantics { contentDescription = agent.title }, color = color)
 }
 
 /** Images read from files, each read once and off the main thread. SVGs are drawn by Coil's SVG decoder. */
