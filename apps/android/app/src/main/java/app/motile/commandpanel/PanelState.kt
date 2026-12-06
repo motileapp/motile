@@ -310,7 +310,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     private fun projectItems(pick: (Project) -> Unit): List<PanelItem> = projects.map { project ->
         val servers = serverNames(project)
         PanelItem("project-${project.key}", project.name, "$servers ${project.path}", PanelIcon.Project(project)) { pick(project) }.apply {
-            detailParts = if (servers.isEmpty()) listOf(Symbol.Folder to project.path) else listOf(Symbol.Server to servers, Symbol.Folder to project.path)
+            detailParts = if (servers.isEmpty()) listOf(project.path) else listOf(servers, project.path)
         }
     }
 
@@ -319,7 +319,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         val project = store.preferredCopy(Project.NO_PROJECT_KEY) ?: return emptyList()
         val servers = serverNames(project)
         val item = PanelItem("project-${project.key}", "New thread", servers, PanelIcon.Project(project)) { pick(project) }.apply {
-            detailParts = if (servers.isEmpty()) emptyList() else listOf(Symbol.Server to servers)
+            detailParts = if (servers.isEmpty()) emptyList() else listOf(servers)
             oneLine = true
         }
         return listOf(item)

@@ -23,8 +23,8 @@ internal class PanelItem(
     val keepsOpen: Boolean = false,
     val action: () -> Unit,
 ) {
-    /** Shown instead of `detail`, each part after its symbol. */
-    var detailParts: List<Pair<Symbol, String>> = emptyList()
+    /** Shown instead of `detail`, between dots. */
+    var detailParts: List<String> = emptyList()
     /** The detail follows the title on its line. */
     var oneLine = false
     /** The keys of the command it runs, as the shortcuts have them. */
