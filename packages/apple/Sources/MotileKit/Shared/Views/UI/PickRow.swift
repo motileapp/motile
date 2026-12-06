@@ -84,6 +84,47 @@ struct OptionCard: View {
     }
 }
 
+/// A choice as a tile, for a grid of them: its symbol over its title, drawn as an `OptionCard` is,
+/// with a mark in its corner that says what sets it apart.
+struct IconOption: View {
+    let title: String
+    let symbol: Symbol
+    var mark: (symbol: Symbol, color: Color, help: String)?
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                Image(symbol, size: .xxl)
+                    .foregroundStyle(Color.themeForeground)
+                Text(title)
+                    .lines(PickText.detail.lineHeight, font: PlatformFont.ui(.sm, weight: .medium))
+                    .foregroundStyle(Color.themeForeground)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, PickText.cardPadding.ends)
+            .padding(.horizontal, 6)
+            .overlay(alignment: .topTrailing) {
+                if let mark {
+                    Image(mark.symbol, size: .sm)
+                        .foregroundStyle(mark.color)
+                        .padding(Self.markInset)
+                        .tooltip(mark.help)
+                }
+            }
+        }
+        .buttonStyle(OptionCardStyle(selected: selected))
+        .opacity(.disabled, when: !enabled)
+        .accessibilityLabel(mark.map { "\(title), \($0.help)" } ?? title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private static let markInset: CGFloat = 8
+}
+
 private struct OptionCardStyle: ButtonStyle {
     let selected: Bool
 

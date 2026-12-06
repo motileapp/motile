@@ -11,6 +11,8 @@ use motile_protocol::wire::{Machine, MachineStats, StatsSample};
 use sysinfo::{DiskRefreshKind, Disks, Networks, System};
 use tokio::sync::watch;
 
+mod icon;
+
 const EVERY: Duration = Duration::from_secs(3);
 const KEPT: usize = 100;
 /// Interfaces that loop back, or carry what a real one carries again: a VPN, a bridge, a container's.
@@ -45,13 +47,14 @@ static STATS: LazyLock<watch::Sender<MachineStats>> = LazyLock::new(|| {
 
 static MACHINE: LazyLock<Machine> = LazyLock::new(|| {
     let os = os();
-    let Ok(mut system) = System::new() else { return Machine { os, ..Machine::default() } };
+    let icon = Some(icon::detect().to_string());
+    let Ok(mut system) = System::new() else { return Machine { os, icon, ..Machine::default() } };
     system.refresh_cpu_usage();
     system.refresh_memory();
-    Machine { os, cores: system.cpus().len() as u32, memory_total: memory(&system).1 }
+    Machine { os, cores: system.cpus().len() as u32, memory_total: memory(&system).1, icon }
 });
 
-/// What the machine has: its system, cores and memory.
+/// What the machine has: its system, cores and memory, and which kind of machine it is.
 pub fn machine() -> Machine {
     MACHINE.clone()
 }

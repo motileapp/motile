@@ -12,6 +12,7 @@ use motile_core::link::State;
 use motile_core::render::agents::AgentView;
 use motile_core::render::rows::Waiting;
 use motile_core::server_stats::MachineView;
+use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, server_icon};
 use motile_protocol::screen::ScreenState;
 use motile_protocol::wire::{
     Access, Agent, AgentAccount, Ask, ContinueSettings, GitStatus, Interruption, ModelContext, ModelInfo, PullRequest,
@@ -41,6 +42,11 @@ pub struct Server {
     pub deleting: bool,
     /// It is off some of the time, as a machine that sleeps.
     pub sometimes_off: bool,
+    /// The icon it is shown with, Lucide's name or a Mac's: the one chosen for it, else
+    /// `detected_icon`.
+    pub icon: &'static str,
+    /// The icon its machine says it is.
+    pub detected_icon: &'static str,
     /// What its machine has, once it has said.
     pub machine: Option<MachineView>,
     /// The version the other servers keep an update to for it, until it is back.
@@ -118,6 +124,8 @@ impl From<ServerView> for Server {
             removed: view.removed,
             deleting: view.deleting,
             sometimes_off: view.sometimes_off,
+            icon: server_icon(&view.icon).unwrap_or(DEFAULT_SERVER_ICON),
+            detected_icon: server_icon(&view.detected_icon).unwrap_or(DEFAULT_SERVER_ICON),
             machine: view.machine,
             queued_update: view.queued_update,
             state: view.state,
@@ -1520,6 +1528,8 @@ mod tests {
             removed: false,
             deleting: false,
             sometimes_off: false,
+            icon: "server".into(),
+            detected_icon: "server".into(),
             machine: None,
             queued_update: None,
             state: State::Connected,
@@ -1604,6 +1614,8 @@ mod tests {
             removed: true,
             deleting: false,
             sometimes_off: false,
+            icon: "server".into(),
+            detected_icon: "server".into(),
             machine: None,
             queued_update: None,
             state: State::Disconnected,

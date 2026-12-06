@@ -49,8 +49,8 @@ final class LinksEngineTests: XCTestCase {
         let model = LinksCanvasModel(touch: false)
         var input = LinksInput()
         input.cards = [
-            LinksInput.Card(id: "s", name: "studio", platform: "macos", online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
-            LinksInput.Card(id: "w", name: "workshop", platform: "linux", online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
+            LinksInput.Card(id: "s", name: "studio", platform: "macos", icon: .macMini, online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
+            LinksInput.Card(id: "w", name: "workshop", platform: "linux", icon: .server, online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
         ]
         input.links.links = [ServerLinks.Link(from: "s", to: "w"), ServerLinks.Link(from: "w", to: "s")]
         model.set(input: input)
@@ -106,8 +106,8 @@ final class LinksEngineTests: XCTestCase {
     private static var input: LinksInput {
         var input = LinksInput()
         input.cards = [
-            LinksInput.Card(id: "s", name: "studio", platform: "macos", online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
-            LinksInput.Card(id: "w", name: "workshop", platform: "linux", online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
+            LinksInput.Card(id: "s", name: "studio", platform: "macos", icon: .macMini, online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
+            LinksInput.Card(id: "w", name: "workshop", platform: "linux", icon: .server, online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
         ]
         return input
     }

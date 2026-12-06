@@ -53,11 +53,13 @@ enum Symbol: String {
     case circleX = "\u{e084}"
     case clipboardList = "\u{e086}"
     case clock = "\u{e087}"
+    case cloud = "\u{e088}"
     case cloudDownload = "\u{e089}"
     case cloudUpload = "\u{e091}"
     case code = "\u{e093}"
     case coins = "\u{e097}"
     case command = "\u{e09a}"
+    case container = "\u{e4d5}"
     case copy = "\u{e09e}"
     case cpu = "\u{e0a9}"
     case cornerLeftUp = "\u{e0a4}"
@@ -137,6 +139,9 @@ enum Symbol: String {
     case messageCircleQuestionMark = "\u{e568}"
     case messageSquareDashed = "\u{e40b}"
     case messageSquareText = "\u{e575}"
+    /// The Mac mini and the Mac Studio, which Lucide doesn't have, stroked as its icons are.
+    case macMini = "macMini"
+    case macStudio = "macStudio"
     case minimize2 = "\u{e11b}"
     case minus = "\u{e11c}"
     case monitor = "\u{e11d}"
@@ -147,6 +152,7 @@ enum Symbol: String {
     case panelLeft = "\u{e12a}"
     case panelRight = "\u{e431}"
     case paperclip = "\u{e12d}"
+    case pcCase = "\u{e446}"
     case pencil = "\u{e1f9}"
     case pencilLine = "\u{e4f0}"
     case pictureInPicture2 = "\u{e3af}"
@@ -164,6 +170,7 @@ enum Symbol: String {
     case scrollText = "\u{e45f}"
     case scissors = "\u{e14e}"
     case search = "\u{e151}"
+    case searchCheck = "\u{e4aa}"
     case server = "\u{e153}"
     case settings = "\u{e154}"
     case share = "\u{e155}"
@@ -338,6 +345,17 @@ extension PlatformImage {
         return path.copy(using: &placed) ?? path
     }
 
+    private static let macMini = "M4 16.5H3C2.44772 16.5 2 16.0523 2 15.5V5.5C2 4.94772 2.44772 4.5 3 4.5H21C21.5523 4.5 22 4.94772 22 5.5V15.5C22 16.0523 21.5523 16.5 21 16.5H20M4 16.5L5.70313 19.0547C5.8886 19.3329 6.20083 19.5 6.53518 19.5H17.4648C17.7992 19.5 18.1114 19.3329 18.2969 19.0547L20 16.5M4 16.5H20M6 10.5V12.5M10 10.5V12.5M18 11.5H18.01"
+    private static let macStudio = "M4 17H3C2.44772 17 2 16.5523 2 16L2 5C2 4.44772 2.44772 4 3 4H21C21.5523 4 22 4.44772 22 5V16C22 16.5523 21.5523 17 21 17H20M4 17L5.70313 19.5547C5.8886 19.8329 6.20083 20 6.53518 20H17.4648C17.7992 20 18.1114 19.8329 18.2969 19.5547L20 17M4 17H20M6 11V13M10 11V13M14 13H16"
+
+    /// An SVG's path in a square of 24 stroked as Lucide's icons are, 2 wide with round ends and
+    /// corners, turned for drawing with y running up.
+    private static func stroked(_ data: String, side: CGFloat) -> CGPath {
+        let outline = SVGPath.path(data).copy(strokingWithWidth: 2, lineCap: .round, lineJoin: .round, miterLimit: 10)
+        var placed = CGAffineTransform(translationX: 0, y: side).scaledBy(x: side / 24, y: -side / 24)
+        return outline.copy(using: &placed) ?? outline
+    }
+
     /// A rounded frame with Lucide's stroke, filled from its bottom with `parts` of three blocks cut
     /// by 2, in a square of 24. The fill's corners are concentric with the frame's.
     private static func level(_ parts: Int, side: CGFloat) -> CGPath {
@@ -379,6 +397,8 @@ extension PlatformImage {
         case .alpineLinux: logo(alpineLinuxLogo, side: side, share: 20 / 24)
         case .nixOS: logo(nixOSLogo, side: side, share: 20 / 24)
         case .ricrac: logo(ricracLogo, side: side, share: 20 / 24)
+        case .macMini: stroked(macMini, side: side)
+        case .macStudio: stroked(macStudio, side: side)
         case .effortLow: level(1, side: side)
         case .effortMedium: level(2, side: side)
         case .effortHigh: level(3, side: side)

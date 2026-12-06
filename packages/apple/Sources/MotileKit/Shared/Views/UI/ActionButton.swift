@@ -81,7 +81,7 @@ struct ControlLook {
         case .success: filled(.themeSuccess)
         case .warning: filled(.themeWarning)
         case .waiting: filled(.themePending)
-        case .ghost: AnyShapeStyle(selected ? surface.color(.controlLit) : lit ? ghostLit : .clear)
+        case .ghost: AnyShapeStyle(selected || lit ? ghostLit : .clear)
         case .link: lit ? AnyShapeStyle(Color.themePrimary.wash()) : AnyShapeStyle(Color.clear)
         case .accent: AnyShapeStyle(Color.themePrimary.wash(lit: lit))
         case .overlay: AnyShapeStyle(lit ? Color.themeOverlayButtonAccent : Color.themeOverlayButton)
@@ -201,7 +201,7 @@ extension ControlLook {
         case .success: return filled(Theme.success)
         case .warning: return filled(Theme.warning)
         case .waiting: return filled(Theme.pending)
-        case .ghost: return selected ? surface.platform(.controlLit) : lit ? platformGhostLit : .clear
+        case .ghost: return selected || lit ? platformGhostLit : .clear
         case .link: return lit ? Theme.primaryTint : .clear
         case .accent: return lit ? Theme.primaryTintStronger : Theme.primaryTint
         case .overlay: return lit ? Theme.overlayButtonAccent : Theme.overlayButton

@@ -180,7 +180,7 @@ impl Sidebar {
                         lines.child(line(
                             server.short_name.clone(),
                             false,
-                            icons::symbol("server", ICON).into_any_element(),
+                            icons::symbol(server.icon, ICON).into_any_element(),
                         ))
                     }),
             )

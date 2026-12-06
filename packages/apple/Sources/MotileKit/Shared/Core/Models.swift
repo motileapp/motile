@@ -362,6 +362,10 @@ struct Server: Equatable, Identifiable {
     let deleting: Bool
     /// It is off some of the time, as a machine that sleeps.
     let sometimesOff: Bool
+    /// The icon it is shown with: the one chosen for it, else `detectedIcon`.
+    let icon: ServerIcon
+    /// The icon its machine says it is.
+    let detectedIcon: ServerIcon
     /// What its machine has, once it has said.
     let machine: Machine?
     /// The version the other servers keep an update to for it, until it is back.
@@ -430,6 +434,8 @@ struct Server: Equatable, Identifiable {
         removed = json.bool("removed")
         deleting = json.bool("deleting")
         sometimesOff = json.bool("sometimes_off")
+        icon = ServerIcon(name: json.string("icon"))
+        detectedIcon = ServerIcon(name: json.string("detected_icon"))
         machine = json.object("machine").map(Machine.init(json:))
         queuedUpdate = json.optionalString("queued_update")
         state = State(rawValue: json.string("state")) ?? .connecting

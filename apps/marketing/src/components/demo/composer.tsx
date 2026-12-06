@@ -7,7 +7,6 @@ import {
   GitBranchIcon,
   LockIcon,
   PlusIcon,
-  ServerIcon,
   ShieldOffIcon,
   SquareTerminalIcon,
 } from "lucide-react"
@@ -18,6 +17,7 @@ import {
   EffortHighIcon,
   MenuChevron,
   ProjectIcon,
+  ServerMark,
 } from "./icons"
 import { shortName, type Thread } from "./threads"
 import { cn } from "@/lib/utils"
@@ -178,7 +178,7 @@ export function Composer({
       </div>
       <Strip edge="bottom">
         <span className="ml-3.5 flex items-center gap-1.5 font-medium">
-          <ServerIcon className="size-3.5" />
+          <ServerMark server={thread.server} />
           {shortName(thread.server)}
         </span>
         <span className="mx-2.5 h-3 w-px bg-border-composer-stronger" />

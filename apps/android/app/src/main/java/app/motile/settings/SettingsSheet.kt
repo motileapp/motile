@@ -57,6 +57,7 @@ sealed interface SettingsRoute {
     data class Section(val section: SettingsSection) : SettingsRoute
     /** A server's page; a `removed` one's only deletes its copies. */
     data class ServerPage(val serverID: String, val removed: Boolean = false) : SettingsRoute
+    data class ServerIcon(val serverID: String) : SettingsRoute
     data object AddServer : SettingsRoute
     data object Relay : SettingsRoute
     data object Backup : SettingsRoute
@@ -185,6 +186,7 @@ private fun RoutePage(route: SettingsRoute) {
     when (route) {
         is SettingsRoute.Section -> SettingsScreen(route.section.title) { SettingsPage(route.section) }
         is SettingsRoute.ServerPage -> ServerSettingsPage(route.serverID, route.removed)
+        is SettingsRoute.ServerIcon -> ServerIconPage(route.serverID)
         SettingsRoute.AddServer -> AddServerPage()
         SettingsRoute.Relay -> RelayPage()
         SettingsRoute.Backup -> BackupPage()

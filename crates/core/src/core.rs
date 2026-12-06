@@ -13,7 +13,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use iroh::Endpoint;
 use motile_openui::ToolError;
-use motile_protocol::auth_api::{Device, DeviceKind, Me, ServerLink};
+use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, Device, DeviceKind, Me, ServerLink, server_icon};
 use motile_protocol::auth_client::{AuthClient, DeviceDescription};
 use motile_protocol::gateway_wire::{GatewayReply, GatewaySignIn, GatewayState, Manage, McpAdding, McpChange};
 use motile_protocol::identity::{DeviceKey, random_token};
@@ -377,6 +377,18 @@ struct Server {
     limits: Vec<AgentLimits>,
     limits_read_at: Option<f64>,
     threads: HashMap<String, Thread>,
+}
+
+impl Server {
+    /// The icon its machine says it is, or the default one.
+    fn detected_icon(&self) -> &'static str {
+        let machine = self.info.as_ref().and_then(|info| info.machine.as_ref());
+        machine.and_then(|machine| server_icon(machine.icon.as_deref()?)).unwrap_or(DEFAULT_SERVER_ICON)
+    }
+
+    fn icon(&self) -> &'static str {
+        self.device.icon.as_deref().and_then(server_icon).unwrap_or_else(|| self.detected_icon())
+    }
 }
 
 struct OpenThread {
@@ -1595,6 +1607,7 @@ impl Core {
                 platform: gone.platform.clone(),
                 created_at: gone.removed_at,
                 sometimes_off: false,
+                icon: None,
             };
             wanted.push((device, true));
         }
@@ -2033,6 +2046,8 @@ impl Core {
             short_name: short_name(&server.device.name),
             platform: server.device.platform.clone(),
             sometimes_off: server.device.sometimes_off,
+            icon: server.icon().to_string(),
+            detected_icon: server.detected_icon().to_string(),
             queued_update: self.queued_update(&server.device.public_key),
             machine: server.info.as_ref().and_then(|info| info.machine.as_ref()).map(crate::server_stats::machine_view),
             removed: server.removed,
@@ -4343,6 +4358,23 @@ impl Core {
                     let result = auth.me(&key).await.map_err(error_text);
                     let _ = inputs.send(Input::AccountChecked { key: key.public(), result });
                     reply(&sink, id, deleted.map(|_| json!({})));
+                });
+            }
+            Command::SetServerIcon { server_id, icon } => {
+                let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+                let detected = server.map(Server::detected_icon);
+                let icon = icon.filter(|icon| Some(icon.as_str()) != detected);
+                if let Some(device) = self.me.devices.iter_mut().find(|device| device.public_key == server_id) {
+                    device.icon = icon.clone();
+                }
+                self.sync_servers();
+                let (auth, key, sink, inputs) =
+                    (self.auth.clone(), self.key.clone(), self.sink.clone(), self.inputs.clone());
+                tokio::spawn(async move {
+                    let set = auth.set_server_icon(&key, &server_id, icon.as_deref()).await.map_err(error_text);
+                    let result = auth.me(&key).await.map_err(error_text);
+                    let _ = inputs.send(Input::AccountChecked { key: key.public(), result });
+                    reply(&sink, id, set.map(|_| json!({})));
                 });
             }
             Command::SetSometimesOff { server_id, sometimes_off } => {
@@ -6848,6 +6880,42 @@ fn runs_no_programs(info: Option<&ServerInfo>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_shows_the_icon_chosen_for_it_else_the_one_its_machine_says_it_is() {
+        let server = |chosen: Option<&str>, detected: Option<&str>| {
+            let info = serde_json::from_value(json!({
+                "version": "1", "protocol": 1, "hostname": "box", "home": "/", "agents": [], "models": [],
+                "machine": { "os": "macOS 27.2", "cores": 10, "memory_total": 1, "icon": detected },
+            }));
+            Server {
+                device: Device {
+                    public_key: "s".into(),
+                    kind: DeviceKind::Server,
+                    name: "studio".into(),
+                    platform: "macos".into(),
+                    created_at: 0.0,
+                    sometimes_off: false,
+                    icon: chosen.map(str::to_string),
+                },
+                removed: false,
+                link: None,
+                status: Status::default(),
+                away_since: None,
+                lost_at: None,
+                out_of_reach: false,
+                info: Some(info.unwrap()),
+                limits: Vec::new(),
+                limits_read_at: None,
+                threads: HashMap::new(),
+            }
+        };
+        let shown = |server: Server| (server.icon().to_string(), server.detected_icon().to_string());
+        assert_eq!(shown(server(None, Some("mac-mini"))), ("mac-mini".into(), "mac-mini".into()));
+        assert_eq!(shown(server(Some("laptop"), Some("mac-mini"))), ("laptop".into(), "mac-mini".into()));
+        assert_eq!(shown(server(None, None)), ("server".into(), "server".into()));
+        assert_eq!(shown(server(Some("toaster"), Some("blender"))), ("server".into(), "server".into()));
+    }
 
     #[test]
     fn an_update_the_server_cant_put_in_place_comes_with_the_command_that_does() {

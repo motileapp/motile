@@ -66,7 +66,7 @@ struct ServerSummary: View {
     private static let titleFont = Font.ui(.sm, weight: .medium)
 
     private var icon: some View {
-        Image(.server, size: .md)
+        Image(server.icon.symbol, size: .md)
             .foregroundStyle(Color.themeMutedForeground)
     }
     #else
@@ -74,7 +74,7 @@ struct ServerSummary: View {
     private static let titleFont = Font.ui(.md, weight: .medium)
 
     private var icon: some View {
-        SettingsTile(symbol: .server)
+        SettingsTile(symbol: server.icon.symbol)
     }
     #endif
 }

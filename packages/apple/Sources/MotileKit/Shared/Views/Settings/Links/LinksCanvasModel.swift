@@ -8,6 +8,7 @@ struct LinksInput: Equatable {
         let id: String
         let name: String
         let platform: String
+        let icon: ServerIcon
         let online: Bool
         let capable: Bool
         let agents: Int
@@ -21,7 +22,7 @@ struct LinksInput: Equatable {
     var json: JSON {
         let servers: [JSON] = cards.map { card in
             var server: JSON = [
-                "id": card.id, "name": card.name, "platform": card.platform, "online": card.online, "capable": card.capable, "agents": card.agents,
+                "id": card.id, "name": card.name, "platform": card.platform, "icon": card.icon.rawValue, "online": card.online, "capable": card.capable, "agents": card.agents,
             ]
             if let since = card.offlineSince { server["offline_since"] = since }
             guard let machine = card.machine else { return server }
@@ -39,7 +40,7 @@ extension AppStore {
         let working = Dictionary(work.map { ($0.serverId, $0.working) }, uniquingKeysWith: { first, _ in first })
         let cards = linkableServers.map { server in
             LinksInput.Card(
-                id: server.id, name: server.name, platform: server.platform, online: server.state == .connected,
+                id: server.id, name: server.name, platform: server.platform, icon: server.icon, online: server.state == .connected,
                 capable: serverLinks.capable.contains(server.id), agents: working[server.id] ?? 0, offlineSince: server.offlineSince,
                 machine: serverLinks.machines[server.id])
         }

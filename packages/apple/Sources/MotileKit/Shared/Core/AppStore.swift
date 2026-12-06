@@ -2113,6 +2113,14 @@ final class AppStore {
         }
     }
 
+    /// Shows the server with `icon` on every device of the account; its machine's goes back to
+    /// following what the machine says.
+    func setIcon(_ icon: ServerIcon, on server: Server) {
+        core.send("set_server_icon", ["server_id": server.id, "icon": icon.rawValue]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
     func setAutoUpdate(_ enabled: Bool, on server: Server) {
         core.send("set_auto_update", ["server_id": server.id, "enabled": enabled]) { [weak self] result in
             if case .failure(let error) = result { self?.alert(error) }

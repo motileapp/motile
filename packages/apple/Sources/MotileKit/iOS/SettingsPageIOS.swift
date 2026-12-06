@@ -702,6 +702,20 @@ private struct ServerSettingsPage: View {
                     }
                 }
                 Section {
+                    NavigationLink {
+                        ServerIconSheet(serverID: server.id).glassBackButton()
+                    } label: {
+                        LabeledContent("Icon") {
+                            Label {
+                                Text(server.icon.label)
+                            } icon: {
+                                Image(server.icon.symbol, size: .md)
+                            }
+                            .labelStyle(.titleAndIcon)
+                        }
+                    }
+                }
+                Section {
                     Picker("Availability", selection: Binding { server.sometimesOff } set: { store.setSometimesOff($0, on: server) }) {
                         Text("Always On").tag(false)
                         Text("Sometimes On").tag(true)

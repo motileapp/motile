@@ -2,7 +2,10 @@ export type Agent = "claude" | "codex" | "antigravity"
 
 export type Project = { name: string; color: string }
 
-export type Server = { name: string; path: string; ms: number }
+/** A server's icon: Lucide's server, or the Mac Studio the apps draw. */
+export type ServerKind = "server" | "mac-studio"
+
+export type Server = { name: string; path: string; ms: number; icon: ServerKind }
 
 export function shortName(server: Server) {
   return server.name.slice(0, 8).trimEnd()
@@ -90,8 +93,8 @@ const web: Project = { name: "web", color: "var(--chart-2)" }
 const mobile: Project = { name: "mobile", color: "var(--chart-3)" }
 
 export const servers: Server[] = [
-  { name: "studio", path: "Direct", ms: 41 },
-  { name: "build-box", path: "Direct", ms: 63 },
+  { name: "studio", path: "Direct", ms: 41, icon: "mac-studio" },
+  { name: "build-box", path: "Direct", ms: 63, icon: "server" },
 ]
 
 const [studio, buildBox] = servers

@@ -319,6 +319,8 @@ fun RowScope.SettingsItem(
     proxied: Boolean = false,
     /** What keeps it from working, in a chip beside the title. */
     warning: String? = null,
+    /** What sets it apart, after the title. */
+    mark: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
     picture: (@Composable () -> Unit)? = null,
 ) {
@@ -334,6 +336,7 @@ fun RowScope.SettingsItem(
             } else {
                 RowText(title, Modifier.weight(1f, fill = false), color = color, maxLines = 1)
             }
+            mark?.invoke()
             warning?.let { Chip(it, Modifier.standingPastLine(), tone = LocalPalette.current.warning, compact = true) }
         }
         description?.let { Text(it, size = NOTE_TEXT, color = LocalPalette.current.mutedForeground, maxLines = lines, overflow = truncates) }

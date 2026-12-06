@@ -2046,6 +2046,11 @@ class AppStore(private val context: Context) {
         core.send("update_server", json("server_id" to server.id, "when" to RestartWhen.Now.raw)) { alert(it) }
     }
 
+    /** Shows the server with `icon` on every device of the account; its machine's goes back to following what the machine says. */
+    fun setServerIcon(icon: ServerIcon, server: Server) {
+        core.send("set_server_icon", mapOf("server_id" to server.id, "icon" to icon.raw)) { alert(it) }
+    }
+
     fun setSometimesOff(sometimesOff: Boolean, server: Server) {
         core.send("set_sometimes_off", mapOf("server_id" to server.id, "sometimes_off" to sometimesOff)) { alert(it) }
     }

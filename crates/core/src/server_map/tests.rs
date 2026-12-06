@@ -1687,6 +1687,28 @@ fn each_system_has_its_mark_and_others_lucides_server() {
 }
 
 #[test]
+fn a_cards_tile_shows_its_servers_icon_and_the_two_macs_are_stroked_as_lucides() {
+    let servers = json!([
+        { "id": "s", "name": "studio", "online": true, "icon": "mac-studio" },
+        { "id": "w", "name": "workshop", "online": true, "icon": "laptop" },
+        { "id": "l", "name": "lab", "online": true, "icon": "toaster" },
+        { "id": "o", "name": "old", "online": true },
+    ]);
+    let (_, frame) = Board::open(servers, json!([]), json!({}));
+    let items = frame["scene"]["items"].as_array().unwrap();
+    let glyph = |name: &str| crate::render::openui::tree::icons::glyph(name).unwrap().glyph;
+    let glyphs: Vec<&str> =
+        items.iter().filter(|item| item["kind"] == "icon").filter_map(|item| item["glyph"].as_str()).collect();
+    assert_eq!(glyphs.iter().filter(|shown| **shown == glyph("laptop")).count(), 1);
+    assert_eq!(glyphs.iter().filter(|shown| **shown == glyph("server")).count(), 2, "an unknown icon's, and no icon's");
+    let macs: Vec<&Value> = items.iter().filter(|item| item["kind"] == "path" && item["stroke"].is_object()).collect();
+    let mac = macs.iter().find(|item| item["stroke"]["color"] == "foreground").expect("the Mac Studio, stroked");
+    let width = mac["stroke"]["width"].as_f64().unwrap() / frame["zoom"].as_f64().unwrap();
+    assert!((width - 16.0 / 12.0).abs() < 0.02, "2 of 24 across 16 points: {width}");
+    assert_eq!((mac["stroke"]["cap"].as_str(), mac["stroke"]["join"].as_str()), (Some("round"), Some("round")));
+}
+
+#[test]
 fn the_two_pills_clear_the_line_the_cards_and_each_other_from_every_side_and_on_a_phone() {
     let wide = [("left", [-420.0, 0.0]), ("right", [420.0, 0.0]), ("above", [0.0, -260.0]), ("below", [0.0, 260.0])];
     let cases = wide.map(|(way, at)| (way, at, 900.0, 700.0)).into_iter().chain([(

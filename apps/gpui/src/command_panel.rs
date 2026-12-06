@@ -485,7 +485,7 @@ impl CommandPanel {
                     format!("server-{}", server.id),
                     server.short_name.clone(),
                     detail,
-                    ItemIcon::Symbol("server"),
+                    ItemIcon::Symbol(server.icon),
                     move |this, window, cx| this.open(PanelPage::Sources(id.clone()), window, cx),
                 )
                 .keeps_open();
