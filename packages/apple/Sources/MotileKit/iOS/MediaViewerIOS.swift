@@ -30,6 +30,8 @@ struct MediaViewer: View {
     @State private var markupFailed = false
     /// The checkerboard behind the picture shown: on the light one, the viewer's chrome is light.
     @State private var checker: Pictures.Checker?
+    /// Where the screen ends, in global coordinates, which the buttons at the bottom slide out past.
+    @State private var screenBottom: CGFloat = 0
 
     init(viewing: Viewing) {
         self.viewing = viewing
@@ -104,6 +106,7 @@ struct MediaViewer: View {
         .preferredColorScheme(checker == .light ? .light : .dark)
         .statusBarHidden(!buttonsShown(item))
         .persistentSystemOverlays(.hidden)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY + $0.safeAreaInsets.bottom } action: { screenBottom = $0 }
         .task(id: copied) {
             guard copied, (try? await Task.sleep(for: .seconds(1.2))) != nil else { return }
             copied = false
@@ -147,7 +150,7 @@ struct MediaViewer: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, Self.barGap)
-        .shown(buttonsShown(item), closing: presentation.closing, edge: .top)
+        .shown(buttonsShown(item), closing: presentation.closing, edge: .top, screenBottom: screenBottom)
     }
 
     /// What else can be done with an image or a video of the open thread.
@@ -187,7 +190,7 @@ struct MediaViewer: View {
             .glassButton(in: Capsule())
             .padding(.trailing, 16)
             .padding(.bottom, Self.barGap)
-            .shown(buttonsShown(item), closing: presentation.closing, edge: .bottom)
+            .shown(buttonsShown(item), closing: presentation.closing, edge: .bottom, screenBottom: screenBottom)
         }
     }
 
@@ -306,14 +309,14 @@ struct MediaViewer: View {
 }
 
 private extension View {
-    /// Hidden with a tap, the buttons fade as they slide off their edge on a spring, as Telegram's
-    /// do: those on top out of the screen, those at the bottom by their own height. As the viewer
-    /// is pulled or closes, they only fade.
-    func shown(_ shown: Bool, closing: Bool, edge: VerticalEdge) -> some View {
-        animation(.easeInOut(duration: 0.3)) { $0.opacity(shown && !closing ? 1 : 0) }
-            .animation(.spring(duration: 0.4)) {
+    /// Hidden with a tap, the buttons fade as they slide on Telegram's curves to just past their edge
+    /// of the screen. As the viewer is pulled or closes, they only fade.
+    func shown(_ shown: Bool, closing: Bool, edge: VerticalEdge, screenBottom: CGFloat) -> some View {
+        animation(.easeInOut(duration: edge == .top ? 0.3 : 0.2)) { $0.opacity(shown && !closing ? 1 : 0) }
+            .animation(.timingCurve(0.38, 0.7, 0.125, 1, duration: 0.4)) {
                 $0.visualEffect { content, proxy in
-                    let away = edge == .top ? -proxy.frame(in: .global).maxY : proxy.size.height
+                    let frame = proxy.frame(in: .global)
+                    let away = edge == .top ? -frame.maxY : screenBottom - frame.minY
                     return content.offset(y: shown ? 0 : away)
                 }
             }
@@ -742,8 +745,8 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate, UIGestureReco
         let double = UITapGestureRecognizer(target: self, action: #selector(doubleTapped(_:)))
         double.numberOfTapsRequired = 2
         addGestureRecognizer(double)
-        let single = UITapGestureRecognizer(target: self, action: #selector(singleTapped))
-        single.require(toFail: double)
+        let single = QuickTap { [weak self] in self?.tapped() }
+        single.delegate = self
         addGestureRecognizer(single)
         taps = [double, single]
         let center = NotificationCenter.default
@@ -902,7 +905,7 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate, UIGestureReco
     }
 
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        recognizer === drawing && other === pinchGestureRecognizer
+        (recognizer === drawing && other === pinchGestureRecognizer) || (recognizer is QuickTap && taps.contains(other))
     }
 
     /// Where the finger landed, until it moves far enough to draw: a second finger before then
@@ -944,8 +947,45 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate, UIGestureReco
         zoom(to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height), animated: true)
     }
 
-    @objc private func singleTapped() {
-        tapped()
+}
+
+/// A tap, told 0.16 s after the finger lifts unless another lands to make it a double tap: as
+/// Telegram's gallery does, rather than waiting out UIKit's double tap.
+final class QuickTap: UITapGestureRecognizer {
+    private static let wait = 0.16
+    private let tapped: () -> Void
+    private var pending: DispatchWorkItem?
+    /// The finger landed while a tap waited: this is a double tap's second.
+    private var second = false
+
+    init(tapped: @escaping () -> Void) {
+        self.tapped = tapped
+        super.init(target: nil, action: nil)
+        addTarget(self, action: #selector(lifted))
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let pending {
+            pending.cancel()
+            self.pending = nil
+            second = true
+        }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func reset() {
+        super.reset()
+        second = false
+    }
+
+    @objc private func lifted() {
+        guard !second else { return }
+        let tap = DispatchWorkItem { [weak self] in
+            self?.pending = nil
+            self?.tapped()
+        }
+        pending = tap
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.wait, execute: tap)
     }
 }
 
