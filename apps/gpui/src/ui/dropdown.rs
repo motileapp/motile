@@ -270,24 +270,24 @@ impl ChoiceDropdown {
         list::row(("choice", index), group.clone(), cx)
             .when(choice.detail.is_some(), |row| row.py(px(list::DETAIL_PADDING)))
             .child(list::light(group, false, cx))
-            .children(
-                choice
-                    .icon
-                    .map(|icon| div().relative().flex_shrink_0().flex().text_color(c.muted_foreground).child(icon)),
-            )
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .flex()
-                    .flex_col()
-                    .gap(px(1.))
-                    .whitespace_nowrap()
-                    .child(choice.title)
+                    .items_start()
+                    .gap(px(list::GAP))
                     .children(
-                        choice
-                            .detail
-                            .map(|detail| div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(detail)),
+                        choice.icon.map(|icon| {
+                            div().flex_shrink_0().h(px(list::TITLE_LINE)).flex().items_center().child(icon)
+                        }),
+                    )
+                    .child(
+                        div().flex_1().flex().flex_col().gap(px(1.)).whitespace_nowrap().child(choice.title).children(
+                            choice.detail.map(|detail| {
+                                div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(detail)
+                            }),
+                        ),
                     ),
             )
             .child(list::check(choice.chosen).ml(px(4.)))
