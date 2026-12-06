@@ -1365,7 +1365,7 @@ fn cleanup_title(cleanup: WorktreeCleanup) -> &'static str {
     }
 }
 
-/// Whether the server is always on or sometimes off, for the whole account.
+/// Whether the server is always on or sometimes on, for the whole account.
 fn availability(store: &Entity<Store>, index: usize, server: &Server) -> ActionMenu {
     let (store, server) = (store.clone(), server.clone());
     ActionMenu::new(("server-availability", index), server.availability_label(), move |_, _| {
@@ -1375,7 +1375,7 @@ fn availability(store: &Entity<Store>, index: usize, server: &Server) -> ActionM
                 store.update(cx, |store, _| store.set_sometimes_off(sometimes_off, &server))
             }
         };
-        Menu::new().item("Always On", choose(false)).item("Sometimes Off", choose(true))
+        Menu::new().item("Always On", choose(false)).item("Sometimes On", choose(true))
     })
     .button(|button| outline(button).help(Server::AVAILABILITY_CAPTION))
 }

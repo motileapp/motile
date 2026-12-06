@@ -700,7 +700,7 @@ private struct ServerSettingsPage: View {
                 Section {
                     Picker("Availability", selection: Binding { server.sometimesOff } set: { store.setSometimesOff($0, on: server) }) {
                         Text("Always On").tag(false)
-                        Text("Sometimes Off").tag(true)
+                        Text("Sometimes On").tag(true)
                     }
                 } footer: {
                     Text(Server.availabilityCaption)
