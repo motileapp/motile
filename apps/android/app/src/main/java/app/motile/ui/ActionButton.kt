@@ -59,6 +59,7 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -653,6 +654,8 @@ fun ControlButton(
     signals: Boolean = false,
     /** What a long press offers besides what it does. With none it offers nothing. */
     menu: (MenuBuilder.() -> Unit)? = null,
+    /** Takes no presses and looks as it does, so they reach what it stands on. */
+    inert: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val held = if (menu != null) rememberMenuState() else null
@@ -673,16 +676,20 @@ fun ControlButton(
         modifier
             .then(if (stretches) Modifier.fillMaxWidth() else Modifier)
             .then(if (reveal.alpha < 1f) Modifier.alpha(reveal.alpha) else Modifier)
-            .semantics { if (help != null) contentDescription = help }
-            .arrowPointer()
-            .pressesAtOnce(interaction, enabled && !pending)
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled && !pending,
-                role = role,
-                onLongClick = opensMenu ?: onLongClick,
-                onClick = onClick,
+            .then(
+                if (inert) Modifier.clearAndSetSemantics {}
+                else Modifier
+                    .semantics { if (help != null) contentDescription = help }
+                    .arrowPointer()
+                    .pressesAtOnce(interaction, enabled && !pending)
+                    .combinedClickable(
+                        interactionSource = interaction,
+                        indication = null,
+                        enabled = enabled && !pending,
+                        role = role,
+                        onLongClick = opensMenu ?: onLongClick,
+                        onClick = onClick,
+                    ),
             )
             .padding(margin)
             .then(if (stretches) Modifier.wrapContentWidth(Alignment.Start) else Modifier)
@@ -794,6 +801,8 @@ fun ActionButton(
     menu: (MenuBuilder.() -> Unit)? = null,
     /** How far its pieces are laid out compact, as [ControlLabel] says. */
     compactness: Float? = null,
+    /** Takes no presses and looks as it does, so they reach what it stands on. */
+    inert: Boolean = false,
     onClick: () -> Unit,
 ) {
     val words = title?.takeIf { it.isNotEmpty() }
@@ -810,7 +819,7 @@ fun ActionButton(
     if (!inline) {
         return ControlButton(
             look, onClick, modifier, pending, disabled, margin, words?.let { listOfNotNull(it, tinted).joinToString(" ") } ?: help, onLongClick,
-            stretches = stretches, signals = signals, menu = menu, content = label,
+            stretches = stretches, signals = signals, menu = menu, inert = inert, content = label,
         )
     }
     val line = with(LocalDensity.current) { rememberTextMeasurer().measure("M", size.font).size.height.toDp() }
@@ -826,7 +835,7 @@ fun ActionButton(
         start = margin.calculateStartPadding(direction), top = margin.calculateTopPadding() + lightInset,
         end = margin.calculateEndPadding(direction), bottom = margin.calculateBottomPadding() + lightInset,
     )
-    ControlButton(look, onClick, modifier.bleeding(leading, vertical), pending, disabled, around, words ?: help, onLongClick, menu = menu) {
+    ControlButton(look, onClick, modifier.bleeding(leading, vertical), pending, disabled, around, words ?: help, onLongClick, menu = menu, inert = inert) {
         Box(Modifier.bleeding(0.dp, lightInset)) { label() }
     }
 }

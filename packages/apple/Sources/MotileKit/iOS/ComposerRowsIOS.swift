@@ -74,7 +74,7 @@ struct ComposerTouchControls: View {
 }
 
 /// The model's name with its symbol, the effort, how full the context is and the server, which opens
-/// the thread's settings. Compact, only the symbols and the server, which slide into place as it opens.
+/// the thread's settings. Compact, only the symbols and the server, all muted, which slide into place as it opens.
 struct ComposerSettingsButton: View {
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
@@ -85,10 +85,12 @@ struct ComposerSettingsButton: View {
 
     var body: some View {
         let model = store.composerModel(scope)
-        let logo = model.map { AnyView(AgentIcon(agent: $0.agent, size: ControlSize.regular.symbol)) }
+        let logo = model.map {
+            AnyView(Image($0.agent.symbol, size: ControlSize.regular.symbol).foregroundStyle(compact ? Color.themeMutedStrongerForeground : $0.agent.color))
+        }
         let effortSymbol = store.composerEffort(scope).flatMap { $0.isEmpty ? nil : ComposerView.effortSymbol($0) }
         let fill = store.composerContextFill(scope)
-        let ring = fill.usedPercent.map { AnyView(ContextRing(usedPercent: $0, color: fill.tone.color, size: ControlSize.regular.smallSymbol)) }
+        let ring = fill.usedPercent.map { AnyView(ContextRing(usedPercent: $0, color: compact ? Color.themeMutedStrongerForeground : fill.tone.color, size: ControlSize.regular.smallSymbol)) }
         ActionButton(
             title, picture: logo, detail: effort ? effortSymbol : nil, detailMark: ring,
             place: server ? store.composerServer(scope)?.shortName : nil, proxied: store.composerProxied(scope),
@@ -99,6 +101,8 @@ struct ComposerSettingsButton: View {
         }
         .fixedSize()
         .accessibilityLabel("Thread settings")
+        .allowsHitTesting(!compact)
+        .accessibilityHidden(compact)
     }
 }
 
