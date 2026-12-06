@@ -544,8 +544,8 @@ impl Hub {
                 done_on_merge: store.setting(DONE_ON_MERGE).is_some_and(|value| value == "true"),
                 clean_merged_worktrees: match store.setting(REMOVE_MERGED_WORKTREES).as_deref() {
                     Some("true") => WorktreeCleanup::Delete,
-                    Some("build_files") => WorktreeCleanup::BuildFiles,
-                    _ => WorktreeCleanup::Off,
+                    Some("false") => WorktreeCleanup::Off,
+                    _ => WorktreeCleanup::BuildFiles,
                 },
                 pull_default_branch: store.setting(PULL_DEFAULT_BRANCH).is_none_or(|value| value == "true"),
             }),
