@@ -33,33 +33,43 @@ struct ChoiceDropdown: View {
 
     private func row(_ choice: DropdownChoice) -> some View {
         HStack(spacing: DropdownList.gap) {
-            switch choice.icon {
-            case .symbol(let symbol):
-                Image(symbol, size: DropdownList.symbol)
-                    .foregroundStyle(Color.themeMutedForeground)
-            case .picture(let picture):
-                picture
-            default:
-                EmptyView()
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(choice.title)
-                if let detail = choice.detail {
-                    Text(detail)
-                        .font(.ui(.xs))
-                        .foregroundStyle(Color.themeMutedForeground)
+            HStack(alignment: .top, spacing: DropdownList.gap) {
+                icon(choice.icon)
+                    .frame(height: Self.titleLine)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(choice.title)
+                    if let detail = choice.detail {
+                        Text(detail)
+                            .font(.ui(.xs))
+                            .foregroundStyle(Color.themeMutedForeground)
+                    }
                 }
+                .lineLimit(1)
             }
-            .lineLimit(1)
             Spacer(minLength: 12)
             Image(.check, size: DropdownList.check)
                 .opacity(choice.chosen ? 1 : 0)
         }
-        .padding(.vertical, choice.detail == nil ? 0 : 6)
+        .padding(.vertical, choice.detail == nil ? 0 : 8)
         .dropdownRow()
         .button(.dropdownLight()) {
             choice.choose()
             close()
+        }
+    }
+
+    /// The icon stands beside the title's line, above the line under it.
+    private static let titleLine = PlatformFont.ui(.sm).textLineHeight
+
+    @ViewBuilder
+    private func icon(_ icon: ControlIcon?) -> some View {
+        switch icon {
+        case .symbol(let symbol):
+            Image(symbol, size: DropdownList.symbol)
+        case .picture(let picture):
+            picture
+        default:
+            EmptyView()
         }
     }
 }
