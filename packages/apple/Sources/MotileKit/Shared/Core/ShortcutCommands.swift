@@ -17,6 +17,7 @@ extension AppStore {
         if showsUsage { context.insert("usagePageOpen") }
         if modelPickerOpen { context.insert("modelPickerOpen") }
         if find.shown { context.insert("findOpen") }
+        if undoTakesKeys { context.insert("undoOffered") }
         return context
     }
 

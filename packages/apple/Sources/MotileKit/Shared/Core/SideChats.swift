@@ -187,8 +187,8 @@ extension AppStore {
     /// Deletes the side chat and closes its tab.
     func deleteSideChat(_ threadID: String) {
         rightPanel.close(.sideChat(threadID))
-        guard let thread = anyThread(threadID) else { return }
-        delete(thread)
+        guard let thread = anyThread(threadID), !onRemovedServer(thread) else { return }
+        request(thread.serverID, ["type": "delete", "thread_id": thread.id])
     }
 
     /// Opens the side chat in the thread's place, as a thread of its own. Its tab stays, to be

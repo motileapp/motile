@@ -656,6 +656,8 @@ final class GestureTests: XCTestCase {
         }
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", title))
         XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 5))
+        // Its server only deletes it once the offer to undo it goes, before the next test stops the client.
+        sleep(11)
     }
 
     /// Where the element's top is once the rows around it stop moving.

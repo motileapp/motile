@@ -524,6 +524,10 @@ private final class Demo {
         await shootScreen("11-screen-dark")
         store.setArchived([first], archived: false)
         await expect("an unarchived thread is active again") { store.archivedThreads.isEmpty }
+        if let thread = store.anyThread(first) { store.delete(thread) }
+        await expect("a deleted thread is gone at once") { store.anyThread(first) == nil && store.selectedThread?.id != first }
+        _ = store.perform("thread.undo")
+        await expect("undoing the deletion brings the thread back, open") { store.selectedThread?.id == first }
         store.startNewThread()
         store.draft = "Why is the sync slow on large threads?\n\nLook at how the server answers `Open` first:\n- what it reads from SQLite\n- how many items it sends"
         store.attach([URL(fileURLWithPath: "/tmp/motile-demo/api/greet.py")])
@@ -541,6 +545,12 @@ private final class Demo {
         await expect("the draft opens with what was written in it") { store.draft.hasPrefix("Why is the sync slow") && store.attachments.count == 1 }
         for listed in store.listedDrafts { store.discard(listed.draft) }
         await expect("discarded drafts are gone, and a thread is open instead") { store.listedDrafts.isEmpty && store.selectedThread != nil }
+        _ = store.perform("thread.undo")
+        await expect("undoing the discard opens the draft again with what was written in it") {
+            store.listedDrafts.count == 1 && store.draft.hasPrefix("Why is the sync slow") && store.attachments.count == 1
+        }
+        for listed in store.listedDrafts { store.discard(listed.draft) }
+        await expect("the draft is discarded again") { store.listedDrafts.isEmpty && store.selectedThread != nil }
 
         // A folder added while a thread is open becomes a project with a new thread open in it.
         let src = (environment["MOTILE_DEMO_PROJECT"] ?? NSTemporaryDirectory()) + "/src"

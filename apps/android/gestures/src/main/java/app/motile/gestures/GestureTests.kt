@@ -628,7 +628,10 @@ class GestureTests {
                 val delete = device.wait(Until.findObject(By.text("Delete")), 3_000) ?: return
                 delete.click()
             }
-            if (gone(By.textContains(title), 5_000)) return
+            if (!gone(By.textContains(title), 5_000)) return@repeat
+            // Its server only deletes it once the offer to undo it goes, before the next test stops the client.
+            SystemClock.sleep(11_000)
+            return
         }
         fail("$title stays")
     }

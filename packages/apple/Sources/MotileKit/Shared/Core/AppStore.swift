@@ -176,9 +176,13 @@ struct MediaStorage: Equatable {
 }
 
 struct UndoNotice: Equatable {
-    enum Kind {
+    enum Kind: Equatable {
         case archive
         case snooze
+        /// The draft, where it was among the drafts, and whether it was open.
+        case discard(ThreadDraft, at: Int, wasOpen: Bool)
+        /// Its threads are only deleted on their servers once the offer goes.
+        case delete(wasOpen: Bool)
     }
 
     let kind: Kind
@@ -578,6 +582,17 @@ final class AppStore {
     @ObservationIgnored private let engagement = Engagement()
     @ObservationIgnored private var undoTimer: Timer?
     @ObservationIgnored private var undoHeld = false
+    /// Something was typed since the offer to undo came, so ⌘Z is the text's again.
+    @ObservationIgnored private var typedSinceUndo = false
+    @ObservationIgnored private var undoEndsAt = Date.distantFuture
+    /// The servers of the threads deleted here that their servers haven't deleted yet: hidden while
+    /// the offer to undo it lasts, and until their servers are connected after it.
+    @ObservationIgnored private var deletions: [String: String] = [:] {
+        didSet { defaults.set(deletions, forKey: "deletions") }
+    }
+    /// The deleted threads as their servers last had them, to bring back on undo.
+    @ObservationIgnored private var deletedThreads: [String: ThreadInfo] = [:]
+    @ObservationIgnored private var sendingDeletions: Set<String> = []
     @ObservationIgnored private var openThreadID: String?
     @ObservationIgnored private let defaults = UserDefaults.standard
     /// The thread that was open when the client was last closed, until it has been opened again.
@@ -976,6 +991,7 @@ final class AppStore {
             linear.read(server.id)
             ricrac.read(server.id)
         }
+        sendDeletions()
         if !composerWasConnected, composerServer?.state == .connected {
             readGit(fetch: true)
             readWorktreeStart(fetch: true)
@@ -1032,6 +1048,10 @@ final class AppStore {
     private func apply(threads new: [ThreadInfo], serverID: String) {
         var kept = everyThread.filter { $0.value.serverID != serverID }
         for thread in new { kept[thread.id] = thread }
+        for (id, server) in deletions where server == serverID {
+            deletedThreads[id] = kept.removeValue(forKey: id)
+            if deletedThreads[id] == nil { deletions[id] = nil }
+        }
         setThreads(kept)
         openArrivedThreads()
         if case .thread(let id) = selection, anyThread(id) == nil {
@@ -1121,6 +1141,11 @@ final class AppStore {
 
     /// Changes one thread, and moves it in its list only when its place there changed.
     private func setThread(_ thread: ThreadInfo?, id: String) {
+        guard deletions[id] == nil else {
+            deletedThreads[id] = thread
+            if thread == nil { deletions[id] = nil }
+            return
+        }
         let thread = thread.map(shelved)
         let before = anyThread(id)
         defer {
@@ -1671,6 +1696,7 @@ final class AppStore {
     var attachments: [Attachment] { attachmentsByKey[draftKey] ?? [] }
 
     func setText(_ text: String, for key: String) {
+        if drafts[key] ?? "" != text { typedSinceUndo = true }
         drafts[key] = text.isEmpty ? nil : text
         defaults.set(drafts, forKey: "drafts")
     }
@@ -1691,6 +1717,8 @@ final class AppStore {
         selection = .draft(opened.id)
         openedDraftPreview = restored == nil ? nil : restoredPreview
         showSendingMessage()
+        deletions = defaults.dictionary(forKey: "deletions") as? [String: String] ?? [:]
+        resumeDeletionOffer()
     }
 
     private func saveThreadDrafts() {
@@ -1791,14 +1819,20 @@ final class AppStore {
     }
 
     private func removeDraft(_ id: String) {
-        if let serverID = project(threadDrafts.first { $0.id == id }?.projectID)?.serverID {
-            terminals.closeAll(of: id, on: serverID)
-        }
-        rightPanel.forget(id)
+        guard let draft = threadDrafts.first(where: { $0.id == id }) else { return }
         threadDrafts.removeAll { $0.id == id }
-        attachmentsByKey[id] = nil
-        setText("", for: id)
         saveThreadDrafts()
+        forget(draft)
+    }
+
+    /// Closes what a draft that is gone had open, and forgets what was written in it.
+    private func forget(_ draft: ThreadDraft) {
+        if let serverID = project(draft.projectID)?.serverID {
+            terminals.closeAll(of: draft.id, on: serverID)
+        }
+        rightPanel.forget(draft.id)
+        attachmentsByKey[draft.id] = nil
+        setText("", for: draft.id)
     }
 
     /// Keeps the open draft pointing at a project of the account's servers, once the projects are
@@ -1894,6 +1928,10 @@ final class AppStore {
 
     func signOut() {
         closeSettings()
+        undo = nil
+        deletions = [:]
+        deletedThreads = [:]
+        saveDeletionOffer()
         drafts = [:]
         attachmentsByKey = [:]
         threadDrafts = []
@@ -2930,9 +2968,11 @@ final class AppStore {
     }
 
     func discard(_ draft: ThreadDraft) {
-        guard !isSending(draft) else { return }
+        guard !isSending(draft), let index = threadDrafts.firstIndex(where: { $0.id == draft.id }) else { return }
         let wasOpen = selection == .draft(draft.id)
-        removeDraft(draft.id)
+        let draft = threadDrafts.remove(at: index)
+        saveThreadDrafts()
+        showUndo(UndoNotice(kind: .discard(draft, at: index, wasOpen: wasOpen), threadIDs: [], text: "Discarded"))
         guard wasOpen else { return }
         if let next = threadDrafts.last(where: { !isSending($0) }) { return select(.draft(next.id)) }
         if let next = listedThreads.first { return select(.thread(next.id)) }
@@ -3290,9 +3330,59 @@ final class AppStore {
         update(thread, ["title": title]) { $0.title = title }
     }
 
+    /// Hides the thread at once, and deletes it on its server once the offer to undo it goes.
     func delete(_ thread: ThreadInfo) {
-        guard !onRemovedServer(thread) else { return }
-        request(thread.serverID, ["type": "delete", "thread_id": thread.id])
+        guard !onRemovedServer(thread), deletions[thread.id] == nil else { return }
+        endUndo()
+        let wasOpen = selection == .thread(thread.id)
+        leave([thread])
+        setThread(nil, id: thread.id)
+        deletions[thread.id] = thread.serverID
+        deletedThreads[thread.id] = thread
+        showUndo(UndoNotice(kind: .delete(wasOpen: wasOpen), threadIDs: [thread.id], text: "Deleted"))
+    }
+
+    /// Deletes the threads whose offer to undo it has gone on their servers, once they are connected.
+    private func sendDeletions() {
+        let offered = offeredDeletions
+        for (id, serverID) in deletions where !offered.contains(id) && !sendingDeletions.contains(id) && server(serverID)?.state == .connected {
+            sendingDeletions.insert(id)
+            request(serverID, ["type": "delete", "thread_id": id], done: { [weak self] in
+                self?.sendingDeletions.remove(id)
+            }, failed: { [weak self] in
+                self?.sendingDeletions.remove(id)
+                self?.restoreDeleted(id)
+            })
+        }
+    }
+
+    private var offeredDeletions: [String] {
+        guard let undo, case .delete = undo.kind else { return [] }
+        return undo.threadIDs
+    }
+
+    private func restoreDeleted(_ id: String) {
+        deletions[id] = nil
+        guard let thread = deletedThreads.removeValue(forKey: id) else { return }
+        setThread(thread, id: id)
+    }
+
+    /// Keeps the time left of the offer to undo a deletion, for it to go on from there after a
+    /// restart.
+    func saveDeletionOffer() {
+        guard let notice = undo, case .delete(let wasOpen) = notice.kind else {
+            return defaults.removeObject(forKey: "deletionOffer")
+        }
+        let left = undoHeld ? AppStore.undoFor : max(0, undoEndsAt.timeIntervalSinceNow)
+        defaults.set(["threads": notice.threadIDs, "wasOpen": wasOpen, "left": left], forKey: "deletionOffer")
+    }
+
+    private func resumeDeletionOffer() {
+        guard let saved = defaults.dictionary(forKey: "deletionOffer") else { return }
+        let threadIDs = (saved["threads"] as? [String] ?? []).filter { deletions[$0] != nil }
+        guard !threadIDs.isEmpty else { return saveDeletionOffer() }
+        let notice = UndoNotice(kind: .delete(wasOpen: saved["wasOpen"] as? Bool ?? false), threadIDs: threadIDs, text: "Deleted")
+        showUndo(notice, for: saved["left"] as? Double ?? AppStore.undoFor)
     }
 
     /// Has the thread or the draft work with `model` under `account`. A thread that moves to an
@@ -3380,10 +3470,7 @@ final class AppStore {
                 $0.section = archived ? .archived : $0.awakeSection
             }
         }
-        guard archived else {
-            undo = nil
-            return
-        }
+        guard archived else { return endUndo() }
         showUndo(UndoNotice(kind: .archive, threadIDs: changed.map(\.id), text: changed.count == 1 ? "Archived" : "Archived \(changed.count) threads"))
     }
 
@@ -3520,10 +3607,17 @@ final class AppStore {
         update(thread, ["working_position": position]) { $0.workingPosition = position }
     }
 
-    private func showUndo(_ notice: UndoNotice) {
+    private static let undoFor: TimeInterval = 10
+
+    private func showUndo(_ notice: UndoNotice, for time: TimeInterval = AppStore.undoFor) {
+        endUndo()
         undo = notice
-        scheduleUndoDismissal()
+        typedSinceUndo = false
+        scheduleUndoDismissal(after: time)
     }
+
+    /// Whether ⌘Z undoes what the offer says: until something is typed, even from a field.
+    var undoTakesKeys: Bool { undo != nil && !typedSinceUndo }
 
     /// Keeps the offer to undo while the pointer is on it, and gives it its full time again once
     /// the pointer leaves.
@@ -3532,18 +3626,40 @@ final class AppStore {
         scheduleUndoDismissal()
     }
 
-    private func scheduleUndoDismissal() {
+    private func scheduleUndoDismissal(after time: TimeInterval = AppStore.undoFor) {
         undoTimer?.invalidate()
+        undoEndsAt = Date(timeIntervalSinceNow: time)
+        saveDeletionOffer()
         guard undo != nil, !undoHeld else { return }
-        undoTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: false) { [weak self] _ in self?.undo = nil }
+        undoTimer = Timer.scheduledTimer(withTimeInterval: time, repeats: false) { [weak self] _ in self?.endUndo() }
+    }
+
+    /// Takes the offer away and carries out what it held back.
+    private func endUndo() {
+        guard let notice = undo else { return }
+        undo = nil
+        saveDeletionOffer()
+        switch notice.kind {
+        case .archive, .snooze: break
+        case .discard(let draft, _, _): forget(draft)
+        case .delete: sendDeletions()
+        }
     }
 
     func performUndo() {
         guard let notice = undo else { return }
         undo = nil
+        saveDeletionOffer()
         switch notice.kind {
         case .archive: setArchived(notice.threadIDs, archived: false)
         case .snooze: wake(notice.threadIDs)
+        case .discard(let draft, let index, let wasOpen):
+            threadDrafts.insert(draft, at: min(index, threadDrafts.count))
+            saveThreadDrafts()
+            if wasOpen { select(.draft(draft.id)) }
+        case .delete(let wasOpen):
+            notice.threadIDs.forEach(restoreDeleted)
+            if wasOpen, let id = notice.threadIDs.first, anyThread(id) != nil { select(.thread(id)) }
         }
     }
 

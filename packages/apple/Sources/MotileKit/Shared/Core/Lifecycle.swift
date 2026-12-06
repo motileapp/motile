@@ -30,6 +30,9 @@ final class Lifecycle {
         NotificationCenter.default.addObserver(forName: Platform.becameActive, object: nil, queue: .main) { [weak self] _ in
             self?.cameBack()
         }
+        NotificationCenter.default.addObserver(forName: Platform.goesAway, object: nil, queue: .main) { [weak self] _ in
+            self?.store?.saveDeletionOffer()
+        }
         #if os(macOS)
         let workspace = NSWorkspace.shared.notificationCenter
         workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in

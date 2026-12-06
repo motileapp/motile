@@ -1,21 +1,33 @@
 //! What the sidebar keeps that no thread owns: the search through the threads and what the
 //! servers found in their messages, the thread it brings into sight, moving threads among the
-//! active ones, and the offer to undo marking them done.
+//! active ones, and the offer to undo putting them away, deleting them or discarding a draft.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use motile_core::api::{Command, Section};
 use motile_core::search::MatchView;
 use motile_protocol::wire::{Agent, ThreadChange};
+use serde::{Deserialize, Serialize};
 
-use super::{ListedDraft, Selection, Store};
+use super::{ListedDraft, Selection, Store, UndoKind, UndoNotice};
 use crate::models::{ModelInfoExt, Server, ThreadInfo, now};
 use crate::ui::GatewayMark;
 
+const DELETION_OFFER: &str = "deletionOffer";
+
 /// How long the offer to undo stays once the pointer isn't on it.
-const UNDO_FOR: Duration = Duration::from_secs(5);
+pub(super) const UNDO_FOR: Duration = Duration::from_secs(10);
+
+/// What is left of the offer to undo a deletion, kept for when the app starts again.
+#[derive(Serialize, Deserialize)]
+struct DeletionOffer {
+    threads: Vec<String>,
+    was_open: bool,
+    /// Seconds.
+    left: f64,
+}
 
 #[derive(Default)]
 pub struct SidebarState {
@@ -28,6 +40,7 @@ pub struct SidebarState {
     pub message_search: MessageSearch,
     /// The pointer is on the offer to undo, which stays while it is.
     undo_held: bool,
+    undo_ends_at: Option<Instant>,
 }
 
 /// What the servers found in the threads' messages for the search, by thread.
@@ -285,25 +298,70 @@ impl Store {
             return;
         }
         self.sidebar.undo_held = held;
-        self.schedule_undo_dismissal(cx);
+        self.schedule_undo_dismissal(UNDO_FOR, cx);
     }
 
     /// Takes the offer to undo away; the pointer that held it holds nothing now.
-    pub(super) fn clear_undo(&mut self) -> Option<super::UndoNotice> {
+    pub(super) fn clear_undo(&mut self) -> Option<UndoNotice> {
         self.sidebar.undo_held = false;
         self.undo_task = None;
-        self.undo.take()
+        let notice = self.undo.take();
+        self.save_deletion_offer();
+        notice
     }
 
-    pub(super) fn schedule_undo_dismissal(&mut self, cx: &mut Context<Self>) {
+    /// Takes the offer to undo away and carries out what it held back.
+    pub(super) fn end_undo(&mut self) {
+        let Some(notice) = self.clear_undo() else { return };
+        match notice.kind {
+            UndoKind::Archive | UndoKind::Snooze => {}
+            UndoKind::Discard { draft, .. } => self.forget_draft(&draft),
+            UndoKind::Delete { .. } => self.send_deletions(),
+        }
+    }
+
+    /// Keeps the time left of the offer to undo a deletion, for it to go on from there after a
+    /// restart.
+    pub fn save_deletion_offer(&mut self) {
+        let Some(UndoNotice { kind: UndoKind::Delete { was_open }, thread_ids, .. }) = &self.undo else {
+            return self.prefs.remove(DELETION_OFFER);
+        };
+        let left = match self.sidebar.undo_ends_at {
+            Some(end) if !self.sidebar.undo_held => end.saturating_duration_since(Instant::now()),
+            _ => UNDO_FOR,
+        };
+        let offer = DeletionOffer { threads: thread_ids.clone(), was_open: *was_open, left: left.as_secs_f64() };
+        self.prefs.set(DELETION_OFFER, offer);
+    }
+
+    /// Brings back the offer to undo a deletion the app was closed with, for the time it had left.
+    pub(super) fn resume_deletion_offer(&mut self, cx: &mut Context<Self>) {
+        let Some(saved) = self.prefs.get::<DeletionOffer>(DELETION_OFFER) else { return };
+        let thread_ids: Vec<String> = saved.threads.into_iter().filter(|id| self.deletions.contains_key(id)).collect();
+        if thread_ids.is_empty() {
+            return self.prefs.remove(DELETION_OFFER);
+        }
+        let kind = UndoKind::Delete { was_open: saved.was_open };
+        let time = Duration::try_from_secs_f64(saved.left).unwrap_or(UNDO_FOR);
+        self.show_undo(UndoNotice { kind, thread_ids, text: "Deleted".to_string() }, time, cx);
+    }
+
+    /// Whether ⌘Z undoes what the offer says: until something is typed, even from a field.
+    pub fn undo_takes_keys(&self) -> bool {
+        self.undo.is_some() && !self.typed_since_undo
+    }
+
+    pub(super) fn schedule_undo_dismissal(&mut self, time: Duration, cx: &mut Context<Self>) {
         self.undo_task = None;
+        self.sidebar.undo_ends_at = Some(Instant::now() + time);
+        self.save_deletion_offer();
         if self.undo.is_none() || self.sidebar.undo_held {
             return;
         }
         self.undo_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(UNDO_FOR).await;
+            cx.background_executor().timer(time).await;
             let _ = this.update(cx, |store, cx| {
-                store.clear_undo();
+                store.end_undo();
                 cx.notify();
             });
         }));
