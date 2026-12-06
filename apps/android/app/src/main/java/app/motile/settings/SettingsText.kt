@@ -46,7 +46,7 @@ val Server.statusLabel: String
         }
     }
 
-const val AVAILABILITY_CAPTION = "A server that is sometimes off shows as off while it can't be reached, instead of as an error."
+const val AVAILABILITY_CAPTION = "A server that is sometimes on shows as off while it can't be reached, with its threads as they last were."
 
 /** The line under a server, with when it last synced unless it is syncing now. */
 fun ServerSync.line(now: Double): String {
