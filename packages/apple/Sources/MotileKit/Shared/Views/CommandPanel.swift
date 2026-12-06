@@ -606,7 +606,7 @@ struct CommandPanel: View {
         }
         items += images.map { image in
             let folder = image.folder.isEmpty ? project.name : "\(project.name)/\(image.folder)"
-            return PanelItem(id: image.path, title: image.name, detail: folder, icon: .symbol(.image)) {
+            return PanelItem(id: image.path, title: image.name, detail: folder, icon: .image(image, of: project)) {
                 store.setIcon(of: project, to: image.path)
             }
         }
@@ -903,6 +903,8 @@ private struct PanelItem: Identifiable {
     enum Icon {
         case symbol(Symbol)
         case project(Project?)
+        /// The image itself, as the project's icon would show it.
+        case image(ProjectImage, of: Project)
     }
 
     let id: String
@@ -1093,6 +1095,8 @@ private struct PanelRow: View {
                 .foregroundStyle(Color.themeMutedForeground)
         case .project(let project):
             ProjectIcon(project: project, size: Self.iconSize)
+        case .image(let image, let project):
+            ProjectImageIcon(image: image, project: project, size: Self.iconSize)
         }
     }
 }

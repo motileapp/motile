@@ -216,6 +216,13 @@ pub enum Command {
         project_id: String,
         query: String,
     },
+    /// The image at `path` inside the project's folder, fetched once while the client runs.
+    /// Answers with the `file` it is in on this device.
+    ProjectImage {
+        server_id: String,
+        project_id: String,
+        path: String,
+    },
     /// The skills of the agent's `account` in the project that fit the word that ends
     /// `before_cursor`, the composer's text up to its cursor, when it starts with `$` or `/`.
     /// Answers with a `skills::Menu`, without rows when no skill fits.

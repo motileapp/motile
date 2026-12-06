@@ -2225,6 +2225,16 @@ final class AppStore {
         }
     }
 
+    /// Where the image is on this device, fetched from the project's server the first time.
+    @MainActor func file(of image: ProjectImage, in project: Project) async -> String? {
+        await withCheckedContinuation { done in
+            core.send("project_image", ["server_id": project.serverID, "project_id": project.id, "path": image.inside]) { result in
+                guard case .success(let answer) = result else { return done.resume(returning: nil) }
+                done.resume(returning: answer.string("file"))
+            }
+        }
+    }
+
     func readGitHub(_ serverID: String) {
         core.send("request", ["server_id": serverID, "request": ["type": "github_status"]]) { [weak self] result in
             guard case .success(let answer) = result else { return }

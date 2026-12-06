@@ -36,6 +36,7 @@ import app.motile.theme.wash
 import app.motile.ui.HighlightButton
 import app.motile.ui.Icon
 import app.motile.ui.ProjectIcon
+import app.motile.ui.ProjectImageIcon
 import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.pulsing
@@ -170,5 +171,6 @@ private fun RowIcon(item: PanelItem) {
             Icon(icon.symbol, PanelRow.iconSize, color = palette.mutedForeground)
         }
         is PanelIcon.Project -> ProjectIcon(icon.project, size = PanelRow.iconSize)
+        is PanelIcon.Image -> ProjectImageIcon(icon.image, icon.project, size = PanelRow.iconSize)
     }
 }

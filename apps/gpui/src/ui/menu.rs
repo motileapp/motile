@@ -874,7 +874,9 @@ fn card(
                 .when_some(icon.as_ref(), |row, icon| {
                     row.child(div().flex_shrink_0().flex().items_center().child(match icon {
                         MenuIcon::Symbol(name) => icons::symbol(name, IconSize::Sm).into_any_element(),
-                        MenuIcon::File(path) => crate::ui::logos::icon_file(path.to_string(), IconSize::Sm, cx),
+                        MenuIcon::File(path) => {
+                            crate::ui::logos::icon_file(path.to_string(), IconSize::Sm, "folder", cx)
+                        }
                     }))
                 })
                 .child(words)

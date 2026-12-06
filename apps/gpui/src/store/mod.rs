@@ -450,6 +450,9 @@ pub struct Store {
     pub pull_requests: PullRequests,
     pub actions: actions::Actions,
     pub repo_listing: RepoListing,
+    /// The images of the projects' folders fetched to this device, by their path on the server.
+    /// `None` while one is fetched or when it couldn't be.
+    project_image_files: HashMap<String, Option<String>>,
     pub sidebar: SidebarState,
     /// What the bar that finds in the open thread shows.
     pub find: find::FindState,
@@ -624,6 +627,7 @@ impl Store {
             pull_requests: PullRequests::default(),
             actions: actions::Actions::default(),
             repo_listing: RepoListing::default(),
+            project_image_files: HashMap::new(),
             sidebar: SidebarState::default(),
             find: find::FindState::default(),
             transcript: cx.new(|_| Transcript::new()),

@@ -43,6 +43,8 @@ enum ItemIcon {
     /// A logo, drawn in the colour of the symbols.
     GitHub,
     Project(Box<Option<Project>>),
+    /// The image itself, as the project's icon would show it.
+    Image(Box<(ProjectImage, Project)>),
 }
 
 struct Item {
@@ -729,7 +731,7 @@ impl CommandPanel {
                 image.path.clone(),
                 image.name.clone(),
                 folder,
-                ItemIcon::Symbol("image"),
+                ItemIcon::Image(Box::new((image.clone(), project.clone()))),
                 set_icon(Some(image.path.clone())),
             ));
         }
@@ -1376,6 +1378,13 @@ impl CommandPanel {
             ItemIcon::Symbol(name) => icons::symbol(name, ROW_ICON).text_color(c.muted_foreground).into_any_element(),
             ItemIcon::GitHub => logos::github_mark(ROW_ICON, cx).text_color(c.muted_foreground).into_any_element(),
             ItemIcon::Project(project) => logos::project_icon(project.as_ref().as_ref(), ROW_ICON, cx),
+            ItemIcon::Image(image) => {
+                let (image, project) = image.as_ref();
+                match self.store.update(cx, |store, _| store.project_image_file(project, image)) {
+                    Some(file) => logos::icon_file(file, ROW_ICON, "image", cx),
+                    None => icons::symbol("image", ROW_ICON).text_color(c.muted_foreground).into_any_element(),
+                }
+            }
         };
         let text = if placeholder { placeholder_lines(item, placeholder_fill) } else { lines(item, c) };
         let trailing: Option<AnyElement> = if item.busy {

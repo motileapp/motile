@@ -161,6 +161,27 @@ impl Store {
         });
     }
 
+    /// Where the image is on this device, once it is fetched from the project's server.
+    pub fn project_image_file(&mut self, project: &Project, image: &ProjectImage) -> Option<String> {
+        if let Some(file) = self.project_image_files.get(&image.path) {
+            return file.clone();
+        }
+        self.project_image_files.insert(image.path.clone(), None);
+        let command = Command::ProjectImage {
+            server_id: project.server_id.clone(),
+            project_id: project.id.clone(),
+            path: image.inside(),
+        };
+        let path = image.path.clone();
+        self.ask(command, move |store, result, cx| {
+            let Ok(answer) = result else { return };
+            let file = answer["file"].as_str().map(String::from);
+            store.project_image_files.insert(path, file);
+            cx.notify();
+        });
+        None
+    }
+
     pub fn read_github(&mut self, server_id: &str) {
         let server = server_id.to_string();
         self.request_then(server_id, Request::GithubStatus, move |store, result, _| {

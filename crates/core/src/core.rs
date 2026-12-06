@@ -2504,6 +2504,35 @@ impl Core {
         });
     }
 
+    fn project_image(&mut self, id: u64, server_id: String, project_id: String, path: String) {
+        let folder = self.config.data_dir.join(SHOWN_FILES).join("project-images");
+        let kept = shown_file(&folder, &server_id, &format!("{project_id}/{path}"), None);
+        if kept.is_file() {
+            return self.reply(id, Ok(json!({ "file": kept })));
+        }
+        let link = match self.link(&server_id) {
+            Ok(link) => link,
+            Err(error) => return self.reply(id, Err(error)),
+        };
+        let sink = self.sink.clone();
+        tokio::spawn(async move {
+            let unfinished = kept.with_added_extension(format!("{id}.part"));
+            let fetched = async {
+                std::fs::create_dir_all(&folder)?;
+                let request = Request::ReadFile { project_id, thread_id: None, path, blob: None };
+                let (kind, ..) = link.file(&request, &unfinished).await?;
+                anyhow::ensure!(kind == FileKind::Image, "That image is too big to show.");
+                std::fs::rename(&unfinished, &kept)?;
+                Ok(())
+            };
+            let answer = fetched.await.map(|()| json!({ "file": kept })).map_err(|error| {
+                let _ = std::fs::remove_file(&unfinished);
+                error_text(error)
+            });
+            reply(&sink, id, answer);
+        });
+    }
+
     /// Answers with where the image, the video or the file is on this device, fetching it first if
     /// it isn't.
     fn find_media(&mut self, id: u64, server_id: &str, media_id: String) {
@@ -4626,6 +4655,9 @@ impl Core {
                         listed.map(|(folder, paths)| json!({ "images": browse::images(&folder, &paths, &query) }));
                     reply(&sink, id, images);
                 });
+            }
+            Command::ProjectImage { server_id, project_id, path } => {
+                self.project_image(id, server_id, project_id, path)
             }
             Command::SkillMenu { server_id, project_id, account, before_cursor, thread_id } => {
                 let side_chats = thread_id.as_deref().filter(|thread| self.can_have_side_chats(&server_id, thread));

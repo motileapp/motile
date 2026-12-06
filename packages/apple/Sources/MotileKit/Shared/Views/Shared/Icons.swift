@@ -250,6 +250,37 @@ struct ProjectIcon: View {
     }
 }
 
+/// An image in a project's folder as it would be the project's icon, or an image symbol until
+/// it is fetched or when it can't be.
+struct ProjectImageIcon: View {
+    let image: ProjectImage
+    let project: Project
+    var size: IconSize = ControlSize.regular.symbol
+    @Environment(AppStore.self) private var store
+    @State private var loaded: (path: String, image: PlatformImage)?
+
+    var body: some View {
+        Group {
+            if let loaded, loaded.path == image.path {
+                Image(platform: loaded.image)
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                Image(.image, size: size)
+                    .foregroundStyle(Color.themeMutedForeground)
+            }
+        }
+        .frame(width: PlatformImage.symbolSide(size), height: PlatformImage.symbolSide(size))
+        .task(id: image.path) {
+            guard let file = await store.file(of: image, in: project), let picture = await ImageFiles.shared.load(file) else {
+                loaded = nil
+                return
+            }
+            loaded = (image.path, picture)
+        }
+    }
+}
+
 /// The server a thread or project is on, for when there is more than one.
 struct ServerLabel: View {
     let server: Server

@@ -451,7 +451,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         }
         items += images.map { image ->
             val folder = if (image.folder.isEmpty()) project.name else "${project.name}/${image.folder}"
-            PanelItem(image.path, image.name, folder, PanelIcon.Glyph(Symbol.Image)) { store.setIcon(project, image.path) }
+            PanelItem(image.path, image.name, folder, PanelIcon.Image(image, project)) { store.setIcon(project, image.path) }
         }
         return items
     }
