@@ -574,7 +574,7 @@ struct SettingsPage: View {
     private func availability(_ server: Server, margin: EdgeInsets) -> some View {
         ActionMenu(server.availabilityLabel, help: Server.availabilityCaption, variant: .outline, size: .large, margin: margin) {
             Button("Always On") { store.setSometimesOff(false, on: server) }
-            Button("Sometimes Off") { store.setSometimesOff(true, on: server) }
+            Button("Sometimes On") { store.setSometimesOff(true, on: server) }
         }
     }
 

@@ -1637,6 +1637,8 @@ impl Core {
                 continue;
             }
             let server_id = device.public_key.clone();
+            // Its link starts out taking it to be off, until it answers.
+            let out_of_reach = device.sometimes_off && !removed;
             let cached = self.cache.threads(&server_id);
             let threads: HashMap<String, Thread> =
                 cached.iter().map(|cached| (cached.thread.id.clone(), cached.thread.clone())).collect();
@@ -1645,7 +1647,7 @@ impl Core {
                 .map(|cached| {
                     let children = children_of(&threads, &cached.thread.id);
                     let moved = Moved::of(&cached.thread, |id| self.server_name(id));
-                    view_of(&server_id, &cached.thread, cached.seen_at, children, moved, false)
+                    view_of(&server_id, &cached.thread, cached.seen_at, children, moved, out_of_reach)
                 })
                 .collect();
             self.servers.push(Server {
@@ -1655,7 +1657,7 @@ impl Core {
                 status: Status::default(),
                 away_since: Some(Instant::now()),
                 lost_at: self.cache.kept(&seen_key(&server_id)),
-                out_of_reach: false,
+                out_of_reach,
                 info: self.cache.server_info(&server_id),
                 limits_read_at: self.limits_read(&server_id).map(|(at, _)| at),
                 limits: self.limits_read(&server_id).map(|(_, limits)| limits).unwrap_or_default(),
@@ -1988,6 +1990,7 @@ impl Core {
 
     fn connect_servers(&mut self) {
         let Some(endpoint) = &self.endpoint else { return };
+        let mut off = Vec::new();
         for server in self.servers.iter_mut().filter(|server| server.link.is_none() && !server.removed) {
             let server_id = server.device.public_key.clone();
             let direct = self.config.direct_addrs.get(&server_id).or(self.config.direct_addr.as_ref());
@@ -1997,6 +2000,10 @@ impl Core {
             let link =
                 Link::connect(endpoint.clone(), address, self.away.clone(), self.link_events.clone(), sometimes_off);
             server.status = link.status();
+            if server.status.state == State::Off && !server.out_of_reach {
+                server.out_of_reach = true;
+                off.push(server_id.clone());
+            }
             if let Some(client) = &self.config.client {
                 link.describe(client.info());
             }
@@ -2011,6 +2018,9 @@ impl Core {
                 link.retire();
             }
             server.link = Some(link);
+        }
+        for server_id in off {
+            self.reach_changed(&server_id);
         }
     }
 
@@ -3116,11 +3126,13 @@ impl Core {
                     (State::Connected, _) => Some(now()),
                     _ => server.lost_at,
                 };
-                let out_of_reach = match status.state {
-                    State::Connected => false,
-                    State::Connecting => server.out_of_reach,
-                    State::Disconnected | State::Off | State::Refused => true,
-                };
+                // An always on server is only ever reconnecting: its threads keep showing as live.
+                let out_of_reach = server.device.sometimes_off
+                    && match status.state {
+                        State::Connected => false,
+                        State::Connecting => server.out_of_reach,
+                        State::Disconnected | State::Off | State::Refused => true,
+                    };
                 let reach_changed = server.out_of_reach != out_of_reach;
                 server.out_of_reach = out_of_reach;
                 server.status = status;

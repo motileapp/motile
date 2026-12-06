@@ -508,7 +508,7 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
                 }
             }
             group(footer = AVAILABILITY_CAPTION) {
-                row { SettingsPicker("Availability", listOf("Always On" to false, "Sometimes Off" to true), server.sometimesOff) { store.setSometimesOff(it, server) } }
+                row { SettingsPicker("Availability", listOf("Always On" to false, "Sometimes On" to true), server.sometimesOff) { store.setSometimesOff(it, server) } }
             }
             if (store.isOutdated(server) || store.serverUpdate(server) != null || store.canQueueUpdate(server) || store.hasQueuedUpdate(server)) {
                 group {
