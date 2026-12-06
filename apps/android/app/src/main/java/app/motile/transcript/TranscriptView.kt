@@ -617,7 +617,8 @@ fun TranscriptView(
                 heights.note(info)
                 val keys = { index: Int -> entryKey(entries[index]) }
                 val viewport = info.viewportSize.height.toFloat()
-                val above = heights.between(keys, 0, first.index) - first.offset
+                // The layout is the last one's, of more entries than there are once earlier rows were trimmed.
+                val above = heights.between(keys, 0, min(first.index, entries.size)) - first.offset
                 val below = last.offset + last.size - info.viewportEndOffset + heights.between(keys, last.index + 1, entries.size)
                 val atTop = !model.earlier && above < viewport
                 !atTop && below >= viewport * 5
