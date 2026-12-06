@@ -213,6 +213,11 @@ pub async fn set_sometimes_off(
     Ok(updated.rows_affected() > 0)
 }
 
+pub async fn set_device_name(db: &PgPool, public_key: &str, name: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE devices SET name = $2 WHERE public_key = $1").bind(public_key).bind(name).execute(db).await?;
+    Ok(())
+}
+
 /// `false` when `public_key` isn't one of the account's servers.
 pub async fn set_server_icon(
     db: &PgPool,

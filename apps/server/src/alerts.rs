@@ -36,14 +36,13 @@ impl Alerts {
     /// Follows the hub's threads from now on. `server_id` is the server's device key.
     pub async fn start(hub: Arc<Hub>, access: Arc<Access>, server_id: String) -> Arc<Self> {
         let (sender, _) = broadcast::channel(ALERTS_BUFFER);
-        let pushes = access.auth().is_some().then(|| Pusher::start(access));
+        let pushes = access.auth().is_some().then(|| Pusher::start(access.clone()));
         let subscription = hub.subscribe().await;
-        let server_name = hub.server_info().hostname;
         let (releases, released) = mpsc::unbounded_channel();
         let watcher = Watcher {
             hub,
             server_id,
-            server_name,
+            access,
             alerts: sender.clone(),
             pushes,
             threads: HashMap::new(),
@@ -84,7 +83,7 @@ enum Push {
 struct Watcher {
     hub: Arc<Hub>,
     server_id: String,
-    server_name: String,
+    access: Arc<Access>,
     alerts: broadcast::Sender<Alert>,
     pushes: Option<mpsc::UnboundedSender<Push>>,
     threads: HashMap<String, Watched>,
@@ -261,7 +260,7 @@ impl Watcher {
         if unchanged || self.sent_at.is_some_and(|at| at.elapsed() < WORK_EVERY) {
             return;
         }
-        let work = ServerWork::new(self.server_id.clone(), self.server_name.clone(), items, now);
+        let work = ServerWork::new(self.server_id.clone(), self.access.name(), items, now);
         let _ = pushes.send(Push::Work(work.clone()));
         self.sent = Some(work);
         self.sent_at = Some(Instant::now());

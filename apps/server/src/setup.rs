@@ -124,7 +124,9 @@ async fn enroll(data_dir: &DataDir, options: &Options) -> anyhow::Result<()> {
     let name = options.name.clone().unwrap_or_else(Environment::hostname);
     let device = DeviceDescription { name: &name, platform: std::env::consts::OS };
     let enrolled = auth.enroll(&key, token, &device).await?;
-    data_dir.save_account(&Account { auth_url: auth.base_url().to_string(), email: enrolled.email.clone() })?;
+    let account =
+        Account { auth_url: auth.base_url().to_string(), email: enrolled.email.clone(), name: options.name.clone() };
+    data_dir.save_account(&account)?;
     println!("Linked this machine to {} as \"{name}\".", enrolled.email);
     Ok(())
 }

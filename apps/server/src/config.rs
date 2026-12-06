@@ -14,6 +14,9 @@ pub struct DataDir(PathBuf);
 pub struct Account {
     pub auth_url: String,
     pub email: String,
+    /// The name given with `setup --name`. Without one, the server is named as its machine is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl DataDir {

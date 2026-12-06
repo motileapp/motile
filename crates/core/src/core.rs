@@ -13,7 +13,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use iroh::Endpoint;
 use motile_openui::ToolError;
-use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, Device, DeviceKind, Me, ServerLink, server_icon};
+use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, Device, DeviceKind, Me, ServerLink, device_name, server_icon};
 use motile_protocol::auth_client::{AuthClient, DeviceDescription};
 use motile_protocol::gateway_wire::{GatewayReply, GatewaySignIn, GatewayState, Manage, McpAdding, McpChange};
 use motile_protocol::identity::{DeviceKey, random_token};
@@ -1339,6 +1339,7 @@ impl Core {
                 self.forget_account();
             }
             Ok(me) => {
+                self.keep_named(&me);
                 let changed = me != self.me || self.account_error.is_some();
                 self.account_error = None;
                 if !changed {
@@ -1358,6 +1359,23 @@ impl Core {
                 self.emit_account();
             }
         }
+    }
+
+    /// Renames this client on the auth server when the account calls it otherwise, as once its
+    /// device was renamed.
+    fn keep_named(&self, me: &Me) {
+        let own = self.key.public();
+        let Some(device) = me.devices.iter().find(|device| device.public_key == own) else { return };
+        let name = device_name(&self.config.device_name);
+        if name.is_empty() || device.name == name {
+            return;
+        }
+        let (auth, key) = (self.auth.clone(), self.key.clone());
+        tokio::spawn(async move {
+            if let Err(error) = auth.set_name(&key, &name).await {
+                tracing::warn!("couldn't rename this device to {name}: {error:#}");
+            }
+        });
     }
 
     fn begin_sign_in(&mut self) -> Value {

@@ -387,3 +387,23 @@ async fn a_client_chooses_its_servers_icon_for_the_whole_account(db: PgPool) {
     auth.client.set_server_icon(&client, &server.public(), None).await.unwrap();
     assert_eq!(icon(auth.client.me(&client).await.unwrap()), None);
 }
+
+#[sqlx::test]
+async fn a_device_renames_only_itself_once_its_machine_is_renamed(db: PgPool) {
+    let auth = Auth::start(db).await;
+    let (client, _) = auth.new_client(&ANN).await;
+    let server = DeviceKey::generate();
+    let token = auth.client.create_enroll_token(&client).await.unwrap();
+    auth.client.enroll(&server, &token.token, &LINUX).await.unwrap();
+
+    auth.client.set_name(&server, "  build-box-2\n").await.unwrap();
+    auth.client.set_name(&client, "Ann's new Mac").await.unwrap();
+    assert_eq!(names(&auth.client.me(&client).await.unwrap()), vec!["Ann's new Mac", "build-box-2"]);
+
+    let empty = auth.client.set_name(&server, " ").await;
+    assert_eq!(empty.unwrap_err().to_string(), "A device's name can't be empty.");
+    assert!(auth.client.set_name(&DeviceKey::generate(), "stranger").await.is_err());
+    let (bob, _) = auth.new_client(&BOB).await;
+    auth.client.set_name(&bob, "Bob's Mac").await.unwrap();
+    assert_eq!(names(&auth.client.me(&client).await.unwrap()), vec!["Ann's new Mac", "build-box-2"]);
+}
