@@ -51,8 +51,8 @@ struct Item {
     id: String,
     title: String,
     detail: String,
-    /// Shown instead of `detail`, each part after its symbol.
-    detail_parts: Vec<(&'static str, String)>,
+    /// Shown instead of `detail`, between dots.
+    detail_parts: Vec<String>,
     /// The detail follows the title on its line.
     one_line: bool,
     icon: ItemIcon,
@@ -396,9 +396,9 @@ impl CommandPanel {
                 let servers = self.server_names(&project, cx);
                 let location = project.path.clone();
                 let parts = if servers.is_empty() {
-                    vec![("folder", location.clone())]
+                    vec![location.clone()]
                 } else {
-                    vec![("server", servers.clone()), ("folder", location.clone())]
+                    vec![servers.clone(), location.clone()]
                 };
                 let id = project.id.clone();
                 let mut item = Item::new(
@@ -436,7 +436,7 @@ impl CommandPanel {
             },
         );
         if !servers.is_empty() {
-            item.detail_parts = vec![("server", servers)];
+            item.detail_parts = vec![servers];
         }
         item.one_line = true;
         vec![item]
@@ -1503,7 +1503,7 @@ impl CommandPanel {
     }
 }
 
-/// The title and the detail, or the detail's parts each after its symbol.
+/// The title and the detail, or the detail's parts between dots.
 fn lines(item: &Item, c: &Colors) -> Div {
     let title = div()
         .h(px(TITLE_HEIGHT))
@@ -1538,7 +1538,7 @@ fn lines(item: &Item, c: &Colors) -> Div {
         })
 }
 
-fn detail_parts(parts: &[(&'static str, String)], c: &Colors) -> Div {
+fn detail_parts(parts: &[String], c: &Colors) -> Div {
     let mut row = div()
         .h(px(DETAIL_HEIGHT))
         .flex()
@@ -1547,19 +1547,14 @@ fn detail_parts(parts: &[(&'static str, String)], c: &Colors) -> Div {
         .text_size(TextSize::Xs)
         .line_height(px(DETAIL_HEIGHT))
         .text_color(c.muted_foreground);
-    for (position, (symbol, text)) in parts.iter().enumerate() {
+    for (position, text) in parts.iter().enumerate() {
         if position > 0 {
             row = row.child(div().text_color(c.muted_stronger_foreground).child("·"));
         }
         row = row.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(3.))
+            crate::ui::middle_truncated(text.clone())
                 .min_w_0()
-                .when(position == 0, |part| part.flex_shrink_0())
-                .child(icons::symbol(symbol, IconSize::Sm))
-                .child(crate::ui::middle_truncated(text.clone())),
+                .when(position == 0, |part| part.flex_shrink_0()),
         );
     }
     row

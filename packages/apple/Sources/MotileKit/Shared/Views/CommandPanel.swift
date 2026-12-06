@@ -442,7 +442,7 @@ struct CommandPanel: View {
                 icon: .project(project),
                 shortcut: shortcuts && position < 9 ? position + 1 : nil
             ) { pick(project) }
-            item.detailParts = servers.isEmpty ? [(.folder, project.path)] : [(.server, servers), (.folder, project.path)]
+            item.detailParts = servers.isEmpty ? [project.path] : [servers, project.path]
             return item
         }
     }
@@ -452,7 +452,7 @@ struct CommandPanel: View {
         guard let project = store.preferredCopy(of: Project.noProjectKey) else { return [] }
         let servers = serverNames(project)
         var item = PanelItem(id: "project-\(project.key)", title: "New thread", detail: servers, icon: .project(project)) { pick(project) }
-        item.detailParts = servers.isEmpty ? [] : [(.server, servers)]
+        item.detailParts = servers.isEmpty ? [] : [servers]
         item.oneLine = true
         return [item]
     }
@@ -910,8 +910,8 @@ private struct PanelItem: Identifiable {
     let id: String
     let title: String
     let detail: String
-    /// Shown instead of `detail`, each part after its symbol.
-    var detailParts: [(symbol: Symbol, text: String)] = []
+    /// Shown instead of `detail`, between dots.
+    var detailParts: [String] = []
     /// The detail follows the title on its line.
     var oneLine = false
     let icon: Icon
@@ -1033,13 +1033,10 @@ private struct PanelRow: View {
                     Text("·")
                         .foregroundStyle(Color.themeMutedStrongerForeground)
                 }
-                HStack(spacing: 3) {
-                    Image(part.symbol, size: .sm)
-                    Text(part.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .layoutPriority(position == 0 ? 1 : 0)
+                Text(part)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(position == 0 ? 1 : 0)
             }
         }
         .font(.ui(.xs))

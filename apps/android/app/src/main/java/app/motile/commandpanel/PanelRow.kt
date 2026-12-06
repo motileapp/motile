@@ -22,7 +22,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import app.motile.platform.Symbol
 import app.motile.platform.scaled
 import app.motile.theme.TextSize
 import app.motile.theme.symbolSide
@@ -106,17 +105,14 @@ private fun Words(item: PanelItem) {
 }
 
 @Composable
-private fun DetailParts(parts: List<Pair<Symbol, String>>) {
+private fun DetailParts(parts: List<String>) {
     val palette = LocalPalette.current
     Row(Modifier.height(PanelRow.detailHeight), horizontalArrangement = Arrangement.spacedBy(PanelRow.dotGap), verticalAlignment = Alignment.CenterVertically) {
-        parts.forEachIndexed { position, (symbol, text) ->
+        parts.forEachIndexed { position, text ->
             if (position > 0) Text("·", size = TextSize.Xs, color = palette.mutedStrongerForeground)
             // The first part keeps its room; the ones after it are cut short first.
             val room = if (position == 0) Modifier else Modifier.weight(1f, fill = false)
-            Row(room, horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(symbol, IconSize.Sm, color = palette.mutedForeground)
-                Text(text, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-            }
+            Text(text, room, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
         }
     }
 }
