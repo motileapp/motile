@@ -49,6 +49,7 @@ pub async fn ask(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Resul
     match writer.agent {
         Agent::Claude => ask_claude(writer, prompt, schema).await,
         Agent::Codex => ask_codex(writer, prompt, schema).await,
+        Agent::Antigravity => anyhow::bail!("Antigravity doesn't write for Motile."),
     }
 }
 

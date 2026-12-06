@@ -20,6 +20,7 @@ impl Spent {
         match agent {
             Agent::Claude => self.read_anthropic(event),
             Agent::Codex => self.read_openai(event),
+            Agent::Antigravity => {}
         }
     }
 

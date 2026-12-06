@@ -2,26 +2,50 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension Agent {
-    var symbol: Symbol { self == .claude ? .claude : .openAI }
+    var symbol: Symbol {
+        switch self {
+        case .claude: .claude
+        case .codex: .openAI
+        case .antigravity: .antigravity
+        }
+    }
 
     /// The logo in its colour, for what draws images itself.
-    func logo(size: IconSize) -> PlatformImage { ImageFiles.tinted(.symbol(symbol, size: size), platformColor) }
+    func logo(size: IconSize) -> PlatformImage {
+        symbol.colored ? .symbol(symbol, size: size) : ImageFiles.tinted(.symbol(symbol, size: size), platformColor)
+    }
 
     /// The logo at the size a menu shows images, in its colour.
     var menuLogo: PlatformImage { logo(size: .md) }
 
-    var platformColor: PlatformColor { self == .claude ? Theme.claude : Theme.openai }
+    var platformColor: PlatformColor {
+        switch self {
+        case .claude: Theme.claude
+        case .codex: Theme.openai
+        case .antigravity: Theme.antigravity
+        }
+    }
 
     var color: Color { Color(platform: platformColor) }
 }
 
+/// The agent's logo in its colour, or muted. Antigravity's own colours can't be tinted, so its logo
+/// fades in over its mark in the muted colour.
 struct AgentIcon: View {
     let agent: Agent
     var size: IconSize = ControlSize.regular.symbol
+    var muted = false
 
     var body: some View {
-        Image(agent.symbol, size: size)
-            .foregroundStyle(agent.color)
+        if agent.symbol.colored {
+            // Hidden, its colours stay drawn, as a compact button's words do, so that they fade in where they are.
+            Image(.antigravityMark, size: size)
+                .foregroundStyle(Color.themeMutedStrongerForeground)
+                .overlay { Image(agent.symbol, size: size).opacity(muted ? 0.001 : 1) }
+        } else {
+            Image(agent.symbol, size: size)
+                .foregroundStyle(muted ? Color.themeMutedStrongerForeground : agent.color)
+        }
     }
 }
 

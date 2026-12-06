@@ -27,7 +27,7 @@ pub const ALPN: &[u8] = b"motile/1";
 pub const GATEWAY_ALPN: &[u8] = b"motile-gateway/1";
 /// `GATEWAY_ALPN` where a server's HTTP requests come with their bodies compressed with zstd.
 pub const GATEWAY_ALPN_ZSTD: &[u8] = b"motile-gateway/2";
-pub const PROTOCOL_VERSION: u32 = 51;
+pub const PROTOCOL_VERSION: u32 = 52;
 /// The first protocol whose servers link to each other and keep the links canvas.
 pub const LINKS_PROTOCOL: u32 = 49;
 /// The first protocol whose servers keep the updates asked for while another server was off.

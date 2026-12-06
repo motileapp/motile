@@ -8,7 +8,7 @@ use motile_protocol::wire::{Agent, AgentAccount, Variable};
 
 use super::page::SettingsPage;
 use super::sign_in_steps::{AccountSignIn, SignInStep, SignInSteps};
-use crate::models::{AgentAccountExt, Server, agent_name};
+use crate::models::{AGENTS, AgentAccountExt, Server, agent_name, usual_folder};
 use crate::store::Store;
 use crate::theme::{ControlSize, TextSize, colors};
 use crate::ui::modal::modal;
@@ -55,9 +55,7 @@ impl AccountSheet {
     ) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Personal").default_value(account.name.clone()));
         let folder = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(folder_placeholder(account.agent))
-                .default_value(account.folder.clone())
+            InputState::new(window, cx).placeholder(usual_folder(account.agent)).default_value(account.folder.clone())
         });
         let sign_in = cx.new(|cx| AccountSignIn::new(store.clone(), server.id.clone(), window, cx));
         let subscriptions = vec![
@@ -102,7 +100,7 @@ impl AccountSheet {
     }
 
     fn installed(&self) -> Vec<Agent> {
-        [Agent::Claude, Agent::Codex].into_iter().filter(|agent| self.server.agents.contains_key(agent)).collect()
+        AGENTS.into_iter().filter(|agent| self.server.agents.contains_key(agent)).collect()
     }
 
     /// The account as the fields have it now.
@@ -130,7 +128,7 @@ impl AccountSheet {
     fn choose_agent(&mut self, agent: Agent, window: &mut Window, cx: &mut Context<Self>) {
         self.account.agent = agent;
         self.cancel_sign_in(cx);
-        self.folder.update(cx, |folder, cx| folder.set_placeholder(folder_placeholder(agent), window, cx));
+        self.folder.update(cx, |folder, cx| folder.set_placeholder(usual_folder(agent), window, cx));
         self.suggest_folder(window, cx);
     }
 
@@ -350,10 +348,6 @@ impl AccountSheet {
             )
             .into_any_element()
     }
-}
-
-fn folder_placeholder(agent: Agent) -> &'static str {
-    if agent == Agent::Claude { "~/.claude" } else { "~/.codex" }
 }
 
 /// A field's title over it, and its caption under it.

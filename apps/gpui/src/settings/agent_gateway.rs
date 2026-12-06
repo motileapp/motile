@@ -33,7 +33,9 @@ use crate::usage::limits::{BESIDE_WIDTH, limit_row, resets_row};
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
-const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
+/// The agents the gateway serves, with their groups' ids. Google allows Antigravity only through
+/// its own sign-in.
+const AGENTS: [(Agent, &str); 2] = [(Agent::Claude, "gateway-accounts"), (Agent::Codex, "gateway-accounts-codex")];
 /// How many threads the capture menu offers.
 const CAPTURE_THREADS: usize = 12;
 /// How many requests "Capture the next" captures.
@@ -88,7 +90,7 @@ impl AgentGatewayPage {
         AGENTS
             .into_iter()
             .enumerate()
-            .map(|(place, agent)| {
+            .map(|(place, (agent, id))| {
                 let accounts: Vec<&AccountRow> =
                     view.accounts.iter().filter(|account| account.agent == agent).collect();
                 let mut cards: Vec<AnyElement> = accounts
@@ -108,10 +110,6 @@ impl AgentGatewayPage {
                         })
                     });
                 cards.insert(0, div().flex().child(add).into_any_element());
-                let id = match agent {
-                    Agent::Claude => "gateway-accounts",
-                    Agent::Codex => "gateway-accounts-codex",
-                };
                 group(id, format!("{} Accounts", agent_name(agent)), None, false, cards, cx)
             })
             .collect()

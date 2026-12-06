@@ -1,4 +1,4 @@
-export type Agent = "claude" | "codex"
+export type Agent = "claude" | "codex" | "antigravity"
 
 export type Project = { name: string; color: string }
 
@@ -267,7 +267,7 @@ src/middleware.ts
       },
       {
         kind: "text",
-        text: "I'll split this across your accounts: Codex reviews the logic, your Personal account runs the slow suite, and a third agent checks the migrations.",
+        text: "I'll split this across your accounts: Codex reviews the logic, your Personal account runs the slow suite, and Antigravity checks the migrations.",
       },
       {
         kind: "agents",
@@ -282,10 +282,10 @@ src/middleware.ts
             since: 96,
           },
           {
-            agent: "claude",
+            agent: "antigravity",
             title: "Check the migrations",
             state: "working",
-            runsOn: "Sonnet 5.5 · Work",
+            runsOn: "4 Neon",
             detail: "Running the migrations on a copy of the database",
             since: 71,
           },
@@ -393,8 +393,8 @@ src/middleware.ts
     title: "Move settings to SQLite",
     project: mobile,
     branch: "settings-sqlite",
-    agent: "claude",
-    model: "Opus 5.5 · Personal",
+    agent: "antigravity",
+    model: "4 Neon",
     server: studio,
     status: { kind: "approval" },
     items: [

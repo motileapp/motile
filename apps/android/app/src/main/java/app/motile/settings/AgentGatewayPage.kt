@@ -106,7 +106,7 @@ fun AgentGatewayPage() {
             adding = true
         }) { removal = Removal.OfGateway(it) }
         if (!view.exists) return@SettingsList
-        for (agent in Agent.entries) accounts(agent, view, gateway, rename = { renaming = it }) { removal = Removal.OfGatewayAccount(it) }
+        for (agent in Agent.throughGateway) accounts(agent, view, gateway, rename = { renaming = it }) { removal = Removal.OfGatewayAccount(it) }
         group("gateway-log", header = "Log", footer = view.capture.text) {
             row {
                 SettingsLink({

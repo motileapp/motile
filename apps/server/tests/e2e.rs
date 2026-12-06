@@ -242,7 +242,11 @@ async fn serve(
     account: Option<&AccountLinks>,
 ) -> (iroh::Endpoint, ServerAddr, Arc<Hub>, Arc<Access>) {
     let fake_agent = repo_file("scripts/fake-agent");
-    let executables = HashMap::from([(Agent::Claude, fake_agent.clone()), (Agent::Codex, fake_agent)]);
+    let executables = HashMap::from([
+        (Agent::Claude, fake_agent.clone()),
+        (Agent::Codex, fake_agent.clone()),
+        (Agent::Antigravity, fake_agent),
+    ]);
     let environment = Environment::fixed(variables.clone(), executables);
     let store = Store::open(&dir.path().join("motile.sqlite")).unwrap();
     // SAFETY: every test's server stands in the same screen.
@@ -308,6 +312,7 @@ fn fixture(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "fixtures/read-and-bash.jsonl",
         Agent::Codex => "fixtures/codex-edit-and-run.jsonl",
+        Agent::Antigravity => "fixtures/read-and-bash.jsonl",
     }
 }
 
@@ -689,6 +694,7 @@ async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
                 assert_eq!(prompts.lines().last(), Some(r#""/compact""#), "Claude Code is given the bare command");
             }
             Agent::Codex => assert_eq!(harness.recorded_requests("thread/compact/start").len(), 1),
+            Agent::Antigravity => unreachable!("only Claude Code and Codex compact here"),
         }
     }
 }
@@ -1033,7 +1039,7 @@ async fn the_thread_list_follows_new_retitled_and_deleted_threads() {
         panic!("the list starts with a welcome")
     };
     assert!(threads.is_empty());
-    assert_eq!(server.agents.len(), 2);
+    assert_eq!(server.agents.len(), 3);
 
     let text = "Please look at README.md and tell me what this project is actually for.\nBe brief.";
     let thread_id = send(&connection, None, new_thread, text).await;
@@ -1320,6 +1326,115 @@ async fn a_client_watching_alerts_hears_each_approval_and_the_end_of_the_turn() 
 #[tokio::test]
 async fn a_question_claude_asks_is_answered_by_the_user() {
     a_question_the_agent_asks_is_answered_by_the_user(Agent::Claude).await;
+}
+
+#[tokio::test]
+async fn a_question_antigravity_asks_is_answered_by_the_user() {
+    a_question_the_agent_asks_is_answered_by_the_user(Agent::Antigravity).await;
+}
+
+#[tokio::test]
+async fn an_antigravity_turn_runs_through_its_acp_server_and_resumes_its_session() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { mut server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let listed = |server: &ServerInfo| {
+        let models = server.models.iter().filter(|model| model.agent == Agent::Antigravity);
+        models
+            .map(|model| (model.id.clone(), model.efforts.join(" "), model.default_effort.clone()))
+            .collect::<Vec<_>>()
+    };
+    while listed(&server).is_empty() {
+        let Message::Server { server: told } = next(&mut list).await else { continue };
+        server = told;
+    }
+    assert_eq!(
+        listed(&server),
+        [
+            ("gemini-fake-pro".to_string(), "low medium high xhigh".to_string(), Some("high".to_string())),
+            ("gemini-fake-flash".to_string(), "low medium high".to_string(), Some("medium".to_string())),
+            ("gemini-fake-orchestrator".to_string(), String::new(), None),
+        ],
+        "each model takes the efforts the session offers once switched to it"
+    );
+    let new_thread = harness.new_thread(&connection, Agent::Antigravity).await.unwrap();
+    let new_thread = NewThread { model: Some("gemini-fake-flash".into()), ..new_thread };
+    let thread_id = send(&connection, None, Some(new_thread), "Look around").await;
+
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.texts(), vec!["Antigravity here. You said: Look around"]);
+    assert_eq!(transcript.tools(), vec![("TodoWrite", ToolStatus::Succeeded), ("Bash", ToolStatus::Succeeded)]);
+    let ran = transcript.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Tool { call } if call.name == "Bash" => Some((call.input.clone(), call.output.clone())),
+        _ => None,
+    });
+    assert_eq!(ran, Some((r#"{"command":"ls"}"#.to_string(), Some("greet.py\nREADME.md\n".to_string()))));
+    assert!(transcript.errors().is_empty());
+
+    send(&connection, Some(thread_id.clone()), None, "Thanks").await;
+    let resumed = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(resumed.turn_ends().len(), 2);
+    assert_eq!(
+        resumed.texts(),
+        vec!["Antigravity here. You said: Look around", "Antigravity here. You said: Thanks"],
+        "the resumed turn's reply doesn't take the place of the first one's"
+    );
+
+    let turns = harness.recorded_turns();
+    assert_eq!(turns.len(), 2, "{turns:?}");
+    assert!(turns.iter().all(|turn| turn.starts_with("acp\n--gemini-dir\n")), "{turns:?}");
+    let asked = harness.recorded_changes();
+    let method = |line: &serde_json::Value| line.as_object().and_then(|line| line.keys().next().cloned());
+    let methods: Vec<String> = asked.iter().filter_map(method).collect();
+    assert_eq!(
+        methods,
+        [
+            "initialize",
+            "authenticate",
+            "session/new",
+            "session/set_config_option",
+            "session/prompt",
+            "initialize",
+            "authenticate",
+            "session/resume",
+            "session/set_config_option",
+            "session/prompt"
+        ]
+    );
+    assert_eq!(asked[1]["authenticate"]["methodId"], "oauth-personal");
+    let started = &asked[2]["session/new"];
+    let instructions = started["_meta"]["antigravity"]["systemPrompt"]["append"].as_str().unwrap();
+    assert!(instructions.starts_with("You run in Motile through the Antigravity harness"), "{instructions}");
+    let servers: Vec<&str> =
+        started["mcpServers"].as_array().unwrap().iter().filter_map(|server| server["name"].as_str()).collect();
+    assert!(servers.contains(&"motile"), "{servers:?}");
+    assert_eq!(asked[3]["session/set_config_option"]["value"], "gemini-fake-flash");
+    assert_eq!(asked[7]["session/resume"]["sessionId"], asked[9]["session/prompt"]["sessionId"]);
+}
+
+#[tokio::test]
+async fn an_antigravity_tool_call_waits_for_the_users_answer_under_supervised_access() {
+    let harness = Harness::start(fixture(Agent::Antigravity), "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Antigravity).await;
+    let thread_id = send(&connection, None, new_thread, "Please run greet.py").await;
+
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let approval = first_approval(&mut transcript, &mut follow).await;
+    assert_eq!((approval.tool_name.as_str(), approval.input.as_str()), ("Bash", r#"{"command":"python3 greet.py"}"#));
+    let allow = Request::Answer {
+        thread_id: thread_id.clone(),
+        approval_id: approval.id,
+        allow: true,
+        answers: HashMap::new(),
+    };
+    assert_eq!(connection.request(&allow).await.unwrap(), Message::Ok);
+    transcript.follow_until_idle(&mut follow).await;
+    assert_eq!(transcript.texts().last().unwrap(), &"It printed Hello, world!");
+    assert_eq!(transcript.tools().last(), Some(&("Bash", ToolStatus::Succeeded)));
+    assert!(transcript.approvals.is_empty());
 }
 
 #[tokio::test]
@@ -2676,10 +2791,10 @@ async fn a_thread_works_with_the_account_it_was_started_with_and_moves_to_anothe
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
     let names: Vec<&str> = server.agent_accounts.iter().map(|account| account.name.as_str()).collect();
-    assert_eq!(names, ["Default", "Default", "Personal"]);
-    let personal_id = server.agent_accounts[2].id.clone();
+    assert_eq!(names, ["Default", "Default", "Default", "Personal"]);
+    let personal_id = server.agent_accounts[3].id.clone();
     assert!(uuid::Uuid::parse_str(&personal_id).is_ok(), "{personal_id}");
-    assert_eq!(server.agent_accounts[2].variables[0].value, "", "a sensitive value stays on the server");
+    assert_eq!(server.agent_accounts[3].variables[0].value, "", "a sensitive value stays on the server");
     // The new account's agent is asked what models it runs, and the clients are told once it answered.
     let lists_for = |server: &ServerInfo, account: &str| {
         server.models.iter().any(|model| model.account == account && model.id == "claude-opus-5-5")
@@ -2735,7 +2850,7 @@ async fn a_thread_works_with_the_account_it_was_started_with_and_moves_to_anothe
     let removed = connection.request(&Request::RemoveAgentAccount { id: "claude".into() }).await.unwrap();
     assert_eq!(removed, Message::Ok);
     let (mut listed, mut moved) = (Vec::new(), false);
-    while listed != [personal_id.clone(), "codex".to_string()] || !moved {
+    while listed != [personal_id.clone(), "codex".to_string(), "antigravity".to_string()] || !moved {
         match next(&mut list).await {
             Message::Server { server } => {
                 listed = server.agent_accounts.into_iter().map(|account| account.id).collect()
@@ -2809,6 +2924,23 @@ async fn an_account_signs_in_with_the_code_its_page_showed_and_is_saved() {
         panic!("Codex signs in once its code was entered on the page")
     };
     assert_eq!(email.as_deref(), Some("work@motile.app"));
+
+    let antigravity = AgentAccount { agent: Agent::Antigravity, folder: "~/.gemini-work".into(), ..work.clone() };
+    let started = connection.request(&Request::StartSignIn { account: antigravity.clone() }).await.unwrap();
+    let Message::SignInLink { id, url, code } = started else { panic!("an Antigravity sign-in starts with its link") };
+    assert!(url.starts_with("https://accounts.google.com/o/oauth2/auth"), "{url}");
+    assert_eq!(code, None, "Google's page shows the code to bring back");
+    let refused = finish(&id, "wrong-code", &antigravity).await.unwrap();
+    assert!(matches!(refused, Message::Error { message } if message.contains("didn't work")));
+    let Message::SignInLink { id, .. } =
+        connection.request(&Request::StartSignIn { account: antigravity.clone() }).await.unwrap()
+    else {
+        panic!("a sign-in starts with its link")
+    };
+    let Message::SignedIn { email, .. } = finish(&id, "4/0Ab-code", &antigravity).await.unwrap() else {
+        panic!("Antigravity signs in with the code its page showed")
+    };
+    assert_eq!(email.as_deref(), Some("work@motile.app"), "who signed in is what its sign-in said");
 }
 
 #[tokio::test]
@@ -4806,6 +4938,7 @@ async fn switch_to(connection: &Connection, thread_id: &str, agent: Agent) {
     let account = match agent {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
+        Agent::Antigravity => "antigravity",
     };
     let change = ThreadChange { agent_account: Some(account.into()), ..Default::default() };
     assert_eq!(update(connection, thread_id, change).await, Message::Ok);
@@ -5564,7 +5697,7 @@ async fn an_agent_follows_any_thread_and_starts_agents_only_on_accounts_that_exi
         .map(|account| (account["agent"].as_str().unwrap(), account["yours"] == true))
         .collect();
     assert!(!failed);
-    assert_eq!(named, [("claude", false), ("codex", true)]);
+    assert_eq!(named, [("claude", false), ("codex", true), ("antigravity", false)]);
     let codex = &accounts["accounts"][1]["resets"][0];
     assert_eq!((codex["id"].as_str(), codex["refills"].as_str()), (Some("credit-1"), Some("every limit")));
 
@@ -5587,7 +5720,7 @@ async fn an_agent_names_the_gateway_account_of_the_agent_it_asks_for() {
     let (harness, connection, mut list) = with_children().await;
     harness.serve_gateway().await;
     harness.access.set_gateway(Some(DeviceKey::generate().public()));
-    accounts_until(&mut list, &["claude", "codex", "gateway-claude", "gateway-codex"]).await;
+    accounts_until(&mut list, &["claude", "codex", "antigravity", "gateway-claude", "gateway-codex"]).await;
     let new_thread = full_access(&harness, &connection, Agent::Codex).await;
     let thread_id = send(&connection, None, new_thread, "Run greet.py").await;
     finished_transcript(&connection, &thread_id).await;
@@ -6162,11 +6295,12 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
     let connection = harness.connect().await;
     let project = harness.project(&connection).await;
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
-    accounts_until(&mut list, &["claude", "codex"]).await;
+    accounts_until(&mut list, &["claude", "codex", "antigravity"]).await;
 
     harness.access.set_gateway(Some(DeviceKey::generate().public()));
-    let server = accounts_until(&mut list, &["claude", "codex", "gateway-claude", "gateway-codex"]).await;
-    let gateway = &server.agent_accounts[2];
+    let server =
+        accounts_until(&mut list, &["claude", "codex", "antigravity", "gateway-claude", "gateway-codex"]).await;
+    let gateway = &server.agent_accounts[3];
     assert!(gateway.gateway && gateway.name == "Gateway" && gateway.folder.ends_with("gateway/claude"), "{gateway:?}");
     let config = std::fs::read_to_string(harness.dir.path().join("gateway/codex/config.toml")).unwrap();
     assert!(config.contains("model_provider = \"motile\""), "{config}");
@@ -6178,7 +6312,7 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
     assert!(matches!(saved, Message::Error { .. }), "{saved:?}");
     let made = connection.request(&Request::MakeAgentAccountDefault { id: "gateway-claude".into() }).await.unwrap();
     assert_eq!(made, Message::Ok);
-    accounts_until(&mut list, &["gateway-claude", "claude", "codex", "gateway-codex"]).await;
+    accounts_until(&mut list, &["gateway-claude", "claude", "codex", "antigravity", "gateway-codex"]).await;
 
     let new_thread = NewThread {
         id: None,
@@ -6209,7 +6343,7 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
         match next(&mut list).await {
             Message::Server { server } => {
                 let ids: Vec<String> = server.agent_accounts.into_iter().map(|account| account.id).collect();
-                listed = ids == ["claude", "codex"];
+                listed = ids == ["claude", "codex", "antigravity"];
             }
             Message::ThreadUpsert { thread } if thread.id == thread_id => moved = thread.agent_account == "claude",
             _ => {}

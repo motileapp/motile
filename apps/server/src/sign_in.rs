@@ -1,6 +1,7 @@
 //! Signs an account of an agent in for a client, with the account's folder. Claude Code's
-//! `claude auth login` links to a page whose code comes back to it; Codex's
-//! `codex login --device-auth` links to a page to enter its own code on, and finishes by itself.
+//! `claude auth login` and Antigravity's `agy acp --login` link to a page whose code comes back to
+//! them; Codex's `codex login --device-auth` links to a page to enter its own code on, and
+//! finishes by itself.
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -58,9 +59,14 @@ impl SignIns {
         let arguments = match agent {
             Agent::Claude => ["auth", "login"],
             Agent::Codex => ["login", "--device-auth"],
+            Agent::Antigravity => ["acp", "--login"],
         };
-        let mut child = Command::new(executable)
-            .args(arguments)
+        let mut command = Command::new(executable);
+        command.args(arguments);
+        if agent == Agent::Antigravity {
+            crate::agents::antigravity::prepare(&mut command, &environment);
+        }
+        let mut child = command
             .current_dir(std::env::temp_dir())
             .env_clear()
             .envs(&environment.variables)
@@ -81,7 +87,7 @@ impl SignIns {
                 let line = plain(&line);
                 if let Some(found) = line.split_whitespace().find(|word| word.starts_with("https://")) {
                     link = Some(found.to_string());
-                    if agent == Agent::Claude {
+                    if agent != Agent::Codex {
                         return link.map(|link| (link, None));
                     }
                 }
@@ -108,20 +114,26 @@ impl SignIns {
         Ok(Started { id, url, code })
     }
 
-    /// Finishes the sign-in to `folder`: Claude Code's with the code its page showed, Codex's once
-    /// its code was entered on its page. Answers with the agent and the environment it signed in,
-    /// once the CLI kept the sign-in.
-    pub async fn finish(&self, id: &str, code: &str, folder: &str) -> anyhow::Result<(Agent, Environment)> {
+    /// Finishes the sign-in to `folder`: Claude Code's and Antigravity's with the code its page
+    /// showed, Codex's once its code was entered on its page. Answers with the agent and the
+    /// environment it signed in once the CLI kept the sign-in, and who it says signed in.
+    pub async fn finish(
+        &self,
+        id: &str,
+        code: &str,
+        folder: &str,
+    ) -> anyhow::Result<(Agent, Environment, Option<String>)> {
         let running = self.running.lock().await.remove(id);
         let mut running = running.context("That sign-in stopped. Sign in again.")?;
         if running.folder != folder {
             anyhow::bail!("The folder changed since the sign-in started. Sign in again.");
         }
+        let name = crate::agent_accounts::agent_name(running.agent);
         let status = match running.agent {
-            Agent::Claude => {
+            Agent::Claude | Agent::Antigravity => {
                 running.stdin.write_all(format!("{}\n", code.trim()).as_bytes()).await?;
                 let waited = tokio::time::timeout(KEPT_WITHIN, running.child.wait()).await;
-                waited.map_err(|_| anyhow::anyhow!("Claude Code didn't finish signing in. Sign in again."))??
+                waited.map_err(|_| anyhow::anyhow!("{name} didn't finish signing in. Sign in again."))??
             }
             Agent::Codex => match tokio::time::timeout(ENTERED_WITHIN, running.child.wait()).await {
                 Ok(status) => status?,
@@ -132,17 +144,16 @@ impl SignIns {
             },
         };
         let Running { agent, mut said, environment, .. } = running;
-        if status.success() {
-            return Ok((agent, environment));
-        }
         let mut output = Vec::new();
         while let Ok(line) = said.try_recv() {
             output.push(plain(&line));
         }
-        let name = crate::agent_accounts::agent_name(agent);
+        if status.success() {
+            return Ok((agent, environment, output.iter().find_map(|line| signed_in_as(line))));
+        }
         tracing::warn!("{name} didn't sign in: {}", output.join(" / "));
         match agent {
-            Agent::Claude => anyhow::bail!("That code didn't work. Sign in again."),
+            Agent::Claude | Agent::Antigravity => anyhow::bail!("That code didn't work. Sign in again."),
             Agent::Codex => anyhow::bail!("Codex didn't sign in. Sign in again."),
         }
     }
@@ -170,6 +181,12 @@ fn plain(line: &str) -> String {
     plain
 }
 
+/// Who Antigravity says it signed in: `Logged in as someone@gmail.com.`
+fn signed_in_as(line: &str) -> Option<String> {
+    let email = line.trim().strip_prefix("Logged in as ")?.trim_end_matches('.');
+    email.contains('@').then(|| email.to_string())
+}
+
 /// The one-time code Codex shows to enter on its page: letters and digits around a dash.
 fn device_code(line: &str) -> Option<String> {
     let word = line.trim();
@@ -192,6 +209,12 @@ fn forward(output: impl AsyncRead + Unpin + Send + 'static, lines: mpsc::Unbound
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_says_who_signed_in() {
+        assert_eq!(signed_in_as("Logged in as someone@gmail.com.").as_deref(), Some("someone@gmail.com"));
+        assert_eq!(signed_in_as("Then paste the authorization code"), None);
+    }
 
     #[test]
     fn codex_s_code_is_found_in_what_it_prints() {

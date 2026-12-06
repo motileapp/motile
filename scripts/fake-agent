@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stand-in for the `claude` and `codex` CLIs, for tests and screenshots.
+"""Stand-in for the `claude`, `codex` and `agy` CLIs, for tests and screenshots.
 
 By default it replays a recorded transcript: FAKE_AGENT_FIXTURE names a .jsonl file recorded with
 `claude -p --output-format stream-json --verbose --include-partial-messages`, or the notifications
@@ -139,6 +139,11 @@ prints the page to sign in on and reads the code that page shows. A code with "w
 refused; any other signs in as the folder's name at motile.app (`~/.claude-work` is
 work@motile.app), which `initialize` then says, kept in `CLAUDE_CONFIG_DIR`. Without that folder,
 the CLI's usual one, it signs in as demo@motile.app and keeps nothing.
+
+Called as `acp` it is Antigravity's `agy acp`: the Agent Client Protocol over stdin and stdout. It
+looks around with a command and answers; "run greet.py" asks before it runs it, and "which color"
+asks the user to pick one. `acp --login` signs in as `auth login` does, in `--gemini-dir`, and a
+`fake-signed-out` file there has `authenticate` refuse, as with no sign-in.
 """
 import base64
 import json
@@ -178,7 +183,9 @@ def keep_login(folder, prefix):
 
 
 def account_folder():
-    """The folder the agent keeps its sign-in in: Claude Code's or Codex's."""
+    """The folder the agent keeps its sign-in in: Claude Code's, Codex's or Antigravity's."""
+    if sys.argv[1:2] == ["acp"]:
+        return sys.argv[sys.argv.index("--gemini-dir") + 1] if "--gemini-dir" in sys.argv else None
     return os.environ.get("CODEX_HOME") if sys.argv[1:2] in (["app-server"], ["login"]) else os.environ.get("CLAUDE_CONFIG_DIR")
 
 
@@ -204,6 +211,21 @@ if sys.argv[1:3] == ["auth", "login"]:
     if folder:
         keep_login(folder, ".claude-")
     print("Login successful.")
+    sys.exit(0)
+
+if sys.argv[1:2] == ["acp"] and "--login" in sys.argv:
+    print("Open this link in a browser to log in with Google:\n")
+    print("  https://accounts.google.com/o/oauth2/auth?client_id=fake-agent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback\n")
+    print("Then paste the authorization code, or the full URL of the page you land on, and press Enter:", flush=True)
+    code = sys.stdin.readline().strip()
+    if not code or "wrong" in code:
+        print("login failed: the authorization code was refused")
+        sys.exit(1)
+    folder = account_folder()
+    # The usual folder is the user's own, which the stand-in leaves alone.
+    if folder and os.path.realpath(folder) != os.path.realpath(os.path.expanduser("~/.gemini")):
+        keep_login(folder, ".gemini-")
+    print(f"Logged in as {signed_in_email()}.")
     sys.exit(0)
 
 if sys.argv[1:3] == ["login", "--device-auth"]:
@@ -546,7 +568,8 @@ def argument(name):
     return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
 
 
-APP_SERVER = sys.argv[1:2] == ["app-server"]
+# `codex app-server` and `agy acp` take JSON-RPC rather than a prompt.
+APP_SERVER = sys.argv[1:2] in (["app-server"], ["acp"])
 # The session this process works in: the one it resumes, or a new one when sessions are kept.
 SESSION = None
 if not APP_SERVER:
@@ -2073,6 +2096,190 @@ class Codex:
                 return
             self.turn(params)
 
+
+class Antigravity:
+    """Speaks the Agent Client Protocol of `agy acp` for one session."""
+
+    SESSION = "0c5b7e2a-9a1d-4c3e-8f4e-a9c1d2b3e4f5"
+    # Each model with the thinking levels it takes, the first the one it runs at.
+    MODELS = {"gemini-fake-pro": ("Gemini Fake Pro", ["high", "low", "medium", "xhigh"]),
+              "gemini-fake-flash": ("Gemini Fake Flash", ["medium", "low", "high"]),
+              "gemini-fake-orchestrator": ("Orchestrator (Fake)", [])}
+    MODES = ["default", "accept-edits", "auto", "plan"]
+
+    def __init__(self):
+        self.process = os.urandom(4).hex()
+        self.prompts = queue.Queue()
+        self.answers = queue.Queue()
+        self.stopping = threading.Event()
+        self.session_id = None
+        self.settings = {"model": "gemini-fake-pro", "thought_level": "high", "mode": "default"}
+        self.calls = 0
+        self.requests = 0
+        # What it was asked before its first prompt, kept until then: a process that is only asked
+        # what models there are runs no turn, and records nothing.
+        self.unrecorded = [sys.argv[1:]]
+
+    def note(self, what):
+        if self.unrecorded is None:
+            record(what)
+        else:
+            self.unrecorded.append(what)
+
+    def options(self):
+        def select(option, values):
+            return {"id": option, "category": option, "type": "select", "currentValue": self.settings[option],
+                    "options": [{"value": value, "name": name} for value, name in values]}
+        levels = self.MODELS[self.settings["model"]][1]
+        options = [select("model", [(model, name) for model, (name, _) in self.MODELS.items()])]
+        if levels:
+            options.append(select("thought_level", [(level, level.title()) for level in sorted(levels, key=["low", "medium", "high", "xhigh"].index)]))
+        return options + [select("mode", [(mode, mode) for mode in self.MODES])]
+
+    def answer(self, message, result):
+        emit({"jsonrpc": "2.0", "id": message["id"], "result": result})
+
+    def refuse(self, message, code, text):
+        emit({"jsonrpc": "2.0", "id": message["id"], "error": {"code": code, "message": text}})
+
+    def read(self):
+        for line in sys.stdin:
+            message = json.loads(line)
+            method, params = message.get("method"), message.get("params") or {}
+            if method is None:
+                self.answers.put(message)
+                continue
+            if method == "session/prompt" and self.unrecorded is not None:
+                for what in self.unrecorded:
+                    record(what)
+                self.unrecorded = None
+            self.note({method: params})
+            if method == "initialize":
+                self.answer(message, {"protocolVersion": 1, "agentCapabilities": {"loadSession": True},
+                                      "authMethods": [{"id": "oauth-personal", "name": "Log in with Google"}]})
+            elif method == "authenticate":
+                if signed_out_file() and os.path.exists(signed_out_file()):
+                    self.refuse(message, -32603, "No browser is available here (this is a remote (SSH) session).")
+                else:
+                    self.answer(message, {})
+            elif method in ("session/new", "session/resume", "session/fork"):
+                if method != "session/new" and not session_exists(params["sessionId"]):
+                    self.refuse(message, -32602, f"Session not found: {params['sessionId']}")
+                    continue
+                forked = method == "session/fork"
+                self.session_id = (not forked and params.get("sessionId")) or new_session(self.SESSION)
+                self.answer(message, {"sessionId": self.session_id, "configOptions": self.options()})
+            elif method == "session/set_config_option":
+                self.settings[params["configId"]] = params["value"]
+                if params["configId"] == "model":
+                    levels = self.MODELS[params["value"]][1]
+                    self.settings["thought_level"] = levels[0] if levels else None
+                self.answer(message, {"configOptions": self.options()})
+            elif method == "session/prompt":
+                self.prompts.put(message)
+            elif method == "session/cancel":
+                self.stopping.set()
+            elif "id" in message:
+                self.refuse(message, -32601, f"Method not found: {method}")
+        self.prompts.put(None)
+
+    def update(self, update, pause=None):
+        emit({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": self.session_id, "update": update}})
+        time.sleep(delay if pause is None else pause)
+        if self.stopping.is_set():
+            raise Stopped()
+
+    def say(self, text, kind="agent_message_chunk", piece=24):
+        for start in range(0, len(text), piece):
+            self.update({"sessionUpdate": kind, "content": {"type": "text", "text": text[start:start + piece]}})
+
+    def tool(self, kind, title, raw_input, output, content=None):
+        self.calls += 1
+        call = f"{self.process}-call-{self.calls}"
+        self.update({"sessionUpdate": "tool_call", "toolCallId": call, "title": title, "kind": kind,
+                     "status": "in_progress", "rawInput": raw_input})
+        result = [{"type": "content", "content": {"type": "text", "text": output}}] + (content or [])
+        self.update({"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed", "content": result})
+        return call
+
+    def ask(self, tool_call, options):
+        """Asks the client about a tool call, and answers with the option it chose, or None."""
+        self.requests += 1
+        request = f"{self.process}-request-{self.requests}"
+        emit({"jsonrpc": "2.0", "id": request, "method": "session/request_permission",
+              "params": {"sessionId": self.session_id, "toolCall": tool_call, "options": options}})
+        while True:
+            answer = self.answers.get()
+            if answer.get("id") == request:
+                outcome = (answer.get("result") or {}).get("outcome") or {}
+                return outcome.get("optionId")
+
+    def look_around(self, said):
+        self.say("I'll look at the folder first.", kind="agent_thought_chunk")
+        self.tool("execute", "Run command", {"CommandLine": "ls"}, "greet.py\nREADME.md\n")
+        self.say(f"Antigravity here. You said: {said}")
+
+    def run_greet(self, said):
+        options = [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                   {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]
+        call = {"toolCallId": f"{self.process}-run", "title": "Run command", "kind": "execute",
+                "rawInput": {"CommandLine": "python3 greet.py"}}
+        self.update(dict(call, sessionUpdate="tool_call", status="pending"))
+        allowed = self.ask(call, options) == "allow"
+        status = "completed" if allowed else "failed"
+        output = "Hello, world!\n" if allowed else "The user refused to run it."
+        self.update({"sessionUpdate": "tool_call_update", "toolCallId": call["toolCallId"], "status": status,
+                     "content": [{"type": "content", "content": {"type": "text", "text": output}}]})
+        self.say("It printed Hello, world!" if allowed else "I didn't run greet.py.")
+
+    def which_color(self, said):
+        """Asks as agy's ask_question does: a form with each question a choice `qN` and an `Other` beside it."""
+        self.requests += 1
+        request = f"{self.process}-request-{self.requests}"
+        question = {"type": "string", "title": "Which color should the button be?",
+                    "oneOf": [{"const": "1", "title": "Blue"}, {"const": "2", "title": "Red"}]}
+        schema = {"type": "object", "properties": {"q1": question, "q1_other": {"type": "string", "title": "Other"}}}
+        emit({"jsonrpc": "2.0", "id": request, "method": "elicitation/create",
+              "params": {"sessionId": self.session_id, "mode": "form", "message": "1 question", "requestedSchema": schema}})
+        while True:
+            answer = self.answers.get()
+            if answer.get("id") == request:
+                break
+        content = (answer.get("result") or {}).get("content") or {}
+        chosen = {"1": "blue", "2": "red"}.get(content.get("q1"))
+        self.say(f"The button will be {chosen}." if chosen else "You didn't pick a color.")
+
+    SCRIPTED = {"run greet.py": run_greet, "which color": which_color}
+
+    def turn(self, message):
+        self.stopping.clear()
+        prompt = "".join(block.get("text", "") for block in message["params"]["prompt"])
+        said = message_of(prompt)
+        record(prompt, prompts_file)
+        script = next((script for words, script in self.SCRIPTED.items() if words in said.lower()), Antigravity.look_around)
+        stop_reason = "end_turn"
+        try:
+            self.update({"sessionUpdate": "plan", "entries": [
+                {"content": "Read the request", "priority": "high", "status": "completed"},
+                {"content": "Answer it", "priority": "high", "status": "in_progress"}]})
+            script(self, said)
+        except Stopped:
+            stop_reason = "cancelled"
+        usage = {"inputTokens": 14800, "cachedReadTokens": 12288, "outputTokens": 240, "thoughtTokens": 64}
+        self.answer(message, {"stopReason": stop_reason, "usage": usage})
+
+    def serve(self):
+        threading.Thread(target=self.read, daemon=True).start()
+        while True:
+            message = self.prompts.get()
+            if message is None:
+                return
+            self.turn(message)
+
+
+if sys.argv[1:2] == ["acp"]:
+    Antigravity().serve()
+    sys.exit(0)
 
 if APP_SERVER:
     Codex().serve()

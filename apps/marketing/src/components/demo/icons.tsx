@@ -1,3 +1,5 @@
+import { useId } from "react"
+
 import type { Agent, AgentState, Project } from "./threads"
 import { cn } from "@/lib/utils"
 
@@ -52,6 +54,23 @@ export function EffortHighIcon() {
 
 /** As large as Lucide's icons look, as the clients draw a logo. */
 const LOGO_SHARE = 22 / 24
+
+/** Antigravity's "A", in which blurred shapes of colour blend, as in Google's SVG. */
+const ANTIGRAVITY_OUTLINE = "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"
+const ANTIGRAVITY_SHAPES = [
+  { path: "M-1.018-3.992c-.408 3.591 2.686 6.89 6.91 7.37 4.225.48 7.98-2.043 8.387-5.633.408-3.59-2.686-6.89-6.91-7.37-4.225-.479-7.98 2.043-8.387 5.633z", color: "var(--color-antigravity-yellow)", blur: 1.117, region: [-3.288, -11.917, 19.838, 17.587] },
+  { path: "M15.269 7.747c1.058 4.557 5.691 7.374 10.348 6.293 4.657-1.082 7.575-5.653 6.516-10.21-1.058-4.556-5.691-7.374-10.348-6.292-4.657 1.082-7.575 5.653-6.516 10.21z", color: "var(--color-antigravity-red)", blur: 5.4, region: [4.251, -13.493, 38.9, 38.565] },
+  { path: "M-12.443 10.804c1.338 4.703 7.36 7.11 13.453 5.378 6.092-1.733 9.947-6.95 8.61-11.652C8.282-.173 2.26-2.58-3.833-.848-9.925.884-13.78 6.1-12.443 10.804z", color: "var(--color-antigravity-green)", blur: 4.591, region: [-21.889, -10.592, 40.955, 36.517] },
+  { path: "M-12.443 10.804c1.338 4.703 7.36 7.11 13.453 5.378 6.092-1.733 9.947-6.95 8.61-11.652C8.282-.173 2.26-2.58-3.833-.848-9.925.884-13.78 6.1-12.443 10.804z", color: "var(--color-antigravity-green)", blur: 4.591, region: [-21.889, -10.592, 40.955, 36.517] },
+  { path: "M-7.608 14.703c3.352 3.424 9.126 3.208 12.896-.483 3.77-3.69 4.108-9.459.756-12.883C2.69-2.087-3.083-1.871-6.853 1.82c-3.77 3.69-4.108 9.458-.755 12.883z", color: "var(--color-antigravity-green)", blur: 4.591, region: [-19.099, -10.278, 36.632, 36.595] },
+  { path: "M9.932 27.617c1.04 4.482 5.384 7.303 9.7 6.3 4.316-1.002 6.971-5.448 5.93-9.93-1.04-4.483-5.384-7.304-9.7-6.301-4.316 1.002-6.971 5.448-5.93 9.93z", color: "var(--color-antigravity)", blur: 4.363, region: [0.981, 8.758, 33.533, 34.087] },
+  { path: "M2.572-8.185C.392-3.329 2.778 2.472 7.9 4.771c5.122 2.3 11.042.227 13.222-4.63 2.18-4.855-.205-10.656-5.327-12.955-5.122-2.3-11.042-.227-13.222 4.63z", color: "var(--color-antigravity-amber)", blur: 3.954, region: [-6.143, -21.659, 35.978, 35.276] },
+  { path: "M-3.267 38.686c-5.277-2.072 3.742-19.117 5.984-24.83 2.243-5.712 8.34-8.664 13.616-6.592 5.278 2.071 11.533 13.482 9.29 19.195-2.242 5.713-23.613 14.298-28.89 12.227z", color: "var(--color-antigravity)", blur: 3.531, region: [-11.96, -0.46, 45.114, 46.523] },
+  { path: "M28.71 17.471c-1.413 1.649-5.1.808-8.236-1.878-3.135-2.687-4.531-6.201-3.118-7.85 1.412-1.649 5.1-.808 8.235 1.878s4.532 6.2 3.119 7.85z", color: "var(--color-antigravity-periwinkle)", blur: 3.159, region: [10.485, 0.58, 25.094, 24.054] },
+  { path: "M18.163 9.077c5.81 3.93 12.502 4.19 14.946.577 2.443-3.612-.287-9.727-6.098-13.658-5.81-3.931-12.502-4.19-14.946-.577-2.443 3.612.287 9.727 6.098 13.658z", color: "var(--color-antigravity-red)", blur: 2.669, region: [5.833, -12.467, 33.508, 30.007] },
+  { path: "M-.915 2.684c-1.44 3.473-.97 6.967 1.05 7.804 2.02.837 4.824-1.3 6.264-4.772 1.44-3.473.97-6.967-1.05-7.804-2.02-.837-4.824 1.3-6.264 4.772z", color: "var(--color-antigravity-lemon)", blur: 3.303, region: [-8.355, -8.876, 22.194, 26.151] },
+]
+
 
 /**
  * How full the context window is, as the clients draw it: an arc in the colour of how full it is
@@ -111,6 +130,7 @@ export function AgentIcon({
   agent: Agent
   size?: number
 }) {
+  if (agent === "antigravity") return <AntigravityLogo size={size} />
   return (
     <svg
       viewBox="0 0 24 24"
@@ -124,6 +144,38 @@ export function AgentIcon({
         d={agent === "claude" ? CLAUDE : OPENAI}
         transform={`translate(${12 - 12 * LOGO_SHARE} ${12 - 12 * LOGO_SHARE}) scale(${LOGO_SHARE})`}
       />
+    </svg>
+  )
+}
+
+function AntigravityLogo({ size }: { size: number }) {
+  const id = useId()
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+      <defs>
+        <mask id={`${id}-a`} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+          <path d={ANTIGRAVITY_OUTLINE} fill="#fff" />
+        </mask>
+        {ANTIGRAVITY_SHAPES.map(({ blur, region: [x, y, width, height] }, index) => (
+          <filter
+            key={index}
+            id={`${id}-${index}`}
+            filterUnits="userSpaceOnUse"
+            colorInterpolationFilters="sRGB"
+            {...{ x, y, width, height }}
+          >
+            <feGaussianBlur stdDeviation={blur} />
+          </filter>
+        ))}
+      </defs>
+      <g
+        mask={`url(#${id}-a)`}
+        transform={`translate(${12 - 12 * LOGO_SHARE} ${12 - 12 * LOGO_SHARE}) scale(${LOGO_SHARE})`}
+      >
+        {ANTIGRAVITY_SHAPES.map(({ path, color }, index) => (
+          <path key={index} d={path} fill={color} filter={`url(#${id}-${index})`} />
+        ))}
+      </g>
     </svg>
   )
 }

@@ -1296,7 +1296,8 @@ pub(super) fn parse_agent(name: &str) -> anyhow::Result<Agent> {
     match name.trim().to_ascii_lowercase().as_str() {
         "claude" | "claude code" | "claude_code" => Ok(Agent::Claude),
         "codex" => Ok(Agent::Codex),
-        _ => bail!("agent is claude or codex."),
+        "antigravity" | "agy" => Ok(Agent::Antigravity),
+        _ => bail!("agent is claude, codex or antigravity."),
     }
 }
 
@@ -1304,6 +1305,7 @@ pub(super) fn agent_key(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
+        Agent::Antigravity => "antigravity",
     }
 }
 

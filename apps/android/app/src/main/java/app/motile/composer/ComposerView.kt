@@ -206,7 +206,7 @@ private fun placeholder(store: AppStore, scope: ComposerScope): String {
     if (main && store.selectedThread?.isArchived == true) return "Message to bring it back"
     if (main && store.selectedThread?.section == ThreadSection.Snoozed) return "Message to wake it"
     if (server.state != Server.State.Connected) return "Waiting for ${server.shortName}"
-    if (server.models.isEmpty() && server.known) return "Install Claude Code or Codex"
+    if (server.models.isEmpty() && server.known) return "Install Claude Code, Codex or Antigravity"
     if (store.asking(scope) != null) return "Type your own answer"
     if (store.composerActivity(scope).running && store.composerThread(scope) != null) return "Send a follow-up"
     return if (main) "Ask anything" else "Ask on the side"
