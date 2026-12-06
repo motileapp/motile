@@ -92,7 +92,7 @@ pub fn git_button(store: &Entity<Store>, anchor: &Anchor, cx: &App) -> Option<An
             .child(
                 ActionButton::chevron("git-menu", "Commit, push or open a pull request")
                     .joined(true, true)
-                    .tint(Some(tint))
+                    .tint(Some(c.foreground))
                     .on_open(move |opened, window, cx| {
                         git_menu(&menu_store, &project, cx).show_under_right(
                             &menu_anchor,
