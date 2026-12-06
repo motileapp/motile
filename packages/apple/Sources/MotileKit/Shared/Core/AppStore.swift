@@ -2977,7 +2977,7 @@ final class AppStore {
             }
         } else {
             guard let draft = selectedDraft, let project = project(draft.projectID), let model = composerModel else {
-                errorMessage = "No agent is installed. Install Claude Code or Codex on your server and try again."
+                errorMessage = "No agent is installed. Install Claude Code, Codex or Antigravity on your server and try again."
                 return
             }
             var settings: JSON = [

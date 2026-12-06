@@ -16,7 +16,7 @@ struct AgentGatewaySettings: View {
         VStack(alignment: .leading, spacing: SettingsGroupTitle.groupGap) {
             GatewayHeader(caption: GatewayText.agentCaption)
             if gateway.exists {
-                ForEach(Agent.allCases, id: \.self) { agent in
+                ForEach(Agent.gatewayCases, id: \.self) { agent in
                     accounts(of: agent, in: gateway)
                 }
                 requests(gateway)

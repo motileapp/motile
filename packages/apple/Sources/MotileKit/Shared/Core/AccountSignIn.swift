@@ -34,7 +34,11 @@ final class AccountSignIn {
 
     /// Whose page a sign-in of the agent opens.
     static func page(of agent: Agent) -> String {
-        agent == .claude ? "Claude's sign-in page" : "OpenAI's sign-in page"
+        switch agent {
+        case .claude: "Claude's sign-in page"
+        case .codex: "OpenAI's sign-in page"
+        case .antigravity: "Google's sign-in page"
+        }
     }
 
     var canFinish: Bool {
@@ -84,7 +88,7 @@ final class AccountSignIn {
                 self.code = ""
                 saved(answer.string("account"))
                 let who = answer.optionalString("email").map { [$0, answer.optionalString("plan")].compactMap { $0 }.joined(separator: " · ") }
-                step = .signedIn(who ?? "Claude Code")
+                step = .signedIn(who ?? account.agent.name)
             case .failure(let refusal):
                 refused(refusal.message)
             }

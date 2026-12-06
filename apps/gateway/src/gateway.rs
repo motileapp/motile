@@ -124,6 +124,7 @@ impl Gateway {
             let lifetime = match request.agent {
                 Agent::Claude => CLAUDE_LONG_CACHE,
                 Agent::Codex => CODEX_CACHE,
+                Agent::Antigravity => unreachable!("{NOT_PROXIED}"),
             };
             router.touch(&key, request.agent, request.model.as_deref(), lifetime, request.at);
             if let Some(account) = &request.account {
@@ -618,6 +619,7 @@ impl Gateway {
         let path = match account.agent {
             Agent::Claude => format!("/api/oauth/usage?{}", resets::CLAUDE_USAGE_QUERY),
             Agent::Codex => "/wham/usage".to_string(),
+            Agent::Antigravity => anyhow::bail!(NOT_PROXIED),
         };
         let usage = self.ask(account, &tokens, reqwest::Method::GET, &path, None).await?;
         let now = now();
@@ -637,6 +639,7 @@ impl Gateway {
                     self.change(&account.id, |account| account.plan = plan);
                 }
             }
+            Agent::Antigravity => unreachable!("{NOT_PROXIED}"),
         }
         Ok(())
     }
@@ -663,6 +666,7 @@ impl Gateway {
                 let answer = self.ask(&account, &tokens, reqwest::Method::POST, &path, Some(body)).await?;
                 resets::codex_consumed(answer["code"].as_str().unwrap_or_default()).map(|()| None)
             }
+            Agent::Antigravity => anyhow::bail!(NOT_PROXIED),
         };
         // What it refilled shows as refilled at once, as Claude Code shows it, whether or not the usage
         // page can be read right after.
@@ -724,6 +728,7 @@ impl Gateway {
                 .http
                 .request(method, format!("{}{path}", self.upstreams.chatgpt))
                 .header("chatgpt-account-id", tokens.chatgpt_account.clone().unwrap_or_default()),
+            Agent::Antigravity => anyhow::bail!(NOT_PROXIED),
         };
         let request = match body {
             Some(body) => request.json(&body),
@@ -761,5 +766,11 @@ pub fn agent_title(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "Claude",
         Agent::Codex => "Codex",
+        Agent::Antigravity => "Antigravity",
     }
 }
+
+/// Google suspends the accounts whose Antigravity sign-in is passed through a proxy, so the gateway
+/// never holds one, and refuses every request that names it.
+pub const NOT_PROXIED: &str =
+    "Your gateway doesn't serve Antigravity: Google allows it only through its own sign-in on your server.";

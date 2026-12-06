@@ -75,7 +75,7 @@ impl RenderOnce for AgentAvatar {
             (true, _) => icons::symbol_side("ellipsis", (circle * ELLIPSIS).round())
                 .text_color(c.muted_foreground)
                 .into_any_element(),
-            (false, Some(agent)) => logos::agent_icon_side(agent, (circle * MARK).round(), cx).into_any_element(),
+            (false, Some(agent)) => logos::agent_icon_side(agent, (circle * MARK).round(), cx),
             (false, None) => {
                 icons::symbol_side("bot", (circle * MARK).round()).text_color(c.muted_foreground).into_any_element()
             }

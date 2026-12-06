@@ -87,7 +87,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "toasts", title: "In-app notifications", section: .notifications, keywords: "toast alerts banner inside"),
         SettingsEntry(id: "alert-choices", title: NotificationsText.choices, section: .notifications, keywords: "finishes fails approval question plan usage limit alerts"),
         SettingsEntry(id: "live-activities", title: "Live Activities", section: .notifications, keywords: "lock screen dynamic island working agents widget", desktop: false),
-        SettingsEntry(id: "agent-accounts", title: "Provider Accounts", section: .accounts, keywords: "agents claude codex sign in account folder subscription plan api key router"),
+        SettingsEntry(id: "agent-accounts", title: "Provider Accounts", section: .accounts, keywords: "agents claude codex antigravity gemini sign in account folder subscription plan api key router"),
         SettingsEntry(id: "servers", title: "Servers", section: .servers, keywords: "add remove unlink unlinked delete copies machine agents connected"),
         SettingsEntry(id: "links", title: "Connect Servers", section: .servers, keywords: "link linked command each other canvas connect agents another server move"),
         SettingsEntry(id: "backup", title: "Backup", section: .servers, keywords: "s3 bucket r2 b2 minio storage sync media restore"),

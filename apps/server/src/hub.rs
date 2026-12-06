@@ -769,13 +769,14 @@ impl Hub {
         Ok(())
     }
 
-    /// The usual accounts whose agents say no one is signed in to them. One whose agent can't say
-    /// isn't among them.
+    /// The usual accounts of the gateway's agents whose agents say no one is signed in to them. One
+    /// whose agent can't say isn't among them.
     async fn signed_out_usual(&self) -> Vec<String> {
+        let gateways = |account: &AgentAccount| agent_accounts::GATEWAY_AGENTS.contains(&account.agent);
         let unknown = self
             .agent_accounts()
             .into_iter()
-            .filter(|account| agent_accounts::is_usual(account) && account.email.is_none());
+            .filter(|account| gateways(account) && agent_accounts::is_usual(account) && account.email.is_none());
         let mut signed_out = vec![];
         for account in unknown {
             let environment = agent_accounts::environment(&self.environment, &account);
@@ -1040,6 +1041,7 @@ impl Hub {
                         (_, None) => Some(Vec::new()),
                         (Agent::Claude, Some(_)) => models::claude_models(&environment).await,
                         (Agent::Codex, Some(_)) => models::codex_models(&environment).await,
+                        (Agent::Antigravity, Some(_)) => models::antigravity_models(&environment).await,
                     };
                     (account, models)
                 })
@@ -1143,11 +1145,12 @@ impl Hub {
     ) -> anyhow::Result<Message> {
         let accounts = self.agent_accounts();
         let folder = agent_accounts::checked(account.clone(), &accounts)?.folder;
-        let (agent, environment) = self.sign_ins.finish(id, code, &folder).await?;
+        let (agent, environment, said) = self.sign_ins.finish(id, code, &folder).await?;
         let signed_in_as = limits::login(agent, &environment)
             .await
             .inspect_err(|error| tracing::warn!("couldn't read who signed in: {error:#}"))
-            .ok();
+            .ok()
+            .map(|(email, plan)| (email.or(said), plan));
         let account = self.keep_agent_account(account, signed_in_as.clone()).await?;
         let (email, plan) = signed_in_as.unwrap_or_default();
         Ok(Message::SignedIn { account, email, plan })
@@ -2074,9 +2077,22 @@ impl Hub {
             .as_ref()
             .and_then(|id| models.iter().find(|model| &model.id == id))
             .map_or(account.agent, |model| model.agent);
+        // Antigravity only runs the user's own turns.
+        let (agent, model) = match agent {
+            Agent::Antigravity => (self.installed_writer(), None),
+            agent => (agent, model),
+        };
         let account = if agent == account.agent { account.clone() } else { self.default_account(agent) };
         let model = model.or_else(|| generate::small_codex_model(&models, &account));
         Writer::new(&account, model, self.account_environment(&account))
+    }
+
+    /// The agent that writes when no other is picked: the first of Claude Code and Codex that is
+    /// installed.
+    fn installed_writer(&self) -> Agent {
+        let installed =
+            agent_accounts::GATEWAY_AGENTS.into_iter().find(|agent| self.environment.executable(*agent).is_some());
+        installed.unwrap_or(Agent::Claude)
     }
 
     /// The model the user picked to write, while the server still has it.
@@ -2814,6 +2830,7 @@ impl Hub {
                         (_, None) => Some(Vec::new()),
                         (Agent::Claude, Some(_)) => skills::claude_skills(&environment, &path).await,
                         (Agent::Codex, Some(_)) => skills::codex_skills(&environment, &path).await,
+                        (Agent::Antigravity, Some(_)) => Some(Vec::new()),
                     };
                     (account.id, skills)
                 })
@@ -3543,9 +3560,9 @@ impl Hub {
         };
         let Some(thread) = thread else {
             let installed =
-                [Agent::Claude, Agent::Codex].into_iter().find(|agent| self.environment.executable(*agent).is_some());
-            let agent = installed.context("No agent is installed on your server to write this.")?;
-            return Ok((self.writer(&self.default_account(agent)), drafts::Thread::default()));
+                agent_accounts::GATEWAY_AGENTS.into_iter().any(|agent| self.environment.executable(agent).is_some());
+            anyhow::ensure!(installed, "Neither Claude Code nor Codex is installed on your server to write this.");
+            return Ok((self.writer(&self.default_account(self.installed_writer())), drafts::Thread::default()));
         };
         let items = self.store.items_since(&thread.id, 0).unwrap_or_default();
         let said = items.iter().filter_map(|item| match &item.kind {
@@ -4586,12 +4603,16 @@ impl Hub {
             bail!("The folder {cwd} no longer exists.");
         }
         agent_accounts::prepare(account, &self.environment)?;
+        let environment = self.account_environment(account);
         let mut command = Command::new(executable);
+        command.args(turn.arguments());
+        if turn.agent == Agent::Antigravity {
+            agents::antigravity::prepare(&mut command, &environment);
+        }
         command
-            .args(turn.arguments())
             .current_dir(cwd)
             .env_clear()
-            .envs(&self.account_environment(account).variables)
+            .envs(&environment.variables)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -6236,10 +6257,7 @@ fn new_id() -> String {
 }
 
 fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Claude => "Claude Code",
-        Agent::Codex => "Codex",
-    }
+    agent_accounts::agent_name(agent)
 }
 
 fn signal(process_id: u32, signal_number: i32) {

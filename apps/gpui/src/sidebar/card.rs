@@ -174,7 +174,7 @@ impl Sidebar {
                         store.model_label(thread),
                         false,
                         store.model_gateway_mark(thread),
-                        logos::agent_icon(thread.agent, ICON, cx).into_any_element(),
+                        logos::agent_icon(thread.agent, ICON, cx),
                     ))
                     .when_some(server, |lines, server| {
                         lines.child(line(

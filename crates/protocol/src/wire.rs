@@ -11,6 +11,8 @@ use serde_json::Value;
 pub enum Agent {
     Claude,
     Codex,
+    /// Google's Antigravity, through its own ACP server. Never through the gateway.
+    Antigravity,
 }
 
 /// How much the agent may do without asking.
@@ -1327,7 +1329,7 @@ pub enum Request {
     },
     /// Starts signing an account in, with its folder and variables as the form has them; a
     /// sensitive variable without a value keeps the saved account's. `SignInLink` answers with the
-    /// page to sign in on. Codex's accounts sign in from protocol 42.
+    /// page to sign in on. Codex's accounts sign in from protocol 42, Antigravity's from 52.
     StartSignIn {
         account: AgentAccount,
     },
@@ -3659,7 +3661,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (6, "a5a35ebe4e10fbc9".to_string()),
+            (6, "74a0380e97f725f7".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

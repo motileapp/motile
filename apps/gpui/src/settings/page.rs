@@ -24,7 +24,7 @@ use super::links::{LinksCanvas, server_target};
 use super::mcp_gateway::McpGatewayPage;
 use super::relay_sheet::RelaySheet;
 use crate::format;
-use crate::models::{self, AgentAccountExt, Project, Server, agent_name, new_account};
+use crate::models::{self, AGENTS, AgentAccountExt, Project, Server, agent_name, new_account};
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
 use crate::store::integrations::Integration;
 use crate::store::settings::{ALERT_CHOICES, PULL_DEFAULT_BRANCH_CAPTION, SettingsSection};
@@ -858,8 +858,7 @@ impl SettingsPage {
             let reason = div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(reason).into_any_element();
             return vec![row(vec![name], vec![reason]).into_any_element()];
         }
-        let installed: Vec<Agent> =
-            [Agent::Claude, Agent::Codex].into_iter().filter(|agent| server.agents.contains_key(agent)).collect();
+        let installed: Vec<Agent> = AGENTS.into_iter().filter(|agent| server.agents.contains_key(agent)).collect();
         let first = installed.first().copied().unwrap_or(Agent::Claude);
         let add = self.edit_account(server, new_account(first), cx);
         let button = large(("add-account", index), "Add Account")
@@ -893,7 +892,7 @@ impl SettingsPage {
             let description = account.settings_description();
             let description = if is_default { format!("Default · {description}") } else { description };
             let leading = vec![
-                logos::agent_icon(account.agent, IconSize::Md, cx).into_any_element(),
+                logos::agent_icon(account.agent, IconSize::Md, cx),
                 proxied_label(account.settings_title(), Some(description), account.gateway, cx),
             ];
             rows.push(divider_on(Surface::Card, cx).into_any_element());

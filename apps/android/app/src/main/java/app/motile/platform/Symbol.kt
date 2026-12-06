@@ -35,9 +35,11 @@ enum class Symbol(val character: String?) {
     ChevronLeft("\uE06E"),
     ChevronRight("\uE06F"),
     ChevronUp("\uE070"),
-    /** Claude's, OpenAI's and GitHub's logos, which Lucide doesn't have. */
+    /** Claude's, OpenAI's, Antigravity's and GitHub's logos, which Lucide doesn't have. */
     Claude(null),
     OpenAI(null),
+    Antigravity(null),
+    AntigravityMark(null),
     GitHub(null),
     Circle("\uE076"),
     CircleAlert("\uE077"),

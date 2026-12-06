@@ -128,7 +128,7 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 34] = [
         "agent-accounts",
         "Provider Accounts",
         SettingsSection::Accounts,
-        "agents claude codex sign in account folder subscription plan api key router",
+        "agents claude codex antigravity gemini sign in account folder subscription plan api key router",
     ),
     (
         "servers",
@@ -471,13 +471,14 @@ impl Store {
         account: AgentAccount,
         done: impl FnOnce(Result<(String, String), String>, &mut gpui_kit::App) + 'static,
     ) {
+        let agent = account.agent;
         self.request_then(server_id, Request::FinishSignIn { id, code, account }, move |_, result, cx| {
             let signed_in = result.map_err(|error| error.message).map(|answer| {
                 let saved = answer["account"].as_str().unwrap_or_default().to_string();
                 let who = match (answer["email"].as_str(), answer["plan"].as_str()) {
                     (Some(email), Some(plan)) => format!("{email} · {plan}"),
                     (Some(email), None) => email.to_string(),
-                    (None, _) => "Claude Code".to_string(),
+                    (None, _) => crate::models::agent_name(agent).to_string(),
                 };
                 (saved, who)
             });

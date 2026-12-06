@@ -52,7 +52,11 @@ export function Demo() {
       status: { kind: "working", since: -seconds },
     }))
     setTimeout(() => {
-      const agent = thread.agent === "claude" ? "Claude Code" : "Codex"
+      const agent = {
+        claude: "Claude Code",
+        codex: "Codex",
+        antigravity: "Antigravity",
+      }[thread.agent]
       finish(id, [
         {
           kind: "text",

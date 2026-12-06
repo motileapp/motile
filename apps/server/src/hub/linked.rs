@@ -348,7 +348,11 @@ impl Hub {
         let Some(child) = state["id"].as_str() else { return Ok(()) };
         let status = state["status"].as_str().unwrap_or("running");
         let settled = matches!(status, "finished" | "failed" | "stopped");
-        let agent = if state["agent"] == "Codex" { Agent::Codex } else { Agent::Claude };
+        let agent = match state["agent"].as_str() {
+            Some("Codex") => Agent::Codex,
+            Some("Antigravity") => Agent::Antigravity,
+            _ => Agent::Claude,
+        };
         let model = state["model"].as_str().map(|model| self.model_name(agent, model).unwrap_or(model.to_string()));
         let runs_on = RunsOn {
             agent,

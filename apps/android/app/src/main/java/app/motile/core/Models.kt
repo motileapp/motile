@@ -42,16 +42,20 @@ data class Account(
 }
 
 enum class Agent(val raw: String) {
-    Claude("claude"), Codex("codex");
+    Claude("claude"), Codex("codex"), Antigravity("antigravity");
 
     val title: String
         get() = when (this) {
             Claude -> "Claude Code"
             Codex -> "Codex"
+            Antigravity -> "Antigravity"
         }
 
     companion object {
         fun of(raw: String?): Agent? = entries.firstOrNull { it.raw == raw }
+
+        /** The agents the gateway serves. Google allows Antigravity only through its own sign-in. */
+        val throughGateway = listOf(Claude, Codex)
     }
 }
 
@@ -108,7 +112,7 @@ data class AgentAccount(
     val id: String,
     val agent: Agent,
     val name: String,
-    /** `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. Empty for the agent's usual folder, which one account of each agent can use. */
+    /** `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GEMINI_HOME`. Empty for the agent's usual folder, which one account of each agent can use. */
     val folder: String,
     /** A Codex account that keeps only its sign-in in `folder` and shares the rest, its sessions too, with `~/.codex`. */
     val sharesSessions: Boolean,
@@ -148,16 +152,26 @@ data class AgentAccount(
         )
 
     /** The variable the account's folder is given to its agent as. */
-    val folderVariable: String get() = if (agent == Agent.Claude) "CLAUDE_CONFIG_DIR" else "CODEX_HOME"
+    val folderVariable: String
+        get() = when (agent) {
+            Agent.Claude -> "CLAUDE_CONFIG_DIR"
+            Agent.Codex -> "CODEX_HOME"
+            Agent.Antigravity -> "GEMINI_HOME"
+        }
 
     /** The folder the agent's CLI uses when the account gives it none. */
-    val usualFolder: String get() = if (agent == Agent.Claude) "~/.claude" else "~/.codex"
+    val usualFolder: String
+        get() = when (agent) {
+            Agent.Claude -> "~/.claude"
+            Agent.Codex -> "~/.codex"
+            Agent.Antigravity -> "~/.gemini"
+        }
 
     /** The folder the name suggests, as `~/.claude-personal`, with a number when another account keeps that one. */
     fun suggestedFolder(besides: List<AgentAccount>): String {
         if (name.isBlank()) return ""
         val words = name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
-        val base = "~/.${agent.raw}-${if (words.isEmpty()) "account" else words.joinToString("-")}"
+        val base = "$usualFolder-${if (words.isEmpty()) "account" else words.joinToString("-")}"
         val taken = besides.map { it.folder }.toSet()
         return generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base-$it" }.first { it !in taken }
     }
@@ -166,7 +180,11 @@ data class AgentAccount(
     val signInCommand: String
         get() {
             val prefix = if (folder.isEmpty()) "" else "$folderVariable=$folder "
-            return prefix + if (agent == Agent.Claude) "claude auth login" else "codex login"
+            return when (agent) {
+                Agent.Claude -> prefix + "claude auth login"
+                Agent.Codex -> prefix + "codex login"
+                Agent.Antigravity -> if (folder.isEmpty()) "agy acp --login" else "agy acp --login --gemini-dir $folder"
+            }
         }
 
     companion object {
@@ -279,8 +297,12 @@ data class Server(
     /** Whether it signs its agents' accounts in for the client. */
     val signsInAccounts: Boolean get() = protocolVersion >= 31
 
-    /** Whether it signs the agent's accounts in for the client: Claude Code's, and Codex's later. */
-    fun signsIn(agent: Agent): Boolean = if (agent == Agent.Claude) signsInAccounts else protocolVersion >= 42
+    /** Whether it signs the agent's accounts in for the client: Claude Code's, then Codex's, then Antigravity's. */
+    fun signsIn(agent: Agent): Boolean = when (agent) {
+        Agent.Claude -> signsInAccounts
+        Agent.Codex -> protocolVersion >= 42
+        Agent.Antigravity -> protocolVersion >= 52
+    }
 
     /** Whether the server keeps where the user moves its threads in the sidebar. */
     val movesThreads: Boolean get() = protocolVersion >= 21
@@ -386,7 +408,8 @@ data class Server(
                 branchInstructions = naming?.string("text") ?: "",
                 defaultBranchInstructions = naming?.string("default") ?: "",
                 agents = installed,
-                agentAccounts = accounts.ifEmpty { Agent.entries.map(::defaultAccount) },
+                // A server from before accounts runs only Claude Code and Codex.
+                agentAccounts = accounts.ifEmpty { listOf(Agent.Claude, Agent.Codex).map(::defaultAccount) },
                 roomierAccounts = json.obj("roomier_accounts")?.let { byAccount -> byAccount.keys.associateWith(byAccount::stringMap) } ?: emptyMap(),
                 accountLimits = json.obj("account_limits")?.let { byAccount ->
                     byAccount.keys.associateWith { id -> byAccount.objects(id).map(LimitsReport::Window) }

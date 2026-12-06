@@ -16,7 +16,7 @@ struct AgentGatewaySettings: View {
             SettingsList {
                 GatewayHeader(caption: GatewayText.agentCaption)
                 if gateway.exists {
-                    ForEach(Agent.allCases, id: \.self) { agent in
+                    ForEach(Agent.gatewayCases, id: \.self) { agent in
                         accounts(of: agent, in: gateway)
                     }
                     requests(gateway)
