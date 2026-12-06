@@ -279,7 +279,7 @@ val Server.stateTint: Color?
         Server.State.Connecting -> LocalPalette.current.pending
         Server.State.Disconnected, Server.State.Refused -> LocalPalette.current.destructive
         Server.State.ClientOutdated, Server.State.ServerOutdated -> LocalPalette.current.warning
-        Server.State.Off -> LocalPalette.current.mutedForeground
+        Server.State.Off -> LocalPalette.current.mutedStrongerForeground
     }
 
 fun PullRequest.State.color(palette: Palette): Color = when (this) {

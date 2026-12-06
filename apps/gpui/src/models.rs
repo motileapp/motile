@@ -395,7 +395,7 @@ impl Server {
             State::Connecting => Some(c.pending),
             State::Disconnected | State::Refused => Some(c.destructive),
             State::ClientOutdated | State::ServerOutdated => Some(c.warning),
-            State::Off => Some(c.muted_foreground),
+            State::Off => Some(c.muted_stronger_foreground),
         }
     }
 

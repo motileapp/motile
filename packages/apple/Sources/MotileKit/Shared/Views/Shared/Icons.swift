@@ -325,7 +325,7 @@ extension Server {
         case .connecting: .themePending
         case .disconnected, .refused: .themeDestructive
         case .clientOutdated, .serverOutdated: .themeWarning
-        case .off: .themeMutedForeground
+        case .off: .themeMutedStrongerForeground
         }
     }
 }
