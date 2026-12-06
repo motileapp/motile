@@ -487,7 +487,8 @@ struct SettingsPage: View {
                     editedAccount = EditedAccount(server: server, account: account, signsIn: account.needsSignIn)
                 } label: {
                     SettingsItem(
-                        account.settingsTitle, description: account.settingsDescription(isDefault: server.isDefault(account)), proxied: account.gateway
+                        account.settingsTitle, description: account.settingsDescription(isDefault: server.isDefault(account)), proxied: account.gateway,
+                        warning: account.signInWarning
                     ) {
                         AgentIcon(agent: account.agent, size: SettingsTile.symbolSize)
                             .frame(width: SettingsTile.size, height: SettingsTile.size)
@@ -977,23 +978,26 @@ struct SettingsActionLabel: View {
 /// A row that names something, with what it is under it and its picture before it.
 private struct SettingsItem<Picture: View, Footer: View>: View {
     let title: String
-    let description: String
+    let description: String?
     /// Cuts the description on one line, or wraps it when `nil`.
     var truncates: Text.TruncationMode? = .tail
     /// What the title names runs through the gateway, which its symbol after it says.
     var proxied = false
+    /// What keeps it from working, in a chip beside the title.
+    var warning: String?
     @ViewBuilder let picture: Picture
     /// What stands under the description.
     @ViewBuilder let footer: Footer
 
     init(
-        _ title: String, description: String, truncates: Text.TruncationMode? = .tail, proxied: Bool = false,
+        _ title: String, description: String?, truncates: Text.TruncationMode? = .tail, proxied: Bool = false, warning: String? = nil,
         @ViewBuilder picture: () -> Picture, @ViewBuilder footer: () -> Footer
     ) {
         self.title = title
         self.description = description
         self.truncates = truncates
         self.proxied = proxied
+        self.warning = warning
         self.picture = picture()
         self.footer = footer()
     }
@@ -1002,15 +1006,24 @@ private struct SettingsItem<Picture: View, Footer: View>: View {
         HStack(spacing: 12) {
             picture
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title)
-                    .gatewayMarked(proxied, fontSize: .lg)
-                    .foregroundStyle(Color.themeForeground)
-                Text(description)
-                    .font(.footnote)
-                    .foregroundStyle(Color.themeMutedForeground)
-                    .lineLimit(truncates == nil ? nil : 1)
-                    .truncationMode(truncates ?? .tail)
-                    .fixedSize(horizontal: false, vertical: truncates == nil)
+                HStack(spacing: 6) {
+                    Text(verbatim: title)
+                        .gatewayMarked(proxied, fontSize: .lg)
+                        .foregroundStyle(Color.themeForeground)
+                    if let warning {
+                        Chip(warning, tone: .themeWarning, compact: true)
+                            .fixedSize()
+                            .onLine(UIFont.preferredFont(forTextStyle: .body).textLineHeight)
+                    }
+                }
+                if let description {
+                    Text(description)
+                        .font(.footnote)
+                        .foregroundStyle(Color.themeMutedForeground)
+                        .lineLimit(truncates == nil ? nil : 1)
+                        .truncationMode(truncates ?? .tail)
+                        .fixedSize(horizontal: false, vertical: truncates == nil)
+                }
                 footer
             }
         }
@@ -1019,8 +1032,11 @@ private struct SettingsItem<Picture: View, Footer: View>: View {
 }
 
 extension SettingsItem where Footer == EmptyView {
-    init(_ title: String, description: String, truncates: Text.TruncationMode? = .tail, proxied: Bool = false, @ViewBuilder picture: () -> Picture) {
-        self.init(title, description: description, truncates: truncates, proxied: proxied, picture: picture) { EmptyView() }
+    init(
+        _ title: String, description: String?, truncates: Text.TruncationMode? = .tail, proxied: Bool = false, warning: String? = nil,
+        @ViewBuilder picture: () -> Picture
+    ) {
+        self.init(title, description: description, truncates: truncates, proxied: proxied, warning: warning, picture: picture) { EmptyView() }
     }
 }
 

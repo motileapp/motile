@@ -327,10 +327,9 @@ private fun SettingsGroups.agentAccounts(store: AppStore, edit: (Server, AgentAc
 @Composable
 private fun AccountRow(account: AgentAccount, isDefault: Boolean, edit: () -> Unit, signIn: () -> Unit, makeDefault: () -> Unit, remove: () -> Unit) {
     val menu = rememberMenuState()
-    val description = if (isDefault) "Default · ${account.settingsDescription}" else account.settingsDescription
     Box(Modifier.pressPosition(menu)) {
         SettingsPressRow(edit, onLongClick = { menu.openAtPress() }.takeIf { !account.gateway || !isDefault }) {
-            SettingsItem(account.settingsTitle, description, proxied = account.gateway) {
+            SettingsItem(account.settingsTitle, account.settingsDescription(isDefault), proxied = account.gateway, warning = account.signInWarning) {
                 Box(Modifier.size(SettingsTile.size.dp), contentAlignment = Alignment.Center) { AgentIcon(account.agent, size = SettingsTile.symbolSize) }
             }
         }

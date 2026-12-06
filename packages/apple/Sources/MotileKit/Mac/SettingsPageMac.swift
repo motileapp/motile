@@ -549,7 +549,8 @@ struct SettingsPage: View {
                 SettingsRow {
                     AgentIcon(agent: account.agent, size: .md)
                     SettingsLabel(
-                        account.settingsTitle, description: account.settingsDescription(isDefault: server.isDefault(account)), proxied: account.gateway
+                        account.settingsTitle, description: account.settingsDescription(isDefault: server.isDefault(account)), proxied: account.gateway,
+                        warning: account.signInWarning
                     )
                 } controls: { half in
                     HStack(spacing: 0) {
@@ -793,18 +794,21 @@ struct SettingsLabel<Footer: View>: View {
     var truncates: Text.TruncationMode?
     /// What the title names runs through the gateway, which its symbol after it says.
     var proxied = false
+    /// What keeps it from working, in a chip beside the title.
+    var warning: String?
     /// What stands under the description.
     @ViewBuilder var footer: Footer
 
     init(
         _ title: String, description: String? = nil, icon: Symbol? = nil, truncates: Text.TruncationMode? = nil, proxied: Bool = false,
-        @ViewBuilder footer: () -> Footer
+        warning: String? = nil, @ViewBuilder footer: () -> Footer
     ) {
         self.title = title
         self.description = description
         self.icon = icon
         self.truncates = truncates
         self.proxied = proxied
+        self.warning = warning
         self.footer = footer()
     }
 
@@ -815,9 +819,16 @@ struct SettingsLabel<Footer: View>: View {
                     .foregroundStyle(Color.themeMutedForeground)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: title)
-                    .gatewayMarked(proxied, fontSize: .sm)
-                    .font(.ui(.sm, weight: .medium))
+                HStack(spacing: 6) {
+                    Text(verbatim: title)
+                        .gatewayMarked(proxied, fontSize: .sm)
+                        .font(.ui(.sm, weight: .medium))
+                    if let warning {
+                        Chip(warning, tone: .themeWarning, compact: true)
+                            .fixedSize()
+                            .onLine(PlatformFont.ui(.sm, weight: .medium).textLineHeight)
+                    }
+                }
                 if let description {
                     Text(description)
                         .font(.ui(.xs))
@@ -833,8 +844,11 @@ struct SettingsLabel<Footer: View>: View {
 }
 
 extension SettingsLabel where Footer == EmptyView {
-    init(_ title: String, description: String? = nil, icon: Symbol? = nil, truncates: Text.TruncationMode? = nil, proxied: Bool = false) {
-        self.init(title, description: description, icon: icon, truncates: truncates, proxied: proxied) { EmptyView() }
+    init(
+        _ title: String, description: String? = nil, icon: Symbol? = nil, truncates: Text.TruncationMode? = nil, proxied: Bool = false,
+        warning: String? = nil
+    ) {
+        self.init(title, description: description, icon: icon, truncates: truncates, proxied: proxied, warning: warning) { EmptyView() }
     }
 }
 

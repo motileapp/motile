@@ -69,6 +69,8 @@ import app.motile.ui.InputVariant
 import app.motile.ui.LocalEnabled
 import app.motile.ui.Switch
 import app.motile.ui.Text
+import app.motile.ui.Chip
+import app.motile.ui.standingPastLine
 import app.motile.ui.TextArea
 import app.motile.ui.pressable
 import app.motile.ui.GatewayMark
@@ -310,23 +312,31 @@ fun SettingsTile(symbol: Symbol) {
 @Composable
 fun RowScope.SettingsItem(
     title: String,
-    description: String,
+    description: String?,
     truncates: TextOverflow = TextOverflow.Ellipsis,
     lines: Int = 1,
     /** What the title names runs through the gateway, which its symbol after it says. */
     proxied: Boolean = false,
+    /** What keeps it from working, in a chip beside the title. */
+    warning: String? = null,
     footer: (@Composable () -> Unit)? = null,
     picture: (@Composable () -> Unit)? = null,
 ) {
     picture?.invoke()
     Column(Modifier.weight(1f).padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (proxied) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             val color = LocalPalette.current.foreground
-            Text(AnnotatedString(title).proxied(true), size = ROW_TEXT, color = color, maxLines = 1, inlineContent = GatewayMark.content(color, ROW_TEXT))
-        } else {
-            RowText(title, color = LocalPalette.current.foreground, maxLines = 1)
+            if (proxied) {
+                Text(
+                    AnnotatedString(title).proxied(true), Modifier.weight(1f, fill = false), size = ROW_TEXT, color = color, maxLines = 1,
+                    inlineContent = GatewayMark.content(color, ROW_TEXT),
+                )
+            } else {
+                RowText(title, Modifier.weight(1f, fill = false), color = color, maxLines = 1)
+            }
+            warning?.let { Chip(it, Modifier.standingPastLine(), tone = LocalPalette.current.warning, compact = true) }
         }
-        Text(description, size = NOTE_TEXT, color = LocalPalette.current.mutedForeground, maxLines = lines, overflow = truncates)
+        description?.let { Text(it, size = NOTE_TEXT, color = LocalPalette.current.mutedForeground, maxLines = lines, overflow = truncates) }
         footer?.let { Box(Modifier.padding(top = 2.dp)) { it() } }
     }
 }

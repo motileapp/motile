@@ -3,7 +3,6 @@ package app.motile.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -61,6 +60,7 @@ import app.motile.ui.beside
 import app.motile.ui.AgentIcon
 import app.motile.ui.ButtonVariant
 import app.motile.ui.Chip
+import app.motile.ui.standingPastLine
 import app.motile.ui.CloseModal
 import app.motile.ui.CommandBox
 import app.motile.ui.CopyButton
@@ -238,12 +238,6 @@ private fun AccountLines(account: GatewayAccount, modifier: Modifier) {
         }
         if (who.isNotEmpty()) Text(who, size = NOTE_TEXT, color = palette.mutedForeground, maxLines = 1)
     }
-}
-
-/** A badge that stands past its line above and below, centred on it, so that it never makes the line taller. */
-private fun Modifier.standingPastLine(): Modifier = layout { measurable, constraints ->
-    val badge = measurable.measure(constraints.copy(minHeight = 0))
-    layout(badge.width, 0) { badge.place(0, -badge.height / 2) }
 }
 
 @Composable

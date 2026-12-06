@@ -78,3 +78,10 @@ struct Chip: View {
         }
     }
 }
+
+extension View {
+    /// Stands a compact chip past a line of text `line` tall, so that it never makes the line taller.
+    func onLine(_ line: CGFloat) -> some View {
+        padding(.vertical, -max(0, Chip.compactHeight - line) / 2)
+    }
+}

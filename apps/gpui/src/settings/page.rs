@@ -899,11 +899,11 @@ impl SettingsPage {
                         })
                 })
             });
-            let description = account.settings_description();
-            let description = if is_default { format!("Default · {description}") } else { description };
+            let description = account.settings_description(is_default);
+            let warning = account.sign_in_warning();
             let leading = vec![
                 logos::agent_icon(account.agent, IconSize::Md, cx),
-                proxied_label(account.settings_title(), Some(description), account.gateway, cx),
+                proxied_label(account.settings_title(), description, account.gateway, warning, cx),
             ];
             rows.push(divider_on(Surface::Card, cx).into_any_element());
             let trailing = match (sign_in, menu) {
@@ -1561,7 +1561,7 @@ const FACT_MARK: IconSize = IconSize::Xs;
 
 /// A server's facts on a line, which wraps between them.
 fn facts(facts: Vec<AnyElement>) -> Div {
-    div().flex().flex_wrap().items_center().gap(px(12.)).children(facts)
+    div().flex().flex_wrap().items_center().gap_x(px(12.)).gap_y(px(5.)).children(facts)
 }
 
 /// One fact of a server, its mark before it, with what `help` says under the pointer.

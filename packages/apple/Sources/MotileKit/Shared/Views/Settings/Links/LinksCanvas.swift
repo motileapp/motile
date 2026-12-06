@@ -194,13 +194,20 @@ private struct LinksToolbar: View {
     private static let size = ControlSize.large
     private static let symbol: IconSize? = .lg
     #else
-    static let height = ControlSize.large.height
+    /// A button, the room around it and the border, as the GPUI app's.
+    static let height = size.height + 4 * 2 + 2
     private static let size = PillButton.size
     private static let symbol: IconSize? = nil
     #endif
 
     let items: [LinksFrame.Item]
     let model: LinksCanvasModel
+
+    #if os(macOS)
+    private static let dividerHeight = size.height - 8
+    #else
+    private static let dividerHeight = size.height / 2
+    #endif
 
     /// Each button's room out to the bar's edges; toward a neighbour it has none, so that the two touch.
     private static func margin(first: Bool, last: Bool) -> EdgeInsets {
@@ -215,7 +222,7 @@ private struct LinksToolbar: View {
                 if index > 0 && items[index - 1].group != item.group {
                     Rectangle()
                         .fill(Color.themePopoverAccentStronger)
-                        .frame(width: 1, height: Self.size.height / 2)
+                        .frame(width: 1, height: Self.dividerHeight)
                         .padding(.horizontal, 4)
                 }
                 ActionButton(

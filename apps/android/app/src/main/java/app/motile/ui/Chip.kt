@@ -90,3 +90,9 @@ private fun Modifier.symbolRoomTaken(): Modifier = layout { measurable, constrai
     val placeable = measurable.measure(constraints)
     layout(placeable.width - room, placeable.height) { placeable.place(-room, 0) }
 }
+
+/** A badge that stands past its line above and below, centred on it, so that it never makes the line taller. */
+fun Modifier.standingPastLine(): Modifier = layout { measurable, constraints ->
+    val badge = measurable.measure(constraints.copy(minHeight = 0))
+    layout(badge.width, 0) { badge.place(0, -badge.height / 2) }
+}

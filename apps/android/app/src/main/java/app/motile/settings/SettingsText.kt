@@ -89,13 +89,21 @@ val AgentAccount.needsSignIn: Boolean
 val AgentAccount.signInLabel: String?
     get() = if (gateway) null else if (email == null) "Sign In" else "Sign In Again"
 
-val AgentAccount.settingsDescription: String
-    get() {
-        if (gateway) return "Works through your gateway's accounts"
-        val signedIn = email?.let { listOfNotNull(it, plan).joinToString(" · ") }
-        val who = signedIn ?: if (variables.isEmpty()) "Not signed in" else "Signs in with its variables"
-        return if (folder.isEmpty()) who else "$who · $folder"
+/** What its chip says beside its name while nothing works until it is signed in. */
+val AgentAccount.signInWarning: String?
+    get() = if (needsSignIn) "Not signed in" else null
+
+/** Null when there is nothing to say: a default account that isn't signed in says so in its chip. */
+fun AgentAccount.settingsDescription(isDefault: Boolean): String? {
+    val who = when {
+        gateway -> "Works through your gateway's accounts"
+        email != null -> listOfNotNull(email, plan).joinToString(" · ")
+        variables.isNotEmpty() -> "Signs in with its variables"
+        else -> null
     }
+    val parts = listOfNotNull(if (isDefault) "Default" else null, who, folder.takeIf { !gateway && it.isNotEmpty() })
+    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+}
 
 /** The servers keep every image and video; the ones kept here only make threads open with them. */
 val AppStore.mediaStorageDescription: String

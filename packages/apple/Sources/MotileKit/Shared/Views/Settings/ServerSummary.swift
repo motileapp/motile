@@ -9,7 +9,7 @@ struct ServerSummary: View {
         HStack(alignment: .top, spacing: Self.iconGap) {
             icon
                 .frame(height: Chip.compactHeight)
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: Self.lineGap) {
                 HStack(spacing: 6) {
                     Text(verbatim: server.name)
                         .font(Self.titleFont)
@@ -31,14 +31,14 @@ struct ServerSummary: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let machine = server.machine {
-                    FlowRow(spacing: Self.factGap) {
+                    FlowRow(spacing: Self.factGap, lineSpacing: Self.lineGap) {
                         Fact(machine.os) { mark(machine.mark?.symbol ?? .monitor) }
                         Fact(machine.cores) { mark(.cpu) }
                         Fact(machine.memory) { mark(.memoryStick) }
                     }
                 }
                 if server.known {
-                    FlowRow(spacing: Self.factGap) {
+                    FlowRow(spacing: Self.factGap, lineSpacing: Self.lineGap) {
                         Fact(server.version, help: "Motile \(server.version)") { MarkSymbol(size: Self.markSize) }
                         ForEach(Agent.allCases.filter { server.agents[$0] != nil }, id: \.self) { agent in
                             let version = server.agents[agent] ?? ""
@@ -55,6 +55,7 @@ struct ServerSummary: View {
 
     private static let markSize = IconSize.xs
     private static let factGap: CGFloat = 12
+    private static let lineGap: CGFloat = 5
 
     private func mark(_ symbol: Symbol) -> some View {
         Image(symbol, size: Self.markSize)

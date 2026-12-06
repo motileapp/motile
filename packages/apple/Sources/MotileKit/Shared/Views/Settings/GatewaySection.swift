@@ -71,7 +71,7 @@ struct GatewayAccountLabel: View {
                 .opacity(account.next ? 1 : 0)
                 .accessibilityHidden(!account.next)
         }
-        .padding(.vertical, -max(0, Chip.compactHeight - line) / 2)
+        .onLine(line)
     }
 
     @ViewBuilder private var description: some View {
