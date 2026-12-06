@@ -57,6 +57,19 @@ pub fn server_icon(name: &str) -> Option<&'static str> {
     SERVER_ICONS.iter().find(|(icon, _)| *icon == name).map(|(icon, _)| *icon)
 }
 
+const MAX_NAME_CHARS: usize = 100;
+
+/// A device's name or platform as the auth server keeps it.
+pub fn device_name(text: &str) -> String {
+    text.trim().chars().filter(|character| !character.is_control()).take(MAX_NAME_CHARS).collect()
+}
+
+/// The name a device gives itself, as its machine is named now.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct DeviceNameRequest {
+    pub name: String,
+}
+
 /// Chooses the icon one of the account's servers is shown with; `None` goes back to the one its
 /// machine says it is.
 #[derive(Serialize, Deserialize, Debug)]

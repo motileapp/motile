@@ -109,6 +109,7 @@ impl Environment {
         self.read_installed().get(&agent).map(|installed| installed.path.clone())
     }
 
+    /// The machine's hostname, without the `.local` a Mac adds when no hostname is set.
     pub fn hostname() -> String {
         let mut buffer = [0u8; 256];
         let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
@@ -116,7 +117,11 @@ impl Environment {
             return "server".to_string();
         }
         let length = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
-        String::from_utf8_lossy(&buffer[..length]).into_owned()
+        let hostname = String::from_utf8_lossy(&buffer[..length]).into_owned();
+        if let Some(name) = hostname.strip_suffix(".local") {
+            return name.to_string();
+        }
+        hostname
     }
 
     pub fn version(&self, agent: Agent) -> Option<String> {

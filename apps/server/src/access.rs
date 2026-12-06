@@ -8,11 +8,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use motile_protocol::auth_api::{DeviceKind, ServerLink};
+use motile_protocol::auth_api::{DeviceKind, Me, ServerLink, device_name};
 use motile_protocol::auth_client::AuthClient;
 use motile_protocol::identity::DeviceKey;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, watch};
+
+use crate::agents::environment::Environment;
 
 const REFRESH_EVERY: Duration = Duration::from_secs(60);
 const MIN_REFRESH_GAP: Duration = Duration::from_secs(5);
@@ -41,6 +43,7 @@ struct AccountAccess {
     key: DeviceKey,
     cache: PathBuf,
     last_refresh: Mutex<Option<Instant>>,
+    name: Option<String>,
 }
 
 pub struct AccountSource {
@@ -48,6 +51,8 @@ pub struct AccountSource {
     pub key: DeviceKey,
     /// Where the account's list is kept between runs.
     pub cache: PathBuf,
+    /// The name given with `setup --name`; `None` follows the machine's hostname.
+    pub name: Option<String>,
 }
 
 impl Access {
@@ -58,6 +63,7 @@ impl Access {
             key: account.key,
             cache: account.cache,
             last_refresh: Mutex::default(),
+            name: account.name,
         });
         Arc::new(Self {
             fixed: fixed.into_iter().collect(),
@@ -165,6 +171,11 @@ impl Access {
         self.account.as_ref().map(|account| (&account.auth, &account.key))
     }
 
+    /// What the account calls this server: the name it was given, or its machine's hostname now.
+    pub fn name(&self) -> String {
+        self.account.as_ref().and_then(|account| account.name.clone()).unwrap_or_else(Environment::hostname)
+    }
+
     async fn refreshed_recently(&self) -> bool {
         let Some(account) = &self.account else { return true };
         account.last_refresh.lock().await.is_some_and(|at| at.elapsed() < MIN_REFRESH_GAP)
@@ -175,7 +186,7 @@ impl Access {
         let Some(account) = &self.account else { return };
         *account.last_refresh.lock().await = Some(Instant::now());
 
-        let me = match account.auth.me(&account.key).await {
+        let mut me = match account.auth.me(&account.key).await {
             Ok(me) => me,
             Err(error) => {
                 tracing::warn!("couldn't refresh the account's devices: {error:#}");
@@ -185,6 +196,7 @@ impl Access {
         if me.user.is_none() {
             tracing::warn!("this server is no longer linked to an account; no client may connect");
         }
+        self.keep_named(account, &mut me).await;
         *self.deleted.write().await = me.deleted.into_iter().collect();
         let servers = me.devices.iter().filter(|device| device.kind == DeviceKind::Server);
         let mut named: HashMap<String, Named> = servers
@@ -227,6 +239,24 @@ impl Access {
             *kept = listed.relay;
             changed
         });
+    }
+
+    /// Renames this server on the auth server when the account calls it otherwise, as once its
+    /// machine was renamed.
+    async fn keep_named(&self, account: &AccountAccess, me: &mut Me) {
+        let own = account.key.public();
+        let Some(device) = me.devices.iter_mut().find(|device| device.public_key == own) else { return };
+        let name = device_name(&self.name());
+        if device.name == name {
+            return;
+        }
+        match account.auth.set_name(&account.key, &name).await {
+            Ok(()) => {
+                tracing::info!(from = device.name, to = name, "renamed this server as its machine is named");
+                device.name = name;
+            }
+            Err(error) => tracing::warn!("couldn't rename this server to {name}: {error:#}"),
+        }
     }
 
     pub fn keep_fresh(self: &Arc<Self>) {

@@ -10,9 +10,10 @@ use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use motile_protocol::auth_api::{
-    DevLoginRequest, DevLoginResponse, DeviceKind, EnrollRequest, EnrollResponse, EnrollToken, ExchangeRequest, Me,
-    PushRegistration, PushService, PushTarget, PushWork, RelayRequest, SealedAlert, ServerIconRequest, ServerLink,
-    ServerLinksRequest, ServerSettingsRequest, Session, SessionRequest, enroll_message, link_message, server_icon,
+    DevLoginRequest, DevLoginResponse, DeviceKind, DeviceNameRequest, EnrollRequest, EnrollResponse, EnrollToken,
+    ExchangeRequest, Me, PushRegistration, PushService, PushTarget, PushWork, RelayRequest, SealedAlert,
+    ServerIconRequest, ServerLink, ServerLinksRequest, ServerSettingsRequest, Session, SessionRequest, device_name,
+    enroll_message, link_message, server_icon,
 };
 use motile_protocol::identity::{is_public_key, random_install_code, random_token, sha256_hex, verify, verify_request};
 use motile_protocol::now;
@@ -26,11 +27,8 @@ use crate::error::{AppError, AppResult};
 use crate::google::Identity;
 use crate::{AppState, db, limits};
 
-const MAX_NAME_CHARS: usize = 100;
-
 fn clean(text: &str, fallback: &str) -> String {
-    let cleaned: String =
-        text.trim().chars().filter(|character| !character.is_control()).take(MAX_NAME_CHARS).collect();
+    let cleaned = device_name(text);
     if cleaned.is_empty() { fallback.to_string() } else { cleaned }
 }
 
@@ -249,6 +247,27 @@ pub async fn remove_device(
     if !db::remove_device(&state.db, user.id, &target).await? {
         return Err(AppError::not_found());
     }
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// Renames the device that asks, once its machine is named anew.
+pub async fn set_own_name(
+    State(state): State<AppState>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AppResult<Json<Value>> {
+    let Caller::Device(public_key) = caller(&state, &method, &uri, &headers, &body).await? else {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "A device names only itself."));
+    };
+    linked_user(&state, &public_key).await?;
+    let request: DeviceNameRequest = parse(&body, "a device's name")?;
+    let name = clean(&request.name, "");
+    if name.is_empty() {
+        return Err(AppError::bad_request("A device's name can't be empty."));
+    }
+    db::set_device_name(&state.db, &public_key, &name).await?;
     Ok(Json(json!({ "ok": true })))
 }
 
