@@ -11,7 +11,7 @@ pub fn should_tell(info: &ServerInfo, latest: &str) -> bool {
 }
 
 /// Whether `version` comes before `than`, part by part: "0.1.99" before "0.1.100".
-fn is_older(version: &str, than: &str) -> bool {
+pub(crate) fn is_older(version: &str, than: &str) -> bool {
     let parts = |text: &str| text.split('.').map(|part| part.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
     parts(version) < parts(than)
 }

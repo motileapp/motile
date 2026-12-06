@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import app.motile.LocalStore
 import app.motile.core.AlertKind
 import app.motile.core.AlertToast
+import app.motile.core.Server
 import app.motile.core.Toast
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
@@ -80,6 +81,7 @@ object ToastView {
 fun ToastView(toast: Toast, modifier: Modifier = Modifier) {
     val store = LocalStore.current
     val palette = Theme.colors
+    val incompatible = incompatible(toast)
     CompositionLocalProvider(LocalSurface provides Surface.Popover, LocalRow provides null, LocalForeground provides palette.foreground) {
         Box(
             modifier
@@ -99,24 +101,31 @@ fun ToastView(toast: Toast, modifier: Modifier = Modifier) {
                     val symbolSize = iconSize(text = TextSize.Sm)
                     when {
                         toast.pending -> Spinner(symbolSize)
+                        incompatible != null -> Icon(Symbol.TriangleAlert, symbolSize, color = palette.warning)
                         toast.failed -> Icon(Symbol.CircleAlert, symbolSize, color = palette.destructive)
                         else -> Icon(Symbol.CircleCheck, symbolSize, color = palette.success)
                     }
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ToastView.titleSpacing)) {
                     Box(Modifier.heightIn(min = ToastView.titleHeight), contentAlignment = Alignment.CenterStart) {
-                        Text(toast.title, size = TextSize.Sm, weight = FontWeight.Medium)
+                        Text(
+                            toast.title, size = TextSize.Sm, weight = FontWeight.Medium,
+                            color = if (incompatible == null) palette.foreground else palette.warning,
+                        )
                     }
                     toast.description?.let { description ->
-                        if (toast.failed) {
+                        if (toast.failed && incompatible == null) {
                             Output(description)
                         } else {
                             SelectionContainer {
-                                Text(description, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 2)
+                                Text(
+                                    description, size = TextSize.Xs, color = palette.mutedForeground,
+                                    maxLines = if (incompatible == null) 2 else Int.MAX_VALUE,
+                                )
                             }
                         }
                     }
-                    Actions(toast)
+                    Actions(toast, incompatible)
                 }
             }
             ActionButton(
@@ -157,9 +166,13 @@ private fun AlertContent(title: String, alert: AlertToast, modifier: Modifier) {
     }
 }
 
-/** What follows from the toast: its pull request, the next git action, the project it added. */
+/** The server the toast says can't connect until it or this client is updated. */
 @Composable
-private fun Actions(toast: Toast) {
+private fun incompatible(toast: Toast): Server? = LocalStore.current.server(toast.serverID)?.takeIf { it.isIncompatible }
+
+/** What follows from the toast: its pull request, the next git action, the project it added, the update its server needs. */
+@Composable
+private fun Actions(toast: Toast, incompatible: Server?) {
     val store = LocalStore.current
     val url = toast.url
     val next = toast.nextLabel
@@ -167,6 +180,10 @@ private fun Actions(toast: Toast) {
         if (url != null) add(Triple("View PR", next == null) { store.showPullRequest(url) })
         if (next != null) add(Triple(next, true) { store.runNextGit() })
         if (toast.projectID != null) add(Triple("Open project", true) { store.openToastProject() })
+        if (incompatible != null) {
+            val app = incompatible.state == Server.State.ClientOutdated
+            add(Triple(if (app) "Update App" else "Update", true) { if (app) store.updater.update() else store.update(incompatible) })
+        }
     }
     if (actions.isEmpty()) return
     Row(Modifier.padding(top = 6.dp)) {

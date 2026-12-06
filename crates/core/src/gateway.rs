@@ -421,7 +421,7 @@ pub fn view(shown: Shown<'_>, names: &dyn Naming) -> View {
         (_, Some(status)) => match status.state {
             State::Connecting => Reach::Connecting,
             State::Connected => Reach::Connected,
-            State::Disconnected | State::Off => Reach::Disconnected,
+            State::Disconnected | State::Off | State::ClientOutdated | State::ServerOutdated => Reach::Disconnected,
             State::Refused => Reach::Refused,
         },
     };

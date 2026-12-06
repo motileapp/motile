@@ -205,6 +205,8 @@ private fun placeholder(store: AppStore, scope: ComposerScope): String {
     val main = scope == ComposerScope.Main
     if (main && store.selectedThread?.isArchived == true) return "Message to bring it back"
     if (main && store.selectedThread?.section == ThreadSection.Snoozed) return "Message to wake it"
+    if (server.state == Server.State.ClientOutdated) return "Update the app to reach ${server.shortName}"
+    if (server.state == Server.State.ServerOutdated) return "Update ${server.shortName} to continue"
     if (server.state != Server.State.Connected) return "Waiting for ${server.shortName}"
     if (server.models.isEmpty() && server.known) return "Install Claude Code, Codex or Antigravity"
     if (store.asking(scope) != null) return "Type your own answer"

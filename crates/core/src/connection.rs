@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow, bail};
 use iroh::endpoint::{ConnectionError, IdleTimeout, QuicTransportConfig, RecvStream, SendStream, presets};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr};
-use motile_protocol::frame::{read_frame, write_frame};
+use motile_protocol::frame::{read_body, read_frame, write_frame};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::{FileKind, Message, Request};
 use motile_protocol::{ALPN, media};
@@ -345,6 +345,12 @@ impl Follow {
     /// `None` when the server ended the stream.
     pub async fn next(&mut self) -> anyhow::Result<Option<Message>> {
         read_frame(&mut self.recv).await.map_err(lost_on_the_way)
+    }
+
+    /// The next message's JSON as it came, for one that may not be readable; `None` when the
+    /// server ended the stream.
+    pub async fn next_body(&mut self) -> anyhow::Result<Option<Vec<u8>>> {
+        read_body(&mut self.recv).await.map_err(lost_on_the_way)
     }
 }
 

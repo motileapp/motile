@@ -280,6 +280,8 @@ struct ComposerView: View {
         let thread = store.composerThread(scope)
         if thread?.isArchived == true { return "Message to bring it back" }
         if thread?.section == .snoozed { return "Message to wake it" }
+        if server.state == .clientOutdated { return "Update the app to reach \(server.shortName)" }
+        if server.state == .serverOutdated { return "Update \(server.shortName) to continue" }
         if server.state != .connected { return "Waiting for \(server.shortName)" }
         if server.models.isEmpty && server.known { return "Install Claude Code, Codex or Antigravity" }
         if store.asking(scope) != nil { return "Type your own answer" }

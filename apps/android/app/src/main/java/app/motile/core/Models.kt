@@ -284,12 +284,21 @@ data class Server(
         Connecting("connecting"), Connected("connected"), Disconnected("disconnected"), Refused("refused"),
 
         /** It is sometimes off and can't be reached now, which is nothing to warn about. */
-        Off("off");
+        Off("off"),
+
+        /** It runs a newer Motile than this client can read: the client has to be updated. */
+        ClientOutdated("client_outdated"),
+
+        /** It runs an older Motile than this client can read: it has to be updated. */
+        ServerOutdated("server_outdated");
 
         companion object {
             fun of(raw: String) = entries.firstOrNull { it.raw == raw } ?: Connecting
         }
     }
+
+    /** It and this client can't read each other until one of them is updated. */
+    val isIncompatible: Boolean get() = state == State.ClientOutdated || state == State.ServerOutdated
 
     /** Whether threads there can move between accounts and agents. */
     val switchesAccounts: Boolean get() = protocolVersion >= 19

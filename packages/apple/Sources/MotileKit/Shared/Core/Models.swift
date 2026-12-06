@@ -344,6 +344,10 @@ struct Server: Equatable, Identifiable {
         case connecting, connected, disconnected, refused
         /// It is sometimes off and can't be reached now, which is nothing to warn about.
         case off
+        /// It runs a newer Motile than this client can read: the client has to be updated.
+        case clientOutdated = "client_outdated"
+        /// It runs an older Motile than this client can read: it has to be updated.
+        case serverOutdated = "server_outdated"
     }
 
     let id: String

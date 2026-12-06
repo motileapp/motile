@@ -24,6 +24,12 @@ struct ServerSummary: View {
                         .font(.ui(.xs))
                         .foregroundStyle(Color.themeMutedForeground)
                 }
+                if server.isIncompatible, let error = server.error {
+                    Text(error)
+                        .font(.ui(.xs))
+                        .foregroundStyle(Color.themeMutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let machine = server.machine {
                     FlowRow(spacing: Self.factGap) {
                         Fact(machine.os) { mark(machine.mark?.symbol ?? .monitor) }

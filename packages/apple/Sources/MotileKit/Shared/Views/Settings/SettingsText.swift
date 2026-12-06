@@ -8,6 +8,11 @@ extension Server {
         return "Connected · Version \(version) · \(installedAgents)"
     }
 
+    /// It and this client can't read each other until one of them is updated.
+    var isIncompatible: Bool {
+        state == .clientOutdated || state == .serverOutdated
+    }
+
     var stateLabel: String {
         switch state {
         case .connected: "Connected"
@@ -15,6 +20,8 @@ extension Server {
         case .disconnected: "Offline"
         case .refused: "This server no longer accepts this \(Platform.device)"
         case .off: offLabel
+        case .clientOutdated: "Update the app to connect"
+        case .serverOutdated: "Update it to connect"
         }
     }
 
@@ -44,6 +51,8 @@ extension Server {
         case .disconnected: return "Offline"
         case .refused: return "Refused"
         case .off: return offLabel
+        case .clientOutdated: return "App Outdated"
+        case .serverOutdated: return "Outdated"
         }
     }
 

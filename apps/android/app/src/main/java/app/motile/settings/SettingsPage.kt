@@ -510,8 +510,10 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
             group(footer = AVAILABILITY_CAPTION) {
                 row { SettingsPicker("Availability", listOf("Always On" to false, "Sometimes On" to true), server.sometimesOff) { store.setSometimesOff(it, server) } }
             }
-            if (store.isOutdated(server) || store.serverUpdate(server) != null || store.canQueueUpdate(server) || store.hasQueuedUpdate(server)) {
-                group {
+            if (store.isOutdated(server) || server.state == Server.State.ClientOutdated || store.serverUpdate(server) != null ||
+                store.canQueueUpdate(server) || store.hasQueuedUpdate(server)
+            ) {
+                group(footer = server.error?.takeIf { server.isIncompatible }) {
                     row {
                         SettingsLabeled(updateLabel(store, server)) {
                             ServerUpdateStatus(server, ButtonVariant.Secondary, ControlSize.Regular) {}
@@ -536,6 +538,8 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
 private fun updateLabel(store: AppStore, server: Server): String = when {
     store.serverUpdate(server) != null -> "Updating"
     store.hasQueuedUpdate(server) -> "Updates when back"
+    server.state == Server.State.ClientOutdated -> "App outdated"
+    server.state == Server.State.ServerOutdated -> "Update needed"
     else -> "Update available"
 }
 

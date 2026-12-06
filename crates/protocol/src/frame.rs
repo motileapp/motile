@@ -20,6 +20,12 @@ pub async fn write_frame<W: AsyncWrite + Unpin, T: Serialize>(writer: &mut W, me
 
 /// `None` when the stream ended cleanly between messages.
 pub async fn read_frame<R: AsyncRead + Unpin, T: DeserializeOwned>(reader: &mut R) -> io::Result<Option<T>> {
+    let Some(body) = read_body(reader).await? else { return Ok(None) };
+    Ok(Some(serde_json::from_slice(&body)?))
+}
+
+/// A message's JSON as it came, for a reader that wants to look into one it couldn't read.
+pub async fn read_body<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Option<Vec<u8>>> {
     let mut header = [0u8; 4];
     match reader.read_exact(&mut header).await {
         Ok(_) => {}
@@ -32,5 +38,5 @@ pub async fn read_frame<R: AsyncRead + Unpin, T: DeserializeOwned>(reader: &mut 
     }
     let mut body = vec![0u8; length as usize];
     reader.read_exact(&mut body).await?;
-    Ok(Some(serde_json::from_slice(&body)?))
+    Ok(Some(body))
 }

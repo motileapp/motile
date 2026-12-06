@@ -39,6 +39,8 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
     @ObservationIgnored var onFound: ((_ asked: Bool) -> Void)?
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var lastCheck: Date?
+    /// The user asked for the update before it was found: it installs once it is.
+    @ObservationIgnored private var installWhenFound = false
     @ObservationIgnored private var downloadingVersion = ""
     @ObservationIgnored private var download: URLSessionDownloadTask?
     @ObservationIgnored private lazy var session = URLSession(configuration: .default, delegate: self, delegateQueue: .main)
@@ -77,6 +79,8 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
 
     private func found(_ version: String?, asked: Bool) {
         if asked { checking = false }
+        let installs = installWhenFound
+        installWhenFound = false
         guard let version else {
             if asked { state = .failed("GitHub couldn’t be reached to look for a new version.") }
             return
@@ -85,6 +89,7 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
         onFound?(asked)
         if Version.isOlder(current, than: version) {
             state = .available(version)
+            if installs { install() }
         } else if asked {
             state = .upToDate
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
@@ -102,6 +107,18 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
             return "This copy of Motile wasn’t signed by its developer, so it can’t update itself. Download the new version from motile.app."
         }
         return nil
+    }
+
+    /// Installs the newest release, or restarts into it, looking for it first if it isn't known.
+    func update() {
+        switch state {
+        case .available: install()
+        case .ready: relaunch()
+        case .downloading, .installing: return
+        default:
+            installWhenFound = true
+            check(asked: true)
+        }
     }
 
     func install() {

@@ -967,6 +967,7 @@ final class AppStore {
     private func apply(servers all: [Server]) {
         let composerWasConnected = composerServer?.state == .connected
         let wereConnected = Set(self.servers.filter { $0.state == .connected }.map(\.id))
+        let wereIncompatible = Set(self.servers.filter(\.isIncompatible).map(\.id))
         let servers = all.filter { !$0.removed }
         if self.servers != servers { self.servers = servers }
         let removed = all.filter(\.removed)
@@ -991,12 +992,21 @@ final class AppStore {
             serverUpdates[server.id] = nil
         }
         showServerUpdates()
+        showIncompatible(servers.filter { $0.isIncompatible && !wereIncompatible.contains($0.id) })
         toastUnreachable(servers)
         ensureDraftProject()
         // The server has arrived; the install command has done its job.
         if showsAddServer, servers.count > addServerCount {
             showsAddServer = false
         }
+    }
+
+    /// Opens the sidebar's servers on one that can't connect until it or this client is updated,
+    /// and looks for the client's update at once.
+    private func showIncompatible(_ servers: [Server]) {
+        guard !servers.isEmpty else { return }
+        defaults.set(true, forKey: "sidebar.serversExpanded")
+        if servers.contains(where: { $0.state == .clientOutdated }) { updater.check() }
     }
 
     /// Says why a server can't be reached until it is back, once for each time it goes away.
@@ -1009,7 +1019,12 @@ final class AppStore {
             }
             guard server.state != .connecting, let error = server.error, !dismissedOutages.contains(server.id) else { continue }
             if let toast, toast.serverID != server.id, toast.failed || toast.pending { continue }
-            let unreachable = Toast(title: "Couldn't reach \(server.shortName)", description: error, failed: true, serverID: server.id)
+            let title = switch server.state {
+            case .clientOutdated: "Update the app to reach \(server.shortName)"
+            case .serverOutdated: "Update \(server.shortName) to reach it"
+            default: "Couldn't reach \(server.shortName)"
+            }
+            let unreachable = Toast(title: title, description: error, failed: true, serverID: server.id)
             if toast != unreachable { toast = unreachable }
         }
     }
@@ -1917,9 +1932,10 @@ final class AppStore {
         if servers.count != addServerCount { enrollToken = nil }
     }
 
-    /// Whether the server runs an older version than the newest release.
+    /// Whether the server runs an older version than the newest release, or one this client
+    /// can't read.
     func isOutdated(_ server: Server) -> Bool {
-        server.state == .connected && Version.isOlder(server.version, than: updater.latest)
+        server.state == .serverOutdated || server.state == .connected && Version.isOlder(server.version, than: updater.latest)
     }
 
     /// Tells the servers that update themselves of the newest release, so they install it now.

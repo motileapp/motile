@@ -24,6 +24,8 @@ val Server.stateLabel: String
         Server.State.Disconnected -> "Offline"
         Server.State.Refused -> "This server no longer accepts this ${Platform.device}"
         Server.State.Off -> offLabel
+        Server.State.ClientOutdated -> "Update the app to connect"
+        Server.State.ServerOutdated -> "Update it to connect"
     }
 
 /** "Off", and when the client last had it, once that is a while ago. */
@@ -43,6 +45,8 @@ val Server.statusLabel: String
             Server.State.Disconnected -> "Offline"
             Server.State.Refused -> "Refused"
             Server.State.Off -> offLabel
+            Server.State.ClientOutdated -> "App Outdated"
+            Server.State.ServerOutdated -> "Outdated"
         }
     }
 

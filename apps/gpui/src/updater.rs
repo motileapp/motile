@@ -71,6 +71,8 @@ pub struct Updater {
     pub state: UpdateState,
     /// The user asked and the answer isn't here yet. What the state offers stays meanwhile.
     pub checking: bool,
+    /// The user asked for the update before it was found: it installs once it is.
+    install_when_found: bool,
     cancelled: Arc<AtomicBool>,
     /// The wall clock's, which goes on while the computer sleeps.
     last_check: Option<SystemTime>,
@@ -86,6 +88,7 @@ impl Updater {
             latest: None,
             state: UpdateState::Idle,
             checking: false,
+            install_when_found: false,
             cancelled: Arc::default(),
             last_check: None,
             _timer: None,
@@ -132,7 +135,7 @@ impl Updater {
             let found = cx.background_executor().spawn(async move { latest_version() }).await;
             let _ = this.update(cx, |store, cx| {
                 let heard = found.is_some();
-                store.updater.found(found, asked);
+                store.updater.found(found, asked, cx);
                 if heard {
                     store.tell_servers_of_release();
                     store.show_server_updates(asked);
@@ -152,10 +155,11 @@ impl Updater {
         }));
     }
 
-    fn found(&mut self, version: Option<String>, asked: bool) {
+    fn found(&mut self, version: Option<String>, asked: bool, cx: &mut Context<Store>) {
         if asked {
             self.checking = false;
         }
+        let installs = std::mem::take(&mut self.install_when_found);
         let Some(version) = version else {
             if asked {
                 self.state = UpdateState::Failed("GitHub couldn’t be reached to look for a new version.".into());
@@ -165,8 +169,24 @@ impl Updater {
         self.latest = Some(version.clone());
         if is_older(self.current, Some(&version)) {
             self.state = UpdateState::Available(version);
+            if installs {
+                self.install(cx);
+            }
         } else if asked {
             self.state = UpdateState::UpToDate;
+        }
+    }
+
+    /// Installs the newest release, or restarts into it, looking for it first if it isn't known.
+    pub fn update(&mut self, cx: &mut Context<Store>) {
+        match self.state {
+            UpdateState::Available(_) => self.install(cx),
+            UpdateState::Ready(_) => relaunch(cx),
+            UpdateState::Downloading(..) | UpdateState::Installing(_) => {}
+            UpdateState::Idle | UpdateState::UpToDate | UpdateState::Failed(_) => {
+                self.install_when_found = true;
+                self.check(true, cx);
+            }
         }
     }
 

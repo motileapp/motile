@@ -1483,7 +1483,9 @@ impl Core {
     fn replace_wedged_endpoint(&mut self) {
         let linked: Vec<&Server> =
             self.servers.iter().filter(|server| !server.removed && !server.device.sometimes_off).collect();
-        let reaches = linked.iter().any(|server| matches!(server.status.state, State::Connected | State::Refused));
+        let reaches = linked.iter().any(|server| {
+            matches!(server.status.state, State::Connected | State::Refused) || server.status.state.is_outdated()
+        });
         if reaches || linked.is_empty() || self.endpoint.is_none() {
             self.reached_at = Instant::now();
             return;
@@ -3131,7 +3133,11 @@ impl Core {
                     && match status.state {
                         State::Connected => false,
                         State::Connecting => server.out_of_reach,
-                        State::Disconnected | State::Off | State::Refused => true,
+                        State::Disconnected
+                        | State::Off
+                        | State::Refused
+                        | State::ClientOutdated
+                        | State::ServerOutdated => true,
                     };
                 let reach_changed = server.out_of_reach != out_of_reach;
                 server.out_of_reach = out_of_reach;

@@ -1381,6 +1381,7 @@ extension [Server] {
     var worstTint: Color {
         let counted = filter { !$0.sometimesOff || $0.state == .refused }
         if counted.contains(where: { $0.state == .disconnected || $0.state == .refused }) { return .themeDestructive }
+        if contains(where: \.isIncompatible) { return .themeWarning }
         if counted.contains(where: { $0.state == .connecting }) { return .themePending }
         return .themeSuccess
     }
@@ -1453,6 +1454,8 @@ struct ServerLine: View {
         case .disconnected: return "Offline"
         case .refused: return "Refused"
         case .off: return server.offLabel
+        case .clientOutdated: return "App outdated"
+        case .serverOutdated: return "Outdated"
         }
     }
 }

@@ -1414,6 +1414,8 @@ fn state_label(server: &Server) -> String {
         State::Disconnected => "Offline".into(),
         State::Refused => format!("This server no longer accepts {}", crate::models::THIS_DEVICE),
         State::Off => server.off_label(),
+        State::ClientOutdated => "Update the app to connect".into(),
+        State::ServerOutdated => "Update it to connect".into(),
     }
 }
 
@@ -1476,6 +1478,11 @@ fn server_summary(server: &Server, cx: &App) -> AnyElement {
             .text_color(c.muted_foreground)
             .child(format!("It no longer accepts {}", crate::models::THIS_DEVICE))
     });
+    let incompatible = server
+        .error
+        .clone()
+        .filter(|_| server.is_incompatible())
+        .map(|error| div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(error));
     let machine = server.machine.as_ref().map(|machine| {
         let mark = |symbol| icons::symbol(symbol, FACT_MARK).text_color(c.muted_foreground);
         let os = machine.mark.map_or("monitor", crate::sidebar::mark_symbol);
@@ -1520,6 +1527,7 @@ fn server_summary(server: &Server, cx: &App) -> AnyElement {
                 .gap(px(5.))
                 .child(title)
                 .children(refused)
+                .children(incompatible)
                 .children(machine)
                 .children(programs)
                 .when_some(server.sync.as_ref(), |column, sync| column.child(sync_line(sync, cx))),

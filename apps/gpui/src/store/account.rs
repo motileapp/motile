@@ -55,6 +55,8 @@ impl Store {
         let composer_was_connected = self.composer_server(&ComposerScope::Main).is_some_and(Server::connected);
         let were_connected: std::collections::HashSet<String> =
             self.servers.iter().filter(|server| server.connected()).map(|server| server.id.clone()).collect();
+        let were_incompatible: std::collections::HashSet<String> =
+            self.servers.iter().filter(|server| server.is_incompatible()).map(|server| server.id.clone()).collect();
         self.servers = servers;
         self.toast_outages();
         let connected: Vec<String> = self
@@ -93,10 +95,29 @@ impl Store {
             }
         }
         self.show_server_updates(false);
+        self.show_incompatible(&were_incompatible, cx);
         self.ensure_draft_project();
         // The server has arrived; the install command has done its job.
         if self.shows_add_server && self.servers.len() > self.add_server_count {
             self.shows_add_server = false;
+        }
+    }
+
+    /// Opens the sidebar's servers on one that newly can't connect until it or this client is
+    /// updated, and looks for the client's update at once.
+    fn show_incompatible(&mut self, were_incompatible: &std::collections::HashSet<String>, cx: &mut Context<Self>) {
+        let newly: Vec<State> = self
+            .servers
+            .iter()
+            .filter(|server| !server.removed && server.is_incompatible() && !were_incompatible.contains(&server.id))
+            .map(|server| server.state)
+            .collect();
+        if newly.is_empty() {
+            return;
+        }
+        self.prefs.set("sidebar.serversExpanded", true);
+        if newly.contains(&State::ClientOutdated) {
+            self.updater.check(false, cx);
         }
     }
 
@@ -208,9 +229,11 @@ impl Store {
         }
     }
 
-    /// Whether the server runs an older version than the newest release.
+    /// Whether the server runs an older version than the newest release, or one this client
+    /// can't read.
     pub fn is_outdated(&self, server: &Server) -> bool {
-        server.connected() && is_older(&server.version, self.updater.latest.as_deref())
+        server.state == State::ServerOutdated
+            || server.connected() && is_older(&server.version, self.updater.latest.as_deref())
     }
 
     /// Whether the server is out of reach on an older version, which another server of the account

@@ -76,6 +76,12 @@ struct ToastView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// The server the toast says can't connect until it or this client is updated.
+    private var incompatible: Server? {
+        guard let server = toast.serverID.flatMap({ store.server($0) }), server.isIncompatible else { return nil }
+        return server
+    }
+
     /// What git or a project add did.
     private var content: some View {
         let url = toast.url.flatMap { URL(string: $0) }
@@ -83,6 +89,9 @@ struct ToastView: View {
             Group {
                 if toast.pending {
                     Spinner(size: .md)
+                } else if incompatible != nil {
+                    Image(.triangleAlert, size: .md)
+                        .foregroundStyle(Color.themeWarning)
                 } else {
                     Image(toast.failed ? .circleAlert : .circleCheck, size: .md)
                         .foregroundStyle(toast.failed ? Color.themeDestructive : Color.themeSuccess)
@@ -92,16 +101,16 @@ struct ToastView: View {
             VStack(alignment: .leading, spacing: Self.titleSpacing) {
                 Text(toast.title)
                     .font(.ui(.sm, weight: .medium))
-                    .foregroundStyle(Color.themeForeground)
+                    .foregroundStyle(incompatible == nil ? Color.themeForeground : Color.themeWarning)
                     .frame(minHeight: Self.titleHeight)
                 if let description = toast.description {
-                    if toast.failed {
+                    if toast.failed, incompatible == nil {
                         output(description)
                     } else {
                         Text(description)
                             .font(.ui(.xs))
                             .foregroundStyle(Color.themeMutedForeground)
-                            .lineLimit(2)
+                            .lineLimit(incompatible == nil ? 2 : nil)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -136,6 +145,10 @@ struct ToastView: View {
         }
         if toast.projectID != nil {
             actions.append(("Open project", true, { store.openToastProject() }))
+        }
+        if let server = incompatible {
+            let app = server.state == .clientOutdated
+            actions.append((app ? "Update App" : "Update", true, { app ? store.updater.update() : store.update(server) }))
         }
         return actions
     }

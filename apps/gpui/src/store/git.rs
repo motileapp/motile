@@ -579,10 +579,15 @@ impl Store {
                 continue;
             }
             let serial = toast.as_ref().map_or(0, |toast| toast.serial);
+            let title = match server.state {
+                State::ClientOutdated => format!("Update the app to reach {}", server.short_name),
+                State::ServerOutdated => format!("Update {} to reach it", server.short_name),
+                _ => format!("Couldn't reach {}", server.short_name),
+            };
             let outage = Toast {
                 server_id: Some(server.id.clone()),
                 serial: if own { serial } else { serial + 1 },
-                ..Toast::failure(format!("Couldn't reach {}", server.short_name), error)
+                ..Toast::failure(title, error)
             };
             if toast.as_ref() != Some(&outage) {
                 toast = Some(outage);

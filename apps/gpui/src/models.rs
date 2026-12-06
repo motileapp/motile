@@ -353,12 +353,18 @@ impl Server {
         self.state == State::Connected
     }
 
+    /// It and this client can't read each other until one of them is updated.
+    pub fn is_incompatible(&self) -> bool {
+        self.state.is_outdated()
+    }
+
     /// The colour of the server's state while it isn't connected.
     pub fn state_tint(&self, c: &crate::theme::Colors) -> Option<gpui_kit::Hsla> {
         match self.state {
             State::Connected => None,
             State::Connecting => Some(c.pending),
             State::Disconnected | State::Refused => Some(c.destructive),
+            State::ClientOutdated | State::ServerOutdated => Some(c.warning),
             State::Off => Some(c.muted_foreground),
         }
     }
@@ -380,6 +386,8 @@ impl Server {
             State::Disconnected => "Offline".into(),
             State::Refused => "Refused".into(),
             State::Off => self.off_label(),
+            State::ClientOutdated => "App Outdated".into(),
+            State::ServerOutdated => "Outdated".into(),
         }
     }
 

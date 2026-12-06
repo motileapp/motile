@@ -156,6 +156,10 @@ struct ServerUpdateStatus<Otherwise: View>: View {
             ActionButton("Update", help: updateHelp, variant: variant, size: size, margin: margin) {
                 store.update(server)
             }
+        } else if server.state == .clientOutdated {
+            ActionButton("Update App", help: server.error, variant: variant, size: size, margin: margin) {
+                store.updater.update()
+            }
         } else {
             otherwise()
         }

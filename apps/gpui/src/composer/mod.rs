@@ -398,6 +398,12 @@ impl Composer {
         if thread.is_some_and(|thread| thread.section == Section::Snoozed) {
             return "Message to wake it".into();
         }
+        if server.state == State::ClientOutdated {
+            return format!("Update the app to reach {}", server.short_name);
+        }
+        if server.state == State::ServerOutdated {
+            return format!("Update {} to continue", server.short_name);
+        }
         if !server.connected() {
             return format!("Waiting for {}", server.short_name);
         }

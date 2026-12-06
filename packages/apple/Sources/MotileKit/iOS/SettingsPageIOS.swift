@@ -705,11 +705,14 @@ private struct ServerSettingsPage: View {
                 } footer: {
                     Text(Server.availabilityCaption)
                 }
-                if store.isOutdated(server) || store.serverUpdate(of: server) != nil || store.canQueueUpdate(server) || store.hasQueuedUpdate(server) {
+                if store.isOutdated(server) || server.state == .clientOutdated || store.serverUpdate(of: server) != nil
+                    || store.canQueueUpdate(server) || store.hasQueuedUpdate(server) {
                     Section {
                         LabeledContent(updateLabel(server)) {
                             ServerUpdateStatus(server: server, variant: .secondary, size: .regular) { EmptyView() }
                         }
+                    } footer: {
+                        if server.isIncompatible, let error = server.error { Text(error) }
                     }
                 }
                 Section {
@@ -736,6 +739,8 @@ private struct ServerSettingsPage: View {
     private func updateLabel(_ server: Server) -> String {
         if store.serverUpdate(of: server) != nil { return "Updating" }
         if store.hasQueuedUpdate(server) { return "Updates when back" }
+        if server.state == .clientOutdated { return "App outdated" }
+        if server.state == .serverOutdated { return "Update needed" }
         return "Update available"
     }
 }

@@ -3,7 +3,9 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use motile_core::link::State;
 use motile_protocol::alerts::AlertKind;
+use motile_protocol::wire::RestartWhen;
 
 use crate::store::{AlertToast, Store, Toast};
 use crate::theme::{Colors, ControlSize, IconSize, Layer, Radius, Surface, TextSize, colors};
@@ -143,16 +145,32 @@ pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoEl
     let next = store.clone();
     let view = store.clone();
     let open = store.clone();
+    let updates = store.clone();
     let url = toast.url.clone();
     let next_label = toast.next_label();
     let opens_project = toast.project_id.is_some();
-    let count = [url.is_some(), next_label.is_some(), opens_project].into_iter().filter(|shown| *shown).count();
+    let incompatible =
+        store.read(cx).server(toast.server_id.as_deref()).filter(|server| server.is_incompatible()).cloned();
+    let count = [url.is_some(), next_label.is_some(), opens_project, incompatible.is_some()]
+        .into_iter()
+        .filter(|shown| *shown)
+        .count();
     let next_index = usize::from(url.is_some());
     let project_index = next_index + usize::from(next_label.is_some());
-    let (symbol, symbol_color) =
-        if toast.failed { ("circle-alert", c.destructive) } else { ("circle-check", c.success) };
+    let update_index = project_index + usize::from(opens_project);
+    let title_color = if incompatible.is_some() { c.warning } else { c.foreground };
+    let (symbol, symbol_color) = if incompatible.is_some() {
+        ("triangle-alert", c.warning)
+    } else if toast.failed {
+        ("circle-alert", c.destructive)
+    } else {
+        ("circle-check", c.success)
+    };
     let description = toast.description.clone().map(|description| {
         let text = RichText::new(SharedString::from(format!("toast-{}", toast.serial)), description);
+        if incompatible.is_some() {
+            return div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(text);
+        }
         if !toast.failed {
             return div().text_size(TextSize::Xs).text_color(c.muted_foreground).line_clamp(2).child(text);
         }
@@ -205,7 +223,7 @@ pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoEl
                         .items_center()
                         .text_size(TextSize::Sm)
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(c.foreground)
+                        .text_color(title_color)
                         .child(toast.title.clone()),
                 )
                 .children(description)
@@ -252,6 +270,25 @@ pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoEl
                                         .on_click(move |_, _, cx| {
                                             open.update(cx, |store, cx| {
                                                 store.open_toast_project(cx);
+                                                cx.notify();
+                                            })
+                                        }),
+                                )
+                            })
+                            .when_some(incompatible, |row, server| {
+                                let app = server.state == State::ClientOutdated;
+                                row.child(
+                                    ActionButton::new("toast-update", if app { "Update App" } else { "Update" })
+                                        .primary()
+                                        .surface(Surface::Popover)
+                                        .margin(sharing(BUTTON_GAP, update_index, count))
+                                        .on_click(move |_, _, cx| {
+                                            updates.update(cx, |store, cx| {
+                                                if app {
+                                                    store.updater.update(cx);
+                                                } else {
+                                                    store.update_server(&server, RestartWhen::Idle);
+                                                }
                                                 cx.notify();
                                             })
                                         }),
