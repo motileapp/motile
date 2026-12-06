@@ -258,7 +258,7 @@ extension PlatformImage {
         #else
         let format = UIGraphicsImageRendererFormat.preferred()
         return UIGraphicsImageRenderer(size: size, format: format).image {
-            AntigravityLogo.draw(in: $0.cgContext, side: side, scale: format.scale)
+            AntigravityLogo.draw(in: $0.cgContext, side: side)
         }
         #endif
     }

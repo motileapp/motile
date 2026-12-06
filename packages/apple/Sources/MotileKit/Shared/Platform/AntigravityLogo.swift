@@ -33,8 +33,9 @@ enum AntigravityLogo {
     private static let paths = shapes.map { SVGPath.path($0.path) }
 
     /// Draws it in a square `side` wide, as far from the edges as the other logos, in a context
-    /// whose y goes down and whose shadows are measured in pixels over `scale`: points on iOS.
-    static func draw(in context: CGContext, side: CGFloat, scale shadowScale: CGFloat = 1) {
+    /// whose y goes down. Shadows are measured in points, so the context's own scale is taken out of them.
+    static func draw(in context: CGContext, side: CGFloat) {
+        let pixelsPerPoint = hypot(context.userSpaceToDeviceSpaceTransform.a, context.userSpaceToDeviceSpaceTransform.b)
         let scale = side / 24 * (22 / 24)
         context.saveGState()
         defer { context.restoreGState() }
@@ -46,13 +47,13 @@ enum AntigravityLogo {
         // A shadow blurs as a Gaussian of half its blur: each shape is drawn out of
         // sight and only its shadow falls inside.
         let toPixels = context.userSpaceToDeviceSpaceTransform
-        let pixels = hypot(toPixels.a, toPixels.b) / shadowScale
+        let points = hypot(toPixels.a, toPixels.b) / pixelsPerPoint
         let away: CGFloat = 1000
         for (shape, path) in zip(shapes, paths) {
             let color = shape.color.cgColor
             context.saveGState()
             context.clip(to: shape.region)
-            context.setShadow(offset: CGSize(width: away * pixels, height: 0), blur: shape.blur * 2 * pixels, color: color)
+            context.setShadow(offset: CGSize(width: away * points, height: 0), blur: shape.blur * 2 * points, color: color)
             context.translateBy(x: -away, y: 0)
             context.setFillColor(color)
             context.addPath(path)

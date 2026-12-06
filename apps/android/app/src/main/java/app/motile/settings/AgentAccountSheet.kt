@@ -47,7 +47,7 @@ import kotlinx.coroutines.delay
 import java.util.UUID
 
 /** An account the settings add or change, on its server. */
-data class EditedAccount(val server: Server, val account: AgentAccount) {
+data class EditedAccount(val server: Server, val account: AgentAccount, val signsIn: Boolean = false) {
     val id: String get() = "${server.id}/${account.id}"
 }
 
@@ -62,7 +62,7 @@ private class EditedVariable(variable: AgentAccount.Variable) {
  * variables its agent is given, with the way to sign it in.
  */
 @Composable
-fun AgentAccountSheet(server: Server, initial: AgentAccount) {
+fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boolean = false) {
     val store = LocalStore.current
     val close = LocalCloseModal.current
     var account by remember { mutableStateOf(initial) }
@@ -117,6 +117,10 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount) {
     fun startSignIn() {
         val starting = edited
         signIn.start(starting, server, store) { saved(starting, it) }
+    }
+
+    LaunchedEffect(Unit) {
+        if (startsSignIn && signsInHere && signIn.step == AccountSignIn.Step.Idle) startSignIn()
     }
 
     fun finishSignIn() {

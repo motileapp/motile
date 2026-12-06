@@ -860,7 +860,7 @@ impl SettingsPage {
         }
         let installed: Vec<Agent> = AGENTS.into_iter().filter(|agent| server.agents.contains_key(agent)).collect();
         let first = installed.first().copied().unwrap_or(Agent::Claude);
-        let add = self.edit_account(server, new_account(first), cx);
+        let add = self.edit_account(server, new_account(first), false, cx);
         let button = large(("add-account", index), "Add Account")
             .symbol("plus")
             .disabled(installed.is_empty())
@@ -870,15 +870,24 @@ impl SettingsPage {
         let accounts =
             server.agent_accounts.iter().filter(|account| installed.contains(&account.agent) && account.pin.is_none());
         for (place, account) in accounts.enumerate() {
-            let edit = self.edit_account(server, account.clone(), cx);
+            let edit = self.edit_account(server, account.clone(), false, cx);
+            let sign_in_label = account.sign_in_label();
+            let start_sign_in = self.edit_account(server, account.clone(), true, cx);
+            let sign_in = account.needs_sign_in().then(|| {
+                let start = start_sign_in.clone();
+                large(("account-sign-in", index * 1000 + place), "Sign In").on_click(move |_, window, cx| start(window, cx))
+            });
             let is_default = server.is_default_account(account);
             let make_default = (!is_default).then(|| self.make_default(server, account));
             let remove = Self::ask_removal(&page, Removal::Account(Box::new((account.clone(), server.clone()))));
             let editable = !account.gateway;
             let menu = (editable || make_default.is_some()).then(|| {
                 more(("account-menu", index * 1000 + place), "What to do with the account", move |_, _| {
-                    let (edit, remove) = (edit.clone(), remove.clone());
+                    let (edit, remove, start_sign_in) = (edit.clone(), remove.clone(), start_sign_in.clone());
                     Menu::new()
+                        .when_some(sign_in_label, |menu, label| {
+                            menu.symbol_item(label, "circle-user", move |window, cx| start_sign_in(window, cx))
+                        })
                         .when(editable, |menu| menu.symbol_item("Edit", "pencil", move |window, cx| edit(window, cx)))
                         .when_some(make_default.clone(), |menu, make_default| {
                             menu.symbol_item("Make Default", "circle-check", move |window, cx| make_default(window, cx))
@@ -896,7 +905,18 @@ impl SettingsPage {
                 proxied_label(account.settings_title(), Some(description), account.gateway, cx),
             ];
             rows.push(divider_on(Surface::Card, cx).into_any_element());
-            rows.push(row(leading, menu.into_iter().map(IntoElement::into_any_element).collect()).into_any_element());
+            let trailing = match (sign_in, menu) {
+                (Some(sign_in), Some(menu)) => div()
+                    .flex()
+                    .items_center()
+                    .child(sign_in.margin(beside(0., HALF_GAP)))
+                    .child(menu.margin(beside(HALF_GAP, 0.)))
+                    .into_any_element(),
+                (Some(sign_in), None) => sign_in.into_any_element(),
+                (None, Some(menu)) => menu.into_any_element(),
+                (None, None) => div().into_any_element(),
+            };
+            rows.push(row(leading, vec![trailing]).into_any_element());
         }
         rows
     }
@@ -907,13 +927,13 @@ impl SettingsPage {
     }
 
     /// Opens the sheet that adds or changes the account on the server.
-    fn edit_account(&self, server: &Server, account: AgentAccount, cx: &mut Context<Self>) -> Run {
+    fn edit_account(&self, server: &Server, account: AgentAccount, signs_in: bool, cx: &mut Context<Self>) -> Run {
         let (page, store, server) = (cx.weak_entity(), self.store.clone(), server.clone());
         Rc::new(move |window, cx| {
             let (store, server, account) = (store.clone(), server.clone(), account.clone());
             let _ = page.update(cx, |page, cx| {
                 let closing = cx.weak_entity();
-                page.account = Some(cx.new(|cx| AccountSheet::new(store, server, account, closing, window, cx)));
+                page.account = Some(cx.new(|cx| AccountSheet::new(store, server, account, signs_in, closing, window, cx)));
                 cx.notify();
             });
         })
