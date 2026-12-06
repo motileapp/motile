@@ -100,6 +100,13 @@ extension Theme {
     static let markupInk = tone(0x1c1d22, 0x1c1d22)
     static let claude = tone(0xd97757, 0xd97757)
     static let openai = tone(0x22242b, 0xd0d2d9)
+    static let antigravity = tone(0x3186ff, 0x3186ff)
+    static let antigravityYellow = tone(0xffe432, 0xffe432)
+    static let antigravityLemon = tone(0xffee48, 0xffee48)
+    static let antigravityAmber = tone(0xfbbc04, 0xfbbc04)
+    static let antigravityRed = tone(0xfc413d, 0xfc413d)
+    static let antigravityGreen = tone(0x00b95c, 0x00b95c)
+    static let antigravityPeriwinkle = tone(0x749bff, 0x749bff)
     static let googleBlue = tone(0x4285f4, 0x4285f4)
     static let googleRed = tone(0xea4335, 0xea4335)
     static let googleYellow = tone(0xfbbc05, 0xfbbc05)
@@ -236,6 +243,13 @@ extension Theme {
         case "markup-ink": markupInk
         case "claude": claude
         case "openai": openai
+        case "antigravity": antigravity
+        case "antigravity-yellow": antigravityYellow
+        case "antigravity-lemon": antigravityLemon
+        case "antigravity-amber": antigravityAmber
+        case "antigravity-red": antigravityRed
+        case "antigravity-green": antigravityGreen
+        case "antigravity-periwinkle": antigravityPeriwinkle
         case "google-blue": googleBlue
         case "google-red": googleRed
         case "google-yellow": googleYellow
@@ -372,6 +386,13 @@ extension Color {
     static let themeMarkupInk = Color(platform: Theme.markupInk)
     static let themeClaude = Color(platform: Theme.claude)
     static let themeOpenai = Color(platform: Theme.openai)
+    static let themeAntigravity = Color(platform: Theme.antigravity)
+    static let themeAntigravityYellow = Color(platform: Theme.antigravityYellow)
+    static let themeAntigravityLemon = Color(platform: Theme.antigravityLemon)
+    static let themeAntigravityAmber = Color(platform: Theme.antigravityAmber)
+    static let themeAntigravityRed = Color(platform: Theme.antigravityRed)
+    static let themeAntigravityGreen = Color(platform: Theme.antigravityGreen)
+    static let themeAntigravityPeriwinkle = Color(platform: Theme.antigravityPeriwinkle)
     static let themeGoogleBlue = Color(platform: Theme.googleBlue)
     static let themeGoogleRed = Color(platform: Theme.googleRed)
     static let themeGoogleYellow = Color(platform: Theme.googleYellow)

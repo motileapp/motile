@@ -1,7 +1,7 @@
 //! Signing an agent's account in, as the Mac app's `AccountSignIn` and `SignInSteps` do: its server
-//! runs the CLI's sign-in and the user signs in on the page it links to. Claude Code's page shows
-//! a code to paste here; Codex's takes the code shown here, and the sign-in finishes by itself once
-//! it was entered. Signing in saves the account too.
+//! runs the CLI's sign-in and the user signs in on the page it links to. Claude Code's and
+//! Antigravity's pages show a code to paste here; Codex's takes the code shown here, and the sign-in
+//! finishes by itself once it was entered. Signing in saves the account too.
 
 use std::rc::Rc;
 
@@ -82,7 +82,11 @@ impl AccountSignIn {
 
     /// Whose page a sign-in of the agent opens.
     pub fn page(agent: Agent) -> &'static str {
-        if agent == Agent::Claude { "Claude's sign-in page" } else { "OpenAI's sign-in page" }
+        match agent {
+            Agent::Claude => "Claude's sign-in page",
+            Agent::Codex => "OpenAI's sign-in page",
+            Agent::Antigravity => "Google's sign-in page",
+        }
     }
 
     pub fn signed_in_as(&self) -> Option<String> {

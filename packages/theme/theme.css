@@ -112,6 +112,13 @@
   --color-markup-ink: var(--markup-ink);
   --color-claude: var(--claude);
   --color-openai: var(--openai);
+  --color-antigravity: var(--antigravity);
+  --color-antigravity-yellow: var(--antigravity-yellow);
+  --color-antigravity-lemon: var(--antigravity-lemon);
+  --color-antigravity-amber: var(--antigravity-amber);
+  --color-antigravity-red: var(--antigravity-red);
+  --color-antigravity-green: var(--antigravity-green);
+  --color-antigravity-periwinkle: var(--antigravity-periwinkle);
   --color-google-blue: var(--google-blue);
   --color-google-red: var(--google-red);
   --color-google-yellow: var(--google-yellow);

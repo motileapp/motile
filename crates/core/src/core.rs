@@ -2045,7 +2045,7 @@ impl Core {
                 .info
                 .iter()
                 .flat_map(|info| &info.models)
-                .filter_map(|model| Some((model.id.clone(), short_model_name(&model.name)?.to_string())))
+                .filter_map(|model| Some((model.id.clone(), short_model_name(&model.name)?)))
                 .collect(),
             roomier_accounts: server
                 .info

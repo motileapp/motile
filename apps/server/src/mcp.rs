@@ -500,7 +500,7 @@ pub struct StartAgent {
     /// `agent` is given. With a gateway, Gateway places the agent on whichever of the gateway's
     /// accounts has room, and you can pin it to one of them instead when you'd rather choose.
     pub account: Option<String>,
-    /// "claude" or "codex": that agent's default account, or yours when you are that agent.
+    /// "claude", "codex" or "antigravity": that agent's default account, or yours when you are that agent.
     pub agent: Option<String>,
     /// A model the account offers. Yours when it runs your agent, and the account's default
     /// otherwise.
@@ -636,7 +636,7 @@ pub struct CreateThread {
     /// The account it runs on, by its name or id from list_accounts. Yours when neither this nor
     /// `agent` is given.
     pub account: Option<String>,
-    /// "claude" or "codex": that agent's default account, or yours when you are that agent.
+    /// "claude", "codex" or "antigravity": that agent's default account, or yours when you are that agent.
     pub agent: Option<String>,
     /// A model the account offers. Yours when it runs your agent, and the account's default
     /// otherwise.
@@ -897,10 +897,7 @@ fn end_name(end: &HandoffEnd) -> String {
 }
 
 fn agent_name(agent: Agent) -> &'static str {
-    match agent {
-        Agent::Claude => "Claude Code",
-        Agent::Codex => "Codex",
-    }
+    crate::agent_accounts::agent_name(agent)
 }
 
 #[cfg(test)]

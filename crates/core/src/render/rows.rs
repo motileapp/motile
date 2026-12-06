@@ -75,6 +75,7 @@ pub enum MessageAvatar {
     None,
     Claude,
     Codex,
+    Antigravity,
     Server,
 }
 
@@ -83,6 +84,7 @@ impl MessageAvatar {
         match by {
             Actor::Agent { agent: Agent::Claude, .. } => Self::Claude,
             Actor::Agent { agent: Agent::Codex, .. } => Self::Codex,
+            Actor::Agent { agent: Agent::Antigravity, .. } => Self::Antigravity,
             Actor::Server { .. } => Self::Server,
             Actor::User { .. } | Actor::Unknown => Self::None,
         }
@@ -591,14 +593,11 @@ const GATEWAY_ACCOUNT: &str = "Gateway";
 
 impl HandoffLabel {
     fn new(end: &HandoffEnd) -> Self {
-        let agent_name = match end.agent {
-            Agent::Claude => "Claude Code",
-            Agent::Codex => "Codex",
-        };
+        let agent_name = crate::usage::agent_name(end.agent);
         let label = match (&end.name, &end.model) {
-            (Some(name), _) => short_model_name(name).unwrap_or(name),
-            (None, Some(model)) => model,
-            (None, None) => agent_name,
+            (Some(name), _) => short_model_name(name).unwrap_or_else(|| name.clone()),
+            (None, Some(model)) => model.clone(),
+            (None, None) => agent_name.to_string(),
         };
         let before_gateway_mark = !end.gateway && end.account.as_deref() == Some(GATEWAY_ACCOUNT);
         let account = end.account.clone().filter(|_| !before_gateway_mark);
@@ -612,9 +611,13 @@ impl HandoffLabel {
     }
 }
 
-/// A model's name without its maker: "Opus 5.5" for "Claude Opus 5.5", "6.1-Sol" for "GPT-6.1-Sol".
-pub fn short_model_name(name: &str) -> Option<&str> {
-    name.strip_prefix("Claude ").or_else(|| name.strip_prefix("GPT-"))
+/// A model's name without its maker: "Opus 5.5" for "Claude Opus 5.5", "6.1-Sol" for "GPT-6.1-Sol",
+/// "4 Neon" for "Gemini 4 Neon". Antigravity's "Orchestrator (Neon)" is "Orchestrator: Neon".
+pub fn short_model_name(name: &str) -> Option<String> {
+    if let Some(model) = name.strip_prefix("Orchestrator (").and_then(|rest| rest.strip_suffix(')')) {
+        return Some(format!("Orchestrator: {model}"));
+    }
+    ["Claude ", "GPT-", "Gemini "].iter().find_map(|maker| name.strip_prefix(maker)).map(String::from)
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
@@ -2219,6 +2222,16 @@ fn answered(input: &Value, output: Option<&str>) -> Vec<Answered> {
 mod tests {
     use super::*;
     use motile_protocol::wire::{AgentNotice, NoticeEvent};
+
+    #[test]
+    fn a_models_short_name_leaves_its_maker_out() {
+        let short = |name| short_model_name(name);
+        assert_eq!(short("Claude Opus 5.5").as_deref(), Some("Opus 5.5"));
+        assert_eq!(short("GPT-6.1-Sol").as_deref(), Some("6.1-Sol"));
+        assert_eq!(short("Gemini 4 Neon").as_deref(), Some("4 Neon"));
+        assert_eq!(short("Orchestrator (Carbon)").as_deref(), Some("Orchestrator: Carbon"));
+        assert_eq!(short("Haiku"), None);
+    }
 
     fn item(id: &str, seq: u64, kind: ItemKind) -> Item {
         Item {

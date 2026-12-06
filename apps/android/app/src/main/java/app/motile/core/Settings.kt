@@ -79,7 +79,7 @@ data class SettingsEntry(
             SettingsEntry("toasts", NotificationsText.toastsTitle, SettingsSection.Notifications, "toast alerts banner inside"),
             SettingsEntry("alert-choices", NotificationsText.choices, SettingsSection.Notifications, "finishes fails approval question plan usage limit alerts"),
             SettingsEntry("live-activities", NotificationsText.live, SettingsSection.Notifications, "live update notification shade working agents widget"),
-            SettingsEntry("agent-accounts", "Provider Accounts", SettingsSection.Accounts, "agents claude codex sign in account folder subscription plan api key router"),
+            SettingsEntry("agent-accounts", "Provider Accounts", SettingsSection.Accounts, "agents claude codex antigravity gemini sign in account folder subscription plan api key router"),
             SettingsEntry("servers", "Servers", SettingsSection.Servers, "add remove unlink unlinked delete copies machine agents connected"),
             SettingsEntry("links", "Connect Servers", SettingsSection.Servers, "link linked servers canvas command commands agents other server move"),
             SettingsEntry("backup", "Backup", SettingsSection.Servers, "s3 bucket r2 b2 minio storage sync media restore"),

@@ -3011,7 +3011,7 @@ class AppStore(private val context: Context) {
             val project = project(draft?.projectID)
             val model = composerModel
             if (draft == null || project == null || model == null) {
-                errorMessage = "No agent is installed. Install Claude Code or Codex on your server and try again."
+                errorMessage = "No agent is installed. Install Claude Code, Codex or Antigravity on your server and try again."
                 return
             }
             val settings = buildMap<String, Any?> {

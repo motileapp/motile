@@ -31,9 +31,12 @@ enum Symbol: String {
     case chevronLeft = "\u{e06e}"
     case chevronRight = "\u{e06f}"
     case chevronUp = "\u{e070}"
-    /// Claude's, OpenAI's and GitHub's logos, which Lucide doesn't have.
+    /// Claude's, OpenAI's, Antigravity's and GitHub's logos, which Lucide doesn't have. Antigravity's
+    /// is in its own colours, which nothing tints; its mark is its "A" in one colour.
     case claude = "claude"
     case openAI = "openAI"
+    case antigravity = "antigravity"
+    case antigravityMark = "antigravityMark"
     case github = "github"
     case circle = "\u{e076}"
     case circleAlert = "\u{e077}"
@@ -204,6 +207,8 @@ enum Symbol: String {
 
     /// An arrow that goes round, which turns in place of the spinner while it waits.
     var turns: Bool { self == .refreshCw || self == .rotateCw }
+
+    var colored: Bool { self == .antigravity }
 }
 
 extension PlatformImage {
@@ -237,9 +242,25 @@ extension PlatformImage {
         symbolLock.lock()
         defer { symbolLock.unlock() }
         if let made = symbols[key] { return made }
-        let made = drawn(symbol, side: side, trimmed: trimmed)
+        let made = symbol == .antigravity ? antigravity(side: side) : drawn(symbol, side: side, trimmed: trimmed)
         symbols[key] = made
         return made
+    }
+
+    private static func antigravity(side: CGFloat) -> PlatformImage {
+        let size = CGSize(width: side, height: side)
+        #if os(macOS)
+        return NSImage(size: size, flipped: true) { _ in
+            guard let context = NSGraphicsContext.current?.cgContext else { return false }
+            AntigravityLogo.draw(in: context, side: side)
+            return true
+        }
+        #else
+        let format = UIGraphicsImageRendererFormat.preferred()
+        return UIGraphicsImageRenderer(size: size, format: format).image {
+            AntigravityLogo.draw(in: $0.cgContext, side: side, scale: format.scale)
+        }
+        #endif
     }
 
     /// The symbol's outline in a square exactly `side` points wide, with the origin at the bottom
@@ -341,6 +362,7 @@ extension PlatformImage {
         switch symbol {
         case .claude: logo(claudeLogo, side: side, share: 22 / 24)
         case .openAI: logo(openAILogo, side: side, share: 22 / 24)
+        case .antigravityMark: logo(AntigravityLogo.outlineData, side: side, share: 22 / 24)
         case .github: logo(githubLogo, side: side, share: 20 / 24)
         case .linear: logo(linearLogo, side: side, share: 0.88)
         case .macOS: logo(appleLogo, side: side, share: 20 / 24)
@@ -399,11 +421,11 @@ extension PlatformImage {
 extension Image {
     /// The symbol in the colour of the text around it.
     init(_ symbol: Symbol, size: IconSize, trimmed: Bool = false) {
-        self = Image(platform: .symbol(symbol, size: size, trimmed: trimmed)).renderingMode(.template)
+        self = Image(platform: .symbol(symbol, size: size, trimmed: trimmed)).renderingMode(symbol.colored ? .original : .template)
     }
 
     init(_ symbol: Symbol, side: CGFloat) {
-        self = Image(platform: .symbol(symbol, side: side)).renderingMode(.template)
+        self = Image(platform: .symbol(symbol, side: side)).renderingMode(symbol.colored ? .original : .template)
     }
 }
 

@@ -14,22 +14,24 @@ pub fn agent_color(agent: Agent, c: &Colors) -> Hsla {
     match agent {
         Agent::Claude => c.claude,
         Agent::Codex => c.openai,
+        Agent::Antigravity => c.antigravity,
     }
 }
 
-/// An agent's logo, in its colour. Each logo's asset draws it as large as Lucide's icons look, a
-/// share of its square.
-pub fn agent_icon(agent: Agent, size: IconSize, cx: &App) -> Svg {
+/// An agent's logo: Claude's and Codex's in their colour, Antigravity's in its own colours. Each
+/// logo's asset draws it as large as Lucide's icons look, a share of its square.
+pub fn agent_icon(agent: Agent, size: IconSize, cx: &App) -> AnyElement {
     agent_icon_side(agent, size.side(), cx)
 }
 
 /// The same in a square exactly `side` points wide, for one sized from what is around it.
-pub fn agent_icon_side(agent: Agent, side: f32, cx: &App) -> Svg {
+pub fn agent_icon_side(agent: Agent, side: f32, cx: &App) -> AnyElement {
     let path = match agent {
         Agent::Claude => "icons/claude.svg",
         Agent::Codex => "icons/openai.svg",
+        Agent::Antigravity => return img("icons/antigravity.svg").size(px(side)).flex_shrink_0().into_any_element(),
     };
-    svg().path(path).size(px(side)).flex_shrink_0().text_color(agent_color(agent, colors(cx)))
+    svg().path(path).size(px(side)).flex_shrink_0().text_color(agent_color(agent, colors(cx))).into_any_element()
 }
 
 pub fn github_mark(size: IconSize, cx: &App) -> Svg {

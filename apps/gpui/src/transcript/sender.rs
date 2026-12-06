@@ -79,10 +79,7 @@ impl RenderOnce for SenderAvatar {
             window.refresh();
         });
         let (icon, tip) = match agent_of(self.avatar) {
-            Some(agent) => (
-                logos::agent_icon(agent, IconSize::Lg, cx).into_any_element(),
-                format!("Sent by {}", agent_name(agent)),
-            ),
+            Some(agent) => (logos::agent_icon(agent, IconSize::Lg, cx), format!("Sent by {}", agent_name(agent))),
             None => (
                 icons::symbol("server", IconSize::Lg).text_color(c.foreground).into_any_element(),
                 "Sent by your server".to_string(),
@@ -134,6 +131,7 @@ fn agent_of(avatar: MessageAvatar) -> Option<Agent> {
     match avatar {
         MessageAvatar::Claude => Some(Agent::Claude),
         MessageAvatar::Codex => Some(Agent::Codex),
+        MessageAvatar::Antigravity => Some(Agent::Antigravity),
         MessageAvatar::None | MessageAvatar::Server => None,
     }
 }
@@ -188,7 +186,7 @@ fn agent_lines(
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(model_line(label, mark, logos::agent_icon(agent, ICON, cx).into_any_element(), cx))
+            .child(model_line(label, mark, logos::agent_icon(agent, ICON, cx), cx))
             .when(!sender.server.is_empty(), |lines| {
                 lines.child(line(sender.server.clone(), icons::symbol("server", ICON).into_any_element(), cx))
             })

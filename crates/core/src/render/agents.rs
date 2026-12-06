@@ -257,7 +257,7 @@ pub fn starting(item: &Item, call: &ToolCall, threads: &HashMap<String, ThreadSt
         agent: runs_on.map(|on| on.agent),
         model: runs_on
             .and_then(|on| on.model.as_deref())
-            .map(|model| short_model_name(model).unwrap_or(model).to_string()),
+            .map(|model| short_model_name(model).unwrap_or_else(|| model.to_string())),
         account: runs_on.and_then(|on| on.account.clone()),
         gateway: runs_on.is_some_and(|on| on.gateway),
         pinned: runs_on.is_some_and(|on| on.pinned),

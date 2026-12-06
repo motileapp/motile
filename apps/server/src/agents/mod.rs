@@ -1,8 +1,9 @@
-//! Running Claude Code and Codex: the command for a turn, the lines its process is given, and the
-//! events read from its output. Both CLIs print one JSON object per line; `claude.rs` and
-//! `codex.rs` turn those into the same `AgentEvent`s so the rest of the server doesn't care which
-//! agent is running.
+//! Running Claude Code, Codex and Antigravity: the command for a turn, the lines its process is
+//! given, and the events read from its output. Each CLI prints one JSON object per line;
+//! `claude.rs`, `codex.rs` and `antigravity.rs` turn those into the same `AgentEvent`s so the rest
+//! of the server doesn't care which agent is running.
 
+pub mod antigravity;
 pub mod ask;
 pub mod claude;
 pub mod codex;
@@ -37,6 +38,7 @@ pub fn instructions(turn: &Turn) -> String {
     let harness = match turn.agent {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",
+        Agent::Antigravity => "Antigravity",
     };
     let mut text = format!(
         "You run in Motile through the {harness} harness, on a server: one of the user's machines. The user reads this \
@@ -78,7 +80,7 @@ const READING_THE_GUIDE: &str = "\n\nBefore you write a program, read the motile
 
 /// How the agents start agents on the server's other accounts, and reach its other threads.
 const STARTING_AGENTS: &str = "\n\nYou can start agents on the other accounts of the user's server, other Claude Code \
-     logins or Codex, with the motile tools: list_accounts, start_agent, agent_status, message_agent, answer_agent, \
+     logins, Codex or Antigravity, with the motile tools: list_accounts, start_agent, agent_status, message_agent, answer_agent, \
      approve_agent, stop_agent and compact_agent. Use them when the user asks for another account, agent or model, or for work that \
      goes better apart while you go on. For work your own subagents do as well, use those. Each agent is given only the \
      prompt you write. You are told when one finishes, asks something or waits for a tool call to be allowed, so end your \
@@ -298,6 +300,7 @@ impl Turn<'_> {
         match self.agent {
             Agent::Claude => claude::arguments(self),
             Agent::Codex => codex::arguments(),
+            Agent::Antigravity => antigravity::arguments(self.access),
         }
     }
 }
@@ -316,6 +319,7 @@ pub fn opening(agent: Agent, prompt: &str, skills: &[SkillMention], id: &str) ->
     match agent {
         Agent::Claude => claude::input(prompt, skills, id),
         Agent::Codex => codex::opening(),
+        Agent::Antigravity => antigravity::opening(),
     }
 }
 
@@ -333,11 +337,12 @@ pub fn input(
     match agent {
         Agent::Claude => Some(claude::input(prompt, skills, id)),
         Agent::Codex => Some(codex::input(session_id?, prompt, id, settings)),
+        Agent::Antigravity => Some(antigravity::input(session_id?, prompt, id, settings)),
     }
 }
 
 /// A prompt for a process whose turn runs, to take at once. `None` while the turn it is for
-/// isn't known yet.
+/// isn't known yet, or when the agent only takes prompts between turns, as Antigravity does.
 pub fn steer(
     agent: Agent,
     session_id: Option<&str>,
@@ -349,6 +354,7 @@ pub fn steer(
     match agent {
         Agent::Claude => Some(claude::steer(prompt, skills, id)),
         Agent::Codex => Some(codex::steer(session_id?, turn_id?, prompt, id)),
+        Agent::Antigravity => None,
     }
 }
 
@@ -365,6 +371,7 @@ pub fn answer(
     match agent {
         Agent::Claude => Some(claude::answer(approval, allow, answers, access)),
         Agent::Codex => codex::answer(approval, allow, answers),
+        Agent::Antigravity => antigravity::answer(approval, allow, answers),
     }
 }
 
@@ -373,12 +380,14 @@ pub fn stop(agent: Agent, session_id: Option<&str>, turn_id: Option<&str>) -> Op
     match agent {
         Agent::Claude => None,
         Agent::Codex => Some(codex::stop(session_id?, turn_id?)),
+        Agent::Antigravity => Some(antigravity::stop(session_id?)),
     }
 }
 
 pub enum Parser {
     Claude(Box<claude::Parser>),
     Codex(Box<codex::Parser>),
+    Antigravity(Box<antigravity::Parser>),
 }
 
 impl Parser {
@@ -387,6 +396,7 @@ impl Parser {
         match turn.agent {
             Agent::Claude => Self::Claude(Box::default()),
             Agent::Codex => Self::Codex(Box::new(codex::Parser::new(turn, cwd, prompt, prompt_id))),
+            Agent::Antigravity => Self::Antigravity(Box::new(antigravity::Parser::new(turn, cwd, prompt))),
         }
     }
 
@@ -394,6 +404,7 @@ impl Parser {
         match self {
             Self::Claude(parser) => parser.parse(line),
             Self::Codex(parser) => parser.parse(line),
+            Self::Antigravity(parser) => parser.parse(line),
         }
     }
 }
@@ -402,5 +413,6 @@ pub fn executable_name(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
+        Agent::Antigravity => "agy",
     }
 }

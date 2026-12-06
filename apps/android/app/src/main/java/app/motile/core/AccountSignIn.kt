@@ -6,9 +6,9 @@ import androidx.compose.runtime.setValue
 
 /**
  * Signing an account in from its sheet: its server runs the CLI's sign-in and the user signs in
- * on the page it links to. Claude Code's page shows a code to paste here; Codex's takes the code
- * shown here, and the sign-in finishes by itself once it was entered. Signing in saves the account
- * too.
+ * on the page it links to. Claude Code's and Antigravity's pages show a code to paste here; Codex's
+ * takes the code shown here, and the sign-in finishes by itself once it was entered. Signing in
+ * saves the account too.
  */
 class AccountSignIn {
     sealed interface Step {
@@ -84,7 +84,7 @@ class AccountSignIn {
             code = ""
             saved(answer.string("account"))
             val who = answer.optionalString("email")?.let { listOfNotNull(it, answer.optionalString("plan")).joinToString(" · ") }
-            step = Step.SignedIn(who ?: "Claude Code")
+            step = Step.SignedIn(who ?: account.agent.title)
         }
     }
 
@@ -120,6 +120,10 @@ class AccountSignIn {
         private const val STILL_WAITING = "Codex is still waiting"
 
         /** Whose page a sign-in of the agent opens. */
-        fun page(agent: Agent): String = if (agent == Agent.Claude) "Claude's sign-in page" else "OpenAI's sign-in page"
+        fun page(agent: Agent): String = when (agent) {
+            Agent.Claude -> "Claude's sign-in page"
+            Agent.Codex -> "OpenAI's sign-in page"
+            Agent.Antigravity -> "Google's sign-in page"
+        }
     }
 }

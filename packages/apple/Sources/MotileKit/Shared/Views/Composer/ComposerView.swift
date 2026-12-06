@@ -281,7 +281,7 @@ struct ComposerView: View {
         if thread?.isArchived == true { return "Message to bring it back" }
         if thread?.section == .snoozed { return "Message to wake it" }
         if server.state != .connected { return "Waiting for \(server.shortName)" }
-        if server.models.isEmpty && server.known { return "Install Claude Code or Codex" }
+        if server.models.isEmpty && server.known { return "Install Claude Code, Codex or Antigravity" }
         if store.asking(scope) != nil { return "Type your own answer" }
         if store.composerActivity(scope).running { return "Send a follow-up" }
         return scope == .main ? "Ask anything" : "Ask on the side"
