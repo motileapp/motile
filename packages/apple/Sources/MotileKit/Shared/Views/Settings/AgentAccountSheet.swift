@@ -210,7 +210,7 @@ struct AgentAccountSheet: View {
 
     private var listSignIn: some View {
         Section {
-            SignInRows(signIn: signIn, signedInAs: signedInAs, canFinish: canSave, start: startSignIn, finish: finishSignIn)
+            SignInRows(signIn: signIn, agent: account.agent, signedInAs: signedInAs, canFinish: canSave, start: startSignIn, finish: finishSignIn)
         } header: {
             Text("Sign In")
         } footer: {

@@ -903,6 +903,22 @@ private struct BranchNamesPage: View {
     }
 }
 
+extension View {
+    /// What a page does with what was typed in it, under the page and above the keyboard.
+    func bottomButton(
+        _ title: String, pending: Bool = false, disabled: Bool = false, shown: Bool = true, action: @escaping () -> Void
+    ) -> some View {
+        safeAreaInset(edge: .bottom) {
+            if shown {
+                ActionButton(title, variant: .primary, size: .large, pending: pending, round: true, fills: true, glass: true, action: action)
+                    .disabled(disabled)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+            }
+        }
+    }
+}
+
 /// The settings' list: the system's inset groups, drawn on the theme's colours.
 struct SettingsList<Content: View>: View {
     private let content: Content

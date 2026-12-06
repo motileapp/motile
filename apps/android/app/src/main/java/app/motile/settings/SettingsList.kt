@@ -6,6 +6,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -52,6 +59,7 @@ import app.motile.theme.LocalPalette
 import app.motile.theme.Surface
 import app.motile.theme.Opacity
 import app.motile.theme.opacity
+import app.motile.ui.ActionButton
 import app.motile.ui.ActionMenu
 import app.motile.ui.ButtonVariant
 import app.motile.ui.HighlightButton
@@ -402,3 +410,19 @@ internal val plainKeyboard = androidx.compose.foundation.text.KeyboardOptions(
 
 /** An address, typed as it is. */
 internal val urlKeyboard = plainKeyboard.copy(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri)
+
+/** What a page does with what was typed in it, under the page and above the keyboard. */
+@Composable
+fun SettingsBottomButton(title: String, pending: Boolean = false, disabled: Boolean = false, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        ActionButton(
+            title, variant = ButtonVariant.Primary, size = ControlSize.Large, round = true, fills = true, pending = pending, disabled = disabled,
+            onClick = onClick,
+        )
+    }
+}

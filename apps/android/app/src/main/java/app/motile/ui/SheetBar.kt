@@ -56,3 +56,11 @@ fun SheetBar(
         trailing?.let { Row(verticalAlignment = Alignment.CenterVertically, content = it) }
     }
 }
+
+/** A bar's button with words, which ends as far from the sheet's edge as the title starts from the other. */
+@Composable
+fun SheetBarButton(title: String, pending: Boolean = false, disabled: Boolean = false, onClick: () -> Unit) {
+    ActionButton(
+        title, modifier = Modifier.padding(end = buttonOutset), variant = ButtonVariant.Primary, pending = pending, disabled = disabled, onClick = onClick,
+    )
+}

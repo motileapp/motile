@@ -1,13 +1,22 @@
 package app.motile.settings
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -19,7 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import app.motile.LocalStore
 import app.motile.core.AccountSignIn
+import app.motile.core.Agent
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -27,8 +38,6 @@ import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
-import app.motile.ui.ActionButton
-import app.motile.ui.ButtonVariant
 import app.motile.ui.CopyButton
 import app.motile.ui.InputField
 import app.motile.ui.InputVariant
@@ -57,45 +66,85 @@ fun WaitingForCode() {
     }
 }
 
-/**
- * Signing an account in, as rows of a group: the page to sign in on and the code to paste or to
- * enter there, or who is signed in with the way to sign in again. `canFinish` is whatever else the
- * code waits for besides being typed; once signed in, it offers to sign in again if `signsInAgain`.
- */
-fun SettingsRows.signInRows(
-    signIn: AccountSignIn,
-    signedInAs: String?,
-    canFinish: Boolean = true,
-    signsInAgain: Boolean = true,
-    start: () -> Unit,
-    finish: () -> Unit,
-) {
-    val step = signIn.step
-    if (step is AccountSignIn.Step.Waiting) {
-        row {
-            SettingsRow {
-                Text(step.url, Modifier.weight(1f), style = Theme.uiMono(TextSize.Sm), color = LocalPalette.current.mutedForeground, maxLines = 1)
-            }
+/** Who an account is signed in as, with the row that opens the page it signs in on. */
+fun SettingsRows.signInRows(signedInAs: String?, canFinish: Boolean = true, open: () -> Unit) {
+    signedInAs?.let { who -> row { SettingsRow { RowText("Signed in as $who", color = LocalPalette.current.foreground, maxLines = 1) } } }
+    row {
+        SettingsLink(open, enabled = canFinish) {
+            RowText(if (signedInAs == null) "Sign In" else "Sign In Again", color = LocalPalette.current.foreground)
         }
-        row { SettingsPressRow({ Platform.open(step.url) }) { SettingsActionLabel("Open the Sign-In Page", Symbol.SquareArrowOutUpRight) } }
-        row { CopyLinkRow(step.url) }
-        val deviceCode = step.deviceCode
-        if (deviceCode != null) {
-            row { SettingsRow(Modifier.padding(vertical = 4.dp)) { DeviceCode(deviceCode, Modifier.weight(1f)) } }
-            row { SettingsRow { WaitingForCode() } }
+    }
+}
+
+/** `page` slid in over `base` while `pushed`, which stays as it was beneath it. */
+@Composable
+fun PushedPage(pushed: Boolean, base: @Composable () -> Unit, page: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize()) {
+        base()
+        AnimatedVisibility(pushed, enter = slideInHorizontally(tween(260)) { it }, exit = slideOutHorizontally(tween(260)) { it }) {
+            Box(Modifier.fillMaxSize().background(LocalPalette.current.background)) { page() }
+        }
+    }
+}
+
+/** The page an account signs in on: it starts the sign-in, goes back once it is done, and stops it when left before. */
+@Composable
+fun SignInPage(signIn: AccountSignIn, agent: Agent, canFinish: Boolean = true, start: () -> Unit, finish: () -> Unit, back: () -> Unit) {
+    val store = LocalStore.current
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (!signIn.pending) start() }
+    LaunchedEffect(signIn.step) {
+        if (signIn.step is AccountSignIn.Step.Waiting) waited = true
+        if (waited && signIn.step is AccountSignIn.Step.SignedIn) back()
+    }
+    DisposableEffect(Unit) { onDispose { signIn.leave(store) } }
+    BackHandler(onBack = back)
+    Column(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalBarBack provides back) {
+            SettingsBar("Sign In to ${agent.title}")
+        }
+        SettingsList(Modifier.weight(1f)) { signInGroups(signIn, agent, start, finish) }
+        if (signIn.pastesCode) SettingsBottomButton("Sign in", pending = signIn.finishing, disabled = !signIn.canFinish || !canFinish, onClick = finish)
+    }
+}
+
+/** Signing in, step by step: the page to sign in on, then the code to paste here or to enter there. */
+fun SettingsGroups.signInGroups(signIn: AccountSignIn, agent: Agent, start: () -> Unit, finish: () -> Unit) {
+    val step = signIn.step
+    if (step !is AccountSignIn.Step.Waiting) {
+        val error = signIn.error
+        if (error != null) {
+            group(failure = error) { row { SettingsPressRow(start) { SettingsActionLabel("Try again", Symbol.RotateCw) } } }
             return
         }
-        row { CodeRow(signIn, canFinish, finish) }
+        group {
+            row {
+                SettingsRow {
+                    val muted = LocalPalette.current.mutedForeground
+                    Spinner(IconSize.Md, color = muted)
+                    RowText("Starting the sign-in", color = muted)
+                }
+            }
+        }
         return
     }
-    signedInAs?.let { who -> row { SettingsRow { RowText("Signed in as $who", color = LocalPalette.current.foreground) } } }
-    if (signedInAs != null && !signsInAgain) return
-    row {
-        SettingsPressRow(start, enabled = step != AccountSignIn.Step.Starting && canFinish) {
-            SettingsActionLabel(if (signedInAs == null) "Sign In" else "Sign In Again", Symbol.CircleUser)
-            Spacer(Modifier.weight(1f))
-            if (step == AccountSignIn.Step.Starting) Spinner(IconSize.Xl)
+    group(header = "1. Sign in on the page", footer = "Opens ${AccountSignIn.page(agent)}. Copy the link to sign in on another device.") {
+        row { SettingsPressRow({ Platform.open(step.url) }) { SettingsActionLabel("Open the page", Symbol.SquareArrowOutUpRight) } }
+        row { CopyLinkRow(step.url) }
+    }
+    val deviceCode = step.deviceCode
+    if (deviceCode != null) {
+        group(header = "2. Enter this code on the page", failure = signIn.error, footerContent = { WaitingForCode() }) {
+            row { SettingsRow(Modifier.padding(vertical = 4.dp)) { DeviceCode(deviceCode, Modifier.weight(1f)) } }
         }
+        return
+    }
+    group(
+        header = "2. Paste the code",
+        footer = "The page shows a code once you sign in.",
+        failure = signIn.error,
+    ) {
+        row { CodeRow(signIn, finish) }
     }
 }
 
@@ -113,23 +162,18 @@ private fun CopyLinkRow(url: String) {
         copied = true
         copies += 1
     }) {
-        SettingsActionLabel(if (copied) "Copied" else "Copy the Link", if (copied) Symbol.Check else Symbol.Copy)
+        SettingsActionLabel(if (copied) "Copied" else "Copy the link", if (copied) Symbol.Check else Symbol.Copy)
     }
 }
 
 @Composable
-private fun CodeRow(signIn: AccountSignIn, canFinish: Boolean, finish: () -> Unit) {
+private fun CodeRow(signIn: AccountSignIn, finish: () -> Unit) {
     SettingsRow {
         Box(Modifier.weight(1f).height(ControlSize.Large.height)) {
             InputField(
-                "Paste the code", signIn.code, { signIn.code = it }, variant = InputVariant.Bare, size = ControlSize.Large,
+                "Code", signIn.code, { signIn.code = it }, variant = InputVariant.Bare, size = ControlSize.Large,
                 monospaced = true, keyboardOptions = plainKeyboard.copy(imeAction = ImeAction.Done), onSubmit = finish,
             )
-        }
-        if (signIn.finishing) {
-            Spinner(IconSize.Xl)
-        } else {
-            ActionButton("Sign In", variant = ButtonVariant.Link, disabled = !signIn.canFinish || !canFinish, onClick = finish)
         }
     }
 }

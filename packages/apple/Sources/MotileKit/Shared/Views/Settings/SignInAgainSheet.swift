@@ -108,26 +108,51 @@ struct SignInAgainSheet: View {
         #else
         NavigationStack {
             SettingsList {
-                Section {
-                    if signsInHere {
-                        SignInRows(signIn: signIn, signedInAs: signedInAs, signsInAgain: false, start: start, finish: finish)
-                    } else if let account {
-                        Text(account.signInCommand)
-                            .font(.system(.callout, design: .monospaced))
-                            .foregroundStyle(Color.themeForeground)
-                            .textSelection(.enabled)
-                        ShareLink(item: account.signInCommand) {
-                            SettingsActionLabel("Share Command", symbol: .share)
-                        }
+                if signsInHere, let account {
+                    Section {} header: {
+                        Text(message)
+                            .textCase(nil)
                     }
-                } header: {
-                    Text(message)
-                        .textCase(nil)
-                } footer: {
-                    Text(signIn.error ?? caption)
-                        .foregroundStyle(signIn.error == nil ? Color.themeMutedForeground : Color.themeDestructive)
+                    if let signedInAs {
+                        Section {
+                            Label {
+                                Text("Signed in as \(signedInAs)")
+                                    .foregroundStyle(Color.themeForeground)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            } icon: {
+                                Image(.check, size: .md)
+                                    .foregroundStyle(Color.themeSuccess)
+                            }
+                        } footer: {
+                            Text(caption)
+                                .foregroundStyle(Color.themeMutedForeground)
+                        }
+                    } else {
+                        SignInSections(signIn: signIn, agent: account.agent, start: start, finish: finish)
+                    }
+                } else {
+                    Section {
+                        if let account {
+                            Text(account.signInCommand)
+                                .font(.system(.callout, design: .monospaced))
+                                .foregroundStyle(Color.themeForeground)
+                                .textSelection(.enabled)
+                            ShareLink(item: account.signInCommand) {
+                                SettingsActionLabel("Share Command", symbol: .share)
+                            }
+                        }
+                    } header: {
+                        Text(message)
+                            .textCase(nil)
+                    } footer: {
+                        Text(caption)
+                            .foregroundStyle(Color.themeMutedForeground)
+                    }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
+            .bottomButton("Sign in", pending: signIn.finishing, disabled: !signIn.canFinish, shown: signIn.pastesCode, action: finish)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
