@@ -2911,6 +2911,28 @@ class AppStore(private val context: Context) {
             return
         }
         reveal(link.threadID)
+        anyThread(link.threadID)?.let { thread -> thread.dialogs.firstOrNull()?.let { openScreen(it, thread) } }
+    }
+
+    /** Opens the thread's server's screen in the panel, zoomed in on the dialog. */
+    fun openScreen(dialog: ScreenDialog, thread: ThreadInfo) {
+        screen.focus[thread.serverID] = ScreenFocus(dialog.area)
+        rightPanel.open(PanelTab.Screen)
+    }
+
+    /** Opens the thread's server's screen, on the dialog that is open there if there is one. */
+    fun openScreen(threadID: String) {
+        val thread = anyThread(threadID)
+        val dialog = thread?.dialogs?.firstOrNull() ?: return rightPanel.open(PanelTab.Screen)
+        openScreen(dialog, thread)
+    }
+
+    /** The dialogs open on the screen aren't the thread's: it stops showing and waiting on them. */
+    fun dismissDialogs(thread: ThreadInfo) {
+        for (dialog in thread.dialogs) {
+            val shown = anyThread(thread.id) ?: return
+            update(shown, mapOf("dismissed_dialog" to dialog.id)) { it.copy(dialogs = it.dialogs.filter { open -> open.id != dialog.id }) }
+        }
     }
 
     /** Whether the client is in front with the thread on screen, where a notification of it would only repeat it. */

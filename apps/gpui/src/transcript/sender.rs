@@ -12,12 +12,10 @@ use motile_protocol::wire::Agent;
 
 use crate::models::{agent_name, last_component};
 use crate::store::Store;
-use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
+use crate::theme::{ControlSize, IconSize, TextSize, colors};
 use crate::ui::dropdown::{backdrop, drop_from, over_content};
 use crate::ui::menu::Anchor;
-use crate::ui::{
-    ActionButton, GatewayMark, divider_on, dropdown_card, icons, logos, overlay_opened, proxied_dotted, tooltip,
-};
+use crate::ui::{ActionButton, GatewayMark, dropdown_card, icons, logos, overlay_opened, proxied_dotted, tooltip};
 
 const MAX_WIDTH: f32 = 320.;
 const ICON: IconSize = IconSize::Sm;
@@ -27,7 +25,7 @@ const LINE: f32 = 16.;
 #[derive(IntoElement)]
 pub struct SenderAvatar {
     id: ElementId,
-    avatar: MessageAvatar,
+    agent: Agent,
     sender: MessageSender,
     side: f32,
     store: Entity<Store>,
@@ -44,13 +42,13 @@ struct Dropped {
 impl SenderAvatar {
     pub fn new(
         id: impl Into<ElementId>,
-        avatar: MessageAvatar,
+        agent: Agent,
         sender: MessageSender,
         side: f32,
         store: Entity<Store>,
         thread_id: Option<String>,
     ) -> Self {
-        Self { id: id.into(), avatar, sender, side, store, thread_id }
+        Self { id: id.into(), agent, sender, side, store, thread_id }
     }
 }
 
@@ -78,17 +76,12 @@ impl RenderOnce for SenderAvatar {
             }
             window.refresh();
         });
-        let (icon, tip) = match agent_of(self.avatar) {
-            Some(agent) => (logos::agent_icon(agent, IconSize::Lg, cx), format!("Sent by {}", agent_name(agent))),
-            None => (
-                icons::symbol("server", IconSize::Lg).text_color(c.foreground).into_any_element(),
-                "Sent by your server".to_string(),
-            ),
-        };
+        let icon = logos::agent_icon(self.agent, IconSize::Lg, cx);
+        let tip = format!("Sent by {}", agent_name(self.agent));
         let dropdown = open.then(|| {
             let close = show.clone();
             let escape = show.clone();
-            let card = sender_card(self.avatar, &self.sender, self.thread_id.as_deref(), &self.store, cx)
+            let card = sender_card(self.agent, &self.sender, self.thread_id.as_deref(), &self.store, cx)
                 .id("sender-card")
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
@@ -127,27 +120,18 @@ impl RenderOnce for SenderAvatar {
     }
 }
 
-fn agent_of(avatar: MessageAvatar) -> Option<Agent> {
+pub fn agent_of(avatar: MessageAvatar) -> Option<Agent> {
     match avatar {
         MessageAvatar::Claude => Some(Agent::Claude),
         MessageAvatar::Codex => Some(Agent::Codex),
         MessageAvatar::Antigravity => Some(Agent::Antigravity),
-        MessageAvatar::None | MessageAvatar::Server => None,
+        MessageAvatar::None => None,
     }
 }
 
-fn sender_card(
-    avatar: MessageAvatar,
-    sender: &MessageSender,
-    thread_id: Option<&str>,
-    store: &Entity<Store>,
-    cx: &App,
-) -> Div {
+fn sender_card(agent: Agent, sender: &MessageSender, thread_id: Option<&str>, store: &Entity<Store>, cx: &App) -> Div {
     let card = dropdown_card(div(), cx).max_w(px(MAX_WIDTH)).p(px(12.)).flex().flex_col();
-    match agent_of(avatar) {
-        Some(agent) => agent_lines(card, agent, sender, thread_id, store, cx),
-        None => server_lines(card, sender, thread_id, store, cx),
-    }
+    agent_lines(card, agent, sender, thread_id, store, cx)
 }
 
 fn agent_lines(
@@ -219,37 +203,6 @@ fn open_thread(sender: &MessageSender, store: &Entity<Store>) -> Option<ActionBu
                 })
             }),
     )
-}
-
-fn server_lines(card: Div, sender: &MessageSender, thread_id: Option<&str>, store: &Entity<Store>, cx: &App) -> Div {
-    let c = colors(cx);
-    let store = store.read(cx);
-    let thread = thread_id.and_then(|id| store.threads.get(id));
-    let server = thread.and_then(|thread| store.server(Some(&thread.server_id)));
-    let name = server.map(|server| server.short_name.clone()).unwrap_or_else(|| "The server".into());
-    let pull_request = thread.filter(|_| sender.pull_request).and_then(|thread| {
-        store
-            .project(Some(&thread.project_id))
-            .map(|project| project.seen(thread))
-            .and_then(|project| project.pull_request(thread))
-    });
-    card.child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(icons::symbol("server", ICON).text_color(c.foreground))
-            .child(title_text(name, cx)),
-    )
-    .child(div().pt(px(4.)).text_size(TextSize::Xs).text_color(c.muted_foreground).child(sender.note.clone()))
-    .when_some(pull_request, |card, pull_request| {
-        card.child(div().py(px(10.)).child(divider_on(Surface::Popover, cx))).child(logos::pull_request_line(
-            &pull_request,
-            ICON,
-            true,
-            cx,
-        ))
-    })
 }
 
 fn title_text(text: String, cx: &App) -> Div {

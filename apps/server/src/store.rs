@@ -965,6 +965,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 moved_to: at(38)?,
                 moved_from: at(39)?,
                 terminals: Vec::new(),
+                dialogs: Vec::new(),
                 rev: rev as u64,
             },
             session_id: row.get(9)?,

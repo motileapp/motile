@@ -264,6 +264,8 @@ fn kinds(client: &Client) -> Vec<&'static str> {
         RowKind::Gap => "gap",
         RowKind::Handoff { .. } => "handoff",
         RowKind::Compaction { .. } => "compaction",
+        RowKind::ServerNote { .. } => "server_note",
+        RowKind::ShowScreen => "show_screen",
         RowKind::Agent { .. } => "agent",
         RowKind::Agents { .. } => "agents",
         RowKind::Moved { .. } => "moved",

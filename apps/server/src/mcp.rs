@@ -941,6 +941,7 @@ mod tests {
             moved_to: None,
             moved_from: None,
             terminals: Vec::new(),
+            dialogs: Vec::new(),
             rev: 0,
         };
         let stored = StoredThread {

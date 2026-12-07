@@ -790,9 +790,16 @@ impl ThreadInfo {
         self.busy() || self.waits_on_agents()
     }
 
-    /// What it, or else an agent it started, waits for the user to answer.
-    pub fn waits_for(&self) -> Option<Ask> {
-        self.asking().or_else(|| self.children.as_ref()?.waiting.first().map(|child| child.ask))
+    /// What it, or else an agent it started, waits for the user to answer, or a dialog on its
+    /// server's screen.
+    pub fn waits_for(&self) -> Option<WaitsOn> {
+        if let Some(ask) = self.asking() {
+            return Some(WaitsOn::Ask(ask));
+        }
+        if !self.dialogs.is_empty() {
+            return Some(WaitsOn::Dialog);
+        }
+        self.children.as_ref()?.waiting.first().map(|child| WaitsOn::Ask(child.ask))
     }
 
     /// Where it is listed among the active threads, the highest first: when it was created, last
@@ -852,6 +859,30 @@ pub fn section_label(section: Section) -> (&'static str, Option<&'static str>) {
         Section::Working => ("Working", Some("circle-dashed")),
         Section::Snoozed => ("Snoozed", Some("alarm-clock")),
         Section::Archived => ("Archived", Some("archive")),
+    }
+}
+
+/// What a thread waits on the user for: what a tool call asks, or a dialog on its server's screen,
+/// which only the user can answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WaitsOn {
+    Ask(Ask),
+    Dialog,
+}
+
+/// What a thread's status says while it waits: its word and its symbol.
+pub fn waiting_label(waiting: WaitsOn) -> (&'static str, &'static str) {
+    match waiting {
+        WaitsOn::Ask(ask) => ask_label(ask),
+        WaitsOn::Dialog => ("Dialog", "app-window"),
+    }
+}
+
+/// What a thread is said to do while it waits.
+pub fn waiting_phrase(waiting: WaitsOn) -> &'static str {
+    match waiting {
+        WaitsOn::Ask(ask) => ask_phrase(ask),
+        WaitsOn::Dialog => "waits on a dialog",
     }
 }
 

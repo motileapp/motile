@@ -23,13 +23,13 @@ use motile_protocol::link::{
 };
 use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, CONTINUE_PROMPT, Change,
-    CheckStatus, ClientForm, ClientInfo, ClientKind, ComputerUse, ComputerUseState, CopiedThread, DiffScope,
-    EngagedRecord, EventKind, FileKind, GitAction, GitHubState, GitStage, GitStatus, Interruption, Item, ItemKind,
-    LimitWindow, LineComment, MergeMethod, Mergeable, Message, NewThread, NewWorktree, Project, PullRequestAction,
-    PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind, Request, RestartWhen, ReviewVerdict,
-    RunFilter, RunState, ServerInfo, ServerReason, ServerUpdate, Side, Skill, SkillMention, SkillSource, Thread,
-    ThreadChange, Tokens, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket,
-    Variable, WorkflowRunAction, WorktreeCleanup,
+    CheckStatus, ClientForm, ClientInfo, ClientKind, ComputerUse, ComputerUseState, CopiedThread, DialogKind,
+    DiffScope, EngagedRecord, EventKind, FileKind, GitAction, GitHubState, GitStage, GitStatus, Interruption, Item,
+    ItemKind, LimitWindow, LineComment, MergeMethod, Mergeable, Message, NewThread, NewWorktree, Project,
+    PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind, Request,
+    RestartWhen, ReviewVerdict, RunFilter, RunState, ServerInfo, ServerReason, ServerUpdate, Side, Skill, SkillMention,
+    SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter,
+    TurnSummary, UsageBucket, Variable, WorkflowRunAction, WorktreeCleanup,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -1341,6 +1341,40 @@ async fn a_client_watching_alerts_hears_each_approval_and_the_end_of_the_turn() 
     assert_eq!((finished.thread_id.as_str(), finished.kind), (thread_id.as_str(), AlertKind::Finished));
     assert_eq!(finished.body, "Finished");
     assert_ne!(finished.id, edit.id);
+}
+
+#[tokio::test]
+async fn a_dialog_that_holds_up_a_command_shows_on_its_thread_alerts_is_told_to_its_agent_and_can_be_dismissed() {
+    let screen = tempfile::tempdir().unwrap();
+    let folder = screen.path().to_string_lossy().into_owned();
+    let harness = Harness::start_with(fixture(Agent::Claude), "0", &[("MOTILE_SCREEN_STAND_IN", &folder)]).await;
+    harness.hub.keep_dialogs_watched(Some(screen.path().to_path_buf()));
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let mut alerts = connection.follow(&Request::WatchAlerts).await.unwrap();
+    let thread_id = send(&connection, None, new_thread, "Resolve the package").await;
+
+    let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
+    assert_eq!((alert.thread_id.as_str(), alert.kind), (thread_id.as_str(), AlertKind::Dialog));
+    assert!(alert.body.starts_with("Waits on a dialog on the screen · swift-package wants to use"), "{}", alert.body);
+    let dialogs = thread_now(&connection, &thread_id).await.dialogs;
+    assert_eq!(dialogs.len(), 1);
+    assert_eq!((dialogs[0].kind, dialogs[0].area), (DialogKind::Password, motile_server::dialogs::STAND_IN_AREA));
+
+    let dismissed = ThreadChange { dismissed_dialog: Some(dialogs[0].id.clone()), ..Default::default() };
+    assert_eq!(update(&connection, &thread_id, dismissed).await, Message::Ok);
+    assert!(thread_now(&connection, &thread_id).await.dialogs.is_empty(), "a dismissed dialog leaves the thread");
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    assert!(thread_now(&connection, &thread_id).await.dialogs.is_empty(), "and doesn't come back while it is open");
+
+    std::fs::remove_file(screen.path().join("dialog")).unwrap();
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.senders()[1], &Actor::Server { reason: ServerReason::Dialog }, "the agent was told");
+    assert!(transcript.user_texts()[1].contains("“swift-package wants to use"), "{}", transcript.user_texts()[1]);
+    assert!(transcript.texts().last().unwrap().starts_with("The keychain dialog"), "the agent read it");
+    while !thread_now(&connection, &thread_id).await.dialogs.is_empty() {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 #[tokio::test]

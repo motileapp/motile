@@ -18,7 +18,7 @@ use crate::ui::{OnClick, edges, tooltip};
 /// A button of words inside a row. All of its frame takes the click, and what lights up under
 /// the pointer is inset from it by `insets`, so buttons that touch each other and the row's edge
 /// look apart. A bordered one is drawn as a regular button is, with a line around it. A solid one
-/// is in the text's colour, with its words in the page's.
+/// is filled with its `fill`, the text's colour unless said, with its words in its `on_fill`.
 #[derive(IntoElement)]
 pub struct RowButton {
     id: ElementId,
@@ -27,6 +27,7 @@ pub struct RowButton {
     radius: f32,
     bordered: bool,
     solid: bool,
+    fill: Option<(Hsla, Hsla)>,
     hover: Option<Hsla>,
     rest: Option<Hsla>,
     insets: Edges<f32>,
@@ -47,6 +48,7 @@ impl RowButton {
             radius: Self::METRICS.radius(),
             bordered: false,
             solid: false,
+            fill: None,
             hover: None,
             rest: None,
             insets: edges(0., 0., 0., 0.),
@@ -67,6 +69,12 @@ impl RowButton {
 
     pub fn solid(mut self) -> Self {
         self.solid = true;
+        self
+    }
+
+    /// What fills a solid one, and the colour of its words on it.
+    pub fn fill(mut self, fill: Hsla, on_fill: Hsla) -> Self {
+        self.fill = Some((fill, on_fill));
         self
     }
 
@@ -108,7 +116,8 @@ impl RenderOnce for RowButton {
         let (bordered, solid) = (self.bordered, self.solid);
         let padding = if bordered || solid { Self::METRICS.padding() } else { Self::PADDING };
         let (fill, text) = if solid {
-            (Some(if lit { c.at(c.foreground, Opacity::Lit) } else { c.foreground }), c.background)
+            let (fill, on_fill) = self.fill.unwrap_or((c.foreground, c.background));
+            (Some(if lit { c.at(fill, Opacity::Lit) } else { fill }), on_fill)
         } else if lit {
             (Some(self.hover.unwrap_or(c.background_secondary)), c.foreground)
         } else {

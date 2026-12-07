@@ -2,12 +2,9 @@ package app.motile.transcript
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -15,7 +12,6 @@ import app.motile.LocalStore
 import app.motile.core.Agent
 import app.motile.platform.Symbol
 import app.motile.sidebar.CardLine
-import app.motile.sidebar.PullRequestLine
 import app.motile.sidebar.ThreadCard
 import app.motile.sidebar.lastComponent
 import app.motile.theme.ControlSize
@@ -28,15 +24,13 @@ import app.motile.ui.DropdownCard
 import app.motile.ui.Icon
 import app.motile.ui.ProjectIcon
 import app.motile.ui.Text
-import app.motile.ui.ThemeDivider
 
 /** What the avatar beside a message the user didn't write opens: who sent it and what it did, in the look of the sidebar's thread card. `threadID` is the thread the message is in. */
 @Composable
 fun SenderCard(avatar: MessageAvatar, sender: MessageSender, threadID: String, close: () -> Unit = {}) {
     DropdownCard(Modifier.widthIn(max = ThreadCard.maxWidth)) {
         Column(Modifier.padding(12.dp)) {
-            val agent = avatar.agent
-            if (agent != null) AgentLines(agent, sender, threadID, close) else ServerLines(sender, threadID)
+            avatar.agent?.let { AgentLines(it, sender, threadID, close) }
         }
     }
 }
@@ -74,23 +68,6 @@ private fun AgentLines(agent: Agent, sender: MessageSender, threadID: String, cl
             store.openThreadOn(sender.serverID, sender.threadID)
         }
     }
-}
-
-@Composable
-private fun ColumnScope.ServerLines(sender: MessageSender, threadID: String) {
-    val store = LocalStore.current
-    val palette = Theme.colors
-    val thread = store.anyThread(threadID)
-    val server = thread?.let { store.server(it.serverID) }
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Symbol.Server, ThreadCard.iconSize, color = palette.foreground)
-        Title(server?.shortName ?: "The server")
-    }
-    Text(sender.note, size = TextSize.Xs, color = palette.mutedForeground, modifier = Modifier.padding(top = 4.dp))
-    if (!sender.pullRequest || thread == null) return
-    val pullRequest = store.project(thread.projectID)?.seen(thread)?.pullRequest(thread) ?: return
-    ThemeDivider(Modifier.padding(vertical = 10.dp))
-    PullRequestLine(pullRequest, wraps = true)
 }
 
 @Composable

@@ -86,6 +86,10 @@ struct TranscriptRepresentable {
                 guard let threadID = model.threadID else { return }
                 store.signInAgain(accountID, for: threadID)
             }
+            view.onOpenScreen = {
+                guard let threadID = model.threadID else { return }
+                store.openScreen(of: threadID)
+            }
             view.onOpenDiff = { itemID, path in
                 guard let path else { return store.rightPanel.showDiff(.turn(itemID)) }
                 store.rightPanel.showChange(turn: itemID, path: path)

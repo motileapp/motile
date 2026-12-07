@@ -937,6 +937,17 @@ impl Store {
         });
     }
 
+    /// The dialogs open on the screen aren't the thread's: it stops showing and waiting on them.
+    pub fn dismiss_dialogs(&mut self, thread_id: &str) {
+        let Some(thread) = self.threads.get(thread_id) else { return };
+        let ids: Vec<String> = thread.dialogs.iter().map(|dialog| dialog.id.clone()).collect();
+        for id in ids {
+            let Some(thread) = self.threads.get(thread_id).cloned() else { return };
+            let change = ThreadChange { dismissed_dialog: Some(id.clone()), ..Default::default() };
+            self.update_thread(&thread, change, |thread| thread.thread.dialogs.retain(|dialog| dialog.id != id));
+        }
+    }
+
     /// Archives threads or brings them back. A thread that is working or monitoring can't be
     /// archived.
     pub fn set_archived(&mut self, ids: &[String], archived: bool, from_sidebar: bool, cx: &mut Context<Self>) {

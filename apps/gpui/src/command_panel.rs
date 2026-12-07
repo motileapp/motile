@@ -12,7 +12,7 @@ use gpui_kit::*;
 use motile_protocol::wire::{GitHubState, Repo, RestartWhen};
 
 use crate::models::{
-    FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, ask_phrase, interruption_label, last_component,
+    FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, interruption_label, last_component, waiting_phrase,
 };
 use crate::store::settings::SettingsSection;
 use crate::store::{AddingProject, ComposerScope, PanelPage, Store};
@@ -758,8 +758,8 @@ impl CommandPanel {
                     "snoozed".to_string()
                 } else if thread.out_of_reach && thread.unfinished() {
                     "offline".to_string()
-                } else if let Some(ask) = thread.waits_for() {
-                    ask_phrase(ask).into()
+                } else if let Some(waits) = thread.waits_for() {
+                    waiting_phrase(waits).into()
                 } else if thread.working() {
                     "working".into()
                 } else if thread.monitoring {

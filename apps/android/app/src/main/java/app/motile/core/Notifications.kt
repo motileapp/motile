@@ -89,10 +89,10 @@ object NotificationsText {
 }
 
 enum class AlertKind(val raw: String) {
-    Finished("finished"), Failed("failed"), Approval("approval"), Question("question"), Plan("plan"), Limit("limit"), Other("other");
+    Finished("finished"), Failed("failed"), Approval("approval"), Question("question"), Plan("plan"), Limit("limit"), Dialog("dialog"), Other("other");
 
     /** It waits for the user, rather than telling what happened. */
-    val waitsForUser: Boolean get() = this == Approval || this == Question || this == Plan
+    val waitsForUser: Boolean get() = this == Approval || this == Question || this == Plan || this == Dialog
 
     /** What the thread did, as its sidebar row says it. */
     val label: String
@@ -103,6 +103,7 @@ enum class AlertKind(val raw: String) {
             Question -> "Has a question"
             Plan -> "Has a plan"
             Limit -> "Usage limit reached"
+            Dialog -> "Waits on a dialog"
             Other -> "Needs you"
         }
 
@@ -115,6 +116,7 @@ enum class AlertKind(val raw: String) {
             Question -> Symbol.MessageCircleQuestionMark
             Plan -> Symbol.ClipboardList
             Limit -> Symbol.Clock
+            Dialog -> Symbol.AppWindow
             Other -> Symbol.Bell
         }
 
@@ -124,6 +126,7 @@ enum class AlertKind(val raw: String) {
             Finished -> "An agent finished"
             Failed -> "An agent failed"
             Limit -> "An agent reached its usage limit"
+            Dialog -> "An agent waits on a dialog"
             else -> "An agent needs you"
         }
 

@@ -33,6 +33,9 @@ reply made up on the spot instead:
 - "show the icons": a turn that writes three 24-point SVG icons drawn in `currentColor`, a black
   one and a white one, and shows them in the reply, on lines of their own.
 - "send the report": a turn that writes `signups.csv` in its folder and sends it in the reply.
+- "resolve the package": a turn whose `swift package resolve` sets off a keychain dialog on the
+  stand-in screen (`dialog` in MOTILE_SCREEN_STAND_IN) and waits until a click on it closes it. Its
+  reply says whether it was told of the dialog while it waited.
 - "use the calculator": a turn that works out 12 × 7 in Calculator through the computer use
   driver's tools, the second of which shows a screenshot.
 - "show the recording": a turn that writes `recording.mp4`, which isn't really a video, and its
@@ -654,6 +657,8 @@ def title_answer():
         title = "Read and Test greet.py"
     if "why does greet" in message:
         title = "Why Greet Joins Strings"
+    if "resolve the package" in message:
+        title = "Resolve the Package"
     return {"title": os.environ.get("FAKE_AGENT_TITLE", title), "needsRefinement": "fix this" in message}
 
 
@@ -1712,6 +1717,36 @@ GREET_BY_NAME = 'def greet(name):\n    return f"Hello, {name}!"\n\n\nprint(greet
 GREETING_NOTES = "# Greeting\n\n`greet(name)` returns the greeting for `name`.\n"
 
 
+KEYCHAIN_DIALOG = (
+    'swift-package wants to use your confidential information stored in "github.com" in your keychain. '
+    'To allow this, enter the "login" keychain password.'
+)
+
+
+def resolve_the_package():
+    turn = Turn("00000000-0000-4000-8000-0000000d1a10")
+    folder = os.environ.get("MOTILE_SCREEN_STAND_IN")
+    dialog = os.path.join(folder, "dialog") if folder else None
+
+    def resolve(_):
+        if dialog:
+            with open(dialog, "w") as f:
+                f.write(KEYCHAIN_DIALOG)
+            deadline = time.monotonic() + 600
+            while os.path.exists(dialog) and time.monotonic() < deadline:
+                time.sleep(0.1)
+        return "Fetching https://github.com/apple/swift-argument-parser\nResolved 3 packages"
+
+    command = {"command": "swift package resolve", "description": "Resolve the package's dependencies"}
+    turn.tool("Bash", command, resolve, seconds=0.1)
+    told = any("opened on this server's screen" in said for said in turn.told)
+    if told:
+        turn.text("The keychain dialog `swift package resolve` set off was answered, so it went on: the package's 3 dependencies are resolved.")
+    else:
+        turn.text("The package's 3 dependencies are resolved.")
+    turn.done()
+
+
 def greet_by_name():
     turn = Turn("00000000-0000-4000-8000-00000000c0de")
     greet = os.path.join(os.getcwd(), "greet.py")
@@ -2324,6 +2359,7 @@ SCRIPTED = {
     "use the calculator": use_the_calculator,
     "show the recording": show_the_recording,
     "greet by name": greet_by_name,
+    "resolve the package": resolve_the_package,
     "ask two agents": ask_two_agents,
     "ask a background agent": ask_a_background_agent,
     "run the workflow": run_the_workflow,

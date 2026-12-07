@@ -39,7 +39,7 @@ public enum Pushed: Equatable, Sendable {
 }
 
 public enum AlertKind: String, Codable, Sendable {
-    case finished, failed, approval, question, plan, limit, other
+    case finished, failed, approval, question, plan, limit, dialog, other
 
     public init(from decoder: Decoder) throws {
         self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .other

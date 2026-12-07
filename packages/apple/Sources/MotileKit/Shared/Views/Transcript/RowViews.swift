@@ -35,6 +35,8 @@ protocol RowOwner: AnyObject {
     func openDiff(turn itemID: String, path: String?)
     /// Signs the agent's account `accountID` in again.
     func signIn(accountID: String)
+    /// Opens the thread's server's screen.
+    func openScreen()
     /// Shows what the agent did that the item's tool call started.
     func openAgent(itemID: String)
     /// Opens the thread an agent the thread's agent started works in.
@@ -108,7 +110,7 @@ class RowView: FlippedView {
             return TextMeasure.height(of: text, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .ui(let content):
             return ProgramRowView.height(content, width: width)
-        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .moved, .queued, .gap, .unknown:
+        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .serverNote, .showScreen, .moved, .queued, .gap, .unknown:
             return estimatedHeight(row, width: width)
         }
     }
@@ -146,6 +148,10 @@ class RowView: FlippedView {
             return HandoffRowView.height
         case .compaction:
             return CompactionRowView.height
+        case .serverNote(let note):
+            return ServerNoteRowView.height(label: note.label, width: width)
+        case .showScreen:
+            return ShowScreenRowView.height
         case .moved:
             return MovedRowView.height
         case .gap:
@@ -179,6 +185,8 @@ class RowView: FlippedView {
         case .turnEnd: return TurnEndRowView()
         case .handoff: return HandoffRowView()
         case .compaction: return CompactionRowView()
+        case .serverNote: return ServerNoteRowView()
+        case .showScreen: return ShowScreenRowView()
         case .moved: return MovedRowView()
         case .gap: return GapRowView()
         case .queued: return QueuedRowView()
@@ -202,6 +210,8 @@ class RowView: FlippedView {
         case .turnEnd: return "turnEnd"
         case .handoff: return "handoff"
         case .compaction: return "compaction"
+        case .serverNote: return "serverNote"
+        case .showScreen: return "showScreen"
         case .moved: return "moved"
         case .gap: return "gap"
         case .queued: return "queued"
@@ -1833,7 +1843,7 @@ final class ContextFromView: FlippedView {
 /// Where the thread went on with another agent or account: a line across, broken by the model it
 /// left and the one it went on with.
 final class HandoffRowView: RowView {
-    static let height = ControlSize.large.height
+    static let height = CompactionRowView.height
 
     /// The agents' logos, and the gateway's symbol after the model of an account that runs through it.
     private static let logoSize = ControlSize.regular.symbol
@@ -1979,7 +1989,8 @@ final class GapRowView: RowView {
 }
 
 final class CompactionRowView: RowView {
-    static let height = ControlSize.large.height
+    /// The height of every line across the transcript, with room above and below to set it apart.
+    static let height = ControlSize.large.height + scaled(8)
 
     private static let lineGap = ControlSize.regular.padding
     private static let symbolSize = ControlSize.regular.symbol
@@ -2027,10 +2038,147 @@ final class CompactionRowView: RowView {
     }
 }
 
+/// A message the server sent the agent by itself: a line across, broken by what it was, which
+/// opens onto what the agent read. Its label wraps rather than push the line off either side.
+final class ServerNoteRowView: RowView {
+    private static let lineGap = ControlSize.regular.padding
+    private static let symbolSize = ControlSize.regular.symbol
+    private static let symbolSide = PlatformImage.symbolSide(symbolSize)
+    private static let symbolGap = ControlSize.regular.gap
+    /// The shortest the line gets on each side before the label wraps.
+    private static let shortestLine = scaled(24)
+    private static let lineHeight = ceil(label("A", color: Theme.foreground).size().height)
+
+    static func height(label: String, width: CGFloat) -> CGFloat {
+        let text = size(of: Self.label(label, color: Theme.foreground), width: width).height
+        return CompactionRowView.height + max(0, text - lineHeight)
+    }
+
+    private static func label(_ label: String, color: PlatformColor) -> NSMutableAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byWordWrapping
+        return NSMutableAttributedString(string: label, attributes: [.font: Theme.smallFont, .foregroundColor: color, .paragraphStyle: paragraph])
+    }
+
+    private static func size(of text: NSAttributedString, width: CGFloat) -> CGSize {
+        let room = max(0, width - (shortestLine + lineGap + symbolSide + symbolGap) * 2)
+        let box = text.boundingRect(with: CGSize(width: room, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
+        return CGSize(width: min(ceil(box.width), room), height: ceil(box.height))
+    }
+
+    private var note: ServerNote?
+    private var marks: FoundMarks?
+    private var lit = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        pointer = .hand
+        onHover = { [weak self] point in
+            guard let self, self.lit != (point != nil) else { return }
+            self.lit = point != nil
+            self.redraw()
+        }
+        onPress = { [weak self] _ in
+            guard let self else { return }
+            self.owner?.toggleRow(id: self.rowID)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func configure(_ row: RowModel) {
+        super.configure(row)
+        guard case .serverNote(let note) = row.kind else { return }
+        self.note = note
+        describe("\(note.label). \(note.open ? "Hide" : "Show") what the agent read", button: true)
+        redraw()
+    }
+
+    override func mark(_ marks: FoundMarks?) {
+        guard marks != self.marks else { return }
+        self.marks = marks
+        redraw()
+    }
+
+    override func layout(width: CGFloat) -> CGFloat {
+        Self.height(label: note?.label ?? "", width: width)
+    }
+
+    private var color: PlatformColor {
+        switch note?.tone {
+        case .success: Theme.success
+        case .warning: Theme.warning
+        default: lit ? Theme.foreground : Theme.mutedStrongerForeground
+        }
+    }
+
+    override func draw(_ dirtyRect: CGRect) {
+        guard let note else { return }
+        let color = color
+        let text = Self.label(note.label, color: color)
+        for (range, current) in marks?.split([text.length]).first ?? [] where NSMaxRange(range) <= text.length {
+            text.addAttribute(.backgroundColor, value: current ? Theme.findCurrent : Theme.findMatch, range: range)
+            if current { text.addAttribute(.foregroundColor, value: Theme.findCurrentForeground, range: range) }
+        }
+        let size = Self.size(of: text, width: bounds.width)
+        let fixed = (Self.symbolSide + Self.symbolGap) * 2
+        let x = ((bounds.width - fixed - size.width) / 2).rounded()
+
+        Theme.border.setFill()
+        let lineY = (bounds.height / 2).rounded()
+        CGRect(x: 0, y: lineY, width: max(0, x - Self.lineGap), height: 1).fillCurrent()
+        let rightLine = x + fixed + size.width + Self.lineGap
+        CGRect(x: rightLine, y: lineY, width: max(0, bounds.width - rightLine), height: 1).fillCurrent()
+
+        TintedSymbol.draw(note.symbol, size: Self.symbolSize, color: color, in: CGRect(x: x, y: 0, width: Self.symbolSide, height: bounds.height))
+        let textX = x + Self.symbolSide + Self.symbolGap
+        let textRect = CGRect(x: textX, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+        text.draw(with: textRect, options: [.usesLineFragmentOrigin], context: nil)
+        let chevron = CGRect(x: textX + size.width + Self.symbolGap, y: 0, width: Self.symbolSide, height: bounds.height)
+        TintedSymbol.draw(note.open ? .chevronDown : .chevronRight, size: Self.symbolSize, color: color, in: chevron)
+    }
+}
+
+/// The button at the top of an open note of the server's screen, which shows the screen.
+final class ShowScreenRowView: RowView {
+    static let height = RowButton.metrics.height + 8
+
+    private var button: RowButton!
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        button = RowButton(
+            title: "Show",
+            tooltip: "Show it on the server's screen",
+            radius: RowButton.metrics.radius,
+            solid: true,
+            fill: Theme.warning,
+            onFill: Theme.warningForeground,
+            insets: PlatformEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        ) { [weak self] in
+            self?.owner?.openScreen()
+        }
+        addSubview(button)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func configure(_ row: RowModel) {
+        super.configure(row)
+        button.dim()
+    }
+
+    override func layout(width: CGFloat) -> CGFloat {
+        button.frame = CGRect(x: 0, y: 4, width: button.width, height: RowButton.metrics.height)
+        return Self.height
+    }
+}
+
 /// Where the thread went on on another server, or came from: a line across, broken by the place,
 /// which opens the thread there.
 final class MovedRowView: RowView {
-    static let height = ControlSize.large.height
+    static let height = CompactionRowView.height
 
     private static let lineGap = ControlSize.regular.padding
     private static let symbolSize = ControlSize.regular.symbol
