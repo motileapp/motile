@@ -1,9 +1,19 @@
 package app.motile.layout
 
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -13,16 +23,50 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import app.motile.core.AppStore
 import app.motile.core.closeFind
 import app.motile.core.perform
 import app.motile.core.shortcutContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 
 /** What has the keys, for the shortcuts' conditions: the composer sets the first, any other field the second. */
 object KeyboardFocus {
     var composer by mutableStateOf(false)
     var editable by mutableStateOf(false)
 }
+
+/**
+ * The keyboard's inset. Compose's stops following the keyboard, until the app restarts, when the
+ * end of an animation of it never comes. Where the keyboard goes is still kept, so once the two
+ * have parted for longer than the keyboard takes to move, it is that.
+ */
+val WindowInsets.Companion.keyboard: WindowInsets
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    get() {
+        val ime = WindowInsets.ime
+        val target = WindowInsets.imeAnimationTarget
+        val density = LocalDensity.current
+        var stuck by remember { mutableStateOf(false) }
+        LaunchedEffect(ime, target, density) {
+            snapshotFlow { ime.getBottom(density) to target.getBottom(density) }.collectLatest { (now, goal) ->
+                stuck = false
+                if (now == goal) return@collectLatest
+                delay(KEYBOARD_SETTLES)
+                stuck = true
+            }
+        }
+        return if (stuck) target else ime
+    }
+
+/** `imePadding()`, on the keyboard's inset that can't stick. */
+@Composable
+fun Modifier.keyboardPadding(): Modifier = windowInsetsPadding(WindowInsets.keyboard)
+
+/** Longer than the keyboard takes to come up or go away, in milliseconds. */
+private const val KEYBOARD_SETTLES = 600L
 
 /**
  * Runs the core's keybindings from a keyboard with keys, ahead of the focused view, as an iPad's

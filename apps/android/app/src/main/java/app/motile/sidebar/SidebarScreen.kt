@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
@@ -70,6 +72,7 @@ import app.motile.core.openSearchResult
 import app.motile.core.searchResults
 import app.motile.layout.KeyboardFocus
 import app.motile.layout.LocalDrawer
+import app.motile.layout.keyboard
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.thread.ThreadPrompts
@@ -367,7 +370,7 @@ fun SidebarScreen(underThread: Boolean) {
     Column(
         Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.Start))
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.keyboard).only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.Start))
             .pointerInput(Unit) { detectTapGestures { Platform.endEditing() } },
     ) {
         Header(store)

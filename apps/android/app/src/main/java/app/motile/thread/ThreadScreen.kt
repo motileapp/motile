@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -80,6 +79,7 @@ import app.motile.core.Server
 import app.motile.core.showsFinding
 import app.motile.core.ThreadInfo
 import app.motile.layout.LocalDrawer
+import app.motile.layout.keyboard
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.sidebar.attentionColor
@@ -125,7 +125,7 @@ fun ThreadScreen(overSidebar: Boolean = true) {
     val removedServer = store.openThreadRemovedServer.takeIf { agent == null }
     // A thread that moved on to another server is only read here, with a bar that opens it there.
     val movedOn = store.selectedThread?.takeIf { it.readOnly && agent == null }?.moved?.takeIf { it.to }
-    val below = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
+    val below = WindowInsets.keyboard.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + barHeight
     FileDrop(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(Theme.colors.background)) {

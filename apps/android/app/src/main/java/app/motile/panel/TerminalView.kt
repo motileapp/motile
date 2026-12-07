@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,6 +66,7 @@ import app.motile.core.TerminalRun
 import app.motile.core.TerminalScreen
 import app.motile.core.TerminalStatus
 import app.motile.core.ScreenKeys
+import app.motile.layout.keyboardPadding
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -116,7 +116,7 @@ fun TerminalSurface(target: PanelTarget, terminalID: String) {
     val keys = remember(terminalID) { TerminalKeys(terminals, terminalID) }
     var focused by remember { mutableStateOf(false) }
     val message = screen.message
-    Column(Modifier.fillMaxSize().imePadding()) {
+    Column(Modifier.fillMaxSize().keyboardPadding()) {
         Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { size = it }) {
             TerminalCanvas(screen, terminals, terminalID, metrics, inset, keys, showKeyboard = { input.value?.showKeyboard() })
             AndroidView(
