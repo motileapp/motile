@@ -112,8 +112,9 @@ const SKILLS_PROTOCOL: u32 = 28;
 const UI_PROTOCOL: u32 = 34;
 /// The first protocol whose servers know side chats.
 const SIDE_CHAT_PROTOCOL: u32 = 44;
-/// How long the skills a server listed are offered before it is asked again.
-const SKILLS_FRESH: Duration = Duration::from_secs(30);
+/// How long the skills a server listed are offered before it is asked again. It answers at once
+/// unless a skill changed, which it then lists.
+const SKILLS_FRESH: Duration = Duration::from_secs(5);
 /// How long the search has to stay as it is before the servers are asked.
 const SEARCH_DELAY: Duration = Duration::from_millis(120);
 /// How long a search waits for a server.
@@ -873,9 +874,6 @@ impl Core {
         reply(&self.sink, id, result);
     }
 
-    /// Answers with what `answer` makes of the skills of `account` in the project, as the server
-    /// last listed them. Once that is older than `SKILLS_FRESH` it is asked again behind the
-    /// answer; only a project it never listed waits for it. A server too old to list them has none.
     /// Whether the thread can have side chats: one of the server's own that no agent started and that
     /// is no side chat itself, on a server that knows side chats.
     fn can_have_side_chats(&self, server_id: &str, thread_id: &str) -> bool {
@@ -920,12 +918,17 @@ impl Core {
         })
     }
 
+    /// Answers with what `answer` makes of the skills of `account` in the project, as the server
+    /// last listed them. Once that is older than `SKILLS_FRESH` it is asked again behind the
+    /// answer; a project it never listed, or one to ask `now`, waits for it. A server too old to
+    /// list them has none.
     fn answer_with_skills(
         &self,
         id: u64,
         server_id: String,
         project_id: String,
         account: String,
+        now: bool,
         answer: impl FnOnce(&[Skill]) -> Value + Send + 'static,
     ) {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
@@ -940,7 +943,7 @@ impl Core {
             let kept = listed.clone();
             let mut listed = listed.lock().await;
             let key = (server_id, project_id.clone());
-            match listed.get_mut(&key) {
+            match listed.get_mut(&key).filter(|_| !now) {
                 Some((at, _)) if at.elapsed() >= SKILLS_FRESH => {
                     *at = Instant::now();
                     tokio::spawn(list_skills(link, key.clone(), kept));
@@ -4751,13 +4754,13 @@ impl Core {
                     return self.reply(id, Ok(serde_json::to_value(skills::Menu::default()).unwrap_or_default()));
                 }
                 let side_chats = side_chats.is_some();
-                self.answer_with_skills(id, server_id, project_id, account, move |skills| {
+                self.answer_with_skills(id, server_id, project_id, account, false, move |skills| {
                     let menu = skills::menu(&before_cursor, skills, side_chats);
                     serde_json::to_value(menu.unwrap_or_default()).unwrap_or_default()
                 });
             }
             Command::PrefetchSkills { server_id, project_id } => {
-                self.answer_with_skills(id, server_id, project_id, String::new(), |_| Value::Null);
+                self.answer_with_skills(id, server_id, project_id, String::new(), true, |_| Value::Null);
             }
             Command::SkillChips { server_id, project_id, account, text, thread_id } => {
                 let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
@@ -4769,6 +4772,7 @@ impl Core {
                     server_id,
                     project_id,
                     account,
+                    false,
                     move |skills| json!({ "chips": skills::chips(&text, skills, side_chats) }),
                 );
             }

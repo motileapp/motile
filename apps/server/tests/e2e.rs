@@ -647,6 +647,26 @@ async fn a_message_starts_the_skills_the_agent_lists_in_the_project() {
 }
 
 #[tokio::test]
+async fn a_skill_added_after_the_skills_were_listed_is_offered_at_once() {
+    let harness = Harness::with_sessions("fixtures/edit-and-run.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await.unwrap();
+    let request = Request::Skills { project_id: new_thread.project_id.clone() };
+    let claude_skills = |answer: Message| {
+        let Message::Skills { accounts } = answer else { panic!("skills answer") };
+        let claude = accounts.into_iter().find(|listed| listed.account == "claude").unwrap();
+        claude.skills.into_iter().map(|skill| skill.name).collect::<Vec<_>>()
+    };
+    assert!(!claude_skills(connection.request(&request).await.unwrap()).contains(&"deploy".to_string()));
+
+    let skill = Path::new(&harness.folder("project")).join(".claude/skills/deploy");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: deploy\ndescription: Deploy the app\n---\n").unwrap();
+
+    assert!(claude_skills(connection.request(&request).await.unwrap()).contains(&"deploy".to_string()));
+}
+
+#[tokio::test]
 async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
     let cases = [
         (Agent::Claude, "fixtures/edit-and-run.jsonl", Some(21_438), Some(2_856)),

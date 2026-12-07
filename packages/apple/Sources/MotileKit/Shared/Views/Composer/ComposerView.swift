@@ -62,7 +62,7 @@ struct ComposerView: View {
         .composerOutlineShadow()
         .frame(maxWidth: Theme.composerWidth)
         .task(id: store.draftWorktreeKey) { if scope == .main { store.readWorktreeStart(fetch: true) } }
-        .task(id: store.composerSkillsKey) { store.prefetchSkills() }
+        .task(id: store.composerSkillsKey(scope)) { store.prefetchSkills() }
         .onChange(of: store.composerKey(scope)) { store.closeSkillMenu() }
         .onChange(of: store.composerProject?.git) { if scope == .main { store.readWorktreeStart(fetch: false) } }
     }

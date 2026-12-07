@@ -41,6 +41,20 @@ data class SkillPick(val id: Int, val name: String, val label: String, val comma
 
 enum class SkillMenuKey { Up, Down, Pick, Dismiss }
 
+/** The composer and its project on its server while it is connected, whose skills its menu offers. Each composer that opens lists them again. */
+fun AppStore.composerSkillsKey(scope: ComposerScope): String? {
+    val project = composerProject(scope) ?: return null
+    if (server(project.serverID)?.state != Server.State.Connected) return null
+    return "${project.serverID}#${project.id}#${composerKey(scope)}"
+}
+
+/** Has the composer's skills listed before its menu opens, so that it opens with them. */
+fun AppStore.prefetchSkills(scope: ComposerScope) {
+    val project = composerProject(scope) ?: return
+    if (server(project.serverID)?.state != Server.State.Connected) return
+    core.send("prefetch_skills", mapOf("server_id" to project.serverID, "project_id" to project.id))
+}
+
 /** Asks the core which skills fit the word that ends `beforeCursor`, the composer's text up to its cursor. Only the last answer counts, for the composer last typed in. */
 fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = ComposerScope.Main) {
     if (skillMenuScope != scope && beforeCursor.isEmpty()) return

@@ -236,8 +236,9 @@ pub enum Command {
         #[serde(default)]
         thread_id: Option<String>,
     },
-    /// Has the skills of the project's agents listed ahead of the composer's menu, which then
-    /// opens with them at once. Answers once they are.
+    /// Has the skills of the project's agents listed as they are now, ahead of the composer's
+    /// menu, which then opens with them at once. A composer asks it each time it opens, so that a
+    /// new thread offers a skill just added. Answers once they are.
     PrefetchSkills {
         server_id: String,
         project_id: String,

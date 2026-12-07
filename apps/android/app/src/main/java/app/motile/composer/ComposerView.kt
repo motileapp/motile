@@ -47,6 +47,8 @@ import app.motile.core.ThreadSection
 import app.motile.core.Time
 import app.motile.core.asking
 import app.motile.core.closeSkillMenu
+import app.motile.core.composerSkillsKey
+import app.motile.core.prefetchSkills
 import app.motile.layout.KeyboardFocus
 import app.motile.panel.PanelTab
 import app.motile.platform.Symbol
@@ -107,6 +109,7 @@ fun ComposerView(modifier: Modifier = Modifier) {
     }
 
     LaunchedEffect(store.draftWorktreeKey) { if (main) store.readWorktreeStart(fetch = true) }
+    LaunchedEffect(store.composerSkillsKey(scope)) { store.prefetchSkills(scope) }
     OnChange(store.composerKey(scope)) { store.closeSkillMenu() }
     OnChange(store.composerProject?.git) { if (main) store.readWorktreeStart(fetch = false) }
     if (main) {
