@@ -123,16 +123,16 @@ function Row({
       return <Prose text={item.text} />
     case "code":
       return (
-        <div className="my-3 overflow-hidden rounded-lg bg-background-secondary">
-          <div className="flex h-8 items-center justify-between px-3.5 text-(length:--type-xs) text-muted-stronger-foreground">
-            {item.lang}
-            <CopyIcon className="size-4" />
-          </div>
-          <pre className="overflow-x-auto px-3.5 pb-3 font-mono text-(length:--type-xs) leading-[18px] text-foreground [text-box:trim-both_text]">
+        <div className="relative my-3 overflow-hidden rounded-lg bg-background-secondary">
+          <pre className="overflow-x-auto px-3.5 pt-8 pb-3 font-mono text-(length:--type-xs) leading-[18px] text-foreground [text-box:trim-both_text]">
             {item.code.split("\n").map((line, index) => (
               <div key={index}>{line ? highlight(line) : " "}</div>
             ))}
           </pre>
+          <div className="pointer-events-none absolute inset-x-0 top-0 flex h-8 items-center justify-between px-3.5 text-(length:--type-xs) text-muted-stronger-foreground">
+            {item.lang}
+            <CopyIcon className="size-4" />
+          </div>
         </div>
       )
     case "ui":
