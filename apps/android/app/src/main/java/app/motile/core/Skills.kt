@@ -2,7 +2,7 @@ package app.motile.core
 
 import app.motile.platform.Symbol
 
-/** The skills that fit the word being typed before the composer's cursor, as the core ranks them, and the word they would replace. */
+/** The skills that fit the word being typed before the composer's cursor, or the threads after an `@`, as the core ranks them, and the word they would replace. */
 data class SkillMenu(val typed: String, val rows: List<SkillRow>) {
     constructor(json: JSON) : this(json.string("typed"), json.objects("rows").map(::SkillRow))
 }
@@ -15,8 +15,8 @@ data class SkillRow(
     val source: String,
     val sourceSymbol: String,
     val symbol: Symbol,
-    /** The side chat it is: picking it points the message at that side chat instead of writing its name. */
-    val sideChat: String? = null,
+    /** The link to the thread it is, which picking it writes in place of the word typed. */
+    val link: String? = null,
 ) {
     val id: String get() = name
 
@@ -25,19 +25,38 @@ data class SkillRow(
 
     constructor(json: JSON) : this(
         json.string("name"), json.string("label"), json.string("description"), json.string("source"), json.string("source_symbol"),
-        Symbol.lucide(json.string("symbol")) ?: Symbol.Box, json.optionalString("side_chat"),
+        Symbol.lucide(json.string("symbol")) ?: Symbol.Box, json.optionalString("link"),
     )
 }
 
-/** A skill a text starts, where its `$name` is, or the side chat command it starts with, in UTF-16 units as Kotlin's strings count. */
-data class SkillSpan(val start: Int, val length: Int, val name: String, val label: String, val command: Boolean = false) {
-    constructor(json: JSON) : this(json.int("start"), json.int("len"), json.string("name"), json.string("label"), json.bool("command"))
+/** What a chip stands for: a skill by its `$name`, Motile's own command, or a thread a link names. */
+enum class ChipKind { Skill, Command, Thread }
+
+/**
+ * A chip of a text, in UTF-16 units as Kotlin's strings count: a skill it starts by its `$name`, the side chat command it starts with,
+ * or a thread it links to, with the `url` that opens it.
+ */
+data class SkillSpan(val start: Int, val length: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val url: String? = null) {
+    constructor(json: JSON) : this(
+        json.int("start"), json.int("len"), json.string("name"), json.string("label"),
+        when {
+            json.obj("thread") != null -> ChipKind.Thread
+            json.bool("command") -> ChipKind.Command
+            else -> ChipKind.Skill
+        },
+        json.obj("thread")?.string("url"),
+    )
 
     val end: Int get() = start + length
+
+    companion object {
+        /** Whether `text` may have chips: a `$name`, a command it starts with, or a thread's link. */
+        fun mayBeIn(text: String): Boolean = text.contains('$') || text.trimStart().startsWith('/') || text.contains(ThreadLink.SCHEME)
+    }
 }
 
-/** The skill the composer's text puts in place of the word typed before its cursor, or the command it writes, or the side chat it points the message at. */
-data class SkillPick(val id: Int, val name: String, val label: String, val command: Boolean = false, val sideChat: String? = null)
+/** What the composer's text puts in place of the word typed before its cursor: a skill, the command it writes, or the link to a thread. */
+data class SkillPick(val id: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val link: String? = null)
 
 enum class SkillMenuKey { Up, Down, Pick, Dismiss }
 
@@ -60,8 +79,7 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
     if (skillMenuScope != scope && beforeCursor.isEmpty()) return
     skillMenuScope = scope
     val thread = selectedThread?.takeIf { scope == ComposerScope.Main }
-    val mentions = thread != null && canHaveSideChats(thread) && beforeCursor.contains('@')
-    if (!beforeCursor.contains('$') && !beforeCursor.contains('/') && !mentions) {
+    if (!beforeCursor.contains('$') && !beforeCursor.contains('/') && !beforeCursor.contains('@')) {
         skillMenuDismissed = null
         return closeSkillMenu()
     }
@@ -128,7 +146,12 @@ fun AppStore.pickLitSkill(orElse: (() -> Unit)?) {
 fun AppStore.pickSkill(row: SkillRow? = null) {
     val menu = skillMenu ?: return
     val picked = row ?: menu.rows.getOrNull(skillHighlight) ?: return
-    skillPick = SkillPick((skillPick?.id ?: 0) + 1, picked.name, picked.label, picked.command, picked.sideChat)
+    val kind = when {
+        picked.link != null -> ChipKind.Thread
+        picked.command -> ChipKind.Command
+        else -> ChipKind.Skill
+    }
+    skillPick = SkillPick((skillPick?.id ?: 0) + 1, picked.name, picked.label, kind, picked.link)
     closeSkillMenu()
 }
 
@@ -140,9 +163,9 @@ fun AppStore.skillKey(key: SkillMenuKey, orElse: (() -> Unit)? = null) = when (k
     SkillMenuKey.Dismiss -> dismissSkillMenu()
 }
 
-/** The skills of the composer's agent that `text` names by their `$name`s, and in the open thread's composer the side chat command it starts with. */
+/** The skills of the composer's agent that `text` names by their `$name`s, the threads it links to, and in the open thread's composer the side chat command it starts with. */
 fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.Main, then: (List<SkillSpan>) -> Unit) {
-    if (!text.contains('$') && !text.trimStart().startsWith('/')) return
+    if (!SkillSpan.mayBeIn(text)) return
     val project = composerProject(scope) ?: return
     val account = composerAccount(scope) ?: return
     val thread = selectedThread?.takeIf { scope == ComposerScope.Main }

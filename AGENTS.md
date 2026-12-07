@@ -54,6 +54,8 @@ What the programs agree on.
 - `search.rs`: how a search through the messages matches, alike on servers and clients.
 - `select.rs`: which account a new thread starts on.
 - `media.rs`, `skills.rs`: naming an agent's files by their contents; `$name` skills in a message.
+- `thread_links.rs`: a thread named in a message, `[title](motile://thread/<server>/<thread>)`,
+  which the clients show as a chip that opens it and the server tells the agent to read.
 - `screen.rs`: the server's screen on a stream of its own: H.264 frames one way, the client's pointer
   and keys the other.
 - `terminal.rs`: a thread's terminal on a stream of its own: what changed of its rows one way, the
@@ -123,8 +125,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 
 - `hub.rs`, `hub/`: the live state of every thread. `hub/children.rs` is the agents an agent
   starts, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
-  side chats the user starts beside a thread, and `side_chats.rs` what a message pointing at one
-  tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
+  side chats the user starts beside a thread, and `thread_links.rs` what a message that links to a
+  thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
   one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server.
 - `mcp.rs`: the `motile` MCP server the agents call.
 - `links.rs`: dialing the account's other servers. The account's links, on the auth server, say
@@ -440,7 +442,8 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "ask a background agent" | Starts an agent in the background and ends its turn while it works; once the agent reports, wakes by itself and says what it found (Claude Code) |
 | "look over" | Reads greet.py and runs the tests, a step every `FAKE_AGENT_CHILD_STEP` seconds, and says what it would change |
 | A side chat's first turn (`/side <question>`) | Reads its main thread with `read_thread` and answers about it without going on with its task (Claude Code) |
-| A message that points at a side chat (Add to chat) | Reads the side chat with `read_thread` and says what it will do (Claude Code) |
+| A message that links to a thread (`@`, or Add to chat on a side chat) | Reads the thread with `read_thread` and says what it will do (Claude Code) |
+| "link a thread" | Lists the threads with `list_threads` and answers with the link of the first resting one, which shows as its chip (Claude Code) |
 | "run the workflow" | Runs a workflow of two phases, whose last agent fails (Claude Code) |
 | "wait for more" | Sent now while it writes, waits for the next message sent now, which stops it before its answer, so it is never repeated (Claude Code) |
 | "too late" | Sent while it works, is refused once the turn ends, as a steer that comes as the turn ends is (Codex) |

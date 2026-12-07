@@ -775,8 +775,7 @@ impl Composer {
         let store = self.store.read(cx);
         let main = self.scope == ComposerScope::Main;
         let continues = main && store.selected_draft().is_some_and(|draft| draft.from.is_some());
-        let mentions = main && !store.composer_mentions().is_empty();
-        let has_attachments = continues || mentions || !store.attachments(&self.scope).is_empty();
+        let has_attachments = continues || !store.attachments(&self.scope).is_empty();
         let (store_handle, scope) = (self.store.clone(), self.scope.clone());
         let pasted = self.skills.pasted.clone();
         let text = Textarea::new(&self.text)
@@ -789,10 +788,15 @@ impl Composer {
             .pb(px(TEXT_BOTTOM))
             .max_h(px(MAX_TEXT_HEIGHT))
             .token(|token, _, cx| {
-                let command = skills::is_command(token.token());
+                let kind = skills::kind_of(token.token());
+                let lead = skills::thread_url(token.token()).map(|url| {
+                    let color = kind.color(colors(cx));
+                    crate::transcript::thread_links::icon(&url, crate::ui::skill_chip::SYMBOL_SIZE, color, cx)
+                });
                 crate::ui::skill_chip::chip(
                     token.token().label().clone(),
-                    command,
+                    kind,
+                    lead,
                     token.is_selected(),
                     token.line_height(),
                     cx,

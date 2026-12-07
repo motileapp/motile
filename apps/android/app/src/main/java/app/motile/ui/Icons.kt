@@ -17,7 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -121,12 +123,17 @@ object ImageFiles {
 
     fun cached(path: String?): ImageBitmap? = path?.let { cache.get(it) }
 
+    /** Goes up as each file is read, for what draws from the cache to draw again. */
+    var loads by mutableIntStateOf(0)
+        private set
+
     suspend fun load(path: String): ImageBitmap? {
         cached(path)?.let { return it }
         val request = ImageRequest.Builder(Platform.context).data(File(path)).size(drawn).allowHardware(false).build()
         val result = loader.execute(request) as? SuccessResult ?: return null
         val image = withContext(Dispatchers.Default) { filling(result.image.toBitmap()).asImageBitmap() }
         cache.put(path, image)
+        loads += 1
         return image
     }
 

@@ -1,0 +1,78 @@
+import Foundation
+import MotileShared
+
+/// A thread a message names: a Markdown link to `motile://thread/<server>/<thread>`, which the
+/// composer and the transcript show as a chip that opens the thread.
+extension ThreadLink {
+    static func mayBeIn(_ text: String) -> Bool { text.contains("](motile://thread/") }
+
+    /// The link a message writes for the thread: its title, on one line without what would end the
+    /// link, to its address.
+    static func written(for thread: ThreadInfo) -> String {
+        let flat = String(thread.title.map { "[]\\".contains($0) || $0.isNewline ? " " : $0 })
+        let words = flat.split(whereSeparator: \.isWhitespace).map(String.init)
+        let label = words.isEmpty ? "Thread" : words.joined(separator: " ")
+        return "[\(label)](motile://thread/\(thread.serverID)/\(thread.id))"
+    }
+
+    /// The address a written link goes to: `motile://thread/…` of `[title](motile://thread/…)`.
+    static func address(in written: String) -> String? {
+        guard written.hasSuffix(")"), let open = written.range(of: "](motile://thread/", options: .backwards) else { return nil }
+        return String(written[written.index(open.lowerBound, offsetBy: 2)..<written.index(before: written.endIndex)])
+    }
+}
+
+extension AppStore {
+    /// Opens the thread a chip links to: a side chat of the open thread in its tab beside it, any
+    /// other thread in its place.
+    func openLinked(_ link: ThreadLink) {
+        guard let thread = anyThread(link.threadId), link.serverId.isEmpty || thread.serverID == link.serverId || threads[link.threadId] != nil else {
+            errorMessage = "That thread isn't on any of your servers."
+            return
+        }
+        if thread.isSideChat, thread.parentID == selectedThread?.id, startsSideChats { return openSideChat(thread.id) }
+        closeSettings()
+        reveal(thread.id)
+    }
+
+    /// What a thread's chip says of it on hover: its title, its project and server, its agent and
+    /// model, and what it does now.
+    func summary(of link: ThreadLink) -> String? {
+        guard let thread = anyThread(link.threadId) else { return nil }
+        let place = [project(thread.projectID)?.name, server(thread.serverID)?.shortName].compactMap { $0 }
+        let state = thread.needsApproval ? "Waiting for you" : thread.busy ? "Working" : thread.archivedAt != nil ? "Archived" : "Done"
+        return [thread.title, place.joined(separator: " · "), "\(thread.agent.name) · \(modelLabel(of: thread))", state]
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n")
+    }
+
+    /// The thread a written link goes to, if it is on one of the servers.
+    func threadOfLink(_ written: String) -> ThreadInfo? {
+        guard let url = ThreadLink.address(in: written).flatMap(URL.init(string:)), let link = ThreadLink(url: url) else { return nil }
+        return anyThread(link.threadId)
+    }
+
+    /// What a thread's chip shows before its name: the icon of the thread's project once it is read,
+    /// else the project's symbol. Nil for a thread on none of the servers.
+    func chipIcon(ofThread address: String) -> SkillChip.Icon? {
+        guard let url = URL(string: address), let link = ThreadLink(url: url), let thread = anyThread(link.threadId) else { return nil }
+        let project = project(thread.projectID)
+        guard let path = project?.iconPath else { return .symbol(project?.menuSymbol ?? .folder) }
+        if let image = ImageFiles.shared.cached(path) { return .picture(image) }
+        Task { _ = await ImageFiles.shared.load(path) }
+        return .symbol(project?.menuSymbol ?? .folder)
+    }
+
+    /// Opens the thread a link from outside the app names, once it is known.
+    func openFromOutside(_ link: ThreadLink) {
+        let server = link.serverId.isEmpty ? anyThread(link.threadId)?.serverID ?? "" : link.serverId
+        openThread(serverId: server, threadId: link.threadId)
+    }
+
+    /// Writes the thread's link at the end of the draft, for its agent to read.
+    func appendLink(to thread: ThreadInfo, inDraft key: String) {
+        let draft = drafts[key] ?? ""
+        let space = draft.isEmpty || draft.last?.isWhitespace == true ? "" : " "
+        setText(draft + space + ThreadLink.written(for: thread) + " ", for: key)
+    }
+}

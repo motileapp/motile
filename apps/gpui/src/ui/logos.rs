@@ -96,6 +96,11 @@ pub fn icon_file(path: impl Into<std::path::PathBuf>, size: IconSize, standin: &
         .into_any_element()
 }
 
+/// A project's icon from its file, ready to paint once it has been read.
+pub fn icon_image(path: &std::path::Path, window: &mut Window, cx: &mut App) -> Option<std::sync::Arc<RenderImage>> {
+    window.use_asset::<FilledIcon>(&path.to_path_buf(), cx)?.ok()
+}
+
 /// A project's icon as a square with its picture in the middle, trimmed of the empty margin some
 /// icons come with and as wide as Lucide's icons draw, 22 of 24. Read once, off the main thread.
 enum FilledIcon {}

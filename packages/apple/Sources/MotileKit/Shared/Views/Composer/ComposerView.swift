@@ -187,15 +187,6 @@ struct ComposerView: View {
         if scope == .main, !store.attachments.isEmpty {
             attachments
         }
-        if scope == .main, !store.composerMentions.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(store.composerMentions) { SideChatMentionChip(mention: $0) }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-            }
-        }
     }
 
     /// Empty room in the composer: a click there starts typing.

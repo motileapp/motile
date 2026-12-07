@@ -1,5 +1,6 @@
 package app.motile.transcript
 
+import app.motile.core.ChipKind
 import app.motile.composer.SkillChip
 
 import androidx.compose.animation.core.Animatable
@@ -391,7 +392,7 @@ fun MarkedText(
     val palette = LocalPalette.current
     val dark = LocalDark.current
     val marks = remember(text) {
-        text.getStringAnnotations(TextMarks.code, 0, text.length) + text.getStringAnnotations(TextMarks.skill, 0, text.length)
+        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread).flatMap { text.getStringAnnotations(it, 0, text.length) }
     }
     val shown = remember(text, found, palette) { text.withCurrent(found, palette) }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
@@ -399,7 +400,7 @@ fun MarkedText(
     val drawn = if (marks.isEmpty() && found.isEmpty()) modifier else modifier.drawBehind {
         val laid = layout ?: return@drawBehind
         drawFound(laid, found, style, palette)
-        for (mark in marks) drawMark(laid, mark.start, mark.end, mark.tag == TextMarks.skill, palette, dark)
+        for (mark in marks) drawMark(laid, mark.start, mark.end, chipKind(mark.tag), mark.item, palette, dark)
     }
     Text(
         shown, drawn.reportsCurrent(found, style, density, { layout }, onCurrent).placesPiece(piece), style = style,
@@ -481,9 +482,16 @@ private fun emOf(text: AnnotatedString, style: TextStyle, offset: Int): TextUnit
     return span?.item?.fontSize ?: style.fontSize.takeIf { it.isSpecified } ?: Theme.proseSize
 }
 
-private fun DrawScope.drawMark(layout: TextLayoutResult, start: Int, end: Int, skill: Boolean, palette: Palette, dark: Boolean) {
+/** The kind of chip a mark draws, or none for inline code's. */
+private fun chipKind(tag: String): ChipKind? = when (tag) {
+    TextMarks.skill -> ChipKind.Skill
+    TextMarks.thread -> ChipKind.Thread
+    else -> null
+}
+
+private fun DrawScope.drawMark(layout: TextLayoutResult, start: Int, end: Int, chip: ChipKind?, name: String, palette: Palette, dark: Boolean) {
     if (end <= start || end > layout.layoutInput.text.length) return
-    if (skill) return with(SkillChip) { drawBox(layout, start, end, 0f, palette, dark) }
+    if (chip != null) return with(SkillChip) { drawBox(layout, start, end, 0f, palette, dark, chip, name.takeIf { chip == ChipKind.Thread }) }
     val fontSize = Theme.inlineCodeFont.fontSize.toPx()
     val pad = TextMarks.codeRoom.toPx()
     for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {

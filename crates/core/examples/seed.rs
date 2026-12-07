@@ -131,7 +131,6 @@ async fn main() -> anyhow::Result<()> {
                 now: false,
                 shown: serde_json::Value::Null,
                 side_chat_of: None,
-                side_chats: Vec::new(),
             })
             .await?;
         let thread_id = sent["thread_id"].as_str().unwrap_or_default().to_string();

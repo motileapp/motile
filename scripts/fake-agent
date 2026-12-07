@@ -91,7 +91,9 @@ reply made up on the spot instead:
 - "show a broken ui": a reply with a program that has an unknown component and a missing required
   prop. Told of its errors, it replies with a patch that fixes them.
 - A side chat's first turn (Claude Code) reads its main thread with `read_thread` and answers about it;
-  a message that points at a side chat reads that side chat and says what it will do.
+  a message that links to a thread, a side chat or any other, reads it and says what it will do.
+- "link a thread": lists the threads with `list_threads` and answers with the link of the first
+  other one, which the clients show as its chip (Claude Code).
 - "look over": a turn that reads greet.py and runs the tests, a step every FAKE_AGENT_CHILD_STEP
   seconds, and says what it would change. Codex does the same.
 
@@ -1029,12 +1031,24 @@ def answer_on_the_side():
     turn.done()
 
 
-def read_the_side_chat():
-    """A message that points at a side chat: reads it and goes on with what it says."""
-    side_chat = re.search(r'read_thread \{"thread_id":"([^"]+)"', prompt_now[0]).group(1)
+def read_the_linked_thread():
+    """A message that links to a thread: reads it as it was told to and goes on with what it says."""
+    told = re.search(r'points you at the thread "(.*?)"\. Read it with read_thread (\{.*?\}) as far', prompt_now[0])
     turn = Turn("00000000-0000-4000-8000-00000051dec5")
-    call_motile(turn, "read_thread", {"thread_id": side_chat, "view": "activity"})
-    turn.text("I read the side chat. I'll switch `greet` to an f-string and add a test for an empty name.")
+    call_motile(turn, "read_thread", json.loads(told.group(2)))
+    turn.text(f"I read “{told.group(1)}”. I'll switch `greet` to an f-string and add a test for an empty name.")
+    turn.done()
+
+
+def link_a_thread():
+    """Finds another thread with list_threads and answers with its link, which shows as its chip."""
+    turn = Turn("00000000-0000-4000-8000-0000011c4ead")
+    listed = call_motile(turn, "list_threads", {"limit": 5})
+    others = [thread for thread in listed.get("threads", []) if thread["status"] != "running"]
+    if not others:
+        turn.text("There is no other thread to link to.")
+        return turn.done()
+    turn.text(f"The closest one is {others[0]['link']}. It already touched `greet.py`, so start from there.")
     turn.done()
 
 
@@ -2329,6 +2343,7 @@ SCRIPTED = {
     "ask with a form": ask_with_a_form,
     "show a broken ui": show_a_broken_ui,
     "can't draw all of what you showed": fix_the_ui,
+    "link a thread": link_a_thread,
     "ask another account": ask_another_account,
     "ask another server": ask_another_server,
     "list the other server's projects": list_the_other_servers_projects,
@@ -2441,8 +2456,8 @@ def answer(prompt):
     scripted = next((turn for words, turn in SCRIPTED.items() if words in said), replay_fixture)
     if "side chat beside the main thread" in prompt:
         scripted = answer_on_the_side
-    if "points you at their side chat" in said:
-        scripted = read_the_side_chat
+    if "points you at the thread" in said:
+        scripted = read_the_linked_thread
     try:
         scripted()
     except Preempted as preempted:

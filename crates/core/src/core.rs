@@ -885,15 +885,45 @@ impl Core {
         protocol >= SIDE_CHAT_PROTOCOL && thread.is_some_and(|thread| thread.parent.is_none())
     }
 
-    /// The thread's side chats the server has, by id and title, the newest first.
-    fn side_chats_of(&self, server_id: &str, thread_id: &str) -> Vec<(String, String)> {
-        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
-            return Vec::new();
-        };
-        let mut side_chats: Vec<&Thread> =
-            server.threads.values().filter(|thread| thread.side_chat_of() == Some(thread_id)).collect();
-        side_chats.sort_by(|one, other| other.created_at.total_cmp(&one.created_at));
-        side_chats.into_iter().map(|thread| (thread.id.clone(), thread.title.clone())).collect()
+    /// The threads the agent of a composer on the server can read, for its `@` menu: those of the
+    /// server and of the servers it links to that the user started and keeps, and the side chats
+    /// of the thread it writes in, but not that thread.
+    fn thread_choices(&self, server_id: &str, writing_in: Option<&str>) -> Vec<skills::ThreadChoice> {
+        let links = self.current_links();
+        let reached = self.servers.iter().filter(|server| {
+            let key = server.device.public_key.as_str();
+            !server.removed && (key == server_id || server_links::linked(links, server_id, key))
+        });
+        let mut choices = Vec::new();
+        for server in reached {
+            let key = server.device.public_key.as_str();
+            let projects: HashMap<String, String> =
+                self.cache.projects(key).into_iter().map(|project| (project.id, project.name)).collect();
+            let elsewhere = (key != server_id).then(|| short_name(&server.device.name));
+            for thread in server.threads.values() {
+                let side_chat = writing_in.is_some() && thread.side_chat_of() == writing_in && key == server_id;
+                let started_by_user = thread.parent.is_none();
+                let kept = thread.archived_at.is_none() && thread.moved_to.is_none();
+                if Some(thread.id.as_str()) == writing_in || !(side_chat || started_by_user && kept) {
+                    continue;
+                }
+                let project = projects.get(&thread.project_id).cloned().unwrap_or_default();
+                let description = match &elsewhere {
+                    Some(name) if project.is_empty() => name.clone(),
+                    Some(name) => format!("{project} · {name}"),
+                    None => project,
+                };
+                choices.push(skills::ThreadChoice {
+                    id: thread.id.clone(),
+                    title: thread.title.clone(),
+                    link: motile_protocol::thread_links::link(Some(key), &thread.id, &thread.title),
+                    description: if side_chat { "Side chat".to_string() } else { description },
+                    side_chat,
+                    updated_at: thread.updated_at,
+                });
+            }
+        }
+        choices
     }
 
     /// A new side chat of the thread, as its composer would start a thread: its project, agent,
@@ -4744,16 +4774,14 @@ impl Core {
                 self.project_image(id, server_id, project_id, path)
             }
             Command::SkillMenu { server_id, project_id, account, before_cursor, thread_id } => {
-                let side_chats = thread_id.as_deref().filter(|thread| self.can_have_side_chats(&server_id, thread));
-                if let Some(menu) = side_chats
-                    .and_then(|thread| skills::side_chat_menu(&before_cursor, &self.side_chats_of(&server_id, thread)))
-                {
+                let threads = || self.thread_choices(&server_id, thread_id.as_deref());
+                if let Some(menu) = skills::thread_menu(&before_cursor, &threads()) {
                     return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));
                 }
                 if skills::typed(&before_cursor).is_none() {
                     return self.reply(id, Ok(serde_json::to_value(skills::Menu::default()).unwrap_or_default()));
                 }
-                let side_chats = side_chats.is_some();
+                let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
                 self.answer_with_skills(id, server_id, project_id, account, false, move |skills| {
                     let menu = skills::menu(&before_cursor, skills, side_chats);
                     serde_json::to_value(menu.unwrap_or_default()).unwrap_or_default()
@@ -4779,17 +4807,7 @@ impl Core {
             Command::Collapses { text } => {
                 self.reply(id, Ok(json!({ "collapsible": collapses(&text, &[]) })));
             }
-            Command::Send {
-                server_id,
-                thread_id,
-                new_thread,
-                text,
-                attachments,
-                now,
-                shown,
-                side_chat_of,
-                side_chats,
-            } => {
+            Command::Send { server_id, thread_id, new_thread, text, attachments, now, shown, side_chat_of } => {
                 if let Err(error) = self.link(&server_id) {
                     return self.reply(id, Err(error));
                 }
@@ -4842,7 +4860,7 @@ impl Core {
                     text,
                     attachments,
                     now,
-                    side_chats,
+                    side_chats: Vec::new(),
                     shown,
                     sent_at: motile_protocol::now(),
                     tries: 0,

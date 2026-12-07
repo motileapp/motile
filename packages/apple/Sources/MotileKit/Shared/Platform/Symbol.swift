@@ -137,6 +137,7 @@ enum Symbol: String {
     case maximize = "\u{e112}"
     case menu = "\u{e115}"
     case messageCircleQuestionMark = "\u{e568}"
+    case messageSquare = "\u{e117}"
     case messageSquareDashed = "\u{e40b}"
     case messageSquareText = "\u{e575}"
     /// The Mac mini and the Mac Studio, which Lucide doesn't have, stroked as its icons are.

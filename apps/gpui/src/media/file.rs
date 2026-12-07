@@ -375,12 +375,6 @@ pub fn attached_card(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    if let Some(thread_id) = &attached.side_chat {
-        return side_chat_card(key.into(), store, thread_id, &attached.name, window, cx)
-            .w(px(width))
-            .max_w_full()
-            .into_any_element();
-    }
     let kept = attached.file && attached.media.is_some();
     let file = SentFile {
         id: attached.media.clone().unwrap_or_default(),
@@ -389,73 +383,6 @@ pub fn attached_card(
         name: attached.name.clone(),
     };
     file_card(key.into(), store, &file, kept, removed, window, cx).w(px(width)).max_w_full().into_any_element()
-}
-
-/// A side chat a message points at, as a file's card: its symbol in the tile, its title and
-/// "Side chat". A click opens it beside its thread.
-fn side_chat_card(
-    key: SharedString,
-    store: &Entity<Store>,
-    thread_id: &str,
-    title: &str,
-    window: &mut Window,
-    cx: &mut App,
-) -> Stateful<Div> {
-    let c = colors(cx);
-    let card_id: ElementId = key.into();
-    let hovered = crate::ui::hover_state(&card_id, window, cx);
-    let lit = *hovered.read(cx);
-    let border = 1.;
-    let tile = div()
-        .absolute()
-        .left(px(INSET - border))
-        .top(px(INSET - border))
-        .size(px(TILE_SIDE))
-        .rounded(px(Radius::MD))
-        .bg(if lit { c.background_secondary_accent_stronger } else { c.background_secondary_accent })
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icons::symbol("message-square-text", ControlSize::Large.symbol()).text_color(c.muted_foreground));
-    let text = div()
-        .absolute()
-        .left(px(INSET + TILE_SIDE + INSET - 4. - border))
-        .top_0()
-        .bottom_0()
-        .right_0()
-        .pr(px(INSET - border))
-        .flex()
-        .flex_col()
-        .justify_center()
-        .gap(px(2.))
-        .child(
-            crate::ui::middle_truncated(title.to_string())
-                .h(px(LINE_HEIGHT))
-                .text_size(TextSize::Sm)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(c.foreground),
-        )
-        .child(div().h(px(LINE_HEIGHT)).text_size(TextSize::Xs).text_color(c.muted_foreground).child("Side chat"));
-    let (store, thread_id) = (store.clone(), thread_id.to_string());
-    div()
-        .id(card_id)
-        .relative()
-        .flex_none()
-        .h(px(CARD_HEIGHT))
-        .rounded(px(Radius::LG))
-        .border_1()
-        .border_color(c.border)
-        .bg(if lit { c.background_secondary_accent } else { c.background_secondary })
-        .cursor_pointer()
-        .child(text)
-        .child(tile)
-        .on_hover(crate::ui::track_hover(&hovered))
-        .on_click(move |_, _, cx| {
-            store.update(cx, |store, cx| {
-                store.open_child(&thread_id, cx);
-                cx.notify();
-            })
-        })
 }
 
 /// A file as a card with its name, its kind and size. Its icon says where the download is, as a

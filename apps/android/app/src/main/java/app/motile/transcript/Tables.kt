@@ -30,7 +30,9 @@ import app.motile.ui.ContextMenuArea
  * cell wraps, and it scrolls sideways when it is wider than the column. Held, it offers to copy it.
  */
 @Composable
-fun TableView(table: TableBlock, modifier: Modifier = Modifier, marks: FoundMarks? = null, onCurrent: ((Rect, Rect) -> Unit)? = null) {
+fun TableView(
+    table: TableBlock, modifier: Modifier = Modifier, marks: FoundMarks? = null, written: (Int) -> Int = { it }, onCurrent: ((Rect, Rect) -> Unit)? = null,
+) {
     val palette = LocalPalette.current
     /** Where each row ends, for the lines under them, as the last layout placed them. */
     val rowEnds = remember(table) { mutableListOf<Int>() }
@@ -48,7 +50,7 @@ fun TableView(table: TableBlock, modifier: Modifier = Modifier, marks: FoundMark
                             }
                             val start = table.starts.getOrNull(rowIndex)?.getOrNull(column)
                             val found = if (start == null) emptyList() else marks.within(start, cell.length)
-                            val sent = start?.let { from -> { at: Int -> from + at } }
+                            val sent = start?.let { from -> { at: Int -> written(from + at) } }
                             MarkedText(cell, style.copy(textAlign = align), found = found, onCurrent = onCurrent, sent = sent)
                         }
                     }

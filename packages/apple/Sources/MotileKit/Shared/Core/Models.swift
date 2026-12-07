@@ -1569,8 +1569,6 @@ struct AttachedFile: Equatable, Codable {
     let poster: String?
     var file = false
     var size: Int64 = 0
-    /// The side chat the message points at, by its thread, shown as a card that opens it.
-    var sideChat: String?
 
     /// Shown as a tile with its picture, not by its name.
     var pictured: Bool { media != nil && !file }
@@ -1586,13 +1584,6 @@ struct AttachedFile: Equatable, Codable {
 }
 
 extension AttachedFile {
-    /// The side chats a row's message points at, as the cards under it.
-    static func sideChats(of json: JSON) -> [AttachedFile] {
-        json.objects("side_chats").map {
-            AttachedFile(name: $0.string("title"), media: nil, video: false, poster: nil, sideChat: $0.string("thread_id"))
-        }
-    }
-
     init(json: JSON) {
         self.init(
             name: json.string("name"), media: json.optionalString("media"), video: json.bool("video"), poster: json.optionalString("poster"),

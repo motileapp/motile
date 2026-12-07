@@ -575,8 +575,6 @@ final class AppStore {
     @ObservationIgnored let agentTranscript = TranscriptModel()
     /// The side chat the right panel shows.
     var sideChat: SideChat?
-    /// The side chats each composer's message points at, by what the composer's text is kept under.
-    var sideChatMentions: [String: [SideChatMention]] = [:]
     @ObservationIgnored private var signInSession: SignInSession?
     @ObservationIgnored private let lifecycle = Lifecycle()
     @ObservationIgnored private let engagement = Engagement()
@@ -603,6 +601,7 @@ final class AppStore {
     init() {
         loadPreferences()
         rightPanel.store = self
+        SkillChip.threadIcon = { [weak self] in self?.chipIcon(ofThread: $0) }
         screen.store = self
         terminals.store = self
         linear.store = self
@@ -3066,11 +3065,6 @@ final class AppStore {
             command["server_id"] = thread.serverID
             command["thread_id"] = thread.id
             command["now"] = steers
-            let mentions = sideChatMentions[key] ?? []
-            if !mentions.isEmpty {
-                command["side_chats"] = mentions.map(\.threadID)
-                sideChatMentions[key] = nil
-            }
         } else {
             guard let draft = selectedDraft, let project = project(draft.projectID), let model = composerModel else {
                 errorMessage = "No agent is installed. Install Claude Code, Codex or Antigravity on your server and try again."

@@ -1,11 +1,13 @@
 //! The skills that fit the word typed before the composer's cursor, as the Mac app's
-//! `Core/Skills.swift` keeps them: the menu, the row lit in it, and the skill picked from it.
+//! `Core/Skills.swift` keeps them: the menu, the row lit in it, and the skill picked from it. A
+//! word that starts with `@` lists threads, whose links the composer shows as chips too.
 
 use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::*;
 use motile_core::api::Command;
+use motile_core::render::rows::ChipThread;
 use serde::Deserialize;
 
 use super::{ComposerScope, Store};
@@ -32,13 +34,13 @@ pub struct SkillRow {
     pub source_symbol: String,
     /// Lucide's name for the row's own symbol.
     pub symbol: String,
-    /// The side chat it is, which the message points at instead of naming it.
+    /// The link to the thread it is, which picking it writes in place of the word typed.
     #[serde(default)]
-    pub side_chat: Option<String>,
+    pub link: Option<String>,
 }
 
-/// A skill a text names by its `$name`, or the side chat command it starts with, in UTF-16 units
-/// of the text.
+/// A skill a text names by its `$name`, the side chat command it starts with, or a thread it links
+/// to, in UTF-16 units of the text.
 #[derive(Deserialize, Clone, Debug)]
 pub struct SkillSpan {
     pub start: usize,
@@ -47,6 +49,8 @@ pub struct SkillSpan {
     pub label: String,
     #[serde(default)]
     pub command: bool,
+    #[serde(default)]
+    pub thread: Option<ChipThread>,
 }
 
 #[derive(Deserialize, Default)]
@@ -55,7 +59,7 @@ struct Chips {
 }
 
 /// What the composer puts in place of the word typed before its cursor, once: a skill's chip,
-/// Motile's own command's, or nothing, for a side chat the message then points at.
+/// Motile's own command's, or a thread's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillPick {
     pub id: u64,
@@ -66,11 +70,12 @@ pub struct SkillPick {
     pub scope: ComposerScope,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum PickKind {
     Skill,
     Command,
-    SideChat,
+    /// A thread, by the link that names it.
+    Thread(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -259,31 +264,27 @@ impl Store {
         let Some(menu) = &self.skills.menu else { return };
         let Some(row) = menu.rows.get(index.unwrap_or(self.skills.highlight)) else { return };
         let id = self.skills.pick.as_ref().map_or(0, |pick| pick.id) + 1;
-        let kind = match (&row.side_chat, row.source.as_str()) {
-            (Some(_), _) => PickKind::SideChat,
+        let kind = match (&row.link, row.source.as_str()) {
+            (Some(link), _) => PickKind::Thread(link.clone()),
             (None, "Motile") => PickKind::Command,
             (None, _) => PickKind::Skill,
         };
-        let side_chat = row.side_chat.clone();
         let (name, label, scope) = (row.name.clone(), row.label.clone(), self.skills.scope.clone());
         self.skills.pick = Some(SkillPick { id, name, label, kind, scope });
-        if let Some(side_chat) = side_chat {
-            self.mention_side_chat(&side_chat);
-        }
         self.close_skill_menu(cx);
         cx.notify();
     }
 
-    /// The skills of the composer's agent that `text` names by their `$name`s, and in the open
-    /// thread's composer the side chat command it starts with, as byte ranges of it with their
-    /// names and labels.
+    /// The skills of the composer's agent that `text` names by their `$name`s, the threads it links
+    /// to, and in the open thread's composer the side chat command it starts with, as byte ranges
+    /// of it with their names and labels.
     pub fn read_skill_spans(
         &mut self,
         scope: &ComposerScope,
         text: String,
         then: impl FnOnce(Vec<(Range<usize>, SkillSpan)>, &mut Context<Store>) + 'static,
     ) {
-        if !text.contains('$') && !text.trim_start().starts_with('/') {
+        if !may_have_chips(&text) {
             return;
         }
         let (Some(project), Some(account)) = (self.composer_project(scope), self.composer_account(scope)) else {
@@ -307,6 +308,11 @@ impl Store {
             then(spans, cx);
         });
     }
+}
+
+/// Whether `text` may have chips: a `$name`, a command it starts with, or a thread's link.
+pub fn may_have_chips(text: &str) -> bool {
+    text.contains('$') || text.trim_start().starts_with('/') || text.contains(motile_protocol::thread_links::SCHEME)
 }
 
 /// The bytes of `text` that `len` UTF-16 units from `start` cover.
@@ -338,7 +344,15 @@ pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{skill_word, utf16_range};
+    use super::{may_have_chips, skill_word, utf16_range};
+
+    #[test]
+    fn a_text_may_have_chips_with_a_dollar_a_leading_slash_or_a_thread_s_link() {
+        assert!(may_have_chips("run $review"));
+        assert!(may_have_chips("  /side why"));
+        assert!(may_have_chips("see [Fix](motile://thread/s1/t1)"));
+        assert!(!may_have_chips("see https://motile.app and a/b"));
+    }
 
     #[test]
     fn the_word_a_pick_replaces_starts_with_a_dollar_a_slash_or_an_at() {

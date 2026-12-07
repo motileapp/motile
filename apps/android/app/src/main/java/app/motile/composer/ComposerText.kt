@@ -60,9 +60,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.motile.LocalStore
 import app.motile.core.AppStore
+import app.motile.core.ChipKind
 import app.motile.core.ComposerScope
 import app.motile.core.SkillMenuKey
 import app.motile.core.SkillPick
+import app.motile.core.SkillSpan
 import app.motile.core.readSkillMenu
 import app.motile.core.readSkillSpans
 import app.motile.core.skillKey
@@ -97,8 +99,8 @@ object ComposerText {
 }
 
 /**
- * What is written in the composer as it is edited: the text, which holds each skill as its `$name`,
- * and those of its `$name`s that show as chips. A chip is one piece: the cursor steps over it and a
+ * What is written in the composer as it is edited: the text, which holds each skill as its `$name`
+ * and each thread as its link, and those of them that show as chips. A chip is one piece: the cursor steps over it and a
  * delete takes it whole.
  */
 @Stable
@@ -168,21 +170,20 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         replace(selection.min, selection.max, typed)
     }
 
-    /** Puts the picked skill or command in place of the word typed before the cursor, as its chip. A side chat goes to the composer's chips instead. */
+    /** Puts the picked skill, command or thread in place of the word typed before the cursor, as its chip. */
     fun put(pick: SkillPick?) {
         if (pick == null || pick.id == picked) return
         picked = pick.id
         if (store.skillMenuScope != scope) return
         val text = state.text.toString()
         val word = skillWord(masked(text), state.selection.start) ?: return
-        pick.sideChat?.let { sideChat ->
-            replace(word.first, word.last + 1, "")
-            store.selectedThread?.let { store.sideChats.addToChat(sideChat, it.id) }
-            return
+        val written = when (pick.kind) {
+            ChipKind.Thread -> pick.link ?: return
+            ChipKind.Command -> "/" + pick.name
+            ChipKind.Skill -> "$" + pick.name
         }
-        val written = (if (pick.command) "/" else "$") + pick.name
         replace(word.first, word.last + 1, "$written ")
-        chips = chips + ChipRange(word.first, written, pick.name, pick.label, pick.command)
+        chips = chips + ChipRange(word.first, written, pick.name, pick.label, pick.kind)
     }
 
     private fun replace(start: Int, end: Int, with: String) {
@@ -193,10 +194,10 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         chips = shifted(chips, listOf(TextRange(start, end) to with.length))
     }
 
-    /** Makes the text's `$name`s of skills chips, and the side chat command it starts with: those a space or a line follows, and with `atEnd` the one that ends the text too. */
+    /** Makes the text's `$name`s of skills chips, its threads' links and the side chat command it starts with: those a space or a line follows, and with `atEnd` the one that ends the text too. */
     private fun chipify(atEnd: Boolean) {
         val asked = state.text.toString()
-        if (!asked.contains('$') && !asked.trimStart().startsWith('/')) return
+        if (!SkillSpan.mayBeIn(asked)) return
         store.readSkillSpans(asked, scope) { spans ->
             if (state.text.toString() != asked) return@readSkillSpans
             val made = chips(asked)
@@ -206,7 +207,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
                 if (span.end == asked.length) atEnd else asked[span.end].isWhitespace()
             }
             if (ended.isEmpty()) return@readSkillSpans
-            chips = made + ended.map { ChipRange(it.start, asked.substring(it.start, it.end), it.name, it.label, it.command) }
+            chips = made + ended.map { ChipRange(it.start, asked.substring(it.start, it.end), it.name, it.label, it.kind) }
         }
     }
 
@@ -241,12 +242,12 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         return added.length == 1 && asCharSequence()[added.min] == '\n'
     }
 
-    /** Shows each chip's `$name` as its chip. */
+    /** Shows each chip's `$name` or link as its chip. */
     fun output(palette: Palette) = OutputTransformation {
         val written = asCharSequence().toString()
         for (chip in chips(written).asReversed()) {
-            val styles = SkillChip.styles(palette, chip.command)
-            val shown = SkillChip.shown(chip.label, chip.command)
+            val styles = SkillChip.styles(palette, chip.kind)
+            val shown = SkillChip.shown(chip.label, chip.kind)
             replace(chip.start, chip.end, shown)
             addStyle(styles.first, chip.start, chip.start + shown.length)
             addStyle(styles.second, chip.start + 1, chip.start + 2)
@@ -254,14 +255,14 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         }
     }
 
-    /** Where each chip is in the text as shown, and whether it is the command's. */
-    fun shownChips(): List<Pair<IntRange, Boolean>> {
+    /** Where each chip is in the text as shown, and what it stands for. */
+    fun shownChips(): List<Pair<IntRange, ChipRange>> {
         var shift = 0
         return chips(state.text).map { chip ->
-            val length = SkillChip.shown(chip.label, chip.command).length
+            val length = SkillChip.shown(chip.label, chip.kind).length
             val start = chip.start + shift
             shift += length - chip.written.length
-            (start until start + length) to chip.command
+            (start until start + length) to chip
         }
     }
 
@@ -342,7 +343,9 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChips(
     dark: Boolean,
 ) {
     if (layout == null) return
-    for ((range, command) in model.shownChips()) drawBox(layout, range.first, range.last + 1, scroll.value.toFloat(), palette, dark, command)
+    for ((range, chip) in model.shownChips()) {
+        drawBox(layout, range.first, range.last + 1, scroll.value.toFloat(), palette, dark, chip.kind, chip.threadID)
+    }
 }
 
 private val menuKeys = setOf(Key.Enter, Key.NumPadEnter, Key.Tab, Key.DirectionUp, Key.DirectionDown, Key.Escape)

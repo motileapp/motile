@@ -55,16 +55,16 @@ impl RowModel {
                 size: file.size,
             })
             .collect();
+        let skills = motile_core::render::rows::skill_chips(&text, &[]);
         let kind = if queued {
-            RowKind::Queued { text, skills: Vec::new(), attachments, side_chats: Vec::new(), status: "Queued" }
+            RowKind::Queued { text, skills, attachments, status: "Queued" }
         } else {
             RowKind::User {
-                collapsible: motile_core::render::rows::collapses(&text, &[]),
+                collapsible: motile_core::render::rows::collapses(&text, &skills),
                 text,
                 links: Vec::new(),
-                skills: Vec::new(),
+                skills,
                 attachments,
-                side_chats: Vec::new(),
                 at: crate::models::now(),
                 avatar: MessageAvatar::None,
                 sender: Default::default(),

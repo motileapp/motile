@@ -5,7 +5,7 @@ use motile_protocol::wire::{Item, ItemKind, ToolCall, ToolStatus};
 use serde_json::{Value, json};
 
 use crate::agents::PLAN_TOOL;
-use crate::{side_chats, ui};
+use crate::ui;
 
 /// The most a handoff takes, in bytes, however much room the context has.
 pub const HANDOFF_CAP: usize = 64_000;
@@ -239,7 +239,7 @@ fn header(
 fn historical(item: &Item) -> Option<HistoricalItem> {
     let (kind, role, status, text) = match &item.kind {
         ItemKind::User { text, context, programs, side_chats, .. } => {
-            let told = side_chats::told(ui::told(text, context.as_ref(), programs), side_chats);
+            let told = crate::thread_links::told(ui::told(text, context.as_ref(), programs), side_chats);
             ("user_message", Role::User, "done".to_string(), told)
         }
         ItemKind::Notice { text, .. } => ("user_message", Role::User, "done".to_string(), text.clone()),

@@ -224,15 +224,16 @@ pub enum Command {
         path: String,
     },
     /// The skills of the agent's `account` in the project that fit the word that ends
-    /// `before_cursor`, the composer's text up to its cursor, when it starts with `$` or `/`.
-    /// Answers with a `skills::Menu`, without rows when no skill fits.
+    /// `before_cursor`, the composer's text up to its cursor, when it starts with `$` or `/`; when
+    /// it starts with `@`, the threads the composer's agent can read whose titles fit, each row
+    /// with the `link` that names it. Answers with a `skills::Menu`, without rows when none fits.
     SkillMenu {
         server_id: String,
         project_id: String,
         account: String,
         before_cursor: String,
         /// The thread the composer writes in. `/side` and `/btw` are offered in a thread that can
-        /// have side chats, and a word that starts with `@` lists its side chats.
+        /// have side chats, and a word that starts with `@` lists its side chats first.
         #[serde(default)]
         thread_id: Option<String>,
     },
@@ -243,9 +244,9 @@ pub enum Command {
         server_id: String,
         project_id: String,
     },
-    /// The `$name`s of `text` that are skills of the agent's `account` in the project, and in a
-    /// `thread_id` that can have side chats the `/side` or `/btw` it starts with. Answers with them
-    /// as `chips`, each a `SkillChip`.
+    /// The `$name`s of `text` that are skills of the agent's `account` in the project, the threads
+    /// it links to, and in a `thread_id` that can have side chats the `/side` or `/btw` it starts
+    /// with. Answers with them as `chips`, each a `SkillChip`.
     SkillChips {
         server_id: String,
         project_id: String,
@@ -265,8 +266,7 @@ pub enum Command {
     /// as `/side <question>` or `/btw <question>` sent in the thread does; the answer then says
     /// `side_chat_of`, and without a question has no `message_id`: the side chat waits for one.
     /// A side chat's first message may give `new_thread`, the settings it starts with; without it,
-    /// it starts with its parent's. `side_chats` are side chats of the thread the message points
-    /// its agent at.
+    /// it starts with its parent's. A thread the message points its agent at is a link in its text.
     /// Keeps the message in the outbox and answers with its `message_id` at once; the core sends
     /// it as soon as its server is connected, and again after a lost connection or a restart, until
     /// its server has it. `sent` and `unsent` say how it went, `outbox` what still waits.
@@ -284,8 +284,6 @@ pub enum Command {
         shown: Value,
         #[serde(default)]
         side_chat_of: Option<String>,
-        #[serde(default)]
-        side_chats: Vec<String>,
     },
     /// Sends a file of this device to the server, for a message to be sent with. Answers with
     /// its `path` there, and for an image or a video with `media`, the name the `media` command

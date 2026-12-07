@@ -194,8 +194,6 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** Opens a thread on another server: where the thread moved, or where it came from. */
     fun openThread(serverID: String, threadID: String) = store.openThreadOn(serverID, threadID)
 
-    fun openSideChat(id: String) = store.openSideChat(id)
-
     /** Gives the agent the queued message now, in the turn that runs. */
     fun sendNow(itemID: String) {
         val threadID = model.threadID ?: return

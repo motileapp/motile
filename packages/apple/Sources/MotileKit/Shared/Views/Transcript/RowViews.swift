@@ -1,3 +1,4 @@
+import MotileShared
 import Foundation
 import SwiftUI
 import QuartzCore
@@ -43,8 +44,10 @@ protocol RowOwner: AnyObject {
     func openThread(id: String)
     /// Opens a thread on another server, which the client may not have yet.
     func openThread(id: String, on serverID: String)
-    /// Opens a side chat of the thread beside it.
-    func openSideChat(id: String)
+    /// Opens the thread a chip in a message links to.
+    func openThreadLink(_ link: ThreadLink)
+    /// What a thread's chip says of it on hover.
+    func summary(of link: ThreadLink) -> String?
     /// What the avatar beside a message the user didn't write opens.
     func senderCard(avatar: MessageAvatar, sender: MessageSender) -> AnyView?
     /// Whether a file that couldn't be fetched can be asked for again: not from a removed server.
@@ -301,6 +304,7 @@ final class UserRowView: RowView {
             guard let self else { return }
             self.owner?.rowWillSelect(self)
         }
+        text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -310,6 +314,7 @@ final class UserRowView: RowView {
         guard case .user(let content, let files, let at, let collapsible, let avatar, let sender) = row.kind else { return }
         meta.show(Time.stamp(at))
         found.show(content, in: text)
+        text.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
         self.files = files
         self.collapsible = collapsible
         self.avatar = avatar
@@ -542,6 +547,7 @@ final class QueuedRowView: RowView {
             guard let self else { return }
             self.owner?.rowWillSelect(self)
         }
+        text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -551,6 +557,7 @@ final class QueuedRowView: RowView {
         guard case .queued(let content) = row.kind else { return }
         messageID = row.itemID
         text.content = content.text
+        text.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
         hasText = content.text.length > 0
         text.isHidden = !hasText
         attached = content.attachments
@@ -613,6 +620,7 @@ final class ProseRowView: RowView {
             guard let self else { return }
             self.owner?.rowWillSelect(self)
         }
+        text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -621,6 +629,7 @@ final class ProseRowView: RowView {
         super.configure(row)
         guard case .prose(let content, _) = row.kind else { return }
         found.show(content, in: text)
+        text.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
         above = row.above
     }
 

@@ -1,3 +1,4 @@
+import MotileShared
 import Foundation
 import SwiftUI
 import QuartzCore
@@ -47,7 +48,8 @@ final class TranscriptView: FlippedView, RowOwner {
     var onOpenAgent: ((String) -> Void)?
     var onOpenThread: ((String) -> Void)?
     var onOpenThreadOn: ((String, String) -> Void)?
-    var onOpenSideChat: ((String) -> Void)?
+    var onOpenThreadLink: ((ThreadLink) -> Void)?
+    var describeThread: ((ThreadLink) -> String?)?
     /// A row asked for was brought into sight.
     var onRevealed: ((String) -> Void)?
     var makeSenderCard: ((MessageAvatar, MessageSender) -> AnyView)?
@@ -1230,7 +1232,9 @@ final class TranscriptView: FlippedView, RowOwner {
     func openThread(id: String) { onOpenThread?(id) }
 
     func openThread(id: String, on serverID: String) { onOpenThreadOn?(id, serverID) }
-    func openSideChat(id: String) { onOpenSideChat?(id) }
+    func openThreadLink(_ link: ThreadLink) { onOpenThreadLink?(link) }
+
+    func summary(of link: ThreadLink) -> String? { describeThread?(link) }
 
     func senderCard(avatar: MessageAvatar, sender: MessageSender) -> AnyView? { makeSenderCard?(avatar, sender) }
 

@@ -73,11 +73,6 @@ private fun AttachedCards(files: List<AttachedFile>) {
             for (line in files.chunked(columns)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     for (file in line) {
-                        val sideChat = file.sideChat
-                        if (sideChat != null) {
-                            SideChatCard(sideChat, file.name, Modifier.width(width))
-                            continue
-                        }
                         val download = file.download
                         FileCard(download ?: SentFile("", file.size, "", file.name), Modifier.width(width), kept = download != null)
                     }

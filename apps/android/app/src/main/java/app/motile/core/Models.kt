@@ -1526,20 +1526,13 @@ data class OutgoingMessage(
     }
 }
 
-/** A file attached to a message, as the transcript shows it. An image or a video names the file the core has it under, and a video the image that stands for it until it plays. Any other `file` the core has is one to download. A `sideChat` the message points the agent at shows as a file's card, named with its title. */
+/** A file attached to a message, as the transcript shows it. An image or a video names the file the core has it under, and a video the image that stands for it until it plays. Any other `file` the core has is one to download. */
 data class AttachedFile(
     val name: String, val media: String?, val video: Boolean, val poster: String?, val file: Boolean = false, val size: Long = 0,
-    val sideChat: String? = null,
 ) {
     constructor(json: JSON) : this(
         json.string("name"), json.optionalString("media"), json.bool("video"), json.optionalString("poster"), json.bool("file"), json.long("size"),
     )
-
-    companion object {
-        /** The side chats a message points the agent at, as its cards. */
-        fun sideChats(json: JSON): List<AttachedFile> =
-            json.objects("side_chats").map { AttachedFile(it.string("title"), null, false, null, sideChat = it.string("thread_id")) }
-    }
 
     val json: Map<String, Any?> get() = mapOf("name" to name, "media" to media, "video" to video, "poster" to poster, "file" to file, "size" to size)
 

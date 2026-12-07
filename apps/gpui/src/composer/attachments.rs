@@ -49,19 +49,6 @@ pub fn attachments(store: &Entity<Store>, scope: &ComposerScope, cx: &mut App) -
         ));
         items.push(chip.into_any_element());
     }
-    let mentions = if main { store.read(cx).composer_mentions() } else { Vec::new() };
-    for mention in mentions {
-        let (store, id) = (store.clone(), format!("drop-side-chat-{}", mention.thread_id));
-        let chip = removable_chip("message-square-text", format!("Side chat · {}", mention.title), cx).child(
-            remove_button(&id, "Leave it out", move |cx| {
-                store.update(cx, |store, cx| {
-                    store.drop_mention(&mention.thread_id);
-                    cx.notify();
-                })
-            }),
-        );
-        items.push(chip.into_any_element());
-    }
     for (index, attachment) in pictured.iter().enumerate() {
         let (opens, viewed) = (store.clone(), viewed.clone());
         let open = Rc::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
