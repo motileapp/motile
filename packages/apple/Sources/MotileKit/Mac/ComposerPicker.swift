@@ -227,7 +227,8 @@ private struct ComposerPicker: View {
         }
         .onAppear {
             enter(part, rows: rows, settings: settings, fromKeys: false)
-            searching = true
+            // Set at once, the focus is lost while another field has the keys.
+            DispatchQueue.main.async { searching = true }
         }
         .onChange(of: part) { _, part in
             enter(part, rows: rows, settings: settings, fromKeys: false)
