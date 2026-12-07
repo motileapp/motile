@@ -150,16 +150,22 @@ final class AttachedFilesView: FlippedView {
                 return
             }
             let key = "tile:\(id)"
-            picture.picture = Pictures.cached(key)
+            show(Pictures.cached(key), key: key)
             guard picture.picture == nil else { return }
             let maxPixels = AttachedFilesView.tile.width * 2 * Platform.pixelsPerPoint
             owner?.media(id: id) { [weak self] url in
                 guard let url else { return }
                 Pictures.decode(url, id: key, maxPixels: maxPixels) { image in
                     guard let self, self.shown == file else { return }
-                    self.picture.picture = image
+                    self.show(image, key: key)
                 }
             }
+        }
+
+        /// Shows the picture, on the checkerboard when it has parts that are seen through.
+        private func show(_ image: CGImage?, key: String) {
+            picture.picture = image
+            picture.tile = Pictures.isSeenThrough(key) ? Pictures.checker(behind: key).pattern() : Theme.backgroundSecondary
         }
 
         override func layoutNow() {

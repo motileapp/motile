@@ -37,6 +37,9 @@ import app.motile.core.Attachment
 import app.motile.core.ContinuedThread
 import app.motile.core.LocalComposerScope
 import app.motile.core.Pictures
+import app.motile.theme.LocalPalette
+import app.motile.transcript.PictureCache
+import app.motile.transcript.checkerboard
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.TextSize
@@ -69,6 +72,8 @@ import kotlin.math.roundToInt
 object AttachmentTile {
     val side = 96.dp
     internal val pictures = LruCache<String, ImageBitmap>(32)
+    /** How light what each picture with see-through parts draws, for the checkerboard behind it. */
+    internal val inks = LruCache<String, Double>(32)
 }
 
 @Composable
@@ -76,20 +81,22 @@ fun AttachmentTile(attachment: Attachment, open: () -> Unit) {
     val store = LocalStore.current
     val palette = Theme.colors
     val maxPixels = with(LocalDensity.current) { (AttachmentTile.side.toPx() * 2).roundToInt() }
-    val picture by produceState(AttachmentTile.pictures.get("tile:${attachment.id}"), attachment.id, attachment.file) {
+    val key = "tile:${attachment.id}"
+    val picture by produceState(AttachmentTile.pictures.get(key), attachment.id, attachment.file) {
         if (value != null) return@produceState
         val file = attachment.file ?: attachment.attached.picture?.let { id ->
             suspendCancellableCoroutine<File?> { going -> store.media(id) { going.resume(it) } }
         } ?: return@produceState
         val decoded = withContext(Dispatchers.IO) {
             val frame = if (attachment.video && attachment.file != null) Pictures.firstFrame(file, maxPixels) else Pictures.decode(file, maxPixels)
-            frame?.asImageBitmap()
+            frame?.also { bitmap -> Pictures.inkLuminance(bitmap)?.let { AttachmentTile.inks.put(key, it) } }?.asImageBitmap()
         } ?: return@produceState
-        AttachmentTile.pictures.put("tile:${attachment.id}", decoded)
+        AttachmentTile.pictures.put(key, decoded)
         value = decoded
     }
+    val checker = picture?.let { AttachmentTile.inks.get(key) }?.let { PictureCache.checker(it, LocalPalette.current) }
     TileLook(attachment, open) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().then(checker?.let { Modifier.checkerboard(it) } ?: Modifier), contentAlignment = Alignment.Center) {
             picture?.let { Image(it, null, Modifier.fillMaxSize().mediaSource(attachment.viewed, it, fills = false), contentScale = ContentScale.Fit) }
             if (attachment.state == Attachment.State.Preparing) {
                 Spinner(IconSize.Lg, color = palette.mutedForeground)
