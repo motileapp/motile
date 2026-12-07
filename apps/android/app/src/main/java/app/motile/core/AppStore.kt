@@ -2325,10 +2325,11 @@ class AppStore(private val context: Context) {
         })
     }
 
-    /** Clones the repository while the toast says so, and opens a thread in it once it is there. Someone who has gone elsewhere meanwhile is offered the thread instead. */
+    /** Clones the repository while the toast over the thread says so, and opens a thread in it once it is there. Someone who has gone elsewhere meanwhile is offered the thread instead. */
     fun clone(repo: String, serverID: String) {
         val into = server(serverID)?.let { " on ${it.shortName}" } ?: ""
         show(Toast(title = "Cloning $repo", description = "Into ~/projects$into", pending = true))
+        threadsShown += 1
         val from = selection
         add(mapOf("type" to "clone_repo", "repo" to repo), serverID, arrived = { project ->
             if (selection != from) return@add show(Toast(title = "Cloned $repo", description = project.path, projectID = project.id))

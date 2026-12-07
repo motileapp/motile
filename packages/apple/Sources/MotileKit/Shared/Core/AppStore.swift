@@ -2331,11 +2331,12 @@ final class AppStore {
         })
     }
 
-    /// Clones the repository while the toast says so, and opens a thread in it once it is
-    /// there. Someone who has gone elsewhere meanwhile is offered the thread instead.
+    /// Clones the repository while the toast over the thread says so, and opens a thread in it
+    /// once it is there. Someone who has gone elsewhere meanwhile is offered the thread instead.
     func clone(_ repo: String, on serverID: String) {
         let into = server(serverID).map { " on \($0.shortName)" } ?? ""
         show(Toast(title: "Cloning \(repo)", description: "Into ~/projects\(into)", pending: true))
+        threadsShown += 1
         let from = selection
         add(["type": "clone_repo", "repo": repo], on: serverID, arrived: { [weak self] project in
             guard let self else { return }
