@@ -690,6 +690,20 @@ final class CodeHeader: FlippedView {
         copyButton.frame = CGRect(x: frame.width - IconButton.side - Self.buttonInset, y: Self.buttonInset, width: IconButton.side, height: IconButton.side)
     }
 
+    /// Only the copy button takes the pointer; the rest lets it through to the code under it,
+    /// so a code row scrolls sideways from anywhere in its box.
+    #if os(macOS)
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point), hit.isDescendant(of: copyButton) else { return nil }
+        return hit
+    }
+    #else
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event), hit.isDescendant(of: copyButton) else { return nil }
+        return hit
+    }
+    #endif
+
     private func copy() {
         Platform.copy(code)
         copyButton.set(symbol: .check)
@@ -705,6 +719,8 @@ final class CodeRowView: RowView {
     private let surface = SurfaceView()
     private let header = CodeHeader()
     private let scroll = SidewaysScrollView()
+    /// What scrolls: the code, under room for the header, which stays put over it.
+    private let content = FlippedView()
     private let text = RowTextView.make(wraps: false)
     private var found = FoundText()
     private var marks: FoundMarks?
@@ -725,9 +741,9 @@ final class CodeRowView: RowView {
         surface.stroke = Theme.border
         surface.radius = Radius.lg
         addSubview(surface)
-        surface.addSubview(header)
-
         surface.addSubview(scroll)
+        surface.addSubview(header)
+        content.addSubview(text)
         text.onSelect = { [weak self] in
             guard let self else { return }
             self.owner?.rowWillSelect(self)
@@ -789,11 +805,12 @@ final class CodeRowView: RowView {
         let height = CodeHeader.height + bodyHeight + Self.bottomPadding
         surface.frame = CGRect(x: 0, y: 4, width: width, height: height)
         header.place(CGRect(x: 0, y: 0, width: width, height: CodeHeader.height))
-        scroll.frame = CGRect(x: 0, y: CodeHeader.height, width: width, height: bodyHeight + Self.bottomPadding)
+        scroll.frame = CGRect(x: 0, y: 0, width: width, height: height)
         let advance = Theme.codeFont.letterWidth
         let textWidth = max(width - 28, CGFloat(widestLine) * advance + 8)
         text.sideInset = 14
-        scroll.setContent(text, size: CGSize(width: textWidth + 28, height: bodyHeight))
+        text.frame = CGRect(x: 0, y: CodeHeader.height, width: textWidth + 28, height: bodyHeight)
+        scroll.setContent(content, size: CGSize(width: textWidth + 28, height: CodeHeader.height + bodyHeight))
         return height + 14
     }
 

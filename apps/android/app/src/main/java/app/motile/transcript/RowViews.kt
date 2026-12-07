@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -434,13 +435,12 @@ fun CodeBox(
     val shown = remember(text, found, palette) { text.withCurrent(found, palette) }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     SurfaceBox(RoundedCornerShape(radius), modifier.fillMaxWidth(), bordered = true) {
-        Column {
-            CodeHeader(language, code)
+        Box(Modifier.fillMaxWidth()) {
             val marked = if (found.isEmpty()) Modifier else Modifier.drawBehind { layout?.let { drawFound(it, found, style, palette) } }
             BasicText(
                 shown,
-                (if (wraps) Modifier else Modifier.horizontalScroll(rememberScrollState()))
-                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+                (if (wraps) Modifier else Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()))
+                    .padding(start = 14.dp, top = CodeHeader.height, end = 14.dp, bottom = 12.dp)
                     .then(marked)
                     .reportsCurrent(found, style, density, { layout }, onCurrent)
                     .placesPiece(piece),
@@ -451,6 +451,7 @@ fun CodeBox(
                     piece?.layout = it
                 },
             )
+            DisableSelection { CodeHeader(language, code, Modifier.fillMaxWidth()) }
         }
     }
 }

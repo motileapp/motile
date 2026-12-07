@@ -645,6 +645,35 @@ final class GestureTests: XCTestCase {
         XCTAssertFalse(newThread.exists && newThread.isHittable)
     }
 
+    /// A code row scrolls sideways from anywhere in its box, its header too, which stays put.
+    func testASwipeOnACodeRowsHeaderScrollsItsCodeSideways() {
+        openSidebar()
+        guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }
+        thread.tap()
+        let code = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "clientAddress(request)")).firstMatch
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        for _ in 0..<12 where !(code.exists && code.frame.minY > 250 && code.frame.minY < app.frame.height / 2) {
+            let down = !code.exists || code.frame.minY < 250
+            middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: down ? 200 : -100)), withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        guard code.exists else { return XCTFail("no code row") }
+        _ = settled(code)
+        let before = firstLine(of: code)
+        let header = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: code.frame.minY - 12))
+        header.press(forDuration: 0.05, thenDragTo: header.withOffset(CGVector(dx: -200, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0)
+        sleep(1)
+        XCTAssertFalse(app.navigationBars.buttons["Back"].exists)
+        XCTAssertNotEqual(firstLine(of: code), before)
+    }
+
+    /// A picture of the first line of code an element shows.
+    private func firstLine(of element: XCUIElement) -> Data? {
+        guard let image = app.screenshot().image.cgImage else { return nil }
+        let scale = CGFloat(image.width) / app.frame.width
+        let line = CGRect(x: element.frame.minX, y: element.frame.minY, width: element.frame.width, height: 24)
+        return image.cropping(to: line.applying(CGAffineTransform(scaleX: scale, y: scale))).flatMap { UIImage(cgImage: $0).pngData() }
+    }
+
     private func deleteThread(_ title: String) {
         app.buttons["Threads"].tap()
         guard let thread = row(title) else { return }

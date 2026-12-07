@@ -521,7 +521,7 @@ fn copy_button(
 }
 
 /// The top of a code box: the language, and the button that copies the code.
-fn code_header(language: &str, copy: AnyElement, cx: &App) -> impl IntoElement {
+fn code_header(language: &str, copy: AnyElement, cx: &App) -> Div {
     let c = colors(cx);
     div()
         .h(px(CODE_HEADER))
@@ -553,7 +553,7 @@ fn copy_code(id: &str, code: &SharedString, ctx: &RowContext) -> AnyElement {
 
 /// A box of code with its language and a copy button above it, on `surface`. Code in a reply's
 /// prose wraps its long lines as the Mac's text does; a code row of its own keeps them and moves
-/// sideways.
+/// sideways from anywhere in the box, under a header that stays put.
 #[allow(clippy::too_many_arguments)]
 pub fn code_box(
     id: &str,
@@ -579,11 +579,15 @@ pub fn code_box(
         .border_color(surface.border(c))
         .rounded(px(Radius::LG))
         .overflow_hidden()
-        .child(code_header(&code.language, copy, cx))
         .map(|block| match wraps {
-            true => block.child(body.child(text)),
+            true => block.child(code_header(&code.language, copy, cx)).child(body.child(text)),
             false => block
-                .child(Sideways::new(SharedString::from(format!("{id}-scroll")), body.whitespace_nowrap().child(text))),
+                .relative()
+                .child(Sideways::new(
+                    SharedString::from(format!("{id}-scroll")),
+                    body.pt(px(CODE_HEADER)).whitespace_nowrap().child(text),
+                ))
+                .child(code_header(&code.language, copy, cx).absolute().top_0().left_0().right_0()),
         })
 }
 
