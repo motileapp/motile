@@ -1,4 +1,5 @@
 #if os(iOS)
+import MotileShared
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -130,7 +131,8 @@ struct ComposerTextView: UIViewRepresentable {
             measure(deferred: false)
             let cursor = view.selectedRange.location
             let before = cursor > 0 ? (view.text as NSString).character(at: cursor - 1) : 0
-            if let before = UnicodeScalar(before), CharacterSet.whitespacesAndNewlines.contains(before) {
+            let ended = UnicodeScalar(before).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
+            if ended || ThreadLink.mayBeIn(view.text ?? "") {
                 chipify(atEnd: false)
             }
         }
@@ -150,8 +152,9 @@ struct ComposerTextView: UIViewRepresentable {
             skills.typing(typing ? (textView.text as NSString).substring(to: selection.location) : "")
         }
 
-        /// Makes the text's `$name`s of skills chips, and the side chat command it starts with:
-        /// those a space or a line follows, and with `atEnd` the one that ends the text too.
+        /// Makes the text's `$name`s of skills chips, the side chat command it starts with and its
+        /// threads' links: a skill or a command once a space or a line follows it, or with `atEnd`
+        /// when it ends the text, and a link as soon as it is whole.
         func chipify(atEnd: Bool) {
             guard let view = textView, let skills = parent.skills, SkillSpan.mayBeIn(view.text ?? "") else { return }
             let asked = view.text ?? ""
@@ -160,11 +163,11 @@ struct ComposerTextView: UIViewRepresentable {
                 let text = asked as NSString
                 let ended = spans.filter { span in
                     let end = NSMaxRange(span.range)
-                    guard end < text.length else { return atEnd }
+                    guard span.kind != .thread, end < text.length else { return atEnd || span.kind == .thread }
                     return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
                 }
                 for span in ended.reversed() {
-                    self.replace(span.range, with: SkillChipAttachment(name: span.name, label: span.label, kind: span.kind, beside: self.parent.font), space: false)
+                    self.replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, beside: self.parent.font), space: false)
                 }
             }
         }
@@ -173,18 +176,7 @@ struct ComposerTextView: UIViewRepresentable {
         func put(_ pick: SkillPick) {
             guard let view = textView else { return }
             guard let typed = (view.text as NSString).skillWord(endingAt: view.selectedRange.location) else { return }
-            switch pick.kind {
-            case .skill: replace(typed, with: SkillChipAttachment(name: pick.name, label: pick.label, kind: .skill, beside: parent.font), space: true)
-            case .command: replace(typed, with: SkillChipAttachment(name: pick.name, label: pick.label, kind: .command, beside: parent.font), space: true)
-            case .sideChat: replace(typed, with: "")
-            }
-        }
-
-        private func replace(_ range: NSRange, with text: String) {
-            guard let view = textView else { return }
-            view.textStorage.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: view.typingAttributes))
-            view.selectedRange = NSRange(location: range.location + (text as NSString).length, length: 0)
-            textViewDidChange(view)
+            replace(typed, with: SkillChipAttachment(label: pick.label, kind: pick.kind, written: pick.written, beside: parent.font), space: true)
         }
 
         private func replace(_ range: NSRange, with chip: SkillChipAttachment, space: Bool) {
@@ -223,7 +215,7 @@ final class ComposerUITextView: UITextView {
     var onFiles: (([URL]) -> Void)?
     var skills: SkillTyping?
 
-    /// What is written, with each skill's chip as its `$name`.
+    /// What is written, with each chip as it stands in the text.
     var written: String { attributedText.withSkillNames }
     var placeholder = "" {
         didSet { placeholderLabel.text = placeholder }

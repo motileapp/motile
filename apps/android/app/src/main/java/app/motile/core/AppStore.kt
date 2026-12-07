@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.motile.BuildConfig
+import app.motile.composer.SkillChip
 import app.motile.notifications.AlertNotifications
 import app.motile.notifications.KeptWork
 import app.motile.notifications.Pushes
@@ -17,8 +18,10 @@ import app.motile.panel.PanelTab
 import app.motile.panel.PanelTarget
 import app.motile.panel.RightPanel
 import app.motile.platform.Platform
+import app.motile.platform.Symbol
 import app.motile.transcript.RowModel
 import app.motile.transcript.openui.ExpandedPage
+import app.motile.ui.menuSymbol
 import java.io.File
 import java.util.TimeZone
 import java.util.UUID
@@ -612,6 +615,14 @@ class AppStore(private val context: Context) {
             showServerUpdates(asked)
         }
         AppUpdater.shared = updater
+        SkillChip.threadIcon = ::threadIcon
+    }
+
+    /** The icon of a thread's chip: its project's, or a thread's for one the client doesn't know. */
+    private fun threadIcon(id: String): SkillChip.ThreadIcon {
+        val thread = anyThread(id) ?: return SkillChip.ThreadIcon(Symbol.MessageSquare)
+        val project = project(thread.projectID)
+        return SkillChip.ThreadIcon(project.menuSymbol, project?.iconPath)
     }
 
     // Starting
@@ -1083,7 +1094,6 @@ class AppStore(private val context: Context) {
         setThread(null, id)
         rightPanel.forget(id)
         rightPanel.dropSideChat(id)
-        sideChats.forget(id)
         lastAgents.remove(id)
         if (selection == Selection.Thread(id)) openEmptyDraft()
     }
@@ -2935,6 +2945,16 @@ class AppStore(private val context: Context) {
         }
     }
 
+    /** Opens the thread a message's link names: a side chat beside its thread, any other thread in the open one's place. */
+    fun openLinkedThread(url: String) {
+        val link = ThreadLink.of(url) ?: return
+        val thread = anyThread(link.threadID) ?: return run { errorMessage = "That thread isn't on any of your servers." }
+        closeRoute()
+        if (thread.sideChatOf != null) return openSideChat(thread.id)
+        reveal(thread.id)
+        if (Platform.panelCoversThread) rightPanel.isOpen = false
+    }
+
     /** Whether the client is in front with the thread on screen, where a notification of it would only repeat it. */
     fun showsThread(id: String): Boolean =
         Platform.isActive && selection == Selection.Thread(id) && settings == null && !showsUsage
@@ -3095,12 +3115,10 @@ class AppStore(private val context: Context) {
         if (existing != null && canHaveSideChats(existing) && SideChats.asks(text)) return startSideChat(text, attached, existing)
         val command = mutableMapOf<String, Any?>("text" to text, "attachments" to attached.mapNotNull { it.path })
         val steers = existing != null && (Preferences.optionalBool(STEERS_KEY) ?: STEERS_BY_DEFAULT) != alternate
-        val pointedAt = existing?.let { sideChats.take(it.id) } ?: emptyList()
         if (existing != null) {
             command["server_id"] = existing.serverID
             command["thread_id"] = existing.id
             command["now"] = steers
-            command["side_chats"] = pointedAt
         } else {
             val draft = selectedDraft
             val project = project(draft?.projectID)
@@ -3153,7 +3171,6 @@ class AppStore(private val context: Context) {
             // The message goes back to where it was written, wherever the client is now.
             setText(text, key)
             attachmentsByKey = if (attached.isEmpty()) attachmentsByKey - key else attachmentsByKey + (key to attached)
-            sideChats.putBack(pointedAt, key)
             if (draftKey != key) return@send
             transcript.setPending(null)
             transcriptIsEmpty = transcript.isEmpty

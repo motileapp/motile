@@ -95,37 +95,6 @@ struct SideChatStrip: View {
     }
 }
 
-/// A side chat the composer's message points at, which a click on its cross lets go.
-struct SideChatMentionChip: View {
-    @Environment(AppStore.self) private var store
-    let mention: SideChatMention
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Image(.messageSquareText, size: .sm)
-            Text("Side chat · \(mention.title)")
-                .lineLimit(1)
-            ActionButton(icon: .x, help: "Leave it out", size: .small, round: true) { store.dropMention(mention) }
-                .environment(\.row, .chip)
-        }
-        .font(.ui(.xs))
-        .padding(.leading, 9)
-        .padding([.vertical, .trailing], 2)
-        .modifier(SideChatChipLook())
-        .tooltip("The agent reads “\(mention.title)” as far as it needs")
-    }
-}
-
-private struct SideChatChipLook: ViewModifier {
-    @Environment(\.surface) private var surface
-
-    func body(content: Content) -> some View {
-        content
-            .background(surface.color(.chip), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.themeBorderAccent, lineWidth: 1))
-    }
-}
-
 /// The thread's side chats, the newest first, over the composer of a new one. A click shows one
 /// in the tab in its place.
 private struct SideChatList: View {

@@ -133,6 +133,8 @@ final class DecoratingLayoutManager: NSLayoutManager {
     /// Whether a run of fixed-height lines loses the room over its first line and under its last.
     /// A program's code keeps it, as every client lays programs out.
     var trimsLineRoom = true
+    /// The thread's chip under the pointer, which lights up.
+    var litChip: NSRange?
 
     override func fillBackgroundRectArray(
         _ rectArray: UnsafePointer<CGRect>,
@@ -161,6 +163,9 @@ final class DecoratingLayoutManager: NSLayoutManager {
 
         storage.enumerateAttribute(.motileSkill, in: characters) { value, range, _ in
             guard value != nil else { return }
+            let thread = storage.attribute(.motileThread, at: range.location, effectiveRange: nil) as? String
+            let kind: SkillChip.Kind = thread != nil ? .thread : .skill
+            let lit = self.litChip == range
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let unselected = NSRange(location: NSNotFound, length: 0)
             let font = Typesetter.messageFont
@@ -169,7 +174,7 @@ final class DecoratingLayoutManager: NSLayoutManager {
                 let baseline = line.minY + self.location(forGlyphAt: onLine.location).y
                 self.enumerateEnclosingRects(forGlyphRange: onLine, withinSelectedGlyphRange: unselected, in: container) { rect, _ in
                     let box = SkillChip.box(from: rect.minX, to: rect.maxX, baseline: baseline, beside: font)
-                    SkillChip.drawBox(in: box.offsetBy(dx: origin.x, dy: origin.y))
+                    SkillChip.drawBox(in: box.offsetBy(dx: origin.x, dy: origin.y), kind: kind, thread: thread, lit: lit)
                 }
             }
         }

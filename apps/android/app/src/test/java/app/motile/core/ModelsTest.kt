@@ -1,6 +1,8 @@
 package app.motile.core
 
+import app.motile.composer.SkillChip
 import app.motile.transcript.AgentContent
+import app.motile.transcript.ProseSource
 import app.motile.transcript.RowModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -238,18 +240,39 @@ class ModelsTest {
     }
 
     @Test
-    fun aMessageShowsTheSideChatsItPointsAtAfterItsFiles() {
-        val files = listOf(mapOf("name" to "a.png", "media" to "m1"))
-        val mentions = listOf(mapOf("thread_id" to "s1", "title" to "Why clamp"))
-        val user = RowModel.parse(
-            json("id" to "u", "item" to "u", "kind" to "user", "text" to "go on", "attachments" to files, "side_chats" to mentions),
-        )?.kind as? RowModel.Kind.User
-        assertEquals(listOf(null, "s1"), user?.attachments?.map { it.sideChat })
-        val sideChat = user?.attachments?.last()
-        assertEquals("Why clamp", sideChat?.name)
-        assertFalse(sideChat?.pictured ?: true)
-        val queued = RowModel.parse(json("id" to "q", "item" to "q", "kind" to "queued", "text" to "go on", "side_chats" to mentions))?.kind as? RowModel.Kind.Queued
-        assertEquals(listOf("s1"), queued?.content?.attachments?.map { it.sideChat })
+    fun aMessagesThreadLinksAreChipsThatOpenTheirThreads() {
+        val link = "[Why clamp](motile://thread/s1/t1)"
+        val chips = listOf(
+            mapOf("start" to 0, "len" to 7, "name" to "review", "label" to "Review"),
+            mapOf("start" to 8, "len" to link.length, "name" to "t1", "label" to "Why clamp", "thread" to mapOf("url" to "motile://thread/s1/t1", "written" to link)),
+        )
+        val user = RowModel.parse(json("id" to "u", "item" to "u", "kind" to "user", "text" to "\$review $link", "skills" to chips))?.kind as? RowModel.Kind.User
+        val spans = user?.text?.skills.orEmpty()
+        assertEquals(listOf(ChipKind.Skill, ChipKind.Thread), spans.map { it.kind })
+        assertEquals(listOf(null, "motile://thread/s1/t1"), spans.map { it.url })
+        assertTrue(SkillSpan.mayBeIn("see $link"))
+        assertFalse(SkillSpan.mayBeIn("see motile.app"))
+    }
+
+    @Test
+    fun aReplysThreadLinkShowsAsItsChipWithWhatFollowsMovedPastIt() {
+        val chip = mapOf("start" to 4, "len" to 6, "name" to "t1", "label" to "Fix it", "thread" to mapOf("url" to "motile://thread/t1"))
+        val source = ProseSource(
+            json(
+                "text" to "See Fix it now.\n", "runs" to listOf(listOf(11, 3, 1)), "links" to emptyList<Any>(),
+                "paras" to listOf(mapOf("start" to 0, "len" to 16, "kind" to "body")), "chips" to listOf(chip),
+            ),
+        )
+        val shown = SkillChip.shown("Fix it", ChipKind.Thread)
+        val extra = shown.length - 6
+        assertEquals("See ${shown} now.\n", source.text)
+        assertEquals(listOf(4 to shown.length), source.chips.map { it.start to it.length })
+        assertEquals(listOf(11 + extra, 3, 1), source.runs.single().toList())
+        assertEquals(16 + extra, source.paras.single().length)
+        assertEquals("See Fix it now.\n", source.plain())
+        assertEquals(listOf(11 + extra until 14 + extra), source.shown(FoundMarks(listOf(11 until 14), 0))?.ranges)
+        assertEquals(11, source.written(11 + extra))
+        assertEquals(4, source.written(6))
     }
 
     @Test

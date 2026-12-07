@@ -29,14 +29,6 @@ final class SideChat {
     }
 }
 
-/// A side chat a message points its agent at.
-struct SideChatMention: Equatable, Identifiable {
-    let threadID: String
-    let title: String
-
-    var id: String { threadID }
-}
-
 extension AppStore {
     /// Whether the open thread can have side chats: one no agent started, on a server that knows them.
     var startsSideChats: Bool {
@@ -156,33 +148,13 @@ extension AppStore {
         openSideChat(answer.string("thread_id"))
     }
 
-    /// Points the parent composer's next message at the side chat.
+    /// Links the parent's draft to the side chat, for its agent to read.
     func addToChat(_ threadID: String) {
         guard let thread = anyThread(threadID), let parent = thread.parentID else { return }
-        let mention = SideChatMention(threadID: thread.id, title: thread.title)
-        var mentions = sideChatMentions[parent] ?? []
-        if !mentions.contains(mention) { mentions.append(mention) }
-        sideChatMentions[parent] = mentions
+        appendLink(to: thread, inDraft: parent)
         if Platform.panelCoversThread { rightPanel.isOpen = false }
         focusComposer()
     }
-
-    /// Points the composer's message at the side chat that `@` found.
-    func mention(sideChat threadID: String) {
-        guard let thread = anyThread(threadID) else { return }
-        let mention = SideChatMention(threadID: thread.id, title: thread.title)
-        var mentions = sideChatMentions[draftKey] ?? []
-        if !mentions.contains(mention) { mentions.append(mention) }
-        sideChatMentions[draftKey] = mentions
-    }
-
-    func dropMention(_ mention: SideChatMention) {
-        sideChatMentions[draftKey]?.removeAll { $0 == mention }
-        if sideChatMentions[draftKey]?.isEmpty == true { sideChatMentions[draftKey] = nil }
-    }
-
-    /// The side chats the composer's message points at.
-    var composerMentions: [SideChatMention] { sideChatMentions[draftKey] ?? [] }
 
     /// Deletes the side chat and closes its tab.
     func deleteSideChat(_ threadID: String) {

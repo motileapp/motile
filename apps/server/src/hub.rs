@@ -1675,7 +1675,7 @@ impl Hub {
         started_by: Option<&Caller>,
     ) -> anyhow::Result<String> {
         let NewMessage { text, attachments, now, context, message_id, by, sender, side_chats } = message;
-        let uses = activity_uses(&thread_id, &new_thread, now, &context, &side_chats);
+        let uses = activity_uses(&thread_id, &new_thread, &text, now, &context, &side_chats);
         let text = text.trim().to_string();
         if text.is_empty() && attachments.is_empty() && context.is_none() {
             bail!("There is nothing to send.");
@@ -4540,7 +4540,7 @@ impl Hub {
         let message = items.iter().find(|item| item.seq == message_seq).map(|item| &item.kind);
         let cost = match message {
             Some(ItemKind::User { text, attachments, context, programs, side_chats, .. }) => {
-                let told = crate::side_chats::told(ui::told(text, context.as_ref(), programs), side_chats);
+                let told = crate::thread_links::told(ui::told(text, context.as_ref(), programs), side_chats);
                 handoff::message_cost(&told, attachments)
             }
             _ => prompt.len(),
@@ -6377,6 +6377,7 @@ fn starter_of(message: &Queued) -> TurnStarter {
 fn activity_uses(
     thread_id: &Option<String>,
     new_thread: &Option<NewThread>,
+    text: &str,
     now: bool,
     context: &Option<Value>,
     side_chats: &[String],
@@ -6384,7 +6385,7 @@ fn activity_uses(
     motile_protocol::activity::uses(&Request::Send {
         thread_id: thread_id.clone(),
         new_thread: new_thread.clone(),
-        text: String::new(),
+        text: text.to_string(),
         attachments: Vec::new(),
         now,
         context: context.clone(),
@@ -6398,7 +6399,7 @@ fn prompt(message: &Queued) -> String {
         return agents::COMPACT.to_string();
     }
     let told = ui::told(&message.text, message.context.as_ref(), &message.programs);
-    with_attachments(&crate::side_chats::told(told, &message.side_chats), &message.attachments)
+    with_attachments(&crate::thread_links::told(told, &message.side_chats), &message.attachments)
 }
 
 fn with_attachments(text: &str, attachments: &[String]) -> String {

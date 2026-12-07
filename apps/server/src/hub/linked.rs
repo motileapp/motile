@@ -115,6 +115,12 @@ impl Hub {
         self.links.get().cloned()
     }
 
+    /// The link to a thread of this server, as an agent writes it for the user.
+    pub fn thread_link(&self, thread_id: &str, title: &str) -> String {
+        let links = self.links();
+        motile_protocol::thread_links::link(links.as_ref().map(|links| links.me()), thread_id, title)
+    }
+
     /// The caller's thread: its own, or for an agent of another server, a thread as that agent's
     /// is, in the project here with the same repository as its own.
     pub(super) async fn own_thread(&self, caller: &Caller) -> anyhow::Result<Thread> {

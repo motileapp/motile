@@ -83,8 +83,11 @@ private extension WorkState {
     }
 }
 
-/// The link that opens a thread: `motile://thread?server=…&thread=…`.
+/// The link that opens a thread: `motile://thread/<server>/<thread>` as a message writes it,
+/// `motile://thread/<thread>` for a thread of the message's own server, or
+/// `motile://thread?server=…&thread=…` as the widgets and the notifications open it.
 public struct ThreadLink: Equatable, Sendable {
+    /// Empty when the link doesn't name it.
     public let serverId: String
     public let threadId: String
 
@@ -94,11 +97,18 @@ public struct ThreadLink: Equatable, Sendable {
     }
 
     public init?(url: URL) {
-        guard url.scheme == "motile", url.host == "thread",
-              let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-              let server = query.first(where: { $0.name == "server" })?.value,
-              let thread = query.first(where: { $0.name == "thread" })?.value else { return nil }
-        self.init(serverId: server, threadId: thread)
+        guard url.scheme == "motile", url.host == "thread" else { return nil }
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        if let server = query.first(where: { $0.name == "server" })?.value, let thread = query.first(where: { $0.name == "thread" })?.value {
+            self.init(serverId: server, threadId: thread)
+            return
+        }
+        let path = url.path.split(separator: "/").map(String.init)
+        switch path.count {
+        case 1: self.init(serverId: "", threadId: path[0])
+        case 2: self.init(serverId: path[0], threadId: path[1])
+        default: return nil
+        }
     }
 
     public var url: URL {

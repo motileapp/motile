@@ -320,10 +320,6 @@ impl Store {
         let steers = existing.is_some() && self.steers() != alternate;
         let asks_on_the_side = self.asks_on_the_side(&text);
         let command = if let Some(thread) = &existing {
-            let side_chats = match asks_on_the_side {
-                true => Vec::new(),
-                false => self.side_chat_mentions.remove(&key).unwrap_or_default(),
-            };
             Command::Send {
                 server_id: thread.server_id.clone(),
                 thread_id: Some(thread.id.clone()),
@@ -333,7 +329,6 @@ impl Store {
                 now: steers,
                 shown: shown_value(&attached),
                 side_chat_of: None,
-                side_chats: side_chats.into_iter().map(|mention| mention.thread_id).collect(),
             }
         } else {
             let draft = self.selected_draft().cloned();
@@ -374,7 +369,6 @@ impl Store {
                 now: false,
                 shown: shown_value(&attached),
                 side_chat_of: None,
-                side_chats: Vec::new(),
             };
             let sending = SendingDraft {
                 text: text.clone(),
@@ -463,7 +457,6 @@ impl Store {
             now: false,
             shown: shown_value(&attached),
             side_chat_of: Some(thread.id.clone()),
-            side_chats: Vec::new(),
         };
         self.set_draft(&main, String::new());
         self.draft_version += 1;

@@ -98,6 +98,16 @@ class NotificationsTest {
     }
 
     @Test
+    fun aMessagesLinkNamesAThreadOfAServerOrOfItsOwn() {
+        assertEquals(ThreadLink("s1", "t-1"), ThreadLink.of("motile://thread/s1/t-1"))
+        assertEquals(ThreadLink("", "t2"), ThreadLink.of("motile://thread/t2"))
+        assertNull(ThreadLink.of("motile://thread/"))
+        assertNull(ThreadLink.of("motile://thread/a/b/c"))
+        assertEquals("[Why clamp now](motile://thread/s1/t1)", ThreadLink("s1", "t1").markdown("Why [clamp]\nnow"))
+        assertEquals("[Thread](motile://thread/s1/t1)", ThreadLink("s1", "t1").markdown("  "))
+    }
+
+    @Test
     fun anAlertThatCantBeOpenedSaysWhatKindItIs() {
         assertEquals("An agent needs you", AlertKind.of("question").placeholder)
         assertEquals("An agent reached its usage limit", AlertKind.of("limit").placeholder)

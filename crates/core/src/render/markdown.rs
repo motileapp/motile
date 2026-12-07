@@ -9,7 +9,10 @@ use pulldown_cmark::{
 };
 use serde::{Deserialize, Serialize};
 
+use motile_protocol::thread_links;
+
 use super::highlight::Spans;
+use super::rows::{ChipThread, SkillChip};
 
 /// A prose block is closed at the next top-level boundary once it is this long, so that no
 /// single row of the transcript is expensive to lay out.
@@ -20,6 +23,9 @@ pub const ITALIC: u32 = 2;
 pub const CODE: u32 = 4;
 pub const STRIKE: u32 = 8;
 pub const LINK: u32 = 16;
+/// What a thread's chip starts with: the room for its symbol, so that a client draws the chip on
+/// its text as it is.
+pub const CHIP_ROOM: char = '\u{a0}';
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Block {
@@ -47,6 +53,9 @@ pub struct Prose {
     pub runs: Vec<[u32; 3]>,
     pub links: Vec<Link>,
     pub paras: Vec<Para>,
+    /// The threads it links to, each drawn as a chip in place of its link's text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chips: Vec<SkillChip>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -146,7 +155,9 @@ struct Builder<'a> {
     bold: u32,
     italic: u32,
     strike: u32,
-    links: Vec<(u32, String)>,
+    /// The links open around the text: where each starts, in UTF-16 units and in bytes, and where
+    /// it points.
+    links: Vec<(u32, usize, String)>,
 }
 
 pub fn parse(markdown: &str) -> Vec<Block> {
@@ -504,7 +515,12 @@ impl Builder<'_> {
             }
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
                 self.ensure_open();
-                self.links.push((self.length, dest_url.to_string()));
+                let start = self.length;
+                if thread_links::parse(&dest_url).is_some() {
+                    self.prose.text.push(CHIP_ROOM);
+                    self.length += 1;
+                }
+                self.links.push((start, self.prose.text.len(), dest_url.to_string()));
             }
             _ => {}
         }
@@ -558,9 +574,22 @@ impl Builder<'_> {
             TagEnd::Strong => self.bold = self.bold.saturating_sub(1),
             TagEnd::Strikethrough => self.strike = self.strike.saturating_sub(1),
             TagEnd::Link | TagEnd::Image => {
-                let Some((start, url)) = self.links.pop() else { return };
-                if self.length > start {
-                    self.prose.links.push(Link { start, len: self.length - start, url });
+                let Some((start, from, url)) = self.links.pop() else { return };
+                let len = self.length - start;
+                match thread_links::parse(&url) {
+                    Some(_) if from == self.prose.text.len() => {
+                        self.prose.text.pop();
+                        self.length -= 1;
+                    }
+                    _ if len == 0 => {}
+                    Some((server, thread_id)) => {
+                        let label = thread_links::label(&self.prose.text[from..]);
+                        let written = thread_links::link(server, thread_id, &label);
+                        let thread = Some(ChipThread { url: url.clone(), written });
+                        let name = thread_id.to_string();
+                        self.prose.chips.push(SkillChip { start, len, name, label, command: false, thread });
+                    }
+                    None => self.prose.links.push(Link { start, len, url }),
                 }
             }
             _ => {}
@@ -637,6 +666,19 @@ mod tests {
         );
         assert_eq!(prose.links, vec![Link { start: 28, len: 4, url: "https://motile.app".into() }]);
         assert_eq!(prose.paras, vec![Para { start: 0, len: 33, kind: ParaKind::Body }]);
+    }
+
+    #[test]
+    fn a_link_to_a_thread_is_a_chip_not_a_link() {
+        let blocks = parse("Started **[Fix the clamp](motile://thread/s1/t1)** and [site](https://motile.app).");
+        let prose = prose(&blocks, 0);
+        assert_eq!(prose.links.len(), 1);
+        let chip = &prose.chips[0];
+        assert_eq!(utf16_slice(&prose.text, chip.start, chip.len), "\u{a0}Fix the clamp");
+        assert_eq!((chip.name.as_str(), chip.label.as_str()), ("t1", "Fix the clamp"));
+        let thread = chip.thread.as_ref().unwrap();
+        assert_eq!(thread.url, "motile://thread/s1/t1");
+        assert_eq!(thread.written, "[Fix the clamp](motile://thread/s1/t1)");
     }
 
     fn linked(markdown: &str) -> Vec<String> {

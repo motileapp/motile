@@ -6,8 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -194,7 +192,6 @@ private fun ComposerBox(model: ComposerTextModel, focus: FocusRequester, press: 
         val thread = store.selectedThread?.takeIf { scope == ComposerScope.Main }
         if (thread != null) PutAwayBanner(thread)
         store.composerDraft(scope)?.from?.let { ContinuedThreadChip(it, Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)) }
-        thread?.let { store.sideChats.added[it.id] }?.let { SideChatChips(it, thread.id) }
         if (store.attachments(scope).isNotEmpty()) Attachments(scope)
         ComposerRows(
             collapsed,
@@ -303,18 +300,6 @@ private fun PutAwayBanner(thread: ThreadInfo) {
         Text(title, size = TextSize.Xs, weight = FontWeight.Medium, color = Theme.colors.foreground)
         Spacer(Modifier.weight(1f))
         ActionButton(action, variant = ButtonVariant.Link, round = true, onClick = perform)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SideChatChips(ids: List<String>, parentID: String) {
-    FlowRow(
-        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        for (id in ids) SideChatChip(id, parentID)
     }
 }
 

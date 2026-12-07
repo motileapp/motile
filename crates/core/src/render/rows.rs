@@ -10,12 +10,13 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use motile_protocol::link::{BOTH_WAYS, LINK_ASK_TOOL, LinkAsk, MOVE_ASK_TOOL, MoveAsk, ONE_WAY};
+use motile_protocol::thread_links;
 use motile_protocol::wire::{
     Actor, Agent, Approval, Ask, CONTINUE_PROMPT, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, PLAN_TOOL,
     QUESTION_TOOL, Queued, ServerReason, SideChatMention, SkillMention, Thread, ThreadAt, ToolCall, ToolStatus,
     TurnChanges, is_pull_request_news,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::agents::{self, AgentState, AgentView, ThreadState, workflow_name};
@@ -135,12 +136,10 @@ pub enum RowKind {
     User {
         text: String,
         links: Vec<markdown::Link>,
-        /// The skills the message starts, each drawn as a chip in place of its `$name`.
+        /// The skills the message starts and the threads it links to, each drawn as a chip in place
+        /// of its `$name` or its link.
         skills: Vec<SkillChip>,
         attachments: Vec<Attached>,
-        /// The side chats it points the agent at, each a chip under the message that opens it.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        side_chats: Vec<SideChatMention>,
         at: f64,
         /// The message is long enough to be shown cut, with a button that shows the rest.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -305,8 +304,6 @@ pub enum RowKind {
         text: String,
         skills: Vec<SkillChip>,
         attachments: Vec<Attached>,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        side_chats: Vec<SideChatMention>,
         /// How it waits: queued or held.
         status: &'static str,
     },
@@ -1277,12 +1274,15 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         id: format!("queued/{}", message.id),
         item: message.id.clone(),
         nested: false,
-        kind: RowKind::Queued {
-            text: message.text.clone(),
-            skills: skill_chips(&message.text, &message.skills),
-            attachments: attached(&message.attachments, &message.media),
-            side_chats: message.side_chats.clone(),
-            status: status(message),
+        kind: {
+            let text = with_side_chats(&message.text, &message.side_chats);
+            let skills = skill_chips(&text, &message.skills);
+            RowKind::Queued {
+                text,
+                skills,
+                attachments: attached(&message.attachments, &message.media),
+                status: status(message),
+            }
         },
         after: None,
     };
@@ -1821,15 +1821,14 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         }
         ItemKind::User { text, attachments, skills, by, side_chats, .. } => {
             let attachments = attached(attachments, &item.media);
-            let links = markdown::links_in(text);
-            let skills = skill_chips(text, skills);
-            let collapsible = collapses(text, &skills);
+            let text = with_side_chats(text, side_chats);
+            let links = markdown::links_in(&text);
+            let skills = skill_chips(&text, skills);
+            let collapsible = collapses(&text, &skills);
             let at = item.created_at;
             let avatar = MessageAvatar::of(by);
             let sender = MessageSender::of(by, item.seq == 0);
-            let side_chats = side_chats.clone();
-            let text = text.clone();
-            let kind = RowKind::User { text, links, skills, attachments, side_chats, at, collapsible, avatar, sender };
+            let kind = RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender };
             vec![row(0, kind)]
         }
         ItemKind::Assistant { text } => render_markdown(item, text, streaming),
@@ -1976,30 +1975,67 @@ pub fn searched_text(row: &Row) -> Option<Cow<'_, str>> {
     }
 }
 
-/// A skill a message starts, where its `$name` is, in UTF-16 units, or the side chat command it
-/// starts with.
-#[derive(Serialize, Clone, PartialEq, Debug)]
+/// A chip in a message, where it is in UTF-16 units: a skill it starts by its `$name`, the side
+/// chat command it starts with, or a thread it links to.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct SkillChip {
     pub start: u32,
     pub len: u32,
     pub name: String,
     pub label: String,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub command: bool,
+    /// The thread a thread's chip links to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ChipThread>,
 }
 
+/// The thread a chip links to: the address that opens it, and the link as the text writes it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ChipThread {
+    pub url: String,
+    pub written: String,
+}
+
+/// The chips of a message: the skills it starts by their `$name`s, and the threads it links to.
 pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
-    let mentioned = motile_protocol::skills::mentions(text).into_iter();
+    let threads = thread_links::links(text);
+    let in_link = |at: usize| threads.iter().any(|link| link.range.contains(&at));
+    let mentioned = motile_protocol::skills::mentions(text).into_iter().filter(|(range, _)| !in_link(range.start));
     let known = mentioned.filter_map(|(range, name)| Some((range, skills.iter().find(|skill| skill.name == name)?)));
-    known
-        .map(|(range, skill)| SkillChip {
-            start: markdown::utf16_len(&text[..range.start]),
-            len: markdown::utf16_len(&text[range]),
-            name: skill.name.clone(),
-            label: skill.label.clone(),
-            command: false,
-        })
-        .collect()
+    let skills = known.map(|(range, skill)| SkillChip {
+        start: markdown::utf16_len(&text[..range.start]),
+        len: markdown::utf16_len(&text[range]),
+        name: skill.name.clone(),
+        label: skill.label.clone(),
+        command: false,
+        thread: None,
+    });
+    let threads = threads.iter().map(|link| SkillChip {
+        start: markdown::utf16_len(&text[..link.range.start]),
+        len: markdown::utf16_len(&text[link.range.clone()]),
+        name: link.thread_id.to_string(),
+        label: thread_links::label(link.title),
+        command: false,
+        thread: Some(ChipThread {
+            url: thread_links::url(link.server, link.thread_id),
+            written: text[link.range.clone()].to_string(),
+        }),
+    });
+    let mut chips: Vec<SkillChip> = skills.chain(threads).collect();
+    chips.sort_by_key(|chip| chip.start);
+    chips
+}
+
+/// A message's text with the side chats it pointed at before side chats were links, linked after it.
+fn with_side_chats(text: &str, side_chats: &[SideChatMention]) -> String {
+    let links: Vec<String> =
+        side_chats.iter().map(|side_chat| thread_links::link(None, &side_chat.thread_id, &side_chat.title)).collect();
+    match (text.is_empty(), links.is_empty()) {
+        (_, true) => text.to_string(),
+        (true, false) => links.join(" "),
+        (false, false) => format!("{text}\n{}", links.join(" ")),
+    }
 }
 
 const COLLAPSED_LENGTH: u32 = 600;
@@ -3838,5 +3874,19 @@ mod tests {
 
         transcript.set_gaps(Vec::new());
         assert!(!transcript.rows().iter().any(|row| matches!(row.kind, RowKind::Gap)));
+    }
+
+    #[test]
+    fn a_message_s_thread_links_are_chips_and_so_are_the_side_chats_it_pointed_at_before() {
+        let skills = [SkillMention { name: "review".into(), label: "Review".into() }];
+        let text = "$review [Why $review](motile://thread/s1/t1) please";
+        let chips = skill_chips(text, &skills);
+        let found: Vec<(u32, u32, &str)> =
+            chips.iter().map(|chip| (chip.start, chip.len, chip.label.as_str())).collect();
+        assert_eq!(found, [(0, 7, "Review"), (8, 36, "Why $review")]);
+        assert_eq!(chips[1].thread.as_ref().unwrap().url, "motile://thread/s1/t1");
+        let side_chats = [SideChatMention { thread_id: "s2".into(), title: "Names".into() }];
+        assert_eq!(with_side_chats("Go on", &side_chats), "Go on\n[Names](motile://thread/s2)");
+        assert_eq!(with_side_chats("", &side_chats), "[Names](motile://thread/s2)");
     }
 }

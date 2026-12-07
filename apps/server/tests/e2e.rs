@@ -6875,12 +6875,50 @@ async fn a_message_points_its_agent_at_the_threads_own_side_chats_only() {
     });
     assert_eq!(pointed.unwrap()[0].thread_id, side_chat);
     let prompt = harness.recorded_prompts().pop().unwrap();
-    assert!(prompt.starts_with("Go on with that\nThe user points you at their side chat \""));
+    assert!(prompt.starts_with("Go on with that\nThe user points you at the thread \""));
     assert!(prompt.contains(&format!(r#"{{"thread_id":"{side_chat}","view":"activity"}}"#)));
+    assert!(transcript.texts().last().unwrap().starts_with("I read “"));
+}
+
+#[tokio::test]
+async fn a_message_that_links_to_a_thread_has_its_agent_read_it() {
+    let harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let linked = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    finished_transcript(&connection, &linked).await;
+    let thread = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    finished_transcript(&connection, &thread).await;
+
+    let link = motile_protocol::thread_links::link(None, &linked, "The note");
+    send(&connection, Some(thread.clone()), None, &format!("Go on from {link}")).await;
+    let transcript = finished_transcript(&connection, &thread).await;
+    let prompt = harness.recorded_prompts().pop().unwrap();
+    assert!(prompt.starts_with(&format!("Go on from {link}\nThe user points you at the thread \"The note\".")));
+    let read = transcript.items.iter().rev().find_map(|item| match &item.kind {
+        ItemKind::Tool { call } if call.name == "mcp__motile__read_thread" => call.output.clone(),
+        _ => None,
+    });
+    assert!(read.as_deref().is_some_and(|output| output.contains("What does the note say?")), "{read:?}");
     assert_eq!(
         transcript.texts().last().unwrap(),
-        &"I read the side chat. I'll switch `greet` to an f-string and add a test for an empty name."
+        &"I read “The note”. I'll switch `greet` to an f-string and add a test for an empty name."
     );
+}
+
+#[tokio::test]
+async fn the_motile_tools_give_each_thread_its_link() {
+    let harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let first = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    finished_transcript(&connection, &first).await;
+    let asking = send(&connection, None, new_thread.clone(), "Link a thread").await;
+    let transcript = finished_transcript(&connection, &asking).await;
+    let reply = transcript.texts().last().unwrap().to_string();
+    let links = motile_protocol::thread_links::links(&reply);
+    assert_eq!(links.len(), 1, "{reply}");
+    assert_eq!(links[0].thread_id, first);
 }
 
 #[tokio::test]

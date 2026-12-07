@@ -1,4 +1,5 @@
 #if os(macOS)
+import MotileShared
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -61,6 +62,10 @@ struct MotileApp: App {
                     DemoDriver.startIfRequested(store: store)
                 }
                 .onChange(of: appearance) { appearance.apply() }
+                .onOpenURL { url in
+                    guard let link = ThreadLink(url: url) else { return }
+                    store.openFromOutside(link)
+                }
         }
         .defaultSize(width: 1180, height: 780)
         .windowToolbarStyle(.unified)

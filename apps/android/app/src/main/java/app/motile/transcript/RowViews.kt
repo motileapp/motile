@@ -380,17 +380,17 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val blocks = remember(prose, palette) { prose.blocks.get(palette) }
-    val marks = actions.model.found[row.id]
+    val marks = prose.source.shown(actions.model.found[row.id])
     SelectionContainer {
         Column(Modifier.fillMaxWidth().padding(top = (3 + row.above).dp, bottom = (Typesetter.PROSE_GAP - 3).dp)) {
-            for (block in blocks) ProseBlockView(block, marks) { _, window -> actions.currentMatch(row.id, window) }
+            for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
         }
     }
 }
 
-/** A block of prose, with finding's `marks` in the row's text drawn over it. */
+/** A block of prose, with finding's `marks` in the row's text drawn over it. `written` maps a place in the prose as it shows to the row's text. */
 @Composable
-fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, onCurrent: ((Rect, Rect) -> Unit)? = null) {
+fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, written: (Int) -> Int = { it }, onCurrent: ((Rect, Rect) -> Unit)? = null) {
     val palette = LocalPalette.current
     val bars = Modifier.quoteBars(block.quote, palette.border)
     val placed = if (block.joined) bars.padding(top = block.top.dp) else Modifier.padding(top = block.top.dp).then(bars)
@@ -400,16 +400,16 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, onCurrent: ((Re
             Row(placed.fillMaxWidth().padding(start = (if (block.marker != null) block.markerIndent else block.indent).dp)) {
                 block.marker?.let { marker ->
                     Box(Modifier.width((block.indent - block.markerIndent).dp)) {
-                        MarkedText(marker, style, found = marks.within(block.markerOffset, marker.length), onCurrent = onCurrent, sent = { block.markerOffset + it })
+                        MarkedText(marker, style, found = marks.within(block.markerOffset, marker.length), onCurrent = onCurrent, sent = { written(block.markerOffset + it) })
                     }
                 }
-                MarkedText(block.text, style, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent, sent = { block.offset + it })
+                MarkedText(block.text, style, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent, sent = { written(block.offset + it) })
             }
         }
         is CodeBlock -> Box(placed.fillMaxWidth().padding(start = block.indent.dp)) {
             CodeBox(
                 block.language, block.code, block.text, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent,
-                sent = { block.offset + it },
+                sent = { written(block.offset + it) },
             )
         }
         is RuleBlock -> Box(
@@ -417,7 +417,7 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, onCurrent: ((Re
                 drawRect(palette.border, Offset(0f, size.height / 2), Size(size.width, 1.dp.toPx()))
             },
         )
-        is TableBlock -> TableView(block, placed, marks, onCurrent)
+        is TableBlock -> TableView(block, placed, marks, written, onCurrent)
     }
 }
 

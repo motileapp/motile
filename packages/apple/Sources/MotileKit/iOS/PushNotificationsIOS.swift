@@ -99,7 +99,7 @@ final class PushNotifications: NSObject {
     func open(_ link: ThreadLink) {
         guard let store, store.ready else { return pendingLink = link }
         pendingLink = nil
-        store.openThread(serverId: link.serverId, threadId: link.threadId)
+        store.openFromOutside(link)
     }
 
     /// The first launch after signing in asks, except in the dev app and the UI tests, whose

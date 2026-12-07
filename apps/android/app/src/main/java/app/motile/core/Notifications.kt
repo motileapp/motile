@@ -281,12 +281,32 @@ data class AgentsWork(val items: List<Item>, val working: Int, val waiting: Int)
     }
 }
 
-/** The link that opens a thread, as the notifications and the widget give it: `motile://thread?server=…&thread=…`. */
+/** The link that opens a thread, as the notifications and the widget give it, or as a message names it. */
 data class ThreadLink(val serverID: String, val threadID: String) {
     val url: String get() = "motile://thread?server=${encode(serverID)}&thread=${encode(threadID)}"
 
+    /** The link that names the thread in a message, which the clients show as its chip: `[title](motile://thread/<server>/<thread>)`. */
+    fun markdown(title: String): String {
+        val flat = title.map { if (it == '[' || it == ']' || it == '\\' || it.isISOControl()) ' ' else it }.joinToString("")
+        val label = flat.split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ").ifEmpty { "Thread" }
+        return "[$label]($SCHEME$serverID/$threadID)"
+    }
+
     companion object {
+        /** How a message's link to a thread starts. One without its server names a thread of the message's own. */
+        const val SCHEME = "motile://thread/"
+
+        /** The thread a link names: a notification's or the widget's, `motile://thread?server=…&thread=…`, or a message's, `motile://thread/<server>/<thread>`, whose server may be left out. */
         fun of(url: String): ThreadLink? {
+            if (url.startsWith(SCHEME)) {
+                val parts = url.removePrefix(SCHEME).split('/')
+                if (parts.any { it.isEmpty() }) return null
+                return when (parts.size) {
+                    1 -> ThreadLink("", parts[0])
+                    2 -> ThreadLink(parts[0], parts[1])
+                    else -> null
+                }
+            }
             val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return null
             if (uri.scheme != "motile" || uri.host != "thread") return null
             val query = uri.rawQuery?.split("&")?.mapNotNull { pair ->

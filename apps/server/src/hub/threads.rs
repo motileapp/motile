@@ -331,6 +331,7 @@ impl Hub {
         let mut read = json!({
             "id": thread.id,
             "title": thread.title,
+            "link": self.thread_link(&thread.id, &thread.title),
             "project": projects.get(&thread.project_id),
             "folder": thread.cwd,
             "agent": agent_key(thread.agent),

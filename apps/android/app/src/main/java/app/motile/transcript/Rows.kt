@@ -11,6 +11,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import app.motile.core.Agent
 import app.motile.core.AgentState
 import app.motile.core.AttachedFile
+import app.motile.core.ChipKind
 import app.motile.core.FoundMarks
 import app.motile.core.FoundSpan
 import app.motile.composer.SkillChip
@@ -57,7 +58,6 @@ class RowModel(
 ) {
     sealed interface Kind {
         /** `collapsible` when it is long enough to be shown cut, with a button that shows the rest. */
-        /** Its `attachments` end with the side chats it points the agent at, each a card that opens it. */
         class User(
             val text: MessageText, val attachments: List<AttachedFile>, val at: Double, val collapsible: Boolean,
             val avatar: MessageAvatar = MessageAvatar.None, val sender: MessageSender = MessageSender(),
@@ -169,8 +169,7 @@ class RowModel(
             return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, Typesetter.spaceAbove(json))
         }
 
-        /** A message's files, then the side chats it points the agent at. */
-        private fun attached(json: JSON): List<AttachedFile> = json.objects("attachments").map(::AttachedFile) + AttachedFile.sideChats(json)
+        private fun attached(json: JSON): List<AttachedFile> = json.objects("attachments").map(::AttachedFile)
 
         /** A message on its way to the server. One sent while the agent works will wait for it, so it shows as it will once the server has it. */
         fun pending(text: String, attachments: List<AttachedFile>, queued: Boolean, skills: List<SkillSpan> = emptyList(), collapsible: Boolean = false): RowModel {
@@ -284,9 +283,7 @@ class ProseContent(json: JSON) {
 }
 
 /** A paragraph of a prose row, as the core sets it. */
-class Para(json: JSON) {
-    val start = json.int("start")
-    val length = json.int("len")
+class Para(private val json: JSON, val start: Int = json.int("start"), val length: Int = json.int("len")) {
     val kind = json.string("kind")
     val level = json.int("level")
     val depth = json.int("depth")
@@ -300,35 +297,97 @@ class Para(json: JSON) {
     val header = json.bool("header")
     val align = json.int("align")
     val end: Int get() = start + length
+
+    /** The paragraph from `start` to `end` instead. */
+    fun moved(start: Int, end: Int) = Para(json, start, end - start)
 }
 
+/**
+ * A prose row's text as it shows: each thread it links to as its chip in place of its link's text, which is longer, and every place
+ * in it moved to match.
+ */
 class ProseSource(json: JSON) {
     /** Lines broken inside a paragraph are joined by line separators, which become line breaks here. */
-    val text: String = json.string("text").replace(' ', '\n')
-    val runs: List<IntArray> = json.intLists("runs")
-    val links: List<TextLink> = json.objects("links").map(::TextLink)
-    val paras: List<Para> = json.objects("paras").map(::Para)
+    private val written: String = json.string("text").replace(' ', '\n')
+    /** Where each chip ends in the core's text, and how much longer it is than its link's text. */
+    private val moves: List<Pair<Int, Int>>
+    val text: String
+    /** The threads it links to, where their chips are in [text]. */
+    val chips: List<SkillSpan>
 
+    init {
+        val found = json.objects("chips").map(::SkillSpan).filter { it.start >= 0 && it.length > 0 && it.end <= written.length }.sortedBy { it.start }
+        val shown = StringBuilder()
+        val moved = mutableListOf<Pair<Int, Int>>()
+        val kept = mutableListOf<Pair<SkillSpan, Int>>()
+        var at = 0
+        for (chip in found) {
+            if (chip.start < at) continue
+            shown.append(written, at, chip.start)
+            val chipText = SkillChip.shown(chip.label, chip.kind)
+            kept += chip to shown.length
+            shown.append(chipText)
+            moved += chip.end to (chipText.length - chip.length)
+            at = chip.end
+        }
+        shown.append(written, at, written.length)
+        moves = moved
+        text = shown.toString()
+        chips = kept.map { (chip, start) -> chip.copy(start = start, length = SkillChip.shown(chip.label, chip.kind).length) }
+    }
+
+    private val writtenParas: List<Para> = json.objects("paras").map(::Para)
+    val paras: List<Para> = if (moves.isEmpty()) writtenParas else writtenParas.map { it.moved(shown(it.start), shown(it.end)) }
+    val runs: List<IntArray> = json.intLists("runs").map { run ->
+        if (run.size != 3 || moves.isEmpty()) run else intArrayOf(shown(run[0]), shown(run[0] + run[1]) - shown(run[0]), run[2])
+    }
+    val links: List<TextLink> = json.objects("links").map(::TextLink).map { link ->
+        if (moves.isEmpty()) link else TextLink(shown(link.start), shown(link.start + link.length) - shown(link.start), link.url)
+    }
+
+    /** Where a place in the core's text is in [text]: past every chip before it. */
+    fun shown(at: Int): Int = at + moves.filter { it.first <= at }.sumOf { it.second }
+
+    /** Where a place in [text] is in the core's text, as [shown] turned round. A place in a chip is the chip's start. */
+    fun written(at: Int): Int {
+        var shift = 0
+        for ((index, chip) in chips.withIndex()) {
+            if (at < chip.start) break
+            if (at < chip.end) return chip.start - shift
+            shift += moves[index].second
+        }
+        return at - shift
+    }
+
+    /** Finding's matches in the core's text, where they are in [text]. */
+    fun shown(marks: FoundMarks?): FoundMarks? {
+        if (marks == null || moves.isEmpty()) return marks
+        return marks.copy(ranges = marks.ranges.map { shown(it.first) until shown(it.last + 1) })
+    }
+
+    /** The text as it is copied: each chip as its link's text, and what a table stands for instead of its cells one under another. */
     fun plain(): String {
         val out = StringBuilder()
         var index = 0
-        while (index < paras.size) {
-            val para = paras[index]
+        while (index < writtenParas.size) {
+            val para = writtenParas[index]
             if (para.kind != "cell") {
-                out.append(slice(para.start, para.end))
+                out.append(writtenSlice(para.start, para.end))
                 index += 1
                 continue
             }
-            val cells = paras.drop(index).takeWhile { it.kind == "cell" && it.table == para.table }
+            val cells = writtenParas.drop(index).takeWhile { it.kind == "cell" && it.table == para.table }
             val rows = cells.groupBy { it.row }.toSortedMap().values
-            out.append(rows.joinToString("\n") { row -> row.sortedBy { it.column }.joinToString("\t") { slice(it.start, it.end).trimEnd('\n') } })
-            if (slice(cells.last().start, cells.last().end).endsWith("\n")) out.append('\n')
+            out.append(rows.joinToString("\n") { row -> row.sortedBy { it.column }.joinToString("\t") { writtenSlice(it.start, it.end).trimEnd('\n') } })
+            if (writtenSlice(cells.last().start, cells.last().end).endsWith("\n")) out.append('\n')
             index += cells.size
         }
         return out.toString()
     }
 
     fun slice(start: Int, end: Int): String = text.substring(start.coerceIn(0, text.length), end.coerceIn(0, text.length))
+
+    private fun writtenSlice(start: Int, end: Int): String = written.substring(start.coerceIn(0, written.length), end.coerceIn(0, written.length))
 }
 
 /** A code row: its highlighting arrives after it, and is typeset off the main thread. */
@@ -691,6 +750,10 @@ fun byteCount(bytes: Long): String = Formatter.formatShortFileSize(Platform.cont
 object TextMarks {
     const val code = "motile.code"
     const val skill = "motile.skill"
+    const val thread = "motile.thread"
+
+    /** The mark a chip of the kind is drawn by. */
+    fun of(kind: ChipKind): String = if (kind == ChipKind.Thread) thread else skill
 
     /** How far inline code's box reaches past its glyphs, and the room the text beside it keeps. */
     val codeRoom = 4.sp
