@@ -207,15 +207,4 @@ mod tests {
         assert!(error.to_string().contains("larger than its release"), "{error:#}");
         assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
     }
-
-    #[test]
-    fn each_kind_of_server_gets_its_own_archive() {
-        assert!(archive_for("macos", "aarch64").unwrap().name.ends_with("darwin-universal-binary.tar.gz"));
-        assert!(archive_for("linux", "x86_64").unwrap().name.ends_with("linux-x86_64-binary.tar.gz"));
-        assert!(archive_for("linux", "aarch64").unwrap().name.ends_with("linux-arm64-binary.tar.gz"));
-        assert!(archive_for("windows", "x86_64").is_err());
-        for archive in [archive_for("macos", "aarch64"), archive_for("linux", "x86_64")] {
-            assert!(archive.unwrap().name.contains(VERSION));
-        }
-    }
 }

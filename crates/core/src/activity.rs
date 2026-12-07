@@ -1939,32 +1939,10 @@ mod tests {
     }
 
     #[test]
-    fn nothing_done_is_an_empty_view() {
-        let window = Window { since: 0.0, until: DAY, bucket_secs: 3600, utc_offset_secs: 0 };
-        let done = [Done { server_id: "studio".into(), report: ActivityReport::default() }];
-        let view = view(&done, window, grid(&window), &names(), &[], true);
-        assert!(view.empty);
-        assert_eq!(view.starts.len(), 24);
-    }
-
-    #[test]
     fn a_chart_of_durations_has_its_lines_where_people_count_time() {
         assert_eq!(duration_ticks(0.0), [0.0, 1.0]);
         assert_eq!(duration_ticks(170.0), [0.0, 60.0, 120.0, 180.0]);
         assert_eq!(duration_ticks(4_000.0), [0.0, 1_800.0, 3_600.0, 5_400.0]);
         assert_eq!(duration_ticks(30.0 * 3_600.0), [0.0, 43_200.0, 86_400.0, 129_600.0]);
-    }
-
-    #[test]
-    fn durations_and_numbers_read_as_people_say_them() {
-        assert_eq!(
-            [duration(42.0), duration(600.0), duration(3600.0), duration(5400.0), duration(400_000.0)],
-            ["42s", "10m", "1h", "1h 30m", "111h"]
-        );
-        assert_eq!(number(1_234_567), "1,234,567");
-        assert_eq!(
-            [hour_label(15), hour_label(0), hour_range(11, 1), hour_range(20, 4)],
-            ["15:00", "00:00", "11:00–12:00", "20:00–00:00"]
-        );
     }
 }

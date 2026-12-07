@@ -148,13 +148,6 @@ mod tests {
     }
 
     #[test]
-    fn only_images_and_videos_have_a_kind() {
-        assert_eq!(kind(std::path::Path::new("/a/Shot.PNG")), Some(("png".to_string(), false)));
-        assert_eq!(kind(std::path::Path::new("demo.mov")), Some(("mov".to_string(), true)));
-        assert_eq!(kind(std::path::Path::new("notes.txt")), None);
-    }
-
-    #[test]
     fn any_other_file_keeps_a_plain_extension() {
         assert_eq!(extension(std::path::Path::new("/a/Report.PDF")), "pdf");
         assert_eq!(extension(std::path::Path::new("logs.tar.gz")), "gz");

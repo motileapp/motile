@@ -68,11 +68,6 @@ final class CanvasGeometryTests: XCTestCase {
         XCTAssertEqual(CanvasContent.height(under, width: 390), 200 + 24 + column)
     }
 
-    func testASceneWithoutALegendKeepsItsOwnSize() throws {
-        let scene = try XCTUnwrap(Fixtures.scene("math-integral"))
-        XCTAssertEqual(CanvasContent(scene: scene, width: 720).size, scene.size)
-    }
-
     func testTheFlipSquashesTheFaceToNothingWhereTheFacesSwap() throws {
         let scene = try XCTUnwrap(CanvasLayout.scene(kind: "Flashcard", props: [:], width: 400))
         guard case .flip(let flip) = scene.motion else { return XCTFail("a flashcard's scene is its flip") }

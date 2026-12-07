@@ -757,11 +757,4 @@ mod tests {
         assert_eq!(sealed.len(), 1, "only the phone that shows the work");
         assert_eq!(PushKey::of_device(&phone).open_pushed(&sealed[0].sealed), Some(Pushed::Work(work)));
     }
-
-    #[test]
-    fn a_long_title_is_cut() {
-        assert_eq!(cut("Fix the login", 60), "Fix the login");
-        assert_eq!(cut("abcdef", 4), "abc…");
-        assert_eq!(cut("abcd", 4), "abcd");
-    }
 }

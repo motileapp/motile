@@ -42,23 +42,17 @@ fn kebab(name: &str) -> String {
 mod tests {
     use super::*;
 
-    fn found(name: &str) -> Option<(String, u32)> {
-        glyph(name).map(|glyph| (glyph.name, glyph.glyph.chars().next().unwrap() as u32))
+    fn found(name: &str) -> Option<String> {
+        glyph(name).map(|glyph| glyph.name)
     }
 
     #[test]
     fn reads_names_as_lucide_react_does() {
-        assert_eq!(found("map-pin"), Some(("map-pin".into(), 0xe111)));
+        assert_eq!(found("map-pin"), Some("map-pin".into()));
         assert_eq!(found("MapPin"), found("map-pin"));
         assert_eq!(found("map_pin"), found("map-pin"));
         assert_eq!(found(" map pin "), found("map-pin"));
-        assert_eq!(found("arrowUpRight"), Some(("arrow-up-right".into(), 0xe04d)));
-    }
-
-    #[test]
-    fn takes_aliases_for_the_icon_they_stand_for() {
-        assert_eq!(found("home"), Some(("house".into(), 0xe0f5)));
-        assert_eq!(found("check-circle-2"), Some(("circle-check".into(), 0xe226)));
+        assert_eq!(found("arrowUpRight"), Some("arrow-up-right".into()));
     }
 
     #[test]

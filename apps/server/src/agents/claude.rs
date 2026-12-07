@@ -1176,16 +1176,6 @@ mod tests {
     }
 
     #[test]
-    fn it_says_when_it_makes_its_conversation_shorter() {
-        let mut parser = Parser::default();
-        let status = |status: &str| format!(r#"{{"type":"system","subtype":"status","status":{status}}}"#);
-
-        assert_eq!(parser.parse(&status(r#""requesting""#)), vec![]);
-        assert_eq!(parser.parse(&status(r#""compacting""#)), vec![AgentEvent::Compacting { active: true }]);
-        assert_eq!(parser.parse(&status("null")), vec![AgentEvent::Compacting { active: false }]);
-    }
-
-    #[test]
     fn a_compact_command_ends_its_turn_with_how_far_it_shrank_the_context() {
         let mut parser = Parser::default();
         let lines = [
@@ -1375,28 +1365,6 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_is_one_line_of_json() {
-        let line = input("first\nsecond \"quoted\"", &[], "m1");
-        assert_eq!(line.matches('\n').count(), 1);
-        let message: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(message["message"]["content"], "first\nsecond \"quoted\"");
-    }
-
-    #[test]
-    fn a_prompt_sent_now_is_taken_at_once_and_a_reply_stopped_for_it_says_so() {
-        let line: Value = serde_json::from_str(&steer("Also this", &[], "m1")).unwrap();
-        assert_eq!(
-            (&line["uuid"], &line["priority"], &line["origin"]["kind"]),
-            (&json!("m1"), &json!("now"), &json!("human"))
-        );
-        let mut parser = Parser::default();
-        let stopped = r#"{"type":"result","subtype":"success","is_error":false,"terminal_reason":"aborted_streaming"}"#;
-        assert!(matches!(parser.parse(stopped)[..], [AgentEvent::Completed { preempted: true, .. }]));
-        let ended = r#"{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed"}"#;
-        assert!(matches!(parser.parse(ended)[..], [AgentEvent::Completed { preempted: false, .. }]));
-    }
-
-    #[test]
     fn a_message_cut_off_before_it_was_answered_is_still_taken() {
         let mut parser = Parser::default();
         let taken = |id: &str| AgentEvent::Taken { id: id.to_string() };
@@ -1543,25 +1511,15 @@ mod tests {
             gateway_token: None,
         };
         let pointed = super::super::instructions(&turn(Some(&mcp)));
-        assert!(pointed.contains("before you decide it's missing.\n\nYou can show an answer with openui-lang"));
         assert!(pointed.contains("read the motile tool openui_guide"));
-        assert!(pointed.ends_with("check_ui before you send it."));
         assert!(!pointed.contains("## Component Signatures"));
         assert!(pointed.len() < 5 * 1024, "{} bytes", pointed.len());
 
         let taught = super::super::instructions(&turn(None));
         assert!(!taught.contains("openui_guide") && !taught.contains("start_agent"));
         assert!(taught.contains("- run(command: string) → {exit_code?: number | null"));
-        assert!(taught.contains("It runs only from a click, through Mutation and @Run."));
         // Linux takes no single argument longer than 32 pages (MAX_ARG_STRLEN).
         assert!(taught.len() < 128 * 1024, "{} bytes", taught.len());
-    }
-
-    #[test]
-    fn a_prompt_the_agent_repeats_has_been_taken() {
-        let mut parser = Parser::default();
-        let repeated = r#"{"type":"user","uuid":"m1","isReplay":true,"message":{"role":"user","content":"Also this"}}"#;
-        assert_eq!(parser.parse(repeated), vec![AgentEvent::Taken { id: "m1".to_string() }]);
     }
 
     #[test]

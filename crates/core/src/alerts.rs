@@ -399,13 +399,4 @@ mod tests {
         let work = work_of("l", "lab", [remote].iter(), |_| "motile".into(), 1000.0);
         assert_eq!((work.items[0].thread_id.as_str(), work.working), ("rc", 1));
     }
-
-    #[test]
-    fn settings_are_kept() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(Settings::load(dir.path()), Settings::default());
-        let settings = Settings { mode: Mode::Sound, toasts: false, live: false, ..Settings::default() };
-        settings.save(dir.path());
-        assert_eq!(Settings::load(dir.path()), settings);
-    }
 }

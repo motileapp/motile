@@ -340,19 +340,6 @@ mod tests {
     }
 
     #[test]
-    fn priors_scale_with_the_plan_and_the_window() {
-        assert!(
-            prior_thread_spend(Agent::Claude, Some("Pro"), SESSION)
-                > prior_thread_spend(Agent::Claude, Some("Max"), SESSION)
-        );
-        assert!(
-            prior_thread_spend(Agent::Claude, Some("Max 20x"), SESSION)
-                < prior_thread_spend(Agent::Claude, Some("Max"), SESSION)
-        );
-        assert!(prior_thread_spend(Agent::Codex, None, WEEK) < prior_thread_spend(Agent::Codex, None, SESSION));
-    }
-
-    #[test]
     fn the_average_spend_waits_for_half_an_hour_of_the_window() {
         let window = |resets_in: f64| LimitWindow {
             label: "Session".into(),

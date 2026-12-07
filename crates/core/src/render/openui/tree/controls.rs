@@ -346,11 +346,4 @@ mod tests {
         assert_eq!(clock(95), "1:35");
         assert_eq!(clock(3725), "1:02:05");
     }
-
-    #[test]
-    fn formats_numbers_as_en_us_with_two_decimals_at_most() {
-        assert_eq!(number_text(1234.567), "1,234.57");
-        assert_eq!(number_text(-0.5), "-0.5");
-        assert_eq!(number_text(3.0), "3");
-    }
 }

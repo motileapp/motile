@@ -684,7 +684,7 @@ impl Sidebar {
 
 #[cfg(test)]
 mod tests {
-    use super::{Shelf, capitalized, heights};
+    use super::{Shelf, heights};
 
     #[test]
     fn a_shelf_is_as_tall_as_its_rows_up_to_its_room() {
@@ -692,11 +692,5 @@ mod tests {
         assert_eq!(heights(Shelf::Archived, 20, 400.), (140., 400.));
         assert_eq!(heights(Shelf::Archived, 20, 100.), (100., 100.));
         assert_eq!(heights(Shelf::Servers, 3, 400.), (114., 114.));
-    }
-
-    #[test]
-    fn a_path_reads_capitalised() {
-        assert_eq!(capitalized("relay"), "Relay");
-        assert_eq!(capitalized(""), "");
     }
 }

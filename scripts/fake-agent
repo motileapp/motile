@@ -123,16 +123,16 @@ FAKE_AGENT_SESSIONS_FILE every new session gets an id of its own, kept in that f
 to resume that isn't there is refused, as Claude Code and Codex refuse one. A session forked from
 another (`--fork-session`, `thread/fork`) gets an id of its own. Claude Code takes the MCP
 servers it is given while it runs (`mcp_set_servers`), unless FAKE_AGENT_REFUSES_MCP is set, and
-records them as it records a changed setting. Codex takes what a
-thread said before as messages (`thread/inject_items`), unless FAKE_AGENT_NO_INJECT is set, and
-refuses a method it doesn't know.
+records them as it records a changed setting. Codex takes what a thread said before as messages
+(`thread/inject_items`), and refuses a method it doesn't know.
 
 Asked for a thread title (`--json-schema` for Claude Code, `--output-last-message` for Codex) it
 answers with FAKE_AGENT_TITLE, and asked the same way for a commit message, a pull request's text
 or a branch's name it writes one. FAKE_AGENT_ARGUMENTS_FILE records how it was called, one JSON array
 per call (for Codex, once it is asked for a thread), and what it was told while it ran, one JSON object each: the settings Claude Code was
 told to change, and the threads and turns Codex was asked for. FAKE_AGENT_PROMPTS_FILE records
-every prompt Claude Code reads, one JSON string each.
+every prompt Claude Code reads, one JSON string each. FAKE_AGENT_ENDS_FILE gets how each Claude
+Code whose input closes was called, one JSON array each, as it exits.
 
 Called as `login --device-auth` it signs Codex in as `codex login --device-auth` does: it prints the
 page and the one-time code to enter there, and signs in FAKE_AGENT_DEVICE_WAIT seconds later as the
@@ -417,6 +417,9 @@ def read_stdin():
         if message["type"] == "control_request":
             record(message["request"])
             answer_control(message)
+    if os.environ.get("FAKE_AGENT_ENDS_FILE"):
+        with open(os.environ["FAKE_AGENT_ENDS_FILE"], "a") as ends:
+            ends.write(json.dumps(sys.argv[1:]) + "\n")
     prompts.put(None)
     answers.put(None)
 
@@ -1846,10 +1849,7 @@ class Codex:
                 emit({"id": message["id"], "result": {"thread": thread, "model": params.get("model") or "gpt-fake"}})
             if method == "thread/inject_items":
                 record({method: params})
-                if os.environ.get("FAKE_AGENT_NO_INJECT"):
-                    emit({"id": message["id"], "error": {"code": -32601, "message": "unknown method"}})
-                else:
-                    emit({"id": message["id"], "result": {}})
+                emit({"id": message["id"], "result": {}})
             if method is not None and "id" in message and method not in self.METHODS:
                 emit({"id": message["id"], "error": {"code": -32601, "message": f"unknown method {method}"}})
             if method == "turn/start":

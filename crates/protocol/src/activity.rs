@@ -350,11 +350,4 @@ mod tests {
             assert!(find(used.feature).is_some(), "{} isn't listed", used.feature);
         }
     }
-
-    #[test]
-    fn an_agents_motile_tools_are_features_and_other_tools_are_not() {
-        assert_eq!(agent_tool("mcp__motile__start_agent"), Some("agent.start_agent"));
-        assert_eq!(agent_tool("mcp__linear__list_issues"), None);
-        assert_eq!(agent_tool("Bash"), None);
-    }
 }

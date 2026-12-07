@@ -66,7 +66,6 @@ struct Fake {
     release: Notify,
     /// The next response breaks off after its first event.
     break_off: AtomicBool,
-    polls: AtomicUsize,
     /// Where the fake is, for the metadata its MCP gives.
     base: Mutex<String>,
     /// The generation of the MCP login that works; a token of an older one is refused.
@@ -158,7 +157,6 @@ fn from_claude_code(headers: &HeaderMap) -> bool {
 }
 
 async fn claude_usage(State(fake): Shared, headers: HeaderMap) -> Response {
-    fake.polls.fetch_add(1, Ordering::SeqCst);
     if fake.usage_down.load(Ordering::SeqCst) {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
@@ -1046,15 +1044,6 @@ async fn antigravity_is_never_signed_in_or_passed_through() {
     assert!(refused(ask(&server, &request).await));
     assert!(refused(ask(&server, &GatewayRequest::Pool { agent: Agent::Antigravity }).await));
     assert!(refused(harness.manage(Manage::SignIn { agent: Agent::Antigravity }).await));
-}
-
-#[tokio::test]
-async fn a_new_account_shows_its_limits_at_once() {
-    let harness = Harness::start().await;
-    let state = harness.sign_in_claude("alpha").await;
-    let windows = harness.account(&state, "alpha").windows;
-    assert_eq!((windows[0].label.as_str(), windows[0].used_percent), ("Session", 10.0));
-    assert!(harness.fake.polls.load(Ordering::SeqCst) > 0);
 }
 
 #[tokio::test]

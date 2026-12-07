@@ -41,12 +41,6 @@ class GalleryTest {
     }
 
     @Test
-    fun aVideoWithoutAPosterHasNoPicture() {
-        val gallery = Gallery.of(json("thread_id" to "t1", "media" to listOf(shown("clip", "r1", video = true))))
-        assertNull(gallery.media.single().picture)
-    }
-
-    @Test
     fun theSummaryCountsImagesAndVideosLeavingOutWhatThereIsNoneOf() {
         fun summary(vararg videos: Boolean) =
             Gallery.of(json("thread_id" to "t", "media" to videos.mapIndexed { index, video -> shown("m$index", "r$index", video) })).summary

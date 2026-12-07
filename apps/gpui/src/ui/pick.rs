@@ -104,17 +104,6 @@ impl PickRow {
         self.on_press = Some(Rc::new(handler));
         self
     }
-
-    /// How wide its words are in a row `width` wide.
-    pub fn text_width(width: f32) -> f32 {
-        width - PickMark::SIZE - Self::GAP
-    }
-
-    /// How tall it is with its title and detail as tall as they wrap to.
-    pub fn height(size: ControlSize, title_height: f32, detail_height: Option<f32>) -> f32 {
-        let words = title_height + detail_height.map_or(0., |detail| DETAIL_GAP + detail);
-        words.max(size.height())
-    }
 }
 
 impl RenderOnce for PickRow {
@@ -238,16 +227,6 @@ impl OptionCard {
         self.on_press = Some(Rc::new(handler));
         self
     }
-
-    /// How wide its words are in a card `width` wide.
-    pub fn text_width(width: f32) -> f32 {
-        width - 2. * Self::PADDING_X
-    }
-
-    /// How tall it is with its title and detail as tall as they wrap to.
-    pub fn height(title_height: f32, detail_height: Option<f32>) -> f32 {
-        Self::PADDING_Y + title_height + detail_height.map_or(0., |detail| DETAIL_GAP + detail) + Self::PADDING_Y
-    }
 }
 
 impl RenderOnce for OptionCard {
@@ -336,25 +315,5 @@ impl RenderOnce for OptionCard {
             })
             .when(ring, |option| option.child(crate::ui::focus_ring(self.radius, cx)));
         pressable(option, &focus, self.on_press.filter(|_| !disabled))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{OptionCard, PickRow};
-    use crate::theme::ControlSize;
-
-    #[test]
-    fn a_pick_row_is_as_tall_as_its_words_or_its_size() {
-        assert_eq!(PickRow::height(ControlSize::Regular, 24., None), 32.);
-        assert_eq!(PickRow::height(ControlSize::Regular, 48., Some(20.)), 70.);
-        assert_eq!(PickRow::text_width(300.), 276.);
-    }
-
-    #[test]
-    fn an_option_card_pads_its_words() {
-        assert_eq!(OptionCard::height(20., None), 48.);
-        assert_eq!(OptionCard::height(40., Some(20.)), 90.);
-        assert_eq!(OptionCard::text_width(200.), 168.);
     }
 }

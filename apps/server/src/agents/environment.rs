@@ -2,6 +2,7 @@
 //! `PATH`, so the user's login shell is asked for its environment.
 
 use std::collections::{HashMap, HashSet};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, RwLock};
@@ -28,10 +29,15 @@ struct Installed {
     stamp: Stamp,
 }
 
-/// What changes when a CLI is installed again: where its link leads, and that file's time and size.
+/// What changes when a CLI is installed again: where its link leads, and that file's inode, times
+/// and size. A file put in its place has another inode, even when its time and size are the same,
+/// and its change time is set by the kernel on every create, rename and write, so an installer that
+/// pins the modified time (npm does) can't keep it.
 #[derive(Clone, PartialEq)]
 struct Stamp {
     target: PathBuf,
+    inode: u64,
+    changed: (i64, i64),
     modified: Option<SystemTime>,
     size: u64,
 }
@@ -40,7 +46,13 @@ impl Stamp {
     fn of(path: &Path) -> Option<Self> {
         let target = path.canonicalize().ok()?;
         let metadata = target.metadata().ok()?;
-        Some(Self { modified: metadata.modified().ok(), size: metadata.len(), target })
+        Some(Self {
+            inode: metadata.ino(),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            modified: metadata.modified().ok(),
+            size: metadata.len(),
+            target,
+        })
     }
 }
 
@@ -55,7 +67,7 @@ impl Environment {
     /// Skips the lookup, for tests that stand in for the agents.
     pub fn fixed(variables: HashMap<String, String>, executables: HashMap<Agent, PathBuf>) -> Self {
         let installed = executables.into_iter().map(|(agent, path)| {
-            let stamp = Stamp { target: path.clone(), modified: None, size: 0 };
+            let stamp = Stamp { target: path.clone(), inode: 0, changed: (0, 0), modified: None, size: 0 };
             (agent, Installed { path, version: "test".to_string(), stamp })
         });
         Self { variables, installed: Arc::new(RwLock::new(installed.collect())), gh: None }

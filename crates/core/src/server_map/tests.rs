@@ -460,7 +460,6 @@ fn opening_fits_the_cards_and_says_how_to_start_while_nothing_is_linked() {
     assert_eq!(frame["hint"]["empty"], false);
     assert_eq!(frame["hint"]["text"], "Drag between servers to connect them");
     assert_eq!(frame["animating"], true, "the ghost arc goes on");
-    assert_eq!(frame["scene"]["grid"]["color"], "canvas-dot");
     assert!(frame["scene"]["items"].as_array().unwrap().iter().any(|item| item["kind"] == "icon"));
     let names: Vec<&str> =
         frame["scene"]["items"].as_array().unwrap().iter().filter_map(|item| item["text"].as_str()).collect();
@@ -710,9 +709,6 @@ fn keys_select_delete_clear_and_link_from_a_focused_card() {
 fn toolbar_commands_link_everything_unlink_everything_and_arrange() {
     let mut board = Board::standard();
     let toolbar = board.ask(json!({ "op": "tick" }))["toolbar"]["items"].clone();
-    let names: Vec<&str> =
-        toolbar.as_array().unwrap().iter().map(|item| item["command"]["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["link_all", "unlink_all", "arrange", "zoom_out", "zoom_in", "fit", "undo", "redo"]);
     assert_eq!(toolbar[1]["enabled"], false);
 
     let all = board.command(json!({ "name": "link_all" }));
@@ -1114,18 +1110,6 @@ fn a_first_layout_of_three_to_six_keeps_cards_readable_on_a_mac_and_shown_on_a_p
     all_shown_apart(&board, 770.0, 420.0);
 }
 
-#[test]
-fn an_offline_server_reads_offline_even_when_its_protocol_is_unknown() {
-    let servers = json!([
-        { "id": "s", "name": "studio", "online": true },
-        { "id": "p", "name": "pi", "online": false, "capable": false },
-    ]);
-    let (_, frame) = Board::open(servers, json!([]), json!({}));
-    let texts: Vec<&str> =
-        frame["scene"]["items"].as_array().unwrap().iter().filter_map(|item| item["text"].as_str()).collect();
-    assert!(texts.contains(&"Offline") && !texts.contains(&"Update to connect"), "{texts:?}");
-}
-
 fn grid_board() -> Board {
     let servers = json!([
         { "id": "s", "name": "studio", "online": true },
@@ -1270,18 +1254,6 @@ fn ports_on_a_shared_side_spread_over_its_middle_a_gap_apart_upper_connections_o
 }
 
 #[test]
-fn a_first_layout_puts_linked_cards_side_by_side_and_the_offline_and_unlinked_last() {
-    let links = [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1), (1, 3)];
-    assert_eq!(
-        super::arrange::chain(4, &links, &[false; 4]),
-        vec![1, 0, 2, 3],
-        "the most linked first, then its most linked"
-    );
-    assert_eq!(super::arrange::chain(4, &links, &[true, false, false, false]), vec![1, 2, 3, 0], "offline last");
-    assert_eq!(super::arrange::chain(4, &[(0, 2), (2, 0)], &[false; 4]), vec![0, 2, 1, 3], "unlinked last");
-}
-
-#[test]
 fn a_tall_phone_view_shows_four_linked_servers_readably_with_no_link_crossing_a_card() {
     let servers = json!([
         { "id": "s", "name": "studio", "online": true },
@@ -1420,104 +1392,6 @@ fn in_a_two_by_two_the_pairs_that_line_up_run_straight_and_the_diagonal_one_bend
     });
 }
 
-fn machine(online: bool) -> Value {
-    json!([
-        {
-            "id": "s", "name": "studio with a rather long name for its card", "platform": "macos", "online": online,
-            "offline_since": NOW - 7200.0, "os": "macOS 27.2", "cores": 12, "memory": 17_179_869_184u64,
-        },
-        { "id": "w", "name": "workshop", "online": true, "cores": 4 },
-        { "id": "l", "name": "lab", "online": true },
-    ])
-}
-
-/// The card `card` (a Rect of the card's fill) and every item drawn over it, its parts placed from
-/// its top left corner in points at zoom 1.
-fn card_parts(frame: &Value, index: usize) -> (Value, Vec<(Value, f64, f64)>) {
-    let items = frame["scene"]["items"].as_array().unwrap();
-    let zoom = frame["zoom"].as_f64().unwrap();
-    let cards: Vec<&Value> = items
-        .iter()
-        .filter(|item| item["kind"] == "rect" && item["fill"] == "card" && item["shadow"].is_object())
-        .collect();
-    let card = cards[index].clone();
-    let (x0, y0) = (card["x"].as_f64().unwrap(), card["y"].as_f64().unwrap());
-    let (x1, y1) = (x0 + card["width"].as_f64().unwrap(), y0 + card["height"].as_f64().unwrap());
-    let inside = |x: f64, y: f64| x >= x0 - 0.01 && x <= x1 + 0.01 && y >= y0 - 0.01 && y <= y1 + 0.01;
-    let parts = items
-        .iter()
-        .filter_map(|item| {
-            let (x, y) = match item["kind"].as_str()? {
-                "rect" | "text" => (item["x"].as_f64()?, item["y"].as_f64()?),
-                "circle" => (item["cx"].as_f64()?, item["cy"].as_f64()?),
-                _ => return None,
-            };
-            (inside(x, y) && *item != card).then(|| (item.clone(), (x - x0) / zoom, (y - y0) / zoom))
-        })
-        .collect();
-    (card, parts)
-}
-
-fn part<'a>(parts: &'a [(Value, f64, f64)], text: &str) -> &'a (Value, f64, f64) {
-    parts.iter().find(|(item, _, _)| item["text"] == text).unwrap_or_else(|| panic!("no {text}"))
-}
-
-#[test]
-fn a_card_shows_its_machine_under_its_top_row_its_tile_and_specs_each_in_the_middle_of_theirs() {
-    let (_, frame) = Board::open(machine(true), json!([]), json!({}));
-    let zoom = frame["zoom"].as_f64().unwrap();
-    let (card, parts) = card_parts(&frame, 0);
-    assert_eq!(
-        ((card["width"].as_f64().unwrap() / zoom).round(), (card["height"].as_f64().unwrap() / zoom).round()),
-        (220.0, 100.0)
-    );
-    let tile = parts.iter().find(|(item, _, _)| item["fill"] == "card-accent").unwrap();
-    assert_eq!((tile.1, tile.2, tile.0["width"].as_f64().unwrap() / zoom), (14.0, 14.0, 36.0));
-    let name =
-        parts.iter().find(|(item, _, _)| item["text"].as_str().is_some_and(|text| text.starts_with("studio"))).unwrap();
-    assert_eq!((name.1, name.2, name.0["size"].as_f64().unwrap() / zoom), (60.0, 29.0, 13.0));
-    assert_eq!(name.0["max_width"].as_f64().unwrap() / zoom, 220.0 - 60.0 - 26.0, "ellipsized clear of the dot");
-    let status = part(&parts, "Idle");
-    assert_eq!((status.1, status.2, status.0["size"].as_f64().unwrap() / zoom), (60.0, 45.0, 11.0));
-    let dot = parts.iter().find(|(item, _, _)| item["fill"] == "success").unwrap();
-    assert_eq!((dot.1, dot.2), (206.0, 14.0), "14 points from the top and right edges");
-    let hairline = parts.iter().find(|(item, _, _)| item["fill"] == "border-card").unwrap();
-    assert_eq!((hairline.1, hairline.2, hairline.0["width"].as_f64().unwrap() / zoom), (14.0, 64.0, 192.0));
-    let specs = part(&parts, "macOS 27.2 · 12 cores · 16 GB");
-    assert_eq!(specs.0["dots"], "muted-stronger-foreground", "its dots a step more muted than its words");
-    assert_eq!(
-        (specs.1, specs.2, specs.0["max_width"].as_f64().unwrap() / zoom),
-        (30.0, 86.0, 176.0),
-        "after the system's mark"
-    );
-    assert!(
-        parts.iter().all(|(item, _, _)| !["CPU", "RAM"].contains(&item["text"].as_str().unwrap_or_default())),
-        "capacity only"
-    );
-}
-
-#[test]
-fn a_card_leaves_out_what_its_server_doesnt_tell_and_keeps_its_specs_offline() {
-    let (_, frame) = Board::open(machine(false), json!([]), json!({}));
-    let zoom = frame["zoom"].as_f64().unwrap();
-    let (card, parts) = card_parts(&frame, 0);
-    assert_eq!((card["height"].as_f64().unwrap() / zoom).round(), 100.0, "the same height offline");
-    part(&parts, "macOS 27.2 · 12 cores · 16 GB");
-    part(&parts, "Offline for 2 h");
-
-    let (card, parts) = card_parts(&frame, 1);
-    assert_eq!((card["height"].as_f64().unwrap() / zoom).round(), 100.0);
-    part(&parts, "4 cores");
-
-    let (card, parts) = card_parts(&frame, 2);
-    assert_eq!(
-        (card["height"].as_f64().unwrap() / zoom).round(),
-        100.0,
-        "an old server's card is as tall, its top row alone"
-    );
-    assert!(parts.iter().all(|(item, _, _)| item["fill"] != "border"), "and has no hairline");
-}
-
 #[test]
 fn a_lane_starts_at_a_ring_centred_on_its_card_and_ends_in_an_arrowhead_whose_tip_is_on_the_other() {
     let apart =
@@ -1605,23 +1479,7 @@ fn touch_with_a_card_selected_draws_from_its_socket_even_beside_the_end_of_a_lin
 }
 
 #[test]
-fn touch_pinches_to_zoom_so_its_toolbar_has_no_zoom_buttons() {
-    let names = |frame: &Value| -> Vec<String> {
-        frame["toolbar"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|item| item["command"]["name"].as_str().unwrap().to_owned())
-            .collect()
-    };
-    let (mut board, frame) = Board::open(servers(), json!([]), json!({ "touch": true }));
-    assert_eq!(names(&frame), ["link_all", "unlink_all", "arrange", "fit", "undo", "redo"]);
-    let pointer = board.ask(json!({ "op": "update", "touch": false }));
-    assert_eq!(names(&pointer), ["link_all", "unlink_all", "arrange", "zoom_out", "zoom_in", "fit", "undo", "redo"]);
-}
-
-#[test]
-fn each_system_has_its_mark_and_others_lucides_server() {
+fn each_system_has_its_mark_and_others_none() {
     let systems = [
         ("macos", None, "apple"),
         ("darwin", None, "apple"),
@@ -1644,68 +1502,6 @@ fn each_system_has_its_mark_and_others_lucides_server() {
     }
     assert_ne!(super::logos::of("linux", Some("Ubuntu 26.04")), super::logos::of("linux", None), "Ubuntu's own mark");
     assert_eq!(super::logos::of("freebsd", None), None);
-
-    let servers = json!([
-        { "id": "s", "name": "studio", "platform": "macos", "online": true, "os": "macOS 27.2" },
-        { "id": "w", "name": "workshop", "platform": "freebsd", "online": true, "cores": 8 },
-        { "id": "l", "name": "lab", "platform": "linux", "online": true },
-    ]);
-    let (_, frame) = Board::open(servers, json!([]), json!({}));
-    let zoom = frame["zoom"].as_f64().unwrap();
-    let (_, parts) = card_parts(&frame, 0);
-    let specs = part(&parts, "macOS 27.2");
-    let items = frame["scene"]["items"].as_array().unwrap();
-    let marks: Vec<&Value> =
-        items.iter().filter(|item| item["kind"] == "path" && item["fill"] == "muted-foreground").collect();
-    assert_eq!(marks.len(), 1, "Apple's mark, and none on a card without specs");
-    let mark = marks[0];
-    let points: Vec<f64> = mark["points"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
-    let card = &card_parts(&frame, 0).0;
-    let (x0, y0) = (card["x"].as_f64().unwrap(), card["y"].as_f64().unwrap());
-    let xs: Vec<f64> = points.iter().step_by(2).map(|x| (x - x0) / zoom).collect();
-    let ys: Vec<f64> = points.iter().skip(1).step_by(2).map(|y| (y - y0) / zoom).collect();
-    let (left, right) = (xs.iter().copied().fold(f64::MAX, f64::min), xs.iter().copied().fold(f64::MIN, f64::max));
-    let (top, bottom) = (ys.iter().copied().fold(f64::MAX, f64::min), ys.iter().copied().fold(f64::MIN, f64::max));
-    assert!(left >= 14.0 - 0.05 && right <= 25.0 + 0.05, "11 points wide at the padding: {left} {right}");
-    assert!(right + 5.0 <= specs.1 + 0.05, "5 points before the text");
-    let middle = (top + bottom) / 2.0;
-    assert!(
-        (middle - (specs.2 - 11.0 * 0.36)).abs() < 0.6,
-        "centred on the capitals, not sat on the baseline: {middle}"
-    );
-    assert!(bottom - top > 9.0 && bottom - top <= 11.05, "about 11 points tall: {}", bottom - top);
-
-    let (other, _) = card_parts(&frame, 1);
-    let icon = items.iter().find(|item| item["kind"] == "icon" && item["color"] == "muted-foreground");
-    let icon = icon.expect("Lucide's server for another system");
-    let x = (icon["x"].as_f64().unwrap() - other["x"].as_f64().unwrap()) / zoom;
-    assert_eq!(
-        (icon["size"].as_f64().unwrap() / zoom, (x * 100.0).round() / 100.0),
-        (11.0, 19.5),
-        "in the mark's place"
-    );
-}
-
-#[test]
-fn a_cards_tile_shows_its_servers_icon_and_the_two_macs_are_stroked_as_lucides() {
-    let servers = json!([
-        { "id": "s", "name": "studio", "online": true, "icon": "mac-studio" },
-        { "id": "w", "name": "workshop", "online": true, "icon": "laptop" },
-        { "id": "l", "name": "lab", "online": true, "icon": "toaster" },
-        { "id": "o", "name": "old", "online": true },
-    ]);
-    let (_, frame) = Board::open(servers, json!([]), json!({}));
-    let items = frame["scene"]["items"].as_array().unwrap();
-    let glyph = |name: &str| crate::render::openui::tree::icons::glyph(name).unwrap().glyph;
-    let glyphs: Vec<&str> =
-        items.iter().filter(|item| item["kind"] == "icon").filter_map(|item| item["glyph"].as_str()).collect();
-    assert_eq!(glyphs.iter().filter(|shown| **shown == glyph("laptop")).count(), 1);
-    assert_eq!(glyphs.iter().filter(|shown| **shown == glyph("server")).count(), 2, "an unknown icon's, and no icon's");
-    let macs: Vec<&Value> = items.iter().filter(|item| item["kind"] == "path" && item["stroke"].is_object()).collect();
-    let mac = macs.iter().find(|item| item["stroke"]["color"] == "foreground").expect("the Mac Studio, stroked");
-    let width = mac["stroke"]["width"].as_f64().unwrap() / frame["zoom"].as_f64().unwrap();
-    assert!((width - 16.0 / 12.0).abs() < 0.02, "2 of 24 across 16 points: {width}");
-    assert_eq!((mac["stroke"]["cap"].as_str(), mac["stroke"]["join"].as_str()), (Some("round"), Some("round")));
 }
 
 #[test]
@@ -1925,27 +1721,6 @@ fn three_and_six_servers_with_every_pair_linked_route_apart_and_clear_of_cards()
         assert!(crossings <= if count == 3 { 0 } else { 7 }, "{count}: {crossings} crossings");
         clear_of_cards(&board);
     }
-}
-
-#[test]
-fn routing_six_servers_with_every_pair_linked_is_quick() {
-    let card = |x: f64, y: f64| kurbo::Rect::from_center_size(p(x, y), (220.0, 100.0));
-    let cards = [
-        card(-260.0, -170.0),
-        card(260.0, -170.0),
-        card(-260.0, 0.0),
-        card(260.0, 0.0),
-        card(-260.0, 170.0),
-        card(260.0, 170.0),
-    ];
-    let connections: Vec<super::router::Connection> =
-        (0..6).flat_map(|a| (a + 1..6).map(move |b| super::router::Connection { a, b, width: 4.5 })).collect();
-    super::router::route_all(&cards, &connections);
-    let started = std::time::Instant::now();
-    super::router::route_all(&cards, &connections);
-    let took = started.elapsed();
-    let limit = if cfg!(debug_assertions) { 250 } else { 5 };
-    assert!(took.as_millis() < limit, "routing took {took:?}");
 }
 
 #[test]

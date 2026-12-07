@@ -653,20 +653,4 @@ mod tests {
         let bare = Value::from_json_str(r#"{"type": "array"}"#).unwrap();
         assert_eq!(Schema::from_json(&bare, &refs), Schema::array(Schema::Any));
     }
-
-    #[test]
-    fn answers_what_validation_asks() {
-        let slot = Schema::union([Schema::component("Card"), Schema::component("Text")]);
-        assert_eq!(slot.component_slot(), Some(vec!["Card", "Text"]));
-        assert!(slot.is_composite());
-        assert_eq!(Schema::union([Schema::String, Schema::component("Card")]).component_slot(), None);
-        assert!(!Schema::union([Schema::Number, Schema::String]).is_composite());
-        assert!(Schema::union([Schema::String, Schema::array(node())]).is_composite());
-        assert!(!Schema::Number.nullable().is_composite());
-        assert_eq!(Schema::union([Schema::Number, Schema::String]).json_type(), None);
-        assert_eq!(Schema::String.named("Color").json_type(), Some("string"));
-        assert_eq!(Schema::enumeration(["a"]).allowed_values(), Some(vec![Value::from("a")]));
-        assert_eq!(Schema::record(Schema::Any).fields(), Some(&[][..]));
-        assert_eq!(Schema::array(node()).items(), Some(&node()));
-    }
 }

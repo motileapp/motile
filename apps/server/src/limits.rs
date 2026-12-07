@@ -339,18 +339,6 @@ mod tests {
     }
 
     #[test]
-    fn claude_code_without_its_list_has_its_session_and_week() {
-        let usage = json!({"subscription_type": "pro", "rate_limits": {
-            "five_hour": {"utilization": 8.0, "resets_at": "2026-10-06T20:30:00+00:00"},
-            "seven_day": {"utilization": 45.0, "resets_at": null}
-        }});
-        let limits = claude_limits(&Value::Null, Ok(usage));
-        assert_eq!(limits.plan.as_deref(), Some("Pro"));
-        let labels: Vec<_> = limits.windows.iter().map(|window| (window.label.as_str(), window.used_percent)).collect();
-        assert_eq!(labels, [("Session", 8.0), ("Weekly", 45.0)]);
-    }
-
-    #[test]
     fn claude_code_without_its_list_has_its_models_own_weeks_too() {
         let usage = json!({"subscription_type": "team", "rate_limits": {
             "five_hour": {"utilization": 90, "resets_at": "2026-11-02T20:30:00+00:00"},

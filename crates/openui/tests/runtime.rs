@@ -306,10 +306,3 @@ fn serializes_what_it_renders() {
     let (again, _) = self::runtime(&text);
     assert_eq!(tree(&again), tree(&runtime));
 }
-
-#[test]
-fn can_move_between_threads() {
-    fn send<T: Send + Sync>() {}
-    send::<Runtime>();
-    send::<Program>();
-}

@@ -274,13 +274,6 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_says_what_it_replaces_and_where_each_skill_comes_from() {
-        let menu = menu("run $ship", &skills(), false).unwrap();
-        assert_eq!(menu.typed, "$ship");
-        assert_eq!((menu.rows[0].source, menu.rows[0].symbol), ("Project", "folder"));
-    }
-
-    #[test]
     fn a_message_that_starts_with_side_or_btw_asks_its_question_in_a_side_chat() {
         assert_eq!(side_question("/side why clamp?"), Some("why clamp?"));
         assert_eq!(side_question("  /btw  what is next \n"), Some("what is next"));

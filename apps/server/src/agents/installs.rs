@@ -37,15 +37,16 @@ pub fn watch(environment: Environment, changed: impl Fn() -> bool + Send + 'stat
         Ok(watcher) => watcher,
         Err(error) => return tracing::warn!("can't notice agents being installed: {error}"),
     };
+    // Watching from before this returns, so nothing installed after it is missed.
+    let mut watched = HashSet::new();
+    follow(&mut watcher, &folders, &mut watched);
     tokio::spawn(async move {
-        let mut watched = HashSet::new();
-        loop {
-            follow(&mut watcher, &folders, &mut watched);
-            if nudged.recv().await.is_none() {
-                return;
-            }
+        while nudged.recv().await.is_some() {
             tokio::time::sleep(SETTLE).await;
             while nudged.try_recv().is_ok() {}
+            // A folder just made is watched before it is looked in, so that a CLI installed into
+            // it meanwhile is still noticed.
+            follow(&mut watcher, &folders, &mut watched);
             if environment.refresh().await && !changed() {
                 return;
             }
@@ -146,11 +147,9 @@ mod tests {
         let environment = environment(home.path());
         let (changed, mut told) = tokio::sync::mpsc::unbounded_channel();
         super::watch(environment.clone(), move || changed.send(()).is_ok());
-        tokio::time::sleep(Duration::from_millis(500)).await;
 
         let bin = home.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
-        tokio::time::sleep(Duration::from_millis(200)).await;
         install(&bin, "2.0.0");
 
         tokio::time::timeout(Duration::from_secs(10), told.recv()).await.unwrap();

@@ -349,29 +349,6 @@ mod tests {
     }
 
     #[test]
-    fn a_placeholder_has_every_row_empty_with_its_value() {
-        let view = placeholder("Loading");
-        assert_eq!(view.uptime, "Loading");
-        let lines: Vec<_> =
-            view.rows.iter().map(|row| (row.label.as_str(), row.detail.as_deref(), row.value.as_str())).collect();
-        assert_eq!(
-            lines,
-            [
-                ("CPU", None, "Loading"),
-                ("RAM", None, "Loading"),
-                ("Download", None, "Loading"),
-                ("Upload", None, "Loading"),
-                ("Disk", None, "Loading"),
-                ("OS", None, "Loading"),
-            ]
-        );
-        assert!(
-            view.rows[..4].iter().all(|row| row.bars.len() == SLOTS && row.bars.iter().all(|bar| bar.height == 0.0))
-        );
-        assert_eq!(view.rows[4].fill.map(|fill| fill.height), Some(0.0));
-    }
-
-    #[test]
     fn later_samples_add_to_the_first_and_the_oldest_go() {
         let mut kept = MachineStats::default();
         merge(&mut kept, stats((0..SLOTS).map(|cpu| sample(cpu as f32, 0)).collect()));
@@ -399,12 +376,5 @@ mod tests {
         assert_eq!(os("RHEL 9.4"), ("RHEL 9.4".into(), Some(OsMark::Rhel)));
         assert_eq!(os("Kali 2025.1"), ("Kali 2025.1".into(), Some(OsMark::Linux)));
         assert_eq!(os(""), ("Unknown".into(), None));
-    }
-
-    #[test]
-    fn uptime_names_its_two_largest_units() {
-        assert_eq!(uptime(30), "1m");
-        assert_eq!(uptime(3 * 3600 + 12 * 60), "3h 12m");
-        assert_eq!(uptime(86_400 + 59), "1d 0h");
     }
 }

@@ -19,10 +19,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// More than a server sends of any file.
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
-/// A connection that hears nothing for this long is given up. Both sides keep it alive every 5s,
-/// and QUIC's default of 30s left a dead connection looking connected for half a minute.
+/// A connection that hears nothing for this long is given up, within a few seconds of it. Both
+/// sides keep it alive every 5s, and QUIC's default of 30s left a dead connection looking
+/// connected for half a minute.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(15);
 
+const SILENT: &str = "Your server went silent.";
 const CONNECTION_LOST: &str = "The connection to your server was lost";
 pub const NOT_CONNECTED: &str = "Your server isn't connected. Try again when it is back.";
 
@@ -163,15 +165,50 @@ impl Connection {
         self.inner.path_events()
     }
 
-    /// Resolves when the connection is gone, with why.
+    /// Resolves when the connection is gone, with why. One that hears nothing for `IDLE_TIMEOUT`
+    /// is closed here, as QUIC's own idle timer can be put off: when the last path to a server
+    /// that went silent times out, a path NAT traversal opens to it keeps the connection up for
+    /// another timeout.
     pub async fn closed(&self) -> Closed {
-        match self.inner.closed().await {
+        let closed = tokio::select! {
+            closed = self.inner.closed() => closed,
+            () = self.silent_for(IDLE_TIMEOUT) => {
+                self.inner.close(0u32.into(), SILENT.as_bytes());
+                return Closed { refused: false, reason: SILENT.to_string() };
+            }
+        };
+        match closed {
             ConnectionError::ApplicationClosed(close) => Closed {
                 refused: close.error_code == REFUSED.into(),
                 reason: String::from_utf8_lossy(&close.reason).into_owned(),
             },
             other => Closed { refused: false, reason: other.to_string() },
         }
+    }
+
+    /// Resolves once the connection has heard nothing from the server for `quiet`, looking every
+    /// `quiet / 5`. iroh pings every 5s and the server acknowledges each, so a live connection
+    /// always has something new.
+    async fn silent_for(&self, quiet: Duration) {
+        let mut last = self.heard();
+        let mut heard = tokio::time::Instant::now();
+        loop {
+            tokio::time::sleep(quiet / 5).await;
+            let now = self.heard();
+            if now != last {
+                last = now;
+                heard = tokio::time::Instant::now();
+            } else if heard.elapsed() >= quiet {
+                return;
+            }
+        }
+    }
+
+    /// How many frames the server has sent that could be decrypted, so that stray datagrams don't
+    /// count.
+    fn heard(&self) -> u64 {
+        let frames = self.inner.stats().frame_rx;
+        frames.acks + frames.path_acks + frames.ping + frames.stream + frames.datagram
     }
 
     pub fn is_closed(&self) -> bool {
@@ -390,22 +427,34 @@ mod tests {
     }
 
     #[test]
-    fn a_server_gone_silent_is_given_up_before_quic_would() {
-        // CI has twice seen this take 30s; a failure shows the client's QUIC log to tell why.
-        let log = tracing_subscriber::fmt()
-            .with_env_filter("noq_proto=debug,noq=debug,iroh=debug")
-            .with_test_writer()
-            .with_ansi(false);
-        let _log = tracing::subscriber::set_default(log.finish());
+    fn a_server_gone_silent_is_given_up_before_quic_would_and_a_quiet_one_is_kept() {
         let (server, address) = server_that_can_vanish();
+        let (_quiet_server, quiet_address) = server_that_can_vanish();
         let client = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let endpoint = client.block_on(bind(&DeviceKey::generate(), true)).unwrap();
         let connection = client.block_on(Connection::dial(&endpoint, &address)).unwrap();
+        let quiet = client.block_on(Connection::dial(&endpoint, &quiet_address)).unwrap();
 
         let silent = Instant::now();
         server.shutdown_background();
-        client.block_on(connection.closed());
+        let given_up = client.block_on(async {
+            // The quiet one is watched past its own deadline too, which comes a little after the
+            // silent one's.
+            let kept = quiet.closed();
+            tokio::pin!(kept);
+            tokio::select! {
+                biased;
+                closed = &mut kept => panic!("a quiet server was given up: {}", closed.reason),
+                _ = connection.closed() => {}
+            }
+            let given_up = silent.elapsed();
+            tokio::select! {
+                closed = &mut kept => panic!("a quiet server was given up: {}", closed.reason),
+                () = tokio::time::sleep(Duration::from_secs(5)) => {}
+            }
+            given_up
+        });
 
-        assert!(silent.elapsed() < Duration::from_secs(25), "took {:?}", silent.elapsed());
+        assert!(given_up < Duration::from_secs(25), "took {given_up:?}");
     }
 }
