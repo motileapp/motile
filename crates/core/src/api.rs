@@ -1061,7 +1061,8 @@ pub enum Event {
         server_id: String,
         projects: Vec<ProjectView>,
     },
-    /// What a server's machine does, while its dropdown is open, or none when it can't be shown.
+    /// What a server's machine does while its dropdown is open, the rows saying "Offline" while it
+    /// is away, or none when it can't say.
     ServerStats {
         server_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
