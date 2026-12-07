@@ -26,6 +26,7 @@ import app.motile.core.AttachedFile
 import app.motile.core.ViewedMedia
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
+import app.motile.theme.LocalPalette
 import app.motile.ui.ContextMenuArea
 import app.motile.ui.MenuBuilder
 import kotlinx.coroutines.CoroutineScope
@@ -118,7 +119,9 @@ private fun Tile(file: AttachedFile, open: () -> Unit) {
         onClick = open,
     ) {
         val viewed = file.media?.let { ViewedMedia(file.name, file.video, ViewedMedia.Source.Media(it)) }
-        PictureBox(picture, Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius)) {
+        // A picture with see-through parts lies on the checkerboard, as an agent's does.
+        val checker = PictureCache.ink(key)?.let { PictureCache.checker(it, LocalPalette.current) }
+        PictureBox(picture, Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius), checker = checker) {
             if (file.video) OverlayButton(Symbol.Play, "Play", ControlSize.Regular, Modifier.align(Alignment.Center), onClick = open)
         }
     }

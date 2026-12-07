@@ -141,7 +141,7 @@ enum Pictures {
 
         static let square: CGFloat = 8
 
-        private var colors: (PlatformColor, PlatformColor) {
+        var colors: (PlatformColor, PlatformColor) {
             switch self {
             case .light: (Theme.checkerLight, Theme.checkerLightAlternate)
             case .dark: (Theme.checkerDark, Theme.checkerDarkAlternate)
