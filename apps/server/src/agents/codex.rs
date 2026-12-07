@@ -516,7 +516,6 @@ impl Parser {
         let model = self.model.clone().unwrap_or_default();
         let spent = (tokens != Tokens::default()).then(|| AgentEvent::Usage {
             spent: vec![ModelUsage { model, tokens, cost_usd: None }],
-            total: false,
             context_window,
             context_used,
         });
@@ -975,7 +974,7 @@ mod tests {
                 .to_string()
         };
         let spent = |events: Vec<AgentEvent>| match &events[..] {
-            [AgentEvent::Usage { spent, total: false, .. }] => (spent[0].model.clone(), spent[0].tokens),
+            [AgentEvent::Usage { spent, .. }] => (spent[0].model.clone(), spent[0].tokens),
             other => panic!("expected what it spent, got {other:?}"),
         };
         let mut parser = parser(turn(Access::Full));

@@ -454,7 +454,7 @@ impl Parser {
         }
         let model = self.model.clone().unwrap_or_default();
         let spent = vec![ModelUsage { model, tokens, cost_usd: None }];
-        Some(AgentEvent::Usage { spent, total: false, context_window: None, context_used: None })
+        Some(AgentEvent::Usage { spent, context_window: None, context_used: None })
     }
 
     fn parse_update(&mut self, update: &Value) -> Vec<AgentEvent> {
@@ -501,7 +501,7 @@ impl Parser {
                 let context_used = update["used"].as_u64();
                 if context_used.is_some() {
                     let context_window = update["size"].as_u64();
-                    events.push(AgentEvent::Usage { spent: vec![], total: false, context_window, context_used });
+                    events.push(AgentEvent::Usage { spent: vec![], context_window, context_used });
                 }
             }
             _ => {}

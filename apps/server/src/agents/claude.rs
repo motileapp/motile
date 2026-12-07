@@ -9,6 +9,9 @@
 //! It says which MCP servers have connected when asked, before its first turn too.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 use std::time::Duration;
 
 use motile_protocol::wire::{
@@ -265,9 +268,16 @@ pub struct Parser {
     model: Option<String>,
     /// How large the session's conversation was at its last answer.
     context_used: Option<u64>,
+    /// What the session had spent on each model at the last result, which Claude Code counts from.
+    spent: Vec<ModelUsage>,
 }
 
 impl Parser {
+    /// Reads a process that resumes or forks a session which had spent `spent`.
+    pub fn resuming(spent: Vec<ModelUsage>) -> Self {
+        Self { spent, ..Self::default() }
+    }
+
     pub fn parse(&mut self, line: &str) -> Vec<AgentEvent> {
         let Ok(object) = serde_json::from_str::<Value>(line) else { return vec![] };
         if let Some(parent) = object["parent_tool_use_id"].as_str() {
@@ -335,22 +345,22 @@ impl Parser {
             return None;
         }
         self.context_used = Some(used);
-        Some(AgentEvent::Usage { spent: vec![], total: false, context_window: None, context_used: Some(used) })
+        Some(AgentEvent::Usage { spent: vec![], context_window: None, context_used: Some(used) })
     }
 
-    /// What the session has spent so far on each model, which every result repeats, and how much
-    /// of its model's context it takes.
-    fn parse_usage(&self, models: &Value) -> Option<AgentEvent> {
-        let spent = model_usage(models);
+    /// What the session spent on each model since the last result, from what it has spent since it
+    /// began, which every result repeats, and how much of its model's context it takes.
+    fn parse_usage(&mut self, models: &Value) -> Option<AgentEvent> {
+        let totals = model_usage(models);
+        if totals.is_empty() {
+            return None;
+        }
+        let spent = totals.iter().map(|total| added(total, &self.spent)).collect();
+        self.spent = totals;
         let window_of = |model: &str| models[model]["contextWindow"].as_u64();
         let any_window = || models.as_object()?.values().filter_map(|usage| usage["contextWindow"].as_u64()).max();
         let context_window = self.model.as_deref().and_then(window_of).or_else(any_window);
-        (!spent.is_empty()).then_some(AgentEvent::Usage {
-            spent,
-            total: true,
-            context_window,
-            context_used: self.context_used,
-        })
+        Some(AgentEvent::Usage { spent, context_window, context_used: self.context_used })
     }
 
     /// Keeps which usage limits refuse the agent. One that allows overage doesn't.
@@ -482,12 +492,7 @@ impl Parser {
         let mut events = self.set_compacting(false);
         events.push(AgentEvent::Compacted { before, after });
         if let Some(after) = after {
-            events.push(AgentEvent::Usage {
-                spent: vec![],
-                total: false,
-                context_window: None,
-                context_used: Some(after),
-            });
+            events.push(AgentEvent::Usage { spent: vec![], context_window: None, context_used: Some(after) });
         }
         events
     }
@@ -733,6 +738,74 @@ pub fn model_usage(models: &Value) -> Vec<ModelUsage> {
     models.as_object().into_iter().flatten().map(spent).collect()
 }
 
+/// What `total` added to the last total of its model. A smaller total counts a session that began
+/// again.
+fn added(total: &ModelUsage, last: &[ModelUsage]) -> ModelUsage {
+    let last = last.iter().find(|last| last.model == total.model);
+    let Some(last) = last.filter(|last| grew_from(&total.tokens, &last.tokens)) else { return total.clone() };
+    let tokens = Tokens {
+        input: total.tokens.input - last.tokens.input,
+        cache_read: total.tokens.cache_read - last.tokens.cache_read,
+        cache_write: total.tokens.cache_write - last.tokens.cache_write,
+        output: total.tokens.output - last.tokens.output,
+    };
+    let cost_usd = total.cost_usd.map(|cost| (cost - last.cost_usd.unwrap_or_default()).max(0.0));
+    ModelUsage { model: total.model.clone(), tokens, cost_usd }
+}
+
+fn grew_from(total: &Tokens, last: &Tokens) -> bool {
+    total.input >= last.input
+        && total.cache_read >= last.cache_read
+        && total.cache_write >= last.cache_write
+        && total.output >= last.output
+}
+
+/// What the session had spent when its last process ended, which a process that resumes or forks
+/// it counts on from. Claude Code keeps it in the session's file as its last `cost-state`.
+pub fn spent_before(sessions_folder: &Path, session_id: &str) -> Vec<ModelUsage> {
+    let Ok(projects) = std::fs::read_dir(sessions_folder.join("projects")) else { return vec![] };
+    let file_name = format!("{session_id}.jsonl");
+    let path = projects.flatten().map(|project| project.path().join(&file_name)).find(|path| path.is_file());
+    let Some(mut file) = path.and_then(|path| File::open(path).ok()) else { return vec![] };
+    let Ok(Some(line)) = last_line_with(&mut file, COST_STATE, 1 << 20) else { return vec![] };
+    let Ok(state) = serde_json::from_slice::<Value>(&line) else { return vec![] };
+    model_usage(&state["modelUsage"])
+}
+
+const COST_STATE: &[u8] = br#""type":"cost-state""#;
+
+/// The last line of `file` with `marker` in it, read from the end a `chunk` at a time.
+fn last_line_with(file: &mut File, marker: &[u8], chunk: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let mut end = file.metadata()?.len();
+    // The start of a line read already, which began before it.
+    let mut carried = Vec::new();
+    while end > 0 {
+        let start = end.saturating_sub(chunk);
+        let mut block = vec![0; (end - start) as usize];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(&mut block)?;
+        block.extend_from_slice(&carried);
+        end = start;
+        let whole_from = match start {
+            0 => 0,
+            _ => match block.iter().position(|byte| *byte == b'\n') {
+                Some(index) => index + 1,
+                None => {
+                    carried = block;
+                    continue;
+                }
+            },
+        };
+        let has_marker = |line: &&[u8]| line.windows(marker.len()).any(|window| window == marker);
+        if let Some(line) = block[whole_from..].split(|byte| *byte == b'\n').rev().find(has_marker) {
+            return Ok(Some(line.to_vec()));
+        }
+        block.truncate(whole_from);
+        carried = block;
+    }
+    Ok(None)
+}
+
 fn parse_result(object: &Value, api_error: Option<String>) -> AgentEvent {
     let is_error = object["is_error"].as_bool().unwrap_or(object["subtype"] != "success");
     let result_text = object["result"].as_str().filter(|text| is_error && !text.is_empty()).map(String::from);
@@ -802,13 +875,70 @@ mod tests {
             "claude-haiku-4-5-20251001":{"inputTokens":28,"outputTokens":197,"cacheReadInputTokens":58455,
             "cacheCreationInputTokens":14737,"costUSD":0.0363325}}}"#;
         let events = Parser::default().parse(result);
-        let [AgentEvent::Usage { spent, total: true, .. }, AgentEvent::Completed { summary, .. }] = &events[..] else {
+        let [AgentEvent::Usage { spent, .. }, AgentEvent::Completed { summary, .. }] = &events[..] else {
             panic!("expected what it spent and then the turn's end, got {events:?}")
         };
         let tokens = Tokens { input: 28, cache_read: 58455, cache_write: 14737, output: 197 };
         let haiku = ModelUsage { model: "claude-haiku-4-5-20251001".to_string(), tokens, cost_usd: Some(0.0363325) };
         assert_eq!(spent, &vec![haiku]);
         assert_eq!(summary.cost_usd, None, "the session's cost isn't the turn's");
+    }
+
+    fn opus(input: u64, cache_read: u64, cost_usd: f64) -> ModelUsage {
+        let tokens = Tokens { input, cache_read, cache_write: 0, output: 0 };
+        ModelUsage { model: "claude-opus-5-5".to_string(), tokens, cost_usd: Some(cost_usd) }
+    }
+
+    fn result(spent: &ModelUsage) -> String {
+        let usage = json!({"inputTokens": spent.tokens.input, "cacheReadInputTokens": spent.tokens.cache_read,
+            "costUSD": spent.cost_usd});
+        json!({"type": "result", "subtype": "success", "is_error": false, "modelUsage": {&spent.model: usage}})
+            .to_string()
+    }
+
+    fn spent(events: &[AgentEvent]) -> Vec<ModelUsage> {
+        let Some(AgentEvent::Usage { spent, .. }) = events.first() else { panic!("no usage in {events:?}") };
+        spent.clone()
+    }
+
+    #[test]
+    fn a_process_counts_only_what_its_turns_added_to_the_session_it_resumed() {
+        let mut parser = Parser::resuming(vec![opus(100, 900_000, 2786.5)]);
+
+        let first = spent(&parser.parse(&result(&opus(104, 1_815_000, 2787.0))));
+        assert_eq!(first, vec![opus(4, 915_000, 0.5)]);
+        let second = spent(&parser.parse(&result(&opus(106, 2_731_000, 2787.25))));
+        assert_eq!(second, vec![opus(2, 916_000, 0.25)]);
+    }
+
+    #[test]
+    fn a_session_that_counts_from_nothing_spent_all_it_says() {
+        let mut parser = Parser::resuming(vec![opus(100, 900_000, 2786.5)]);
+        assert_eq!(spent(&parser.parse(&result(&opus(4, 915_000, 0.5)))), vec![opus(4, 915_000, 0.5)]);
+    }
+
+    #[test]
+    fn a_session_had_spent_what_its_last_cost_state_says() {
+        let folder = tempfile::tempdir().unwrap();
+        let project = folder.path().join("projects").join("-srv-api");
+        std::fs::create_dir_all(&project).unwrap();
+        let cost_state = |cache_read: u64| {
+            json!({"type": "cost-state", "sessionId": "s1", "modelUsage": {"claude-opus-5-5":
+                {"inputTokens": 100, "cacheReadInputTokens": cache_read, "costUSD": 2786.5}}})
+        };
+        let assistant =
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "x".repeat(300)}]}});
+        let lines = [cost_state(1), assistant.clone(), cost_state(900_000), assistant.clone(), assistant];
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        std::fs::write(project.join("s1.jsonl"), &text).unwrap();
+
+        assert_eq!(spent_before(folder.path(), "s1"), vec![opus(100, 900_000, 2786.5)]);
+        assert_eq!(spent_before(folder.path(), "s2"), vec![]);
+        let mut file = File::open(project.join("s1.jsonl")).unwrap();
+        for chunk in [7, 64, 1 << 20] {
+            let line = last_line_with(&mut file, COST_STATE, chunk).unwrap().unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&line).unwrap(), cost_state(900_000), "{chunk}");
+        }
     }
 
     #[test]
@@ -1073,7 +1203,7 @@ mod tests {
                 AgentEvent::Compacting { active: true },
                 AgentEvent::Compacting { active: false },
                 AgentEvent::Compacted { before: Some(21438), after: Some(2856) },
-                AgentEvent::Usage { spent: vec![], total: false, context_window: None, context_used: Some(2856) },
+                AgentEvent::Usage { spent: vec![], context_window: None, context_used: Some(2856) },
                 AgentEvent::Taken { id: "r1".into() },
             ]
         );
@@ -1295,7 +1425,7 @@ mod tests {
             r#"{"type":"assistant","message":{"id":"m1","content":[],"usage":{"input_tokens":12,
             "cache_read_input_tokens":40000,"cache_creation_input_tokens":3000,"output_tokens":90}}}"#,
         );
-        let grown = AgentEvent::Usage { spent: vec![], total: false, context_window: None, context_used: Some(43_102) };
+        let grown = AgentEvent::Usage { spent: vec![], context_window: None, context_used: Some(43_102) };
         assert_eq!(answer, vec![grown]);
         let result = r#"{"type":"result","subtype":"success","is_error":false,"modelUsage":{
             "claude-haiku-4-5":{"inputTokens":1,"outputTokens":1,"contextWindow":100000},
