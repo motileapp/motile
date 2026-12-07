@@ -196,6 +196,10 @@ enum Input {
     IconFetched {
         server_id: String,
     },
+    /// A server's machine stopped being followed, as it went away or couldn't say.
+    StatsEnded {
+        server_id: String,
+    },
     /// The server refused to delete the threads, or couldn't be asked.
     DeleteFailed {
         server_id: String,
@@ -1111,6 +1115,11 @@ impl Core {
             Input::Relayed(round) => self.relayed(round),
             Input::CopiesFetched { origin, projects, threads } => self.copies_fetched(&origin, projects, threads),
             Input::CopyOpened { thread_id, result } => self.copy_opened(&thread_id, result),
+            Input::StatsEnded { server_id } => {
+                if self.watched_stats.contains_key(&server_id) {
+                    self.stats_ended(&server_id);
+                }
+            }
             Input::PageFetched { thread_id, at, result } => self.page_fetched(&thread_id, at, result),
             Input::ToolCallFetched { thread_id, item_id, result } => {
                 self.tool_call_fetched(&thread_id, &item_id, result)
@@ -2320,28 +2329,43 @@ impl Core {
     }
 
     fn watch_stats(&mut self, server_id: String) {
-        let sink = self.sink.clone();
         let Ok(link) = self.link(&server_id) else {
-            return sink(Event::ServerStats { server_id, stats: None });
+            return self.stats_ended(&server_id);
         };
-        let key = server_id.clone();
+        if self.is_offline(&server_id) {
+            self.stats_ended(&server_id);
+        }
+        let (sink, inputs, key) = (self.sink.clone(), self.inputs.clone(), server_id.clone());
         let task = tokio::spawn(async move {
             let mut kept = MachineStats::default();
-            let events = sink.clone();
             let id = server_id.clone();
             let watched = link
                 .watch_stats(|stats| {
                     server_stats::merge(&mut kept, stats);
                     let stats = Some(server_stats::view(&kept));
-                    events(Event::ServerStats { server_id: id.clone(), stats });
+                    sink(Event::ServerStats { server_id: id.clone(), stats });
                 })
                 .await;
             if let Err(error) = watched {
                 tracing::warn!("couldn't follow the stats of {server_id}: {error:#}");
-                sink(Event::ServerStats { server_id, stats: None });
+                let _ = inputs.send(Input::StatsEnded { server_id });
             }
         });
         self.watched_stats.insert(key, task.abort_handle());
+    }
+
+    /// Tells an open dropdown that its server is offline, or that it can't say what its machine does.
+    fn stats_ended(&self, server_id: &str) {
+        let stats = self.is_offline(server_id).then(|| server_stats::placeholder("Offline"));
+        self.emit(Event::ServerStats { server_id: server_id.to_string(), stats });
+    }
+
+    /// Whether the server is known to be away, rather than on its way to answer.
+    fn is_offline(&self, server_id: &str) -> bool {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
+            return false;
+        };
+        server.out_of_reach || matches!(server.status.state, State::Off | State::Disconnected)
     }
 
     /// Shows the server's screen until `WatchScreen` turns it off, or it fails.
@@ -3179,6 +3203,7 @@ impl Core {
             LinkEvent::Status(status) => {
                 let refused = status.state == State::Refused;
                 let connected = status.state == State::Connected;
+                let was_offline = self.is_offline(server_id);
                 let Some(server) = self.server_mut(server_id) else { return };
                 server.away_since = match status.state {
                     State::Connected => None,
@@ -3211,11 +3236,17 @@ impl Core {
                 if reach_changed {
                     self.reach_changed(server_id);
                 }
+                let offline = self.is_offline(server_id);
+                if offline && !was_offline && self.watched_stats.contains_key(server_id) {
+                    self.stats_ended(server_id);
+                }
                 if connected {
                     self.send_outbox();
                     self.send_engaged();
                     // An open dropdown whose server went away follows it again.
                     if self.watched_stats.get(server_id).is_some_and(AbortHandle::is_finished) {
+                        let loading = Some(server_stats::placeholder("Loading"));
+                        self.emit(Event::ServerStats { server_id: server_id.to_string(), stats: loading });
                         self.watch_stats(server_id.to_string());
                     }
                     let screen = self.watched_screens.get(server_id).filter(|watched| watched.task.is_finished());
