@@ -42,13 +42,14 @@ fun LimitsList(model: UsageModel, modifier: Modifier = Modifier) {
             is Loaded.Ready -> {
                 val report = limits.value
                 if (report.sections.isEmpty() && report.notes.isEmpty()) note("No agent is installed on these servers.")
+                val notes = report.notes.joinToString("\n").ifEmpty { null }
                 report.sections.forEachIndexed { index, section ->
-                    group("limits/$index") {
+                    group("limits/$index", footer = notes.takeIf { index == report.sections.lastIndex }) {
                         row { SectionRow(section) }
                         limitRows(section.windows, section.resets, section.note) { model.refresh() }
                     }
                 }
-                if (report.notes.isNotEmpty()) group(footer = report.notes.joinToString("\n")) {}
+                if (report.sections.isEmpty()) notes?.let { note(it) }
             }
         }
     }

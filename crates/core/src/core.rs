@@ -5677,6 +5677,10 @@ impl Core {
                                 notes.push(format!("Couldn't read the limits on {shown}. {}", unexpected(&other)));
                                 continue;
                             }
+                            Err(error) if offline(&error.to_string()) => {
+                                notes.push(format!("Couldn't reach {shown}."));
+                                continue;
+                            }
                             Err(error) => {
                                 notes.push(format!("Couldn't read the limits on {shown}. {}", error_text(error)));
                                 continue;
