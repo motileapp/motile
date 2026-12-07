@@ -146,8 +146,8 @@ pub struct Composer {
     /// the worktree would start at.
     worktree_key: Option<String>,
     project_git: Option<motile_protocol::wire::GitStatus>,
-    /// The project whose skills were last listed ahead of the menu.
-    skills_key: Option<(String, String)>,
+    /// The project and the composer's thread whose skills were last listed ahead of the menu.
+    skills_key: Option<((String, String), String)>,
     /// How wide the composer is, as the thread lays it out.
     pub width: f32,
     skills: skills::SkillTyping,
@@ -324,9 +324,11 @@ impl Composer {
         cx.notify();
     }
 
-    /// Has the skills of the composer's project listed once it has one, before its menu opens.
+    /// Has the skills of the composer's project listed once it has one, before its menu opens, and
+    /// again for each thread it writes in.
     fn follow_skills_key(&mut self, cx: &mut Context<Self>) {
-        let key = self.store.read(cx).composer_skills_key(&self.scope);
+        let store = self.store.read(cx);
+        let key = store.composer_skills_key(&self.scope).map(|key| (key, store.composer_key(&self.scope)));
         if key == self.skills_key {
             return;
         }

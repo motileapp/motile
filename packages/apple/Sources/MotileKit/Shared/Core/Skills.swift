@@ -141,10 +141,11 @@ extension AppStore {
     /// The menu is open, or asked for and on its way.
     var skillMenuTakesKeys: Bool { skillMenu != nil || skillMenuAsking }
 
-    /// The composer's project on its server while it is connected, whose skills its menu offers.
-    var composerSkillsKey: String? {
+    /// The composer and its project on its server while it is connected, whose skills its menu
+    /// offers. Each composer that opens lists them again.
+    func composerSkillsKey(_ scope: ComposerScope) -> String? {
         guard let project = composerProject, server(project.serverID)?.state == .connected else { return nil }
-        return "\(project.serverID)#\(project.id)"
+        return "\(project.serverID)#\(project.id)#\(composerKey(scope))"
     }
 
     /// Has the composer's skills listed before its menu opens, so that it opens with them.
