@@ -1430,7 +1430,7 @@ struct ServerLine: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            ShelfLineMark { StateRing(tint: server.stateTint ?? .themeSuccess) }
+            ShelfLineMark { Image(server.icon.symbol, size: .sm).foregroundStyle(server.stateTint ?? .themeSuccess) }
             Text(server.shortName)
                 .font(.ui(.xs, weight: .medium))
                 .lineLimit(1)

@@ -751,7 +751,7 @@ fun ServerLine(server: Server, modifier: Modifier = Modifier) {
         modifier.semantics(mergeDescendants = true) { contentDescription = "${server.shortName}, ${server.error ?: detail}" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ShelfLineMark { StateRing(server.stateTint ?: palette.success) }
+        ShelfLineMark { Icon(server.icon.symbol, IconSize.Sm, color = server.stateTint ?: palette.success) }
         Text(server.shortName, Modifier.weight(1f).padding(start = 7.dp, end = 4.dp), size = TextSize.Xs, weight = FontWeight.Medium, maxLines = 1)
         ServerUpdateStatus(server) {
             Text(detail, Modifier.padding(end = serverButtonOutset), style = Theme.uiDigits(TextSize.Xs), color = palette.mutedStrongerForeground, maxLines = 1)

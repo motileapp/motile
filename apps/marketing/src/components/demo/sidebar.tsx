@@ -610,7 +610,9 @@ function ServerRow({ server }: { server: Server }) {
           open && "bg-background-accent-larger"
         )}
       >
-        <StateRing />
+        <span className="flex w-4 shrink-0 justify-center text-success">
+          <ServerMark server={server} />
+        </span>
         <span className="text-(length:--type-xs) font-medium">{shortName(server)}</span>
         <span className="ml-auto text-(length:--type-xs) text-muted-stronger-foreground tabular-nums">
           {server.path} · {server.ms} ms

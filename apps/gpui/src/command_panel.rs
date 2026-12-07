@@ -395,11 +395,8 @@ impl CommandPanel {
             .map(|(position, project)| {
                 let servers = self.server_names(&project, cx);
                 let location = project.path.clone();
-                let parts = if servers.is_empty() {
-                    vec![location.clone()]
-                } else {
-                    vec![servers.clone(), location.clone()]
-                };
+                let parts =
+                    if servers.is_empty() { vec![location.clone()] } else { vec![servers.clone(), location.clone()] };
                 let id = project.id.clone();
                 let mut item = Item::new(
                     format!("project-{}", project.key),
@@ -1552,9 +1549,7 @@ fn detail_parts(parts: &[String], c: &Colors) -> Div {
             row = row.child(div().text_color(c.muted_stronger_foreground).child("·"));
         }
         row = row.child(
-            crate::ui::middle_truncated(text.clone())
-                .min_w_0()
-                .when(position == 0, |part| part.flex_shrink_0()),
+            crate::ui::middle_truncated(text.clone()).min_w_0().when(position == 0, |part| part.flex_shrink_0()),
         );
     }
     row
