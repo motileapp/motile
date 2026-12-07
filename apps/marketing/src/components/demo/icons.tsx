@@ -1,4 +1,4 @@
-import { ServerIcon } from "lucide-react"
+import { CloudIcon, LaptopIcon } from "lucide-react"
 import { useId } from "react"
 
 import type { Agent, AgentState, Project, Server } from "./threads"
@@ -32,7 +32,8 @@ const MAC_STUDIO =
 
 /** A server's icon, as the apps show it: the one chosen for it or the one its machine says it is. */
 export function ServerMark({ server }: { server: Server }) {
-  if (server.icon === "server") return <ServerIcon className="size-3.5 shrink-0" />
+  if (server.icon === "cloud") return <CloudIcon className="size-3.5 shrink-0" />
+  if (server.icon === "laptop") return <LaptopIcon className="size-3.5 shrink-0" />
   return (
     <svg
       viewBox="0 0 24 24"
