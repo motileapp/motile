@@ -178,11 +178,9 @@ pub enum AgentEvent {
         /// The turn was stopped for a message the agent was given, which it answers next.
         preempted: bool,
     },
-    /// What the agent spent, by model. Claude Code counts from the start of its session
-    /// (`total`), Codex since it last said.
+    /// What the agent spent, by model, since it last said.
     Usage {
         spent: Vec<ModelUsage>,
-        total: bool,
         /// How large the model's context is, and how much of it the session's last request took.
         context_window: Option<u64>,
         context_used: Option<u64>,
@@ -392,10 +390,11 @@ pub enum Parser {
 }
 
 impl Parser {
-    /// Reads the output of the process started for `turn` with this prompt.
-    pub fn new(turn: &Turn, cwd: &str, prompt: &str, prompt_id: &str) -> Self {
+    /// Reads the output of the process started for `turn` with this prompt. Claude Code counts what
+    /// it spends on from `spent_before`, what the session it resumes had spent.
+    pub fn new(turn: &Turn, cwd: &str, prompt: &str, prompt_id: &str, spent_before: Vec<ModelUsage>) -> Self {
         match turn.agent {
-            Agent::Claude => Self::Claude(Box::default()),
+            Agent::Claude => Self::Claude(Box::new(claude::Parser::resuming(spent_before))),
             Agent::Codex => Self::Codex(Box::new(codex::Parser::new(turn, cwd, prompt, prompt_id))),
             Agent::Antigravity => Self::Antigravity(Box::new(antigravity::Parser::new(turn, cwd, prompt))),
         }

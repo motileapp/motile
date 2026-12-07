@@ -4456,6 +4456,10 @@ impl Hub {
             mcp: mcp.as_ref(),
             gateway_token: account.gateway.then_some(token.as_str()),
         };
+        let spent_before = match (agent, turn.session_id) {
+            (Agent::Claude, Some(session_id)) => claude::spent_before(Path::new(&continuation.folder), session_id),
+            _ => vec![],
+        };
         let child = match self.spawn(&turn, &thread.cwd, &account, &token) {
             Ok(child) => child,
             Err(error) => return self.end_without_agent(live, Some(error.to_string())),
@@ -4474,7 +4478,7 @@ impl Hub {
             _ => prompt.clone(),
         };
         let _ = input.send(agents::opening(agent, &opening, &live.skills, &prompt_id));
-        let parser = Parser::new(&turn, &thread.cwd, &prompt, &prompt_id);
+        let parser = Parser::new(&turn, &thread.cwd, &prompt, &prompt_id, spent_before);
         live.turn = Some(StartedTurn { prompt_id, prompt, message_seq, retried, accepted: false });
         live.run = Some(Run {
             process_id: child.id().unwrap_or_default(),
@@ -4846,10 +4850,9 @@ impl Hub {
                     self.refresh_context(live)?;
                 }
             }
-            AgentEvent::Usage { spent, total, context_window, context_used } => {
+            AgentEvent::Usage { spent, context_window, context_used } => {
                 let thread = &live.stored.thread;
-                let session_id = live.stored.session_id.as_deref().unwrap_or(&thread.id);
-                let (cost, output) = store.save_usage(now(), thread, session_id, &spent, total)?;
+                let (cost, output) = store.save_usage(now(), thread, &spent)?;
                 if let Some(tally) = &mut live.tally {
                     tally.spent(output);
                 }

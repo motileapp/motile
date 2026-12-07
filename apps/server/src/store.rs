@@ -48,6 +48,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0033_worktree_setup_due.sql"),
     include_str!("../migrations/0034_links.sql"),
     include_str!("../migrations/0035_queued_updates.sql"),
+    include_str!("../migrations/0036_usage_per_process.sql"),
 ];
 
 pub struct Store {
@@ -550,78 +551,18 @@ impl Store {
     }
 
     /// Keeps what the thread's agent spent and returns what it says that cost, and the output tokens
-    /// it added. With `total` it is what `session_id` has spent since it began, and only what was
-    /// added since it last said is kept.
-    pub fn save_usage(
-        &self,
-        at: f64,
-        thread: &Thread,
-        session_id: &str,
-        spent: &[ModelUsage],
-        total: bool,
-    ) -> rusqlite::Result<(Option<f64>, u64)> {
-        if spent.is_empty() {
-            return Ok((None, 0));
-        }
+    /// it added.
+    pub fn save_usage(&self, at: f64, thread: &Thread, spent: &[ModelUsage]) -> rusqlite::Result<(Option<f64>, u64)> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
-        let known: Option<bool> = transaction
-            .query_row("SELECT usage_known FROM threads WHERE id = ?1", [&thread.id], |row| row.get(0))
-            .optional()?;
-        let known = known.unwrap_or(true);
         let (mut cost, mut output) = (None, 0);
-        for usage in spent {
-            let (mut tokens, mut cost_usd) = (usage.tokens, usage.cost_usd);
-            if total {
-                let last = transaction
-                    .query_row(
-                        "SELECT input, cache_read, cache_write, output, cost_usd FROM usage_totals
-                         WHERE thread_id = ?1 AND session_id = ?2 AND model = ?3",
-                        params![thread.id, session_id, usage.model],
-                        |row| Ok((tokens_at(row, 0)?, row.get::<_, f64>(4)?)),
-                    )
-                    .optional()?;
-                transaction.execute(
-                    "INSERT OR REPLACE INTO usage_totals
-                         (thread_id, session_id, model, input, cache_read, cache_write, output, cost_usd)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    params![
-                        thread.id,
-                        session_id,
-                        usage.model,
-                        tokens.input as i64,
-                        tokens.cache_read as i64,
-                        tokens.cache_write as i64,
-                        tokens.output as i64,
-                        cost_usd.unwrap_or_default(),
-                    ],
-                )?;
-                if !known {
-                    continue;
-                }
-                if let Some((last, last_cost)) = last.filter(|(last, _)| grew_from(&tokens, last)) {
-                    tokens = Tokens {
-                        input: tokens.input - last.input,
-                        cache_read: tokens.cache_read - last.cache_read,
-                        cache_write: tokens.cache_write - last.cache_write,
-                        output: tokens.output - last.output,
-                    };
-                    cost_usd = cost_usd.map(|cost| (cost - last_cost).max(0.0));
-                }
-            }
-            if tokens == Tokens::default() {
-                continue;
-            }
-            output += tokens.output;
-            let usage = ModelUsage { model: usage.model.clone(), tokens, cost_usd };
+        for usage in spent.iter().filter(|usage| usage.tokens != Tokens::default()) {
+            output += usage.tokens.output;
             let spender = (thread.agent, thread.agent_account.as_str());
-            insert_usage(&transaction, at, &thread.id, &thread.project_id, spender, Purpose::Turn, &usage)?;
-            if let Some(cost_usd) = cost_usd {
+            insert_usage(&transaction, at, &thread.id, &thread.project_id, spender, Purpose::Turn, usage)?;
+            if let Some(cost_usd) = usage.cost_usd {
                 cost = Some(cost.unwrap_or(0.0) + cost_usd);
             }
-        }
-        if total && !known {
-            transaction.execute("UPDATE threads SET usage_known = 1 WHERE id = ?1", [&thread.id])?;
         }
         transaction.commit()?;
         Ok((cost, output))
@@ -1077,14 +1018,6 @@ fn insert_usage(
 pub(crate) fn tokens_at(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Tokens> {
     let count = |index: usize| row.get::<_, i64>(first + index).map(|count| count as u64);
     Ok(Tokens { input: count(0)?, cache_read: count(1)?, cache_write: count(2)?, output: count(3)? })
-}
-
-/// A total that is smaller than the last one counts a session that began again.
-fn grew_from(total: &Tokens, last: &Tokens) -> bool {
-    total.input >= last.input
-        && total.cache_read >= last.cache_read
-        && total.cache_write >= last.cache_write
-        && total.output >= last.output
 }
 
 fn migrate(connection: &Connection) -> anyhow::Result<()> {
