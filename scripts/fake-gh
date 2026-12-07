@@ -20,6 +20,10 @@ the file, in seconds, slows down every call that changes something, to see a cli
 
 The runs of GitHub Actions are in `runs`, each job a plan of `[step, seconds, conclusion]` from its
 `start`, so a run goes on while it is looked at. A run that is run again starts over and passes.
+
+With FAKE_GH_CALLS_FILE every call is written down there, one JSON object per line: its `arguments`
+and the `checks` of each pull request, by number, as it read them. A call is written down once it
+has read the file, so a test can wait until a pull request has been seen in some state.
 """
 import json
 import os
@@ -571,15 +575,25 @@ def cloned(state, repo, into):
     subprocess.run(["git", "clone", "--quiet", remote, into], check=True)
 
 
+def called(arguments, state):
+    if os.environ.get("FAKE_GH_CALLS_FILE"):
+        checks = {str(pull["number"]): pull.get("checks") for pull in state["pulls"]} if state else {}
+        with open(os.environ["FAKE_GH_CALLS_FILE"], "a") as calls:
+            calls.write(json.dumps({"arguments": arguments, "checks": checks}) + "\n")
+
+
 def main(arguments):
     command = " ".join(arguments[:2])
     if arguments[:1] == ["--version"]:
+        called(arguments, None)
         print("gh version 2.0.0 (fake)")
         return
     if command == "auth token":
+        called(arguments, None)
         print("fake-token")
         return
     state = load()
+    called(arguments, state)
     if command == "api graphql":
         variables = fields(arguments)
         query = variables.pop("query", "")

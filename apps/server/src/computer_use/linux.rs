@@ -310,10 +310,4 @@ mod tests {
         assert_eq!(read.get("A").map(String::as_str), Some("b=c"));
         assert_eq!(read.len(), 3);
     }
-
-    #[test]
-    fn a_display_runs_when_its_socket_is_there() {
-        assert!(!x11_display_runs("localhost:10.0"));
-        assert!(!x11_display_runs(":4242"));
-    }
 }

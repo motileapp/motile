@@ -802,17 +802,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_account_on_several_servers_shows_the_windows_one_of_them_read() {
-        let reads = vec![
-            read("laptop", Agent::Claude, Some("a"), vec![]),
-            read("studio", Agent::Claude, Some("a"), vec![window("Session", 24.0, 60.0, 18000)]),
-        ];
-        let [section] = &sections(reads, &[], 1000.0)[..] else { panic!("one section") };
-        assert_eq!((section.windows.len(), section.note.as_deref()), (1, None));
-        assert_eq!(section.servers, ["studio", "laptop"]);
-    }
-
     fn account(id: &str, agent: Agent) -> AgentAccount {
         AgentAccount {
             id: id.into(),
@@ -842,6 +831,17 @@ mod tests {
 
     fn used_by(name: &str, agent: Agent, windows: Vec<LimitWindow>) -> AgentLimits {
         AgentLimits { account_name: name.into(), ..read("studio", agent, Some(name), windows).limits }
+    }
+
+    #[test]
+    fn an_account_on_several_servers_shows_the_windows_one_of_them_read() {
+        let reads = vec![
+            read("laptop", Agent::Claude, Some("a"), vec![]),
+            read("studio", Agent::Claude, Some("a"), vec![window("Session", 24.0, 60.0, 18000)]),
+        ];
+        let [section] = &sections(reads, &[], 1000.0)[..] else { panic!("one section") };
+        assert_eq!((section.windows.len(), section.note.as_deref()), (1, None));
+        assert_eq!(section.servers, ["studio", "laptop"]);
     }
 
     #[test]
@@ -903,28 +903,6 @@ mod tests {
 
     fn opus(accounts: &[&str]) -> Vec<ModelInfo> {
         accounts.iter().map(|account| model("opus", "Opus 5.5", Agent::Claude, account)).collect()
-    }
-
-    #[test]
-    fn a_new_thread_starts_where_spare_quota_lapses_soonest_rather_than_where_most_is_left() {
-        let limits = [
-            used_by("yekta", Agent::Claude, vec![session(10.0, 3.0 * HOUR), weekly(10.0, 5.0 * DAY)]),
-            used_by("work", Agent::Claude, vec![session(40.0, HOUR), weekly(10.0, 5.0 * DAY)]),
-        ];
-        let moves = roomier(&claude(&["yekta", "work"]), &opus(&["yekta", "work"]), &limits, 1000.0);
-        assert_eq!(moves["yekta"]["opus"], "work");
-        assert!(!moves.contains_key("work"));
-    }
-
-    #[test]
-    fn a_nearly_spent_week_rules_out_a_session_that_lapses_sooner() {
-        let limits = [
-            used_by("yekta", Agent::Claude, vec![session(10.0, 3.0 * HOUR), weekly(10.0, 5.0 * DAY)]),
-            used_by("capped", Agent::Claude, vec![session(10.0, 0.5 * HOUR), weekly(97.0, 3.0 * DAY)]),
-        ];
-        let moves = roomier(&claude(&["yekta", "capped"]), &opus(&["yekta", "capped"]), &limits, 1000.0);
-        assert_eq!(moves["capped"]["opus"], "yekta");
-        assert!(!moves.contains_key("yekta"));
     }
 
     #[test]

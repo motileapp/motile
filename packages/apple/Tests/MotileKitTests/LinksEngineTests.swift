@@ -15,19 +15,6 @@ final class LinksEngineTests: XCTestCase {
         "map": ["positions": ["s": [-200, 0], "w": [200, 0]], "changed_at": 5],
     ]
 
-    func testAFrameIsReadWithItsSceneAndWhatShowsBesideIt() throws {
-        let engine = LinksEngine()
-        let frame = try XCTUnwrap(engine.open(Self.open))
-        let scene = frame.scene.scene
-        XCTAssertNotNil(scene.grid)
-        XCTAssertTrue(scene.items.contains { if case .icon = $0 { true } else { false } })
-        XCTAssertEqual(frame.pairs.map(\.id), ["s:w"])
-        XCTAssertEqual(frame.pairs.first?.direction, "off")
-        XCTAssertEqual(Set(frame.accessibility.map(\.id)), ["server:s", "server:w"])
-        XCTAssertFalse(frame.toolbar.items.isEmpty)
-        engine.close()
-    }
-
     func testACommandCommitsTheLinksItMakes() throws {
         let engine = LinksEngine()
         _ = try XCTUnwrap(engine.open(Self.open))

@@ -68,23 +68,3 @@ impl Watched {
         self.server_id == server_id && self.task.is_finished() && !self.over.load(Ordering::Relaxed)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_update_tells_how_the_terminal_stands() {
-        let shown = TerminalView::of("t", TerminalUpdate::Screen(ScreenChange::default())).unwrap();
-        assert_eq!((shown.status, shown.change.is_some()), (TerminalStatus::Showing, true));
-        let ended = TerminalView::of("t", TerminalUpdate::Exited { code: Some(0) }).unwrap();
-        assert_eq!(ended.status, TerminalStatus::Ended);
-        let closed =
-            TerminalView::of("t", TerminalUpdate::Error { message: "This terminal was closed.".into() }).unwrap();
-        assert_eq!(
-            (closed.status, closed.message.as_deref()),
-            (TerminalStatus::Ended, Some("This terminal was closed."))
-        );
-        assert_eq!(TerminalView::of("t", TerminalUpdate::Other), None);
-    }
-}

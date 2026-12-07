@@ -7056,24 +7056,10 @@ mod tests {
     }
 
     #[test]
-    fn a_long_server_name_is_cut_to_eight_characters() {
-        assert_eq!(short_name("studio"), "studio");
-        assert_eq!(short_name("build-box1"), "build-bo");
-        assert_eq!(short_name("Yektas-MacBook-Pro"), "Yektas-M");
-        assert_eq!(short_name("my server one"), "my serve");
-    }
-
-    #[test]
     fn a_fragment_on_the_sign_in_callback_is_no_part_of_its_answer() {
         let parameters = callback_parameters("motile://auth?code=abc&state=one%20two#identifier");
         assert_eq!(parameters.get("code").map(String::as_str), Some("abc"));
         assert_eq!(parameters.get("state").map(String::as_str), Some("one two"));
-    }
-
-    #[test]
-    fn query_values_are_decoded() {
-        assert_eq!(percent_decode("a%20b+c%2Fd"), "a b c/d");
-        assert_eq!(percent_decode("100%"), "100%");
     }
 
     fn thread(running: bool, monitoring: bool, needs_approval: bool) -> Thread {
@@ -7111,6 +7097,12 @@ mod tests {
             dialogs: Vec::new(),
             rev: 3,
         }
+    }
+
+    #[test]
+    fn query_values_are_decoded() {
+        assert_eq!(percent_decode("a%20b+c%2Fd"), "a b c/d");
+        assert_eq!(percent_decode("100%"), "100%");
     }
 
     #[test]

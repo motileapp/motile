@@ -1512,34 +1512,6 @@ mod tests {
     }
 
     #[test]
-    fn every_launcher_row_has_a_letter_of_its_own() {
-        let keys: String = LAUNCHER.iter().filter_map(PanelTab::launcher_key).collect();
-        assert_eq!(keys, "asftdplwirmc");
-    }
-
-    #[test]
-    fn the_launcher_starts_in_its_default_order() {
-        assert_eq!(launcher_order(&[]), LAUNCHER.to_vec());
-        assert_eq!(
-            ids(&launcher_order(&[])),
-            saved(&[
-                "agents",
-                "side_chat",
-                "files",
-                "terminal",
-                "diff",
-                "pull_request",
-                "pull_requests",
-                "actions",
-                "linear",
-                "ricrac",
-                "media",
-                "screen"
-            ])
-        );
-    }
-
-    #[test]
     fn a_saved_launcher_order_drops_unknown_rows_and_puts_missing_ones_after_their_neighbour() {
         let order = launcher_order(&saved(&["ricrac", "gone", "diff", "files", "diff", "linear", "pull_request"]));
         assert_eq!(

@@ -180,17 +180,6 @@ impl Slider {
         self
     }
 
-    /// How tall it is: the label's wrapped height, or the readout's line alone, the control, and
-    /// the marks.
-    pub fn height(label_height: Option<f32>, readout: bool, marks: bool) -> f32 {
-        let head = match (label_height, readout) {
-            (Some(height), _) => height,
-            (None, true) => Self::READOUT_LINE,
-            (None, false) => 0.,
-        };
-        head + Self::CONTROL + if marks { Self::MARKS - Self::MARKS_OVERLAP } else { 0. }
-    }
-
     fn head(&self, cx: &App) -> Option<Div> {
         if self.label.is_none() && self.readout.is_none() {
             return None;
@@ -419,7 +408,7 @@ impl RenderOnce for Slider {
 mod tests {
     use gpui_kit::{Bounds, point, px, size};
 
-    use super::{MarkPlace, Range, Slider, value_at};
+    use super::{MarkPlace, Range, value_at};
 
     #[test]
     fn snaps_to_the_nearest_step_from_min_and_holds_to_the_ends() {
@@ -464,12 +453,5 @@ mod tests {
         assert_eq!(MarkPlace::of(0, 3, 0.1), MarkPlace::Centered);
         assert_eq!(MarkPlace::of(1, 3, 0.5), MarkPlace::Centered);
         assert_eq!(MarkPlace::of(2, 3, 1.), MarkPlace::Trailing);
-    }
-
-    #[test]
-    fn height_adds_the_head_and_the_marks() {
-        assert_eq!(Slider::height(None, false, false), 36.);
-        assert_eq!(Slider::height(None, true, false), 54.);
-        assert_eq!(Slider::height(Some(40.), true, true), 92.);
     }
 }

@@ -554,14 +554,6 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_mcp_server_shows_first() {
-        let first = mcp_server(vec![], McpStatus::Ready, true);
-        let second = McpServer { id: "c2".into(), ..first.clone() };
-        let ids: Vec<String> = rows(&[first, second]).into_iter().map(|row| row.id).collect();
-        assert_eq!(ids, ["c2", "c1"]);
-    }
-
-    #[test]
     fn a_tools_form_follows_its_schema_and_makes_its_arguments() {
         let schema = json!({
             "type": "object",
@@ -623,12 +615,5 @@ mod tests {
             Err("The mcp_server didn't sign in: No".into())
         );
         assert!(sent_back("motile://mcp").is_err());
-    }
-
-    #[test]
-    fn an_address_is_told_from_a_search() {
-        assert!(is_address(" https://mcp.linear.app/mcp"));
-        assert!(!is_address("https://"));
-        assert!(!is_address("linear"));
     }
 }

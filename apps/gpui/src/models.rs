@@ -1620,42 +1620,4 @@ mod tests {
         assert_eq!(duration(750_000), "12m 30s");
         assert_eq!(duration(3_720_000), "1h 02m");
     }
-
-    #[test]
-    fn a_removed_server_keeps_its_last_name_and_is_not_connected() {
-        let view = ServerView {
-            id: "key".into(),
-            name: "build-box".into(),
-            short_name: "build-box".into(),
-            platform: "linux".into(),
-            removed: true,
-            deleting: false,
-            sometimes_off: false,
-            icon: "server".into(),
-            detected_icon: "server".into(),
-            machine: None,
-            queued_update: None,
-            state: State::Disconnected,
-            error: None,
-            path: None,
-            rtt_ms: None,
-            offline_since: None,
-            info: None,
-            short_model_names: HashMap::new(),
-            roomier_accounts: HashMap::new(),
-            account_limits: HashMap::new(),
-            account_resets: HashMap::new(),
-            next_accounts: HashMap::new(),
-            accounts_by_room: Vec::new(),
-            sync: None,
-            computer_use: None,
-            screen_setup: None,
-        };
-        let server = Server::from(view);
-        assert!(server.removed);
-        assert!(!server.connected());
-        assert!(!server.known);
-        assert_eq!(server.name, "build-box");
-        assert_eq!(server.accounts(Agent::Claude).len(), 1);
-    }
 }

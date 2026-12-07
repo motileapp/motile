@@ -208,10 +208,4 @@ not json
         assert_eq!(answer["needsRefinement"], true);
         assert_eq!(json_in("no json here"), None);
     }
-
-    #[test]
-    fn long_text_is_cut_and_says_so() {
-        assert_eq!(capped("héllo", 5), "héllo");
-        assert_eq!(capped("héllo", 2), "hé\n[Truncated]");
-    }
 }

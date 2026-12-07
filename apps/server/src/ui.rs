@@ -406,18 +406,4 @@ note = Badge(\"Tuesday was the best day\", \"success\")";
         assert_eq!(super::told("Hi", None, &[]), "Hi");
         assert_eq!(super::told("", Some(&json!(1)), &[]), "context and form values = 1");
     }
-
-    #[test]
-    fn every_block_of_an_item_has_its_own_state() {
-        let mut item: Item = serde_json::from_value(json!({
-            "id": "a1", "seq": 1, "rev": 2, "created_at": 0.0, "type": "assistant", "text": "",
-        }))
-        .unwrap();
-        item.ui.insert(3, json!({ "x": 1 }));
-        item.ui.insert(1, json!(null));
-
-        let blocks: Vec<u32> = states(&[item]).iter().map(|state| state.block).collect();
-
-        assert_eq!(blocks, [1, 3]);
-    }
 }

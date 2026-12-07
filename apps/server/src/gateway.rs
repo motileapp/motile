@@ -680,21 +680,27 @@ mod tests {
         assert_eq!(claude["ANTHROPIC_BASE_URL"], "http://127.0.0.1:4100/claude");
         assert_eq!(claude["ANTHROPIC_AUTH_TOKEN"], "t");
         assert_eq!(claude["ENABLE_PROMPT_CACHING_1H"], "1");
-        assert_eq!(variables(Agent::Codex, 4100, "t"), [(CODEX_TOKEN_VARIABLE.to_string(), "t".to_string())]);
+        let codex: std::collections::HashMap<_, _> = variables(Agent::Codex, 4100, "t").into_iter().collect();
+        assert_eq!(codex.get(CODEX_TOKEN_VARIABLE).map(String::as_str), Some("t"));
 
+        // Codex reads its endpoint and where to find the token from its config.
         let folder = tempfile::tempdir().unwrap();
         let codex = folder.path().join("codex");
         write_codex_config(&codex, 4100).unwrap();
         let config = std::fs::read_to_string(codex.join("config.toml")).unwrap();
-        assert!(config.starts_with("model_provider = \"motile\"\n"), "{config}");
+        let env_key = format!("env_key = \"{CODEX_TOKEN_VARIABLE}\"");
         for line in [
+            "model_provider = \"motile\"",
             "[model_providers.motile]",
             "base_url = \"http://127.0.0.1:4100/codex\"",
-            "env_key = \"MOTILE_GATEWAY_TOKEN\"",
+            &env_key,
             "wire_api = \"responses\"",
             "supports_websockets = true",
         ] {
-            assert!(config.lines().any(|kept| kept == line), "{line} in {config}");
+            assert!(config.lines().any(|kept| kept.trim() == line), "{line} in {config}");
         }
+        // Below a table's header it would be that table's key, and Codex would not take it.
+        let before_tables = config.lines().take_while(|line| !line.trim_start().starts_with('['));
+        assert!(before_tables.into_iter().any(|line| line.trim() == "model_provider = \"motile\""), "{config}");
     }
 }

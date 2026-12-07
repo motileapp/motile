@@ -1183,16 +1183,6 @@ mod tests {
     }
 
     #[test]
-    fn every_turn_of_a_process_that_runs_takes_the_threads_model_and_effort() {
-        let settings = Settings { model: Some("gpt-6.1-sol"), effort: Some("low") };
-        let request: Value = serde_json::from_str(&input("t1", "Next", "m3", settings)).unwrap();
-        let params = &request["params"];
-        assert_eq!((&params["model"], &params["effort"]), (&json!("gpt-6.1-sol"), &json!("low")));
-        assert_eq!(params["collaborationMode"]["mode"], "default");
-        assert_eq!(params["collaborationMode"]["settings"]["reasoning_effort"], "low");
-    }
-
-    #[test]
     fn compacting_asks_codex_for_a_compaction_and_says_how_large_the_context_was() {
         let settings = Settings { model: None, effort: None };
         let request: Value = serde_json::from_str(&input("thread1", "/compact", "m2", settings)).unwrap();

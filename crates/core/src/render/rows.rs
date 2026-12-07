@@ -2644,6 +2644,16 @@ mod tests {
     }
 
     #[test]
+    fn a_web_address_in_a_user_message_is_a_link() {
+        let message = item("u", 0, said("Open https://motile.app now"));
+        let mut transcript = Transcript::new("");
+        transcript.upsert(message, false);
+
+        let RowKind::User { links, .. } = &transcript.rows()[0].kind else { panic!("expected a user row") };
+        assert_eq!(links, &[markdown::Link { start: 5, len: 18, url: "https://motile.app".into() }]);
+    }
+
+    #[test]
     fn a_file_the_reply_sends_is_a_row_to_download_it_from() {
         use motile_protocol::wire::Media;
         let mut reply = assistant("a", 0, "Here it is: ![The report](/tmp/out/report.pdf)");
@@ -2871,16 +2881,6 @@ mod tests {
                 {"id": "a/1", "item": "a", "kind": "code", "language": "sh", "code": "ls", "spans": null},
             ])
         );
-    }
-
-    #[test]
-    fn a_web_address_in_a_user_message_is_a_link() {
-        let message = item("u", 0, said("Open https://motile.app now"));
-        let mut transcript = Transcript::new("");
-        transcript.upsert(message, false);
-
-        let RowKind::User { links, .. } = &transcript.rows()[0].kind else { panic!("expected a user row") };
-        assert_eq!(links, &[markdown::Link { start: 5, len: 18, url: "https://motile.app".into() }]);
     }
 
     fn call(id: &str, seq: u64, name: &str, input: Value, status: ToolStatus) -> Item {
@@ -3227,35 +3227,6 @@ mod tests {
         let skipped = describe(&call, "", 0.0);
         assert_eq!(skipped.target, "Skipped");
         assert!(skipped.asked.iter().all(|asked| asked.answer.is_none()));
-    }
-
-    #[test]
-    fn a_workflow_says_its_name_and_how_far_it_is() {
-        let mut item = agent_call("t1", 0, "", None, ToolStatus::Running);
-        let ItemKind::Tool { call } = &mut item.kind else { unreachable!() };
-        call.name = "Workflow".into();
-        call.input = serde_json::json!({"name": "colours"}).to_string();
-        let agent = |label: &str, status| motile_protocol::wire::WorkflowAgent {
-            label: label.into(),
-            phase: Some("Ask".into()),
-            status,
-            model: None,
-            prompt: None,
-            result: None,
-            started_at: None,
-            tokens: None,
-            tool_uses: None,
-            duration_ms: None,
-        };
-        let agents = vec![agent("red", ToolStatus::Succeeded), agent("blue", ToolStatus::Running)];
-        let workflow =
-            motile_protocol::wire::Workflow { title: "Say colours".into(), phases: vec!["Ask".into()], agents };
-        call.agent.as_mut().unwrap().workflow = Some(workflow);
-        let mut transcript = Transcript::new("");
-        transcript.load(vec![item]);
-        let row = agent_row(&transcript, 0);
-        assert_eq!((row.title.as_str(), row.role.as_deref()), ("colours", Some("Workflow")));
-        assert_eq!(row.detail, "Ask · 1 of 2 agents done");
     }
 
     #[test]

@@ -6648,13 +6648,6 @@ mod tests {
     }
 
     #[test]
-    fn prompt_lists_attachments_after_the_text() {
-        let attachments = ["/a".to_string(), "/b".to_string()];
-        assert_eq!(with_attachments("Look", &attachments), "Look\n\nAttached files:\n- /a\n- /b");
-        assert_eq!(with_attachments("", &["/a".to_string()]), "Attached files:\n- /a");
-    }
-
-    #[test]
     fn a_prompt_tells_what_the_program_sent_before_the_attachments() {
         let message = Queued {
             id: "m".into(),

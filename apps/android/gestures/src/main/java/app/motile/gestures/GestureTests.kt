@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.BySelector
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
@@ -66,12 +67,20 @@ class GestureTests {
 
     private fun gone(selector: BySelector, timeout: Long = 3_000): Boolean = within(timeout) { !device.hasObject(selector) }
 
-    /** Whether `holds` comes true within the timeout, the screen read afresh each time. */
+    /**
+     * Whether `holds` comes true within the timeout, the screen read afresh each time. A view that
+     * went stale while it was read, as one does while the screen animates, is asked about again.
+     */
     private fun within(timeout: Long, holds: () -> Boolean): Boolean {
         val end = SystemClock.uptimeMillis() + timeout
         while (true) {
             readAfresh()
-            if (holds()) return true
+            val held = try {
+                holds()
+            } catch (stale: StaleObjectException) {
+                false
+            }
+            if (held) return true
             if (SystemClock.uptimeMillis() >= end) return false
             Thread.sleep(200)
         }
@@ -505,10 +514,17 @@ class GestureTests {
             val x = bounds.centerX()
             val y = bounds.top + bounds.height() * 2 / 5
             device.swipe(x, y, x, y + bounds.height() / 4, 40)
-            Thread.sleep(2_000)
-            assertEquals(top, title.visibleBounds.top)
-            val after = lastShown(By.desc("Coit Tower"))?.visibleBounds?.centerY() ?: return fail("no pin")
-            assertTrue(after > before + bounds.height() / 8)
+            val pan = bounds.height() / 8
+            assertTrue(
+                within(5_000) {
+                    val pin = device.findObjects(By.desc("Coit Tower")).lastOrNull { it.visibleBounds.height() > 0 }
+                    (pin?.visibleBounds?.centerY() ?: before) > before + pan
+                },
+            )
+            // Once the map has stopped, the transcript is where it was and the pin stayed moved.
+            assertEquals(top, settled(title))
+            val pin = device.findObjects(By.desc("Coit Tower")).lastOrNull { it.visibleBounds.height() > 0 }
+            assertTrue((pin?.visibleBounds?.centerY() ?: before) > before + pan)
             device.swipe(bounds.left + bounds.width() / 10, y, bounds.right - bounds.width() / 10, y, 40)
             assertFalse(shown(newThread, 1_000))
         } finally {

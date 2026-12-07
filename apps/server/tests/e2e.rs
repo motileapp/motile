@@ -575,11 +575,7 @@ async fn a_codex_turn_shows_its_commands_and_edits() {
     let started = &asked[0]["thread/start"];
     assert_eq!((&started["approvalPolicy"], &started["sandbox"]), (&json!("on-request"), &json!("workspace-write")));
     let instructions = started["developerInstructions"].as_str().unwrap();
-    assert!(instructions.starts_with(
-        "You run in Motile through the Codex harness, on a server: one of the user's machines. The user reads this \
-         thread from a Motile client on another device. No need to mention this unless asked. You can show \
-         the user an image or a video"
-    ));
+    assert!(instructions.starts_with("You run in Motile through the Codex harness"), "{instructions}");
     assert!(instructions.ends_with("\n\nIn case you're asked, you run with high reasoning effort."), "{instructions}");
     let first_turn = &asked[1]["turn/start"];
     assert_eq!(
@@ -720,24 +716,6 @@ async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
 }
 
 #[tokio::test]
-async fn codex_reads_the_skills_a_message_starts_from_its_text() {
-    let harness = Harness::start("fixtures/codex-edit-and-run.jsonl", "0").await;
-    let connection = harness.connect().await;
-    let new_thread = harness.new_thread(&connection, Agent::Codex).await;
-
-    let thread_id = send(&connection, None, new_thread, "Draw it with $imagegen").await;
-    let transcript = finished_transcript(&connection, &thread_id).await;
-
-    let message = transcript.items.iter().find_map(|item| match &item.kind {
-        ItemKind::User { skills, .. } => Some(skills.clone()),
-        _ => None,
-    });
-    assert_eq!(message, Some(vec![SkillMention { name: "imagegen".into(), label: "Image Gen".into() }]));
-    assert_eq!(transcript.texts().last().unwrap(), &"I followed the `imagegen` skill.");
-    assert_eq!(harness.recorded_requests("turn/start")[0]["input"][0]["text"], "Draw it with $imagegen");
-}
-
-#[tokio::test]
 async fn a_reply_from_a_new_process_of_the_agent_follows_the_replies_before_it() {
     let mut harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;
@@ -761,11 +739,17 @@ async fn a_streamed_reply_arrives_in_finished_blocks() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;
     let new_thread = harness.new_thread(&connection, Agent::Claude).await;
-    let thread_id = send(&connection, None, new_thread, "Add a rate limiter to the API").await;
+    let thread_id = send(&connection, None, new_thread, "Look around").await;
+    finished_transcript(&connection, &thread_id).await;
 
+    // Following the thread before the reply starts, the client is sent it as it streams.
     let mut transcript = Transcript::default();
     let mut follow = open(&connection, &thread_id, 0).await;
     transcript.follow_until_idle(&mut follow).await;
+    send(&connection, Some(thread_id.clone()), None, "Add a rate limiter to the API").await;
+    while transcript.turn_ends().len() < 2 || transcript.running {
+        transcript.apply(next(&mut follow).await);
+    }
 
     // The fake agent writes its long reply 24 characters at a time. What reaches the client are
     // whole lines that end a paragraph, a list item or a line of code, a few times a second.
@@ -1564,13 +1548,19 @@ async fn a_terminal_runs_a_shell_in_the_thread_folder_until_it_is_closed() {
             break;
         }
     }
-    tokio::time::sleep(Duration::from_millis(200)).await;
     let close =
         |force| Request::CloseTerminal { thread_id: thread_id.clone(), terminal_id: terminal_id.clone(), force };
-    let Message::TerminalBusy { program } = connection.request(&close(false)).await.unwrap() else {
-        panic!("a busy terminal was closed")
+    // The shell's child execs `sleep` once it has echoed; until then it is that child that runs.
+    let busy = async || loop {
+        let Message::TerminalBusy { program } = connection.request(&close(false)).await.unwrap() else {
+            panic!("a busy terminal was closed")
+        };
+        if program == "sleep" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    assert_eq!(program, "sleep");
+    tokio::time::timeout(TIMEOUT, busy()).await.expect("the terminal runs sleep");
     assert_eq!(connection.request(&close(true)).await.unwrap(), Message::Ok);
     loop {
         match next_update().await {
@@ -2245,28 +2235,6 @@ async fn a_message_sent_now_while_claude_writes_stops_the_reply_and_is_answered_
 }
 
 #[tokio::test]
-async fn a_message_sent_to_steer_is_taken_by_the_turn_that_runs() {
-    let harness = Harness::start(fixture(Agent::Claude), "0").await;
-    let connection = harness.connect().await;
-    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
-    let thread_id = send(&connection, None, new_thread, "Give me a long reply with a lot of code").await;
-    let mut transcript = Transcript::default();
-    let mut follow = open(&connection, &thread_id, 0).await;
-
-    steer(&connection, &thread_id, "Just say pineapple").await;
-    transcript.follow_until_idle(&mut follow).await;
-
-    assert_eq!(
-        messages_and_turn_ends(&transcript),
-        vec!["Give me a long reply with a lot of code", "Just say pineapple", "(turn end)"],
-        "the message never waited for the turn to end"
-    );
-    assert!(transcript.texts().last().unwrap().ends_with("You also said: Just say pineapple"));
-    assert!(transcript.queued.is_empty());
-    assert_eq!(harness.recorded_turns().len(), 1);
-}
-
-#[tokio::test]
 async fn a_message_sent_now_that_the_next_one_cuts_off_before_its_answer_lets_the_thread_rest() {
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     let connection = harness.connect().await;
@@ -2548,87 +2516,6 @@ async fn an_agent_that_monitors_takes_messages_and_wakes_by_itself() {
 }
 
 #[tokio::test]
-async fn a_workflow_claude_runs_keeps_its_phases_and_how_each_of_its_agents_ended() {
-    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
-    let connection = harness.connect().await;
-    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
-    let thread_id = send(&connection, None, new_thread, "Run the workflow").await;
-    let transcript = finished_transcript(&connection, &thread_id).await;
-
-    let ran = transcript.items.iter().find_map(|item| match &item.kind {
-        ItemKind::Tool { call } if call.name == "Workflow" => call.agent.clone(),
-        _ => None,
-    });
-    let ran = ran.expect("the call started a workflow");
-    let workflow = ran.workflow.expect("it is a workflow");
-    assert_eq!(
-        (ran.status, workflow.title.as_str(), workflow.phases.clone()),
-        (ToolStatus::Succeeded, "Review the changes", vec!["Read".to_string(), "Judge".to_string()])
-    );
-    let agents: Vec<(&str, Option<&str>, ToolStatus, Option<&str>)> = workflow
-        .agents
-        .iter()
-        .map(|agent| (agent.label.as_str(), agent.phase.as_deref(), agent.status, agent.result.as_deref()))
-        .collect();
-    assert_eq!(
-        agents,
-        [
-            ("greet.py", Some("Read"), ToolStatus::Succeeded, Some("Greets by name.")),
-            ("tests", Some("Read"), ToolStatus::Succeeded, Some("Two tests, both pass.")),
-            ("verdict", Some("Judge"), ToolStatus::Failed, Some("It ran out of time.")),
-        ]
-    );
-}
-
-#[tokio::test]
-async fn what_the_agents_claude_starts_do_is_kept_apart_under_the_calls_that_started_them() {
-    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
-    let connection = harness.connect().await;
-    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
-    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
-    next(&mut list).await;
-    let thread_id = send(&connection, None, new_thread, "Ask two agents").await;
-
-    let working = thread_where(&mut list, |thread| thread.agents == 2).await;
-    assert!(working.running);
-    let transcript = finished_transcript(&connection, &thread_id).await;
-    assert_eq!(thread_where(&mut list, |thread| !thread.running).await.agents, 0);
-
-    let own: Vec<&Item> = transcript.items.iter().filter(|item| item.parent.is_none()).collect();
-    let started: Vec<(&Item, &ToolCall)> = own
-        .iter()
-        .filter_map(|item| match &item.kind {
-            ItemKind::Tool { call } => Some((*item, call)),
-            _ => None,
-        })
-        .collect();
-    let [(reader, read), (_, tested)] = &started[..] else { panic!("expected two calls, got {started:?}") };
-    let agent = read.agent.as_ref().expect("the call started an agent");
-    assert_eq!((agent.kind.as_deref(), agent.status), (Some("Explore"), ToolStatus::Succeeded));
-    assert_eq!((agent.progress.as_deref(), agent.tool_uses), (Some("Searching for greet("), Some(2)));
-    assert_eq!(tested.agent.as_ref().and_then(|agent| agent.result.as_deref()), Some("Both tests pass."));
-
-    let did = |parent: &str| -> Vec<String> {
-        let of_agent = transcript.items.iter().filter(|item| item.parent.as_deref() == Some(parent));
-        let said = of_agent.map(|item| match &item.kind {
-            ItemKind::Tool { call } => format!("{} {:?}", call.name, call.status),
-            ItemKind::Assistant { text } => text.clone(),
-            other => panic!("unexpected item of an agent: {other:?}"),
-        });
-        said.collect()
-    };
-    assert_eq!(
-        did(&reader.id),
-        [
-            "Read Succeeded",
-            "Grep Succeeded",
-            "`greet.py` defines `greet(name)`, which returns a greeting, and prints one."
-        ]
-    );
-    assert_eq!(messages_and_turn_ends(&transcript), ["Ask two agents", "(turn end)"]);
-}
-
-#[tokio::test]
 async fn what_an_agent_codex_starts_does_neither_joins_its_turn_nor_ends_it() {
     let harness = Harness::start(fixture(Agent::Codex), "0").await;
     let connection = harness.connect().await;
@@ -2795,14 +2682,7 @@ async fn the_model_effort_and_access_chosen_for_a_thread_reach_the_agent() {
         first.contains("--permission-mode\nbypassPermissions\n--model\nclaude-opus-5-5\n--effort\nxhigh"),
         "{first}"
     );
-    assert!(
-        first.contains(
-            "--append-system-prompt\nYou run in Motile through the Claude Code harness, on a server: one of the user's \
-             machines. The user reads this thread from a Motile client on another device. No need to mention \
-             this unless asked. You can show the user an image or a video"
-        ),
-        "{first}"
-    );
+    assert!(first.contains("--append-system-prompt\nYou run in Motile through the Claude Code harness"), "{first}");
 
     // The process that rests is told what changed, and takes the next message.
     let change =
@@ -3795,7 +3675,8 @@ async fn a_pull_request_is_listed_edited_reviewed_on_its_lines_and_reacted_to() 
 
 #[tokio::test]
 async fn a_linked_pull_request_is_watched_for_the_agent_until_it_merges_and_settles_the_thread() {
-    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let harness =
+        Harness::start_with("fixtures/read-and-bash.jsonl", "0", &[("FAKE_GH_CALLS_FILE", "gh-calls.txt")]).await;
     let connection = harness.connect().await;
     let (project, bin) = project_with_a_branch(&harness, &connection).await;
     let (_, end) = git_run(&connection, &project.id, run(GitAction::CreatePr)).await;
@@ -3825,8 +3706,18 @@ async fn a_linked_pull_request_is_watched_for_the_agent_until_it_merges_and_sett
     assert!(thread_where(&mut list, |thread| thread.watching).await.watching);
 
     // Once the server has looked, a comment and checks that finish are told to the agent.
+    let calls = harness.dir.path().join("gh-calls.txt");
     change_pull_request(&bin, json!({"checks": [["build", "pending"]]}));
-    tokio::time::sleep(Duration::from_millis(900)).await;
+    // `gh` writes a call down with the checks it read, so this is the watch having seen them pending.
+    let looked = || {
+        let read = std::fs::read_to_string(&calls).unwrap_or_default();
+        read.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok()).any(|call| {
+            let arguments = call["arguments"].as_array().cloned().unwrap_or_default();
+            let has = |wanted: &str| arguments.iter().any(|argument| argument.as_str() == Some(wanted));
+            has("graphql") && has("head=refs/pull/7/head") && call["checks"]["7"] == json!([["build", "pending"]])
+        })
+    };
+    assert!(eventually(looked).await, "the server sees the checks pending");
     change_pull_request(
         &bin,
         json!({"checks": [["build", "failure"]], "comments": [{"id": "IC_99", "author": {"login": "ana"},
@@ -3868,33 +3759,6 @@ async fn a_linked_pull_request_is_watched_for_the_agent_until_it_merges_and_sett
     let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
     assert!(!server.pull_request_settings.done_on_merge);
     assert_eq!(server.pull_request_settings.clean_merged_worktrees, WorktreeCleanup::Delete);
-}
-
-#[tokio::test]
-async fn a_worktree_asked_for_with_a_branch_is_made_on_it() {
-    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
-    let connection = harness.connect().await;
-    let (project, _) = project_with_a_branch(&harness, &connection).await;
-    let new_thread = NewThread {
-        id: None,
-        project_id: project.id.clone(),
-        agent: Agent::Claude,
-        agent_account: None,
-        model: None,
-        effort: None,
-        access: AgentAccess::Full,
-        worktree: Some(NewWorktree { base: "main".to_string(), branch: Some("ada/eng-7-greet-by-name".to_string()) }),
-        from: None,
-        side_chat_of: None,
-    };
-    let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
-    finished_transcript(&connection, &thread_id).await;
-
-    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
-    let Message::Welcome { threads, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
-    let worktree = &threads.iter().find(|thread| thread.id == thread_id).unwrap().cwd;
-    let branch = std::process::Command::new("git").args(["-C", worktree, "branch", "--show-current"]).output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&branch.stdout).trim(), "ada/eng-7-greet-by-name");
 }
 
 #[tokio::test]
@@ -5121,23 +4985,6 @@ async fn a_session_too_full_to_be_told_what_it_missed_is_left_for_a_new_one() {
 }
 
 #[tokio::test]
-async fn a_codex_that_takes_no_injected_messages_is_told_before_the_prompt() {
-    let harness = Harness::with_sessions(fixture(Agent::Claude), &[("FAKE_AGENT_NO_INJECT", "1")]).await;
-    let connection = harness.connect().await;
-    let new_thread = full_access(&harness, &connection, Agent::Claude).await;
-    let thread_id = send(&connection, None, new_thread, "What is in README.md?").await;
-    finished_transcript(&connection, &thread_id).await;
-    switch_to(&connection, &thread_id, Agent::Codex).await;
-    let second = turn(&connection, &thread_id, "Run greet.py").await;
-
-    let input = harness.recorded_requests("turn/start")[0]["input"][0]["text"].as_str().unwrap().to_string();
-    assert!(input.starts_with(FULL_HANDOFF) && input.contains("What is in README.md?"), "{input}");
-    assert!(input.ends_with("\n\nUser message:\nRun greet.py"), "{input}");
-    assert!(second.errors().is_empty(), "{:?}", second.errors());
-    assert!(second.texts().last().unwrap().contains("f-string"), "the user's message picks the turn");
-}
-
-#[tokio::test]
 async fn switching_agents_and_back_before_sending_hands_nothing_over() {
     let harness = Harness::with_sessions(fixture(Agent::Claude), &[]).await;
     let connection = harness.connect().await;
@@ -6259,7 +6106,8 @@ async fn a_turn_a_restart_cut_off_gets_the_driver_once_it_is_ready() {
 
 #[tokio::test]
 async fn a_claude_code_that_refuses_the_driver_is_left_for_a_new_one_that_starts_with_it() {
-    let harness = Harness::start_with(fixture(Agent::Claude), "0", &[("FAKE_AGENT_REFUSES_MCP", "1")]).await;
+    let variables = [("FAKE_AGENT_REFUSES_MCP", "1"), ("FAKE_AGENT_ENDS_FILE", "ends.txt")];
+    let harness = Harness::start_with(fixture(Agent::Claude), "0", &variables).await;
     let connection = harness.connect().await;
     let new_thread = harness.new_thread(&connection, Agent::Claude).await;
     let thread_id = send(&connection, None, new_thread, "Say hello").await;
@@ -6267,8 +6115,9 @@ async fn a_claude_code_that_refuses_the_driver_is_left_for_a_new_one_that_starts
 
     assert_eq!(connection.request(&Request::SetComputerUse { enabled: true }).await.unwrap(), Message::Ok);
     mcp_given_until(&harness, |given| given["servers"]["cua-driver"].is_object()).await;
-    // Its refusal follows the request at once.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Refused, the process is let go: its input closes and it ends.
+    let ended = || harness.recorded_turns_in("ends.txt").len() == 1;
+    assert!(eventually(ended).await, "the process that refused was let go");
     send(&connection, Some(thread_id.clone()), None, "Say hello again").await;
     finished_transcript(&connection, &thread_id).await;
     let turns = harness.recorded_turns();

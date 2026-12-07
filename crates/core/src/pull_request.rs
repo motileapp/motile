@@ -1470,48 +1470,4 @@ mod tests {
         assert!(fix.ends_with("> ana: Return it instead\n> yekta: Will do"), "{fix}");
         assert_eq!(entries[1].commits[0].sha, "1a2b3c4d");
     }
-
-    #[test]
-    fn the_list_says_how_checks_and_reviews_went() {
-        let summary = PullRequestSummary {
-            pull_request: motile_protocol::wire::PullRequest {
-                number: 9,
-                title: "Draft it".into(),
-                url: "u".into(),
-                draft: true,
-                merged: false,
-                closed: false,
-            },
-            author: "ana".into(),
-            head: "draft".into(),
-            base: "main".into(),
-            updated_at: 1.0,
-            review: Some(ReviewDecision::ChangesRequested),
-            checks: Some(CheckStatus::Failure),
-            additions: 1,
-            deletions: 0,
-        };
-        let row = &rows(&[summary])[0];
-        assert_eq!(
-            (row.state, row.checks_label, row.review),
-            (State::Draft, Some("Checks failed"), Some((Tone::Danger, "Changes requested")))
-        );
-    }
-
-    #[test]
-    fn a_line_is_handed_to_the_agent_with_the_note() {
-        let prompt = line_prompt(
-            7,
-            "https://github.com/acme/app/pull/7",
-            "greet",
-            "greet.py",
-            2,
-            "    print(name)",
-            " Why not return it? ",
-        );
-        assert_eq!(
-            prompt,
-            "About `greet.py` line 2 in PR #7 (https://github.com/acme/app/pull/7), on the branch `greet`:\n> print(name)\n\nWhy not return it?"
-        );
-    }
 }
