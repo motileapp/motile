@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
@@ -53,6 +52,7 @@ import app.motile.LocalCloseSheet
 import app.motile.LocalStore
 import app.motile.core.PanelPage
 import app.motile.layout.KeyboardFocus
+import app.motile.layout.keyboard
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
@@ -172,7 +172,7 @@ private fun SearchField(state: PanelState, field: FocusRequester) {
     Box(
         Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+            .windowInsetsPadding(WindowInsets.keyboard.union(WindowInsets.navigationBars))
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .height(GlassButton.side)
             .glassButton(CircleShape)

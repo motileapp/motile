@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.union
@@ -45,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.layout.KeyboardFocus
+import app.motile.layout.keyboard
 import app.motile.platform.Symbol
 import app.motile.platform.scaled
 import app.motile.theme.TextSize
@@ -430,7 +430,7 @@ fun SettingsBottomButton(title: String, pending: Boolean = false, disabled: Bool
     Box(
         Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
+            .windowInsetsPadding(WindowInsets.keyboard.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         ActionButton(
