@@ -2644,6 +2644,16 @@ mod tests {
     }
 
     #[test]
+    fn a_web_address_in_a_user_message_is_a_link() {
+        let message = item("u", 0, said("Open https://motile.app now"));
+        let mut transcript = Transcript::new("");
+        transcript.upsert(message, false);
+
+        let RowKind::User { links, .. } = &transcript.rows()[0].kind else { panic!("expected a user row") };
+        assert_eq!(links, &[markdown::Link { start: 5, len: 18, url: "https://motile.app".into() }]);
+    }
+
+    #[test]
     fn a_file_the_reply_sends_is_a_row_to_download_it_from() {
         use motile_protocol::wire::Media;
         let mut reply = assistant("a", 0, "Here it is: ![The report](/tmp/out/report.pdf)");
