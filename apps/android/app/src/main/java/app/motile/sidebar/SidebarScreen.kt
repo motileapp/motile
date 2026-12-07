@@ -28,18 +28,18 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -53,6 +53,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.motile.DemoHooks
 import app.motile.LocalStore
@@ -194,7 +195,6 @@ fun SidebarScreen(underThread: Boolean) {
     val searchFocus = remember { FocusRequester() }
     var searchFocused by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
-    val gap by remember(list) { derivedStateOf { gapHeight(list.layoutInfo) } }
     val reorder = rememberReorder(list)
     val peek = remember { ThreadPeek() }
 
@@ -213,6 +213,8 @@ fun SidebarScreen(underThread: Boolean) {
     val highlightedID = results.getOrNull(highlighted.index)?.id
     val items = if (searching) searchItems(results, store.messageSearch.searching) else items(store, active, starting, sections, ::expanded)
     val shown = reorder.arranged(items) { it.id }
+    val gapIndex by rememberUpdatedState(shown.indexOf(SidebarItem.Gap))
+    val gap = remember { SectionsGap { gapIndex } }
     val places = if (store.showsJumpHints) jumpPlaces(store.jumpThreads) else emptyMap()
 
     /** The rows the thread's row moves among: those of its list. */
@@ -374,7 +376,7 @@ fun SidebarScreen(underThread: Boolean) {
             .pointerInput(Unit) { detectTapGestures { Platform.endEditing() } },
     ) {
         Header(store)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = gap) {
             items(shown, key = { it.id }, contentType = { it::class }) { item ->
                 val lift = reorder.lift(item.id)
                 Box(Modifier.placed(this, reorder, item.id)) {
@@ -417,9 +419,9 @@ fun SidebarScreen(underThread: Boolean) {
                         }
                         SidebarItem.NewThread -> NewThreadRow(Modifier.fillMaxWidth().height(lineHeight))
                         SidebarItem.Gap -> {
-                            val height = with(LocalDensity.current) { gap.toDp() }.coerceAtLeast(listDividerHeight)
-                            Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.BottomCenter) {
-                                if (height <= closestSections) ListDivider()
+                            val room = with(LocalDensity.current) { gap.room.toDp() }
+                            Box(Modifier.fillMaxWidth().height(listDividerHeight)) {
+                                if (room + listDividerHeight <= closestSections) ListDivider()
                             }
                         }
                         is SidebarItem.SectionEnd -> ListDivider()
@@ -501,14 +503,26 @@ private fun items(
 }
 
 /**
- * How tall the gap is: the room the other rows leave while they all fit, read from how the list
- * last laid them out. The gap's own size takes no part, so this settles after one layout.
+ * Lays the list out top down, but while all of it fits, with the room it leaves above the gap's
+ * row, so that the sections rest at the bottom. The list only arranges its rows while they all fit,
+ * so the room can't outlast that and leave the list longer than its rows.
  */
-private fun gapHeight(info: LazyListLayoutInfo): Int {
-    val shown = info.visibleItemsInfo
-    if (shown.isEmpty() || shown.size < info.totalItemsCount) return 0
-    val others = shown.filter { it.key != SidebarItem.Gap.id }.sumOf { it.size }
-    return maxOf(0, info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding - others)
+private class SectionsGap(private val index: () -> Int) : Arrangement.Vertical {
+    /** The room above the gap's row, in pixels, as the list was last arranged. */
+    var room by mutableIntStateOf(0)
+        private set
+
+    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
+        val at = index()
+        val spare = if (at in sizes.indices) maxOf(0, totalSize - sizes.sum()) else 0
+        var y = 0
+        sizes.forEachIndexed { i, size ->
+            if (i == at) y += spare
+            outPositions[i] = y
+            y += size
+        }
+        if (room != spare) room = spare
+    }
 }
 
 /** What the search found, then the line that says the servers still search, or that line alone when it found nothing. */
