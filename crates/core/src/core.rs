@@ -6821,6 +6821,7 @@ fn stopped(thread: Thread) -> Thread {
         agents: 0,
         git_stage: None,
         terminals: Vec::new(),
+        dialogs: Vec::new(),
         ..thread
     }
 }
@@ -6875,7 +6876,9 @@ fn section_of(thread: &Thread, children: Option<&Children>, out_of_reach: bool) 
     if out_of_reach {
         return Section::Active;
     }
-    let waits = thread.needs_approval || children.is_some_and(|children| !children.waiting.is_empty());
+    let waits = thread.needs_approval
+        || !thread.dialogs.is_empty()
+        || children.is_some_and(|children| !children.waiting.is_empty());
     let works = thread.running
         || thread.monitoring
         || children.is_some_and(|children| children.running > 0 || children.side_chats_work);
@@ -7087,6 +7090,7 @@ mod tests {
             moved_to: None,
             moved_from: None,
             terminals: Vec::new(),
+            dialogs: Vec::new(),
             rev: 3,
         }
     }

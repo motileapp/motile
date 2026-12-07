@@ -759,6 +759,8 @@ extension RowModel {
         case .turnEnd: "turn_end"
         case .handoff: "handoff"
         case .compaction: "compaction"
+        case .serverNote: "server_note"
+        case .showScreen: "show_screen"
         case .moved: "moved"
         case .agent: "agent"
         case .agents: "agents"

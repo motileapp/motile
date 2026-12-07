@@ -29,6 +29,8 @@ pub enum AlertKind {
     Plan,
     /// The agent reached its usage limit.
     Limit,
+    /// A system dialog opened on the server's screen while the agent ran commands.
+    Dialog,
     #[serde(other)]
     Other,
 }
@@ -36,7 +38,7 @@ pub enum AlertKind {
 impl AlertKind {
     /// Waits for the user: shown even through a Focus that lets time-sensitive alerts through.
     pub fn waits_for_user(self) -> bool {
-        matches!(self, Self::Approval | Self::Question | Self::Plan)
+        matches!(self, Self::Approval | Self::Question | Self::Plan | Self::Dialog)
     }
 
     pub fn headline(self) -> &'static str {
@@ -47,6 +49,7 @@ impl AlertKind {
             Self::Question => "Has a question",
             Self::Plan => "Has a plan for you",
             Self::Limit => "Reached its usage limit",
+            Self::Dialog => "Waits on a dialog on the screen",
             Self::Other => "Needs you",
         }
     }
@@ -57,6 +60,7 @@ impl AlertKind {
             Self::Finished => "An agent finished",
             Self::Failed => "An agent failed",
             Self::Limit => "An agent reached its usage limit",
+            Self::Dialog => "An agent waits on a dialog",
             _ => "An agent needs you",
         }
     }
@@ -136,7 +140,7 @@ impl AlertChoices {
         match kind {
             AlertKind::Finished => self.finished,
             AlertKind::Failed => self.failed,
-            AlertKind::Approval => self.approval,
+            AlertKind::Approval | AlertKind::Dialog => self.approval,
             AlertKind::Question | AlertKind::Plan => self.question,
             AlertKind::Limit => self.limit,
             AlertKind::Other => true,

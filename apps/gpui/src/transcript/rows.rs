@@ -11,7 +11,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::render::agents::AgentState;
 use motile_core::render::rows::{
-    AgentRow, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, RowKind, StateCount, Tool,
+    AgentRow, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, NoteTone, RowKind, StateCount,
+    Tool,
 };
 use motile_protocol::wire::{Ask, ToolStatus};
 
@@ -19,9 +20,10 @@ use super::find::{self, Marks};
 use super::kit::{GrowthFade, RowButton, Shimmer, Sideways, TailLine, dashed_outline};
 use super::model::RowModel;
 use super::prose::{self, CodeBox, ParaStyle, ProseBlock, TableCell, TextPara};
-use super::sender::SenderAvatar;
+use super::sender::{SenderAvatar, agent_of};
 use super::view::TranscriptView;
 use crate::models::{AttachedFile, duration, elapsed};
+use crate::panel::state::PanelTab;
 use crate::store::Store;
 use crate::theme::{self, Colors, ControlSize, IconSize, Radius, Surface, TextSize, colors};
 use crate::ui::rich_text::Sent;
@@ -910,18 +912,16 @@ fn bubble_widest(width: f32, avatar: MessageAvatar) -> f32 {
 }
 
 /// The circle beside a message the user didn't write, in the bubble's colour, with the logo of
-/// the agent that sent it in the agent's colour, or the server's in the text's colour.
+/// the agent that sent it in the agent's colour.
 fn message_avatar(
     model: &RowModel,
     avatar: MessageAvatar,
     sender: &MessageSender,
     ctx: &RowContext,
 ) -> Option<SenderAvatar> {
-    if avatar == MessageAvatar::None {
-        return None;
-    }
+    let agent = agent_of(avatar)?;
     let id = format!("{}-avatar", model.row.id);
-    Some(SenderAvatar::new(id, avatar, sender.clone(), AVATAR_SIDE, ctx.store.clone(), ctx.thread_id.clone()))
+    Some(SenderAvatar::new(id, agent, sender.clone(), AVATAR_SIDE, ctx.store.clone(), ctx.thread_id.clone()))
 }
 
 /// What covers the end of a cut message: the bubble's colour, coming in to its bottom.
@@ -2216,7 +2216,7 @@ fn handoff_row(
     };
     let rule = || div().flex_1().h(px(1.)).bg(c.border);
     div()
-        .h(px(ControlSize::Large.height()))
+        .h(px(LINE_ROW_HEIGHT))
         .flex()
         .items_center()
         .child(rule())
@@ -2238,7 +2238,6 @@ fn handoff_row(
         .into_any_element()
 }
 
-/// Where the agent summarized its conversation: a line across, broken by a symbol and what it came to.
 /// Turns the client doesn't have yet, which it fetches as the row shows.
 fn gap_row(model: &RowModel, ctx: &RowContext, cx: &mut App) -> AnyElement {
     let (view, row_id) = (ctx.view.clone(), model.row.id.clone());
@@ -2254,6 +2253,10 @@ fn gap_row(model: &RowModel, ctx: &RowContext, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
+/// The height of every line across the transcript, with room above and below to set it apart.
+const LINE_ROW_HEIGHT: f32 = ControlSize::Large.height() + 8.;
+
+/// Where the agent summarized its conversation: a line across, broken by a symbol and what it came to.
 fn compaction_row(model: &RowModel, label: &str, ctx: &RowContext, cx: &App) -> AnyElement {
     let c = colors(cx);
     let found = find::in_lines(ctx.found.get(&model.row.id), &[label]).pop().unwrap_or_default();
@@ -2261,7 +2264,7 @@ fn compaction_row(model: &RowModel, label: &str, ctx: &RowContext, cx: &App) -> 
     let text = marked(format!("{}-label", model.row.id), label, plain, c.muted_stronger_foreground, found, cx);
     let rule = || div().flex_1().h(px(1.)).bg(c.border);
     div()
-        .h(px(ControlSize::Large.height()))
+        .h(px(LINE_ROW_HEIGHT))
         .flex()
         .items_center()
         .gap(px(ControlSize::Regular.padding()))
@@ -2288,6 +2291,85 @@ fn compaction_row(model: &RowModel, label: &str, ctx: &RowContext, cx: &App) -> 
         .into_any_element()
 }
 
+/// A message the server sent the agent by itself: a line across, broken by what it was, which opens
+/// onto what the agent read. Its label wraps rather than push the line off either side.
+fn server_note_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
+    let RowKind::ServerNote { label, icon, tone, open, .. } = &model.row.kind else {
+        return div().into_any_element();
+    };
+    let c = colors(cx);
+    let found = find::in_lines(ctx.found.get(&model.row.id), &[label]).pop().unwrap_or_default();
+    let plain = font(theme::UI_FONT, FontWeight::NORMAL, false);
+    let group: SharedString = format!("{}-note", model.row.id).into();
+    let color = match tone {
+        NoteTone::Success => c.success,
+        NoteTone::Warning => c.warning,
+        NoteTone::Muted => c.muted_stronger_foreground,
+    };
+    let text = marked(format!("{}-label", model.row.id), label, plain, color, found, cx);
+    let symbol = match *icon {
+        "restart" => "refresh-cw",
+        "limit" => "gauge",
+        "pull_request" => "git-pull-request",
+        "dialog" => "app-window",
+        "continue" => "play",
+        _ => "server",
+    };
+    let size = ControlSize::Regular.symbol();
+    let rule = || div().flex_1().min_w(px(SHORTEST_NOTE_LINE)).h(px(1.)).bg(c.border);
+    let (view, row_id) = (ctx.view.clone(), model.row.id.clone());
+    let mut row = div()
+        .id(group.clone())
+        .group(group.clone())
+        .min_h(px(LINE_ROW_HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(ControlSize::Regular.padding()))
+        .cursor_pointer()
+        .text_color(color);
+    if *tone == NoteTone::Muted {
+        row = row.group_hover(group, |row| row.text_color(c.foreground));
+    }
+    row.child(rule())
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(ControlSize::Regular.gap()))
+                .child(icons::symbol(symbol, size))
+                .child(div().min_w_0().py(px(NOTE_TEXT_MARGIN)).text_center().text_size(TextSize::Xs).child(text))
+                .child(icons::symbol(if *open { "chevron-down" } else { "chevron-right" }, size)),
+        )
+        .child(rule())
+        .on_click(move |_, _, cx| {
+            let _ = view.update(cx, |view, cx| view.toggle_in_core(&row_id, cx));
+        })
+        .into_any_element()
+}
+
+/// The button at the top of an open note of the server's screen, which shows the screen.
+fn show_screen_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
+    let c = colors(cx);
+    let store = ctx.store.clone();
+    let show =
+        RowButton::new(SharedString::from(format!("{}-show", model.row.id)), "Show", "Show it on the server's screen")
+            .solid()
+            .fill(c.warning, c.warning_foreground)
+            .on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.open_tab(PanelTab::Screen);
+                    cx.notify();
+                })
+            });
+    div().h(px(RowButton::METRICS.height() + 8.)).flex().items_center().child(show).into_any_element()
+}
+
+/// The shortest the line gets on each side of a server's note before its label wraps.
+const SHORTEST_NOTE_LINE: f32 = 24.;
+/// The room above and under a server's note's label: as a line row's for one line.
+const NOTE_TEXT_MARGIN: f32 = 14.;
+
 /// Where the thread went on, or came from: a line across, broken by a button that opens it there.
 fn moved_row(model: &RowModel, moved: &Moved, ctx: &RowContext, cx: &App) -> AnyElement {
     let c = colors(cx);
@@ -2304,7 +2386,7 @@ fn moved_row(model: &RowModel, moved: &Moved, ctx: &RowContext, cx: &App) -> Any
         });
     let rule = || div().flex_1().h(px(1.)).bg(c.border);
     div()
-        .h(px(ControlSize::Large.height()))
+        .h(px(LINE_ROW_HEIGHT))
         .flex()
         .items_center()
         .gap(px(ControlSize::Regular.padding()))
@@ -2358,6 +2440,8 @@ pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &
         }
         RowKind::Handoff { from, to } => handoff_row(model, from, to, ctx, window, cx),
         RowKind::Compaction { label } => compaction_row(model, label, ctx, cx),
+        RowKind::ServerNote { .. } => server_note_row(model, ctx, cx),
+        RowKind::ShowScreen => show_screen_row(model, ctx, cx),
         RowKind::Gap => gap_row(model, ctx, cx),
         RowKind::Moved { moved } => moved_row(model, moved, ctx, cx),
         RowKind::Queued { text, skills, attachments, side_chats, status } => {

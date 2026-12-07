@@ -85,6 +85,7 @@ extension AlertKind {
         case .question: "Has a question"
         case .plan: "Has a plan"
         case .limit: "Usage limit reached"
+        case .dialog: "Waits on a dialog"
         case .other: "Needs you"
         }
     }
@@ -98,6 +99,7 @@ extension AlertKind {
         case .question: .messageCircleQuestionMark
         case .plan: .clipboardList
         case .limit: .clock
+        case .dialog: .appWindow
         case .other: .bell
         }
     }
@@ -106,7 +108,7 @@ extension AlertKind {
         switch self {
         case .finished: .themeSuccess
         case .failed: .themeDestructive
-        case .approval, .question, .plan, .limit, .other: .themeWarning
+        case .approval, .question, .plan, .limit, .dialog, .other: .themeWarning
         }
     }
 }

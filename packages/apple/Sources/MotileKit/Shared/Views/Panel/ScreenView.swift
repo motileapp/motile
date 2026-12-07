@@ -214,14 +214,27 @@ struct ScreenStage: View {
         return inView && !covered && (place != .tab || store.rightPanel.isOpen)
     }
 
-    var body: some View {
-        let shown = store.screen.shown[serverID]
+    private func picture(shown: ScreenShown?, watchedOnly: Bool) -> ScreenPicture {
         let screen = store.screen
-        let watchedOnly = place == .float
-        ScreenPicture(serverID: serverID, screenSize: shown?.size, control: control) { input in
+        let serverID = serverID
+        #if os(iOS)
+        let focus = place == .float ? nil : screen.focus[serverID]
+        return ScreenPicture(serverID: serverID, screenSize: shown?.size, focus: focus, control: control) { input in
             guard !watchedOnly else { return }
             screen.input(serverID, input)
         }
+        #else
+        return ScreenPicture(serverID: serverID, screenSize: shown?.size, control: control) { input in
+            guard !watchedOnly else { return }
+            screen.input(serverID, input)
+        }
+        #endif
+    }
+
+    var body: some View {
+        let shown = store.screen.shown[serverID]
+        let watchedOnly = place == .float
+        picture(shown: shown, watchedOnly: watchedOnly)
         .allowsHitTesting(!watchedOnly && shown?.status == .showing && !store.screen.asksToUnlock(serverID))
         .overlay { over(shown) }
         .overlay {

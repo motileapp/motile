@@ -75,6 +75,8 @@ struct ComposerView: View {
             WaitingStrip(approval: approval, count: activity.approvals.count)
         } else if scope != .main {
             EmptyView()
+        } else if let thread = store.selectedThread, !thread.dialogs.isEmpty {
+            DialogStrip(thread: thread)
         } else if let children = store.selectedThread?.children, let first = children.waiting.first,
                   let text = children.waitingText {
             ChildrenStrip(text: text, first: first, count: children.waiting.count)

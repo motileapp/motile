@@ -164,7 +164,7 @@ pub fn work_of<'a>(
         .filter(|thread| thread.archived_at.is_none())
         .filter_map(|thread| {
             let (state, since) = match () {
-                _ if thread.needs_approval => (WorkState::Waiting, thread.updated_at),
+                _ if thread.needs_approval || !thread.dialogs.is_empty() => (WorkState::Waiting, thread.updated_at),
                 _ if thread.running || thread.monitoring || started.agents_work(thread) => {
                     (WorkState::Working, thread.updated_at)
                 }

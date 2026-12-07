@@ -1060,6 +1060,8 @@ struct ThreadInfo: Equatable, Identifiable {
     let readOnly: Bool
     /// Its server is out of reach: this is how it was when the client last reached it.
     let outOfReach: Bool
+    /// The system dialogs open on its server's screen that may hold up its agent's commands.
+    var dialogs: [ScreenDialog]
 
     init(json: JSON) {
         id = json.string("id")
@@ -1104,6 +1106,7 @@ struct ThreadInfo: Equatable, Identifiable {
         moved = json.object("moved").map(MovedThread.init(json:))
         readOnly = json.bool("read_only")
         outOfReach = json.bool("out_of_reach")
+        dialogs = json.objects("dialogs").map(ScreenDialog.init(json:))
     }
 
     var isArchived: Bool { archivedAt != nil }
@@ -1125,7 +1128,7 @@ struct ThreadInfo: Equatable, Identifiable {
     var unfinished: Bool { busy || waitsOnAgents }
 
     /// What it, or else an agent it started, waits for the user to answer.
-    var waitsFor: Ask? { asking ?? children?.waiting.first?.ask }
+    var waitsFor: Ask? { asking ?? (dialogs.isEmpty ? nil : .dialog) ?? children?.waiting.first?.ask }
 
     var monitoringSince: Double { turnEndedAt ?? updatedAt }
 
@@ -1216,12 +1219,15 @@ enum Ask: String {
     case approval
     case question
     case plan
+    /// A dialog on the server's screen, which only the client's user can answer.
+    case dialog
 
     var word: String {
         switch self {
         case .approval: "Approval"
         case .question: "Question"
         case .plan: "Plan"
+        case .dialog: "Dialog"
         }
     }
 
@@ -1231,6 +1237,7 @@ enum Ask: String {
         case .approval: "needs approval"
         case .question: "has a question"
         case .plan: "has a plan"
+        case .dialog: "waits on a dialog"
         }
     }
 
@@ -1239,6 +1246,7 @@ enum Ask: String {
         case .approval: .shield
         case .question: .messageCircleQuestionMark
         case .plan: .clipboardList
+        case .dialog: .appWindow
         }
     }
 
@@ -1248,7 +1256,24 @@ enum Ask: String {
         case .approval: "Waiting for your approval"
         case .question: "Waiting for your answer"
         case .plan: "Waiting for you to review the plan"
+        case .dialog: "Waiting on a dialog on the screen"
         }
+    }
+}
+
+/// A system dialog on a server's screen, such as the keychain asking for a password.
+struct ScreenDialog: Equatable, Identifiable {
+    let id: String
+    /// What it says, when the server could read it.
+    let text: String?
+    /// Where it is, in parts of the screen's width and height from its top left corner.
+    let area: CGRect
+
+    init(json: JSON) {
+        id = json.string("id")
+        text = json.optionalString("text")
+        let area = json.object("area") ?? [:]
+        self.area = CGRect(x: area.double("x"), y: area.double("y"), width: area.double("width"), height: area.double("height"))
     }
 }
 

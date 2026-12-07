@@ -1488,6 +1488,26 @@ final class AppStore {
         return server(target.serverID)?.screen != nil
     }
 
+    /// Opens the thread's server's screen in the panel, on iOS zoomed in on the dialog.
+    func openScreen(on dialog: ScreenDialog, of thread: ThreadInfo) {
+        screen.focus[thread.serverID] = ScreenFocus(area: dialog.area)
+        rightPanel.open(.screen)
+    }
+
+    /// Opens the thread's server's screen, on the dialog that is open there if there is one.
+    func openScreen(of threadID: String) {
+        guard let thread = anyThread(threadID), let dialog = thread.dialogs.first else { return rightPanel.open(.screen) }
+        openScreen(on: dialog, of: thread)
+    }
+
+    /// The dialogs open on the screen aren't the thread's: it stops showing and waiting on them.
+    func dismissDialogs(of thread: ThreadInfo) {
+        for dialog in thread.dialogs {
+            guard let now = anyThread(thread.id) else { return }
+            update(now, ["dismissed_dialog": dialog.id]) { $0.dialogs.removeAll { $0.id == dialog.id } }
+        }
+    }
+
     /// Shows the open thread's server's screen above the other apps: in a window of its own on the
     /// Mac, in the system's picture in picture on iOS. On the Mac it leaves the place it was in.
     func popOutScreen(from place: ScreenPlace) {
@@ -2944,11 +2964,12 @@ final class AppStore {
     /// Opens the thread an alert is about, over the settings or the usage, or once it is known.
     func openThread(serverId: String, threadId: String) {
         closeSettings()
-        guard anyThread(threadId)?.serverID == serverId else {
+        guard let thread = anyThread(threadId), thread.serverID == serverId else {
             lastSelection = threadId
             return
         }
         reveal(threadId)
+        if let dialog = thread.dialogs.first { openScreen(on: dialog, of: thread) }
     }
 
     // MARK: Notifications

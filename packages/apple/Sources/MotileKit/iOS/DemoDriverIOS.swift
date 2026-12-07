@@ -20,6 +20,10 @@ import UserNotifications
 ///     child                             opens the first agent's thread that waits for the user
 ///     parent                            goes back from an agent to the thread that started it
 ///     group                             opens or closes the first row of agents started together
+///     dialog                            opens the server's screen on the open thread's dialog
+///     dismiss                           dismisses the dialogs open on the open thread's server's screen
+///     click <x> <y>                     clicks the server's screen there, in parts of its width and height
+///     note                              opens or closes the last line of the server's in the transcript
 ///     file <path>                       opens a file in the panel
 ///     shell <command>|keyboard          runs a command in the terminal shown, or gives it the keyboard
 ///     change <path>                     opens what the latest turn changed in a file
@@ -139,6 +143,24 @@ enum DemoDriver {
         case "child":
             guard let waiting = store.selectedThread?.children?.waiting.first else { return }
             store.openStartedThread(waiting.threadID)
+        case "dialog":
+            guard let thread = store.selectedThread, let dialog = thread.dialogs.first else { return }
+            store.openScreen(on: dialog, of: thread)
+        case "dismiss":
+            guard let thread = store.selectedThread else { return }
+            store.dismissDialogs(of: thread)
+        case "click":
+            // A click on the screen at parts of its width and height: "click 0.6 0.56".
+            let place = rest.split(separator: " ").compactMap { Double($0) }
+            guard place.count == 2, let serverID = store.panelTarget?.serverID else { return }
+            for buttons in [1, 0] {
+                store.screen.input(serverID, ["type": "pointer", "x": place[0], "y": place[1], "buttons": buttons])
+            }
+        case "note":
+            guard let threadID = store.transcript.threadID,
+                  let row = store.transcript.rows.last(where: { if case .serverNote = $0.kind { true } else { false } })
+            else { return }
+            store.core.send("toggle_row", ["thread_id": threadID, "row_id": row.id])
         case "group":
             guard let threadID = store.transcript.threadID,
                   let row = store.transcript.rows.first(where: { if case .agents = $0.kind { true } else { false } })

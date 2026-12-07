@@ -160,6 +160,9 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `screen.rs`, `screen/`: the server's screen for the clients. On a Mac, ScreenCaptureKit and
   VideoToolbox, and screenshots of the lock screen while it is locked; on Linux, its X11 screen.
   `MOTILE_SCREEN_STAND_IN` makes it a moving test picture.
+- `dialogs.rs`, `dialogs/`, `hub/dialogs.rs`: the system dialogs on a Mac's screen, such as the
+  keychain asking for a password, read from its windows, and the threads whose commands they hold
+  up, which show them and whose agents are told.
 - `pacing.rs`, `setup.rs`, `service.rs`, `update.rs`.
 - `tests/e2e.rs`: the server against `scripts/fake-agent` over real iroh connections.
 
@@ -418,6 +421,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "show the icons" | Writes three 24-point SVG icons drawn in `currentColor`, a black one and a white one, and shows them on lines of their own |
 | "show the recording" | Shows a video with its preview image |
 | "send the report" | Sends a file to download |
+| "resolve the package" | Runs `swift package resolve`, which opens a keychain dialog on the stand-in screen and waits until a click on its buttons closes it; says whether it was told of the dialog (Claude Code) |
 | "use the calculator" | Works out 12 × 7 in Calculator through the computer use driver's tools, one of which shows a screenshot (Claude Code) |
 | "greet by name" | Really changes files in its folder |
 | "ask two agents" (Claude Code), "ask an agent" (Codex) | Starts agents that say what they do and report |
@@ -463,7 +467,8 @@ Ricrac (`MOTILE_DEV_LINEAR=real` or `MOTILE_DEV_RICRAC=real` after a `--stop` us
 `scripts/fake-cua-driver` for Cua Driver, the computer use driver (`MOTILE_DEV_CUA=real` the real one),
 the fake agent for Antigravity (`MOTILE_DEV_ANTIGRAVITY=real` the real `agy`, signed in to `~/.gemini`),
 a moving picture for the server's screen in `build/dev/screen`, which locks while a `locked` file is
-there, is the agents' empty screen while an `empty` file is, and writes the input it gets to
+there, is the agents' empty screen while an `empty` file is, shows a system dialog saying what a
+`dialog` file holds while it is there, and writes the input it gets to
 `input.jsonl` (`MOTILE_DEV_SCREEN=real` shows the Mac's own),
 and `scripts/fake-upstream` for Anthropic, OpenAI and two MCP servers behind the dev gateway. Each
 refuses a code or key with "wrong" in it.

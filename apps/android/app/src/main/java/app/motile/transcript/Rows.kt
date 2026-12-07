@@ -79,6 +79,10 @@ class RowModel(
         class Handoff(val content: HandoffContent) : Kind
         /** Where the agent summarized its conversation, and how far that shrank its context. */
         class Compaction(val label: String) : Kind
+        /** A message the server sent the agent by itself, which opens onto what the agent read. */
+        class ServerNote(val note: app.motile.transcript.ServerNote) : Kind
+        /** The button at the top of an open note of the server's screen, which shows the screen. */
+        object ShowScreen : Kind
         /** An agent the thread's agent started, or what it was told of one. */
         class Agent(val content: AgentContent) : Kind
         /** Agents started one after the other, as one row that opens into a card of them. */
@@ -153,6 +157,8 @@ class RowModel(
                 "turn_end" -> Kind.TurnEnd(TurnEndContent(json))
                 "handoff" -> Kind.Handoff(HandoffContent(json))
                 "compaction" -> Kind.Compaction(json.string("label"))
+                "server_note" -> Kind.ServerNote(ServerNote(json))
+                "show_screen" -> Kind.ShowScreen
                 "agent" -> Kind.Agent(AgentContent(json))
                 "agents" -> Kind.Agents(AgentsContent(json))
                 "queued" -> Kind.Queued(QueuedContent(MessageText(json, muted = true), attached(json), json.string("status")))
@@ -177,26 +183,39 @@ class RowModel(
 
 /** What stands beside a message the user didn't write: the logo of the agent that sent it, or the server's. */
 enum class MessageAvatar(val raw: String?, val agent: Agent?) {
-    None(null, null), Claude("claude", Agent.Claude), Codex("codex", Agent.Codex), Antigravity("antigravity", Agent.Antigravity), Server("server", null);
+    None(null, null), Claude("claude", Agent.Claude), Codex("codex", Agent.Codex), Antigravity("antigravity", Agent.Antigravity);
 
     companion object {
         fun of(raw: String?): MessageAvatar = entries.firstOrNull { it.raw == raw } ?: None
     }
 }
 
-/** Who sent a message the user didn't write, as the card its avatar opens says: the thread whose agent sent it, with the account and model it ran on then, or nothing for the server. */
+/** Who sent a message the user didn't write, as the card its avatar opens says: the thread whose agent sent it, with the account and model it ran on then. */
 class MessageSender(
     val threadID: String = "", val account: String = "", val model: String? = null, val note: String = "",
-    /** The message tells the agent that the thread's pull request changed. */
-    val pullRequest: Boolean = false,
     /** The other server the sending agent's thread is on, and its name, for an agent of another server. */
     val serverID: String = "",
     val server: String = "",
 ) {
     constructor(json: JSON?) : this(
         json?.string("thread_id") ?: "", json?.string("account") ?: "", json?.optionalString("model"),
-        json?.string("note") ?: "", json?.bool("pull_request") ?: false, json?.string("server_id") ?: "", json?.string("server") ?: "",
+        json?.string("note") ?: "", json?.string("server_id") ?: "", json?.string("server") ?: "",
     )
+}
+
+/** A line for a message the server sent the agent: "Server restarted". [tone] is work the server set going again ("success"), a dialog that may hold the agent up ("warning"), or news. */
+class ServerNote(val label: String, val icon: String, val tone: String, val open: Boolean) {
+    constructor(json: JSON) : this(json.string("label"), json.string("icon"), json.string("tone"), json.bool("open"))
+
+    val symbol: Symbol
+        get() = when (icon) {
+            "restart" -> Symbol.RefreshCw
+            "limit" -> Symbol.Gauge
+            "pull_request" -> Symbol.GitPullRequest
+            "dialog" -> Symbol.AppWindow
+            "continue" -> Symbol.Play
+            else -> Symbol.Server
+        }
 }
 
 /** Text typeset for one palette, and again for another when the appearance changes. */

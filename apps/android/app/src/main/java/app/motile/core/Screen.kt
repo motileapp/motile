@@ -51,6 +51,9 @@ data class ScreenShown(
     }
 }
 
+/** A part of a screen to zoom in on. Asked again, the same part is a new focus. */
+class ScreenFocus(val area: ScreenArea)
+
 /** Where a server's screen is shown in the client. */
 enum class ScreenPlace { Tab, PictureInPicture, FullScreen }
 
@@ -74,6 +77,8 @@ class ScreenModel {
     var pictureInPicture by mutableStateOf<String?>(null)
     /** The server whose screen covers the whole screen, while it does. */
     var fullScreen by mutableStateOf<String?>(null)
+    /** Where on each server's screen its picture zooms in next: a dialog to answer. */
+    val focus = mutableStateMapOf<String, ScreenFocus>()
 
     private class Viewer(val serverID: String, val pixels: IntSize, val background: Boolean)
 

@@ -176,6 +176,12 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
         store.signInAgain(accountID, threadID)
     }
 
+    /** Opens the thread's server's screen. */
+    fun openScreen() {
+        val threadID = model.threadID ?: return
+        store.openScreen(threadID)
+    }
+
     /** Shows what the agent did that the item's tool call started. A side chat's agent shows in its place, with the side chat opened as a thread first. */
     fun openAgent(itemID: String) {
         if (model === store.sideChats.transcript) model.threadID?.let(store::openSideChatAsThread)

@@ -60,6 +60,7 @@ use crate::{
 };
 
 mod children;
+mod dialogs;
 mod linked;
 mod moves;
 mod side_chats;
@@ -2026,6 +2027,7 @@ impl Hub {
             moved_to: None,
             moved_from: None,
             terminals,
+            dialogs: Vec::new(),
             rev: 0,
         };
         let title_source = TitleSource::Placeholder;
@@ -2513,6 +2515,9 @@ impl Hub {
         if let Some(access) = change.access {
             thread.access = access;
             told.push(claude::access_line(access));
+        }
+        if let Some(id) = change.dismissed_dialog {
+            thread.dialogs.retain(|dialog| dialog.id != id);
         }
         if let Some(on) = change.continues {
             let Some(Interruption::Limit { resets_at, continues }) = &mut thread.interruption else {

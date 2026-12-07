@@ -1123,6 +1123,8 @@ impl Render for Composer {
                 drawn: self.strip_scroll.clone(),
             };
             Some(waiting_strip(&self.store, approval, count, room, cx))
+        } else if let Some(strip) = parent.and_then(|thread| strips::dialog_strip(&self.store, thread, cx)) {
+            Some(strip)
         } else if let Some(side_chat) = &side_chat_waits {
             Some(children::side_chat_strip(&self.store, side_chat, cx))
         } else if let Some((text, first, count)) = waiting_children {

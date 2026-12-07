@@ -67,8 +67,7 @@ fn is_zero(size: &u64) -> bool {
     *size == 0
 }
 
-/// What stands beside a message that the user didn't write: the icon of the agent that sent it, or
-/// the server's.
+/// What stands beside a message that the user didn't write: the icon of the agent that sent it.
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageAvatar {
@@ -76,7 +75,6 @@ pub enum MessageAvatar {
     Claude,
     Codex,
     Antigravity,
-    Server,
 }
 
 impl MessageAvatar {
@@ -85,8 +83,7 @@ impl MessageAvatar {
             Actor::Agent { agent: Agent::Claude, .. } => Self::Claude,
             Actor::Agent { agent: Agent::Codex, .. } => Self::Codex,
             Actor::Agent { agent: Agent::Antigravity, .. } => Self::Antigravity,
-            Actor::Server { .. } => Self::Server,
-            Actor::User { .. } | Actor::Unknown => Self::None,
+            Actor::Server { .. } | Actor::User { .. } | Actor::Unknown => Self::None,
         }
     }
 
@@ -98,18 +95,14 @@ impl MessageAvatar {
 /// What the card an avatar opens says of who sent the message.
 #[derive(Serialize, Clone, PartialEq, Debug, Default)]
 pub struct MessageSender {
-    /// The thread whose agent sent it, and the account and model the agent ran on then. Empty for
-    /// the server; the model also for the agent's default.
+    /// The thread whose agent sent it, and the account and model the agent ran on then. The model is
+    /// empty for the agent's default.
     pub thread_id: String,
     pub account: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub model: String,
-    /// What it did: "Started this thread", a sentence for the server ("The server told the agent to
-    /// continue."), or empty for an agent's later message.
+    /// What it did: "Started this thread", or empty for an agent's later message.
     pub note: String,
-    /// The message tells the agent that the thread's pull request changed.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub pull_request: bool,
     /// The server the sending thread is on, when it is another one: its id, which the thread is
     /// opened on, and its name.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -119,29 +112,15 @@ pub struct MessageSender {
 }
 
 impl MessageSender {
-    pub fn of(by: &Actor, text: &str, first: bool) -> Self {
-        match by {
-            Actor::Agent { thread_id, account, model, server, .. } => Self {
-                thread_id: thread_id.clone(),
-                account: account.clone(),
-                model: model.clone(),
-                note: if first { "Started this thread".to_string() } else { String::new() },
-                pull_request: false,
-                server_id: server.clone().unwrap_or_default(),
-                server: String::new(),
-            },
-            Actor::Server { reason } => {
-                let pull_request = *reason == ServerReason::PullRequest || is_pull_request_news(text);
-                let note = match reason {
-                    ServerReason::Restart => "The server restarted and told the agent to continue.",
-                    ServerReason::Limit => "The server told the agent to continue once the limit reset.",
-                    _ if pull_request => "The server told the agent its pull request changed.",
-                    _ if text == CONTINUE_PROMPT => "The server told the agent to continue.",
-                    _ => "The server sent this message.",
-                };
-                Self { note: note.to_string(), pull_request, ..Self::default() }
-            }
-            Actor::User { .. } | Actor::Unknown => Self::default(),
+    pub fn of(by: &Actor, first: bool) -> Self {
+        let Actor::Agent { thread_id, account, model, server, .. } = by else { return Self::default() };
+        Self {
+            thread_id: thread_id.clone(),
+            account: account.clone(),
+            model: model.clone(),
+            note: if first { "Started this thread".to_string() } else { String::new() },
+            server_id: server.clone().unwrap_or_default(),
+            server: String::new(),
         }
     }
 
@@ -278,6 +257,17 @@ pub enum RowKind {
     Compaction {
         label: String,
     },
+    /// A message the server sent the agent by itself, as a line across the transcript that opens
+    /// onto what the agent read: "Server restarted". `opens_screen` when it is of the server's screen.
+    ServerNote {
+        label: String,
+        icon: &'static str,
+        tone: NoteTone,
+        opens_screen: bool,
+        open: bool,
+    },
+    /// The button at the top of an open note of the server's screen, which shows the screen.
+    ShowScreen,
     /// An agent the thread's agent started, or what it was told of one, which opens from the row.
     Agent {
         #[serde(flatten)]
@@ -1424,7 +1414,9 @@ fn present_turn<'a>(
     shown: &mut Vec<Cow<'a, Row>>,
 ) {
     let work_start = usize::from(matches!(items[0].kind, ItemKind::User { .. } | ItemKind::Notice { .. }));
-    shown.extend(rendered[..work_start].iter().flatten().map(Cow::Borrowed));
+    for rows in &rendered[..work_start] {
+        present_message(rows, opened, shown);
+    }
 
     let ended = items.iter().rev().find_map(|item| match &item.kind {
         ItemKind::TurnEnd { summary } => Some((summary, item.created_at)),
@@ -1815,6 +1807,18 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         after: None,
     };
     match &item.kind {
+        ItemKind::User { text, by: Actor::Server { reason }, .. } => {
+            let (label, icon, tone) = server_note(text, *reason);
+            let note = RowKind::ServerNote { label, icon, tone, opens_screen: icon == "dialog", open: false };
+            let quoted: String = text.lines().map(|line| format!("> {line}\n")).collect();
+            let quoted = format!("The server told the agent:\n\n{quoted}");
+            let read = render_markdown(item, &quoted, None).into_iter().enumerate().map(|(index, read)| Row {
+                id: format!("{}/read/{index}", item.id),
+                nested: true,
+                ..read
+            });
+            std::iter::once(row(0, note)).chain(read).collect()
+        }
         ItemKind::User { text, attachments, skills, by, side_chats, .. } => {
             let attachments = attached(attachments, &item.media);
             let links = markdown::links_in(text);
@@ -1822,7 +1826,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             let collapsible = collapses(text, &skills);
             let at = item.created_at;
             let avatar = MessageAvatar::of(by);
-            let sender = MessageSender::of(by, text, item.seq == 0);
+            let sender = MessageSender::of(by, item.seq == 0);
             let side_chats = side_chats.clone();
             let text = text.clone();
             let kind = RowKind::User { text, links, skills, attachments, side_chats, at, collapsible, avatar, sender };
@@ -1876,6 +1880,58 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
     }
 }
 
+/// What a line says of the server's message, and its icon.
+/// How a line of the server's stands out: work it set going again, a dialog that may hold it up, or
+/// news.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteTone {
+    Success,
+    Warning,
+    Muted,
+}
+
+fn server_note(text: &str, reason: ServerReason) -> (String, &'static str, NoteTone) {
+    let (label, icon, tone) = match reason {
+        ServerReason::Restart => ("Server restarted", "restart", NoteTone::Success),
+        ServerReason::Limit => ("Usage limit reset", "limit", NoteTone::Success),
+        ServerReason::PullRequest => ("Pull request changed", "pull_request", NoteTone::Muted),
+        ServerReason::Dialog => ("A dialog popped up", "dialog", NoteTone::Warning),
+        _ if is_pull_request_news(text) => ("Pull request changed", "pull_request", NoteTone::Muted),
+        _ if text == CONTINUE_PROMPT => ("Told to continue", "continue", NoteTone::Success),
+        _ => ("Server note", "server", NoteTone::Muted),
+    };
+    (label.to_string(), icon, tone)
+}
+
+/// A message's rows: a line of the server's shows what the agent read only while it is open.
+fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Vec<Cow<'a, Row>>) {
+    let Some(Row { kind: RowKind::ServerNote { .. }, .. }) = rows.first() else {
+        return shown.extend(rows.iter().map(Cow::Borrowed));
+    };
+    let open = opened.contains(&rows[0].id);
+    let mut note = rows[0].clone();
+    let mut opens_screen = false;
+    if let RowKind::ServerNote { open: shows, opens_screen: screen, .. } = &mut note.kind {
+        *shows = open;
+        opens_screen = *screen;
+    }
+    shown.push(Cow::Owned(note));
+    if open && opens_screen {
+        let id = format!("{}/screen", rows[0].item);
+        shown.push(Cow::Owned(Row {
+            id,
+            item: rows[0].item.clone(),
+            nested: true,
+            kind: RowKind::ShowScreen,
+            after: None,
+        }));
+    }
+    if open {
+        shown.extend(rows[1..].iter().map(Cow::Borrowed));
+    }
+}
+
 fn compaction_label(before: Option<u64>, after: Option<u64>) -> String {
     let count = crate::gateway::count;
     match (before, after) {
@@ -1908,7 +1964,7 @@ pub fn searched_text(row: &Row) -> Option<Cow<'_, str>> {
             Some(Cow::Borrowed(text))
         }
         RowKind::Prose { prose } => Some(Cow::Borrowed(&prose.text)),
-        RowKind::Compaction { label } => Some(Cow::Borrowed(label)),
+        RowKind::Compaction { label } | RowKind::ServerNote { label, .. } => Some(Cow::Borrowed(label)),
         RowKind::Handoff { from, to } => {
             let account = |end: &HandoffLabel| end.account.clone().unwrap_or_default();
             Some(Cow::Owned([from.label.clone(), account(from), to.label.clone(), account(to)].join("\n")))
@@ -2258,6 +2314,22 @@ mod tests {
         }
     }
 
+    fn sent(id: &str, seq: u64, text: &str, by: Actor) -> Item {
+        let mut message = item(id, seq, said(text));
+        if let ItemKind::User { by: sender, .. } = &mut message.kind {
+            *sender = by;
+        }
+        message
+    }
+
+    fn agent(agent: Agent) -> Actor {
+        Actor::Agent { thread_id: "lead".into(), agent, account: "a".into(), model: "opus".into(), server: None }
+    }
+
+    fn summary() -> motile_protocol::wire::TurnSummary {
+        motile_protocol::wire::TurnSummary::default()
+    }
+
     fn assistant(id: &str, seq: u64, text: &str) -> Item {
         item(id, seq, ItemKind::Assistant { text: text.to_string() })
     }
@@ -2281,42 +2353,18 @@ mod tests {
     }
 
     #[test]
-    fn a_message_an_agent_or_the_server_sent_shows_its_avatar_and_the_users_own_none() {
-        let sent = |id: &str, seq, by: Actor| {
-            let mut message = item(id, seq, said("Look over greet.py"));
-            if let ItemKind::User { by: sender, .. } = &mut message.kind {
-                *sender = by;
-            }
-            message
-        };
-        let agent = |agent| Actor::Agent {
-            thread_id: "lead".into(),
-            agent,
-            account: "a".into(),
-            model: "opus".into(),
-            server: None,
-        };
+    fn a_message_an_agent_sent_shows_its_avatar_and_the_users_own_none() {
         let mut transcript = Transcript::new("/srv/api");
         transcript.load(vec![
-            sent("a", 0, agent(Agent::Codex)),
-            sent("b", 1, agent(Agent::Claude)),
-            sent("c", 2, Actor::Server { reason: ServerReason::Limit }),
-            sent("d", 3, Actor::device("mac")),
-            sent("e", 4, Actor::Unknown),
+            sent("a", 0, "Look over greet.py", agent(Agent::Codex)),
+            sent("b", 1, "Look over greet.py", agent(Agent::Claude)),
+            sent("d", 3, "Look over greet.py", Actor::device("mac")),
+            sent("e", 4, "Look over greet.py", Actor::Unknown),
         ]);
 
         let avatars: Vec<Value> =
             transcript.rows().iter().map(|row| serde_json::to_value(row).unwrap()["avatar"].clone()).collect();
-        assert_eq!(
-            avatars,
-            [
-                serde_json::json!("codex"),
-                serde_json::json!("claude"),
-                serde_json::json!("server"),
-                Value::Null,
-                Value::Null
-            ]
-        );
+        assert_eq!(avatars, [serde_json::json!("codex"), serde_json::json!("claude"), Value::Null, Value::Null]);
         let senders: Vec<Value> =
             transcript.rows().iter().map(|row| serde_json::to_value(row).unwrap()["sender"].clone()).collect();
         assert_eq!(
@@ -2324,11 +2372,74 @@ mod tests {
             [
                 serde_json::json!({"thread_id": "lead", "account": "a", "model": "opus", "note": "Started this thread"}),
                 serde_json::json!({"thread_id": "lead", "account": "a", "model": "opus", "note": ""}),
-                serde_json::json!({"thread_id": "", "account": "", "note": "The server told the agent to continue once the limit reset."}),
                 Value::Null,
                 Value::Null,
             ]
         );
+    }
+
+    #[test]
+    fn a_message_the_server_sent_is_a_line_that_opens_onto_what_the_agent_read() {
+        let server = |reason| Actor::Server { reason };
+        let dialog =
+            "A password dialog opened on this server's screen, which says: “security wants to use your keychain.”";
+        let mut transcript = Transcript::new("/srv/api");
+        transcript.load(vec![
+            sent("a", 0, CONTINUE_PROMPT, server(ServerReason::Restart)),
+            item("t1", 1, ItemKind::TurnEnd { summary: summary() }),
+            sent("b", 2, CONTINUE_PROMPT, server(ServerReason::Limit)),
+            item("t2", 3, ItemKind::TurnEnd { summary: summary() }),
+            sent("c", 4, dialog, server(ServerReason::Dialog)),
+            item("t3", 5, ItemKind::TurnEnd { summary: summary() }),
+            sent("d", 6, CONTINUE_PROMPT, server(ServerReason::Unknown)),
+        ]);
+        let notes = |transcript: &Transcript| -> Vec<(String, String, NoteTone, bool)> {
+            let notes = transcript.rows().iter().filter_map(|row| match &row.kind {
+                RowKind::ServerNote { label, icon, tone, open, .. } => {
+                    Some((label.clone(), icon.to_string(), *tone, *open))
+                }
+                _ => None,
+            });
+            notes.collect()
+        };
+        let note = |label: &str, icon: &str, tone, open| (label.to_string(), icon.to_string(), tone, open);
+        assert_eq!(
+            notes(&transcript),
+            [
+                note("Server restarted", "restart", NoteTone::Success, false),
+                note("Usage limit reset", "limit", NoteTone::Success, false),
+                note("A dialog popped up", "dialog", NoteTone::Warning, false),
+                note("Told to continue", "continue", NoteTone::Success, false),
+            ]
+        );
+        assert!(!transcript.rows().iter().any(|row| matches!(row.kind, RowKind::User { .. } | RowKind::Prose { .. })));
+
+        transcript.toggle("c/0");
+        assert_eq!(notes(&transcript)[2], note("A dialog popped up", "dialog", NoteTone::Warning, true));
+        let opens_screen = |id: &str| {
+            transcript
+                .rows()
+                .iter()
+                .any(|row| row.id == id && matches!(row.kind, RowKind::ServerNote { opens_screen: true, .. }))
+        };
+        assert!(opens_screen("c/0") && !opens_screen("a/0"));
+        let under: Vec<&Row> = transcript.rows().iter().filter(|row| row.item == "c" && row.id != "c/0").collect();
+        assert!(
+            matches!(under[0].kind, RowKind::ShowScreen),
+            "the open note starts with the button that shows the screen"
+        );
+        let read: Vec<String> = transcript
+            .rows()
+            .iter()
+            .filter(|row| row.item == "c" && row.id != "c/0")
+            .filter_map(|row| match &row.kind {
+                RowKind::Prose { prose } => Some(prose.text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(read.len(), 1);
+        assert!(read[0].starts_with("The server told the agent:"));
+        assert!(read[0].contains("A password dialog opened on this server's screen"));
     }
 
     #[test]
@@ -2763,7 +2874,7 @@ mod tests {
             RowKind::Fold { open, .. } => format!("fold{}", if *open { " open" } else { "" }),
             RowKind::TurnEnd { folded, .. } => format!("end{}", if *folded { " folded" } else { "" }),
             RowKind::Handoff { from, to } => format!("{} -> {}", from.label, to.label),
-            RowKind::Compaction { label } => label.clone(),
+            RowKind::Compaction { label } | RowKind::ServerNote { label, .. } => label.clone(),
             RowKind::Agent { agent } => {
                 let card = agent.card.map(|card| format!(" {card:?}")).unwrap_or_default();
                 format!("({}: {}{card})", agent.title, agent.label)

@@ -24,6 +24,10 @@ struct ComposerStrip: ViewModifier {
     static let firstMargin = EdgeInsets(top: inset, leading: inset, bottom: inset, trailing: gap / 2)
     /// The same for a control between two others.
     static let middleMargin = EdgeInsets(top: inset, leading: gap / 2, bottom: inset, trailing: gap / 2)
+    /// Ghost buttons side by side stand nearer: they only show where they are under the pointer.
+    static let ghostGap: CGFloat = 4
+    static let ghostMargin = EdgeInsets(top: inset, leading: ghostGap / 2, bottom: inset, trailing: inset)
+    static let ghostMiddleMargin = EdgeInsets(top: inset, leading: ghostGap / 2, bottom: inset, trailing: ghostGap / 2)
 
     let edge: Edge
     /// Nil for a strip that is as tall as what is in it.

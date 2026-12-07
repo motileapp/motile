@@ -12,10 +12,7 @@ struct SenderCard: View {
     var body: some View {
         Hugging {
             VStack(alignment: .leading, spacing: 0) {
-                switch avatar.agent {
-                case .some(let agent): agentLines(agent)
-                case .none: serverLines
-                }
+                if let agent = avatar.agent { agentLines(agent) }
             }
             .padding(12)
             .dropdownCard()
@@ -56,31 +53,6 @@ struct SenderCard: View {
         }
         .padding(.top, 10)
     }
-
-    @ViewBuilder private var serverLines: some View {
-        let thread = store.anyThread(threadID)
-        let server = thread.flatMap { store.server($0.serverID) }
-        HStack(alignment: .firstTextBaseline, spacing: Self.iconGap) {
-            Image(.server, size: ThreadCard.iconSize)
-                .foregroundStyle(Color.themeForeground)
-                .levelWithFirstLine(.sm)
-            title(server?.shortName ?? "The server")
-        }
-        Text(sender.note)
-            .font(.ui(.xs))
-            .foregroundStyle(Color.themeMutedForeground)
-            .padding(.top, 4)
-        if sender.pullRequest, let thread,
-            let pullRequest = store.project(thread.projectID)?.seen(from: thread).pullRequest(of: thread)
-        {
-            ThemeDivider()
-                .padding(.vertical, 10)
-            PullRequestLine(pullRequest: pullRequest, wraps: true)
-        }
-    }
-
-    /// Between a line's icon and its words, as the thread card's lines have it.
-    private static let iconGap: CGFloat = 8
 
     private func title(_ text: String) -> some View {
         Text(text)
