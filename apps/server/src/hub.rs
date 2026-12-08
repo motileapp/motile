@@ -7,6 +7,7 @@
 //! it starts the next one; sent now, the agent takes it at once, in the turn that runs. Codex's
 //! process is asked for the thread and its turn, and answered what it asks, in the same way.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -5983,12 +5984,19 @@ impl Live {
         Ok(())
     }
 
-    /// Copies the images, videos and files a reply shows that its item doesn't hold yet. `true`
-    /// when the item holds more now.
+    /// Copies the images, videos and files a reply, or a message sent to the user, shows that its
+    /// item doesn't hold yet. `true` when the item holds more now.
     fn keep_media(&mut self, store: &Store, id: &str) -> anyhow::Result<bool> {
         let Some(item) = self.open.get_mut(id) else { return Ok(false) };
-        let ItemKind::Assistant { text } = &item.kind else { return Ok(false) };
-        let kept = self.media.capture_new(text, &self.stored.thread.cwd, &item.media);
+        let text: Cow<str> = match &item.kind {
+            ItemKind::Assistant { text } => Cow::Borrowed(text),
+            ItemKind::Tool { call } => match call.sent_to_user() {
+                Some(message) => Cow::Owned(message),
+                None => return Ok(false),
+            },
+            _ => return Ok(false),
+        };
+        let kept = self.media.capture_new(&text, &self.stored.thread.cwd, &item.media);
         if kept.is_empty() {
             return Ok(false);
         }

@@ -1,5 +1,6 @@
 package app.motile.core
 
+import app.motile.platform.Symbol
 import java.util.Locale
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -219,6 +220,7 @@ data class VoiceModels(
 /** A cloud provider a server forwards recordings to with its key. */
 data class VoiceProvider(val id: String, val configured: Boolean, val model: String?, val models: List<String>) {
     val name: String get() = name(id)
+    val symbol: Symbol get() = symbol(id)
 
     companion object {
         val ids = listOf("openai", "grok", "openrouter", "elevenlabs")
@@ -231,6 +233,22 @@ data class VoiceProvider(val id: String, val configured: Boolean, val model: Str
             else -> id
         }
 
+        fun symbol(id: String): Symbol = when (id) {
+            "openai" -> Symbol.OpenAI
+            "grok" -> Symbol.Grok
+            "openrouter" -> Symbol.OpenRouter
+            "elevenlabs" -> Symbol.ElevenLabs
+            else -> Symbol.Cloud
+        }
+
         fun of(json: JSON) = VoiceProvider(json.string("id"), json.bool("configured"), json.optionalString("model")?.ifEmpty { null }, json.strings("models"))
+
+        /** Where a provider's key is set: `keyed` are the names of its servers with one, of `offered` that offer it. */
+        fun keySummary(keyed: List<String>, offered: Int, oneServer: Boolean): String = when {
+            keyed.isEmpty() -> "No Key"
+            oneServer -> "Key Set"
+            keyed.size == offered -> "Every Server"
+            else -> keyed.joinToString(", ")
+        }
     }
 }

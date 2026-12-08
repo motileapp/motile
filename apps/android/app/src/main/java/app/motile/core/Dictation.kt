@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.motile.platform.Platform
+import app.motile.platform.Symbol
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import java.io.ByteArrayOutputStream
@@ -194,11 +195,33 @@ class DictationModel {
     /** The servers that forward recordings to cloud providers. */
     val providerServers: List<Server> get() = store?.servers?.filter { providers[it.id].orEmpty().isNotEmpty() }.orEmpty()
 
+    /** Each cloud provider once, in the order its servers offer them. */
+    val providerIDs: List<String> get() = providerServers.flatMap { server -> providers(server.id).map { it.id } }.distinct()
+
+    /** The servers that forward recordings to `provider`. */
+    fun providerServers(provider: String): List<Server> = providerServers.filter { server -> providers(server.id).any { it.id == provider } }
+
+    fun hasKey(server: String, provider: String): Boolean = providers(server).any { it.id == provider && it.configured }
+
+    fun keySummary(provider: String): String {
+        val servers = providerServers(provider)
+        val keyed = servers.filter { hasKey(it.id, provider) }.map { it.name }
+        return VoiceProvider.keySummary(keyed, servers.size, oneServer = providerServers.size == 1)
+    }
+
     fun name(target: VoiceTarget): String = when (target) {
         VoiceTarget.Device -> "This ${Platform.device}"
         is VoiceTarget.Server -> serverName(target.server)
         is VoiceTarget.Cloud -> "${VoiceProvider.name(target.provider)} on ${serverName(target.server)}"
     }
+
+    fun symbol(target: VoiceTarget): Symbol = when (target) {
+        VoiceTarget.Device -> Platform.deviceSymbol
+        is VoiceTarget.Server -> serverSymbol(target.server)
+        is VoiceTarget.Cloud -> VoiceProvider.symbol(target.provider)
+    }
+
+    fun serverSymbol(id: String): Symbol = store?.server(id)?.icon?.symbol ?: Symbol.Server
 
     fun serverName(id: String): String = store?.server(id)?.name ?: "the server"
 

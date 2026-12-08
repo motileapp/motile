@@ -4685,6 +4685,27 @@ async fn an_image_the_agent_shows_is_kept_as_it_was_and_goes_with_its_thread() {
 }
 
 #[tokio::test]
+async fn an_image_the_agent_sends_mid_turn_is_kept_with_its_message() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "Send the screenshot along the way").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+
+    let sent = transcript.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Tool { call } => call.sent_to_user().map(|message| (item, call, message)),
+        _ => None,
+    });
+    let Some((item, call, message)) = sent else { panic!("the agent sent a message: {:?}", transcript.items) };
+    assert!(message.starts_with("The landing page as it looks now:"));
+    assert_eq!(call.output.as_deref(), Some("Shown to the user."));
+    let screenshot = PathBuf::from(harness.folder("project")).join("screenshot.png");
+    let [media] = &item.media[..] else { panic!("the message shows one image: {:?}", item.media) };
+    assert_eq!(std::fs::canonicalize(&media.src).unwrap(), std::fs::canonicalize(&screenshot).unwrap());
+    assert_eq!((media.width, media.height), (Some(960), Some(600)));
+}
+
+#[tokio::test]
 async fn a_file_the_agent_sends_is_kept_to_download() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;

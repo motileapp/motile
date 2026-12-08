@@ -375,11 +375,11 @@ fun SettingsToggle(title: String, isOn: Boolean, enabled: Boolean = true, onChan
 
 /** A choice of a few, its name before the menu that shows the one chosen, as SwiftUI's picker in a list. */
 @Composable
-fun <T> SettingsPicker(title: String, options: List<Pair<String, T>>, selection: T, onSelect: (T) -> Unit) {
+fun <T> SettingsPicker(title: String, options: List<Pair<String, T>>, selection: T, symbol: ((T) -> Symbol)? = null, onSelect: (T) -> Unit) {
     SettingsRow {
         RowText(title, Modifier.weight(1f), maxLines = 2)
-        ActionMenu(options.firstOrNull { it.second == selection }?.first ?: "", variant = ButtonVariant.Ghost) {
-            for ((label, value) in options) item(label, checked = value == selection) { onSelect(value) }
+        ActionMenu(options.firstOrNull { it.second == selection }?.first ?: "", icon = symbol?.invoke(selection), variant = ButtonVariant.Ghost) {
+            for ((label, value) in options) item(label, symbol?.invoke(value), checked = value == selection) { onSelect(value) }
         }
     }
 }

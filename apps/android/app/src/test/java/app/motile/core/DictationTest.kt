@@ -28,6 +28,15 @@ class DictationTest {
     }
 
     @Test
+    fun aCloudProvidersRowSaysWhichServersKeepItsKey() {
+        assertEquals("No Key", VoiceProvider.keySummary(emptyList(), 1, oneServer = true))
+        assertEquals("Key Set", VoiceProvider.keySummary(listOf("vibe"), 1, oneServer = true))
+        assertEquals("No Key", VoiceProvider.keySummary(emptyList(), 4, oneServer = false))
+        assertEquals("Every Server", VoiceProvider.keySummary(listOf("vibe", "ymacb"), 2, oneServer = false))
+        assertEquals("vibe, ymacb", VoiceProvider.keySummary(listOf("vibe", "ymacb"), 4, oneServer = false))
+    }
+
+    @Test
     fun theSettingsReadTheCoresEvent() {
         val settings = VoiceSettings.of(
             json(

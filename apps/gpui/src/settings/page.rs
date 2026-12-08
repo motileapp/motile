@@ -25,6 +25,7 @@ use super::mcp_gateway::McpGatewayPage;
 use super::relay_sheet::RelaySheet;
 use super::server_icon_sheet::ServerIconSheet;
 use super::voice::{ProjectWordsSheet, VoicePage};
+use super::voice_key_sheet::VoiceKeySheet;
 use crate::format;
 use crate::models::{self, AGENTS, AgentAccountExt, Project, Server, agent_name, new_account};
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
@@ -146,6 +147,7 @@ pub struct SettingsPage {
     account: Option<Entity<AccountSheet>>,
     backup: Option<Entity<BackupSheet>>,
     relay: Option<Entity<RelaySheet>>,
+    voice_key: Option<Entity<VoiceKeySheet>>,
     server_icon: Option<Entity<ServerIconSheet>>,
     removal: Option<Removal>,
     keybindings: Option<Entity<KeybindingsPage>>,
@@ -180,6 +182,7 @@ impl SettingsPage {
             account: None,
             backup: None,
             relay: None,
+            voice_key: None,
             server_icon: None,
             removal: None,
             keybindings: None,
@@ -1209,8 +1212,25 @@ impl SettingsPage {
     }
 
     fn voice(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<VoicePage> {
-        let store = self.store.clone();
-        self.voice.get_or_insert_with(|| cx.new(|cx| VoicePage::new(store, window, cx))).clone()
+        let (store, page) = (self.store.clone(), cx.weak_entity());
+        self.voice.get_or_insert_with(|| cx.new(|cx| VoicePage::new(store, page, window, cx))).clone()
+    }
+
+    pub fn open_voice_key_sheet(
+        &mut self,
+        provider: String,
+        servers: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (store, page) = (self.store.clone(), cx.weak_entity());
+        self.voice_key = Some(cx.new(|cx| VoiceKeySheet::new(store, page, provider, servers, window, cx)));
+        cx.notify();
+    }
+
+    pub fn close_voice_key_sheet(&mut self, cx: &mut Context<Self>) {
+        self.voice_key = None;
+        cx.notify();
     }
 
     fn keybindings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<KeybindingsPage> {
@@ -1365,6 +1385,8 @@ impl Render for SettingsPage {
             present_sheet("agent-account", self.account.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
         let backup = present_sheet("backup", self.backup.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
         let relay = present_sheet("relay", self.relay.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
+        let voice_key =
+            present_sheet("voice-key", self.voice_key.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
         let server_icon = present_sheet(
             "server-icon",
             self.server_icon.clone(),
@@ -1399,6 +1421,7 @@ impl Render for SettingsPage {
             .children(account)
             .children(backup)
             .children(relay)
+            .children(voice_key)
             .children(server_icon)
             .children(removal)
     }

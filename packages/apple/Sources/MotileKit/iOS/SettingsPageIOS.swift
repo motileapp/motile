@@ -999,7 +999,7 @@ struct SettingsActionLabel: View {
 }
 
 /// A row that names something, with what it is under it and its picture before it.
-private struct SettingsItem<Picture: View, Footer: View>: View {
+struct SettingsItem<Picture: View, Footer: View>: View {
     let title: String
     let description: String?
     /// Cuts the description on one line, or wraps it when `nil`.

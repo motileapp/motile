@@ -88,7 +88,7 @@ private fun SettingsGroups.target(dictation: DictationModel) {
         return note("Dictation needs a server with voice, a cloud provider's key on a server, or a ${Platform.device} that writes out speech.")
     }
     group("voice-target", header = "Transcribe With", footer = DictationOffer.destination(target, dictation)) {
-        row { SettingsPicker("Transcribe with", options, target) { dictation.setTarget(it) } }
+        row { SettingsPicker("Transcribe with", options, target, symbol = dictation::symbol) { dictation.setTarget(it) } }
     }
 }
 
@@ -98,13 +98,13 @@ private fun SettingsGroups.transcription(dictation: DictationModel, navigator: S
         if (dictation.deviceEngine == DeviceEngine.Google) row { GoogleRow(dictation) }
         if (device != null) row {
             SettingsLink({ navigator.push(SettingsRoute.VoiceModels(null)) }) {
-                RowText("This ${Platform.device}", Modifier.weight(1f), maxLines = 1)
+                SettingsItem("This ${Platform.device}", null) { SettingsTile(Platform.deviceSymbol) }
                 RowText(device.selected?.name ?: "None", color = LocalPalette.current.mutedForeground, maxLines = 1)
             }
         }
         for (server in dictation.voiceServers) row {
             SettingsLink({ navigator.push(SettingsRoute.VoiceModels(server.id)) }) {
-                RowText(server.name, Modifier.weight(1f), maxLines = 1)
+                SettingsItem(server.name, null) { SettingsTile(server.icon.symbol) }
                 RowText(dictation.models(server.id)?.selected?.name ?: "None", color = LocalPalette.current.mutedForeground, maxLines = 1)
             }
         }
@@ -129,16 +129,16 @@ private fun GoogleRow(dictation: DictationModel) {
 }
 
 private fun SettingsGroups.providers(dictation: DictationModel, navigator: SettingsNavigator) {
+    val single = dictation.providerServers.singleOrNull()
     group(
         "voice-providers", header = "Cloud Providers",
         footer = "A server keeps each key and sends your recordings on with it. The key never comes back to this ${Platform.device}.",
     ) {
-        for (server in dictation.providerServers) {
-            for (provider in dictation.providers(server.id)) row {
-                SettingsLink({ navigator.push(SettingsRoute.VoiceProvider(server.id, provider.id)) }) {
-                    SettingsItem(provider.name, "On ${server.name}")
-                    RowText(if (provider.configured) "Key Set" else "No Key", color = LocalPalette.current.mutedForeground, maxLines = 1)
-                }
+        for (provider in dictation.providerIDs) row {
+            val route = if (single != null) SettingsRoute.VoiceProvider(single.id, provider) else SettingsRoute.VoiceProviderServers(provider)
+            SettingsLink({ navigator.push(route) }) {
+                SettingsItem(VoiceProvider.name(provider), null) { SettingsTile(VoiceProvider.symbol(provider)) }
+                RowText(dictation.keySummary(provider), color = LocalPalette.current.mutedForeground, maxLines = 1)
             }
         }
     }
@@ -368,30 +368,61 @@ private fun ModelRow(model: VoiceModel, machine: String?, dictation: DictationMo
     }
 }
 
-/** A cloud provider's key and model, which a server keeps. */
+/** A cloud provider's servers: its key on every one of them, or on each. */
 @Composable
-internal fun VoiceProviderPage(server: String, provider: String) {
+internal fun VoiceProviderServersPage(provider: String) {
     val dictation = LocalStore.current.dictation
     val navigator = LocalSettingsNavigator.current
-    val entry = dictation.providers(server).firstOrNull { it.id == provider }
-    val serverName = dictation.serverName(server)
+    SettingsScreen(VoiceProvider.name(provider)) {
+        SettingsList {
+            group {
+                row {
+                    SettingsLink({ navigator.push(SettingsRoute.VoiceProvider(null, provider)) }) {
+                        SettingsItem("Every Server", null) { SettingsTile(VoiceProvider.symbol(provider)) }
+                    }
+                }
+            }
+            group("servers", header = "Servers") {
+                for (server in dictation.providerServers(provider)) row {
+                    SettingsLink({ navigator.push(SettingsRoute.VoiceProvider(server.id, provider)) }) {
+                        SettingsItem(server.name, null) { SettingsTile(server.icon.symbol) }
+                        RowText(if (dictation.hasKey(server.id, provider)) "Key Set" else "No Key", color = LocalPalette.current.mutedForeground, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A cloud provider's key and model, which a server keeps; with no server, the key every server that offers it keeps. */
+@Composable
+internal fun VoiceProviderPage(server: String?, provider: String) {
+    val dictation = LocalStore.current.dictation
+    val navigator = LocalSettingsNavigator.current
+    val servers = server?.let(::listOf) ?: dictation.providerServers(provider).map { it.id }
+    val entry = server?.let { id -> dictation.providers(id).firstOrNull { it.id == provider } }
+    val name = VoiceProvider.name(provider)
     var key by remember { mutableStateOf("") }
     val save: @Composable () -> Unit = {
         SheetBarButton("Save", disabled = key.isBlank()) {
-            dictation.setProvider(server, provider, key = key.trim())
+            for (id in servers) dictation.setProvider(id, provider, key = key.trim())
             navigator.pop()
         }
     }
-    SettingsScreen(VoiceProvider.name(provider), trailing = save) {
+    val footer = if (server == null) {
+        "Every server keeps it and sends your recordings to $name with it. It never comes back to this ${Platform.device}."
+    } else {
+        val kept = if (entry?.configured == true) "A key is set; a new one replaces it." else "No key is set yet."
+        "$kept ${dictation.serverName(server)} keeps it and sends your recordings to $name with it. It never comes back to this ${Platform.device}."
+    }
+    SettingsScreen(name, trailing = save) {
         SettingsList {
-            val kept = if (entry?.configured == true) "A key is set; a new one replaces it." else "No key is set yet."
-            group(
-                "key", header = "API Key",
-                footer = "$kept $serverName keeps it and sends your recordings to ${VoiceProvider.name(provider)} with it. It never comes back to this ${Platform.device}.",
-            ) {
+            group("for") { row { KeyFor(provider, servers, dictation) } }
+            group("key", header = "API Key", footer = footer) {
                 row { SettingsField("Key", key, { key = it }, monospaced = true, secure = true) }
             }
-            if (entry?.configured == true) group {
+            if (server == null || entry == null) return@SettingsList
+            if (entry.configured) group {
                 row {
                     SettingsButton("Remove Key", destructive = true) {
                         dictation.setProvider(server, provider, key = "")
@@ -399,11 +430,21 @@ internal fun VoiceProviderPage(server: String, provider: String) {
                     }
                 }
             }
-            val models = entry?.models.orEmpty()
-            if (models.isNotEmpty()) group("model", header = "Model") {
-                row { SettingsPicker("Model", models.map { it to it }, entry?.model ?: models.first()) { dictation.setProvider(server, provider, model = it) } }
+            if (entry.models.isNotEmpty()) group("model", header = "Model") {
+                row { SettingsPicker("Model", entry.models.map { it to it }, entry.model ?: entry.models.first()) { dictation.setProvider(server, provider, model = it) } }
             }
         }
+    }
+}
+
+/** What a key is for: its provider, and the servers that keep it, each behind its icon. */
+@Composable
+private fun KeyFor(provider: String, servers: List<String>, dictation: DictationModel) {
+    SettingsRow {
+        SettingsItem(
+            VoiceProvider.name(provider), null,
+            footer = { Facts { for (server in servers) Fact(dictation.serverName(server)) { MutedMark(dictation.serverSymbol(server)) } } },
+        ) { SettingsTile(VoiceProvider.symbol(provider)) }
     }
 }
 

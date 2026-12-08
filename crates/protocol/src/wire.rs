@@ -222,6 +222,9 @@ pub enum Ask {
 pub const PLAN_TOOL: &str = "ExitPlanMode";
 /// The tool call the agents ask the user questions with.
 pub const QUESTION_TOOL: &str = "AskUserQuestion";
+/// The motile tool an agent shows the user a message with before its turn ends, as text it writes
+/// before a tool call may reach the user only as a summary.
+pub const SEND_TO_USER_TOOL: &str = "mcp__motile__send_to_user";
 
 /// What the server tells an agent to have it go on with what it was doing.
 pub const CONTINUE_PROMPT: &str = "Continue where you left off.";
@@ -534,6 +537,17 @@ pub struct ToolCall {
     /// `Request::ToolCall` fetches it whole.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut: bool,
+}
+
+impl ToolCall {
+    /// The message the call shows the user, unless it is no `SEND_TO_USER_TOOL` call or failed.
+    pub fn sent_to_user(&self) -> Option<String> {
+        if self.name != SEND_TO_USER_TOOL || self.status == ToolStatus::Failed {
+            return None;
+        }
+        let input: Value = serde_json::from_str(&self.input).ok()?;
+        input["message"].as_str().map(str::to_string)
+    }
 }
 
 /// An agent the thread's agent started with a tool call, and how far it is. It can go on after

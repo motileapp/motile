@@ -71,7 +71,10 @@ sealed interface SettingsRoute {
     data object McpServerActivity : SettingsRoute
     /** The Whisper models of a machine: null for this device. */
     data class VoiceModels(val machine: String?) : SettingsRoute
-    data class VoiceProvider(val server: String, val provider: String) : SettingsRoute
+    /** A cloud provider's key on a server: null for every server that offers it. */
+    data class VoiceProvider(val server: String?, val provider: String) : SettingsRoute
+    /** A cloud provider's servers, when several offer it. */
+    data class VoiceProviderServers(val provider: String) : SettingsRoute
     /** The personal dictionary, or a project's. */
     data class VoiceWords(val projectID: String?) : SettingsRoute
 }
@@ -205,6 +208,7 @@ private fun RoutePage(route: SettingsRoute) {
         SettingsRoute.McpServerActivity -> McpServerActivityPage()
         is SettingsRoute.VoiceModels -> VoiceModelsPage(route.machine)
         is SettingsRoute.VoiceProvider -> VoiceProviderPage(route.server, route.provider)
+        is SettingsRoute.VoiceProviderServers -> VoiceProviderServersPage(route.provider)
         is SettingsRoute.VoiceWords -> VoiceWordsPage(route.projectID)
     }
 }

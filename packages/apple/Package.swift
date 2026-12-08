@@ -39,6 +39,7 @@ let package = Package(
                 .product(name: "WhisperKit", package: "argmax-oss-swift"),
             ],
             path: "Sources/MotileKit",
+            exclude: ["Shared/Platform/LICENSE-lobe-icons"],
             resources: [.copy("Fonts"), .copy("Map")]
         ),
         .testTarget(

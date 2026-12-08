@@ -1450,11 +1450,11 @@ fn present_turn<'a>(
         let open = opened.contains(&id);
         let kind = RowKind::Fold { duration_ms, stopped, open, at: items[0].created_at };
         shown.push(Cow::Owned(Row { id, item: items[work_start].id.clone(), nested: false, kind, after: None }));
-        // What the user answered stays in view, and so do the agents it started, which the user
-        // goes on to.
+        // What the user answered and what the agent sent them stay in view, and so do the agents
+        // it started, which the user goes on to.
         if !open {
-            let asked = (work_start..shown_from).filter(|&at| asks_user(&items[at]));
-            shown.extend(asked.flat_map(|at| &rendered[at]).map(Cow::Borrowed));
+            let kept = (work_start..shown_from).filter(|&at| asks_user(&items[at]) || sends_to_user(&items[at]));
+            shown.extend(kept.flat_map(|at| &rendered[at]).map(Cow::Borrowed));
             let started: Vec<usize> = (work_start..shown_from).filter(|&at| starts_agent(&items[at])).collect();
             present_agents(&started, rendered, opened, shown);
             index = shown_from;
@@ -1595,6 +1595,10 @@ fn asks_user(item: &Item) -> bool {
     matches!(&item.kind, ItemKind::Tool { call } if call.name == QUESTION_TOOL)
 }
 
+fn sends_to_user(item: &Item) -> bool {
+    matches!(&item.kind, ItemKind::Tool { call } if call.sent_to_user().is_some())
+}
+
 fn starts_agent(item: &Item) -> bool {
     matches!(&item.kind, ItemKind::Tool { call } if agents::starts_agent(call))
 }
@@ -1675,7 +1679,9 @@ fn agents_row(agents: &[&AgentRow], open: bool) -> RowKind {
 fn is_work(item: &Item) -> bool {
     match &item.kind {
         ItemKind::Tool { call } => {
-            ![PLAN_TOOL, QUESTION_TOOL].contains(&call.name.as_str()) && !agents::starts_agent(call)
+            ![PLAN_TOOL, QUESTION_TOOL].contains(&call.name.as_str())
+                && !agents::starts_agent(call)
+                && call.sent_to_user().is_none()
         }
         ItemKind::Thinking { .. } => true,
         _ => false,
@@ -1806,6 +1812,11 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         kind,
         after: None,
     };
+    if let ItemKind::Tool { call } = &item.kind
+        && let Some(message) = call.sent_to_user()
+    {
+        return render_markdown(item, &message, streaming);
+    }
     match &item.kind {
         ItemKind::User { text, by: Actor::Server { reason }, .. } => {
             let (label, icon, tone) = server_note(text, *reason);
@@ -2313,7 +2324,7 @@ fn answered(input: &Value, output: Option<&str>) -> Vec<Answered> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use motile_protocol::wire::{AgentNotice, NoticeEvent};
+    use motile_protocol::wire::{AgentNotice, NoticeEvent, SEND_TO_USER_TOOL};
 
     #[test]
     fn a_models_short_name_leaves_its_maker_out() {
@@ -3196,6 +3207,45 @@ mod tests {
             outline(&transcript),
             ["user", "fold", "Which color? · Rounded? Blue · Yes", "Blue it is.", "end folded"]
         );
+    }
+
+    #[test]
+    fn what_the_agent_sent_the_user_reads_as_a_reply_and_stays_in_view_past_the_fold() {
+        let done = ToolStatus::Succeeded;
+        let read = |id: &str, seq, path: &str| call(id, seq, "Read", serde_json::json!({"file_path": path}), done);
+        let message = "The page:\n\n![The page](/tmp/page.png)";
+        let mut sent = call("t1", 2, SEND_TO_USER_TOOL, serde_json::json!({ "message": message }), done);
+        sent.media = vec![Media {
+            id: "abc.png".into(),
+            src: "/tmp/page.png".into(),
+            video: false,
+            file: false,
+            size: 10,
+            width: Some(640),
+            height: Some(400),
+            poster: None,
+        }];
+        let mut transcript = Transcript::new("");
+        transcript.load(vec![
+            item("u", 0, said("Show me")),
+            read("t0", 1, "a.rs"),
+            sent,
+            read("t2", 3, "b.rs"),
+            read("t3", 4, "c.rs"),
+        ]);
+        let page = |transcript: &Transcript| {
+            transcript.rows().iter().any(|row| matches!(&row.kind, RowKind::Media { media, .. } if media == "abc.png"))
+        };
+        assert_eq!(outline(&transcript)[1..], ["Read a.rs", "The page:", "other", "[Read c.rs]"]);
+        assert!(page(&transcript));
+
+        transcript.upsert(assistant("a", 5, "Done."), true);
+        transcript.upsert(item("e", 6, ItemKind::TurnEnd { summary: Default::default() }), true);
+        assert_eq!(outline(&transcript), ["user", "fold", "The page:", "other", "Done.", "end folded"]);
+        assert!(page(&transcript));
+
+        let refused = call("t4", 7, SEND_TO_USER_TOOL, serde_json::json!({ "message": "" }), ToolStatus::Failed);
+        assert!(matches!(&rendered(&refused, "")[0].kind, RowKind::Tool { .. }), "a refused message is a call");
     }
 
     #[test]

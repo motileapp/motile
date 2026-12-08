@@ -76,13 +76,13 @@ fun RowScope.ServerSummary(server: Server) {
 
 /** A line of a server's facts, which wraps between them. */
 @Composable
-private fun Facts(content: @Composable () -> Unit) {
+internal fun Facts(content: @Composable () -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(factGap), verticalArrangement = Arrangement.spacedBy(lineGap)) { content() }
 }
 
 /** One fact of a server, its mark before it. */
 @Composable
-private fun Fact(text: String, help: String? = null, mark: @Composable () -> Unit) {
+internal fun Fact(text: String, help: String? = null, mark: @Composable () -> Unit) {
     val modifier = help?.let { Modifier.semantics { contentDescription = it } } ?: Modifier
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         mark()
@@ -91,6 +91,6 @@ private fun Fact(text: String, help: String? = null, mark: @Composable () -> Uni
 }
 
 @Composable
-private fun MutedMark(symbol: Symbol) {
+internal fun MutedMark(symbol: Symbol) {
     Icon(symbol, markSize, color = LocalPalette.current.mutedForeground)
 }

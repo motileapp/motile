@@ -434,6 +434,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "watch the deploy" | Stays after its turn, as Claude Code does while it monitors, and starts agents meanwhile when asked "ask agents in the background" |
 | "run greet.py" | Under supervised access, asks before each tool call |
 | "show the screenshot" | Makes an image, reads it (the Read row shows it when opened) and shows it |
+| "send the screenshot along the way" | Makes an image, sends it with `send_to_user`, runs the tests and ends with a short reply |
 | "show the logo" | Writes an SVG and shows it |
 | "show the icons" | Writes three 24-point SVG icons drawn in `currentColor`, a black one and a white one, and shows them on lines of their own |
 | "show the recording" | Shows a video with its preview image |

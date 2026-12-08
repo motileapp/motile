@@ -68,6 +68,7 @@ struct ServerSummary: View {
     private var icon: some View {
         Image(server.icon.symbol, size: .md)
             .foregroundStyle(Color.themeMutedForeground)
+            .offset(y: settingsMarkDrop)
     }
     #else
     private static let iconGap: CGFloat = 12

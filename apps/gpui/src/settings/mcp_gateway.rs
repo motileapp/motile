@@ -292,7 +292,7 @@ fn group_row(
 }
 
 /// How far a group's tools stand in, under its title past its chevron.
-const TOOL_INDENT: f32 = 24.;
+pub(super) const TOOL_INDENT: f32 = 24.;
 
 /// A tool's row, with the three things agents may do with it to pick from.
 fn tool_row(store: &Entity<Store>, mcp_server: &str, tool: &ToolRow, cx: &App) -> AnyElement {

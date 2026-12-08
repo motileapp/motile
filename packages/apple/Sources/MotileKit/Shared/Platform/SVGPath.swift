@@ -9,11 +9,13 @@ enum SVGPath {
         var current = CGPoint.zero
         var start = CGPoint.zero
         var lastControl: CGPoint?
+        var lastQuadratic: CGPoint?
         while let next = numbers.command(after: command) {
             command = next
             let relative = command.isLowercase
             let from = relative ? current : .zero
             var control: CGPoint?
+            var quadratic: CGPoint?
             switch Character(command.lowercased()) {
             case "m":
                 guard let point = numbers.point(from) else { return path }
@@ -42,6 +44,15 @@ enum SVGPath {
                 let first = lastControl.map { CGPoint(x: 2 * current.x - $0.x, y: 2 * current.y - $0.y) } ?? current
                 path.addCurve(to: end, control1: first, control2: second)
                 (current, control) = (end, second)
+            case "q":
+                guard let middle = numbers.point(from), let end = numbers.point(from) else { return path }
+                path.addQuadCurve(to: end, control: middle)
+                (current, quadratic) = (end, middle)
+            case "t":
+                guard let end = numbers.point(from) else { return path }
+                let middle = lastQuadratic.map { CGPoint(x: 2 * current.x - $0.x, y: 2 * current.y - $0.y) } ?? current
+                path.addQuadCurve(to: end, control: middle)
+                (current, quadratic) = (end, middle)
             case "a":
                 guard let rx = numbers.number(), let ry = numbers.number(), let rotation = numbers.number(),
                     let large = numbers.flag(), let sweep = numbers.flag(), let end = numbers.point(from)
@@ -55,6 +66,7 @@ enum SVGPath {
                 return path
             }
             lastControl = control
+            lastQuadratic = quadratic
         }
         return path
     }

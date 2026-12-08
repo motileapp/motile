@@ -29,6 +29,8 @@ reply made up on the spot instead:
   one that takes several, and says what it was told.
 - "plan the hello": a turn that presents a plan and, once that is approved, carries it out.
 - "show the screenshot": a turn that writes `screenshot.png` in its folder, reads it, and shows it in the reply.
+- "send the screenshot along the way": a turn that writes `screenshot.png`, sends it to the user
+  with `send_to_user`, runs the tests and ends with a short reply.
 - "show the logo": a turn that writes `logo.svg` in its folder and shows it in the reply.
 - "show the icons": a turn that writes three 24-point SVG icons drawn in `currentColor`, a black
   one and a white one, and shows them in the reply, on lines of their own.
@@ -628,6 +630,8 @@ def title_answer():
         title = "Look Over greet.py"
     if "show the screenshot" in message:
         title = "Screenshot of the Landing Page"
+    if "send the screenshot along the way" in message:
+        title = "Screenshot Along the Way"
     if "show the logo" in message:
         title = "The New Logo"
     if "show the icons" in message:
@@ -1601,6 +1605,19 @@ def show_screenshot():
     turn.done()
 
 
+def send_the_screenshot_along_the_way():
+    turn = Turn("00000000-0000-4000-8000-0000000005c8")
+    path = os.path.join(os.getcwd(), "screenshot.png")
+    with open(path, "wb") as f:
+        f.write(png(960, 600))
+    command = "npx playwright screenshot http://localhost:3000 screenshot.png"
+    turn.tool("Bash", {"command": command, "description": "Take a screenshot"}, "Saved screenshot.png", seconds=0.1)
+    call_motile(turn, "send_to_user", {"message": f"The landing page as it looks now:\n\n![The landing page]({path})"})
+    turn.tool("Bash", {"command": "npm test", "description": "Run the tests"}, "12 passed", seconds=0.1)
+    turn.text("The tests pass too.")
+    turn.done()
+
+
 LOGO = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 160">
   <defs><linearGradient id="dusk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a3d"/><stop offset="1" stop-color="#e0335a"/></linearGradient></defs>
   <rect x="8" y="8" width="144" height="144" rx="32" fill="url(#dusk)"/>
@@ -2417,6 +2434,7 @@ SCRIPTED = {
     "ask a few questions": ask_a_few_questions,
     "change the settings": change_the_settings,
     "show the screenshot": show_screenshot,
+    "send the screenshot along the way": send_the_screenshot_along_the_way,
     "show the logo": show_the_logo,
     "show the icons": show_the_icons,
     "send the report": send_the_report,
