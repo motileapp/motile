@@ -11,7 +11,7 @@ use motile_protocol::wire::{
     Agent, ChangeBatch, ChangeSet, CopyDeletion, Item, Logged, LoggedItem, OriginWatermark, Project, Thread, Tombstone,
     TombstoneKind, UsageRecord, Watermark,
 };
-use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use crate::activity::{
     ACTION_COLUMNS, CLIENT_COLUMNS, ENGAGED_COLUMNS, TURN_COLUMNS, action_record, action_values, client_record,
@@ -163,7 +163,7 @@ fn origin_watermark(connection: &Connection, origin: &str) -> rusqlite::Result<O
         .optional()
 }
 
-fn drop_copies(transaction: &Transaction, origin: &str) -> rusqlite::Result<()> {
+fn drop_copies(transaction: &Connection, origin: &str) -> rusqlite::Result<()> {
     let tables = [
         "copied_projects",
         "copied_threads",
@@ -184,14 +184,14 @@ fn drop_copies(transaction: &Transaction, origin: &str) -> rusqlite::Result<()> 
     Ok(())
 }
 
-fn drop_copied_thread(transaction: &Transaction, origin: &str, thread_id: &str) -> rusqlite::Result<()> {
+fn drop_copied_thread(transaction: &Connection, origin: &str, thread_id: &str) -> rusqlite::Result<()> {
     transaction.execute("DELETE FROM copied_threads WHERE origin = ?1 AND id = ?2", [origin, thread_id])?;
     transaction.execute("DELETE FROM copied_items WHERE origin = ?1 AND thread_id = ?2", [origin, thread_id])?;
     Ok(())
 }
 
 /// The threads of `origin` the user deleted from the copies, here or on another server.
-fn deleted_copies(transaction: &Transaction, origin: &str) -> rusqlite::Result<HashSet<String>> {
+fn deleted_copies(transaction: &Connection, origin: &str) -> rusqlite::Result<HashSet<String>> {
     let mut statement = transaction.prepare(
         "SELECT thread_id FROM copy_deletions WHERE server = ?1
          UNION SELECT thread_id FROM copied_copy_deletions WHERE server = ?1",
@@ -458,7 +458,7 @@ impl Store {
     ) -> anyhow::Result<()> {
         let set = &batch.set;
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = connection.savepoint()?;
         if own_watermark(&transaction)?.log_id == batch.log_id {
             bail!("That is this server's own log.");
         }
@@ -628,7 +628,7 @@ impl Store {
     /// deletion of each so that no copy keeps them or brings them back. Answers with their ids.
     pub fn delete_copy(&self, origin: &str, thread_id: &str) -> anyhow::Result<Vec<String>> {
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = connection.savepoint()?;
         if origin_watermark(&transaction, origin)?.is_none() {
             bail!("This server has no copy of that server's threads.");
         }
@@ -663,7 +663,7 @@ impl Store {
     /// Drops every copy of these servers' threads.
     pub fn drop_origins(&self, origins: &[String]) -> rusqlite::Result<()> {
         let mut connection = self.connection();
-        let transaction = connection.transaction()?;
+        let transaction = connection.savepoint()?;
         for origin in origins {
             drop_copies(&transaction, origin)?;
         }
