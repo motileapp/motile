@@ -311,8 +311,8 @@ fun DictationBar() {
     val working = phase != null && !recording
     val dimmed by animateFloatAsState(if (working) Opacity.Disabled.value(LocalDark.current) else 1f, tween(250), label = "dim")
     Row(
-        Modifier.fillMaxWidth().height(ControlSize.Regular.height).padding(start = 3.dp, end = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().height(ControlSize.Regular.height).padding(start = AFTER_CROSS, end = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
             DictationWave(dictation.levels, Modifier.fillMaxSize().alpha(dimmed).padding(vertical = 4.dp))
@@ -321,6 +321,9 @@ fun DictationBar() {
         Box(Modifier.alpha(dimmed)) { Elapsed(dictation.startedAt, running = recording) }
     }
 }
+
+/** The room between the cross's light and the wave, beside the cross's own margin. */
+private val AFTER_CROSS = 1.dp
 
 /** "Transcribing" over the dimmed wave, or "Cleaning up" with the way to skip it. */
 @Composable

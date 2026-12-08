@@ -311,6 +311,8 @@ struct TurningPlus: View {
 struct DictationBar: View {
     /// How long the composer's row takes to turn into this one and back.
     static let crossfade: TimeInterval = 0.2
+    /// The room between the cross's light and the wave, beside the cross's own margin.
+    static let afterCross: CGFloat = 1
 
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
@@ -319,7 +321,7 @@ struct DictationBar: View {
         let dictation = store.dictation
         let phase = dictation.phase(in: scope)
         let stopped = phase != .recording
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             DictationWave(levels: dictation.levels, lastAt: dictation.lastLevelAt, stoppedAt: dictation.stoppedAt)
                 .padding(.vertical, DictationWave.inset)
                 .opacity(.disabled, when: stopped)
@@ -349,8 +351,8 @@ struct DictationBar: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: ControlSize.regular.height)
-        .padding(.leading, 3)
-        .padding(.trailing, 4)
+        .padding(.leading, Self.afterCross)
+        .padding(.trailing, 6)
         .animation(.easeOut(duration: DictationWave.fadeOut), value: stopped)
     }
 

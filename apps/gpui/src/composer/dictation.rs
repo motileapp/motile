@@ -28,6 +28,8 @@ const WAVE_DOT: f32 = 2.;
 const WAVE_ROOM: f32 = 16.;
 /// Over how many bars at the left edge they shrink to dots.
 const WAVE_SHRINK: f32 = 3.;
+/// The room between the cross's light and the wave, beside the cross's own margin.
+const AFTER_CROSS: f32 = 1.;
 /// How long the wave takes to dim once stopped, as "Transcribing" comes in, and how far.
 const DOTS_OUT: Duration = Duration::from_millis(250);
 const DIMMED: f32 = 0.35;
@@ -310,8 +312,8 @@ pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
         .text_color(c.muted_stronger_foreground)
         .when(stopped.is_some(), |timer| timer.opacity(DIMMED))
         .child(elapsed(gone));
-    let middle = div().size_full().flex().items_center().gap(px(10.)).child(wave_room).child(timer);
-    div().h(px(ControlSize::Regular.height())).pl(px(3.)).pr(px(4.)).flex().items_center().child(middle)
+    let middle = div().size_full().flex().items_center().gap(px(8.)).child(wave_room).child(timer);
+    div().h(px(ControlSize::Regular.height())).pl(px(AFTER_CROSS)).pr(px(6.)).flex().items_center().child(middle)
 }
 
 /// "1:05", minutes and seconds.
