@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::canvas::{
     BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, GRID, GRID_ORIGIN, Gesture, HANDLE_RADIUS, Hit,
-    LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
+    LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, RETRACT, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
 };
 use super::geometry::Side;
 use super::geometry::{self, Route, ease_out};
@@ -367,9 +367,12 @@ impl Painter<'_> {
             self.dots(&route, "primary", BUSY, 1.0);
         }
         if let Some(retract) = &canvas.retract {
-            for source in retract.sources.iter().filter_map(|id| canvas.card(id)) {
-                let Some(route) = canvas.route_to_point(source, retract.end.value()) else { continue };
-                self.route(&route, &Look { opacity: 0.7, ..look.clone() });
+            let left = 1.0 - ease_out((self.time - retract.start) / RETRACT);
+            if left <= 0.0 {
+                return;
+            }
+            for route in &retract.routes {
+                self.route(&route.trimmed(0.0, left), &Look { opacity: 0.7, ..look.clone() });
             }
         }
     }

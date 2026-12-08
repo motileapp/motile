@@ -747,14 +747,10 @@ pub fn thread_status(thread: &ThreadInfo, read_only: bool, cx: &App) -> AnyEleme
             .into_any_element();
     }
     if thread.out_of_reach && thread.unfinished() {
-        return label(
-            "Off".into(),
-            c.muted_stronger_foreground,
-            super::shelves::state_ring(c.muted_foreground, cx).into_any_element(),
-        )
-        .id(SharedString::from(format!("offline-{}", thread.id)))
-        .tooltip(tooltip(crate::models::OFFLINE_DETAIL))
-        .into_any_element();
+        return label("Off".into(), c.muted_stronger_foreground, symbol("power"))
+            .id(SharedString::from(format!("offline-{}", thread.id)))
+            .tooltip(tooltip(crate::models::OFFLINE_DETAIL))
+            .into_any_element();
     }
     if let Some(waits) = thread.waits_for() {
         let (word, name) = waiting_label(waits);
