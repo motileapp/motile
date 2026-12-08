@@ -35,8 +35,8 @@ use crate::ui::agent_avatar::{AgentAvatar, state_color};
 use crate::ui::menu::Menu;
 use crate::ui::reorder::Handlers;
 use crate::ui::{
-    ActionButton, ActionMenu, GatewayMark, Highlight, KeyCaps, Reorder, Spinner, TOOLBAR_WIDTH,
-    TakesPress, Variant, beside, edges, icons,
+    ActionButton, ActionMenu, GatewayMark, Highlight, KeyCaps, Reorder, Spinner, TOOLBAR_WIDTH, TakesPress, Variant,
+    beside, edges, icons,
 };
 
 /// How far the tabs keep from the strip's ends, as far as from the top bar's top and bottom.
