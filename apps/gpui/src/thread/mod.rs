@@ -16,9 +16,9 @@ use gpui_kit::*;
 use crate::composer::Composer;
 use crate::composer::children::agent_bar;
 use crate::models::{AgentViewExt, Project};
-use crate::store::{ComposerScope, Store};
+use crate::store::{ComposerScope, PanelPage, Store};
 use crate::theme::{self, ControlSize, IconSize, Radius, TextSize, colors};
-use crate::ui::menu::{Anchor, Menu, MenuIcon, Opened};
+use crate::ui::menu::Anchor;
 use crate::ui::modal::{Answer, Confirmation, Modal, confirmation, present_sheet, presented};
 use crate::ui::{ActionButton, Highlight, TOOLBAR_WIDTH, icons, logos};
 
@@ -55,7 +55,6 @@ pub struct ThreadPane {
     drop_over: bool,
     /// How tall the composer was last drawn, which the transcript leaves room for.
     composer_height: Rc<Cell<f32>>,
-    project_menu: Anchor,
     git_menu: Anchor,
     commit_sheet: Option<Entity<crate::git::CommitSheet>>,
     find_bar: Entity<find_bar::FindBar>,
@@ -111,7 +110,6 @@ impl ThreadPane {
             covered: 0.,
             drop_over: false,
             composer_height: Rc::new(Cell::new(120.)),
-            project_menu: Anchor::default(),
             git_menu: Anchor::default(),
             commit_sheet: None,
             find_bar,
@@ -333,14 +331,8 @@ impl ThreadPane {
         let c = colors(cx);
         let store = self.store.read(cx);
         let selected = store.project(store.selected_draft().and_then(|draft| draft.project_id.as_deref())).cloned();
-        let anchor = self.project_menu.clone();
         let handle = self.store.clone();
         let (lead, name) = Project::headline(selected.as_ref());
-        let projects: Vec<(String, String, Option<String>, &'static str)> = store
-            .pickable_projects()
-            .into_iter()
-            .map(|project| (project.id.clone(), project.name.clone(), project.icon_path.clone(), project.symbol()))
-            .collect();
         div()
             .flex()
             .items_center()
@@ -366,35 +358,15 @@ impl ThreadPane {
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(anchor.track())
                             .child(logos::project_icon(selected.as_ref(), IconSize::text(HEADLINE_SIZE), cx))
                             .child(name)
                             .child(icons::symbol("chevron-down", IconSize::Md).text_color(c.muted_stronger_foreground)),
                     )
-                    .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                        cx.stop_propagation();
-                        let mut menu = Menu::new();
-                        for (id, name, icon, symbol) in &projects {
-                            let (store, id) = (handle.clone(), id.clone());
-                            let icon = match icon {
-                                Some(path) => MenuIcon::File(path.clone().into()),
-                                None => MenuIcon::Symbol((*symbol).into()),
-                            };
-                            menu = menu.icon_item(name.clone(), icon, true, None, move |_, cx| {
-                                store.update(cx, |store, cx| {
-                                    store.set_new_thread_project(Some(id.clone()), cx);
-                                    cx.notify();
-                                })
-                            });
-                        }
-                        let add = handle.clone();
-                        menu = menu.separator().item("Add Project", move |_, cx| {
-                            add.update(cx, |store, cx| {
-                                store.add_project();
-                                cx.notify();
-                            })
-                        });
-                        menu.show_under(&anchor, 4., Opened::Press, window, cx);
+                    .on_click(move |_, _, cx| {
+                        handle.update(cx, |store, cx| {
+                            store.open_panel(PanelPage::DraftProject);
+                            cx.notify();
+                        })
                     }),
             )
     }

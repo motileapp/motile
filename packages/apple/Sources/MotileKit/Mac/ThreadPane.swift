@@ -181,20 +181,8 @@ struct ThreadPane: View {
         return HStack(spacing: Self.headlineWordSpace) {
             Text(headline.lead)
                 .foregroundStyle(Color.themeForeground)
-            Menu {
-                ForEach(store.pickableProjects) { project in
-                    Button {
-                        store.setNewThreadProject(project.id)
-                    } label: {
-                        Label {
-                            Text(project.name)
-                        } icon: {
-                            Image(platform: project.menuIcon ?? .symbol(project.menuSymbol, size: .md))
-                        }
-                    }
-                }
-                Divider()
-                Button("Add Project") { store.addProject() }
+            Button {
+                store.openPanel(.draftProject)
             } label: {
                 HStack(spacing: 8) {
                     ProjectIcon(project: selected, size: Self.headlineIcon)
@@ -207,9 +195,7 @@ struct ThreadPane: View {
                 .padding(.vertical, 3)
                 .contentShape(Rectangle())
             }
-            .menuStyle(.button)
             .buttonStyle(.plain)
-            .menuIndicator(.hidden)
             .fixedSize()
             .hoverHighlight(radius: Radius.lg)
             .overlay {
