@@ -2,9 +2,8 @@
 # C that build scripts compile, which would otherwise target the SDK's own version.
 [env]
 MACOSX_DEPLOYMENT_TARGET = "14.0"
-# whisper.cpp, which dictation runs on in the servers, the GPUI app and the Android app: the bindings
-# it ships with, and code for every CPU it is built for rather than the one building it.
-# `motile_voice::whisper::supported` checks for the same instructions before it runs.
-WHISPER_DONT_GENERATE_BINDINGS = "1"
+# whisper.cpp, which dictation runs on in the servers, the GPUI app and the Android app: code for
+# every CPU it is built for rather than the one building it. `motile_voice::whisper::supported`
+# checks for the same instructions before it runs.
 GGML_NATIVE = "OFF"
 GGML_CPU_ARM_ARCH = "armv8.2-a+dotprod+fp16"

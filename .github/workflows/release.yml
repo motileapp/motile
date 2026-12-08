@@ -53,11 +53,11 @@ jobs:
         with:
           key: ${{ matrix.target }}
       # In Alpine, whose compilers are musl's own: OpenH264 and whisper.cpp are C++, and Ubuntu has no C++
-      # for musl.
+      # for musl. Alpine has no libclang, so whisper.cpp takes the bindings it ships with.
       - name: Build
         run: |
           docker run --rm -v "$PWD":/src -v "$HOME/.cargo/registry":/usr/local/cargo/registry -w /src \
-            -e OWNER="$(id -u):$(id -g)" rust:alpine sh -euc '
+            -e OWNER="$(id -u):$(id -g)" -e WHISPER_DONT_GENERATE_BINDINGS=1 rust:alpine sh -euc '
               apk add --no-cache g++ make cmake perl nasm linux-headers git
               rustup target add ${{ matrix.target }}
               cargo build --release -p motile-server -p motile-auth -p motile-gateway --target ${{ matrix.target }}
