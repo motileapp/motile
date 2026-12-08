@@ -44,14 +44,14 @@ const SWEEP: Duration = Duration::from_millis(900);
 const SWEEP_EDGE: f32 = 6.;
 
 /// The microphone, with what dictation needs over it when it is offered. While it records, the
-/// same button stops it: its microphone turns into a square, `turned` of the way. Held, it records
+/// same button stops it: its microphone turns into a square, `stops` of the way. Held, it records
 /// until it is let go, and the pointer's height says whether that sends, stops or drops what it
 /// heard.
 #[allow(clippy::too_many_arguments)]
 pub fn mic_button(
     store: &Entity<Store>,
     scope: &ComposerScope,
-    turned: f32,
+    stops: f32,
     bounds: &TriggerBounds,
     focus: &FocusHandle,
     window: &Window,
@@ -67,7 +67,7 @@ pub fn mic_button(
             .help("Downloading dictation")
             .variant(Variant::Ghost),
         _ => ActionButton::new("dictate", "")
-            .picture(mic_glyph(if state.dictation.hold.is_some() { 0. } else { turned }, c))
+            .picture(mic_glyph(stops, c))
             .help(if phase.is_some() { "Stop and write it out" } else { "Dictate" })
             .variant(if phase.is_some() { Variant::Stop } else { Variant::Ghost })
             .tint(Some(c.foreground))

@@ -27,9 +27,8 @@ struct ComposerMicButton: View {
                     help: "Downloading dictation", variant: .ghost, round: true, margin: margin
                 ) { dictation.pressed(in: scope) }
             } else {
-                let held = phase != nil && dictation.hold != nil
                 ActionButton(
-                    "", picture: AnyView(MicGlyph(stops: phase != nil && !held)),
+                    "", picture: AnyView(MicGlyph(stops: phase == .recording && dictation.hold == nil)),
                     help: phase == nil ? store.shortcuts.help("Dictate", "dictation.toggle") : "Stop and write it out",
                     variant: phase == nil ? .ghost : .stop, pending: phase == nil && dictation.need() == .preparing,
                     round: true, tint: .themeForeground, margin: margin
@@ -39,7 +38,7 @@ struct ComposerMicButton: View {
                 .disabled(phase != nil && phase != .recording)
                 .highPriorityGesture(holding)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ComposerView.space)).minY } action: { rowTop = $0 }
-                .onChange(of: touching) { touching ? dictation.micPressed(in: scope) : dictation.micReleased() }
+                .onChange(of: touching) { if !touching { dictation.micReleased() } }
                 #if os(iOS)
                 .sensoryFeedback(.selection, trigger: dictation.hold) { _, now in now != nil }
                 #endif
@@ -63,13 +62,21 @@ struct ComposerMicButton: View {
         #endif
     }
 
-    /// The press that records, held or not, and the finger's height while it is held.
+    /// The press that records, held or not, and the finger's height while it is held. The press and
+    /// the release are taken from the gesture's own events, as a quick tap can go down and up before
+    /// the view draws again; a gesture the system cancels lets go when `touching` resets.
     private var holding: some Gesture {
         let dictation = store.dictation
+        let scope = scope
         let rowTop = rowTop
         return DragGesture(minimumDistance: 0, coordinateSpace: .named(ComposerView.space))
-            .updating($touching) { _, touching, _ in touching = true }
+            .updating($touching) { _, touching, _ in
+                guard !touching else { return }
+                touching = true
+                dictation.micPressed(in: scope)
+            }
             .onChanged { drag in dictation.micMoved(to: DictationModel.holdZone(at: drag.location.y, rowTop: rowTop)) }
+            .onEnded { _ in dictation.micReleased() }
     }
 
     private var offered: Binding<Bool> {
@@ -301,14 +308,11 @@ private struct MicGlyph: View {
     var body: some View {
         ZStack {
             Image(.mic, size: micSymbolSize)
-                .scaleEffect(stops ? 0.4 : 1)
-                .opacity(stops ? 0 : 1)
+                .animation(.easeOut(duration: DictationBar.turn)) { $0.scaleEffect(stops ? 0.4 : 1).opacity(stops ? 0 : 1) }
             RoundedRectangle(cornerRadius: 2.5)
                 .frame(width: 11, height: 11)
-                .scaleEffect(stops ? 1 : 0.4)
-                .opacity(stops ? 1 : 0)
+                .animation(.easeOut(duration: DictationBar.turn)) { $0.scaleEffect(stops ? 1 : 0.4).opacity(stops ? 1 : 0) }
         }
-        .animation(.easeOut(duration: DictationBar.turn), value: stops)
     }
 }
 
@@ -347,11 +351,10 @@ struct DictationFirstGlyph: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 2.5)
                     .frame(width: 11, height: 11)
-                    .opacity(hold == .cancel ? 0 : 1)
+                    .animation(.easeOut(duration: DictationBar.turn)) { $0.opacity(hold == .cancel ? 0 : 1) }
                 Image(.x, size: micSymbolSize)
-                    .opacity(hold == .cancel ? 1 : 0)
+                    .animation(.easeOut(duration: DictationBar.turn)) { $0.opacity(hold == .cancel ? 1 : 0) }
             }
-            .animation(.easeOut(duration: DictationBar.turn), value: hold)
         } else {
             TurningPlus(turned: turned, size: plusSize)
         }
@@ -366,8 +369,7 @@ struct TurningPlus: View {
 
     var body: some View {
         Image(.plus, size: size)
-            .rotationEffect(.degrees(turned ? 45 : 0))
-            .animation(.easeOut(duration: DictationBar.turn), value: turned)
+            .animation(.easeOut(duration: DictationBar.turn)) { $0.rotationEffect(.degrees(turned ? 45 : 0)) }
     }
 }
 

@@ -131,13 +131,12 @@ fun ComposerMicButton() {
             help = "Downloading dictation", variant = ButtonVariant.Ghost, round = true, margin = margin, onClick = press,
         )
     } else {
-        val held = phase != null && dictation.hold != null
         val haptics = LocalHapticFeedback.current
         LaunchedEffect(dictation.hold) {
             if (phase != null && dictation.hold != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
         }
         ActionButton(
-            "", picture = { MicGlyph(stops = phase != null && !held) },
+            "", picture = { MicGlyph(stops = phase == DictationModel.Phase.Recording && dictation.hold == null) },
             modifier = Modifier.holding(dictation, scope, LocalComposerPlace.current),
             help = if (phase == null) store.shortcuts.help("Dictate", "dictation.toggle") else "Stop and write it out",
             variant = if (phase == null) ButtonVariant.Ghost else ButtonVariant.Stop,

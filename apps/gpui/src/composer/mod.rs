@@ -581,7 +581,9 @@ impl Composer {
     /// margins, so each takes clicks up to the next one and to the composer's edges.
     fn controls(&self, fit: SettingsFit, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
-        let dictating = self.store.read(cx).dictation_phase(&self.scope).is_some();
+        let phase = self.store.read(cx).dictation_phase(&self.scope);
+        let dictating = phase.is_some();
+        let recording = phase == Some(Phase::Recording);
         let dictates = dictating || self.store.read(cx).voice.offered();
         let turning =
             self.turned.map(|at| at.elapsed().as_secs_f32() / DICTATION_TURN.as_secs_f32()).filter(|t| *t < 1.);
@@ -592,6 +594,13 @@ impl Composer {
         let turned = if dictating { shown } else { 1. - shown };
         let hold = self.store.read(cx).dictation.hold.filter(|_| dictating);
         let scope_index = usize::from(self.scope != ComposerScope::Main);
+        let stops = crate::ui::motion::eased(
+            ("dictation-mic-stops", scope_index),
+            if recording && hold.is_none() { 1. } else { 0. },
+            DICTATION_TURN,
+            window,
+            cx,
+        );
         let crossed = crate::ui::motion::eased(
             ("dictation-held-cross", scope_index),
             if hold == Some(Hold::Cancel) { 1. } else { 0. },
@@ -683,7 +692,7 @@ impl Composer {
                         buttons.child(dictation::mic_button(
                             &self.store,
                             &self.scope,
-                            turned,
+                            stops,
                             &self.mic_bounds,
                             &self.offer_focus,
                             window,
