@@ -60,8 +60,10 @@ struct ComposerTouchControls: View {
                     .opacity(dictating ? 0 : 1)
                     .allowsHitTesting(!dictating)
                     .accessibilityHidden(dictating)
+                let hold = dictating ? store.dictation.hold : nil
                 ActionButton(
-                    "", picture: AnyView(TurningPlus(turned: dictating, size: .xl)), help: "Cancel dictation", variant: .ghost, round: true, tint: .themeForeground,
+                    "", picture: AnyView(DictationFirstGlyph(turned: dictating, hold: hold, plusSize: .xl)), help: "Cancel dictation",
+                    variant: hold?.variant ?? .ghost, round: true, tint: hold == nil ? .themeForeground : hold?.tint,
                     margin: ComposerView.margin(leading: ComposerView.edge)
                 ) {
                     store.dictation.cancel()

@@ -115,9 +115,9 @@ extension AppStore {
         case "pullRequest.copyNumber":
             guard let number = shownPullRequest?.number else { return false }
             Platform.copy("#\(number)")
-        case "dictation.toggle":
+        case "dictation.toggle", "dictation.send":
             guard settings == nil, !showsUsage, dictation.busy || dictation.available else { return false }
-            dictation.shortcutPressed(in: dictation.busy ? dictation.scope ?? typingIn : typingIn)
+            dictation.shortcutPressed(in: dictation.busy ? dictation.scope ?? typingIn : typingIn, sends: command == "dictation.send")
         case "dictation.cancel":
             guard dictation.shown else { return false }
             dictation.cancel()

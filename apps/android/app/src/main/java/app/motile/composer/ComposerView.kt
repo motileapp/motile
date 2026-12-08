@@ -24,11 +24,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
@@ -77,6 +80,13 @@ import kotlinx.coroutines.delay
  * started wait for, that it is monitoring, or why it stopped before it finished. The model, the effort and the access are in the thread's
  * settings, which the model's name opens, and the composer is one line until it is written in.
  */
+/** Where the composer is, for how far a finger holding the microphone went up: its top is 0. */
+class ComposerPlace {
+    var coordinates: LayoutCoordinates? = null
+}
+
+val LocalComposerPlace = staticCompositionLocalOf { ComposerPlace() }
+
 object ComposerView {
     val radius = Radius.xxl
 
@@ -188,22 +198,26 @@ private fun ComposerBox(model: ComposerTextModel, focus: FocusRequester, press: 
     val dictation = store.dictation
     val collapsed = !model.focused && store.draft(scope).isEmpty() && store.attachments(scope).isEmpty() && dictation.pending(scope).isEmpty()
     val listening = collapsed && dictation.phase(scope) != null
+    val place = remember { ComposerPlace() }
     Column(
         Modifier
             .fillMaxWidth()
             .composerSurface(shape, ShadowSize.Md)
+            .onGloballyPositioned { place.coordinates = it }
             .clickable(interactionSource = null, indication = null, onClick = press),
     ) {
         val thread = store.selectedThread?.takeIf { scope == ComposerScope.Main }
         if (thread != null) PutAwayBanner(thread)
         store.composerDraft(scope)?.from?.let { ContinuedThreadChip(it, Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)) }
         if (store.attachments(scope).isNotEmpty()) Attachments(scope)
-        ComposerRows(
-            collapsed,
-            micRoom = if (dictation.available) ComposerMicButton.room else 0.dp,
-            text = { ComposerTextField(model, placeholder(store, scope), focus, Modifier.alpha(if (listening) 0f else 1f)) },
-            controls = { compactness -> ComposerTouchControls(compactness) },
-        )
+        CompositionLocalProvider(LocalComposerPlace provides place) {
+            ComposerRows(
+                collapsed,
+                micRoom = if (dictation.available) ComposerMicButton.room else 0.dp,
+                text = { ComposerTextField(model, placeholder(store, scope), focus, Modifier.alpha(if (listening) 0f else 1f)) },
+                controls = { compactness -> ComposerTouchControls(compactness) },
+            )
+        }
     }
 }
 
@@ -363,6 +377,7 @@ fun ComposerSendButtons() {
     val connecting = state == Server.State.Connecting || state == Server.State.Disconnected
     val off = state == Server.State.Off
     val dictating = store.dictation.phase(scope)
+    val held = store.dictation.hold.takeIf { dictating != null }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (running && dictating == null) {
             val waits = connecting && !sends
@@ -373,7 +388,7 @@ fun ComposerSendButtons() {
             ) { store.stop(scope) }
         }
         if (sends || dictating != null) {
-            Disabled(if (dictating != null) dictating != DictationModel.Phase.Recording else !store.canSend(scope)) {
+            Disabled(if (dictating != null) dictating != DictationModel.Phase.Recording || (held ?: DictationModel.Hold.Send) != DictationModel.Hold.Send else !store.canSend(scope)) {
                 ActionButton(
                     icon = Symbol.ArrowUp, help = if (off) "Sends when ${server?.shortName ?: "the server"} is back" else "Send",
                     variant = if (connecting || off) ButtonVariant.Waiting else ButtonVariant.Primary,

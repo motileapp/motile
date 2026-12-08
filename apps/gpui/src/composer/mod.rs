@@ -31,7 +31,7 @@ use self::strips::{
     BranchPicker, StripRoom, agents_strip, context_strip, interruption_strip, monitoring_strip, waiting_strip,
 };
 use crate::models::{ComposerPickerPart, ThreadInfo, access_label, section_label};
-use crate::store::dictation::Phase;
+use crate::store::dictation::{Hold, Phase, hold_zone};
 use crate::store::{ComposerScope, Store};
 use crate::theme::{self, ControlSize, IconSize, Surface, TextSize, colors};
 use crate::ui::control::Look;
@@ -160,6 +160,8 @@ pub struct Composer {
     skills: skills::SkillTyping,
     /// The microphone, which what dictation needs opens over, and that popover's keys.
     mic_bounds: TriggerBounds,
+    /// The box's top in the window, which a held microphone's pointer is measured from.
+    box_top: Rc<Cell<f32>>,
     offer_focus: FocusHandle,
     offer_open: bool,
     /// What dictation heard after the draft, as it comes in, and where it scrolls to.
@@ -221,6 +223,7 @@ impl Composer {
             width: theme::CONTENT_WIDTH,
             skills: skills::SkillTyping::after(picked),
             mic_bounds: cx.new(|_| None),
+            box_top: Rc::default(),
             offer_focus: cx.focus_handle(),
             offer_open: false,
             pending: dictation::PendingSweep::default(),
@@ -587,15 +590,36 @@ impl Composer {
         }
         let shown = turning.map_or(1., crate::ui::ease_out);
         let turned = if dictating { shown } else { 1. - shown };
+        let hold = self.store.read(cx).dictation.hold.filter(|_| dictating);
+        let scope_index = usize::from(self.scope != ComposerScope::Main);
+        let crossed = crate::ui::motion::eased(
+            ("dictation-held-cross", scope_index),
+            if hold == Some(Hold::Cancel) { 1. } else { 0. },
+            DICTATION_TURN,
+            window,
+            cx,
+        );
         let attach = {
             let store = self.store.clone();
             let scope = self.scope.clone();
+            let variant = hold.map_or(Variant::Ghost, dictation::hold_variant);
+            let tint = match hold {
+                None => Some(c.foreground),
+                Some(Hold::Send) => Some(c.muted_foreground),
+                Some(_) => None,
+            };
+            let mut look = Look::new(variant, ControlSize::Regular);
+            look.tint = tint;
+            let picture = match hold {
+                Some(_) => dictation::held_glyph(crossed, look.foreground(false, c)).into_any_element(),
+                None => icons::symbol("plus", IconSize::Lg).rotate(45. * turned).into_any_element(),
+            };
             ActionButton::new("attach", "")
-                .picture(icons::symbol("plus", IconSize::Lg).rotate(45. * turned))
+                .picture(picture)
                 .help(if dictating { "Cancel dictation" } else { "Attach files" })
-                .variant(Variant::Ghost)
+                .variant(variant)
                 .round(true)
-                .tint(Some(c.foreground))
+                .tint(tint)
                 .surface(Surface::Composer)
                 .margin(margin(8., 1.))
                 .on_click(move |_, _, cx| match dictating {
@@ -794,7 +818,7 @@ impl Composer {
         let dictation = store.dictation_phase(&self.scope);
         let running = store.composer_runs(&self.scope) && dictation.is_none();
         let can_send = match dictation {
-            Some(phase) => phase == Phase::Recording,
+            Some(phase) => phase == Phase::Recording && store.dictation.hold.is_none_or(|hold| hold == Hold::Send),
             None => store.can_send(&self.scope),
         };
         let sends = !running || store.has_message(&self.scope);
@@ -964,6 +988,7 @@ impl Composer {
             .border_color(c.border_composer)
             .shadow(c.shadow(theme::ShadowSize::Md, theme::Opacity::Shadow))
             .on_click(move |_, window, cx| focus.update(cx, |text, cx| text.focus(window, cx)))
+            .child(self.follow_held_mic(cx))
             .child(
                 self.typing_area("typing-area", cx)
                     .flex()
@@ -989,6 +1014,54 @@ impl Composer {
             .child(self.controls(fit, window, cx))
     }
 
+    /// Measures the box, and while its microphone is held, has the window's every move and release
+    /// go to dictation, wherever the pointer is: only its height says what letting go does.
+    fn follow_held_mic(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let dictation = &self.store.read(cx).dictation;
+        let held = dictation.mic_down.is_some() && dictation.scope.as_ref() == Some(&self.scope);
+        let (measured, top) = (self.box_top.clone(), self.box_top.clone());
+        let (store, mic) = (self.store.clone(), self.mic_bounds.clone());
+        canvas(
+            move |bounds, _, _| measured.set(f32::from(bounds.top())),
+            move |_, _, window, _| {
+                if !held {
+                    return;
+                }
+                let (moved, released) = (store.clone(), store.clone());
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    let Some(button) = *mic.read(cx) else { return };
+                    let row_top = f32::from(button.top()) - top.get();
+                    let zone = hold_zone(f32::from(event.position.y) - top.get(), row_top);
+                    moved.update(cx, |store, cx| {
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            store.release_mic(cx);
+                            return cx.notify();
+                        }
+                        let before = store.dictation.hold;
+                        store.move_mic(zone);
+                        if store.dictation.hold != before {
+                            cx.notify();
+                        }
+                    });
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                        return;
+                    }
+                    released.update(cx, |store, cx| {
+                        store.release_mic(cx);
+                        cx.notify();
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
     /// While dictation has heard something, the draft with it after, in place of the text, which
     /// can't be changed meanwhile.
     fn pending_text(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -1000,7 +1073,8 @@ impl Composer {
         }
         let draft = store.draft(&self.scope);
         let c = colors(cx);
-        let (text, coming) = self.pending.text(&draft, &pending, c);
+        let struck = store.dictation.hold == Some(Hold::Cancel);
+        let (text, coming) = self.pending.text(&draft, &pending, struck, c);
         if coming {
             window.request_animation_frame();
         }

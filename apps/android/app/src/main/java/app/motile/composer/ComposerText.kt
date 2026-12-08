@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -64,6 +65,7 @@ import app.motile.LocalStore
 import app.motile.core.AppStore
 import app.motile.core.ChipKind
 import app.motile.core.ComposerScope
+import app.motile.core.DictationModel
 import app.motile.core.SkillMenuKey
 import app.motile.core.SkillPick
 import app.motile.core.SkillSpan
@@ -261,6 +263,10 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         if (heard.isEmpty()) return@OutputTransformation
         val start = length
         append(heard)
+        if (store.dictation.hold == DictationModel.Hold.Cancel) {
+            addStyle(SpanStyle(color = palette.mutedStrongerForeground, textDecoration = TextDecoration.LineThrough), start, start + heard.length)
+            return@OutputTransformation
+        }
         val muted = palette.mutedForeground
         addStyle(SpanStyle(color = muted), start, start + heard.length)
         pending.settled(heard).forEachIndexed { index, settled ->

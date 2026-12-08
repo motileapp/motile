@@ -45,6 +45,8 @@ struct ComposerTextView: UIViewRepresentable {
     var pressed = 0
     /// What dictation hears, shown after the text until it is written into it.
     var pending = ""
+    /// What dictation hears is struck through, as letting go of the microphone drops it.
+    var struck = false
 
     /// Says whether the text has the keyboard.
     func reporting(focus: Binding<Bool>) -> ComposerTextView {
@@ -104,12 +106,17 @@ struct ComposerTextView: UIViewRepresentable {
         }
         if pendingText.shown != pending {
             let colors = DictationPending.Colors(
-                working: Theme.process.resolvedColor(with: view.traitCollection), settled: Theme.mutedForeground.resolvedColor(with: view.traitCollection))
+                working: Theme.process.resolvedColor(with: view.traitCollection), settled: Theme.mutedForeground.resolvedColor(with: view.traitCollection),
+                dropped: Theme.mutedStrongerForeground.resolvedColor(with: view.traitCollection))
             pendingText.show(pending, in: view.textStorage, font: font, paragraph: Self.paragraph(for: font), colors: colors) { [weak view] in view?.setNeedsDisplay() }
             if pending.isEmpty { view.typingAttributes = typing }
             view.showPlaceholder()
             context.coordinator.measure()
             if !pending.isEmpty { view.scrollToEnd() }
+        }
+        if pendingText.struck != struck {
+            pendingText.strike(struck, in: view.textStorage)
+            view.setNeedsDisplay()
         }
         let tint = pending.isEmpty ? Theme.primary : .clear
         if view.tintColor != tint { view.tintColor = tint }

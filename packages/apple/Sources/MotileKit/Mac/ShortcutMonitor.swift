@@ -71,7 +71,7 @@ final class ShortcutMonitor {
         if event.isARepeat, !Self.repeating.contains(command) { return true }
         store.typingIn = composer?.scope ?? .main
         guard store.perform(command) else { return false }
-        if command == "dictation.toggle" {
+        if command == "dictation.toggle" || command == "dictation.send" {
             dictationKeys = (event.keyCode, event.modifierFlags.intersection([.command, .control, .option, .shift]))
         }
         return true

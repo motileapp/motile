@@ -20,6 +20,20 @@ class DictationTest {
     }
 
     @Test
+    fun aHeldMicrophoneStopsAboveTheRowAndCancelsAboveTheComposer() {
+        assertEquals(DictationModel.Hold.Send, DictationModel.holdZone(130f, rowTop = 100f))
+        assertEquals(DictationModel.Hold.Stop, DictationModel.holdZone(99f, rowTop = 100f))
+        assertEquals(DictationModel.Hold.Stop, DictationModel.holdZone(1f, rowTop = 100f))
+        assertEquals(DictationModel.Hold.Cancel, DictationModel.holdZone(-1f, rowTop = 100f))
+    }
+
+    @Test
+    fun aOneLineComposerStillHasRoomToStop() {
+        assertEquals(DictationModel.Hold.Stop, DictationModel.holdZone(-30f, rowTop = 0f))
+        assertEquals(DictationModel.Hold.Cancel, DictationModel.holdZone(-45f, rowTop = 0f))
+    }
+
+    @Test
     fun theRecordingsLengthReadsAsMinutesAndSeconds() {
         assertEquals("0:00", DictationModel.elapsed(400))
         assertEquals("0:07", DictationModel.elapsed(7_999))

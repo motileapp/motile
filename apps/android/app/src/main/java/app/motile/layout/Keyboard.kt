@@ -98,16 +98,16 @@ fun AppStore.handleShortcut(event: KeyEvent): Boolean {
     val command = shortcuts.command(
         names, command = event.isMetaPressed, control = event.isCtrlPressed, option = event.isAltPressed, shift = event.isShiftPressed, context = context,
     ) ?: return false
-    if (command == "dictation.toggle") return dictationPressed(event)
+    if (command == "dictation.toggle" || command == "dictation.send") return dictationPressed(event, sends = command == "dictation.send")
     return perform(command)
 }
 
-/** The dictation shortcut went down, in the composer that last had the keys; held, its release may stop it. */
-private fun AppStore.dictationPressed(event: KeyEvent): Boolean {
+/** A dictation shortcut went down, in the composer that last had the keys; held, its release may stop it, and `sends` sends it. */
+private fun AppStore.dictationPressed(event: KeyEvent, sends: Boolean): Boolean {
     if (event.nativeKeyEvent.repeatCount > 0) return true
     if (!dictation.available && !dictation.busy) return false
     dictationKey = event.key
-    dictation.shortcutPressed(KeyboardFocus.composerScope)
+    dictation.shortcutPressed(KeyboardFocus.composerScope, sends)
     return true
 }
 
