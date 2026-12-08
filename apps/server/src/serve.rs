@@ -49,7 +49,8 @@ const EXPIRED: &str = "How this ended isn't known: it was sent long ago, or your
 /// How long a request sent again waits for the one that runs with its id.
 const ONCE_WAITS: Duration = Duration::from_secs(120);
 const ONCE_POLL: Duration = Duration::from_millis(100);
-const LINK_REPLY_ARRIVES_WITHIN: Duration = Duration::from_secs(1);
+/// How long an update waits for a reply it holds up to reach the other side.
+const REPLY_ARRIVES_WITHIN: Duration = Duration::from_secs(1);
 /// A request that takes longer than this to answer is logged.
 const SLOW_REQUEST: Duration = Duration::from_secs(10);
 
@@ -724,7 +725,7 @@ async fn answer_link(hub: Arc<Hub>, server: &str, mut send: SendStream, mut recv
     write_frame(&mut send, &reply).await?;
     send.finish()?;
     // An update waits until the reply arrived, so that what it answers isn't sent again.
-    let _ = tokio::time::timeout(LINK_REPLY_ARRIVES_WITHIN, send.stopped()).await;
+    let _ = tokio::time::timeout(REPLY_ARRIVES_WITHIN, send.stopped()).await;
     Ok(())
 }
 
@@ -1011,6 +1012,7 @@ async fn git_run(mut send: SendStream, hub: Arc<Hub>, project_id: String, run: G
     let reply = done.unwrap_or_else(|error| Message::Error { message: error_text(&error) });
     write_frame(&mut send, &reply).await?;
     send.finish()?;
+    let _ = tokio::time::timeout(REPLY_ARRIVES_WITHIN, send.stopped()).await;
     Ok(())
 }
 

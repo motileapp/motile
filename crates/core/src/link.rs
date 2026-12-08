@@ -289,10 +289,11 @@ impl Link {
         }
     }
 
-    /// Stops saying a server dialed again quietly is connected, unless its welcome came meanwhile.
+    /// Stops saying a server dialed again quietly is connected, unless its welcome came meanwhile,
+    /// readable or not.
     fn end_quiet(&self) {
         let mut inner = self.lock();
-        if !std::mem::take(&mut inner.redialing_quietly) {
+        if !std::mem::take(&mut inner.redialing_quietly) || inner.status.state.is_outdated() {
             return;
         }
         inner.status = Status { state: State::Connecting, ..Status::default() };
