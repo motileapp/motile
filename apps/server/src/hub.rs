@@ -4080,7 +4080,6 @@ impl Hub {
     /// Carries the action out in the project's folder, or in the worktree of the run's thread,
     /// telling `started` each stage as it starts, and answers with what it did.
     pub async fn git_run(&self, project_id: &str, run: GitRun, started: impl Fn(GitStage)) -> anyhow::Result<Message> {
-        let _work = cutover::work("a git run").await;
         let path = self.git_folder(project_id, run.thread_id.as_deref()).await?;
         let done = self.git_stages(project_id, &path, &run, started).await;
         self.set_git_stage(run.thread_id.as_deref(), None).await;

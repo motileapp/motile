@@ -996,16 +996,19 @@ async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf, takes_over: bool) {
 /// the client has gone.
 async fn git_run(mut send: SendStream, hub: Arc<Hub>, project_id: String, run: GitRun) -> anyhow::Result<()> {
     let (stages, mut started) = tokio::sync::mpsc::unbounded_channel();
+    // Until the client has its answer, so that an update doesn't cut it off from what was done.
+    let work = cutover::work("a git run").await;
     let running = tokio::spawn(async move {
         let report = |stage| {
             let _ = stages.send(stage);
         };
-        hub.git_run(&project_id, run, report).await
+        (hub.git_run(&project_id, run, report).await, work)
     });
     while let Some(stage) = started.recv().await {
         let _ = write_frame(&mut send, &Message::GitProgress { stage }).await;
     }
-    let reply = running.await?.unwrap_or_else(|error| Message::Error { message: error_text(&error) });
+    let (done, _work) = running.await?;
+    let reply = done.unwrap_or_else(|error| Message::Error { message: error_text(&error) });
     write_frame(&mut send, &reply).await?;
     send.finish()?;
     Ok(())

@@ -289,6 +289,17 @@ impl Link {
         }
     }
 
+    /// Stops saying a server dialed again quietly is connected, unless its welcome came meanwhile.
+    fn end_quiet(&self) {
+        let mut inner = self.lock();
+        if !std::mem::take(&mut inner.redialing_quietly) {
+            return;
+        }
+        inner.status = Status { state: State::Connecting, ..Status::default() };
+        tracing::info!(server = self.server_id, "the server restarts for longer than it should");
+        self.emit(LinkEvent::Status(inner.status.clone()));
+    }
+
     pub fn status(&self) -> Status {
         self.lock().status.clone()
     }
@@ -530,10 +541,7 @@ impl Link {
         let quiet_ends = async {
             if let Some(until) = quiet_until {
                 tokio::time::sleep_until(until.into()).await;
-                if !settled() {
-                    self.lock().redialing_quietly = false;
-                    self.update_status(|status| *status = Status { state: State::Connecting, ..Status::default() });
-                }
+                self.end_quiet();
             }
             std::future::pending::<()>().await
         };
