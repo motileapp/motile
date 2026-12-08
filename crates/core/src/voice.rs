@@ -131,12 +131,14 @@ impl Settings {
 }
 
 /// The models of this device: Whisper for whisper.cpp, or on Apple's systems the WhisperKit model
-/// the client runs itself.
+/// the client runs itself. Windows on ARM runs none.
 pub fn device_models(data_dir: &Path) -> Arc<Models> {
     let dir = data_dir.join("voice");
     #[cfg(target_vendor = "apple")]
     return Models::new(std::slice::from_ref(&catalog::WHISPERKIT_TURBO), dir, None, true);
-    #[cfg(not(target_vendor = "apple"))]
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    return Models::new(catalog::GGML_MODELS, dir, None, false);
+    #[cfg(not(any(target_vendor = "apple", all(windows, target_arch = "aarch64"))))]
     {
         let engine: Arc<dyn motile_voice::Transcriber> = Arc::new(motile_voice::whisper::Whisper::default());
         Models::new(catalog::GGML_MODELS, dir, Some(engine), motile_voice::whisper::supported())
