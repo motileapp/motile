@@ -18,7 +18,7 @@ use tokio::sync::Mutex;
 
 use crate::access::Access;
 
-const DIAL_WITHIN: Duration = Duration::from_secs(20);
+const DIAL_WITHIN: Duration = Duration::from_secs(10);
 /// As long as the longest a tool call over a link waits, a little longer than the agent's own.
 const ANSWER_WITHIN: Duration = Duration::from_secs(crate::mcp::TOOL_TIMEOUT_SECS);
 /// How long a server has to answer whether it is there.

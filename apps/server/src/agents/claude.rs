@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use motile_protocol::wire::{
@@ -784,14 +784,26 @@ pub fn started_agents(calls: &[Item]) -> Vec<StartedAgent> {
 
 /// What the session had spent when its last process ended, which a process that resumes or forks
 /// it counts on from. Claude Code keeps it in the session's file as its last `cost-state`.
-pub fn spent_before(sessions_folder: &Path, session_id: &str) -> Vec<ModelUsage> {
-    let Ok(projects) = std::fs::read_dir(sessions_folder.join("projects")) else { return vec![] };
-    let file_name = format!("{session_id}.jsonl");
-    let path = projects.flatten().map(|project| project.path().join(&file_name)).find(|path| path.is_file());
-    let Some(mut file) = path.and_then(|path| File::open(path).ok()) else { return vec![] };
+pub fn spent_before(sessions_folder: &Path, cwd: &str, session_id: &str) -> Vec<ModelUsage> {
+    let Some(path) = session_file(sessions_folder, cwd, session_id) else { return vec![] };
+    let Ok(mut file) = File::open(path) else { return vec![] };
     let Ok(Some(line)) = last_line_with(&mut file, COST_STATE, 1 << 20) else { return vec![] };
     let Ok(state) = serde_json::from_slice::<Value>(&line) else { return vec![] };
     model_usage(&state["modelUsage"])
+}
+
+/// The session's file, looked for in the folder Claude Code keeps `cwd`'s sessions in before every
+/// other: a session can have moved, and a long folder's name is shortened.
+fn session_file(sessions_folder: &Path, cwd: &str, session_id: &str) -> Option<PathBuf> {
+    let projects = sessions_folder.join("projects");
+    let file_name = format!("{session_id}.jsonl");
+    let folder: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let usual = projects.join(folder).join(&file_name);
+    if usual.is_file() {
+        return Some(usual);
+    }
+    let listed = std::fs::read_dir(projects).ok()?;
+    listed.flatten().map(|project| project.path().join(&file_name)).find(|path| path.is_file())
 }
 
 const COST_STATE: &[u8] = br#""type":"cost-state""#;
@@ -954,8 +966,9 @@ mod tests {
         let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
         std::fs::write(project.join("s1.jsonl"), &text).unwrap();
 
-        assert_eq!(spent_before(folder.path(), "s1"), vec![opus(100, 900_000, 2786.5)]);
-        assert_eq!(spent_before(folder.path(), "s2"), vec![]);
+        assert_eq!(spent_before(folder.path(), "/srv/api", "s1"), vec![opus(100, 900_000, 2786.5)]);
+        assert_eq!(spent_before(folder.path(), "/srv/moved", "s1"), vec![opus(100, 900_000, 2786.5)]);
+        assert_eq!(spent_before(folder.path(), "/srv/api", "s2"), vec![]);
         let mut file = File::open(project.join("s1.jsonl")).unwrap();
         for chunk in [7, 64, 1 << 20] {
             let line = last_line_with(&mut file, COST_STATE, chunk).unwrap().unwrap();

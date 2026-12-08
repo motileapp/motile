@@ -43,9 +43,14 @@ const RTT_REFRESH: Duration = Duration::from_secs(5);
 /// How long to wait before asking again a server that turned this device away.
 const REFUSED_RETRY: Duration = Duration::from_secs(10);
 /// A dial that takes longer than this is given up and started again.
-const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
-/// A connection whose server hasn't sent its thread list by then is given up and dialed again.
-const WELCOME_TIMEOUT: Duration = Duration::from_secs(20);
+const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
+/// A connection whose server hasn't sent its thread list by then is checked, and given up and
+/// dialed again unless the server still answers.
+const WELCOME_TIMEOUT: Duration = if cfg!(test) { Duration::from_secs(3) } else { Duration::from_secs(20) };
+/// How often a server that answers but hasn't sent its thread list yet is checked again.
+const WELCOME_RECHECK: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(5) };
+/// How long a server that answers is waited for at most, in case its list can never come.
+const WELCOME_LIMIT: Duration = if cfg!(test) { Duration::from_secs(12) } else { Duration::from_secs(120) };
 /// How long a request made while the link dials again waits for the connection.
 const RECONNECT_WAIT: Duration = Duration::from_secs(15);
 /// How many times a file is sent from its start when the connection is lost on the way.
@@ -482,27 +487,52 @@ impl Link {
             Err(_) => return Closed { refused: false, reason: "Your server didn't answer in time.".to_string() },
         };
         self.attach(&connection);
+        // While it dials again quietly the link still says it is connected until a welcome.
+        let settled = || {
+            let inner = self.lock();
+            let state = inner.status.state;
+            (state == State::Connected && !(quick && inner.redialing_quietly)) || state.is_outdated()
+        };
         let welcomed = async {
+            let deadline = tokio::time::Instant::now() + WELCOME_LIMIT;
             tokio::time::sleep(WELCOME_TIMEOUT).await;
-            // While it dials again quietly the link still says it is connected until a welcome.
-            let welcomed = {
-                let inner = self.lock();
-                let state = inner.status.state;
-                (state == State::Connected && !(quick && inner.redialing_quietly)) || state.is_outdated()
-            };
-            if welcomed {
-                std::future::pending::<()>().await;
+            loop {
+                if settled() {
+                    std::future::pending::<()>().await;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return "Your server didn't send its threads in time.".to_string();
+                }
+                // A server that still answers is only slow to send it, and dialing again would ask
+                // it for the list again. A server from before `Ping` ends the check's stream, which
+                // counts as an answer.
+                let pinged = tokio::time::timeout_at(deadline, connection.ping(PING_WITHIN)).await;
+                if settled() {
+                    std::future::pending::<()>().await;
+                }
+                match pinged {
+                    Err(_) => return "Your server didn't send its threads in time.".to_string(),
+                    Ok(Err(error)) => return format!("Your server stopped answering: {error}."),
+                    Ok(Ok(())) => {}
+                }
+                tokio::time::sleep_until((tokio::time::Instant::now() + WELCOME_RECHECK).min(deadline)).await;
             }
         };
         let checked = async {
             loop {
                 tokio::time::sleep(CHECK_EVERY).await;
-                self.check(&connection).await;
+                // Until the threads come, the wait for them checks the connection.
+                if settled() {
+                    self.check(&connection).await;
+                }
             }
         };
         tokio::select! {
             closed = connection.closed() => closed,
-            () = welcomed => Closed { refused: false, reason: "Your server didn't send its threads in time.".to_string() },
+            reason = welcomed => {
+                tracing::warn!(server = self.server_id, reason, "gave up a connection");
+                Closed { refused: false, reason }
+            }
             () = self.give_up.notified() => {
                 let reason = self.lock().given_up.take().unwrap_or_default();
                 Closed { refused: false, reason }
@@ -1330,6 +1360,99 @@ mod tests {
         (endpoint, address)
     }
 
+    /// A server that answers every check at once but sends its threads only `after`, as one
+    /// that is busy does.
+    async fn server_slow_to_welcome(after: Duration) -> (Endpoint, ServerAddr) {
+        let endpoint =
+            Endpoint::builder(iroh::endpoint::presets::Minimal).alpns(vec![ALPN.to_vec()]).bind().await.unwrap();
+        let accepting = endpoint.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = accepting.accept().await {
+                let Ok(connection) = incoming.await else { continue };
+                tokio::spawn(async move {
+                    while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                        tokio::spawn(async move {
+                            let Ok(Some(request)) = motile_protocol::frame::read_frame::<_, Request>(&mut recv).await
+                            else {
+                                return;
+                            };
+                            let answer = match request {
+                                Request::Subscribe => {
+                                    tokio::time::sleep(after).await;
+                                    let server = serde_json::json!({
+                                        "version": "1.0.0", "protocol": PING_PROTOCOL, "hostname": "studio",
+                                        "home": "/", "agents": [], "models": [],
+                                    });
+                                    let server = serde_json::from_value(server).unwrap();
+                                    Message::Welcome { server, threads: Vec::new(), projects: Vec::new() }
+                                }
+                                Request::Ping => Message::Pong,
+                                _ => return std::future::pending().await,
+                            };
+                            let _ = motile_protocol::frame::write_frame(&mut send, &answer).await;
+                            std::future::pending::<()>().await;
+                        });
+                    }
+                });
+            }
+        });
+        let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+        let address = format!("{}@127.0.0.1:{port}", endpoint.id()).parse().unwrap();
+        (endpoint, address)
+    }
+
+    #[tokio::test]
+    async fn a_server_that_answers_checks_is_waited_for_until_it_sends_its_threads() {
+        let after = WELCOME_TIMEOUT + WELCOME_RECHECK * 2;
+        let (_server, address) = server_slow_to_welcome(after).await;
+        let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
+        let (events, mut heard) = mpsc::unbounded_channel();
+        let link = Link::connect(endpoint, address, Away::new(), events, false);
+
+        let settled = tokio::time::timeout(after + Duration::from_secs(10), async {
+            while let Some((_, event)) = heard.recv().await {
+                if let LinkEvent::Status(status) = event
+                    && status.state != State::Connecting
+                {
+                    return status;
+                }
+            }
+            panic!("the link stopped");
+        })
+        .await
+        .expect("the threads never came");
+
+        assert_eq!(settled.state, State::Connected, "{:?}", settled.error);
+        link.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_server_that_answers_checks_but_never_sends_its_threads_is_given_up_at_last() {
+        let (_server, address) = server_slow_to_welcome(Duration::from_secs(3600)).await;
+        let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
+        let (events, mut heard) = mpsc::unbounded_channel();
+        let started = tokio::time::Instant::now();
+        let link = Link::connect(endpoint, address, Away::new(), events, false);
+
+        let settled = tokio::time::timeout(WELCOME_LIMIT + Duration::from_secs(10), async {
+            while let Some((_, event)) = heard.recv().await {
+                if let LinkEvent::Status(status) = event
+                    && status.state != State::Connecting
+                {
+                    return status;
+                }
+            }
+            panic!("the link stopped");
+        })
+        .await
+        .expect("the link waited for the threads forever");
+
+        assert!(started.elapsed() >= WELCOME_LIMIT, "gave up after {:?}", started.elapsed());
+        assert_eq!(settled.state, State::Disconnected);
+        assert_eq!(settled.error.as_deref(), Some("Your server didn't send its threads in time."));
+        link.shutdown();
+    }
+
     #[tokio::test]
     async fn a_message_whose_answer_never_comes_is_given_up_to_be_sent_again() {
         let (_server, address) = server_that_loses_an_answer().await;
@@ -1558,7 +1681,7 @@ mod tests {
         .await
         .expect("the link waited for the threads forever");
 
-        assert_eq!(given_up.error.as_deref(), Some("Your server didn't send its threads in time."));
+        assert_eq!(given_up.error.as_deref(), Some("Your server stopped answering: a check got no answer within 5s."));
         link.shutdown();
     }
 

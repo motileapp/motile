@@ -319,6 +319,8 @@ struct Slot {
     started_by: Option<String>,
     /// The server that thread is on, when it is another one.
     started_on: Option<String>,
+    /// The thread as the clients were last told, for a list that doesn't wait while it works.
+    announced: Arc<std::sync::Mutex<Thread>>,
 }
 
 impl Slot {
@@ -326,7 +328,12 @@ impl Slot {
         let parent = live.stored.thread.parent.clone();
         let started_by = live.stored.started_by.clone();
         let started_on = live.stored.started_on.clone();
-        Self { live: Arc::new(Mutex::new(live)), parent, started_by, started_on }
+        let announced = Arc::new(std::sync::Mutex::new(live.stored.thread.clone()));
+        Self { live: Arc::new(Mutex::new(live)), parent, started_by, started_on, announced }
+    }
+
+    fn announced(&self) -> std::sync::MutexGuard<'_, Thread> {
+        self.announced.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -350,6 +357,7 @@ struct ListedSkills {
     accounts: Vec<AccountSkills>,
 }
 
+#[derive(Clone)]
 struct ThreadWorktree {
     project_id: String,
     path: String,
@@ -847,14 +855,24 @@ impl Hub {
             true => self.signed_out_usual().await,
             false => vec![],
         };
-        let mut threads = self.every_thread().await;
-        for live in threads.iter_mut() {
-            self.send_mcp_setup(live);
-        }
+        self.send_mcp_setups().await;
+        let offer = |accounts: Vec<AgentAccount>| {
+            let offered = agent_accounts::with_gateway(accounts, has_gateway.then_some((way.folder.as_path(), &pool)));
+            agent_accounts::without_signed_out_usual(offered, &signed_out)
+        };
         let accounts = self.agent_accounts();
-        let offered =
-            agent_accounts::with_gateway(accounts.clone(), has_gateway.then_some((way.folder.as_path(), &pool)));
-        let offered = agent_accounts::without_signed_out_usual(offered, &signed_out);
+        if offer(accounts.clone()) == accounts {
+            match listed_others {
+                true => self.refresh_limits(),
+                false => self.keep_pinned_limits(&accounts, &pool).await,
+            }
+            return Ok(());
+        }
+        // Every thread is held while the accounts change, and they are read again under it, as
+        // another change may have come first.
+        let mut threads = self.every_thread().await;
+        let accounts = self.agent_accounts();
+        let offered = offer(accounts.clone());
         if offered == accounts {
             drop(threads);
             match listed_others {
@@ -1724,7 +1742,13 @@ impl Hub {
 
     pub async fn subscribe(&self) -> ListSubscription {
         let updates = self.list_updates.subscribe();
-        let mut list: Vec<Thread> = self.each_thread(|live| Some(live.stored.thread.clone())).await;
+        // A thread that is busy is listed as last announced, which the updates go on from.
+        let slots: Vec<Slot> = self.lock_threads().values().cloned().collect();
+        let listed = slots.iter().filter_map(|slot| match slot.live.try_lock() {
+            Ok(live) => (!live.deleted).then(|| live.stored.thread.clone()),
+            Err(_) => Some(slot.announced().clone()),
+        });
+        let mut list: Vec<Thread> = listed.collect();
         list.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
         ListSubscription {
             first: Message::Welcome {
@@ -1804,11 +1828,16 @@ impl Hub {
         if message_id.as_deref().is_some_and(|id| uuid::Uuid::parse_str(id).is_err()) {
             bail!("The message's id isn't a UUID. Update the client and try again.");
         }
-        if let (Some(thread_id), Some(message_id)) = (&thread_id, &message_id)
-            && let Some(live) = self.live(thread_id).await
+        // A retry of a new thread's first send is told before its attachments are copied again.
+        let retried = match (&thread_id, &new_thread, &message_id) {
+            (None, Some(NewThread { id: Some(id), .. }), Some(_)) => Some(self.free_thread_id(id)?),
+            _ => None,
+        };
+        if let (Some(known), Some(message_id)) = (thread_id.as_ref().or(retried.as_ref()), &message_id)
+            && let Some(live) = self.live(known).await
             && self.has_message(&live, message_id)?
         {
-            return Ok(thread_id.clone());
+            return Ok(known.clone());
         }
         if self.closing.load(Ordering::SeqCst) {
             bail!("Your server is restarting. Send it again once it is back.");
@@ -1823,14 +1852,26 @@ impl Hub {
         if !motile_protocol::skills::mentions(&text).is_empty() {
             self.list_skills_now(thread_id.as_deref(), new_thread.as_ref()).await;
         }
+        // Copied before a thread is made or held: a video takes a while. A copy no message keeps
+        // is swept.
+        let captured = match attachments.is_empty() {
+            true => Vec::new(),
+            false => {
+                let (media, attached) = (self.media.clone(), attachments.clone());
+                tokio::task::spawn_blocking(move || media.capture_attached(&attached)).await?
+            }
+        };
         let (thread_id, is_new) = match (thread_id, new_thread) {
             (Some(thread_id), _) => (thread_id, false),
-            (None, Some(mut new_thread)) => {
-                // The client sends again what it can't tell reached the server.
+            (None, Some(mut new_thread)) => 'made: {
+                // The client sends again what it can't tell reached the server. A thread made
+                // already goes on as any other, so that whichever send gets there first keeps the
+                // message, once.
                 if let Some(id) = &new_thread.id {
                     let id = self.free_thread_id(id)?;
-                    if self.thread(&id).await.is_some() {
-                        return Ok(id);
+                    if self.slot(&id).is_some() {
+                        let Some(_) = message_id else { return Ok(id) };
+                        break 'made (id, true);
                     }
                     new_thread.id = Some(id);
                 }
@@ -1858,17 +1899,39 @@ impl Hub {
                     stored.thread.title = copied.title.clone();
                     stored.title_source = TitleSource::Generated;
                 }
-                self.store.save_thread(&stored)?;
                 let thread_id = stored.thread.id.clone();
+                // Made under the projects' lock, so that a project removed meanwhile gets no thread
+                // and a copy of this send made at the same time doesn't replace it.
+                let projects = self.projects.lock().await;
+                if self.slot(&thread_id).is_some() {
+                    let Some(_) = message_id else { return Ok(thread_id) };
+                    break 'made (thread_id, true);
+                }
+                if !projects.iter().any(|kept| kept.id == stored.thread.project_id) {
+                    bail!("That project is no longer on your server.");
+                }
+                self.store.save_thread(&stored)?;
                 if let Some((thread_id, worktree)) = thread_worktree(&stored) {
                     self.lock_worktrees().insert(thread_id, worktree);
                 }
                 let mut live = Live::new(stored, self.media.clone());
-                if let Some((_, items)) = from {
-                    live.take_history(&self.store, items)?;
-                }
                 live.fork_from = side_chat.and_then(|start| start.fork_from);
-                self.add_thread(live);
+                let slot = Slot::new(live);
+                // Held until its history is copied, which needn't hold up the projects.
+                let mut held = slot.live.clone().lock_owned().await;
+                self.lock_threads().insert(thread_id.clone(), slot);
+                drop(projects);
+                if let Some((_, items)) = from
+                    && let Err(error) = held.take_history(&self.store, items)
+                {
+                    // Taken back, so that a retry copies the history whole.
+                    held.deleted = true;
+                    let mut threads = self.lock_threads();
+                    threads.remove(&thread_id);
+                    let _ = self.list_updates.send(Message::ThreadDeleted { thread_id: thread_id.clone() });
+                    drop(threads);
+                    return Err(error);
+                }
                 (thread_id, true)
             }
             (None, None) => bail!("No thread was given."),
@@ -1878,6 +1941,7 @@ impl Hub {
         if let Some(message_id) = &message_id
             && self.has_message(&live, message_id)?
         {
+            self.forget_media(&captured);
             return Ok(thread_id);
         }
         if compacts && self.saved_session(&live.stored.thread)?.is_none() {
@@ -1889,7 +1953,7 @@ impl Hub {
         live.stored.thread.interruption = None;
         let message = Queued {
             id: message_id.unwrap_or_else(new_id),
-            media: self.keep_attached(&thread_id, &attachments)?,
+            media: self.keep_attached(&thread_id, &attachments, captured)?,
             skills: self.mentioned_skills(&live.stored.thread, &text),
             programs: ui::states(&self.store.programs_changed(&thread_id)?),
             text: text.clone(),
@@ -1967,12 +2031,11 @@ impl Hub {
         Ok(images)
     }
 
-    /// Notes that the thread has the files, and copies the images and videos among them.
-    fn keep_attached(&self, thread_id: &str, attachments: &[String]) -> anyhow::Result<Vec<Media>> {
+    /// Notes that the thread has the files, and the copies of the images and videos among them.
+    fn keep_attached(&self, thread_id: &str, attachments: &[String], media: Vec<Media>) -> anyhow::Result<Vec<Media>> {
         for path in attachments {
             self.store.save_attachment(thread_id, path)?;
         }
-        let media = self.media.capture_attached(attachments);
         for id in media.iter().flat_map(|media| std::iter::once(&media.id).chain(&media.poster)) {
             self.store.save_media(thread_id, id)?;
         }
@@ -2078,11 +2141,11 @@ impl Hub {
         attachments: &[String],
         folder: Option<String>,
     ) -> anyhow::Result<StoredThread> {
-        let projects = self.projects.lock().await;
-        let project = projects
-            .iter()
-            .find(|project| project.id == new_thread.project_id)
-            .context("That project is no longer on your server.")?;
+        let project = {
+            let projects = self.projects.lock().await;
+            let project = projects.iter().find(|project| project.id == new_thread.project_id);
+            project.context("That project is no longer on your server.")?.clone()
+        };
         let account = match &new_thread.agent_account {
             Some(id) => {
                 self.agent_accounts().into_iter().find(|account| &account.id == id && account.agent == new_thread.agent)
@@ -2092,7 +2155,7 @@ impl Hub {
         let account = account.context("That account is no longer on your server.")?;
         let created_at = now();
         let id = new_thread.id.clone().unwrap_or_else(new_id);
-        let no_project = self.is_no_project(project);
+        let no_project = self.is_no_project(&project);
         let worktree = match new_thread.worktree {
             Some(_) if no_project => bail!("A thread without a project can't have a worktree."),
             // A repository without a commit has nothing for a worktree to start from, so the thread
@@ -2154,6 +2217,9 @@ impl Hub {
             dialogs: Vec::new(),
             rev: 0,
         };
+        if !self.projects.lock().await.iter().any(|kept| kept.id == thread.project_id) {
+            bail!("That project is no longer on your server.");
+        }
         let title_source = TitleSource::Placeholder;
         Ok(StoredThread {
             thread,
@@ -3952,15 +4018,24 @@ impl Hub {
         found: &PullRequest,
         wanted: impl Fn(&PullRequest, &Thread) -> bool,
     ) {
-        let chosen: Vec<String> = self
-            .each_thread(|live| {
-                let thread = &live.stored.thread;
-                let own = thread.pull_request.as_ref().filter(|_| thread.cwd == folder)?;
-                wanted(own, thread).then(|| thread.id.clone())
+        let chosen = |thread: &Thread| {
+            let own = thread.pull_request.as_ref().filter(|_| thread.cwd == folder);
+            own.is_some_and(|own| wanted(own, thread))
+        };
+        // Picked from what was announced, as this runs with every read of the folder and a busy
+        // thread would hold it up, then made sure of under each one's lock.
+        let picked: Vec<String> = self
+            .lock_threads()
+            .values()
+            .filter_map(|slot| {
+                let thread = slot.announced();
+                chosen(&thread).then(|| thread.id.clone())
             })
-            .await;
-        for thread_id in chosen {
-            self.set_pull_request(Some(&thread_id), found.clone()).await;
+            .collect();
+        for thread_id in picked {
+            if self.thread(&thread_id).await.is_some_and(|thread| chosen(&thread)) {
+                self.set_pull_request(Some(&thread_id), found.clone()).await;
+            }
         }
     }
 
@@ -4210,11 +4285,13 @@ impl Hub {
     }
 
     fn projects_of(&self, stored: &[StoredProject]) -> Vec<Project> {
-        let git = self.lock_git();
-        let status = |path: &str| git.get(path).map(|read| read.status.clone());
-        let worktrees = self.lock_worktrees();
+        // Copied out, so that the files below are read without holding up whoever reads git.
+        let git: HashMap<String, GitStatus> =
+            self.lock_git().iter().map(|(path, read)| (path.clone(), read.status.clone())).collect();
+        let status = |path: &str| git.get(path).cloned();
+        let worktrees: Vec<ThreadWorktree> = self.lock_worktrees().values().cloned().collect();
         let worktrees_of = |project_id: &str| {
-            let own = worktrees.values().filter(|own| own.project_id == project_id);
+            let own = worktrees.iter().filter(|own| own.project_id == project_id);
             let mut list: Vec<Worktree> = own
                 .map(|own| Worktree {
                     path: own.path.clone(),
@@ -4532,6 +4609,9 @@ impl Hub {
     }
 
     fn announce(&self, thread: &Thread) {
+        if let Some(slot) = self.slot(&thread.id) {
+            *slot.announced() = thread.clone();
+        }
         let _ = self.list_updates.send(Message::ThreadUpsert { thread: thread.clone() });
         if thread.started_from().is_some() {
             self.child_changed(thread.id.clone());
@@ -4664,7 +4744,7 @@ impl Hub {
         };
         let (spent_before, started) = match (agent, turn.session_id) {
             (Agent::Claude, Some(session_id)) => (
-                claude::spent_before(Path::new(&continuation.folder), session_id),
+                claude::spent_before(Path::new(&continuation.folder), &thread.cwd, session_id),
                 claude::started_agents(&self.store.agent_calls_before(&thread.id, u64::MAX)?),
             ),
             _ => (vec![], vec![]),
@@ -4912,7 +4992,7 @@ impl Hub {
             self.child_changed(thread_id.to_string());
         }
         if was_running && !live.stored.thread.running {
-            self.after_turn(live).await;
+            self.after_turn(live);
         }
         if live.last_flush.elapsed() < FLUSH_EVERY {
             return;
@@ -5333,7 +5413,7 @@ impl Hub {
         }
         live.send_activity();
         self.announce(&live.stored.thread);
-        self.after_turn(live).await;
+        self.after_turn(live);
     }
 
     fn start_next_turn(self: &Arc<Self>, live: &mut Live, queued: Queued) -> anyhow::Result<()> {
@@ -5421,7 +5501,7 @@ impl Hub {
         live.save(&self.store, item)
     }
 
-    async fn after_turn(self: &Arc<Self>, live: &mut Live) {
+    fn after_turn(self: &Arc<Self>, live: &mut Live) {
         if let Some(to) = live.move_after_turn.take() {
             let moving = cutover::work_now("moving a thread");
             let move_once_idle = self.clone().move_once_idle(live.stored.thread.id.clone(), to);
@@ -5436,15 +5516,21 @@ impl Hub {
         if std::mem::take(&mut live.title_needs_refinement) && live.stored.title_source == TitleSource::Placeholder {
             tokio::spawn(self.clone().title_from_transcript(live.stored.thread.id.clone()));
         }
-        // The turn may have switched branches, or made the project an icon.
-        let projects = self.projects.lock().await;
-        if !projects.iter().any(|project| project.id == live.stored.thread.project_id) {
-            return;
-        }
-        self.announce_projects(&projects);
-        let (hub, path) = (self.clone(), live.stored.thread.cwd.clone());
-        tokio::spawn(async move { hub.read_git(&path, false).await });
-        self.refresh_icon_soon(&live.stored.thread.project_id);
+        // The turn may have switched branches, or made the project an icon. Waited for apart, so
+        // that the thread isn't held while the projects are.
+        let thread = &live.stored.thread;
+        let (hub, project_id, path) = (self.clone(), thread.project_id.clone(), thread.cwd.clone());
+        tokio::spawn(async move {
+            {
+                let projects = hub.projects.lock().await;
+                if !projects.iter().any(|project| project.id == project_id) {
+                    return;
+                }
+                hub.announce_projects(&projects);
+            }
+            hub.refresh_icon_soon(&project_id);
+            hub.read_git(&path, false).await;
+        });
     }
 
     /// Asks the agent to fix the programs of the turn that just ended that the clients can't draw

@@ -62,6 +62,7 @@ async fn ask_claude(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Re
     let mut command = Command::new(executable);
     command.args([
         "-p",
+        "--no-session-persistence",
         "--output-format",
         "json",
         "--json-schema",
