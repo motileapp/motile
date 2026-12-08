@@ -52,10 +52,14 @@ impl Process {
 
     /// The process the previous program started, with the pipes it handed over.
     pub fn adopted(carried: &Carried) -> io::Result<Self> {
-        let owned = |fd: Option<RawFd>| fd.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
-        let stdin = owned(carried.stdin).map(sender).transpose()?;
-        let stdout = owned(carried.stdout).map(receiver).transpose()?;
-        let stderr = owned(carried.stderr).map(receiver).transpose()?;
+        let owned = |fd: Option<RawFd>| -> io::Result<Option<OwnedFd>> {
+            let Some(fd) = fd else { return Ok(None) };
+            crate::cutover::fds::set_cloexec(fd, true)?;
+            Ok(Some(unsafe { OwnedFd::from_raw_fd(fd) }))
+        };
+        let stdin = owned(carried.stdin)?.map(sender).transpose()?;
+        let stdout = owned(carried.stdout)?.map(receiver).transpose()?;
+        let stderr = owned(carried.stderr)?.map(receiver).transpose()?;
         let exit: Exiting = match carried.state.exited {
             Some(exit) => Box::pin(std::future::ready(exit)),
             None => Box::pin(reaper::exit_of(carried.pid as i32)),
@@ -105,6 +109,8 @@ pub(super) struct State {
 /// A process as it goes to the new program.
 #[derive(Serialize, Deserialize)]
 pub(super) struct Carried {
+    pub thread_id: String,
+    pub agent: Agent,
     pub pid: u32,
     pub stdin: Option<RawFd>,
     pub stdout: Option<RawFd>,
@@ -164,7 +170,8 @@ impl Driver {
         interrupted: Arc<AtomicBool>,
     ) -> io::Result<Self> {
         let process = Process::adopted(&carried)?;
-        let Carried { state, parser, .. } = carried;
+        let Carried { state, parser, thread_id: _, agent: _, pid: _, stdin: _, stdout: _, stderr: _, interrupted: _ } =
+            carried;
         Ok(Self { thread_id, agent, process, state, lines, parser, interrupted, parked: true })
     }
 }
@@ -172,8 +179,15 @@ impl Driver {
 impl Hub {
     /// Reads what the agent says and writes what the thread tells it until the process ends, then
     /// ends its turn.
-    pub(super) async fn drive(self: Arc<Self>, driver: Driver) {
-        let Driver { thread_id, agent: _, process, mut state, mut lines, mut parser, interrupted, mut parked } = driver;
+    /// Starts driving the process, told the update's orders from now on.
+    pub(super) fn start_driving(self: &Arc<Self>, driver: Driver) {
+        let (orders, ordered) = mpsc::unbounded_channel();
+        self.drivers().insert(driver.process.pid, orders);
+        tokio::spawn(self.clone().drive(driver, ordered));
+    }
+
+    async fn drive(self: Arc<Self>, driver: Driver, mut ordered: mpsc::UnboundedReceiver<Order>) {
+        let Driver { thread_id, agent, process, mut state, mut lines, mut parser, interrupted, mut parked } = driver;
         let Process { pid, mut stdin, mut stdout, mut stderr, mut exit } = process;
         let started = Instant::now() - Duration::from_millis(state.started_ago_ms);
         let mut mcp_deadline = match state.mcp {
@@ -182,9 +196,7 @@ impl Hub {
         };
         let mut next_ask = Instant::now();
         let mut asking: Vec<u8> = Vec::new();
-        let (orders, mut ordered) = mpsc::unbounded_channel();
-        self.drivers().insert(pid, orders);
-        let mut buffer = vec![0u8; super::driver::CHUNK];
+        let mut buffer = vec![0u8; CHUNK];
         loop {
             if state.stdout_eof && state.stderr_eof && state.exited.is_some() {
                 break;
@@ -206,8 +218,15 @@ impl Hub {
                         let _ = parked_now.send(());
                     }
                     Some(Order::Carry(reply)) => {
-                        while let Ok(line) = lines.try_recv() {
-                            state.pending.push_back(line.into_bytes());
+                        loop {
+                            match lines.try_recv() {
+                                Ok(line) => state.pending.push_back(line.into_bytes()),
+                                Err(mpsc::error::TryRecvError::Empty) => break,
+                                Err(mpsc::error::TryRecvError::Disconnected) => {
+                                    state.lines_closed = true;
+                                    break;
+                                }
+                            }
                         }
                         if !asking.is_empty() {
                             state.pending.push_front(std::mem::take(&mut asking));
@@ -220,6 +239,8 @@ impl Hub {
                         });
                         state.started_ago_ms = started.elapsed().as_millis() as u64;
                         let carried = Carried {
+                            thread_id: thread_id.clone(),
+                            agent,
                             pid,
                             stdin: stdin.as_ref().map(AsRawFd::as_raw_fd),
                             stdout: stdout.as_ref().map(AsRawFd::as_raw_fd),
@@ -324,6 +345,7 @@ impl Hub {
         }
         let finishing = self.finishing();
         self.drivers().remove(&pid);
+        drop(ordered);
         let stderr = String::from_utf8_lossy(&state.stderr).into_owned();
         let code = state.exited.and_then(Exit::code);
         self.finish_turn(&thread_id, pid, code, &stderr, interrupted.load(Ordering::Relaxed)).await;

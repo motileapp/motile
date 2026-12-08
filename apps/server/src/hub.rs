@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -61,14 +61,18 @@ use crate::{
     agent_accounts, drafts, files, gateway, git, github, icons, limits, pacing, pull_requests, resets, title, ui,
 };
 
+mod carry;
 mod children;
 mod dialogs;
+mod driver;
 mod linked;
 mod moves;
 mod once;
 mod side_chats;
 mod threads;
 mod updates;
+
+pub use carry::CarriedHub;
 
 pub use children::{LONGEST_WAIT, WAIT};
 pub use linked::Caller;
@@ -243,6 +247,20 @@ pub struct Hub {
     pub(crate) updating: std::sync::atomic::AtomicBool,
     /// Wakes the task that looks for a new release, as the setting was just turned on.
     auto_update_due: tokio::sync::Notify,
+    /// The agents' drivers, by process, which an update in place parks and carries.
+    drivers: std::sync::Mutex<HashMap<u32, mpsc::UnboundedSender<driver::Order>>>,
+    /// How many drivers end their turns, which an update in place waits for.
+    finishing: Arc<AtomicUsize>,
+    /// How many threads' parents are still to be told of them.
+    children_pending: Arc<AtomicUsize>,
+}
+
+struct Finishing(Arc<AtomicUsize>);
+
+impl Drop for Finishing {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 struct GatewayWay {
@@ -399,6 +417,8 @@ struct Live {
     move_after_turn: Option<String>,
     /// What the turn that runs has done, kept once it ends.
     tally: Option<Tally>,
+    /// The turn that was to start while the server was frozen for an update.
+    deferred: Option<carry::Deferred>,
 }
 
 struct StartedTurn {
@@ -545,6 +565,9 @@ impl Hub {
             servers_back: std::sync::Mutex::default(),
             updating: std::sync::atomic::AtomicBool::new(false),
             auto_update_due: tokio::sync::Notify::new(),
+            drivers: std::sync::Mutex::default(),
+            finishing: Arc::default(),
+            children_pending: Arc::default(),
             agent_accounts: std::sync::Mutex::new(accounts),
             models: std::sync::Mutex::new(
                 store.setting(MODELS).and_then(|models| serde_json::from_str(&models).ok()).unwrap_or_default(),
@@ -805,6 +828,24 @@ impl Hub {
 
     pub fn environment(&self) -> &Environment {
         &self.environment
+    }
+
+    /// Tells the thread's parent of it, soon.
+    fn child_changed(&self, thread_id: String) {
+        self.children_pending.fetch_add(1, Ordering::SeqCst);
+        if self.children_changed.send(thread_id).is_err() {
+            self.children_pending.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    fn drivers(&self) -> std::sync::MutexGuard<'_, HashMap<u32, mpsc::UnboundedSender<driver::Order>>> {
+        self.drivers.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Held while a driver ends its turn.
+    fn finishing(&self) -> Finishing {
+        self.finishing.fetch_add(1, Ordering::SeqCst);
+        Finishing(self.finishing.clone())
     }
 
     fn lock_threads(&self) -> std::sync::MutexGuard<'_, HashMap<String, Slot>> {
@@ -4404,11 +4445,15 @@ impl Hub {
     fn announce(&self, thread: &Thread) {
         let _ = self.list_updates.send(Message::ThreadUpsert { thread: thread.clone() });
         if thread.started_from().is_some() {
-            let _ = self.children_changed.send(thread.id.clone());
+            self.child_changed(thread.id.clone());
         }
     }
 
     fn start_turn(self: &Arc<Self>, live: &mut Live, prompt: String) -> anyhow::Result<()> {
+        if cutover::frozen() {
+            live.deferred = Some(carry::Deferred::Turn(prompt));
+            return Ok(());
+        }
         live.tally.get_or_insert_with(|| Tally::new(TurnStarter::Server, None, now()));
         if !Path::new(&live.stored.thread.cwd).is_dir() {
             live.let_go();
@@ -4443,6 +4488,10 @@ impl Hub {
     /// what the thread said that the session didn't see. `retried` when the session it was to
     /// resume wasn't there.
     fn start_agent(self: &Arc<Self>, live: &mut Live, prompt: String, retried: bool) -> anyhow::Result<()> {
+        if cutover::frozen() {
+            live.deferred = Some(carry::Deferred::Agent { prompt, retried });
+            return Ok(());
+        }
         live.flush(&self.store)?;
         if live.run.as_ref().is_some_and(|run| run.resting.is_some()) {
             let prompt_id = new_id();
@@ -4531,8 +4580,8 @@ impl Hub {
             ),
             _ => (vec![], vec![]),
         };
-        let child = match self.spawn(&turn, &thread.cwd, &account, &token) {
-            Ok(child) => child,
+        let process = match self.spawn(&turn, &thread.cwd, &account, &token).and_then(|child| Ok(Process::started(child)?)) {
+            Ok(process) => process,
             Err(error) => return self.end_without_agent(live, Some(error.to_string())),
         };
         if let Some(handoff) = &handoff {
@@ -4551,8 +4600,9 @@ impl Hub {
         let _ = input.send(agents::opening(agent, &opening, &live.skills, &prompt_id));
         let parser = Parser::new(&turn, &thread.cwd, &prompt, &prompt_id, spent_before, started);
         live.turn = Some(StartedTurn { prompt_id, prompt, message_seq, retried, accepted: false });
+        let process_id = process.pid;
         live.run = Some(Run {
-            process_id: child.id().unwrap_or_default(),
+            process_id,
             started: Instant::now(),
             interrupted: interrupted.clone(),
             received_result: false,
@@ -4567,7 +4617,8 @@ impl Hub {
         });
         self.announce_working(live)?;
 
-        tokio::spawn(self.clone().drive(live.stored.thread.id.clone(), agent, child, lines, parser, interrupted));
+        let thread_id = live.stored.thread.id.clone();
+        self.start_driving(Driver::new(thread_id, agent, process, lines, parser, interrupted));
         Ok(())
     }
 
@@ -4665,15 +4716,15 @@ impl Hub {
         live.send_activity();
         self.announce(&live.stored.thread);
         if let Some(since) = resting {
-            self.let_go_once_rested(live.stored.thread.id.clone(), since);
+            self.let_go_once_rested(live.stored.thread.id.clone(), since, RESTING_PROCESS_STAYS);
         }
         Ok(())
     }
 
-    fn let_go_once_rested(self: &Arc<Self>, thread_id: String, since: Instant) {
+    fn let_go_once_rested(self: &Arc<Self>, thread_id: String, since: Instant, after: Duration) {
         let hub = self.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(RESTING_PROCESS_STAYS).await;
+            tokio::time::sleep(after).await;
             let Some(mut live) = hub.live(&thread_id).await else { return };
             if live.run.as_ref().is_some_and(|run| run.resting == Some(since)) {
                 live.let_go();
@@ -4727,57 +4778,6 @@ impl Hub {
         command.start().with_context(|| format!("{name} couldn't be started."))
     }
 
-    async fn drive(
-        self: Arc<Self>,
-        thread_id: String,
-        agent: Agent,
-        mut child: Child,
-        mut lines: mpsc::UnboundedReceiver<String>,
-        mut parser: Parser,
-        interrupted: Arc<AtomicBool>,
-    ) {
-        let process_id = child.id().unwrap_or_default();
-        let started = Instant::now();
-        let (mcp_sender, mcp_ready) = watch::channel(false);
-        if let Some(mut stdin) = child.stdin.take() {
-            tokio::spawn(async move {
-                if agent == Agent::Claude {
-                    wait_for_mcp(&mut stdin, mcp_ready).await;
-                }
-                while let Some(line) = lines.recv().await {
-                    if stdin.write_all(line.as_bytes()).await.is_err() {
-                        return;
-                    }
-                }
-            });
-        }
-        let stderr = child.stderr.take();
-        let stderr = tokio::spawn(async move {
-            let mut text = String::new();
-            if let Some(mut stderr) = stderr {
-                let _ = stderr.read_to_string(&mut text).await;
-            }
-            text
-        });
-
-        if let Some(stdout) = child.stdout.take() {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Some(ready) = claude::mcp_ready(&line, started.elapsed()) {
-                    mcp_sender.send_replace(ready);
-                    continue;
-                }
-                let events = compact_images(parser.parse(&line)).await;
-                if !events.is_empty() {
-                    self.apply(&thread_id, events).await;
-                }
-            }
-        }
-        let exit_code = child.wait().await.ok().and_then(|status| status.code());
-        let stderr = stderr.await.unwrap_or_default();
-        self.finish_turn(&thread_id, process_id, exit_code, &stderr, interrupted.load(Ordering::Relaxed)).await;
-    }
-
     async fn apply(self: &Arc<Self>, thread_id: &str, events: Vec<AgentEvent>) {
         // The restart finds the thread as the agent left it.
         if self.closing.load(Ordering::SeqCst) {
@@ -4801,7 +4801,7 @@ impl Hub {
         }
         self.read_changes(live);
         if live.stored.thread.started_from().is_some() {
-            let _ = self.children_changed.send(thread_id.to_string());
+            self.child_changed(thread_id.to_string());
         }
         if was_running && !live.stored.thread.running {
             self.after_turn(live).await;
@@ -5393,6 +5393,7 @@ impl Live {
             moving: false,
             move_after_turn: None,
             tally: None,
+            deferred: None,
             session_model: None,
             handoff_item: None,
             skills: Vec::new(),
@@ -6185,21 +6186,6 @@ fn let_go_of_account(threads: &mut [OwnedMutexGuard<Live>], account_id: &str) {
     for live in threads.iter_mut().filter(|live| live.stored.thread.agent_account == account_id) {
         live.let_go();
     }
-}
-
-/// Holds Claude Code's first prompt until its MCP servers are ready, asking it every
-/// `MCP_ASK_EVERY` for at most `MCP_WAIT`. It starts a turn without waiting for claude.ai's
-/// connectors, which would leave the turn without them.
-async fn wait_for_mcp(stdin: &mut ChildStdin, ready: watch::Receiver<bool>) {
-    let asking = async {
-        while !*ready.borrow() {
-            if stdin.write_all(claude::mcp_status_line().as_bytes()).await.is_err() {
-                return;
-            }
-            tokio::time::sleep(MCP_ASK_EVERY).await;
-        }
-    };
-    let _ = tokio::time::timeout(MCP_WAIT, asking).await;
 }
 
 /// The model with the default effort it was known to have, where its agent couldn't say it now.

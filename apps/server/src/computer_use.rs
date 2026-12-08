@@ -90,7 +90,7 @@ const RUN_VARIABLE: &str = "MOTILE_DRIVER_RUN";
 const DRIVER_FILE: &str = "driver.pid";
 
 /// What an agent's process is given to reach the driver.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DriverAccess {
     /// The MCP server's command, arguments and environment.
     pub command: PathBuf,

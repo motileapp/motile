@@ -153,7 +153,7 @@ impl Drop for Waiting {
         }
         drop(waiting);
         for id in &self.ids {
-            let _ = self.hub.children_changed.send(id.clone());
+            self.hub.child_changed(id.clone());
         }
     }
 }
@@ -832,7 +832,9 @@ impl Hub {
         tokio::spawn(async move {
             while let Some(first) = changes.recv().await {
                 let mut changed = vec![first];
+                let mut told = 1;
                 while let Ok(more) = changes.try_recv() {
+                    told += 1;
                     if !changed.contains(&more) {
                         changed.push(more);
                     }
@@ -843,6 +845,7 @@ impl Hub {
                     }
                     let _ = hub.children_told.send(child);
                 }
+                hub.children_pending.fetch_sub(told, Ordering::SeqCst);
             }
         });
     }

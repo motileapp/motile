@@ -31,7 +31,7 @@ const SUBAGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
 const CHILD_TOOLS: [&str; 2] = ["mcp__motile__start_agent", "mcp__motile__create_thread"];
 
 /// What a turn did while it ran, until it ends and is kept as a `TurnRecord`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Tally {
     starter: TurnStarter,
     device: Option<String>,
