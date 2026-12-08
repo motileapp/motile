@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::bail;
-use motile_protocol::wire::{Activity, Actor, ContextUsed, Item, Queued, SkillMention};
+use motile_protocol::wire::{Activity, Actor, Agent, ContextUsed, Item, Queued, SkillMention};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
@@ -106,9 +106,24 @@ pub struct CarriedHub {
     tokens: Vec<(String, String)>,
     started: Vec<(String, String, String)>,
     watched: Vec<(String, CarriedSeen)>,
+    tunnel: CarriedTunnel,
+    linear: Option<(String, String)>,
+    ricrac: Option<(String, String)>,
+}
+
+/// The gateway's pins, the accounts that answered and the limits' resets, until the new program
+/// serves the way to the gateway.
+#[derive(Serialize, Deserialize, Default)]
+pub struct CarriedTunnel {
     pins: HashMap<String, String>,
     placed: HashMap<String, String>,
     limit_resets: HashMap<String, f64>,
+}
+
+impl CarriedTunnel {
+    pub(super) fn adopt_into(self, tunnel: &crate::gateway::Tunnel) {
+        tunnel.adopt(self.pins, self.placed, self.limit_resets);
+    }
 }
 
 impl CarriedHub {
@@ -173,8 +188,7 @@ impl Hub {
         }
     }
 
-    /// Waits for the parents to hear of their agents, and saves what the threads hold. Fails when
-    /// a thread holds what can't be carried.
+    /// Waits for the parents to hear of their agents.
     pub(crate) async fn settle(&self, within: Duration) -> anyhow::Result<()> {
         let deadline = Instant::now() + within;
         while self.children_pending.load(Ordering::SeqCst) > 0 {
@@ -183,8 +197,16 @@ impl Hub {
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-        for mut live in self.every_thread().await {
-            let live = &mut *live;
+        Ok(())
+    }
+
+    /// Everything the hub holds, from its threads and its parked drivers. The threads are locked
+    /// first and stay locked until the new program starts, so that nothing changes them or writes
+    /// to an agent once it is carried. Fails when a thread holds what can't be carried.
+    pub(crate) async fn carry(&self) -> anyhow::Result<(CarriedHub, Held)> {
+        let mut held = self.every_thread().await;
+        for live in &mut held {
+            let live = &mut **live;
             let id = &live.stored.thread.id;
             if live.preparing.is_some() {
                 bail!("The folder of thread {id} is being prepared.");
@@ -199,12 +221,6 @@ impl Hub {
             live.save_queued(&self.store)?;
             self.store.save_thread(&live.stored)?;
         }
-        Ok(())
-    }
-
-    /// Everything the hub holds, from its parked drivers and its threads, with the threads locked
-    /// so that nothing changes them until the new program starts.
-    pub(crate) async fn carry(&self) -> anyhow::Result<(CarriedHub, Held)> {
         let mut drivers = Vec::new();
         for (pid, orders) in self.order_drivers() {
             let (said, heard) = oneshot::channel();
@@ -214,7 +230,6 @@ impl Hub {
             drivers.push(heard.await?);
         }
         let mut threads = Vec::new();
-        let mut held = self.every_thread().await;
         for live in &mut held {
             threads.push(carry_thread(live));
         }
@@ -222,24 +237,28 @@ impl Hub {
         let started =
             self.lock_started().iter().map(|((by, id), thread)| (by.clone(), id.clone(), thread.clone())).collect();
         let watched = self.lock_watched().iter().map(|(id, seen)| (id.clone(), carry_seen(seen))).collect();
-        let (pins, placed, limit_resets) = match self.gateway.get() {
-            Some(way) => way.tunnel.carried(),
-            None => Default::default(),
+        let tunnel = match self.gateway.get() {
+            Some(way) => {
+                let (pins, placed, limit_resets) = way.tunnel.carried();
+                CarriedTunnel { pins, placed, limit_resets }
+            }
+            None => CarriedTunnel::default(),
         };
-        let carried = CarriedHub { threads, drivers, tokens, started, watched, pins, placed, limit_resets };
+        let (linear, ricrac) = (self.linear.carried(), self.ricrac.carried());
+        let carried = CarriedHub { threads, drivers, tokens, started, watched, tunnel, linear, ricrac };
         Ok((carried, Held(held)))
     }
 
     /// Takes up what the previous program carried, once the threads are loaded: the drivers start
     /// parked, until `release`.
     pub async fn adopt(self: &Arc<Self>, carried: CarriedHub) -> anyhow::Result<()> {
-        let CarriedHub { threads, drivers, tokens, started, watched, pins, placed, limit_resets } = carried;
+        let CarriedHub { threads, drivers, tokens, started, watched, tunnel, linear, ricrac } = carried;
         self.mcp_tokens.adopt(tokens);
         self.lock_started().extend(started.into_iter().map(|(by, id, thread)| ((by, id), thread)));
         self.lock_watched().extend(watched.into_iter().map(|(id, seen)| (id, adopt_seen(seen))));
-        if let Some(way) = self.gateway.get() {
-            way.tunnel.adopt(pins, placed, limit_resets);
-        }
+        *self.carried_tunnel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(tunnel);
+        self.linear.adopt(linear);
+        self.ricrac.adopt(ricrac);
         let mut lines = HashMap::new();
         let mut interrupted = HashMap::new();
         for thread in threads {
@@ -275,8 +294,20 @@ impl Hub {
         {
             return Some("an agent's WebSocket to the gateway".to_string());
         }
-        if self.computer_use.access().is_some_and(|access| access.own_display.is_some()) {
+        if self.has_own_screen() {
             return Some("the computer use driver's own screen".to_string());
+        }
+        // Only Claude Code takes up the computer use driver that starts again after the update.
+        if self.computer_use.access().is_some() {
+            let others = self
+                .each_thread(|live| {
+                    let running = live.run.as_ref().is_some_and(|run| run.input.is_some());
+                    (running && live.stored.thread.agent != Agent::Claude).then_some(())
+                })
+                .await;
+            if !others.is_empty() {
+                return Some("computer use, for an agent that can't take it up again".to_string());
+            }
         }
         let busy = self
             .each_thread(|live| {
@@ -285,6 +316,10 @@ impl Hub {
             })
             .await;
         busy.first().map(|thread_id| format!("thread {thread_id}"))
+    }
+
+    pub(crate) fn has_own_screen(&self) -> bool {
+        self.computer_use.access().is_some_and(|access| access.own_display.is_some())
     }
 
     pub(crate) async fn park_terminals(&self) {
@@ -341,6 +376,12 @@ impl Hub {
             if let Some(since) = live.run.as_ref().and_then(|run| run.resting) {
                 let left = RESTING_PROCESS_STAYS.saturating_sub(since.elapsed());
                 self.let_go_once_rested(live.stored.thread.id.clone(), since, left);
+            }
+            // A process asked to stop is still signalled if it doesn't.
+            if let Some(run) =
+                live.run.as_ref().filter(|run| run.resting.is_none() && run.interrupted.load(Ordering::Relaxed))
+            {
+                self.end_process(&live.stored.thread.id, run.process_id);
             }
             let Some(deferred) = live.deferred.take() else { continue };
             let started = match deferred {

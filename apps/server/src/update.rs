@@ -162,8 +162,8 @@ static REQUESTED: std::sync::Mutex<Option<Restart>> = std::sync::Mutex::new(None
 pub enum Restart {
     /// Started anew, once its agents were stopped.
     Program(PathBuf),
-    /// Handed everything that runs, frozen and written to the handoff, by the program of `version`.
-    HandOver(crate::cutover::freeze::Prepared, String),
+    /// Handed everything that runs, frozen and written to the handoff.
+    HandOver(crate::cutover::freeze::Prepared),
 }
 
 fn request(restart: Restart) {
@@ -177,8 +177,8 @@ pub fn request_restart(program: PathBuf) {
 }
 
 /// Asks whoever is serving to hang up and hand the server over to the new program.
-pub fn request_handoff(prepared: crate::cutover::freeze::Prepared, version: String) {
-    request(Restart::HandOver(prepared, version));
+pub fn request_handoff(prepared: crate::cutover::freeze::Prepared) {
+    request(Restart::HandOver(prepared));
 }
 
 /// Waits until a restart is asked for, and returns how to go to the new program.

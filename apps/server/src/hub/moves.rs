@@ -315,6 +315,7 @@ impl Hub {
         moved: MovedThread,
         recv: &mut RecvStream,
     ) -> anyhow::Result<String> {
+        let _moving = crate::cutover::work_now("a thread moving here");
         let scratch = Scratch::new()?;
         let tar = scratch.0.join(WORK);
         let mut file = tokio::fs::File::create(&tar).await?;
@@ -323,10 +324,13 @@ impl Hub {
             bail!("The thread's work didn't arrive whole.");
         }
         let once = moved.transfer_id.clone().map(|id| (format!("move:{from}"), id));
-        if let Some((sender, id)) = &once
-            && let Some(thread_id) = self.take_once(sender, id, MOVE_RUNS_WITHIN).await?
-        {
-            return Ok(thread_id);
+        if let Some((sender, id)) = &once {
+            match self.take_once(sender, id, MOVE_RUNS_WITHIN).await {
+                Ok(Some(thread_id)) => return Ok(thread_id),
+                Ok(None) => {}
+                // How the move with this id ended isn't known: the thread it made here says.
+                Err(error) => return self.moved_here(from, &moved.thread.id).await.ok_or(error),
+            }
         }
         let taken = self.take_in(from, moved, &scratch, once.as_ref()).await;
         if taken.is_err()
@@ -335,6 +339,18 @@ impl Hub {
             self.let_go_once(sender, id);
         }
         taken
+    }
+
+    /// The thread a move of `thread_id` from `from` made here, which a thread moves once.
+    async fn moved_here(&self, from: &str, thread_id: &str) -> Option<String> {
+        let made = self
+            .each_thread(|live| {
+                let thread = &live.stored.thread;
+                let moved = thread.moved_from.as_ref()?;
+                (moved.server == from && moved.thread_id == thread_id).then(|| thread.id.clone())
+            })
+            .await;
+        made.into_iter().next()
     }
 
     /// Makes the moved thread here with its work, and starts it going on. Once the thread is here,

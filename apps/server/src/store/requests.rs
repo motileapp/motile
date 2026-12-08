@@ -1,6 +1,6 @@
 //! The requests sent once, by their senders' ids, and the processes the server started.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 use super::Store;
 
@@ -9,13 +9,11 @@ pub const REPLY_KEPT_SECS: f64 = 7.0 * 24.0 * 3600.0;
 /// How long an id is known at all. Longer than a sender sends one again.
 pub const ID_KEPT_SECS: f64 = 14.0 * 24.0 * 3600.0;
 
-/// A process the server started: the marker it carries, its thread, and its process group once it
-/// started.
+/// A process the server started: the marker it carries, and its thread.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecordedRun {
     pub id: String,
     pub thread_id: Option<String>,
-    pub process_group: Option<i32>,
 }
 
 /// What is known of a request by its id.
@@ -96,13 +94,6 @@ impl Store {
         Ok(())
     }
 
-    /// Keeps the process group of a process that started.
-    pub fn record_run_group(&self, run_id: &str, process_group: i32) -> rusqlite::Result<()> {
-        self.connection()
-            .execute("UPDATE runs SET process_group = ?2 WHERE id = ?1", params![run_id, process_group])?;
-        Ok(())
-    }
-
     /// Forgets a process that ended.
     pub fn forget_run(&self, run_id: &str) -> rusqlite::Result<()> {
         self.connection().execute("DELETE FROM runs WHERE id = ?1", [run_id])?;
@@ -112,17 +103,9 @@ impl Store {
     /// The processes started and not known to have ended.
     pub fn runs(&self) -> rusqlite::Result<Vec<RecordedRun>> {
         let connection = self.connection();
-        let mut statement = connection.prepare("SELECT id, thread_id, process_group FROM runs")?;
-        let rows = statement.query_map([], |row| {
-            Ok(RecordedRun { id: row.get(0)?, thread_id: row.get(1)?, process_group: row.get(2)? })
-        })?;
+        let mut statement = connection.prepare("SELECT id, thread_id FROM runs")?;
+        let rows = statement.query_map([], |row| Ok(RecordedRun { id: row.get(0)?, thread_id: row.get(1)? }))?;
         rows.collect()
-    }
-
-    pub fn run_of(&self, run_id: &str) -> rusqlite::Result<Option<Option<i32>>> {
-        self.connection()
-            .query_row("SELECT process_group FROM runs WHERE id = ?1", [run_id], |row| row.get(0))
-            .optional()
     }
 }
 

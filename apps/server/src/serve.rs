@@ -43,9 +43,9 @@ const HANDS_OVER_AGAIN_AFTER: [Duration; 3] =
     [Duration::from_secs(60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60)];
 /// A long transcript is sent in pieces so the client can show the first ones while the rest travel.
 const ITEMS_PER_MESSAGE: usize = 200;
-/// What a request sent again is answered with once its reply is no longer kept.
-const EXPIRED: &str =
-    "This was sent a while ago and its answer is no longer kept. Check the thread to see whether it was done.";
+/// What a request sent again is answered with when its reply isn't known: it is no longer kept, or
+/// the server stopped while it ran.
+const EXPIRED: &str = "How this ended isn't known: it was sent long ago, or your server stopped while doing it. Check the thread to see whether it was done.";
 /// How long a request sent again waits for the one that runs with its id.
 const ONCE_WAITS: Duration = Duration::from_secs(120);
 const ONCE_POLL: Duration = Duration::from_millis(100);
@@ -241,6 +241,7 @@ impl Server {
             Request::WatchAlerts { after } => return follow_alerts(send, self.alerts.watch(after)).await,
             Request::WatchVoice => return self.voice.follow(send).await,
             Request::Voice { engine, language, translate, prompt } => {
+                let _dictating = cutover::work_now("a dictation");
                 let options = motile_voice::Options { language, translate, prompt, preview: false };
                 return self.voice.dictate(engine, options, send, recv).await;
             }
@@ -359,7 +360,10 @@ impl Server {
                 hub.update(&thread_id, change, Actor::device(&caller.device)).await.map(|_| Message::Ok)
             }
             Request::Delete { thread_id } => hub.delete(&thread_id).await.map(|_| Message::Ok),
-            Request::AddProject { path } => hub.add_project(&path).await.map(|_| Message::Ok),
+            Request::AddProject { path } => {
+                let _adding = cutover::work_now("adding a project");
+                hub.add_project(&path).await.map(|_| Message::Ok)
+            }
             Request::RemoveProject { project_id } => hub.remove_project(&project_id).await.map(|_| Message::Ok),
             Request::ProjectIcon { project_id } => hub.project_icon(&project_id).await,
             Request::SetProjectIcon { project_id, path } => {
@@ -499,6 +503,7 @@ impl Server {
                 )
                 .map(|_| Message::Ok),
             Request::PullRequestAction { project_id, thread_id, number, action, method, text } => {
+                let _acting = cutover::work_now("a pull request action");
                 hub.pull_request_action(&project_id, thread_id.as_deref(), number, action, method, text.as_deref())
                     .await
             }
@@ -539,6 +544,7 @@ impl Server {
             Request::GithubStatus => Ok(Message::Github { state: hub.github().await }),
             Request::GithubRepos => hub.github_repos().await,
             Request::CloneRepo { repo } => {
+                let _cloning = cutover::work_now("cloning a repository");
                 hub.clone_repo(&repo).await.map(|project_id| Message::ProjectAdded { project_id })
             }
             Request::LinearStatus => Ok(Message::Linear { connections: hub.linear.connections(hub.store()) }),
@@ -615,6 +621,7 @@ impl Server {
                 files::list_dir(path.as_deref(), &hub.server_info().home, icons, hidden)
             }
             Request::Upload { name, size, poster_of } => {
+                let _uploading = cutover::work_now("an upload");
                 let saved =
                     files::receive_upload(&mut recv, &self.attachments, &name, size, poster_of.as_deref()).await;
                 saved.map(|path| Message::Uploaded { path })
@@ -773,7 +780,7 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
             return Ok(());
         }
         hub.set_update(Some(ServerUpdate::Installing { percent: None }));
-        let installed = match std::env::current_exe() {
+        let installed = match cutover::program() {
             Ok(program) => install(Some(&mut send), &hub, None, program).await,
             Err(error) => Err(error.into()),
         };
@@ -789,7 +796,7 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
         };
         let takes_over = takes_over(&hub, &program).await;
         *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            Some(Installed { program: program.clone(), version: None, takes_over: takes_over.is_some() });
+            Some(Installed { program: program.clone(), version: None, takes_over });
         tokio::spawn(restart_when_idle(hub.clone(), program, takes_over));
     }
     if when == Some(RestartWhen::Now) {
@@ -823,7 +830,7 @@ pub(crate) async fn update_to(hub: Arc<Hub>, version: &str) -> anyhow::Result<()
     hub.set_update(Some(ServerUpdate::Installing { percent: None }));
     let program = match &waiting {
         Some(waiting) => Ok(waiting.program.clone()),
-        None => std::env::current_exe().map_err(anyhow::Error::from),
+        None => cutover::program().map_err(anyhow::Error::from),
     };
     let installed = match program {
         Ok(program) => install(None, &hub, Some(version), program).await,
@@ -833,11 +840,8 @@ pub(crate) async fn update_to(hub: Arc<Hub>, version: &str) -> anyhow::Result<()
     let still_waiting = || if waiting.is_some() { Some(ServerUpdate::Waiting) } else { None };
     let program = installed.inspect_err(|_| hub.set_update(still_waiting()))?;
     let takes_over = takes_over(&hub, &program).await;
-    *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Installed {
-        program: program.clone(),
-        version: Some(version.to_string()),
-        takes_over: takes_over.is_some(),
-    });
+    *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+        Some(Installed { program: program.clone(), version: Some(version.to_string()), takes_over });
     match waiting {
         Some(_) => hub.set_update(Some(ServerUpdate::Waiting)),
         None => {
@@ -856,7 +860,7 @@ async fn install(
     program: PathBuf,
 ) -> anyhow::Result<PathBuf> {
     if installed().is_none() {
-        cutover::keep_previous_program(&program);
+        cutover::keep_previous_program();
     }
     let download_url = update::download_url(version);
     let (reports, mut progress) = tokio::sync::mpsc::unbounded_channel();
@@ -885,28 +889,33 @@ async fn install(
     Ok(program)
 }
 
-/// The version of the installed program when it can take over in place: it reads this program's
-/// handoff, needs no migration that has to run offline, and didn't fail to take over before.
-async fn takes_over(hub: &Hub, program: &Path) -> Option<String> {
-    let data = cutover::data()?;
+/// Whether the installed program can take over in place: it reads this program's handoff, needs no
+/// migration that has to run offline, and didn't fail to take over before. The server's own screen
+/// can't be carried, and runs for as long as computer use is on.
+async fn takes_over(hub: &Hub, program: &Path) -> bool {
+    let Some(data) = cutover::data() else { return false };
+    if hub.has_own_screen() {
+        tracing::info!("the server's own screen can't be carried, so the update waits for the agents");
+        return false;
+    }
     let version = match cutover::freeze::takes_over(program, data).await {
         Ok(version) => version,
         Err(error) => {
             tracing::info!("the update can't take over in place, so it waits for the agents: {error:#}");
-            return None;
+            return false;
         }
     };
     if hub.store().setting(cutover::FAILED_TO_TAKE_OVER).as_deref() == Some(version.as_str()) {
         tracing::info!(version, "the update failed to take over in place before, so it waits for the agents");
-        return None;
+        return false;
     }
-    Some(version)
+    true
 }
 
 /// Hands the server over to the installed program, with everything that runs, trying again a few
 /// times while it is busy with what can't be carried. `false` when it couldn't; `now` once the
 /// client asked to restart at once meanwhile.
-async fn hand_over(hub: &Arc<Hub>, program: &Path, version: String, now: &mut bool) -> bool {
+async fn hand_over(hub: &Arc<Hub>, program: &Path, now: &mut bool) -> bool {
     let Some(data) = cutover::data() else { return false };
     let waits = HANDS_OVER_AGAIN_AFTER.iter().copied().map(Some).chain([None]);
     for wait in waits {
@@ -916,10 +925,11 @@ async fn hand_over(hub: &Arc<Hub>, program: &Path, version: String, now: &mut bo
         match cutover::freeze::prepare(hub, program, data).await {
             Ok(prepared) => {
                 RESTARTING.send_replace(true);
-                tracing::info!(version, "updated; handing the server over to the new program");
+                tracing::info!(version = prepared.version, "updated; handing the server over to the new program");
+                hub.screen().end_sessions(HANDS_OVER_AFTER * 5).await;
                 // The client that asked hears that the update is done before the server hangs up.
                 tokio::time::sleep(HANDS_OVER_AFTER).await;
-                update::request_handoff(prepared, version);
+                update::request_handoff(prepared);
                 return true;
             }
             Err(error) => {
@@ -943,11 +953,9 @@ async fn hand_over(hub: &Arc<Hub>, program: &Path, version: String, now: &mut bo
 /// over, or else once no agent works, or at once when asked: the agents are then stopped, and
 /// their threads continue after the restart. A newer release that is being put in place meanwhile
 /// is waited for.
-async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf, takes_over: Option<String>) {
+async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf, takes_over: bool) {
     let mut now = false;
-    if let Some(version) = takes_over
-        && hand_over(&hub, &program, version, &mut now).await
-    {
+    if takes_over && hand_over(&hub, &program, &mut now).await {
         return;
     }
     if hub.any_running().await {

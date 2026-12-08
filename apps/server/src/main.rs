@@ -177,9 +177,15 @@ async fn run(
         no_project_folder: data_dir.no_project(),
         computer_use_folder: data_dir.computer_use(),
     };
+    cutover::set_program(match &taken {
+        Some((_, handoff)) => handoff.program.clone(),
+        None => std::env::current_exe()?,
+    });
+    // Before the takeover commits, so that a server that can't listen goes back to the previous program.
+    let bound = bind(&key, &options).await;
     let (hub, handed) = match taken {
         Some((file, handoff)) => {
-            let hub = take_over(data_dir, folders, environment, &file, handoff, rolled_back).await;
+            let hub = take_over(data_dir, folders, environment, &file, handoff, rolled_back, &bound).await;
             (hub.0, Some(hub.1))
         }
         None => {
@@ -202,6 +208,7 @@ async fn run(
             (hub, None)
         }
     };
+    let endpoint = bound?;
     cutover::reaper::collect(strays);
     cutover::reaper::start();
     if let Some(version) = &told.rolled_back_from
@@ -209,18 +216,35 @@ async fn run(
     {
         tracing::error!("couldn't note that the update failed to take over: {error:#}");
     }
-    if let Err(error) = hub.store().prune_requests(motile_protocol::now(), true) {
+    // A request a server that stopped was running is done, and how it ended isn't known. One the
+    // previous program in this process ran has ended.
+    if let Err(error) = hub.store().prune_requests(motile_protocol::now(), handed.is_none()) {
         tracing::error!("couldn't forget the requests of long ago: {error:#}");
     }
     let (mcp, gateway, terminals) = match handed {
         Some(Handed { mcp, gateway, terminals }) => (mcp, gateway, Some(terminals)),
         None => (None, None, None),
     };
-    if hub.models().is_empty() {
+    if terminals.is_none() && hub.models().is_empty() {
         hub.refresh_models().await;
     }
     if let Err(error) = hub.serve_mcp(mcp).await {
         tracing::warn!("the agents can't read threads: {error:#}");
+    }
+    if !options.local_only {
+        motile_protocol::relay::keep_following(endpoint.clone(), access.watch_relay());
+    }
+    hub.serve_links(Links::new(key.public(), endpoint.clone(), access.clone()));
+    if let Err(error) =
+        hub.serve_gateway(endpoint.clone(), access.watch_gateway(), data_dir.gateway_accounts(), gateway).await
+    {
+        tracing::warn!("the agents can't reach your gateway: {error:#}");
+    }
+    let alerts = Alerts::start(hub.clone(), access.clone(), key.public()).await;
+    // The agents the previous program handed over go on as soon as they can be served.
+    if let Some(terminals) = terminals {
+        hub.adopt_terminals(terminals);
+        hub.release().await;
     }
     hub.keep_computer_use_running();
     hub.keep_screen_checked();
@@ -240,16 +264,6 @@ async fn run(
     hub.keep_auto_updated();
     hub.keep_limits_current();
     hub.keep_prices_current(std::env::var("MOTILE_PRICES_URL").unwrap_or_else(|_| pricing::LIST_URL.to_string()));
-    let endpoint = bind(&key, &options).await?;
-    if !options.local_only {
-        motile_protocol::relay::keep_following(endpoint.clone(), access.watch_relay());
-    }
-    hub.serve_links(Links::new(key.public(), endpoint.clone(), access.clone()));
-    if let Err(error) =
-        hub.serve_gateway(endpoint.clone(), access.watch_gateway(), data_dir.gateway_accounts(), gateway).await
-    {
-        tracing::warn!("the agents can't reach your gateway: {error:#}");
-    }
     tracing::info!(version = env!("CARGO_PKG_VERSION"), key = key.public(), "serving");
     if options.local_only {
         tracing::info!("local only, at {:?}", endpoint.bound_sockets());
@@ -257,27 +271,23 @@ async fn run(
 
     let backup = Backup::new(hub.clone(), access.clone(), key.public(), data_dir.media());
     backup.start();
-    let alerts = Alerts::start(hub.clone(), access.clone(), key.public()).await;
     let voice = motile_server::voice::Voice::new(data_dir.voice());
+    let taken_over = told.fd.is_some();
     let server = Server { hub: hub.clone(), access, alerts, attachments: data_dir.attachments(), backup, voice };
-    match terminals {
-        Some(terminals) => {
-            hub.adopt_terminals(terminals);
-            hub.release().await;
-        }
-        // Once the clients can connect, so the agents a restart cut off don't hold up the server.
-        None => hub.continue_interrupted(),
+    // Once the clients can connect, so the agents a restart cut off don't hold up the server.
+    if !taken_over {
+        hub.continue_interrupted();
     }
     tokio::select! {
         _ = server.run(endpoint.clone()) => {}
-        _ = tokio::signal::ctrl_c() => hub.close(false).await,
-        _ = terminated() => hub.close(false).await,
+        _ = tokio::signal::ctrl_c() => stop(&hub).await,
+        _ = terminated() => stop(&hub).await,
         restart = update::restart_requested() => {
             // Hanging up first tells the clients to dial again, which the new server answers.
             let _ = tokio::time::timeout(ENDPOINT_CLOSES_WITHIN, endpoint.close()).await;
             match restart {
                 Restart::Program(program) => update::restart(&program),
-                Restart::HandOver(prepared, version) => cutover::hand_over(prepared, &version),
+                Restart::HandOver(prepared) => cutover::hand_over(prepared),
             }
         }
     }
@@ -302,10 +312,25 @@ async fn take_over(
     file: &std::fs::File,
     handoff: handoff::Handoff,
     rolled_back: bool,
+    bound: &anyhow::Result<iroh::Endpoint>,
 ) -> (std::sync::Arc<Hub>, Handed) {
-    tracing::info!(from = handoff.from, "taking over from the previous program");
+    let agents = Hub::carried_pids(&handoff.hub).len();
+    tracing::info!(from = handoff.from, agents, "taking over from the previous program");
     let back = handoff::Back::to(&handoff, file, rolled_back);
-    let handoff::Handoff { version: _, from: _, previous: _, lock: _, hub: carried, terminals, mcp, gateway } = handoff;
+    if let Err(error) = bound {
+        back.go(error);
+    }
+    let handoff::Handoff {
+        version: _,
+        from: _,
+        previous: _,
+        program: _,
+        lock: _,
+        hub: carried,
+        terminals,
+        mcp,
+        gateway,
+    } = handoff;
     let store = match Store::open_taking_over(&data_dir.database()) {
         Ok(store) => store,
         Err(error) => back.go(&error),
@@ -354,6 +379,15 @@ fn handoff_check(data_dir: &DataDir, reads: u32) -> anyhow::Result<()> {
     }
     println!("{}", env!("CARGO_PKG_VERSION"));
     Ok(())
+}
+
+/// Stops the agents and ends. Frozen for an update, the threads are held for the new program, and
+/// the server ends at once: the next start goes on with them, as after a crash.
+async fn stop(hub: &std::sync::Arc<Hub>) {
+    if cutover::frozen() {
+        std::process::exit(0);
+    }
+    hub.close(false).await;
 }
 
 async fn terminated() {

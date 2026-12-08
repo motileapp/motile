@@ -17,6 +17,7 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 
 use crate::access::Access;
+use crate::cutover;
 use crate::hub::Hub;
 
 /// How long the end of a turn the server started by itself waits, as its agent may go on at once.
@@ -114,10 +115,13 @@ struct Release {
     thread_id: String,
     at: f64,
     kind: AlertKind,
+    /// An update in place waits for the alert, which the new program wouldn't know of.
+    _waited: cutover::Work,
 }
 
 enum Push {
-    Alert(Alert),
+    /// The alert, which an update in place waits to have pushed.
+    Alert(Alert, cutover::Work),
     Work(ServerWork),
 }
 
@@ -255,9 +259,10 @@ impl Watcher {
                 }
                 let releases = self.releases.clone();
                 let thread_id = thread.id.clone();
+                let waited = cutover::work_now("an alert");
                 tokio::spawn(async move {
                     tokio::time::sleep(WOKEN_END_WAITS).await;
-                    let _ = releases.send(Release { thread_id, at, kind });
+                    let _ = releases.send(Release { thread_id, at, kind, _waited: waited });
                 });
             }
         }
@@ -293,7 +298,7 @@ impl Watcher {
         let alert = Alert::new(new, uuid::Uuid::new_v4().to_string(), now());
         self.alerts.send(alert.clone());
         if let Some(pushes) = &self.pushes {
-            let _ = pushes.send(Push::Alert(alert));
+            let _ = pushes.send(Push::Alert(alert, cutover::work_now("an alert")));
         }
     }
 
@@ -515,7 +520,7 @@ impl Pusher {
             }
         };
         match push {
-            Push::Alert(alert) => {
+            Push::Alert(alert, _pushed) => {
                 let sealed = seal_alert(&targets, alert);
                 if sealed.is_empty() {
                     return Ok(());

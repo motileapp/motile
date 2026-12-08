@@ -74,7 +74,8 @@ impl Links {
     /// the answer, as when `to` updates, for a while. A request that never left isn't sent again
     /// unless `to` was connected: it is likely off.
     pub async fn request_again(&self, to: &str, request: &LinkRequest, again: bool) -> anyhow::Result<LinkReply> {
-        let was_connected = self.connections.lock().await.get(to).is_some_and(|kept| kept.close_reason().is_none());
+        // Also when its connection was closed, as a server that updates closes it.
+        let was_connected = self.connections.lock().await.contains_key(to);
         let (mut dropped, mut pause) = (None::<Instant>, FIRST_RESEND);
         loop {
             let failure = match self.open(to, request).await {
@@ -114,6 +115,10 @@ impl Links {
         }
         let asked = tokio::time::timeout(PING_WITHIN, self.request(to, &LinkRequest::Ids)).await;
         let keeps = matches!(asked, Ok(Ok(LinkReply::Ok)));
+        // A server that couldn't be asked, as while it updates, is asked again next time.
+        if !matches!(asked, Ok(Ok(_))) {
+            return keeps;
+        }
         self.keeps_ids
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

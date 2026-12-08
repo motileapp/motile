@@ -11,12 +11,11 @@ CREATE TABLE requests (
 );
 CREATE INDEX requests_by_at ON requests(at);
 
--- The processes the server started for its agents and helpers: the marker they carry, kept before
--- each starts, and its process group once it has, so that a server that starts again after a crash
--- stops what is still its own.
+-- The processes the server started for its agents: the marker they carry in their environment,
+-- kept before each starts, so that a server that starts again after a crash stops what is still
+-- its own.
 CREATE TABLE runs (
     id TEXT PRIMARY KEY,
     thread_id TEXT,
-    process_group INTEGER,
     at REAL NOT NULL
 );

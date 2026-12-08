@@ -4,7 +4,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::io;
-use std::process::{ExitStatus, Output};
+use std::process::{ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -33,7 +33,7 @@ impl Drop for Starting {
 
 /// Refuses every process from now on, and waits until none is being started. `false` when one
 /// still is after `within`, and processes are let start again.
-pub fn close(within: Duration) -> bool {
+pub async fn close(within: Duration) -> bool {
     CLOSED.store(true, Ordering::SeqCst);
     let deadline = Instant::now() + within;
     while STARTING.load(Ordering::SeqCst) > 0 {
@@ -41,7 +41,7 @@ pub fn close(within: Duration) -> bool {
             reopen();
             return false;
         }
-        std::thread::sleep(Duration::from_millis(2));
+        tokio::time::sleep(Duration::from_millis(2)).await;
     }
     true
 }
@@ -63,13 +63,12 @@ impl Start for std::process::Command {
     }
 
     fn run(&mut self) -> io::Result<Output> {
-        let _starting = Starting::new()?;
-        self.output()
+        self.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        Start::start(self)?.wait_with_output()
     }
 
     fn run_status(&mut self) -> io::Result<ExitStatus> {
-        let _starting = Starting::new()?;
-        self.status()
+        Start::start(self)?.wait()
     }
 }
 
@@ -86,12 +85,13 @@ impl AsyncStart for tokio::process::Command {
     }
 
     async fn run(&mut self) -> io::Result<Output> {
-        let _starting = Starting::new()?;
-        self.output().await
+        self.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        AsyncStart::start(self)?.wait_with_output().await
     }
 
     async fn run_status(&mut self) -> io::Result<ExitStatus> {
-        let _starting = Starting::new()?;
-        self.status().await
+        let mut child = AsyncStart::start(self)?;
+        drop(child.stdin.take());
+        child.wait().await
     }
 }

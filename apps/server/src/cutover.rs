@@ -13,7 +13,7 @@ pub mod freeze;
 pub mod handoff;
 pub mod reaper;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -69,7 +69,7 @@ struct Busy {
 static BUSY: Mutex<Option<Busy>> = Mutex::new(None);
 static ADMITTED: AtomicUsize = AtomicUsize::new(0);
 
-fn busy() -> MutexGuard<'static, Option<Busy>> {
+fn lock_busy() -> MutexGuard<'static, Option<Busy>> {
     BUSY.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
@@ -78,7 +78,7 @@ pub struct Work(u64);
 
 impl Drop for Work {
     fn drop(&mut self) {
-        if let Some(busy) = busy().as_mut() {
+        if let Some(busy) = lock_busy().as_mut() {
             busy.kinds.remove(&self.0);
         }
     }
@@ -87,8 +87,20 @@ impl Drop for Work {
 /// Starts work of `kind` that can't be carried, once an update that holds new work lets it.
 pub async fn work(kind: &'static str) -> Work {
     let mut phase = PHASE.subscribe();
-    let _ = phase.wait_for(|phase| *phase == Phase::Open).await;
-    let mut busy = busy();
+    loop {
+        let _ = phase.wait_for(|phase| *phase == Phase::Open).await;
+        let work = work_now(kind);
+        // The update may have stopped waiting for work meanwhile, without seeing this one.
+        if self::phase() == Phase::Open {
+            return work;
+        }
+    }
+}
+
+/// Starts work of `kind` that can't be carried at once, which an update waits for while it can:
+/// what a client streams, or what is on its way to the user.
+pub fn work_now(kind: &'static str) -> Work {
+    let mut busy = lock_busy();
     let busy = busy.get_or_insert_with(Busy::default);
     busy.next += 1;
     busy.kinds.insert(busy.next, kind);
@@ -98,7 +110,7 @@ pub async fn work(kind: &'static str) -> Work {
 /// The kinds of work that run, which the update shows it waits for.
 pub fn working() -> Vec<&'static str> {
     let mut kinds: Vec<&'static str> =
-        busy().as_ref().map(|busy| busy.kinds.values().copied().collect()).unwrap_or_default();
+        lock_busy().as_ref().map(|busy| busy.kinds.values().copied().collect()).unwrap_or_default();
     kinds.sort_unstable();
     kinds.dedup();
     kinds
@@ -147,6 +159,20 @@ fn lock() -> Option<RawFd> {
 pub const FAILED_TO_TAKE_OVER: &str = "failed_to_take_over";
 
 static DATA: OnceLock<PathBuf> = OnceLock::new();
+static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+
+/// Where the program the server runs as is installed, which an update replaces: the one the
+/// program before this one in the process ran as, after an update in place or one that went back.
+pub fn set_program(program: PathBuf) {
+    let _ = PROGRAM.set(program);
+}
+
+pub fn program() -> std::io::Result<PathBuf> {
+    match PROGRAM.get() {
+        Some(program) => Ok(program.clone()),
+        None => std::env::current_exe(),
+    }
+}
 
 /// Where the server keeps its data, which the handoff and the copy of the program go in.
 pub fn set_data(folder: &Path) {
@@ -159,11 +185,14 @@ pub fn data() -> Option<&'static Path> {
 
 /// Copies the program that runs before an update replaces it, for a takeover that fails to go
 /// back to.
-pub fn keep_previous_program(program: &Path) {
+pub fn keep_previous_program() {
     let Some(data) = data() else { return };
     let previous = handoff::previous_program(data);
     let staged = previous.with_extension("new");
-    let copied = std::fs::copy(program, &staged).and_then(|_| std::fs::rename(&staged, &previous));
+    // The program as it runs, even once its file was replaced.
+    let running = if cfg!(target_os = "linux") { Ok(PathBuf::from("/proc/self/exe")) } else { std::env::current_exe() };
+    let copied =
+        running.and_then(|running| std::fs::copy(running, &staged)).and_then(|_| std::fs::rename(&staged, &previous));
     if let Err(error) = copied {
         let _ = std::fs::remove_file(&staged);
         tracing::warn!("couldn't keep a copy of the program, so the update won't take over in place: {error}");
@@ -173,8 +202,8 @@ pub fn keep_previous_program(program: &Path) {
 
 /// Starts the new program in this process's place with what the handoff keeps open. Should that
 /// fail, starts this program again from its copy, which takes everything up as it was.
-pub fn hand_over(prepared: freeze::Prepared, version: &str) -> ! {
-    let freeze::Prepared { file, held: _held, keep, program } = prepared;
+pub fn hand_over(prepared: freeze::Prepared) -> ! {
+    let freeze::Prepared { file, held: _held, keep, program, version } = prepared;
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     let told = (handoff::FD_VARIABLE.to_string(), file.as_raw_fd().to_string());
     let error = fds::exec(&program, &arguments, std::slice::from_ref(&told), &keep);
@@ -194,23 +223,24 @@ pub const RUN_VARIABLE: &str = "MOTILE_RUN";
 const ORPHANS_STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Stops the agents a server before this one left running when it ended without handing them
-/// over, so that none works beside the turn that continues it. Only a process that still has its
-/// marker is touched.
+/// over, and what they started, so that none works beside the turn that continues it. Only a
+/// process that has a recorded marker in its environment is touched.
 pub async fn stop_orphans(store: &crate::store::Store) -> anyhow::Result<()> {
     let runs = store.runs()?;
-    let mut stopped = Vec::new();
-    for run in &runs {
-        let Some(group) = run.process_group else { continue };
-        if fds::started_with(group, &format!("{RUN_VARIABLE}={}", run.id)) {
-            tracing::info!(group, "stopping an agent the server before this one left running");
-            fds::stop_group(group, libc::SIGTERM);
-            stopped.push(group);
+    let markers: HashSet<String> = runs.iter().map(|run| run.id.clone()).collect();
+    if !markers.is_empty() {
+        let left = fds::started_with(RUN_VARIABLE, &markers);
+        for (pid, _) in &left {
+            tracing::info!(pid, "stopping an agent's process the server before this one left running");
+            unsafe { libc::kill(*pid, libc::SIGTERM) };
         }
-    }
-    if !stopped.is_empty() {
-        tokio::time::sleep(ORPHANS_STOP_WITHIN).await;
-        for group in stopped {
-            fds::stop_group(group, libc::SIGKILL);
+        if !left.is_empty() {
+            tokio::time::sleep(ORPHANS_STOP_WITHIN).await;
+            for (pid, marker) in fds::started_with(RUN_VARIABLE, &markers) {
+                if left.contains(&(pid, marker)) {
+                    unsafe { libc::kill(pid, libc::SIGKILL) };
+                }
+            }
         }
     }
     for run in runs {

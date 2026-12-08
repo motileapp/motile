@@ -2507,20 +2507,24 @@ impl Core {
             }
             Ok(link) => {
                 let (id, ended, typed) = (terminal_id.clone(), over.clone(), typed.clone());
-                let stream = Some(typed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).stream.clone());
-                let request = Request::OpenTerminal {
-                    thread_id: thread_id.clone(),
-                    terminal_id: terminal_id.clone(),
-                    cols: size.0,
-                    rows: size.1,
-                    create,
-                    project_id,
-                    stream,
-                };
+                let thread = thread_id.clone();
                 tokio::spawn(async move {
                     sink(Event::Terminal { terminal: TerminalView::status(&id, TerminalStatus::Connecting, None) });
                     let mut tries = 0;
                     loop {
+                        let (stream, (cols, rows)) = {
+                            let typed = typed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                            (typed.stream.clone(), typed.size.unwrap_or(size))
+                        };
+                        let request = Request::OpenTerminal {
+                            thread_id: thread.clone(),
+                            terminal_id: id.clone(),
+                            cols,
+                            rows,
+                            create,
+                            project_id: project_id.clone(),
+                            stream: Some(stream),
+                        };
                         let events = sink.clone();
                         let watched = link
                             .watch_terminal(&request, &mut received, &typed, |update| {

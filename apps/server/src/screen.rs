@@ -198,6 +198,9 @@ pub struct Screen {
     computer_use: Arc<ComputerUse>,
     stand_in: Option<PathBuf>,
     info: watch::Sender<Option<ScreenInfo>>,
+    /// The sessions end, as the server goes to its update: what a client holds down is let go.
+    ending: watch::Sender<bool>,
+    sessions: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// The folder of the stand-in screen the server shows in place of its own, if it has one.
@@ -209,7 +212,13 @@ impl Screen {
     pub fn new(computer_use: Arc<ComputerUse>) -> Arc<Self> {
         let stand_in = stand_in();
         let info = stand_in.as_ref().map(|_| ScreenInfo { state: ScreenState::Ready { lock_screen: true } });
-        Arc::new(Self { computer_use, stand_in, info: watch::Sender::new(info) })
+        Arc::new(Self {
+            computer_use,
+            stand_in,
+            info: watch::Sender::new(info),
+            ending: watch::Sender::new(false),
+            sessions: Arc::default(),
+        })
     }
 
     /// None on a system whose screen can't be shown.
@@ -276,14 +285,44 @@ impl Screen {
         anyhow::bail!("This server can't show its screen.")
     }
 
+    /// Ends every session, letting go of what their clients hold down, before the server's program
+    /// is replaced. The clients watch again once the new one serves.
+    pub async fn end_sessions(&self, within: std::time::Duration) {
+        self.ending.send_replace(true);
+        let ended = async {
+            while self.sessions.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        let _ = tokio::time::timeout(within, ended).await;
+    }
+
     /// Shows the screen to a client and takes its input, until either end stops.
     pub async fn serve(&self, width: u32, height: u32, mut send: SendStream, recv: RecvStream) -> anyhow::Result<()> {
+        let mut ending = self.ending.subscribe();
+        if *ending.borrow_and_update() {
+            return Ok(());
+        }
+        self.sessions.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let served = self.serve_session(width, height, &mut send, recv, &mut ending).await;
+        self.sessions.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        served
+    }
+
+    async fn serve_session(
+        &self,
+        width: u32,
+        height: u32,
+        send: &mut SendStream,
+        recv: RecvStream,
+        ending: &mut watch::Receiver<bool>,
+    ) -> anyhow::Result<()> {
         let feed = Feed::new(width, height);
         let backend = match self.start(feed.clone()) {
             Ok(backend) => backend,
             Err(error) => {
                 let update = ScreenUpdate::Error { message: format!("{error:#}") };
-                write_packet(&mut send, &Packet::Update(update)).await?;
+                write_packet(send, &Packet::Update(update)).await?;
                 send.finish()?;
                 return Ok(());
             }
@@ -302,7 +341,7 @@ impl Screen {
                 packet = sent.recv() => {
                     let Some(packet) = packet else { break Ok(()) };
                     let failed = matches!(packet, Packet::Update(ScreenUpdate::Error { .. }));
-                    if let Err(error) = write_packet(&mut send, &packet).await {
+                    if let Err(error) = write_packet(send, &packet).await {
                         break Err(error.into());
                     }
                     if failed {
@@ -311,6 +350,7 @@ impl Screen {
                 }
                 _ = &mut reading => break Ok(()),
                 _ = send.stopped() => break Ok(()),
+                _ = async { ending.wait_for(|ending| *ending).await.is_ok() } => break Ok(()),
             }
         };
         feed.close();

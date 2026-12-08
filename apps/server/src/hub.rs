@@ -225,6 +225,8 @@ pub struct Hub {
     mcp_listener: std::sync::OnceLock<Arc<Listener>>,
     /// The way the Gateway accounts' agents reach the account's gateway, once that is served.
     gateway: std::sync::OnceLock<GatewayWay>,
+    /// What the previous program's way to the gateway held, until this one serves it.
+    carried_tunnel: std::sync::Mutex<Option<carry::CarriedTunnel>>,
     sign_ins: Arc<SignIns>,
     /// The threads agents started whose parents have news to hear, and where that is read.
     children_changed: mpsc::UnboundedSender<String>,
@@ -662,6 +664,7 @@ impl Hub {
             mcp_tokens: Arc::default(),
             mcp_listener: std::sync::OnceLock::new(),
             gateway: std::sync::OnceLock::new(),
+            carried_tunnel: std::sync::Mutex::default(),
             sign_ins: Arc::default(),
         }))
     }
@@ -745,6 +748,11 @@ impl Hub {
         handed: Option<Handed>,
     ) -> anyhow::Result<()> {
         let tunnel = gateway::Tunnel::new(endpoint, key.clone());
+        let carried = self.carried_tunnel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+        let taking_over = carried.is_some();
+        if let Some(carried) = carried {
+            carried.adopt_into(&tunnel);
+        }
         let token = hex::encode(rand::random::<[u8; 32]>());
         let own = token.clone();
         let listener =
@@ -765,8 +773,11 @@ impl Hub {
         if self.gateway.set(way).is_err() {
             bail!("The way to the gateway is served already.");
         }
-        let has_gateway = key.borrow_and_update().is_some();
-        self.offer_gateway(has_gateway).await?;
+        // Taking over, the agents wait for nothing that can be done after: the loop offers them at once.
+        if !taking_over {
+            let has_gateway = key.borrow_and_update().is_some();
+            self.offer_gateway(has_gateway).await?;
+        }
         let hub = Arc::downgrade(self);
         tokio::spawn(async move {
             let mut every = tokio::time::interval(GATEWAY_ACCOUNTS_EVERY);
@@ -2018,6 +2029,9 @@ impl Hub {
     }
 
     fn sweep_files(&self) {
+        if let Err(error) = self.store.prune_requests(now(), false) {
+            tracing::error!("couldn't forget the requests of long ago: {error:#}");
+        }
         match self.store.attachments(None) {
             Ok(kept) => files::sweep_uploads(&self.attachments_folder, &kept, UNSENT_UPLOADS_STAY),
             Err(error) => tracing::error!("couldn't read the attachments: {error:#}"),
@@ -2455,7 +2469,7 @@ impl Hub {
         self.end_process(thread_id, process_id);
     }
 
-    fn end_process(self: &Arc<Self>, thread_id: &str, process_id: u32) {
+    pub(super) fn end_process(self: &Arc<Self>, thread_id: &str, process_id: u32) {
         // Escalate if the agent ignores the interrupt.
         let hub = self.clone();
         let thread_id = thread_id.to_string();
@@ -2507,6 +2521,8 @@ impl Hub {
             (Some(session), _) => session,
             (None, None) => return refuse_terminal(&mut send, "This terminal was closed.").await,
             (None, Some(project_id)) => {
+                // A shell started while the server is frozen wouldn't be carried to its update.
+                let _admitted = cutover::admit().await;
                 match self.start_terminal(thread_id, terminal_id, project_id, view.size()).await {
                     Ok(session) => session,
                     Err(error) => return refuse_terminal(&mut send, &error.to_string()).await,
@@ -4851,9 +4867,6 @@ impl Hub {
                 return Err(anyhow::Error::from(error).context(format!("{name} couldn't be started.")));
             }
         };
-        if let Some(pid) = child.id() {
-            self.store.record_run_group(&marker, pid as i32)?;
-        }
         Ok((child, marker))
     }
 
@@ -5715,7 +5728,9 @@ impl Live {
 
     /// Whether the agent works on the thread, or is about to.
     fn busy(&self) -> bool {
-        self.preparing.is_some() || self.run.as_ref().is_some_and(|run| run.resting.is_none())
+        self.preparing.is_some()
+            || self.deferred.is_some()
+            || self.run.as_ref().is_some_and(|run| run.resting.is_none())
     }
 
     /// The prompt, after what the process is to be told first of the computer use it got since it

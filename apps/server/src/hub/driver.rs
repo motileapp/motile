@@ -23,6 +23,8 @@ use crate::cutover::reaper::{self, Exit};
 
 /// How much of the agent's output is read at a time.
 const CHUNK: usize = 64 * 1024;
+/// How much of the end of what the agent writes to its error output is kept.
+const STDERR_KEPT: usize = 64 * 1024;
 
 pub(super) type Exiting = Pin<Box<dyn Future<Output = Exit> + Send>>;
 
@@ -52,21 +54,51 @@ impl Process {
         Ok(Self { pid, marker, stdin, stdout, stderr, exit })
     }
 
-    /// The process the previous program started, with the pipes it handed over.
+    /// The process the previous program started, with the pipes it handed over. Should taking them
+    /// up fail, they are left open as they were, for the program a failed takeover goes back to.
     pub fn adopted(carried: &Carried) -> io::Result<Self> {
-        let owned = |fd: Option<RawFd>| -> io::Result<Option<OwnedFd>> {
-            let Some(fd) = fd else { return Ok(None) };
-            crate::cutover::fds::set_cloexec(fd, true)?;
-            Ok(Some(unsafe { OwnedFd::from_raw_fd(fd) }))
-        };
-        let stdin = owned(carried.stdin)?.map(sender).transpose()?;
-        let stdout = owned(carried.stdout)?.map(receiver).transpose()?;
-        let stderr = owned(carried.stderr)?.map(receiver).transpose()?;
+        let spares = Spares::of(carried.fds())?;
+        let adopted = Self::take_up(carried);
+        if adopted.is_err() {
+            spares.put_back();
+        }
+        adopted
+    }
+
+    fn take_up(carried: &Carried) -> io::Result<Self> {
+        let owned = |fd: Option<RawFd>| fd.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
+        let stdin = owned(carried.stdin).map(sender).transpose()?;
+        let stdout = owned(carried.stdout).map(receiver).transpose()?;
+        let stderr = owned(carried.stderr).map(receiver).transpose()?;
         let exit: Exiting = match carried.state.exited {
             Some(exit) => Box::pin(std::future::ready(exit)),
             None => Box::pin(reaper::exit_of(carried.pid as i32)),
         };
         Ok(Self { pid: carried.pid, marker: carried.marker.clone(), stdin, stdout, stderr, exit })
+    }
+}
+
+/// Copies of the files handed over, which put them back at their numbers if taking them up fails.
+struct Spares(Vec<(RawFd, OwnedFd)>);
+
+impl Spares {
+    fn of(fds: impl Iterator<Item = RawFd>) -> io::Result<Self> {
+        let mut spares = Vec::new();
+        for fd in fds {
+            let spare = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+            if spare < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            spares.push((fd, unsafe { OwnedFd::from_raw_fd(spare) }));
+        }
+        Ok(Self(spares))
+    }
+
+    fn put_back(self) {
+        for (fd, spare) in &self.0 {
+            unsafe { libc::dup2(spare.as_raw_fd(), *fd) };
+            let _ = crate::cutover::fds::set_cloexec(*fd, true);
+        }
     }
 }
 
@@ -97,6 +129,8 @@ pub(super) struct State {
     /// The lines to write, the first `written` bytes into the first.
     pending: VecDeque<Vec<u8>>,
     written: usize,
+    /// What is left to write of the line that asks for the MCP servers' status.
+    asking: Vec<u8>,
     /// The thread lets go of the process: its stdin closes once what waits is written.
     lines_closed: bool,
     /// The line the process is writing.
@@ -204,19 +238,21 @@ impl Hub {
     async fn drive(self: Arc<Self>, driver: Driver, mut ordered: mpsc::UnboundedReceiver<Order>) {
         let Driver { thread_id, agent, process, mut state, mut lines, mut parser, interrupted, mut parked } = driver;
         let Process { pid, marker, mut stdin, mut stdout, mut stderr, mut exit } = process;
-        let started = Instant::now() - Duration::from_millis(state.started_ago_ms);
+        let started =
+            Instant::now().checked_sub(Duration::from_millis(state.started_ago_ms)).unwrap_or_else(Instant::now);
         let mut mcp_deadline = match state.mcp {
             Some(McpWait::Waiting { left_ms }) => Some(Instant::now() + Duration::from_millis(left_ms)),
             _ => None,
         };
         let mut next_ask = Instant::now();
-        let mut asking: Vec<u8> = Vec::new();
+        let mut asking = std::mem::take(&mut state.asking);
         let mut buffer = vec![0u8; CHUNK];
         loop {
-            if state.stdout_eof && state.stderr_eof && state.exited.is_some() {
+            if !parked && state.stdout_eof && state.stderr_eof && state.exited.is_some() {
                 break;
             }
-            if state.lines_closed && state.pending.is_empty() && asking.is_empty() {
+            // A parked driver's pipes are the new program's, which closes them in its turn.
+            if !parked && state.lines_closed && state.pending.is_empty() && asking.is_empty() {
                 stdin = None;
             }
             if mcp_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
@@ -244,9 +280,7 @@ impl Hub {
                                 }
                             }
                         }
-                        if !asking.is_empty() {
-                            state.pending.push_front(std::mem::take(&mut asking));
-                        }
+                        state.asking = asking.clone();
                         state.mcp = Some(match mcp_deadline {
                             Some(deadline) => McpWait::Waiting {
                                 left_ms: deadline.saturating_duration_since(Instant::now()).as_millis() as u64,
@@ -344,7 +378,11 @@ impl Hub {
                             stderr = None;
                             state.stderr_eof = true;
                         }
-                        Ok(count) => state.stderr.extend_from_slice(&buffer[..count]),
+                        Ok(count) => {
+                            state.stderr.extend_from_slice(&buffer[..count]);
+                            let over = state.stderr.len().saturating_sub(STDERR_KEPT);
+                            state.stderr.drain(..over);
+                        }
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
                         Err(_) => {
                             stderr = None;

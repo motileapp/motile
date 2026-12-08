@@ -207,8 +207,7 @@ fn on_path(program: &str, path: &str) -> bool {
     std::env::split_paths(path).any(|folder| folder.join(program).is_file())
 }
 
-/// Starts `program` in a process group of its own, which the server stops as it stops, and which an
-/// update in place hands to the new program.
+/// Starts `program`, which stops when the server does, however it stops.
 fn start<'a>(
     program: &str,
     arguments: impl IntoIterator<Item = &'a str>,
@@ -223,8 +222,13 @@ fn start<'a>(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .process_group(0)
         .kill_on_drop(true);
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
     command.start().with_context(|| format!("{program} couldn't be started."))
 }
 

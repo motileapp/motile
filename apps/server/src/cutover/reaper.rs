@@ -3,6 +3,7 @@
 //! process tokio started is taken from it.
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -122,6 +123,7 @@ fn wait(pid: i32) -> Option<Exit> {
     let mut status = 0;
     match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } {
         0 => None,
+        -1 if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => None,
         -1 => Some(Exit::Signal(0)),
         _ => Some(Exit::of_wait(status)),
     }

@@ -28,6 +28,8 @@ pub struct Handoff {
     pub from: String,
     /// A copy of the program that wrote it, which a takeover that fails goes back to.
     pub previous: PathBuf,
+    /// Where the program the server runs as is installed, which the next update replaces.
+    pub program: PathBuf,
     /// The lock on the data folder.
     pub lock: RawFd,
     pub hub: CarriedHub,

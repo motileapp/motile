@@ -622,7 +622,13 @@ impl Session {
         self.resize(size);
         let taken = watch::Sender::new(stream.as_deref().map(|stream| self.taken(stream)).unwrap_or(0));
         let reading = async {
+            let mut parked = self.parking.asked.subscribe();
             while let Some(input) = read_frame::<_, TerminalInput>(&mut recv).await? {
+                // While the terminal is carried to the new program, what comes isn't taken: the
+                // client sends it again there.
+                if parked.wait_for(|asked| !asked).await.is_err() {
+                    return anyhow::Ok(());
+                }
                 let (TerminalInput::Numbered { seq, input }, Some(stream)) = (&input, &stream) else {
                     self.take(input, &mut size);
                     continue;
@@ -632,7 +638,9 @@ impl Session {
                         self.take((**input).clone(), &mut size);
                         taken.send_replace(*seq);
                     }
-                    false => taken.send_modify(|_| {}),
+                    false => {
+                        taken.send_replace(self.taken(stream));
+                    }
                 }
             }
             anyhow::Ok(())

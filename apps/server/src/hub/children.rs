@@ -451,36 +451,50 @@ impl Hub {
             }
         };
         let child_id = stored.thread.id.clone();
+        let title = start.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty());
+        let started = async {
+            let model =
+                stored.thread.model.clone().map(|model| self.model_name(account.agent, &model).unwrap_or(model));
+            let runs_on =
+                RunsOn { model, thread_id: Some(child_id.clone()), ..self.shown_account(&child_id, &account) };
+            let tool_id = self.show_started(caller, &text, role, runs_on).await?;
+            let server = caller.server().map(str::to_string);
+            stored.thread.parent = Some(ThreadParent {
+                thread_id: caller.thread_id.clone(),
+                server: server.clone(),
+                tool_id,
+                side: false,
+            });
+            stored.started_by = Some(caller.thread_id.clone());
+            stored.started_on = server;
+            stored.reports = true;
+            if let Some(title) = &title {
+                stored.thread.title = title.clone();
+                stored.title_source = TitleSource::Generated;
+            }
+            self.store.save_thread(&stored)?;
+            if let Some((thread_id, worktree)) = thread_worktree(&stored) {
+                self.lock_worktrees().insert(thread_id, worktree);
+            }
+            self.add_thread(Live::new(stored, self.media.clone()));
+            let by = self.agent_actor(caller).await;
+            let mut live = self.live_or(&child_id, "The agent's thread is gone.").await?;
+            live.append_queued(&self.store, plain_message(prompt.clone(), by))?;
+            self.start_turn(&mut live, prompt)
+        };
+        // The id is kept once the agent is there, so that the call sent again waits for it until then.
+        if let Err(error) = started.await {
+            if let Some((sender, id)) = &once {
+                self.let_go_once(sender, id);
+            }
+            return Err(error);
+        }
         if let Some((sender, id)) = &once {
             self.keep_once(sender, id, &child_id);
         }
         if let Some(request) = request {
             self.lock_started().insert(request, child_id.clone());
         }
-        let model = stored.thread.model.clone().map(|model| self.model_name(account.agent, &model).unwrap_or(model));
-        let runs_on = RunsOn { model, thread_id: Some(child_id.clone()), ..self.shown_account(&child_id, &account) };
-        let tool_id = self.show_started(caller, &text, role, runs_on).await?;
-        let server = caller.server().map(str::to_string);
-        stored.thread.parent =
-            Some(ThreadParent { thread_id: caller.thread_id.clone(), server: server.clone(), tool_id, side: false });
-        stored.started_by = Some(caller.thread_id.clone());
-        stored.started_on = server;
-        stored.reports = true;
-        let title = start.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty());
-        if let Some(title) = &title {
-            stored.thread.title = title.clone();
-            stored.title_source = TitleSource::Generated;
-        }
-        self.store.save_thread(&stored)?;
-        if let Some((thread_id, worktree)) = thread_worktree(&stored) {
-            self.lock_worktrees().insert(thread_id, worktree);
-        }
-        self.add_thread(Live::new(stored, self.media.clone()));
-        let by = self.agent_actor(caller).await;
-        let mut live = self.live_or(&child_id, "The agent's thread is gone.").await?;
-        live.append_queued(&self.store, plain_message(prompt.clone(), by))?;
-        self.start_turn(&mut live, prompt)?;
-        drop(live);
         if title.is_none() {
             tokio::spawn(self.clone().title_from_first_message(child_id.clone(), text));
         }

@@ -69,11 +69,12 @@ const RESTART_REDIAL: Duration = Duration::from_millis(250);
 /// How long a dial in that window may take.
 const RESTART_DIAL_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a request sent once that may have reached the server is sent again until its server
-/// answers, by this device's clock. Shorter than the server keeps its ids.
-const ONCE_SENT_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
+/// answers, by this device's clock: well past an update, and not so long that what waits for it
+/// seems stuck.
+const ONCE_SENT_FOR: Duration = Duration::from_secs(2 * 60);
 /// What a request sent once says when its server didn't answer for that long.
 pub const ONCE_GIVEN_UP: &str =
-    "Your server hasn't answered for a week, so this isn't sent again. Check the thread to see whether it was done.";
+    "Your server hasn't answered for a while, so this isn't sent again. Check the thread to see whether it was done.";
 /// How many ids whose answers came go with the next request sent once, at most.
 const ACKS_PER_REQUEST: usize = 256;
 /// How many such ids are kept for the next request, at most: the server forgets the rest itself.
@@ -1039,12 +1040,23 @@ impl Link {
         let numbered = self.lock().protocol >= HANDOFF_PROTOCOL;
         let (mut send, mut recv) = self.connection().await?.open(request).await?;
         let keep = || typed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // The server says first what it took of the stream, which says what to send it again.
+        let mut first = None;
+        if numbered {
+            match read_frame::<_, TerminalUpdate>(&mut recv).await.map_err(lost)? {
+                Some(TerminalUpdate::Taken { seq }) => keep().resumed(seq),
+                update => first = Some(update),
+            }
+        }
         let writing = async {
             let again = if numbered { keep().untaken() } else { Vec::new() };
             for input in again {
                 write_frame(&mut send, &input).await.map_err(lost)?;
             }
             while let Some(input) = inputs.recv().await {
+                if let TerminalInput::Resize { cols, rows } = input {
+                    keep().size = Some((cols, rows));
+                }
                 let input = if numbered { keep().number(input) } else { input };
                 write_frame(&mut send, &input).await.map_err(lost)?;
             }
@@ -1053,7 +1065,10 @@ impl Link {
         };
         let reading = async {
             loop {
-                let update = read_frame::<_, TerminalUpdate>(&mut recv).await.map_err(lost)?;
+                let update = match first.take() {
+                    Some(update) => update,
+                    None => read_frame::<_, TerminalUpdate>(&mut recv).await.map_err(lost)?,
+                };
                 match update {
                     Some(update @ (TerminalUpdate::Exited { .. } | TerminalUpdate::Error { .. })) => {
                         each(update);
@@ -1706,8 +1721,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_change_its_server_never_answers_is_given_up_after_a_while() {
-        let answer: Answer =
-            Arc::new(|_, _, _, _, connection| Box::pin(async move { connection.close(0u32.into(), b"gone") }));
+        let answer: Answer = Arc::new(|_, request, _, _, connection| {
+            Box::pin(async move {
+                if let Request::Once { .. } = request {
+                    connection.close(0u32.into(), b"gone");
+                }
+            })
+        });
         let (_server, address) = server_that_restarts(stays, answer).await;
         let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
         let (events, _heard) = mpsc::unbounded_channel();
@@ -1806,6 +1826,8 @@ mod tests {
             let heard = kept.clone();
             Box::pin(async move {
                 let Request::OpenTerminal { stream, .. } = request else { return };
+                let taken = if number == 0 { 0 } else { 1 };
+                write_frame(&mut send, &TerminalUpdate::Taken { seq: taken }).await.unwrap();
                 for _ in 0..2 {
                     let input: TerminalInput = read_frame(&mut recv).await.unwrap().unwrap();
                     heard.lock().unwrap().push((number, stream.clone(), input));

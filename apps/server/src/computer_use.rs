@@ -131,7 +131,8 @@ impl ComputerUse {
             enabled: watch::Sender::new(enabled),
             state: watch::Sender::new(ComputerUseState::Off),
             access: Mutex::new(None),
-            runs: AtomicU64::new(0),
+            // From the time, so that a driver started after an update in place is told apart.
+            runs: AtomicU64::new((motile_protocol::now() * 1000.0) as u64),
         })
     }
 

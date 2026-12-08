@@ -54,15 +54,32 @@ pub struct Listener {
     state: Arc<ListenerState>,
 }
 
-#[derive(Default)]
 struct ListenerState {
     /// From the fence on, no new request is read: connections between requests detach.
     fenced: watch::Sender<bool>,
-    /// Accepting stopped, so that the connections can be counted for good.
-    sealed: AtomicBool,
+    /// Accepting is to stop, so that the connections can be counted for good.
+    sealed: watch::Sender<bool>,
+    /// The accept loop may still accept a connection: it hasn't seen the seal yet.
+    accepting: AtomicBool,
     connections: Mutex<HashMap<u64, Arc<Shared>>>,
     detached: Mutex<Vec<(OwnedFd, Vec<u8>)>>,
+    /// The connections upgraded to a WebSocket that are still open.
+    upgrades: Arc<AtomicUsize>,
     next_id: AtomicU64,
+}
+
+impl Default for ListenerState {
+    fn default() -> Self {
+        Self {
+            fenced: watch::Sender::new(false),
+            sealed: watch::Sender::new(false),
+            accepting: AtomicBool::new(true),
+            connections: Mutex::default(),
+            detached: Mutex::default(),
+            upgrades: Arc::default(),
+            next_id: AtomicU64::new(0),
+        }
+    }
 }
 
 impl ListenerState {
@@ -82,7 +99,8 @@ struct Shared {
     in_service: AtomicUsize,
     /// Upgraded to a WebSocket: never handed over.
     upgraded: AtomicBool,
-    /// Bytes of a response were written and not yet flushed.
+    upgrades: Arc<AtomicUsize>,
+    /// A response is written and not yet flushed.
     dirty: AtomicBool,
     /// What was read since the last response ended.
     tee: Mutex<Vec<u8>>,
@@ -90,11 +108,12 @@ struct Shared {
 }
 
 impl Shared {
-    fn new(fenced: watch::Receiver<bool>, replay: &[u8]) -> Self {
+    fn new(fenced: watch::Receiver<bool>, upgrades: Arc<AtomicUsize>, replay: &[u8]) -> Self {
         Self {
             fenced,
             in_service: AtomicUsize::new(0),
             upgraded: AtomicBool::new(false),
+            upgrades,
             dirty: AtomicBool::new(false),
             tee: Mutex::new(replay.to_vec()),
             waker: Mutex::new(None),
@@ -153,10 +172,14 @@ impl Listener {
         }
         let accepting = served.clone();
         tokio::spawn(async move {
-            let mut fenced = state.fenced.subscribe();
+            let mut sealed = state.sealed.subscribe();
             loop {
-                if accepting.state.sealed.load(Ordering::SeqCst) {
-                    let _ = fenced.changed().await;
+                if *sealed.borrow_and_update() {
+                    state.accepting.store(false, Ordering::SeqCst);
+                    if sealed.wait_for(|sealed| !sealed).await.is_err() {
+                        return;
+                    }
+                    state.accepting.store(true, Ordering::SeqCst);
                     continue;
                 }
                 tokio::select! {
@@ -167,7 +190,7 @@ impl Listener {
                             tokio::time::sleep(Duration::from_millis(50)).await;
                         }
                     },
-                    _ = fenced.changed() => {}
+                    _ = sealed.changed() => {}
                 }
             }
         });
@@ -180,15 +203,30 @@ impl Listener {
 
     fn connect(self: &Arc<Self>, stream: TcpStream, router: Router, replay: Vec<u8>) {
         let id = self.state.next_id.fetch_add(1, Ordering::SeqCst);
-        let shared = Arc::new(Shared::new(self.state.fenced.subscribe(), &replay));
+        let shared = Arc::new(Shared::new(self.state.fenced.subscribe(), self.state.upgrades.clone(), &replay));
         self.state.connections().insert(id, shared.clone());
-        let state = self.state.clone();
+        let listener = self.clone();
         tokio::spawn(async move {
-            if let Some(detached) = drive(stream, router, shared, replay).await {
-                state.detached().push(detached);
+            if let Some((fd, replay)) = drive(stream, router, shared, replay).await {
+                let mut detached = listener.state.detached();
+                // The update may have been given up since the connection detached.
+                match *listener.state.fenced.borrow() {
+                    true => detached.push((fd, replay)),
+                    false => {
+                        drop(detached);
+                        listener.serve_again(fd, replay);
+                    }
+                }
             }
-            state.connections().remove(&id);
+            listener.state.connections().remove(&id);
         });
+    }
+
+    fn serve_again(self: &Arc<Self>, fd: OwnedFd, replay: Vec<u8>) {
+        match TcpStream::from_std(std::net::TcpStream::from(fd)) {
+            Ok(stream) => self.connect(stream, self.router.clone(), replay),
+            Err(error) => tracing::warn!("couldn't serve a connection again: {error}"),
+        }
     }
 
     /// Stops reading new requests: connections between two requests detach.
@@ -204,16 +242,19 @@ impl Listener {
         self.state.connections().values().filter(|shared| !shared.detachable()).count()
     }
 
-    /// Connections upgraded to a WebSocket, which can't be handed over.
+    /// Connections upgraded to a WebSocket that are still open, which can't be handed over.
     pub fn upgraded(&self) -> usize {
-        self.state.connections().values().filter(|shared| shared.upgraded.load(Ordering::SeqCst)).count()
+        self.state.upgrades.load(Ordering::SeqCst)
     }
 
     /// Stops accepting. What connects meanwhile waits in the listener's backlog for the new
     /// program. `None` when there are more connections than can be handed over, or one hasn't
     /// detached yet.
     pub fn seal(&self) -> Option<Handed> {
-        self.state.sealed.store(true, Ordering::SeqCst);
+        self.state.sealed.send_replace(true);
+        if self.state.accepting.load(Ordering::SeqCst) {
+            return None;
+        }
         let pending = self.state.connections().len();
         let detached = self.state.detached();
         if pending > 0 || detached.len() > MAX_DETACHED {
@@ -226,16 +267,11 @@ impl Listener {
 
     /// Serves again as before: the update was given up.
     pub fn reopen(self: &Arc<Self>) {
-        let router = self.router.clone();
-        self.state.sealed.store(false, Ordering::SeqCst);
+        self.state.sealed.send_replace(false);
         self.state.fenced.send_replace(false);
         let detached = std::mem::take(&mut *self.state.detached());
         for (fd, replay) in detached {
-            let stream = std::net::TcpStream::from(fd);
-            match TcpStream::from_std(stream) {
-                Ok(stream) => self.connect(stream, router.clone(), replay),
-                Err(error) => tracing::warn!("couldn't serve a connection again: {error}"),
-            }
+            self.serve_again(fd, replay);
         }
         for shared in self.state.connections().values() {
             shared.wake();
@@ -250,31 +286,33 @@ async fn drive(stream: TcpStream, router: Router, shared: Arc<Shared>, replay: V
     let service = Tracked { inner: TowerToHyperService::new(router), shared: shared.clone() };
     let connection = http1::Builder::new().serve_connection(TokioIo::new(io), service).with_upgrades();
     let mut connection = std::pin::pin!(connection);
-    let detach = std::future::poll_fn(|cx| {
-        if let Poll::Ready(result) = connection.as_mut().poll(cx) {
-            if let Err(error) = result {
-                tracing::debug!("a connection ended: {error}");
+    loop {
+        let detach = std::future::poll_fn(|cx| {
+            if let Poll::Ready(result) = connection.as_mut().poll(cx) {
+                if let Err(error) = result {
+                    tracing::debug!("a connection ended: {error}");
+                }
+                return Poll::Ready(false);
             }
-            return Poll::Ready(false);
+            *shared.waker.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cx.waker().clone());
+            if shared.fenced() && shared.detachable() {
+                return Poll::Ready(true);
+            }
+            Poll::Pending
+        })
+        .await;
+        if !detach {
+            return None;
         }
-        *shared.waker.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(cx.waker().clone());
-        if shared.fenced() && shared.detachable() {
-            return Poll::Ready(true);
+        let kept = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
+        if kept >= 0 {
+            // The connection's own socket closes here; the copy keeps it open for the new program.
+            return Some((unsafe { OwnedFd::from_raw_fd(kept) }, std::mem::take(&mut *shared.tee())));
         }
-        Poll::Pending
-    })
-    .await;
-    if !detach {
-        return None;
-    }
-    let kept = unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) };
-    let replay = std::mem::take(&mut *shared.tee());
-    if kept < 0 {
+        // Kept here instead, which holds the update back until it is given up.
         tracing::warn!("couldn't keep a connection to hand over: {}", io::Error::last_os_error());
-        return None;
+        let _ = shared.fenced.clone().wait_for(|fenced| !fenced).await;
     }
-    // The connection's own socket closes here; the copy keeps it open for the new program.
-    Some((unsafe { OwnedFd::from_raw_fd(kept) }, replay))
 }
 
 /// The connection's socket, behind the bytes the previous program had read of the request, and
@@ -284,6 +322,15 @@ struct Tee {
     shared: Arc<Shared>,
     replay: Vec<u8>,
     replayed: usize,
+}
+
+/// A WebSocket's socket is dropped once the WebSocket ends.
+impl Drop for Tee {
+    fn drop(&mut self) {
+        if self.shared.upgraded.load(Ordering::SeqCst) {
+            self.shared.upgrades.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
 }
 
 impl AsyncRead for Tee {
@@ -359,8 +406,10 @@ impl hyper::service::Service<hyper::Request<Incoming>> for Tracked {
         let answered = self.inner.call(request);
         Box::pin(async move {
             let response = answered.await.unwrap_or_else(|never| match never {});
-            if response.status() == hyper::StatusCode::SWITCHING_PROTOCOLS {
-                guard.0.upgraded.store(true, Ordering::SeqCst);
+            if response.status() == hyper::StatusCode::SWITCHING_PROTOCOLS
+                && !guard.0.upgraded.swap(true, Ordering::SeqCst)
+            {
+                guard.0.upgrades.fetch_add(1, Ordering::SeqCst);
             }
             Ok(response.map(|body| InService { body, _guard: guard }))
         })
@@ -372,6 +421,9 @@ struct Serving(Arc<Shared>);
 
 impl Drop for Serving {
     fn drop(&mut self) {
+        // The response's last bytes are written after its body ends; until they are flushed, the
+        // connection can't be handed over.
+        self.0.dirty.store(true, Ordering::SeqCst);
         if self.0.in_service.fetch_sub(1, Ordering::SeqCst) == 1 {
             self.0.tee().clear();
         }
@@ -451,7 +503,6 @@ mod tests {
             if let Some(handed) = listener.seal() {
                 break handed;
             }
-            listener.state.sealed.store(false, Ordering::SeqCst);
             tokio::time::sleep(Duration::from_millis(5)).await;
         };
         let copy = |fd: RawFd| unsafe { libc::dup(fd) };

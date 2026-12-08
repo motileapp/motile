@@ -520,6 +520,7 @@ pub async fn run(folder: &Folder<'_>, command: &str, confirmed: bool) -> anyhow:
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
+    let _running = crate::cutover::work_now("a program's command");
     let mut child = shell.start().context("The command couldn't be started.")?;
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let ran = tokio::time::timeout(RUN_TIMEOUT, async {

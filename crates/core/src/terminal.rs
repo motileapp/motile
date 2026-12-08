@@ -59,11 +59,13 @@ pub struct Typed {
     pub stream: String,
     last: u64,
     untaken: VecDeque<(u64, TerminalInput)>,
+    /// The size it last asked for, which a terminal opened again takes.
+    pub size: Option<(u16, u16)>,
 }
 
 impl Default for Typed {
     fn default() -> Self {
-        Self { stream: uuid::Uuid::new_v4().to_string(), last: 0, untaken: VecDeque::new() }
+        Self { stream: uuid::Uuid::new_v4().to_string(), last: 0, untaken: VecDeque::new(), size: None }
     }
 }
 
@@ -80,6 +82,17 @@ impl Typed {
         while self.untaken.front().is_some_and(|(kept, _)| *kept <= seq) {
             self.untaken.pop_front();
         }
+    }
+
+    /// The server took everything up to `seq` of the stream as of the connection that opened. A
+    /// server that knows less of it than was taken before is another than the one that took it, as
+    /// after a restart without a handover: what waits went to a shell that is gone, and isn't sent.
+    pub fn resumed(&mut self, seq: u64) {
+        if self.untaken.front().is_some_and(|(kept, _)| *kept > seq + 1) {
+            self.untaken.clear();
+            return;
+        }
+        self.taken(seq);
     }
 
     /// What the server hasn't said it took, numbered as it was first sent, to send again.
@@ -137,5 +150,20 @@ mod tests {
         typed.taken(3);
         assert!(typed.untaken().is_empty());
         assert_eq!(typed.number(text("x")), TerminalInput::Numbered { seq: 4, input: Box::new(text("x")) });
+    }
+
+    #[test]
+    fn input_isnt_sent_again_to_a_server_that_doesnt_know_the_stream() {
+        let mut typed = Typed::default();
+        typed.number(text("y"));
+        typed.number(text("\r"));
+        typed.taken(1);
+        let mut handed_over = Typed { untaken: typed.untaken.clone(), ..Typed::default() };
+
+        typed.resumed(0);
+        handed_over.resumed(1);
+
+        assert!(typed.untaken().is_empty());
+        assert_eq!(handed_over.untaken(), vec![TerminalInput::Numbered { seq: 2, input: Box::new(text("\r")) }]);
     }
 }

@@ -593,6 +593,8 @@ impl Hub {
                 if unreached.contains(&server) {
                     continue;
                 }
+                // Delivered and forgotten in one go, so that an update in place doesn't send it twice.
+                let _telling = crate::cutover::work("telling another server").await;
                 match links.request(&server, &request).await {
                     Ok(LinkReply::Ok) => {}
                     Ok(LinkReply::Error { message }) => tracing::warn!(server, "a notice was refused: {message}"),

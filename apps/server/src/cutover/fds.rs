@@ -92,18 +92,15 @@ pub fn lock_data_dir(folder: &Path, handed: Option<RawFd>) -> anyhow::Result<Own
     Ok(file.into())
 }
 
-/// Lets the process keep as many files open as the system allows, as it may hold every agent's
-/// pipes and every connection the previous program handed over.
+/// Lets the process keep many files open, as it may hold every agent's pipes and every connection
+/// the previous program handed over.
 pub fn raise_open_files() {
     let mut limit = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
     if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
         return;
     }
-    #[cfg(target_os = "macos")]
-    let most = limit.rlim_max.min(10_240).max(limit.rlim_cur);
-    #[cfg(not(target_os = "macos"))]
-    let most = limit.rlim_max;
-    limit.rlim_cur = most;
+    // Not more: the agents and their tools get the same limit, and some go through every file it allows.
+    limit.rlim_cur = limit.rlim_max.min(10_240).max(limit.rlim_cur);
     unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) };
 }
 
@@ -145,7 +142,7 @@ pub fn children() -> Vec<i32> {
 #[cfg(not(target_os = "macos"))]
 fn parent_of(pid: i32) -> Option<i32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let after_name = &stat[stat.rfind(')')? + 2..];
+    let after_name = stat.get(stat.rfind(')')? + 2..)?;
     after_name.split_whitespace().nth(1)?.parse().ok()
 }
 
@@ -227,7 +224,7 @@ fn exec_keeping(
         }
         let flags = libc::POSIX_SPAWN_SETEXEC | libc::POSIX_SPAWN_CLOEXEC_DEFAULT;
         libc::posix_spawnattr_setflags(&mut attributes, flags as libc::c_short);
-        for fd in [0, 1, 2].iter().chain(keep) {
+        for fd in [0, 1, 2].iter().filter(|fd| is_open(**fd)).chain(keep) {
             let added = posix_spawn_file_actions_addinherit_np(&mut actions, *fd);
             if added != 0 {
                 return io::Error::from_raw_os_error(added);
@@ -254,8 +251,15 @@ fn exec_keeping(
     path: &CString,
     argv: &[*const libc::c_char],
     environment: &[*const libc::c_char],
-    _keep: &[RawFd],
+    keep: &[RawFd],
 ) -> io::Error {
+    let open: Vec<RawFd> = match std::fs::read_dir("/proc/self/fd") {
+        Ok(entries) => entries.flatten().filter_map(|entry| entry.file_name().to_str()?.parse().ok()).collect(),
+        Err(error) => return error,
+    };
+    for fd in open.into_iter().filter(|fd| *fd > 2 && !keep.contains(fd)) {
+        let _ = set_cloexec(fd, true);
+    }
     unsafe { libc::execve(path.as_ptr(), argv.as_ptr(), environment.as_ptr()) };
     io::Error::last_os_error()
 }
@@ -265,12 +269,34 @@ pub fn leave_open(fd: OwnedFd) -> RawFd {
     fd.into_raw_fd()
 }
 
-/// Whether the process `pid` was started with `variable` in its environment, as this server's
-/// agents are with their markers, so that a process that only took a recorded pid isn't touched.
-pub fn started_with(pid: i32, variable: &str) -> bool {
-    let Some(environment) = environment_of(pid) else { return false };
-    let wanted = variable.as_bytes();
-    environment.split(|byte| *byte == 0).any(|entry| entry == wanted)
+/// The processes of this user that were started with `variable` set to one of `values`, by pid.
+pub fn started_with(variable: &str, values: &std::collections::HashSet<String>) -> Vec<(i32, String)> {
+    let me = unsafe { libc::getpid() };
+    let prefix = format!("{variable}=");
+    let marker_of = |pid: i32| {
+        let environment = environment_of(pid)?;
+        environment.split(|byte| *byte == 0).find_map(|entry| {
+            let value = std::str::from_utf8(entry.strip_prefix(prefix.as_bytes())?).ok()?;
+            values.contains(value).then(|| value.to_string())
+        })
+    };
+    processes().into_iter().filter(|pid| *pid != me).filter_map(|pid| Some((pid, marker_of(pid)?))).collect()
+}
+
+#[cfg(target_os = "linux")]
+fn processes() -> Vec<i32> {
+    let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
+    entries.flatten().filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok()).collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn processes() -> Vec<i32> {
+    let mut pids = vec![0 as libc::pid_t; 65_536];
+    let size = (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int;
+    let count = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
+    pids.truncate(count.max(0) as usize);
+    pids.retain(|pid| *pid > 0);
+    pids
 }
 
 #[cfg(target_os = "linux")]
@@ -309,11 +335,4 @@ fn environment_of(pid: i32) -> Option<Vec<u8>> {
     }
     buffer.truncate(size);
     Some(buffer)
-}
-
-/// Stops the process group `group` and whatever is in it.
-pub fn stop_group(group: i32, signal: libc::c_int) {
-    if group > 1 {
-        unsafe { libc::killpg(group, signal) };
-    }
 }

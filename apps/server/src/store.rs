@@ -261,8 +261,10 @@ impl Store {
     }
 
     pub fn commit_migrations(&self) -> anyhow::Result<()> {
-        if self.migrating.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            self.connection().execute_batch("COMMIT")?;
+        let connection = self.connection();
+        if self.migrating.load(std::sync::atomic::Ordering::SeqCst) {
+            connection.execute_batch("COMMIT")?;
+            self.migrating.store(false, std::sync::atomic::Ordering::SeqCst);
         }
         Ok(())
     }
@@ -276,6 +278,7 @@ impl Store {
     /// Whether a migration the new program would run must wait for the agents to finish.
     pub fn offline_pending(path: &Path) -> anyhow::Result<bool> {
         let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
         let applied = check_version(&connection)?;
         Ok(MIGRATIONS.iter().skip(applied).any(|migration| migration.starts_with(OFFLINE)))
     }

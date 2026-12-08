@@ -40,6 +40,8 @@ pub struct Prepared {
     pub held: Held,
     pub keep: Vec<RawFd>,
     pub program: PathBuf,
+    /// The new program's version, as it said when it read the handoff.
+    pub version: String,
 }
 
 /// Waits for a moment the server can be handed over in, and freezes it there.
@@ -97,7 +99,12 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
     }
     hub.settle(left(deadline)).await?;
     tokio::time::timeout(left(deadline), hub.park_terminals()).await.context("The terminals didn't stop in time.")?;
-    let (carried, held) = hub.carry().await?;
+    let (carried, held) =
+        tokio::time::timeout(left(deadline), hub.carry()).await.context("The threads weren't free in time.")??;
+    let working = super::working();
+    if !working.is_empty() {
+        bail!("The server became busy with {}.", working.join(", "));
+    }
     let terminals = hub.terminal_snapshots();
     let mcp = seal(tools.as_deref(), deadline).await?;
     let gateway = seal(gateway.as_deref(), deadline).await?;
@@ -105,6 +112,7 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
         version: handoff::VERSION,
         from: env!("CARGO_PKG_VERSION").to_string(),
         previous: handoff::previous_program(data),
+        program: program.to_path_buf(),
         lock: super::lock().context("The data folder isn't locked.")?,
         hub: carried,
         terminals,
@@ -115,17 +123,17 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
         bail!("There is no copy of this program to go back to.");
     }
     let bytes = serde_json::to_vec(&handoff)?;
-    check(program, data, &bytes).await?;
+    let version = check(program, data, &bytes).await?;
     let file = fds::write_handoff(data, &bytes)?;
     let mut keep = handoff.fds();
     keep.push(file.as_raw_fd());
     if fds::open_files_left() < FILES_HEADROOM {
         bail!("The server has too many files open to hand them over.");
     }
-    if !crate::spawn::close(SPAWNS_END_WITHIN) {
+    if !crate::spawn::close(SPAWNS_END_WITHIN).await {
         bail!("A process was still being started.");
     }
-    Ok(Prepared { file, held, keep, program: program.to_path_buf() })
+    Ok(Prepared { file, held, keep, program: program.to_path_buf(), version })
 }
 
 /// Lets everything go on as before.

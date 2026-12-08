@@ -172,7 +172,7 @@ impl Running {
         let sent = Request::Send {
             thread_id: None,
             new_thread: Some(new_thread),
-            text: "Look over greet.py".to_string(),
+            text: "Look over greet.py slowly".to_string(),
             attachments: Vec::new(),
             now: false,
             context: None,
@@ -195,6 +195,9 @@ impl Running {
                 other => panic!("the update answered {other:?}: {}", self.server.log()),
             }
         }
+        // Dialed only once the program before has hung up, so that it is the next one that answers.
+        let hung_up = tokio::time::timeout(TIMEOUT, connection.closed()).await;
+        assert!(hung_up.is_ok(), "the server didn't hang up: {}", self.server.log());
     }
 
     /// Waits for the turn to end, and checks that it ran through: one agent, no error, an answer.
@@ -257,6 +260,7 @@ async fn an_update_takes_over_a_working_agent_without_cutting_its_turn() {
     let connection = running.connect().await;
     assert!(running.server.process.try_wait().unwrap().is_none(), "the process ended: {}", running.server.log());
     assert!(running.server.log().contains("taking over from the previous program"), "{}", running.server.log());
+    assert!(running.server.log().contains("agents=1"), "the agent was carried: {}", running.server.log());
     running.turn_ran_through(&connection, &thread_id).await;
     assert_eq!(running.server.process.id(), pid);
 }
@@ -272,6 +276,8 @@ async fn a_takeover_that_fails_goes_back_to_the_previous_program_with_everything
     let connection = running.connect().await;
     assert!(running.server.process.try_wait().unwrap().is_none(), "the process ended: {}", running.server.log());
     assert!(running.server.log().contains("going back to it"), "{}", running.server.log());
+    assert!(running.server.log().contains("taking over from the previous program"), "{}", running.server.log());
+    assert!(running.server.log().contains("agents=1"), "the agent was carried: {}", running.server.log());
     running.turn_ran_through(&connection, &thread_id).await;
     let store = Store::open(&running.data.join("motile.sqlite")).unwrap();
     let failed = store.setting(motile_server::cutover::FAILED_TO_TAKE_OVER);
