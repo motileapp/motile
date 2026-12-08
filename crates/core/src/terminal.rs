@@ -46,7 +46,7 @@ impl TerminalView {
             }
             TerminalUpdate::Exited { .. } => Some(Self::status(terminal_id, TerminalStatus::Ended, None)),
             TerminalUpdate::Error { message } => Some(Self::status(terminal_id, TerminalStatus::Ended, Some(message))),
-            TerminalUpdate::Other => None,
+            TerminalUpdate::Taken { .. } | TerminalUpdate::Other => None,
         }
     }
 }

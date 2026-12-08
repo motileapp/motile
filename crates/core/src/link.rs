@@ -556,10 +556,10 @@ impl Link {
     }
 
     async fn follow_alerts(self: Arc<Self>, connection: Connection) {
-        while let Ok(mut follow) = connection.follow(&Request::WatchAlerts).await {
+        while let Ok(mut follow) = connection.follow(&Request::WatchAlerts { after: None }).await {
             loop {
                 match follow.next().await {
-                    Ok(Some(Message::Alert { alert })) => self.emit(LinkEvent::Alert(alert)),
+                    Ok(Some(Message::Alert { alert, .. })) => self.emit(LinkEvent::Alert(alert)),
                     Ok(Some(Message::Error { message })) => {
                         return tracing::warn!(server = self.server_id, "the alerts stopped: {message}");
                     }

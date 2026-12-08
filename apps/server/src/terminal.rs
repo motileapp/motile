@@ -356,6 +356,7 @@ impl Session {
                 None => return,
             },
             TerminalInput::Scroll { row, col, lines } => keys::scroll(row, col, lines, mode),
+            TerminalInput::Numbered { input, .. } => return self.take(*input, size),
             TerminalInput::Other => return,
         };
         if bytes.is_empty() {

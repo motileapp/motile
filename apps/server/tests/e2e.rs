@@ -1393,7 +1393,7 @@ async fn a_client_watching_alerts_hears_each_approval_and_the_end_of_the_turn() 
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     let connection = harness.connect().await;
     let new_thread = harness.new_thread(&connection, Agent::Claude).await;
-    let mut alerts = connection.follow(&Request::WatchAlerts).await.unwrap();
+    let mut alerts = connection.follow(&Request::WatchAlerts { after: None }).await.unwrap();
     let thread_id = send(&connection, None, new_thread, "Use an f-string and run greet.py").await;
     let answer = |approval_id: String, allow| {
         let request = Request::Answer { thread_id: thread_id.clone(), approval_id, allow, answers: HashMap::new() };
@@ -1401,7 +1401,7 @@ async fn a_client_watching_alerts_hears_each_approval_and_the_end_of_the_turn() 
         async move { connection.request(&request).await }
     };
     let mut next_alert = async || match next(&mut alerts).await {
-        Message::Alert { alert } => alert,
+        Message::Alert { alert, .. } => alert,
         other => panic!("expected an alert, got {other:?}"),
     };
 
@@ -1437,10 +1437,10 @@ async fn a_dialog_that_holds_up_a_command_shows_on_its_thread_alerts_is_told_to_
     harness.hub.keep_dialogs_watched(Some(screen.path().to_path_buf()));
     let connection = harness.connect().await;
     let new_thread = harness.new_thread(&connection, Agent::Claude).await;
-    let mut alerts = connection.follow(&Request::WatchAlerts).await.unwrap();
+    let mut alerts = connection.follow(&Request::WatchAlerts { after: None }).await.unwrap();
     let thread_id = send(&connection, None, new_thread, "Resolve the package").await;
 
-    let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
+    let Message::Alert { alert, .. } = next(&mut alerts).await else { panic!("expected an alert") };
     assert_eq!((alert.thread_id.as_str(), alert.kind), (thread_id.as_str(), AlertKind::Dialog));
     assert!(alert.body.starts_with("Waits on a dialog on the screen · swift-package wants to use"), "{}", alert.body);
     let dialogs = thread_now(&connection, &thread_id).await.dialogs;
@@ -1609,6 +1609,7 @@ async fn a_terminal_runs_a_shell_in_the_thread_folder_until_it_is_closed() {
         rows: 10,
         create,
         project_id: None,
+        stream: None,
     };
     let (mut send, mut recv) = connection.open(&open(true)).await.unwrap();
     let mut rows: Vec<Line> = Vec::new();
@@ -1696,6 +1697,7 @@ async fn a_terminal_opened_before_its_thread_starts_runs_in_the_project_and_is_t
         rows: 10,
         create: true,
         project_id: Some(new_thread.project_id.clone()),
+        stream: None,
     };
     let (mut send_input, mut recv) = connection.open(&open).await.unwrap();
     write_frame(&mut send_input, &TerminalInput::Text { text: "pwd\n".into() }).await.unwrap();
@@ -7115,7 +7117,7 @@ fn remote_caller(access: AgentAccess, origin: Option<String>) -> RemoteCaller {
 }
 
 fn tool_call(caller: RemoteCaller, tool: &str, arguments: serde_json::Value) -> LinkRequest {
-    LinkRequest::Tool { caller, tool: tool.to_string(), arguments }
+    LinkRequest::Tool { caller, tool: tool.to_string(), arguments, request_id: None }
 }
 
 #[tokio::test]

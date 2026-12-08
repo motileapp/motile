@@ -298,7 +298,7 @@ impl Hub {
             self.wait_for_start_call(&Caller::local(caller), prompt).await;
         }
         self.count_call(server, true);
-        let request = LinkRequest::Tool { caller: remote, tool: tool.to_string(), arguments };
+        let request = LinkRequest::Tool { caller: remote, tool: tool.to_string(), arguments, request_id: None };
         let reply = links.request(server, &request).await;
         self.count_call(server, false);
         let sometimes_off = links.access.account_servers().await.get(server).is_some_and(|named| named.sometimes_off);
@@ -655,7 +655,7 @@ impl Hub {
             return LinkReply::Error { message: "These servers aren't linked that way.".to_string() };
         }
         let answered = match request {
-            LinkRequest::Tool { caller, tool, arguments } => {
+            LinkRequest::Tool { caller, tool, arguments, .. } => {
                 let caller = Caller { thread_id: caller.thread_id.clone(), remote: Some((from.to_string(), caller)) };
                 self.run_tool(&caller, &tool, arguments).await.map(|result| LinkReply::Tool { result })
             }

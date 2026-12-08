@@ -203,9 +203,10 @@ impl Server {
             }
         }
         let reply = match request {
+            Request::Once { .. } => Err(anyhow::anyhow!("A request can't be sent once inside another.")),
             Request::Ping => Ok(Message::Pong),
             Request::WatchStats => return follow_stats(send).await,
-            Request::WatchAlerts => return follow_alerts(send, self.alerts.watch()).await,
+            Request::WatchAlerts { .. } => return follow_alerts(send, self.alerts.watch()).await,
             Request::WatchVoice => return self.voice.follow(send).await,
             Request::Voice { engine, language, translate, prompt } => {
                 let options = motile_voice::Options { language, translate, prompt, preview: false };
@@ -241,7 +242,7 @@ impl Server {
                 hub.set_voice_words(&project_id, words).await.map(|()| Message::Ok)
             }
             Request::WatchScreen { width, height } => return hub.screen().serve(width, height, send, recv).await,
-            Request::OpenTerminal { thread_id, terminal_id, cols, rows, create, project_id } => {
+            Request::OpenTerminal { thread_id, terminal_id, cols, rows, create, project_id, .. } => {
                 let start = create.then_some(project_id);
                 return hub.open_terminal(&thread_id, &terminal_id, (cols, rows), start, send, recv).await;
             }
@@ -911,7 +912,7 @@ async fn follow_alerts(
     loop {
         tokio::select! {
             alert = alerts.recv() => match alert {
-                Ok(alert) => write_frame(&mut send, &Message::Alert { alert }).await?,
+                Ok(alert) => write_frame(&mut send, &Message::Alert { alert, id: None }).await?,
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             },

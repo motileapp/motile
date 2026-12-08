@@ -68,6 +68,9 @@ pub enum LinkRequest {
         caller: RemoteCaller,
         tool: String,
         arguments: Value,
+        /// The calling server's id for the call, so that a call sent again isn't run twice.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
     },
     /// What happened in a thread that an agent of the server that hears it started on the sender.
     Notice {

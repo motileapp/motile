@@ -2508,6 +2508,7 @@ impl Core {
                     rows: size.1,
                     create,
                     project_id,
+                    stream: None,
                 };
                 tokio::spawn(async move {
                     sink(Event::Terminal { terminal: TerminalView::status(&id, TerminalStatus::Connecting, None) });
