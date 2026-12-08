@@ -942,9 +942,11 @@ mod tests {
             .collect()
     }
 
+    /// Waits for `line` on a line of its own, or after a prompt the shell printed only once it was typed.
     async fn shows(session: &Session, line: &str) {
+        let after_prompt = format!("$ {line}");
         let shown = async {
-            while !lines(session).iter().any(|shown| shown == line) {
+            while !lines(session).iter().any(|shown| shown == line || shown.ends_with(&after_prompt)) {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         };
