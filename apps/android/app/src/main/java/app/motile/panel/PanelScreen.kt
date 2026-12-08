@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
+import app.motile.core.AppStore
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -68,7 +69,7 @@ fun PanelScreen(beside: Boolean) {
             .onFocusChanged { panel.focusInside = it.hasFocus }
             .background(palette.background)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .keyboardTap { at -> at.y >= contentTop && store.terminals.keys != null && panel.tabs.active is PanelTab.Terminal },
+            .keyboardTap { at -> at.y >= contentTop && keepsKeyboard(store, panel.tabs.active) },
     ) {
         if (!beside) {
             Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
@@ -110,7 +111,14 @@ private fun PaneButtons() {
     }
 }
 
-/** A tap anywhere puts the keyboard away and still reaches the views under it, unless it lands on a terminal that is typed in. */
+/** Whether a tap in the tab is one the keyboard stays up for: on a terminal typed in, or on a server's screen. */
+private fun keepsKeyboard(store: AppStore, tab: PanelTab?): Boolean = when (tab) {
+    is PanelTab.Terminal -> store.terminals.keys != null
+    PanelTab.Screen -> store.screen.keys != null
+    else -> false
+}
+
+/** A tap anywhere puts the keyboard away and still reaches the views under it, unless it lands on a tab that is typed in. */
 private fun Modifier.keyboardTap(keeps: (Offset) -> Boolean): Modifier = pointerInput(Unit) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)

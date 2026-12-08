@@ -29,7 +29,7 @@ struct ScreenPicture: UIViewRepresentable {
     }
 }
 
-final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
+final class ScreenPictureView: UIView, UIGestureRecognizerDelegate, KeepsKeyboard {
     private let display = AVSampleBufferDisplayLayer()
     private let cursor = UIImageView(image: PlatformImage.symbol(.mousePointer2, size: .md).withRenderingMode(.alwaysTemplate))
     private let keyboard = ScreenKeyboard()
@@ -149,7 +149,7 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func click(_ button: Int) {
-        _ = becomeFirstResponder()
+        if !hasKeys { _ = becomeFirstResponder() }
         buttons = button
         send()
         buttons = 0
