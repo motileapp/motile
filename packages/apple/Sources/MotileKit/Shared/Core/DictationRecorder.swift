@@ -18,9 +18,14 @@ final class DictationRecorder {
     /// Louder than this is the voice rather than the room.
     private static let voice: Float = 0.02
 
+    /// Opens and closes the microphone, which takes a moment, away from the main thread.
+    private let queue = DispatchQueue(label: "app.motile.dictation.microphone", qos: .userInitiated)
+    /// The microphone, on `queue` only.
     private var engine: AVAudioEngine?
     private var playing: Timer?
     private let lock = NSLock()
+    /// Counts the recordings, under the lock: what an earlier one hears is dropped.
+    private var generation = 0
     private var samples: [Float] = []
     private var loudest: Float = 0
     private var counted = 0
@@ -28,16 +33,53 @@ final class DictationRecorder {
     /// Where each new stretch goes once a recognizer takes it, on the audio's thread.
     private var feeding: (([Float]) -> Void)?
 
-    func start(microphones: [String] = [], level: @escaping (Float) -> Void) throws {
-        lock.withLock {
+    /// Records from now on. The microphone opens on a queue of its own, so what records shows at
+    /// once; `opened` says on the main thread whether it did.
+    func start(microphones: [String] = [], level: @escaping (Float) -> Void, opened: @escaping (Error?) -> Void = { _ in }) {
+        let mine = lock.withLock {
             samples = []
             samples.reserveCapacity(Int(Self.sampleRate) * 60)
             loudest = 0
             counted = 0
             spoken = 0
             feeding = nil
+            generation += 1
+            return generation
         }
-        if let standIn = Self.standIn { return try play(standIn, level: level) }
+        if let standIn = Self.standIn {
+            do {
+                try play(standIn, generation: mine, level: level)
+                opened(nil)
+            } catch {
+                opened(error)
+            }
+            return
+        }
+        queue.async { [self] in
+            var failure: Error?
+            if lock.withLock({ generation == mine }) {
+                do {
+                    try listen(microphones, generation: mine, level: level)
+                } catch {
+                    close()
+                    failure = error
+                }
+            }
+            DispatchQueue.main.async { opened(failure) }
+        }
+    }
+
+    /// Starts recording and waits until the microphone is open.
+    @MainActor func open(microphones: [String], level: @escaping (Float) -> Void) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            start(microphones: microphones, level: level) { error in
+                guard let error else { return continuation.resume() }
+                continuation.resume(throwing: error)
+            }
+        }
+    }
+
+    private func listen(_ microphones: [String], generation mine: Int, level: @escaping (Float) -> Void) throws {
         #if os(iOS)
         try VoiceMicrophones.activate(microphones, playback: false)
         #endif
@@ -67,12 +109,28 @@ final class DictationRecorder {
             }
             guard let channel = out.floatChannelData?[0] else { return }
             let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
-            if let shown = self.append(chunk) {
+            if let shown = self.append(chunk, generation: mine) {
                 DispatchQueue.main.async { level(shown) }
             }
         }
         engine.prepare()
         try engine.start()
+    }
+
+    /// Lets the microphone go, on `queue`.
+    private func close() {
+        guard let engine else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        self.engine = nil
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
+    }
+
+    /// Does `work` on the main thread once the microphone of the last recording has been let go.
+    func whenClosed(_ work: @escaping () -> Void) {
+        queue.async { DispatchQueue.main.async(execute: work) }
     }
 
     /// What it has recorded so far, and how far into it the voice was last heard.
@@ -87,8 +145,9 @@ final class DictationRecorder {
     }
 
     /// Keeps the samples, and answers with how loud the last stretch was once one is complete.
-    private func append(_ chunk: [Float]) -> Float? {
+    private func append(_ chunk: [Float], generation mine: Int) -> Float? {
         lock.withLock {
+            guard generation == mine else { return nil }
             samples.append(contentsOf: chunk)
             feeding?(chunk)
             let power = chunk.reduce(0) { $0 + $1 * $1 } / Float(max(chunk.count, 1))
@@ -114,7 +173,7 @@ final class DictationRecorder {
     private static let raised: Float = -18
 
     /// Hands over the file's samples as fast as they would be spoken, as the microphone would.
-    private func play(_ file: URL, level: @escaping (Float) -> Void) throws {
+    private func play(_ file: URL, generation mine: Int, level: @escaping (Float) -> Void) throws {
         let all = try Self.read(file)
         let started = Date()
         var at = 0
@@ -123,7 +182,7 @@ final class DictationRecorder {
             while at + 960 <= due {
                 let chunk = at + 960 <= all.count ? Array(all[at..<at + 960]) : [Float](repeating: 0, count: 960)
                 at += 960
-                if let shown = self?.append(chunk) { level(shown) }
+                if let shown = self?.append(chunk, generation: mine) { level(shown) }
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -153,18 +212,11 @@ final class DictationRecorder {
     }
 
     func stop() -> [Float] {
-        if let playing {
-            playing.invalidate()
-            self.playing = nil
-        } else if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            self.engine = nil
-            #if os(iOS)
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            #endif
-        }
+        playing?.invalidate()
+        playing = nil
+        queue.async { [self] in close() }
         return lock.withLock {
+            generation += 1
             feeding = nil
             let recorded = samples
             samples = []
@@ -332,7 +384,7 @@ final class MicrophoneTest {
         guard phase == nil else { return }
         guard await DictationModel.allowMicrophone() else { throw NSError(domain: "Dictation", code: 2, userInfo: [NSLocalizedDescriptionKey: DictationModel.microphoneRefused]) }
         levels = []
-        try recorder.start(microphones: microphones) { [weak self] level in
+        try await recorder.open(microphones: microphones) { [weak self] level in
             guard let self, self.phase == .recording else { return }
             if self.levels.count >= DictationModel.levelCount { self.levels.removeFirst() }
             self.levels.append(level)
@@ -346,12 +398,17 @@ final class MicrophoneTest {
         }
     }
 
-    /// Stops recording early and plays what it has.
+    /// Stops recording early and plays what it has, once the microphone is let go.
     func play() {
         guard phase == .recording else { return }
         timer?.cancel()
+        phase = .playing
         let samples = recorder.stop()
-        guard let buffer = DictationRecorder.buffer(samples) else { return stop() }
+        recorder.whenClosed { [weak self] in self?.playBack(samples) }
+    }
+
+    private func playBack(_ samples: [Float]) {
+        guard phase == .playing, let buffer = DictationRecorder.buffer(samples) else { return stop() }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("motile-microphone-test.caf")
         do {
             try? FileManager.default.removeItem(at: file)
@@ -364,7 +421,6 @@ final class MicrophoneTest {
             let player = try AVAudioPlayer(contentsOf: file)
             self.player = player
             player.play()
-            phase = .playing
             timer = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(player.duration + 0.2))
                 guard !Task.isCancelled else { return }

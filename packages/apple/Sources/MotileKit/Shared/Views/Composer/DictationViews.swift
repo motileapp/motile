@@ -289,7 +289,7 @@ private struct MicGlyph: View {
                 .scaleEffect(stops ? 1 : 0.4)
                 .opacity(stops ? 1 : 0)
         }
-        .animation(.easeOut(duration: DictationBar.crossfade), value: stops)
+        .animation(.easeOut(duration: DictationBar.turn), value: stops)
     }
 }
 
@@ -302,15 +302,15 @@ struct TurningPlus: View {
     var body: some View {
         Image(.plus, size: size)
             .rotationEffect(.degrees(turned ? 45 : 0))
-            .animation(.easeOut(duration: DictationBar.crossfade), value: turned)
+            .animation(.easeOut(duration: DictationBar.turn), value: turned)
     }
 }
 
 /// What the composer's row shows between the plus and the microphone while it records: the voice as
 /// it comes and how long it has gone. Once stopped, the wave stands still, dimmed, under "Transcribing".
 struct DictationBar: View {
-    /// How long the composer's row takes to turn into this one and back.
-    static let crossfade: TimeInterval = 0.2
+    /// How long the plus and the microphone take to turn into the cross and the square, and back.
+    static let turn: TimeInterval = 0.2
     /// The room between the cross's light and the wave, beside the cross's own margin.
     static let afterCross: CGFloat = 1
 
@@ -329,7 +329,7 @@ struct DictationBar: View {
                     if stopped {
                         Group {
                             if phase == .cleaning {
-                                HStack(spacing: 8) {
+                                CenteredBesideEnd {
                                     ShimmerText(text: "Cleaning up")
                                     ActionButton("Skip", help: "Insert it without the cleanup", variant: .ghost, size: .small) { dictation.skipCleanup() }
                                 }
@@ -362,12 +362,36 @@ struct DictationBar: View {
     }
 }
 
+/// Words in the middle and a button at the end, 4 points in. The words move over when they would
+/// come closer to the button than `gap`, and are cut short when there is no room left for them.
+struct CenteredBesideEnd: Layout {
+    static let gap: CGFloat = 12
+    static let inset: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let natural = sizes.reduce(Self.gap + Self.inset) { $0 + $1.width }
+        return CGSize(width: proposal.width ?? natural, height: proposal.height ?? sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let button = subviews[1].sizeThatFits(.unspecified)
+        let buttonX = bounds.maxX - Self.inset - button.width
+        subviews[1].place(at: CGPoint(x: buttonX, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(button))
+        let room = max(0, buttonX - Self.gap - bounds.minX)
+        let words = subviews[0].sizeThatFits(ProposedViewSize(width: room, height: bounds.height))
+        let x = max(bounds.minX, min(bounds.midX - words.width / 2, buttonX - Self.gap - words.width))
+        subviews[0].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(words))
+    }
+}
+
 /// Muted text with a band of light sweeping across it, for work under way.
 struct ShimmerText: View {
     let text: String
 
     var body: some View {
-        let label = Text(text).font(.ui(.sm))
+        let label = Text(text).font(.ui(.sm)).lineLimit(1)
         label
             .foregroundStyle(Color.themeMutedForeground)
             .overlay {
@@ -385,7 +409,7 @@ struct ShimmerText: View {
                         }
                 }
             }
-            .fixedSize()
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

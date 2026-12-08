@@ -577,19 +577,17 @@ class DictationModel {
         val run = run
         levels = emptyList()
         heard = ""
-        try {
-            recorder.start(settings.microphones, session::take) { level -> heard(level, run) }
-        } catch (error: Exception) {
-            session.cancel()
-            store.errorMessage = "The microphone couldn’t start: ${error.message}"
-            return
-        }
         this.session = session
         this.scope = scope
         key = store.composerKey(scope)
         project = projectFields(scope)
         startedAt = SystemClock.elapsedRealtime()
         phase = Phase.Recording
+        recorder.start(settings.microphones, session::take, level = { heard(it, run) }) { error ->
+            if (this.run != run) return@start
+            cancel()
+            store.errorMessage = "The microphone couldn’t start: ${error.message}"
+        }
         session.onText = { text -> if (this.run == run && phase == Phase.Recording) heard = text }
         val starting = work.async { session.start() }
         this.starting = starting
@@ -702,12 +700,12 @@ class DictationModel {
             return
         }
         val session = session(target, null, raw = true) ?: return
-        try {
-            testRecorder.start(settings.microphones, session::take) {}
-        } catch (error: Exception) {
+        testRecorder.start(settings.microphones, session::take, level = {}) { error ->
+            if (testSession !== session || modelTest !is ModelTest.Recording) return@start
+            testCapping?.cancel()
             session.cancel()
+            testSession = null
             modelTest = ModelTest.Failed("The microphone couldn’t start: ${error.message}")
-            return
         }
         testSession = session
         modelTest = ModelTest.Recording(SystemClock.elapsedRealtime())

@@ -5,13 +5,13 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, InterfaceType, Sample, SampleFormat, SizedSample};
+use futures::channel::oneshot;
 
 pub const RATE: u32 = 16_000;
 /// The levels the wave keeps, newest last.
@@ -102,15 +102,10 @@ impl Resampler {
     }
 }
 
-/// The microphone, or the file that stands in for it.
-enum Source {
-    Microphone(cpal::Stream),
-    StandIn(Arc<AtomicBool>),
-}
-
 pub struct Recorder {
     heard: Arc<Mutex<Heard>>,
-    source: Source,
+    /// Dropped when it stops, which has the thread that records let the microphone go.
+    _running: mpsc::Sender<()>,
 }
 
 impl Recorder {
@@ -119,15 +114,23 @@ impl Recorder {
     }
 
     /// Records from the first connected microphone of the `ranked` kinds, or the system's own.
-    pub fn start(ranked: &[String]) -> Result<Self, String> {
+    /// The microphone opens on a thread of its own, as that takes a moment; the receiver says why
+    /// it didn't, and closes once it stops.
+    pub fn start(ranked: &[String]) -> (Self, oneshot::Receiver<String>) {
         let heard = Arc::new(Mutex::new(Heard { samples: Vec::with_capacity(RATE as usize * 60), ..Heard::default() }));
-        let source = match Self::stand_in() {
-            Some(file) => Source::StandIn(play(&file, heard.clone())?),
-            None => Source::Microphone(
-                listen(ranked, heard.clone()).map_err(|error| format!("The microphone couldn’t start: {error}"))?,
-            ),
-        };
-        Ok(Self { heard, source })
+        let (running, stopped) = mpsc::channel();
+        let (failed, failure) = oneshot::channel();
+        let (ranked, shared) = (ranked.to_vec(), heard.clone());
+        std::thread::spawn(move || {
+            let recorded = match Self::stand_in() {
+                Some(file) => play(&file, &shared, &stopped),
+                None => record(&ranked, shared.clone(), &stopped),
+            };
+            if let Err(error) = recorded {
+                let _ = failed.send(error);
+            }
+        });
+        (Self { heard, _running: running }, failure)
     }
 
     /// What it recorded since it was last asked.
@@ -145,10 +148,6 @@ impl Recorder {
     /// Stops recording and hands over what it recorded since it was last asked: all of it when it
     /// never was.
     pub fn stop(self) -> Vec<f32> {
-        match self.source {
-            Source::Microphone(stream) => drop(stream),
-            Source::StandIn(stop) => stop.store(true, Ordering::Relaxed),
-        }
         let mut heard = lock(&self.heard);
         let taken = heard.taken;
         heard.samples.split_off(taken)
@@ -200,6 +199,14 @@ fn microphone(ranked: &[String]) -> Option<cpal::Device> {
     default
 }
 
+/// Records from the microphone until the recorder is dropped.
+fn record(ranked: &[String], heard: Arc<Mutex<Heard>>, stopped: &mpsc::Receiver<()>) -> Result<(), String> {
+    let stream = listen(ranked, heard).map_err(|error| format!("The microphone couldn’t start: {error}"))?;
+    let _ = stopped.recv();
+    drop(stream);
+    Ok(())
+}
+
 fn listen(ranked: &[String], heard: Arc<Mutex<Heard>>) -> Result<cpal::Stream, String> {
     let device = microphone(ranked).ok_or("There is no microphone.")?;
     let config = device.default_input_config().map_err(|error| error.to_string())?;
@@ -247,25 +254,21 @@ where
         .map_err(|error| error.to_string())
 }
 
-/// Hands over the file's samples as fast as they would be said, by the time that has passed.
-fn play(file: &std::path::Path, heard: Arc<Mutex<Heard>>) -> Result<Arc<AtomicBool>, String> {
+/// Hands over the file's samples as fast as they would be said, by the time that has passed,
+/// until the recorder is dropped.
+fn play(file: &std::path::Path, heard: &Mutex<Heard>, stopped: &mpsc::Receiver<()>) -> Result<(), String> {
     let all = read_wav(file).map_err(|error| format!("{} couldn’t be read: {error}", file.display()))?;
-    let stop = Arc::new(AtomicBool::new(false));
-    let stopped = stop.clone();
-    std::thread::spawn(move || {
-        let started = Instant::now();
-        let mut at = 0;
-        while !stopped.load(Ordering::Relaxed) {
-            let due = (started.elapsed().as_secs_f64() * RATE as f64) as usize;
-            while at + LEVEL_SAMPLES <= due {
-                let chunk = all.get(at..at + LEVEL_SAMPLES).map_or_else(|| vec![0.; LEVEL_SAMPLES], <[f32]>::to_vec);
-                lock(&heard).append(&chunk);
-                at += LEVEL_SAMPLES;
-            }
-            std::thread::sleep(Duration::from_millis(60));
+    let started = Instant::now();
+    let mut at = 0;
+    while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(Duration::from_millis(60)) {
+        let due = (started.elapsed().as_secs_f64() * RATE as f64) as usize;
+        while at + LEVEL_SAMPLES <= due {
+            let chunk = all.get(at..at + LEVEL_SAMPLES).map_or_else(|| vec![0.; LEVEL_SAMPLES], <[f32]>::to_vec);
+            lock(heard).append(&chunk);
+            at += LEVEL_SAMPLES;
         }
-    });
-    Ok(stop)
+    }
+    Ok(())
 }
 
 /// A WAV file's samples, as one channel at `RATE`.
@@ -364,7 +367,7 @@ mod tests {
     #[test]
     fn what_was_streamed_is_not_handed_over_again_when_it_stops() {
         let heard = Arc::new(Mutex::new(Heard::default()));
-        let recorder = Recorder { heard: heard.clone(), source: Source::StandIn(Arc::default()) };
+        let recorder = Recorder { heard: heard.clone(), _running: mpsc::channel().0 };
         lock(&heard).append(&[0.1; 300]);
         assert_eq!(recorder.take().len(), 300);
         lock(&heard).append(&[0.2; 200]);

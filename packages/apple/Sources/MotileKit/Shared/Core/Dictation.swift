@@ -442,12 +442,6 @@ final class DictationModel {
         guard let engine = engine(for: target, in: scope, raw: false, recorder: recorder) else { return }
         levels = []
         heard = ""
-        do {
-            try recorder.start(microphones: settings.microphones) { [weak self] level in self?.heard(level) }
-        } catch {
-            store.errorMessage = "The microphone couldn’t start: \(error.localizedDescription)"
-            return
-        }
         run += 1
         let run = run
         self.engine = engine
@@ -459,6 +453,13 @@ final class DictationModel {
         stoppedAt = nil
         phase = .recording
         unloading?.cancel()
+        recorder.start(microphones: settings.microphones) { [weak self] level in
+            self?.heard(level)
+        } opened: { [weak self] error in
+            guard let self, let error, self.run == run else { return }
+            self.cancel()
+            store.errorMessage = "The microphone couldn’t start: \(error.localizedDescription)"
+        }
         engine.onText = { [weak self] text in
             guard let self, self.run == run, self.phase == .recording else { return }
             self.heard = text
@@ -606,7 +607,7 @@ final class DictationModel {
         let recorder = DictationRecorder()
         guard let engine = engine(for: target, in: nil, raw: true, recorder: recorder) else { return }
         do {
-            try recorder.start(microphones: settings.microphones) { _ in }
+            try await recorder.open(microphones: settings.microphones) { _ in }
             testRecorder = recorder
             testEngine = engine
             modelTest = .recording(Date())

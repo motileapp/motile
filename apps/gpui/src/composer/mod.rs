@@ -57,7 +57,7 @@ const TEXT_SIDE: f32 = 12.;
 const TEXTAREA_INSET: f32 = 4.;
 /// The room between the model's or the access's symbol and its words.
 const MENU_GAP: f32 = 5.;
-/// How long the controls take to come back once dictation has written into the draft.
+/// How long the plus takes to turn into the cross and back.
 const DICTATION_TURN: Duration = Duration::from_millis(250);
 /// The least room between the attach button and the settings.
 const SPACER: f32 = 10.;
@@ -637,9 +637,7 @@ impl Composer {
                     .child(measured(|row| &mut row.attach, self.row.clone(), None))
                     .child(attach),
             )
-            .when(dictating, |row| {
-                row.child(dictation::strip(&self.store, &self.scope, cx).flex_1().min_w_0().opacity(shown))
-            })
+            .when(dictating, |row| row.child(dictation::strip(&self.store, &self.scope, cx).flex_1().min_w_0()))
             .when(!dictating, |row| {
                 row.child(self.typing_area("controls-room", cx).flex_1().min_w(px(SPACER)).self_stretch()).child(
                     div()

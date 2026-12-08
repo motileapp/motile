@@ -30,6 +30,9 @@ const WAVE_ROOM: f32 = 16.;
 const WAVE_SHRINK: f32 = 3.;
 /// The room between the cross's light and the wave, beside the cross's own margin.
 const AFTER_CROSS: f32 = 1.;
+/// The least room between "Cleaning up" and Skip, and Skip's room from the wave's end.
+const SKIP_GAP: f32 = 12.;
+const SKIP_INSET: f32 = 4.;
 /// How long the wave takes to dim once stopped, as "Transcribing" comes in, and how far.
 const DOTS_OUT: Duration = Duration::from_millis(250);
 const DIMMED: f32 = 0.35;
@@ -286,20 +289,25 @@ pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
                 .surface(Surface::Composer)
                 .on_click(on(|store, _| store.skip_dictation_cleanup()))
         });
+        let words = div().min_w_0().overflow_hidden().text_size(TextSize::Sm).child(Shimmer::new(
+            ("dictation-transcribing", said.len()),
+            said,
+            runs,
+            c.foreground,
+        ));
+        // The words stay in the middle, between two halves alike, until the half with Skip in it
+        // can't be narrower, then move over, then are cut short.
         let over = div()
             .absolute()
             .inset_0()
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(8.))
-            .child(div().text_size(TextSize::Sm).child(Shimmer::new(
-                ("dictation-transcribing", said.len()),
-                said,
-                runs,
-                c.foreground,
-            )))
-            .children(skip)
+            .when(skip.is_some(), |over| over.child(div().flex_1().min_w_0()))
+            .child(words)
+            .children(
+                skip.map(|skip| div().flex_1().flex().justify_end().pl(px(SKIP_GAP)).pr(px(SKIP_INSET)).child(skip)),
+            )
             .with_animation(("dictation-transcribing-in", said.len()), Animation::new(DOTS_OUT), |over, delta| {
                 over.opacity(delta)
             });

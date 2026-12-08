@@ -562,11 +562,14 @@ impl Store {
         if self.voice.mic_test.take().is_some() {
             return;
         }
-        let recorder = match Recorder::start(&self.voice.settings.microphones) {
-            Ok(recorder) => recorder,
-            Err(error) => return self.fail(error),
-        };
-        self.voice.mic_test = Some(MicTest::Recording(recorder, Instant::now()));
+        let started = Instant::now();
+        let recorder = self.record(cx, move |store, error| {
+            if matches!(store.voice.mic_test, Some(MicTest::Recording(_, at)) if at == started) {
+                store.voice.mic_test = None;
+                store.fail(error);
+            }
+        });
+        self.voice.mic_test = Some(MicTest::Recording(recorder, started));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MIC_TEST).await;
             let played = this.update(cx, |store, cx| {
@@ -598,11 +601,14 @@ impl Store {
         if let Some(ModelTest::Recording(..)) = self.voice.model_test {
             return self.finish_model_test();
         }
-        let recorder = match Recorder::start(&self.voice.settings.microphones) {
-            Ok(recorder) => recorder,
-            Err(error) => return self.fail(error),
-        };
-        self.voice.model_test = Some(ModelTest::Recording(recorder, Instant::now()));
+        let started = Instant::now();
+        let recorder = self.record(cx, move |store, error| {
+            if matches!(store.voice.model_test, Some(ModelTest::Recording(_, at)) if at == started) {
+                store.voice.model_test = None;
+                store.fail(error);
+            }
+        });
+        self.voice.model_test = Some(ModelTest::Recording(recorder, started));
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(MODEL_TEST).await;
             let _ = this.update(cx, |store, cx| {
