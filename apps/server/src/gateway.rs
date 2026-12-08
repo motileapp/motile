@@ -31,6 +31,7 @@ use motile_protocol::wire::{Agent, AgentLimits};
 use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_ZSTD, now};
 use tokio::sync::{Mutex, mpsc, watch};
 
+use crate::http::{Handed, Listener};
 use crate::hub::Hub;
 use crate::mcp::Tokens;
 
@@ -136,6 +137,22 @@ impl Tunnel {
             placed: std::sync::Mutex::default(),
             limit_resets: std::sync::Mutex::default(),
         })
+    }
+
+    /// The pins, the accounts that answered and the limits' resets, as an update in place carries
+    /// them.
+    pub fn carried(&self) -> (HashMap<String, String>, HashMap<String, String>, HashMap<String, f64>) {
+        let lock = |map: &std::sync::Mutex<HashMap<String, String>>| {
+            map.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+        };
+        let resets = self.limit_resets.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        (lock(&self.pins), lock(&self.placed), resets)
+    }
+
+    pub fn adopt(&self, pins: HashMap<String, String>, placed: HashMap<String, String>, resets: HashMap<String, f64>) {
+        self.pins.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).extend(pins);
+        self.placed.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).extend(placed);
+        self.limit_resets.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).extend(resets);
     }
 
     /// Pins the thread's requests to one of the gateway's accounts, or lets the gateway place them.
@@ -312,17 +329,15 @@ fn thread_of(tokens: &Tokens, own: &str, headers: &HeaderMap) -> Option<String> 
 
 /// Listens on a port of the loopback interface that the system picks, for the threads whose tokens
 /// `tokens` keeps and for the server's own calls, made with `own`.
-pub async fn serve(tunnel: Arc<Tunnel>, tokens: Arc<Tokens>, own: String, hub: Weak<Hub>) -> anyhow::Result<u16> {
-    let listener =
-        tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.context("The way to the gateway can't listen.")?;
-    let port = listener.local_addr()?.port();
+pub async fn serve(
+    tunnel: Arc<Tunnel>,
+    tokens: Arc<Tokens>,
+    own: String,
+    hub: Weak<Hub>,
+    handed: Option<Handed>,
+) -> anyhow::Result<Arc<Listener>> {
     let app = axum::Router::new().fallback(handle).with_state(Way { tunnel, tokens, own: own.into(), hub });
-    tokio::spawn(async move {
-        if let Err(error) = axum::serve(listener, app).await {
-            tracing::error!("the way to the gateway stopped: {error:#}");
-        }
-    });
-    Ok(port)
+    Listener::serve(app, handed).await.context("The way to the gateway can't listen.")
 }
 
 async fn handle(State(way): State<Way>, request: Request) -> Response {

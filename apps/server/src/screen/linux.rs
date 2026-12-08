@@ -573,6 +573,7 @@ impl Keymap {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use motile_protocol::screen::ScreenUpdate;
     use x11rb::protocol::Event;

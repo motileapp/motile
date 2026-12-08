@@ -152,6 +152,11 @@ pub enum TerminalUpdate {
     Error {
         message: String,
     },
+    /// Every input numbered up to `seq` on the view's stream is taken. Sent when it opens and as
+    /// input is taken.
+    Taken {
+        seq: u64,
+    },
     /// One a newer server sends.
     #[serde(other)]
     Other,
@@ -197,6 +202,8 @@ pub enum TerminalInput {
     /// Scrolls `lines` at a cell, down when positive, for a program that has the screen or the
     /// pointer. History is scrolled on the client.
     Scroll { row: u16, col: u16, lines: i32 },
+    /// `input`, the `seq`th of the view's stream counting from 1, which the server takes once.
+    Numbered { seq: u64, input: Box<TerminalInput> },
     /// One a newer client sends.
     #[serde(other)]
     Other,

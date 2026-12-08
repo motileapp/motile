@@ -29,6 +29,7 @@ use sha2::{Digest, Sha256};
 
 use crate::agents::PLAN_TOOL;
 use crate::handoff::tool_status;
+use crate::http::{Handed, Listener};
 use crate::hub::Hub;
 use crate::store::Store;
 use crate::ui;
@@ -71,7 +72,7 @@ const DEFAULT_CHARS: usize = 20_000;
 const MAX_CHARS: usize = 50_000;
 
 /// Where an agent reads threads and reaches the gateway's MCP servers, and the token it does both with.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct McpAccess {
     pub url: String,
     pub token: String,
@@ -97,6 +98,19 @@ impl Tokens {
         self.lock().get(&hash(token)).cloned()
     }
 
+    /// The hashes of the tokens, by thread, as an update in place carries them.
+    pub fn carried(&self) -> Vec<(String, String)> {
+        self.lock().iter().map(|(hash, thread_id)| (hex::encode(hash), thread_id.clone())).collect()
+    }
+
+    pub fn adopt(&self, carried: Vec<(String, String)>) {
+        let mut tokens = self.lock();
+        for (hash, thread_id) in carried {
+            let Some(hash) = hex::decode(hash).ok().and_then(|hash| <[u8; 32]>::try_from(hash).ok()) else { continue };
+            tokens.insert(hash, thread_id);
+        }
+    }
+
     pub fn forget(&self, thread_id: &str) {
         self.lock().retain(|_, kept| kept != thread_id);
     }
@@ -114,21 +128,15 @@ fn hash(token: &str) -> [u8; 32] {
 #[derive(Clone)]
 struct Caller(String);
 
-/// Serves the tools on a port of the loopback interface that the system picks, and answers them.
-pub async fn serve(hub: Weak<Hub>, tokens: Arc<Tokens>) -> anyhow::Result<u16> {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.context("The thread reader can't listen.")?;
-    let port = listener.local_addr()?.port();
+/// Serves the tools on a port of the loopback interface that the system picks, or on the one the
+/// previous program handed over, and answers them.
+pub async fn serve(hub: Weak<Hub>, tokens: Arc<Tokens>, handed: Option<Handed>) -> anyhow::Result<Arc<Listener>> {
     let config = StreamableHttpServerConfig::default().with_legacy_session_mode(false).with_json_response(true);
     let tools = move || Ok(Tools { hub: hub.clone(), tool_router: Tools::tool_router() });
     let service = StreamableHttpService::new(tools, Arc::new(LocalSessionManager::default()), config);
     let app =
         axum::Router::new().route_service("/mcp", service).layer(middleware::from_fn_with_state(tokens, authorize));
-    tokio::spawn(async move {
-        if let Err(error) = axum::serve(listener, app).await {
-            tracing::error!("the thread reader stopped: {error:#}");
-        }
-    });
-    Ok(port)
+    Listener::serve(app, handed).await.context("The thread reader can't listen.")
 }
 
 async fn authorize(State(tokens): State<Arc<Tokens>>, mut request: Request, next: Next) -> Response {

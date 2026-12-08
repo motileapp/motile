@@ -245,7 +245,7 @@ async fn run_server(data: &DataDir, endpoint: iroh::Endpoint, key: DeviceKey) {
     let source = AccountSource { auth_url: account.auth_url, key, cache: data.account_keys(), name: account.name };
     let access = Access::new(Vec::new(), Some(source));
     access.keep_fresh();
-    let alerts = Alerts::start(hub.clone(), access.clone(), me.clone()).await;
+    let alerts = Alerts::start(hub.clone(), access.clone(), me.clone(), Vec::new()).await;
     let backup = Backup::new(hub.clone(), access.clone(), me, data.media());
     let voice = motile_server::voice::Voice::new(data.voice());
     let server = Server { hub, access, alerts, attachments: data.attachments(), backup, voice };

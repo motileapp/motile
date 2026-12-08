@@ -765,6 +765,15 @@ pub struct ThreadChange {
 pub enum Request {
     /// Server details, the threads and the projects, then every change to them.
     Subscribe,
+    /// `request` once: the server keeps its reply by `id`, a UUIDv7 the client chose, and answers
+    /// the same id sent again with that reply instead of acting again, or with an `Error` once it
+    /// has forgotten it. `acked` are ids whose replies the client has, which the server may drop.
+    Once {
+        id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        acked: Vec<String>,
+        request: Box<Request>,
+    },
     /// The transcript items changed after revision `since`, then every change as it happens.
     /// Without a copy (`since` 0, or a reset) only the last turns come, and `Opened` says where
     /// they start.
@@ -872,8 +881,12 @@ pub enum Request {
         words: Vec<crate::voice::VoiceWord>,
     },
     /// What the user would want to hear of the server's threads: `Alert` answers with each, as it
-    /// happens, until the client stops listening.
-    WatchAlerts,
+    /// happens, until the client stops listening. With `after`, the id of the last alert the client
+    /// heard, the ones it missed since come first.
+    WatchAlerts {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        after: Option<u64>,
+    },
     /// The server's screen, `width` by `height` at most, and control of it: the stream carries
     /// `screen::Packet`s back and `screen::ScreenInput`s on, until either end stops.
     WatchScreen {
@@ -894,6 +907,10 @@ pub enum Request {
         create: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         project_id: Option<String>,
+        /// The view's own id for its input, kept while it shows the terminal, so that the input it
+        /// sends again on a new stream isn't taken twice.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stream: Option<String>,
     },
     /// Ends the terminal's shell and what runs in it. Unless `force`, a terminal that runs a
     /// program is left as it is and `TerminalBusy` answers with its name; otherwise `Ok`.
@@ -3397,7 +3414,7 @@ pub enum ServerUpdate {
     Installing { percent: Option<u8> },
     /// Installed: the server restarts once its agents have finished.
     Waiting,
-    /// Starting the new version.
+    /// Starting the new version. When the server goes back to no update instead, it stayed.
     Restarting,
 }
 
@@ -3533,6 +3550,9 @@ pub enum Message {
     },
     Alert {
         alert: crate::alerts::Alert,
+        /// Grows with every alert, so that a client that comes back hears the ones it missed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u64>,
     },
     Sent {
         thread_id: String,
@@ -3963,5 +3983,20 @@ mod tests {
         assert_eq!(serde_json::from_value::<AgentNotice>(json).unwrap(), notice);
         let told = AgentNotice { repair: false, ..notice };
         assert!(serde_json::to_value(&told).unwrap().get("repair").is_none());
+    }
+
+    #[test]
+    fn watching_alerts_reads_alike_on_older_and_newer_servers() {
+        #[derive(Deserialize, PartialEq, Debug)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        enum Older {
+            WatchAlerts,
+        }
+
+        let newer = serde_json::to_value(Request::WatchAlerts { after: Some(7) }).unwrap();
+
+        assert_eq!(serde_json::from_value::<Older>(newer).unwrap(), Older::WatchAlerts);
+        let older = serde_json::json!({"type": "watch_alerts"});
+        assert_eq!(serde_json::from_value::<Request>(older).unwrap(), Request::WatchAlerts { after: None });
     }
 }

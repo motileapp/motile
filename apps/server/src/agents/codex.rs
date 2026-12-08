@@ -213,6 +213,7 @@ fn shell_command(command: &str) -> String {
     unescaped
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Parser {
     /// What the thread and its first turn are asked for with.
     thread: Value,
@@ -810,6 +811,7 @@ fn todo_list(params: &Value) -> Vec<AgentEvent> {
 
 /// An agent the turn started: the item that started it, how large its conversation was at its
 /// last answer, and whether it works.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Started {
     tool_id: String,
     tokens: Option<u64>,

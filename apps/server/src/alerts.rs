@@ -12,11 +12,12 @@ use motile_protocol::alerts::{
 use motile_protocol::auth_api::{PushTarget, PushWork, SealedAlert, SealedFor};
 use motile_protocol::now;
 use motile_protocol::wire::{Ask, Dialog, Interruption, Message, Project, Thread, TurnOutcome, TurnStarter};
-use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::access::Access;
+use crate::cutover;
 use crate::hub::Hub;
 
 /// How long the end of a turn the server started by itself waits, as its agent may go on at once.
@@ -30,21 +31,84 @@ const ALERTS_BUFFER: usize = 256;
 const DEEPEST_PARENT: usize = 32;
 
 pub struct Alerts {
-    sender: broadcast::Sender<Alert>,
+    sent: Arc<Sent>,
+}
+
+/// An alert with its number.
+pub type Numbered = (u64, Alert);
+
+/// The server's alerts, for the next program in this process to go on with.
+static LATEST: std::sync::Mutex<Option<std::sync::Weak<Sent>>> = std::sync::Mutex::new(None);
+
+/// Where the watcher is asked to catch up with the threads' changes.
+static CATCH_UP: std::sync::Mutex<Option<mpsc::UnboundedSender<oneshot::Sender<()>>>> = std::sync::Mutex::new(None);
+
+/// Returns once the alerts of every change of the threads so far were sent, as an update waits
+/// for before it holds the threads still.
+pub async fn catch_up() {
+    let (caught_up, done) = oneshot::channel();
+    let asked =
+        CATCH_UP.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|ask| ask.send(caught_up));
+    if asked.is_some_and(|sent| sent.is_ok()) {
+        let _ = done.await;
+    }
+}
+
+/// The last alerts sent, which the clients that missed them across an update are sent there.
+pub fn kept() -> Vec<Numbered> {
+    let latest = LATEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(sent) = latest.as_ref().and_then(std::sync::Weak::upgrade) else { return Vec::new() };
+    sent.recent.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().cloned().collect()
+}
+
+/// What a client that watches the alerts is sent: those it missed, then those that come.
+pub struct Watching {
+    pub missed: Vec<Numbered>,
+    pub coming: broadcast::Receiver<Numbered>,
+}
+
+/// The alerts sent, numbered, with the last of them for the clients that come back after missing
+/// some, as they do across an update.
+struct Sent {
+    sender: broadcast::Sender<Numbered>,
+    recent: std::sync::Mutex<std::collections::VecDeque<Numbered>>,
+    last: std::sync::atomic::AtomicU64,
+}
+
+impl Sent {
+    fn send(&self, alert: Alert) {
+        let mut recent = self.recent.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Numbered from the time, so that the next program's follow this one's.
+        let from_time = (now() * 1000.0) as u64 * 1000;
+        let last = self.last.load(std::sync::atomic::Ordering::SeqCst);
+        let id = from_time.max(last + 1);
+        self.last.store(id, std::sync::atomic::Ordering::SeqCst);
+        recent.push_back((id, alert.clone()));
+        if recent.len() > ALERTS_BUFFER {
+            recent.pop_front();
+        }
+        let _ = self.sender.send((id, alert));
+    }
 }
 
 impl Alerts {
-    /// Follows the hub's threads from now on. `server_id` is the server's device key.
-    pub async fn start(hub: Arc<Hub>, access: Arc<Access>, server_id: String) -> Arc<Self> {
+    /// Follows the hub's threads from now on, going on from the alerts the previous program `kept`.
+    /// `server_id` is the server's device key.
+    pub async fn start(hub: Arc<Hub>, access: Arc<Access>, server_id: String, kept: Vec<Numbered>) -> Arc<Self> {
         let (sender, _) = broadcast::channel(ALERTS_BUFFER);
+        let last = kept.last().map(|(id, _)| *id).unwrap_or_default();
+        let sent = Arc::new(Sent { sender, recent: std::sync::Mutex::new(kept.into()), last: last.into() });
+        *LATEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::downgrade(&sent));
         let pushes = access.auth().is_some().then(|| Pusher::start(access.clone()));
         let subscription = hub.subscribe().await;
         let (releases, released) = mpsc::unbounded_channel();
+        let (catch_up, catching_up) = mpsc::unbounded_channel();
+        *CATCH_UP.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(catch_up);
         let watcher = Watcher {
             hub,
             server_id,
             access,
-            alerts: sender.clone(),
+            alerts: sent.clone(),
             pushes,
             threads: HashMap::new(),
             projects: HashMap::new(),
@@ -54,12 +118,18 @@ impl Alerts {
             sent_at: None,
             held: false,
         };
-        tokio::spawn(watcher.run(subscription.first, subscription.updates, released));
-        Arc::new(Self { sender })
+        tokio::spawn(watcher.run(subscription.first, subscription.updates, released, catching_up));
+        Arc::new(Self { sent })
     }
 
-    pub fn watch(&self) -> broadcast::Receiver<Alert> {
-        self.sender.subscribe()
+    /// The alerts sent after `after` that are still kept, and those to come.
+    pub fn watch(&self, after: Option<u64>) -> Watching {
+        let recent = self.sent.recent.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let missed = match after {
+            Some(after) => recent.iter().filter(|(id, _)| *id > after).cloned().collect(),
+            None => Vec::new(),
+        };
+        Watching { missed, coming: self.sent.sender.subscribe() }
     }
 }
 
@@ -74,10 +144,13 @@ struct Release {
     thread_id: String,
     at: f64,
     kind: AlertKind,
+    /// An update in place waits for the alert, which the new program wouldn't know of.
+    _waited: cutover::Work,
 }
 
 enum Push {
-    Alert(Alert),
+    /// The alert, which an update in place waits to have pushed.
+    Alert(Alert, cutover::Work),
     Work(ServerWork),
 }
 
@@ -85,7 +158,7 @@ struct Watcher {
     hub: Arc<Hub>,
     server_id: String,
     access: Arc<Access>,
-    alerts: broadcast::Sender<Alert>,
+    alerts: Arc<Sent>,
     pushes: Option<mpsc::UnboundedSender<Push>>,
     threads: HashMap<String, Watched>,
     /// The projects' names, by id.
@@ -105,6 +178,7 @@ impl Watcher {
         first: Message,
         mut updates: broadcast::Receiver<Message>,
         mut released: mpsc::UnboundedReceiver<Release>,
+        mut catching_up: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
     ) {
         self.take(first).await;
         loop {
@@ -120,6 +194,20 @@ impl Watcher {
                     Err(RecvError::Closed) => return,
                 },
                 Some(release) = released.recv() => self.release(release),
+                Some(caught_up) = catching_up.recv() => {
+                    loop {
+                        match updates.try_recv() {
+                            Ok(message) => self.take(message).await,
+                            Err(TryRecvError::Lagged(_)) => {
+                                let subscription = self.hub.subscribe().await;
+                                updates = subscription.updates;
+                                self.take(subscription.first).await;
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let _ = caught_up.send(());
+                }
                 _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {}
             }
             self.keep_work_sent();
@@ -215,9 +303,10 @@ impl Watcher {
                 }
                 let releases = self.releases.clone();
                 let thread_id = thread.id.clone();
+                let waited = cutover::work_now("an alert");
                 tokio::spawn(async move {
                     tokio::time::sleep(WOKEN_END_WAITS).await;
-                    let _ = releases.send(Release { thread_id, at, kind });
+                    let _ = releases.send(Release { thread_id, at, kind, _waited: waited });
                 });
             }
         }
@@ -251,9 +340,9 @@ impl Watcher {
             detail,
         };
         let alert = Alert::new(new, uuid::Uuid::new_v4().to_string(), now());
-        let _ = self.alerts.send(alert.clone());
+        self.alerts.send(alert.clone());
         if let Some(pushes) = &self.pushes {
-            let _ = pushes.send(Push::Alert(alert));
+            let _ = pushes.send(Push::Alert(alert, cutover::work_now("an alert")));
         }
     }
 
@@ -475,7 +564,7 @@ impl Pusher {
             }
         };
         match push {
-            Push::Alert(alert) => {
+            Push::Alert(alert, _pushed) => {
                 let sealed = seal_alert(&targets, alert);
                 if sealed.is_empty() {
                     return Ok(());

@@ -68,6 +68,9 @@ pub enum LinkRequest {
         caller: RemoteCaller,
         tool: String,
         arguments: Value,
+        /// The calling server's id for the call, so that a call sent again isn't run twice.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
     },
     /// What happened in a thread that an agent of the server that hears it started on the sender.
     Notice {
@@ -89,6 +92,9 @@ pub enum LinkRequest {
     },
     /// The server that sends it has just started: what is kept for it is due now.
     Back,
+    /// Whether the server that hears it runs a call or a move with an id only once, and answers it
+    /// again when it comes again: `Ok` answers, and an older server hangs up.
+    Ids,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -125,4 +131,7 @@ pub struct MovedThread {
     #[serde(default)]
     pub no_project: bool,
     pub by: Actor,
+    /// The sending server's id for the move, so that a move sent again makes no second thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transfer_id: Option<String>,
 }

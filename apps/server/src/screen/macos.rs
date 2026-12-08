@@ -17,6 +17,7 @@ use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetWi
 use super::{Backend, Feed};
 use capture::{Capture, LockScreen};
 
+use crate::spawn::Start;
 pub use toolbox::VideoToolbox;
 
 /// How often it checks whether the Mac locked or unlocked.
@@ -184,7 +185,7 @@ fn screen_is_locked() -> bool {
 
 /// Wakes the display the lock put to sleep, which shows black until something does.
 fn wake_display() {
-    let _ = std::process::Command::new("/usr/bin/caffeinate").args(["-u", "-t", "2"]).spawn();
+    let _ = std::process::Command::new("/usr/bin/caffeinate").args(["-u", "-t", "2"]).start();
 }
 
 #[cfg(test)]

@@ -2,6 +2,7 @@
 //! program's: what the agents' scripts already use, which survive its updates since they belong to
 //! its signature. macOS keeps a process's answer once it has asked, so a new process asks each time.
 
+use crate::spawn::AsyncStart;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +42,6 @@ pub fn print() {
 /// The server's permissions now, asked by a process of its own program.
 pub async fn check() -> anyhow::Result<Permissions> {
     let program = std::env::current_exe()?;
-    let output = tokio::process::Command::new(program).arg(SUBCOMMAND).kill_on_drop(true).output().await?;
+    let output = tokio::process::Command::new(program).arg(SUBCOMMAND).kill_on_drop(true).run().await?;
     serde_json::from_slice(&output.stdout).context("The server couldn't tell which permissions it has.")
 }

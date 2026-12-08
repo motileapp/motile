@@ -11,6 +11,7 @@ use motile_protocol::wire::Agent;
 use crate::agents::environment::Environment;
 use crate::config::{Account, DataDir};
 use crate::service;
+use crate::spawn::Start;
 
 const CLAUDE_INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
 const CODEX_INSTALL: &str = "curl -fsSL https://chatgpt.com/codex/install.sh | sh";
@@ -83,7 +84,7 @@ fn install_agent(agent: Agent) -> anyhow::Result<()> {
     let status = Command::new("sh")
         .args(["-c", script])
         .env("CODEX_NON_INTERACTIVE", "1")
-        .status()
+        .run_status()
         .context("sh isn't available.")?;
     if !status.success() {
         bail!("{} couldn't be installed. Install it by hand and run the command again.", agent_name(agent));

@@ -238,7 +238,7 @@ pub fn mcp_ready(line: &str, waited: Duration) -> Option<bool> {
     Some(listed || waited >= CONNECTORS_LISTED_WITHIN)
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Parser {
     message_id: String,
     open_block: Option<(u64, String)>,

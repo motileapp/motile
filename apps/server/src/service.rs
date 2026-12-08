@@ -8,6 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 
 use crate::agents::environment::{home_dir, is_root, user_name};
+use crate::spawn::Start;
 
 const UNIT_NAME: &str = "motile.service";
 const UNIT_FILE: &str = "/etc/systemd/system/motile.service";
@@ -72,7 +73,7 @@ pub fn state() -> String {
         true => user_command("systemctl"),
         false => Command::new("systemctl"),
     };
-    let Ok(output) = command.args(["is-active", UNIT_NAME]).output() else {
+    let Ok(output) = command.args(["is-active", UNIT_NAME]).run() else {
         return "unknown".to_string();
     };
     let state = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -263,7 +264,7 @@ fn enable_linger(ask: bool) -> bool {
     if lingers(&user) {
         return true;
     }
-    let own = Command::new("loginctl").args(["--no-ask-password", "enable-linger"]).stderr(Stdio::null()).status();
+    let own = Command::new("loginctl").args(["--no-ask-password", "enable-linger"]).stderr(Stdio::null()).run_status();
     if !own.is_ok_and(|status| status.success()) {
         if ask {
             println!("Keeping your server running after you log out needs administrator rights once.");
@@ -304,7 +305,7 @@ fn user_command(program: &str) -> Command {
 }
 
 fn user_systemctl(arguments: &[&str]) -> anyhow::Result<()> {
-    let status = user_command("systemctl").args(arguments).status().context("systemctl isn't available.")?;
+    let status = user_command("systemctl").args(arguments).run_status().context("systemctl isn't available.")?;
     if !status.success() {
         bail!("systemctl --user {} failed.", arguments.join(" "));
     }
@@ -317,7 +318,7 @@ fn sudo(ask: bool, arguments: &[&str]) -> anyhow::Result<()> {
     if !ask {
         command.arg("-n").stderr(Stdio::null());
     }
-    let status = command.args(arguments).status().context("sudo isn't available.")?;
+    let status = command.args(arguments).run_status().context("sudo isn't available.")?;
     if !status.success() {
         bail!("sudo {} failed.", arguments.join(" "));
     }
@@ -339,7 +340,7 @@ fn place_binary(current: &Path, target: &Path) -> anyhow::Result<PathBuf> {
 }
 
 fn systemctl(arguments: &[&str]) -> anyhow::Result<()> {
-    let status = Command::new("systemctl").args(arguments).status().context("systemctl isn't available.")?;
+    let status = Command::new("systemctl").args(arguments).run_status().context("systemctl isn't available.")?;
     if !status.success() {
         bail!("systemctl {} failed.", arguments.join(" "));
     }
@@ -428,8 +429,7 @@ fn uninstall_agent() -> anyhow::Result<()> {
 }
 
 fn agent_state() -> String {
-    let Ok(output) = Command::new("launchctl").args(["print", &format!("{}/{AGENT_LABEL}", gui_domain())]).output()
-    else {
+    let Ok(output) = Command::new("launchctl").args(["print", &format!("{}/{AGENT_LABEL}", gui_domain())]).run() else {
         return "unknown".to_string();
     };
     if !output.status.success() {
@@ -444,7 +444,7 @@ fn agent_state() -> String {
 /// Without automatic login, the agent only starts once someone logs in after a reboot.
 fn note_about_automatic_login() {
     let output =
-        Command::new("defaults").args(["read", "/Library/Preferences/com.apple.loginwindow", "autoLoginUser"]).output();
+        Command::new("defaults").args(["read", "/Library/Preferences/com.apple.loginwindow", "autoLoginUser"]).run();
     let automatic = output.map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string()).unwrap_or_default();
     if automatic == user_name() {
         return;
@@ -468,7 +468,7 @@ fn agent_log() -> anyhow::Result<PathBuf> {
 }
 
 fn launchctl(arguments: &[&str]) -> anyhow::Result<()> {
-    let output = Command::new("launchctl").args(arguments).output().context("launchctl isn't available.")?;
+    let output = Command::new("launchctl").args(arguments).run().context("launchctl isn't available.")?;
     if !output.status.success() {
         bail!("launchctl {} failed: {}", arguments.join(" "), String::from_utf8_lossy(&output.stderr).trim());
     }
