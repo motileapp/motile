@@ -54,7 +54,7 @@ use crate::ricrac::Ricrac;
 use crate::screen::Screen;
 use crate::sign_in::SignIns;
 use crate::store::{Continuation, Purpose, Session, Store, StoredProject, StoredThread, StoredWorktree, TitleSource};
-use crate::terminal::{Session as TerminalSession, Terminals};
+use crate::terminal::{Session as TerminalSession, Terminals, View as TerminalView};
 use crate::ui_lookups::Lookups;
 use crate::{
     agent_accounts, drafts, files, gateway, git, github, icons, limits, pacing, pull_requests, resets, title, ui,
@@ -2397,7 +2397,7 @@ impl Hub {
         self: &Arc<Self>,
         thread_id: &str,
         terminal_id: &str,
-        size: (u16, u16),
+        view: TerminalView,
         start: Option<Option<String>>,
         mut send: W,
         recv: R,
@@ -2409,12 +2409,14 @@ impl Hub {
         let session = match (self.terminals.get(thread_id, terminal_id), start) {
             (Some(session), _) => session,
             (None, None) => return refuse_terminal(&mut send, "This terminal was closed.").await,
-            (None, Some(project_id)) => match self.start_terminal(thread_id, terminal_id, project_id, size).await {
-                Ok(session) => session,
-                Err(error) => return refuse_terminal(&mut send, &error.to_string()).await,
-            },
+            (None, Some(project_id)) => {
+                match self.start_terminal(thread_id, terminal_id, project_id, view.size()).await {
+                    Ok(session) => session,
+                    Err(error) => return refuse_terminal(&mut send, &error.to_string()).await,
+                }
+            }
         };
-        session.serve(size.0, size.1, send, recv).await
+        session.serve(view, send, recv).await
     }
 
     async fn start_terminal(

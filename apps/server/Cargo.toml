@@ -9,7 +9,7 @@ name = "motile"
 path = "src/main.rs"
 
 [dependencies]
-alacritty_terminal = { version = "0.26", default-features = false }
+alacritty_terminal = { version = "0.26", default-features = false, features = ["serde"] }
 motile-protocol = { workspace = true, features = ["auth-client", "relay"] }
 motile-openui.workspace = true
 motile-voice = { workspace = true, features = ["whisper"] }
@@ -28,7 +28,8 @@ libc.workspace = true
 lru = "0.18"
 notify = "9"
 object_store = { version = "0.14", default-features = false, features = ["aws-base", "reqwest", "ring", "tokio"] }
-pulldown-cmark = { version = "0.13", default-features = false }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+pulldown-cmark ={ version = "0.13", default-features = false }
 rand = "0.10"
 resvg = { version = "0.50", default-features = false }
 rmcp = { version = "3.5", features = ["server", "macros", "transport-streamable-http-server"] }

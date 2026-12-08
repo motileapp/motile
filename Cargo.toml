@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["apps/auth", "apps/server", "apps/gateway", "crates/protocol", "crates/core", "crates/openui", "crates/voice", "apps/android/core"]
+exclude = ["crates/vendor"]
 
 [workspace.package]
 version = "0.1.267"
@@ -33,6 +34,12 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "v5", "v7"] }
+
+# The terminal emulator and its parser, which a server carries across an update in place: serde on
+# their state. `crates/vendor/README.md` says what changed.
+[patch.crates-io]
+alacritty_terminal = { path = "crates/vendor/alacritty_terminal" }
+vte = { path = "crates/vendor/vte" }
 
 [profile.release]
 strip = true

@@ -28,6 +28,7 @@ use crate::backup::Backup;
 use crate::hub::{GitRun, Hub, ListSubscription, NewMessage, ThreadSubscription};
 use crate::media::MediaStore;
 use crate::store::Reserved;
+use crate::terminal::View as TerminalView;
 use crate::{files, history, linear, ricrac, stats, ui_tools, update};
 
 const NOT_LINKED: u32 = 403;
@@ -259,9 +260,9 @@ impl Server {
                 hub.set_voice_words(&project_id, words).await.map(|()| Message::Ok)
             }
             Request::WatchScreen { width, height } => return hub.screen().serve(width, height, send, recv).await,
-            Request::OpenTerminal { thread_id, terminal_id, cols, rows, create, project_id, .. } => {
-                let start = create.then_some(project_id);
-                return hub.open_terminal(&thread_id, &terminal_id, (cols, rows), start, send, recv).await;
+            Request::OpenTerminal { thread_id, terminal_id, cols, rows, create, project_id, stream } => {
+                let (start, view) = (create.then_some(project_id), TerminalView { cols, rows, stream });
+                return hub.open_terminal(&thread_id, &terminal_id, view, start, send, recv).await;
             }
             Request::CloseTerminal { thread_id, terminal_id, force } => {
                 Ok(hub.close_terminal(&thread_id, &terminal_id, force).await)
