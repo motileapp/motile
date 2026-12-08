@@ -231,7 +231,13 @@ impl Backup {
             }
         };
         unshown.extend(self.hub.media.take_removed().into_iter().filter(|id| known.contains(id)));
-        let missing = missing_media(&self.media, &known);
+        let folder = self.media.clone();
+        let (checked, missing) = tokio::task::spawn_blocking(move || {
+            let missing = missing_media(&folder, &known);
+            (known, missing)
+        })
+        .await?;
+        known = checked;
         let media_bytes: u64 = missing.iter().map(|(_, size)| size).sum();
         let meter = Meter::new(self, true);
         let log_bytes = AtomicU64::new(0);
@@ -468,8 +474,14 @@ async fn listed_media(bucket: &dyn ObjectStore, me: &str) -> anyhow::Result<Hash
 /// The media the bucket doesn't have yet, with their sizes.
 fn missing_media(folder: &Path, known: &HashSet<String>) -> Vec<(String, u64)> {
     let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
-    let sized = |entry: std::fs::DirEntry| Some((entry.file_name().into_string().ok()?, entry.metadata().ok()?.len()));
-    entries.flatten().filter_map(sized).filter(|(name, _)| is_id(name) && !known.contains(name)).collect()
+    let missing = |entry: std::fs::DirEntry| {
+        let name = entry.file_name().into_string().ok()?;
+        if !is_id(&name) || known.contains(&name) {
+            return None;
+        }
+        Some((name, entry.metadata().ok()?.len()))
+    };
+    entries.flatten().filter_map(missing).collect()
 }
 
 /// Puts the missing media there, saying how many bytes went.

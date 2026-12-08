@@ -28,7 +28,7 @@ use crate::mcp_servers::{self, Known, McpServerRow};
 const RETRY_DELAYS: [Duration; 4] =
     [Duration::from_millis(300), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5)];
 const REFUSED_RETRY: Duration = Duration::from_secs(10);
-const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
+const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 const RECONNECT_WAIT: Duration = Duration::from_secs(15);
 /// How often the gateway's state is asked for while a client shows it.
 const POLL_EVERY: Duration = Duration::from_secs(3);
