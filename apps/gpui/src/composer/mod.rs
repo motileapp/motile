@@ -940,6 +940,7 @@ impl Composer {
                     lead,
                     token.is_selected(),
                     token.line_height(),
+                    TEXT_SIZE,
                     cx,
                 )
             })

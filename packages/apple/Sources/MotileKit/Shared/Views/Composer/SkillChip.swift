@@ -113,14 +113,27 @@ enum SkillChip {
         #endif
     }
 
-    /// The whole chip, its name too, as the composer draws it.
-    static func draw(_ label: String, kind: Kind, thread: String? = nil, in rect: CGRect) {
+    /// The whole chip, its name too, as the composer draws it beside text of `text`: the name on
+    /// the text's baseline, the box's bottom at the text's descender.
+    static func draw(_ label: String, kind: Kind, thread: String? = nil, in rect: CGRect, beside text: PlatformFont) {
         let box = rect.insetBy(dx: margin, dy: 0)
         drawBox(in: box, kind: kind, thread: thread)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: kind.color.drawn]
-        let lineHeight = font.ascender - font.descender
-        let origin = CGPoint(x: box.minX + lead(in: box.height), y: (box.midY - lineHeight / 2).rounded())
-        (label as NSString).draw(at: origin, withAttributes: attributes)
+        // Without the line fragment origin, the rect's origin is the baseline.
+        let baseline = CGRect(x: box.minX + lead(in: box.height), y: onPixel(box.maxY + text.descender), width: box.width, height: 0)
+        (label as NSString).draw(with: baseline, options: [], attributes: attributes, context: nil)
+    }
+
+    /// The Mac's text view draws its baselines on whole pixels, and the chip draws in its place.
+    /// iOS draws the chip into a picture of its own first.
+    private static func onPixel(_ y: CGFloat) -> CGFloat {
+        #if os(macOS)
+        guard let context = Platform.drawing else { return y }
+        let device = context.convertToDeviceSpace(CGPoint(x: 0, y: y))
+        return context.convertToUserSpace(CGPoint(x: device.x, y: device.y.rounded())).y
+        #else
+        y
+        #endif
     }
 
     static func size(_ label: String, beside text: PlatformFont) -> CGSize {
@@ -226,11 +239,14 @@ final class SkillChipAttachment: NSTextAttachment {
     let written: String
     /// The address of the thread a thread's chip links to.
     let thread: String?
+    /// The font of the text the chip stands in.
+    let text: PlatformFont
 
     init(label: String, kind: SkillChip.Kind, written: String, beside text: PlatformFont) {
         self.label = label
         self.kind = kind
         self.written = written
+        self.text = text
         thread = kind == .thread ? ThreadLink.address(in: written) : nil
         super.init(data: nil, ofType: nil)
         #if os(macOS)
@@ -257,7 +273,7 @@ final class SkillChipAttachment: NSTextAttachment {
         let traits = UITraitCollection.current
         let size = bounds.size
         return UIGraphicsImageRenderer(size: size, format: UIGraphicsImageRendererFormat(for: traits)).image { _ in
-            traits.performAsCurrent { SkillChip.draw(label, kind: kind, thread: thread, in: CGRect(origin: .zero, size: size)) }
+            traits.performAsCurrent { SkillChip.draw(label, kind: kind, thread: thread, in: CGRect(origin: .zero, size: size), beside: text) }
         }
     }
     #endif
@@ -285,7 +301,7 @@ private final class SkillChipCell: NSTextAttachmentCell {
     override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: text.descender) }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
-        SkillChip.draw(label, kind: kind, thread: thread, in: cellFrame)
+        SkillChip.draw(label, kind: kind, thread: thread, in: cellFrame, beside: text)
     }
 
     override func wantsToTrackMouse() -> Bool { false }
