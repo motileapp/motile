@@ -981,7 +981,7 @@ private fun CompactionRow(row: RowModel, label: String) {
     }
 }
 
-/** A message the server sent the agent by itself: a line across, broken by what it was, which opens onto what the agent read. Its label wraps rather than push the line off either side. */
+/** A message the server sent the agent by itself: a line across, broken by what it was, which opens onto what the agent read. What it was opens and lights as a tool call's line does. Its label wraps rather than push the line off either side. */
 @Composable
 private fun ServerNoteRow(row: RowModel, note: ServerNote) {
     val palette = LocalPalette.current
@@ -990,33 +990,38 @@ private fun ServerNoteRow(row: RowModel, note: ServerNote) {
     val lineGap = ControlSize.Regular.padding
     val symbolGap = ControlSize.Regular.gap
     val symbol = ControlSize.Regular.symbol
+    val light = ToolRow.height - 2.dp
+    val bleed = (light - symbolSide(symbol)) / 2
     val color = when (note.tone) {
         "success" -> palette.success
         "warning" -> palette.warning
         else -> palette.mutedStrongerForeground
     }
     val words = "${note.label}. ${if (note.open) "Hide" else "Show"} what the agent read"
-    BoxWithConstraints(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = lineRowHeight)
-            .clickable(onClickLabel = words) { actions.toggleRow(row.id) },
-        contentAlignment = Alignment.Center,
-    ) {
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = lineRowHeight), contentAlignment = Alignment.Center) {
         val room = maxWidth - (shortestNoteLine + lineGap + symbolSide(symbol) + symbolGap) * 2
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).height(1.dp).background(palette.border))
-            Spacer(Modifier.width(lineGap))
-            Icon(note.symbol, symbol, color = color)
-            Spacer(Modifier.width(symbolGap))
-            MarkedText(
-                AnnotatedString(note.label), Theme.smallFont.copy(textAlign = TextAlign.Center), found = found,
-                onCurrent = { _, window -> actions.currentMatch(row.id, window) },
-                color = color, modifier = Modifier.widthIn(max = room.coerceAtLeast(0.dp)).padding(vertical = noteTextMargin),
-            )
-            Spacer(Modifier.width(symbolGap))
-            Icon(if (note.open) Symbol.ChevronDown else Symbol.ChevronRight, symbol, color = color)
-            Spacer(Modifier.width(lineGap))
+            Spacer(Modifier.width(lineGap - bleed))
+            HighlightButton(
+                onClick = { actions.toggleRow(row.id) },
+                modifier = Modifier.heightIn(min = light).semantics { contentDescription = words },
+                radius = Radius.sm,
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(Modifier.heightIn(min = light).padding(horizontal = bleed), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(note.symbol, symbol, color = color)
+                    Spacer(Modifier.width(symbolGap))
+                    MarkedText(
+                        AnnotatedString(note.label), Theme.smallFont.copy(textAlign = TextAlign.Center), found = found,
+                        onCurrent = { _, window -> actions.currentMatch(row.id, window) },
+                        color = color, modifier = Modifier.widthIn(max = room.coerceAtLeast(0.dp)).padding(vertical = noteLightMargin),
+                    )
+                    Spacer(Modifier.width(symbolGap))
+                    Icon(if (note.open) Symbol.ChevronDown else Symbol.ChevronRight, symbol, color = color)
+                }
+            }
+            Spacer(Modifier.width(lineGap - bleed))
             Box(Modifier.weight(1f).height(1.dp).background(palette.border))
         }
     }
@@ -1034,8 +1039,8 @@ private fun ShowScreenRow() {
 /** The shortest the line gets on each side of a server's note before its label wraps. */
 private val shortestNoteLine = scaled(24f).dp
 
-/** The room above and under a server's note's label once it wraps onto more lines than one. */
-private val noteTextMargin = scaled(14f).dp
+/** The room above and under a server's note's label inside its light: as a tool call's for one line. */
+private val noteLightMargin = scaled(5f).dp
 
 /** Where the thread moved to another server, or came from one: a line across, broken by the button that opens it there. */
 @Composable

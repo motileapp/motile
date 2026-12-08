@@ -202,7 +202,7 @@ class MessageSender(
     )
 }
 
-/** A line for a message the server sent the agent: "Server restarted". [tone] is work the server set going again ("success"), a dialog that may hold the agent up ("warning"), or news. */
+/** A line for a message the server sent the agent: "Server restarted". [tone] is work the server set going again ("success"), what may have held the agent up, a restart or a dialog ("warning"), or news. */
 class ServerNote(val label: String, val icon: String, val tone: String, val open: Boolean) {
     constructor(json: JSON) : this(json.string("label"), json.string("icon"), json.string("tone"), json.bool("open"))
 

@@ -260,6 +260,8 @@ pub struct Transcript {
     fresh: HashMap<String, Instant>,
     /// Prose rows that grew while a reply streamed, and when.
     grown: HashMap<String, Instant>,
+    /// The group or fold just clicked, whose rows show at once rather than fade in.
+    pub toggled: Option<String>,
     /// Counts up whenever the rows change, so views that keep state about them can tell.
     pub version: u64,
     /// What finding in the thread found, by row.
@@ -290,6 +292,7 @@ impl Transcript {
             end_of_running_turn: None,
             fresh: HashMap::new(),
             grown: HashMap::new(),
+            toggled: None,
             version: 0,
             found: Rc::default(),
             revealing: None,
@@ -580,7 +583,8 @@ impl Transcript {
         if start + remove > self.rows.len() {
             return;
         }
-        if self.animates() {
+        let opening = self.toggled.take_if(|id| rows.first().is_some_and(|row| row.row.id == *id)).is_some();
+        if self.animates() && !opening {
             self.mark_fresh(start, remove, &rows);
         }
         Rc::make_mut(&mut self.rows).splice(start..start + remove, rows);

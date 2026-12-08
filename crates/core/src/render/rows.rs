@@ -1890,9 +1890,8 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
     }
 }
 
-/// What a line says of the server's message, and its icon.
-/// How a line of the server's stands out: work it set going again, a dialog that may hold it up, or
-/// news.
+/// How a line of the server's stands out: work it set going again, what may have held the agent up
+/// (a restart, a dialog), or news.
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum NoteTone {
@@ -1901,9 +1900,10 @@ pub enum NoteTone {
     Muted,
 }
 
+/// What a line says of the server's message, and its icon.
 fn server_note(text: &str, reason: ServerReason) -> (String, &'static str, NoteTone) {
     let (label, icon, tone) = match reason {
-        ServerReason::Restart => ("Server restarted", "restart", NoteTone::Success),
+        ServerReason::Restart => ("Server restarted", "restart", NoteTone::Warning),
         ServerReason::Limit => ("Usage limit reset", "limit", NoteTone::Success),
         ServerReason::PullRequest => ("Pull request changed", "pull_request", NoteTone::Muted),
         ServerReason::Dialog => ("A dialog popped up", "dialog", NoteTone::Warning),
@@ -2453,7 +2453,7 @@ mod tests {
         assert_eq!(
             notes(&transcript),
             [
-                note("Server restarted", "restart", NoteTone::Success, false),
+                note("Server restarted", "restart", NoteTone::Warning, false),
                 note("Usage limit reset", "limit", NoteTone::Success, false),
                 note("A dialog popped up", "dialog", NoteTone::Warning, false),
                 note("Told to continue", "continue", NoteTone::Success, false),

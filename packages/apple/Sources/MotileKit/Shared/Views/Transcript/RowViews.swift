@@ -2048,12 +2048,16 @@ final class CompactionRowView: RowView {
 }
 
 /// A message the server sent the agent by itself: a line across, broken by what it was, which
-/// opens onto what the agent read. Its label wraps rather than push the line off either side.
+/// opens onto what the agent read. What it was opens and lights as a tool call's line does. Its
+/// label wraps rather than push the line off either side.
 final class ServerNoteRowView: RowView {
     private static let lineGap = ControlSize.regular.padding
     private static let symbolSize = ControlSize.regular.symbol
     private static let symbolSide = PlatformImage.symbolSide(symbolSize)
     private static let symbolGap = ControlSize.regular.gap
+    /// As tall as a tool call's light, reaching as far past the symbols as above them.
+    private static let lightHeight = ToolRowView.rowHeight - 2
+    private static let bleed = ((lightHeight - symbolSide) / 2).rounded()
     /// The shortest the line gets on each side before the label wraps.
     private static let shortestLine = scaled(24)
     private static let lineHeight = ceil(label("A", color: Theme.foreground).size().height)
@@ -2076,19 +2080,21 @@ final class ServerNoteRowView: RowView {
         return CGSize(width: min(ceil(box.width), room), height: ceil(box.height))
     }
 
+    /// What it was, from its symbol to its chevron, which takes the pointer.
+    private let header = FlippedView()
     private var note: ServerNote?
     private var marks: FoundMarks?
     private var lit = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        pointer = .hand
-        onHover = { [weak self] point in
+        addSubview(header)
+        header.onHover = { [weak self] point in
             guard let self, self.lit != (point != nil) else { return }
             self.lit = point != nil
             self.redraw()
         }
-        onPress = { [weak self] _ in
+        header.onPress = { [weak self] _ in
             guard let self else { return }
             self.owner?.toggleRow(id: self.rowID)
         }
@@ -2100,8 +2106,12 @@ final class ServerNoteRowView: RowView {
         super.configure(row)
         guard case .serverNote(let note) = row.kind else { return }
         self.note = note
-        describe("\(note.label). \(note.open ? "Hide" : "Show") what the agent read", button: true)
+        header.describe("\(note.label). \(note.open ? "Hide" : "Show") what the agent read", button: true)
         redraw()
+    }
+
+    override func recycled() {
+        lit = false
     }
 
     override func mark(_ marks: FoundMarks?) {
@@ -2111,28 +2121,49 @@ final class ServerNoteRowView: RowView {
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        Self.height(label: note?.label ?? "", width: width)
+        let height = Self.height(label: note?.label ?? "", width: width)
+        header.frame = light(width: width, height: height)
+        return height
+    }
+
+    private var text: NSMutableAttributedString {
+        let color = color
+        let text = Self.label(note?.label ?? "", color: color)
+        for (range, current) in marks?.split([text.length]).first ?? [] where NSMaxRange(range) <= text.length {
+            text.addAttribute(.backgroundColor, value: current ? Theme.findCurrent : Theme.findMatch, range: range)
+            if current { text.addAttribute(.foregroundColor, value: Theme.findCurrentForeground, range: range) }
+        }
+        return text
+    }
+
+    /// Where the label starts and how large it is, in a row of the width.
+    private func label(width: CGFloat) -> (x: CGFloat, size: CGSize) {
+        let size = Self.size(of: Self.label(note?.label ?? "", color: Theme.foreground), width: width)
+        let fixed = (Self.symbolSide + Self.symbolGap) * 2
+        return (((width - fixed - size.width) / 2).rounded(), size)
+    }
+
+    private func light(width: CGFloat, height: CGFloat) -> CGRect {
+        let (x, size) = label(width: width)
+        let lightHeight = Self.lightHeight + max(0, size.height - Self.lineHeight)
+        let fixed = (Self.symbolSide + Self.symbolGap) * 2
+        return CGRect(x: x - Self.bleed, y: ((height - lightHeight) / 2).rounded(), width: fixed + size.width + Self.bleed * 2, height: lightHeight)
     }
 
     private var color: PlatformColor {
         switch note?.tone {
         case .success: Theme.success
         case .warning: Theme.warning
-        default: lit ? Theme.foreground : Theme.mutedStrongerForeground
+        default: Theme.mutedStrongerForeground
         }
     }
 
     override func draw(_ dirtyRect: CGRect) {
         guard let note else { return }
         let color = color
-        let text = Self.label(note.label, color: color)
-        for (range, current) in marks?.split([text.length]).first ?? [] where NSMaxRange(range) <= text.length {
-            text.addAttribute(.backgroundColor, value: current ? Theme.findCurrent : Theme.findMatch, range: range)
-            if current { text.addAttribute(.foregroundColor, value: Theme.findCurrentForeground, range: range) }
-        }
-        let size = Self.size(of: text, width: bounds.width)
+        let text = text
+        let (x, size) = label(width: bounds.width)
         let fixed = (Self.symbolSide + Self.symbolGap) * 2
-        let x = ((bounds.width - fixed - size.width) / 2).rounded()
 
         Theme.border.setFill()
         let lineY = (bounds.height / 2).rounded()
@@ -2140,6 +2171,10 @@ final class ServerNoteRowView: RowView {
         let rightLine = x + fixed + size.width + Self.lineGap
         CGRect(x: rightLine, y: lineY, width: max(0, bounds.width - rightLine), height: 1).fillCurrent()
 
+        if lit {
+            Theme.backgroundAccentLarger.setFill()
+            RoundedBox.fill(light(width: bounds.width, height: bounds.height), radius: 6)
+        }
         TintedSymbol.draw(note.symbol, size: Self.symbolSize, color: color, in: CGRect(x: x, y: 0, width: Self.symbolSide, height: bounds.height))
         let textX = x + Self.symbolSide + Self.symbolGap
         let textRect = CGRect(x: textX, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
@@ -2199,7 +2234,6 @@ final class MovedRowView: RowView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        pointer = .hand
         onHover = { [weak self] point in
             guard let self, self.lit != (point != nil) else { return }
             self.lit = point != nil
