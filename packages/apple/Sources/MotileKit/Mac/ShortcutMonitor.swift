@@ -85,7 +85,7 @@ final class ShortcutMonitor {
 
     /// Tells dictation its shortcut was let go: its key came up, or one of its modifiers did.
     private func letGo(code: UInt16?, flags: NSEvent.ModifierFlags, focusLost: Bool = false) {
-        guard let keys = dictationKeys, code == keys.code || !flags.isSuperset(of: keys.flags) else { return }
+        guard let keys = dictationKeys, focusLost || code == keys.code || !flags.isSuperset(of: keys.flags) else { return }
         dictationKeys = nil
         store?.dictation.shortcutReleased(focusLost: focusLost)
     }

@@ -42,6 +42,8 @@ final class SpeechEngine: VoiceEngine {
     /// How many of the recording's samples it has taken.
     private var taken = 0
     private var gaveUp = false
+    /// Cancelled while it started, which lets the analyzer go once it has one.
+    private var cancelled = false
     /// Past this, a finish that hasn't come is given up, with what was heard by then.
     private static let longestFinish: Duration = .seconds(10)
 
@@ -133,6 +135,10 @@ final class SpeechEngine: VoiceEngine {
             try? await analyzer.setContext(context)
         }
         try await analyzer.start(inputSequence: stream)
+        guard !cancelled else {
+            cancel()
+            throw CancellationError()
+        }
     }
 
     func take(_ samples: [Float]) {
@@ -189,6 +195,7 @@ final class SpeechEngine: VoiceEngine {
     }
 
     func cancel() {
+        cancelled = true
         lock.withLock { input?.finish() }
         results?.cancel()
         let analyzer = analyzer
@@ -272,6 +279,8 @@ final class CoreVoiceEngine: VoiceEngine {
     private let lock = NSLock()
     private var waiting: [Float] = []
     private var sending: Timer?
+    /// Cancelled before the server started the session, which is let go once it does.
+    private var cancelled = false
 
     /// `fields` are `voice_start`'s beyond the sample rate: the target and the project.
     init(store: AppStore, fields: JSON) {
@@ -283,6 +292,10 @@ final class CoreVoiceEngine: VoiceEngine {
         var fields = fields
         fields["sample_rate"] = Int(DictationRecorder.sampleRate)
         let value = try await store?.ask("voice_start", fields) ?? [:]
+        guard !cancelled else {
+            store?.core.send("voice_cancel", ["session": value.string("session")])
+            throw CancellationError()
+        }
         session = value.string("session")
         store?.dictation.sessions[value.string("session")] = self
         let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in self?.send() }
@@ -314,6 +327,7 @@ final class CoreVoiceEngine: VoiceEngine {
     }
 
     func cancel() {
+        cancelled = true
         sending?.invalidate()
         guard let session else { return }
         store?.dictation.sessions[session] = nil

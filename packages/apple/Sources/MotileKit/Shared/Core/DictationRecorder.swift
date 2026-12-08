@@ -419,6 +419,7 @@ enum VoiceMicrophones {
         try? session.setPreferredInput(port)
         let deadline = Date().addingTimeInterval(DictationRecorder.settling)
         while Date() < deadline, recording() {
+            if let port, session.preferredInput?.uid != port.uid { return }
             let current = session.currentRoute.inputs
             if let port, current.contains(where: { $0.uid == port.uid }) { return }
             if port == nil, !current.isEmpty { return }
