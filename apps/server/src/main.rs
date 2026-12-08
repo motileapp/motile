@@ -232,6 +232,8 @@ async fn run(
         Some(Handed { mcp, gateway, terminals, alerts }) => (mcp, gateway, Some(terminals), alerts),
         None => (None, None, None, Vec::new()),
     };
+    // Before the listeners reopen, so that an approval a request held over the update asks for alerts.
+    let alerts = Alerts::start(hub.clone(), access.clone(), key.public(), kept_alerts).await;
     if terminals.is_none() && hub.models().is_empty() {
         hub.refresh_models().await;
     }
@@ -248,7 +250,6 @@ async fn run(
     if let Err(error) = hub.serve_mcp(mcp).await {
         tracing::warn!("the agents can't read threads: {error:#}");
     }
-    let alerts = Alerts::start(hub.clone(), access.clone(), key.public(), kept_alerts).await;
     // The agents the previous program handed over go on as soon as they can be served.
     if let Some(terminals) = terminals {
         hub.adopt_terminals(terminals).await;

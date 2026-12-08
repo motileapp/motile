@@ -942,11 +942,15 @@ mod tests {
             .collect()
     }
 
-    /// Waits for `line` on a line of its own, or after a prompt the shell printed only once it was typed.
-    async fn shows(session: &Session, line: &str) {
+    /// How often `line` is on a line of its own, or after a prompt the shell printed only once it was typed.
+    fn count(session: &Session, line: &str) -> usize {
         let after_prompt = format!("$ {line}");
+        lines(session).iter().filter(|shown| *shown == line || shown.ends_with(&after_prompt)).count()
+    }
+
+    async fn shows(session: &Session, line: &str) {
         let shown = async {
-            while !lines(session).iter().any(|shown| shown == line || shown.ends_with(&after_prompt)) {
+            while count(session, line) == 0 {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         };
@@ -985,7 +989,7 @@ mod tests {
         let adopted = carry(&session, SNAPSHOT_VERSION);
 
         shows(&adopted, "af2ter").await;
-        assert!(lines(&adopted).iter().any(|line| line == "be2fore"));
+        assert_eq!(count(&adopted, "be2fore"), 1);
         adopted.outbox.push(b"exit 3\n");
         tokio::time::timeout(Duration::from_secs(10), adopted.ended()).await.unwrap();
         assert_eq!(*adopted.ended.borrow(), Some(Some(3)));
@@ -1002,7 +1006,7 @@ mod tests {
         let adopted = carry(&session, SNAPSHOT_VERSION + 1);
 
         shows(&adopted, "af2ter").await;
-        assert!(!lines(&adopted).iter().any(|line| line == "be2fore"));
+        assert_eq!(count(&adopted, "be2fore"), 0);
         assert_eq!(unsafe { libc::kill(adopted.shell, 0) }, 0, "the shell runs");
         adopted.close();
     }
@@ -1034,7 +1038,7 @@ mod tests {
         shows(&session, "t2wo").await;
 
         assert!(taken.is_sorted());
-        assert_eq!(lines(&session).iter().filter(|line| *line == "o1ne").count(), 1);
+        assert_eq!(count(&session, "o1ne"), 1);
         drop((client_read, client_write));
         serving.await.unwrap().unwrap();
         let (client, server) = tokio::io::duplex(1 << 16);

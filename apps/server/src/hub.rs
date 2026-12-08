@@ -758,8 +758,13 @@ impl Hub {
         let listener =
             gateway::serve(tunnel.clone(), self.mcp_tokens.clone(), own, Arc::downgrade(self), handed).await?;
         let port = listener.port();
-        std::fs::create_dir_all(folder.join(agent_accounts::usual_id(Agent::Claude)))?;
-        gateway::write_codex_config(&folder.join(agent_accounts::usual_id(Agent::Codex)), port)?;
+        // Served all the same: the agents taken over wait on this listener for their requests.
+        let written = std::fs::create_dir_all(folder.join(agent_accounts::usual_id(Agent::Claude)))
+            .map_err(anyhow::Error::from)
+            .and_then(|()| gateway::write_codex_config(&folder.join(agent_accounts::usual_id(Agent::Codex)), port));
+        if let Err(error) = written {
+            tracing::warn!("couldn't write the Gateway accounts' settings: {error:#}");
+        }
         let way = GatewayWay {
             tunnel,
             listener,
