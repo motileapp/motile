@@ -42,8 +42,9 @@ tiny-skia = "0.12"
 resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 motile-voice.workspace = true
 
-# Apple's clients run WhisperKit themselves; the others dictate with whisper.cpp, in the core.
-[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+# Apple's clients run WhisperKit themselves; the others dictate with whisper.cpp, in the core, but
+# on Windows on ARM, whose MSVC whisper.cpp doesn't build with.
+[target.'cfg(not(any(target_vendor = "apple", all(windows, target_arch = "aarch64"))))'.dependencies]
 motile-voice = { workspace = true, features = ["whisper"] }
 
 [dev-dependencies]
