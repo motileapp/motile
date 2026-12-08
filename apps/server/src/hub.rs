@@ -65,6 +65,7 @@ mod children;
 mod dialogs;
 mod linked;
 mod moves;
+mod once;
 mod side_chats;
 mod threads;
 mod updates;

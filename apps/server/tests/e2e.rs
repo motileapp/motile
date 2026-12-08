@@ -7448,6 +7448,120 @@ async fn a_move_the_other_server_refuses_changes_nothing() {
 }
 
 #[tokio::test]
+async fn a_call_sent_again_over_a_link_or_with_the_agents_own_id_starts_its_agent_once() {
+    let (studio, workshop, _connection, project) = linked_servers(&[(0, 1)]).await;
+    let links = studio.hub.links().unwrap();
+    assert!(links.keeps_ids(&workshop.key()).await, "a server of this release keeps the ids of the calls it ran");
+    let before = workshop.hub.store().load_threads().unwrap().len();
+    let caller = remote_caller(AgentAccess::Full, project.origin.clone());
+    let start = |request_id: Option<&str>, arguments| LinkRequest::Tool {
+        caller: caller.clone(),
+        tool: "start_agent".into(),
+        arguments,
+        request_id: request_id.map(String::from),
+    };
+    let started = |reply: LinkReply| match reply {
+        LinkReply::Tool { result } => result["id"].as_str().unwrap().to_string(),
+        other => panic!("the agent starts: {other:?}"),
+    };
+
+    let call = start(Some("call"), json!({"prompt": "Say hello."}));
+    let to = workshop.key();
+    let (first, again) = tokio::join!(links.request(&to, &call), links.request(&to, &call));
+    let child = started(first.unwrap());
+    assert_eq!(started(again.unwrap()), child, "a call sent again while it runs gets its answer");
+    assert_eq!(started(links.request(&workshop.key(), &call).await.unwrap()), child);
+
+    let own = start(None, json!({"prompt": "Say hello.", "request_id": "mine"}));
+    let (first, again) = tokio::join!(links.request(&to, &own), links.request(&to, &own));
+    let other = started(first.unwrap());
+    assert_eq!(started(again.unwrap()), other, "two calls with the agent's own id start one agent");
+    assert_ne!(other, child);
+    assert_eq!(workshop.hub.store().load_threads().unwrap().len(), before + 2);
+}
+
+/// A move of the thread to `to` with `transfer_id`, of no project and no work, as a server sends one.
+async fn send_move(links: &Links, to: &str, thread: &Thread, transfer_id: Option<&str>) -> LinkReply {
+    let work = tar::Builder::new(Vec::new()).into_inner().unwrap();
+    let moved = motile_protocol::link::MovedThread {
+        thread: thread.clone(),
+        items: Vec::new(),
+        origin: None,
+        project_name: "No project".into(),
+        branch: None,
+        head: None,
+        work_bytes: work.len() as u64,
+        no_project: true,
+        by: Actor::Server { reason: ServerReason::Unknown },
+        transfer_id: transfer_id.map(String::from),
+    };
+    let (mut send, recv) = links.open(to, &LinkRequest::Move { moved: Box::new(moved) }).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut send, &work).await.unwrap();
+    send.finish().unwrap();
+    links.answer(recv).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_move_sent_again_with_its_id_makes_no_second_thread() {
+    let (studio, workshop, connection, _) = linked_servers(&[(0, 1)]).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let no_project = projects.into_iter().find(|project| project.no_project).expect("every server has No project");
+    let thread_id = send(&connection, None, new_thread_in(&no_project, AgentAccess::Auto), "Say hello").await;
+    finished_transcript(&connection, &thread_id).await;
+    let thread = studio.hub.thread(&thread_id).await.unwrap();
+    let links = studio.hub.links().unwrap();
+    let before = workshop.hub.store().load_threads().unwrap().len();
+
+    let LinkReply::Moved { thread_id: moved } = send_move(&links, &workshop.key(), &thread, Some("move")).await else {
+        panic!("the thread moves")
+    };
+    let again = send_move(&links, &workshop.key(), &thread, Some("move")).await;
+
+    assert_eq!(again, LinkReply::Moved { thread_id: moved.clone() }, "the same move answers with the same thread");
+    assert_eq!(workshop.hub.store().load_threads().unwrap().len(), before + 1);
+    let LinkReply::Moved { thread_id: another } = send_move(&links, &workshop.key(), &thread, None).await else {
+        panic!("a move without an id moves as before")
+    };
+    assert_ne!(another, moved);
+}
+
+#[tokio::test]
+async fn a_move_under_way_when_its_server_stopped_finishes_once_it_is_back() {
+    let (mut studio, workshop, connection, _) = linked_servers(&[(0, 1)]).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let no_project = projects.into_iter().find(|project| project.no_project).expect("every server has No project");
+    let thread_id = send(&connection, None, new_thread_in(&no_project, AgentAccess::Auto), "Say hello").await;
+    finished_transcript(&connection, &thread_id).await;
+    let thread = studio.hub.thread(&thread_id).await.unwrap();
+    // The other server took the move, and this one stopped before it heard so.
+    let links = studio.hub.links().unwrap();
+    let LinkReply::Moved { thread_id: moved } = send_move(&links, &workshop.key(), &thread, Some("cut")).await else {
+        panic!("the thread moves")
+    };
+    let by = serde_json::to_value(Actor::Server { reason: ServerReason::Unknown }).unwrap();
+    let under_way = json!({thread_id.clone(): {"to": workshop.key(), "transfer_id": "cut", "by": by}});
+    studio.hub.store().set_setting("moves_under_way", Some(&under_way.to_string())).unwrap();
+    let threads = workshop.hub.store().load_threads().unwrap().len();
+    drop(links);
+
+    studio.endpoint.take().unwrap().close().await;
+    studio.address.direct.as_mut().unwrap().set_port(0);
+    studio.restart().await;
+
+    let waited = tokio::time::Instant::now();
+    while studio.hub.thread(&thread_id).await.unwrap().moved_to.is_none() {
+        assert!(waited.elapsed() < Duration::from_secs(30), "the move finished");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let to = motile_protocol::wire::ThreadAt { server: workshop.key(), thread_id: moved };
+    assert_eq!(studio.hub.thread(&thread_id).await.unwrap().moved_to, Some(to));
+    assert_eq!(workshop.hub.store().load_threads().unwrap().len(), threads, "no second thread there");
+    assert_eq!(studio.hub.store().setting("moves_under_way"), None);
+}
+
+#[tokio::test]
 async fn an_agent_asks_to_move_its_thread_and_goes_on_there_once_allowed() {
     let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
     let thread_id =
