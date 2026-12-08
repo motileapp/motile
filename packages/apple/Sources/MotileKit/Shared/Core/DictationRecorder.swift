@@ -3,6 +3,7 @@ import Foundation
 import Observation
 #if os(macOS)
 import CoreAudio
+import IOKit
 #endif
 
 /// Records the microphone as the recognizers hear it: one channel of floats at 16 kHz, with how
@@ -44,7 +45,7 @@ final class DictationRecorder {
         self.engine = engine
         let input = engine.inputNode
         #if os(macOS)
-        VoiceMicrophones.choose(microphones, for: input)
+        try VoiceMicrophones.choose(microphones, for: input)
         #endif
         let heard = input.outputFormat(forBus: 0)
         guard heard.sampleRate > 0, heard.channelCount > 0, let converter = AVAudioConverter(from: heard, to: Self.format) else {
@@ -195,22 +196,43 @@ final class DictationRecorder {
 enum VoiceMicrophones {
     #if os(macOS)
     /// Points the engine's input at the first connected microphone of the ranked kinds; the
-    /// system's choice when none are ranked or connected.
-    static func choose(_ ranked: [String], for input: AVAudioInputNode) {
-        guard !ranked.isEmpty, let unit = input.audioUnit else { return }
-        let devices = inputDevices()
+    /// system's choice when none are ranked or connected, unless that is the built-in one of a
+    /// closed lid, which records only silence.
+    static func choose(_ ranked: [String], for input: AVAudioInputNode) throws {
+        guard let unit = input.audioUnit else { return }
+        let devices = usableDevices()
         let preferred = defaultInput()
-        for kind in ranked.compactMap(VoiceMicrophone.init) {
+        let rankedDevice = ranked.compactMap(VoiceMicrophone.init).lazy.compactMap { kind in
             let matching = devices.filter { $0.kind == kind }
-            guard let device = matching.first(where: { $0.id == preferred }) ?? matching.first else { continue }
-            var id = device.id
-            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout<AudioDeviceID>.size))
-            return
+            return matching.first(where: { $0.id == preferred }) ?? matching.first
+        }.first
+        let cutOff = lidClosed && preferred.map { kind(of: $0) == .builtIn } != false
+        guard let device = rankedDevice ?? (cutOff ? devices.first : nil) else {
+            guard cutOff else { return }
+            throw NSError(domain: "Dictation", code: 2, userInfo: [NSLocalizedDescriptionKey: lidClosedText])
         }
+        var id = device.id
+        AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout<AudioDeviceID>.size))
     }
 
-    /// The kinds of microphone connected now.
-    static var connected: Set<VoiceMicrophone> { Set(inputDevices().map(\.kind)) }
+    static let lidClosedText = "The Mac’s lid is closed, which turns off its microphone. Open it or connect another microphone."
+
+    /// The kinds of microphone connected now that hear anything.
+    static var connected: Set<VoiceMicrophone> { Set(usableDevices().map(\.kind)) }
+
+    /// A laptop's lid is closed, which cuts its built-in microphone off: it is still listed, but records silence.
+    static var lidClosed: Bool {
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return false }
+        defer { IOObjectRelease(root) }
+        let state = IORegistryEntryCreateCFProperty(root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)
+        return state?.takeRetainedValue() as? Bool ?? false
+    }
+
+    private static func usableDevices() -> [(id: AudioDeviceID, kind: VoiceMicrophone)] {
+        let devices = inputDevices()
+        return lidClosed ? devices.filter { $0.kind != .builtIn } : devices
+    }
 
     private static func inputDevices() -> [(id: AudioDeviceID, kind: VoiceMicrophone)] {
         var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)

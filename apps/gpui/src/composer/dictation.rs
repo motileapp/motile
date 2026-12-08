@@ -2,8 +2,6 @@
 //! it works, the row while it records, and what it heard after the draft. The Mac app's
 //! `DictationViews.swift`.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
@@ -11,7 +9,7 @@ use gpui_kit::*;
 
 use super::{context_ring, margin};
 use crate::models::THIS_DEVICE;
-use crate::store::dictation::{Phase, VOICE, run_out};
+use crate::store::dictation::{Phase, VOICE};
 use crate::store::settings::SettingsSection;
 use crate::store::voice::{Readiness, Target, provider_name};
 use crate::store::{ComposerScope, Store};
@@ -30,7 +28,9 @@ const WAVE_DOT: f32 = 2.;
 const WAVE_ROOM: f32 = 16.;
 /// Over how many bars at the left edge they shrink to dots.
 const WAVE_SHRINK: f32 = 3.;
-/// How long its dots take to dim once the bars are gone, as "Transcribing" comes in, and how far.
+/// The room between the cross's light and the wave, beside the cross's own margin.
+const AFTER_CROSS: f32 = 1.;
+/// How long the wave takes to dim once stopped, as "Transcribing" comes in, and how far.
 const DOTS_OUT: Duration = Duration::from_millis(250);
 const DIMMED: f32 = 0.35;
 /// How long the sweep that settles a batch of new words takes, and over how many characters its
@@ -62,7 +62,7 @@ pub fn mic_button(
         _ => ActionButton::new("dictate", "")
             .picture(mic_glyph(turned, c))
             .help(if phase.is_some() { "Stop and write it out" } else { "Dictate" })
-            .variant(if phase.is_some() { Variant::Secondary } else { Variant::Ghost })
+            .variant(if phase.is_some() { Variant::Stop } else { Variant::Ghost })
             .tint(Some(c.foreground))
             .disabled(phase.is_some_and(|phase| phase != Phase::Recording)),
     };
@@ -256,26 +256,20 @@ fn offer(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Vec<AnyEleme
 }
 
 /// What the composer's row shows between the plus and the microphone while it records: the voice
-/// as it comes and how long it has gone, then "Transcribing" once it has run out.
+/// as it comes and how long it has gone, then "Transcribing" over it once stopped.
 pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
     let c = colors(cx);
     let transcribing = store.read(cx).dictation_phase(scope) == Some(Phase::Transcribing);
     let dictation = &store.read(cx).dictation;
     let on = |run: fn(&mut Store, &mut Context<Store>)| clicked(store, run);
     let stopped = dictation.stopped_wave.clone();
-    let ran_out = stopped.as_ref().and_then(|(levels, at)| {
-        let (_, gone) = run_out(levels, dictation.wave_slots.get());
-        at.elapsed().checked_sub(gone)
-    });
     let started = dictation.started_at.unwrap_or_else(Instant::now);
     let (shown, gone) = match &stopped {
         None => (Wave::Recording(dictation.levels()), started.elapsed()),
         Some((levels, at)) => (Wave::Stopped(levels.clone(), *at), at.saturating_duration_since(started)),
     };
-    let mut wave_room =
-        div().relative().flex_1().min_w_0().h_full().flex().child(wave(shown, dictation.wave_slots.clone(), c));
-    let working = transcribing && ran_out.is_some() && !dictation.landed;
-    if working {
+    let mut wave_room = div().relative().flex_1().min_w_0().h_full().flex().child(wave(shown, c));
+    if transcribing {
         let said = if dictation.cleaning { "Cleaning up" } else { "Transcribing" };
         let runs = vec![TextRun {
             len: said.len(),
@@ -316,10 +310,10 @@ pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
         .text_size(TextSize::Xs)
         .font_features(tabular_numbers())
         .text_color(c.muted_stronger_foreground)
-        .when(ran_out.is_some(), |timer| timer.opacity(DIMMED))
+        .when(stopped.is_some(), |timer| timer.opacity(DIMMED))
         .child(elapsed(gone));
-    let middle = div().size_full().flex().items_center().gap(px(10.)).child(wave_room).child(timer);
-    div().h(px(ControlSize::Regular.height())).pl(px(10.)).pr(px(4.)).flex().items_center().child(middle)
+    let middle = div().size_full().flex().items_center().gap(px(8.)).child(wave_room).child(timer);
+    div().h(px(ControlSize::Regular.height())).pl(px(AFTER_CROSS)).pr(px(6.)).flex().items_center().child(middle)
 }
 
 /// "1:05", minutes and seconds.
@@ -328,8 +322,7 @@ fn elapsed(gone: Duration) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// What the wave shows: the levels as they come, or the levels when it stopped, which go on
-/// scrolling out with silence after them.
+/// What the wave shows: the levels as they come, or the levels when it stopped, standing still.
 pub enum Wave {
     Recording(Vec<f32>),
     Stopped(Vec<f32>, Instant),
@@ -337,35 +330,27 @@ pub enum Wave {
 
 /// The voice as it comes, like Claude's: a capsule for each loud stretch and a dot for each quiet
 /// one, entering on the right and scrolling left, where they are swallowed: shrinking to dots, then
-/// to nothing. Stopped, it scrolls on faster with silence until the capsules are gone, then its dots
-/// dim behind "Transcribing". It says in `slots` how many fit across.
-pub fn wave(shown: Wave, slots: Rc<Cell<f32>>, c: &theme::Colors) -> impl IntoElement {
+/// to nothing. Stopped, it stands still and dims behind "Transcribing".
+pub fn wave(shown: Wave, c: &theme::Colors) -> impl IntoElement {
     let (loud, quiet) = (c.foreground, c.muted_strongest_plus_foreground);
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            slots.set(width / WAVE_PITCH);
-            let (levels, shift, shade) = match &shown {
-                Wave::Recording(levels) => (levels.as_slice(), 0., 1.),
+            let (levels, shade) = match &shown {
+                Wave::Recording(levels) => (levels.as_slice(), 1.),
                 Wave::Stopped(levels, at) => {
-                    let gone = at.elapsed();
-                    let (step, run) = run_out(levels, width / WAVE_PITCH);
-                    let out = gone.checked_sub(run).unwrap_or_default();
-                    let dimming = (out.as_secs_f32() / DOTS_OUT.as_secs_f32()).min(1.);
+                    let dimming = (at.elapsed().as_secs_f32() / DOTS_OUT.as_secs_f32()).min(1.);
                     if dimming < 1. {
                         window.request_animation_frame();
                     }
-                    (levels.as_slice(), gone.as_secs_f32() / step.as_secs_f32(), 1. - (1. - DIMMED) * dimming)
+                    (levels.as_slice(), 1. - (1. - DIMMED) * dimming)
                 }
             };
-            let silence = shift.ceil() as usize;
-            let offset = silence as f32 - shift;
             let tallest = height - WAVE_ROOM;
             let middle = f32::from(bounds.center().y);
-            let all = levels.iter().copied().chain(std::iter::repeat_n(0., silence)).collect::<Vec<f32>>();
-            for (from_right, level) in all.iter().rev().enumerate() {
-                let x = width - (from_right as f32 - offset + 0.5) * WAVE_PITCH;
+            for (from_right, level) in levels.iter().rev().enumerate() {
+                let x = width - (from_right as f32 + 0.5) * WAVE_PITCH;
                 if x < 0. {
                     break;
                 }

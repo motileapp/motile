@@ -126,7 +126,7 @@ fun ComposerView(modifier: Modifier = Modifier) {
         }
     }
 
-    CompositionLocalProvider(LocalSurface provides Surface.Composer) {
+    CompositionLocalProvider(LocalSurface provides Surface.Background) {
         Box(modifier, contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.widthIn(max = Theme.composerWidth).fillMaxWidth()) {
                 // Behind the composer and its strip, so its open edge tucks under theirs.

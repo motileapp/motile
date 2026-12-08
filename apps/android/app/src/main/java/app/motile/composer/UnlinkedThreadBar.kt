@@ -42,7 +42,7 @@ private val textInset = 14.dp
 fun UnlinkedThreadBar(server: Server, modifier: Modifier = Modifier) {
     val store = LocalStore.current
     val palette = Theme.colors
-    CompositionLocalProvider(LocalSurface provides Surface.Composer) {
+    CompositionLocalProvider(LocalSurface provides Surface.Background) {
         Column(
             modifier
                 .widthIn(max = Theme.composerWidth)

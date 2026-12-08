@@ -3,6 +3,7 @@ package app.motile.settings
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -236,8 +237,10 @@ private fun SettingsGroups.microphones(dictation: DictationModel) {
         for ((index, kind) in ranked.withIndex()) row {
             SettingsRow {
                 RowText("${index + 1}. ${kind.label}", Modifier.weight(1f), maxLines = 1)
-                ActionButton(icon = Symbol.ChevronUp, help = "Move up", size = ControlSize.Small, disabled = index == 0) { move(index, index - 1) }
-                ActionButton(icon = Symbol.ChevronDown, help = "Move down", size = ControlSize.Small, disabled = index == ranked.lastIndex) { move(index, index + 1) }
+                Row {
+                    ActionButton(icon = Symbol.ChevronUp, help = "Move up", size = ControlSize.Small, disabled = index == 0) { move(index, index - 1) }
+                    ActionButton(icon = Symbol.ChevronDown, help = "Move down", size = ControlSize.Small, disabled = index == ranked.lastIndex) { move(index, index + 1) }
+                }
             }
         }
     }

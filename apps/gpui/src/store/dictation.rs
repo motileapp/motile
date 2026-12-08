@@ -2,8 +2,6 @@
 //! where the user chose, what it heard so far comes back to show after the draft, and once stopped
 //! what it wrote out goes into the draft it was started from, as the Mac app's `DictationModel`.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
@@ -22,10 +20,6 @@ const HOLD: Duration = Duration::from_millis(300);
 /// The places the audio went to that the user was told of before, as their JSON.
 /// A level above this is speech, drawn as a bar; below it, a dot.
 pub const VOICE: f32 = 0.02;
-/// How long the stopped wave takes to scroll one bar on, unless its bars would take longer than
-/// `RUN_OUT_LONGEST` to leave.
-const STOPPED_STEP: Duration = Duration::from_millis(20);
-const RUN_OUT_LONGEST: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase {
@@ -47,12 +41,8 @@ pub struct Dictation {
     pub heard: String,
     /// The finished text is being cleaned up, which can be skipped.
     pub cleaning: bool,
-    /// The wave's levels when it stopped, and when, which scroll out as it is written out.
+    /// The wave's levels when it stopped, and when, which stand still as it is written out.
     pub stopped_wave: Option<(Vec<f32>, Instant)>,
-    /// How many of the wave's bars fit across, as it was last drawn.
-    pub wave_slots: Rc<Cell<f32>>,
-    /// The text is in, and goes into the draft once the wave has run out.
-    pub landed: bool,
     recorder: Option<Recorder>,
     /// The core's session, once it started one.
     session: Option<Value>,
@@ -74,23 +64,6 @@ impl Dictation {
     pub fn levels(&self) -> Vec<f32> {
         self.recorder.as_ref().map(Recorder::levels).unwrap_or_default()
     }
-
-    /// How long until the stopped wave's last bar has left.
-    fn run_out_left(&self) -> Duration {
-        let Some((levels, at)) = &self.stopped_wave else { return Duration::ZERO };
-        run_out(levels, self.wave_slots.get()).1.saturating_sub(at.elapsed())
-    }
-}
-
-/// How long the stopped wave takes to scroll one bar on, and how long until the newest bar leaves
-/// on the left, with `slots` bars across.
-pub fn run_out(levels: &[f32], slots: f32) -> (Duration, Duration) {
-    let Some(newest) = levels.iter().rev().position(|level| *level > VOICE) else {
-        return (STOPPED_STEP, Duration::ZERO);
-    };
-    let steps = (slots - newest as f32).max(0.);
-    let step = STOPPED_STEP.min(RUN_OUT_LONGEST.div_f32(steps.max(1.)));
-    (step, step.mul_f32(steps))
 }
 
 /// `text` after `draft`, a space between them unless the draft ends in one.
@@ -340,25 +313,12 @@ impl Store {
             if store.dictation.serial != serial || store.dictation.phase != Some(Phase::Transcribing) {
                 return;
             }
-            store.dictation.landed = true;
-            let left = store.dictation.run_out_left();
-            if left.is_zero() {
-                return store.land_dictation(reply, &scope, send, cx);
-            }
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(left).await;
-                let _ = this.update(cx, |store, cx| {
-                    if store.dictation.serial == serial && store.dictation.landed {
-                        store.land_dictation(reply, &scope, send, cx);
-                    }
-                });
-            })
-            .detach();
+            store.land_dictation(reply, &scope, send, cx);
         });
         cx.notify();
     }
 
-    /// Puts what was written out into the draft once the wave has run out, and sends it with `send`.
+    /// Puts what was written out into the draft, and sends it with `send`.
     /// Text that couldn't be cleaned up goes in as it was heard, with a quiet word of why.
     fn land_dictation(&mut self, reply: Reply, scope: &ComposerScope, send: bool, cx: &mut Context<Self>) {
         let here = self.dictation_phase(scope).is_some();
@@ -392,7 +352,6 @@ impl Store {
         dictation.heard.clear();
         dictation.cleaning = false;
         dictation.stopped_wave = None;
-        dictation.landed = false;
         dictation.session = None;
         dictation.stopped = None;
         dictation.held = None;
@@ -417,9 +376,7 @@ impl Store {
 mod tests {
     use gpui_kit::Modifiers;
 
-    use std::time::Duration;
-
-    use super::{STOPPED_STEP, holds, joining, run_out};
+    use super::{holds, joining};
 
     #[test]
     fn dictated_text_follows_the_draft_after_a_space() {
@@ -435,15 +392,5 @@ mod tests {
         assert!(holds(Modifiers { alt: true, ..shortcut }, shortcut));
         assert!(!holds(Modifiers { platform: true, ..Modifiers::default() }, shortcut));
         assert!(!holds(Modifiers::default(), shortcut));
-    }
-
-    #[test]
-    fn the_stopped_wave_runs_out_once_its_newest_bar_has_crossed_and_never_takes_over_a_second() {
-        assert_eq!(run_out(&[0.; 10], 80.).1, Duration::ZERO);
-        assert_eq!(run_out(&[0.5, 0., 0.], 40.), (STOPPED_STEP, STOPPED_STEP * 38));
-        assert_eq!(run_out(&[0.5; 200], 40.), (STOPPED_STEP, STOPPED_STEP * 40));
-        let (step, whole) = run_out(&[0.5], 200.);
-        assert!(step < STOPPED_STEP);
-        assert!(whole <= Duration::from_secs(1) && whole > Duration::from_millis(990));
     }
 }

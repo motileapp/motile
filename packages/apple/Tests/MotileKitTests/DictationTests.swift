@@ -119,15 +119,4 @@ final class DictationWaveTests: XCTestCase {
         XCTAssertEqual(quiet.0, DictationWave.dot)
         XCTAssertEqual(quiet.1, DictationWave.dot)
     }
-
-    func testTheWaveRunsOutOnceTheNewestBarHasCrossedIt() {
-        let width = DictationWave.pitch * 10
-        XCTAssertEqual(DictationWave.runOut([0, 0], width: width), 0)
-        XCTAssertEqual(DictationWave.runOut([0.5, 0, 0], width: width), 8 * DictationWave.runOutInterval, accuracy: 0.0001)
-        XCTAssertEqual(DictationWave.runOut([0.5], width: width), 10 * DictationWave.runOutInterval, accuracy: 0.0001)
-    }
-
-    func testALongWaveRunsOutWithinTheLongest() {
-        XCTAssertEqual(DictationWave.runOut([0.5], width: DictationWave.pitch * 200), DictationWave.longestRunOut, accuracy: 0.0001)
-    }
 }
