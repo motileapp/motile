@@ -52,12 +52,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      # In Alpine, whose compilers are musl's own: OpenH264 is C++, and Ubuntu has no C++ for musl.
+      # In Alpine, whose compilers are musl's own: OpenH264 and whisper.cpp are C++, and Ubuntu has no C++
+      # for musl.
       - name: Build
         run: |
           docker run --rm -v "$PWD":/src -v "$HOME/.cargo/registry":/usr/local/cargo/registry -w /src \
             -e OWNER="$(id -u):$(id -g)" rust:alpine sh -euc '
-              apk add --no-cache g++ make perl nasm linux-headers git
+              apk add --no-cache g++ make cmake perl nasm linux-headers git
               rustup target add ${{ matrix.target }}
               cargo build --release -p motile-server -p motile-auth -p motile-gateway --target ${{ matrix.target }}
               chown -R "$OWNER" target /usr/local/cargo/registry'
@@ -98,7 +99,7 @@ jobs:
       - name: Toolchain
         run: rustup update stable --no-self-update && rustup default stable
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev libasound2-dev
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/gpui -> target

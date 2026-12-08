@@ -1,0 +1,497 @@
+//! Dictation in the composer: the microphone beside the send button, what dictation needs before
+//! it works, the row while it records, and what it heard after the draft. The Mac app's
+//! `DictationViews.swift`.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::{context_ring, margin};
+use crate::models::THIS_DEVICE;
+use crate::store::dictation::{Phase, VOICE, run_out};
+use crate::store::settings::SettingsSection;
+use crate::store::voice::{Readiness, Target, provider_name};
+use crate::store::{ComposerScope, Store};
+use crate::theme::{self, ControlSize, IconSize, Surface, TextSize, colors};
+use crate::transcript::kit::Shimmer;
+use crate::ui::parts::{TriggerBounds, progress_bar};
+use crate::ui::{ActionButton, Variant, anchored_popover, icons, popover_panel, tabular_numbers};
+
+const MIC_SYMBOL: IconSize = IconSize::Md;
+const OFFER_WIDTH: f32 = 290.;
+/// Between the bars of the wave, how wide a bar is, and a quiet stretch's dot.
+const WAVE_PITCH: f32 = 6.;
+const WAVE_BAR: f32 = 3.;
+const WAVE_DOT: f32 = 2.;
+/// The room the tallest bar leaves above and below it.
+const WAVE_ROOM: f32 = 16.;
+/// Over how many bars at the left edge they shrink to dots.
+const WAVE_SHRINK: f32 = 3.;
+/// How long its dots take to dim once the bars are gone, as "Transcribing" comes in, and how far.
+const DOTS_OUT: Duration = Duration::from_millis(250);
+const DIMMED: f32 = 0.35;
+/// How long the sweep that settles a batch of new words takes, and over how many characters its
+/// edge is soft.
+const SWEEP: Duration = Duration::from_millis(900);
+const SWEEP_EDGE: f32 = 6.;
+
+/// The microphone, with what dictation needs over it when it is offered. While it records, the
+/// same button stops it: its microphone turns into a square, `turned` of the way.
+#[allow(clippy::too_many_arguments)]
+pub fn mic_button(
+    store: &Entity<Store>,
+    scope: &ComposerScope,
+    turned: f32,
+    bounds: &TriggerBounds,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let c = colors(cx);
+    let state = store.read(cx);
+    let offered = state.dictation.offered.as_ref() == Some(scope);
+    let phase = state.dictation.phase_in(scope);
+    let button = match (phase, state.voice_readiness()) {
+        (None, Readiness::Downloading(_, model)) => ActionButton::new("dictate", "")
+            .picture(context_ring(model.fraction() * 100., c.foreground, MIC_SYMBOL, c))
+            .help("Downloading dictation")
+            .variant(Variant::Ghost),
+        _ => ActionButton::new("dictate", "")
+            .picture(mic_glyph(turned, c))
+            .help(if phase.is_some() { "Stop and write it out" } else { "Dictate" })
+            .variant(if phase.is_some() { Variant::Secondary } else { Variant::Ghost })
+            .tint(Some(c.foreground))
+            .disabled(phase.is_some_and(|phase| phase != Phase::Recording)),
+    };
+    let (pressed, pressed_scope) = (store.clone(), scope.clone());
+    let button = button.round(true).surface(Surface::Composer).margin(margin(4., 0.)).on_click(move |_, _, cx| {
+        pressed.update(cx, |store, cx| {
+            match phase {
+                Some(_) => store.stop_dictation(false, cx),
+                None => store.press_dictation(&pressed_scope, cx),
+            }
+            cx.notify();
+        })
+    });
+    let popover = offered.then(|| {
+        let closes = store.clone();
+        let close = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+            closes.update(cx, |store, cx| {
+                store.dictation.offered = None;
+                cx.notify();
+            })
+        });
+        let panel = popover_panel("dictation-offer".into(), OFFER_WIDTH, focus, close, cx)
+            .w(px(OFFER_WIDTH))
+            .children(offer(store, scope, cx));
+        anchored_popover(*bounds.read(cx), panel, window)
+    });
+    div().relative().flex().child(crate::ui::tracks_bounds(bounds.clone())).child(button).children(popover)
+}
+
+/// The microphone, or the square that stops what it records, `stops` of the way from one to the other.
+fn mic_glyph(stops: f32, c: &theme::Colors) -> Div {
+    let side = px(MIC_SYMBOL.side());
+    div()
+        .relative()
+        .size(side)
+        .child(div().absolute().inset_0().opacity(1. - stops).child(icons::symbol("mic", MIC_SYMBOL)))
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .opacity(stops)
+                .child(div().size(px(11.)).rounded(px(2.5)).bg(c.foreground)),
+        )
+}
+
+/// A press that does `run` to the store.
+fn clicked(
+    store: &Entity<Store>,
+    run: impl Fn(&mut Store, &mut Context<Store>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let store = store.clone();
+    move |_, _, cx| {
+        store.update(cx, |store, cx| {
+            run(store, cx);
+            cx.notify();
+        })
+    }
+}
+
+/// What dictation needs before it works, in a short card: the model's download where it runs,
+/// which goes on in the background while the composer is used, a place to be chosen, or the server
+/// to be back.
+fn offer(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Vec<AnyElement> {
+    let c = colors(cx);
+    let state = store.read(cx);
+    let button = |id: &'static str, title: &'static str, variant: Variant| {
+        ActionButton::new(id, title).variant(variant).small().surface(Surface::Popover)
+    };
+    let not_now = || {
+        button("dictation-not-now", "Not Now", Variant::Ghost)
+            .on_click(clicked(store, |store, _| store.dictation.offered = None))
+    };
+    let settings = || {
+        button("dictation-settings", "Settings", Variant::Primary).on_click(clicked(store, |store, _| {
+            store.dictation.offered = None;
+            store.open_settings(SettingsSection::Voice, None);
+        }))
+    };
+    let runs_on = |machine: &Option<String>| format!("runs on {}", state.machine_name(machine));
+    let (title, line, buttons): (&str, Option<String>, Vec<ActionButton>) = match state.voice_readiness() {
+        Readiness::Unchosen | Readiness::Unavailable => {
+            let line = state.voice.target().map_or_else(
+                || "Choose where it runs".to_string(),
+                |target| format!("{} isn’t set up", state.target_name(&target)),
+            );
+            ("Set up dictation", Some(line), vec![not_now(), settings()])
+        }
+        Readiness::Offline(server) => {
+            ("Dictation is offline", Some(format!("{} isn’t connected", state.server_name(&server))), vec![not_now()])
+        }
+        Readiness::Missing(machine, model) => {
+            let download =
+                button("dictation-download", "Download", Variant::Primary).on_click(clicked(store, |store, _| {
+                    store.dictation.offered = None;
+                    store.download_voice_model();
+                }));
+            let line = format!("{} · {}", crate::format::bytes(model.size), runs_on(&machine));
+            ("Download dictation", Some(line), vec![not_now(), download])
+        }
+        Readiness::Downloading(_, _) => {
+            let cancel =
+                button("dictation-cancel-download", "Cancel", Variant::Ghost).on_click(clicked(store, |store, _| {
+                    store.dictation.offered = None;
+                    store.cancel_voice_download();
+                }));
+            ("Downloading dictation", None, vec![cancel])
+        }
+        Readiness::Failed(_, model) => {
+            let retry = button("dictation-retry", "Try Again", Variant::Primary)
+                .on_click(clicked(store, |store, _| store.retry_voice_download()));
+            let line = model.error.unwrap_or_else(|| "The download stopped".into());
+            ("Dictation didn’t download", Some(line), vec![not_now(), retry])
+        }
+        Readiness::Ready => {
+            let line = match state.voice.target() {
+                Some(Target::Server { server }) => {
+                    format!("Runs on {} · your audio goes nowhere else", state.server_name(&server))
+                }
+                Some(Target::Cloud { server, provider }) => {
+                    format!("Sent to {} with the key on {}", provider_name(&provider), state.server_name(&server))
+                }
+                _ => format!("Runs on {THIS_DEVICE} · your audio never leaves it"),
+            };
+            let scope = scope.clone();
+            let start = button("dictation-start", "Start", Variant::Primary)
+                .on_click(clicked(store, move |store, cx| store.start_offered_dictation(&scope, cx)));
+            ("Start dictation", Some(line), vec![not_now(), start])
+        }
+    };
+    let progress = match state.voice_readiness() {
+        Readiness::Downloading(_, model) => Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_1().child(progress_bar(model.fraction(), Surface::Popover, cx)))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(TextSize::Xs)
+                        .font_features(tabular_numbers())
+                        .text_color(c.muted_stronger_foreground)
+                        .child(format!("{}%", (model.fraction() * 100.) as u32)),
+                ),
+        ),
+        _ => None,
+    };
+    let heading = div()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(div().text_size(TextSize::Sm).font_weight(FontWeight::SEMIBOLD).text_color(c.foreground).child(title))
+        .children(line.map(|line| div().text_size(TextSize::Xs).text_color(c.muted_stronger_foreground).child(line)));
+    let mut parts = vec![heading.into_any_element()];
+    parts.extend(progress.map(IntoElement::into_any_element));
+    parts.push(div().flex().justify_end().gap(px(4.)).children(buttons).into_any_element());
+    parts
+}
+
+/// What the composer's row shows between the plus and the microphone while it records: the voice
+/// as it comes and how long it has gone, then "Transcribing" once it has run out.
+pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
+    let c = colors(cx);
+    let dictation = &store.read(cx).dictation;
+    let transcribing = dictation.phase_in(scope) == Some(Phase::Transcribing);
+    let on = |run: fn(&mut Store, &mut Context<Store>)| clicked(store, run);
+    let stopped = dictation.stopped_wave.clone();
+    let ran_out = stopped.as_ref().and_then(|(levels, at)| {
+        let (_, gone) = run_out(levels, dictation.wave_slots.get());
+        at.elapsed().checked_sub(gone)
+    });
+    let started = dictation.started_at.unwrap_or_else(Instant::now);
+    let (shown, gone) = match &stopped {
+        None => (Wave::Recording(dictation.levels()), started.elapsed()),
+        Some((levels, at)) => (Wave::Stopped(levels.clone(), *at), at.saturating_duration_since(started)),
+    };
+    let mut wave_room = div().relative().flex_1().min_w_0().h_full().flex().child(wave(shown, dictation.wave_slots.clone(), c));
+    let working = transcribing && ran_out.is_some() && !dictation.landed;
+    if working {
+        let said = if dictation.cleaning { "Cleaning up" } else { "Transcribing" };
+        let runs = vec![TextRun {
+            len: said.len(),
+            font: crate::transcript::rows::font(theme::UI_FONT, FontWeight::NORMAL, false),
+            color: c.muted_foreground,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        }];
+        let skip = dictation.cleaning.then(|| {
+            ActionButton::new("dictation-skip-cleanup", "Skip")
+                .small()
+                .variant(Variant::Ghost)
+                .surface(Surface::Composer)
+                .on_click(on(|store, _| store.skip_dictation_cleanup()))
+        });
+        let over = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(8.))
+            .child(div().text_size(TextSize::Sm).child(Shimmer::new(
+                ("dictation-transcribing", said.len()),
+                said,
+                runs,
+                c.foreground,
+            )))
+            .children(skip)
+            .with_animation(("dictation-transcribing-in", said.len()), Animation::new(DOTS_OUT), |over, delta| {
+                over.opacity(delta)
+            });
+        wave_room = wave_room.child(over);
+    }
+    let timer = div()
+        .flex_shrink_0()
+        .text_size(TextSize::Xs)
+        .font_features(tabular_numbers())
+        .text_color(c.muted_stronger_foreground)
+        .when(ran_out.is_some(), |timer| timer.opacity(DIMMED))
+        .child(elapsed(gone));
+    let middle = div().size_full().flex().items_center().gap(px(10.)).child(wave_room).child(timer);
+    div().h(px(ControlSize::Regular.height())).pl(px(10.)).pr(px(4.)).flex().items_center().child(middle)
+}
+
+/// "1:05", minutes and seconds.
+fn elapsed(gone: Duration) -> String {
+    let seconds = gone.as_secs();
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// What the wave shows: the levels as they come, or the levels when it stopped, which go on
+/// scrolling out with silence after them.
+pub enum Wave {
+    Recording(Vec<f32>),
+    Stopped(Vec<f32>, Instant),
+}
+
+/// The voice as it comes, like Claude's: a capsule for each loud stretch and a dot for each quiet
+/// one, entering on the right and scrolling left, where they are swallowed: shrinking to dots, then
+/// to nothing. Stopped, it scrolls on faster with silence until the capsules are gone, then its dots
+/// dim behind "Transcribing". It says in `slots` how many fit across.
+pub fn wave(shown: Wave, slots: Rc<Cell<f32>>, c: &theme::Colors) -> impl IntoElement {
+    let (loud, quiet) = (c.foreground, c.muted_strongest_plus_foreground);
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            slots.set(width / WAVE_PITCH);
+            let (levels, shift, shade) = match &shown {
+                Wave::Recording(levels) => (levels.as_slice(), 0., 1.),
+                Wave::Stopped(levels, at) => {
+                    let gone = at.elapsed();
+                    let (step, run) = run_out(levels, width / WAVE_PITCH);
+                    let out = gone.checked_sub(run).unwrap_or_default();
+                    let dimming = (out.as_secs_f32() / DOTS_OUT.as_secs_f32()).min(1.);
+                    if dimming < 1. {
+                        window.request_animation_frame();
+                    }
+                    (levels.as_slice(), gone.as_secs_f32() / step.as_secs_f32(), 1. - (1. - DIMMED) * dimming)
+                }
+            };
+            let silence = shift.ceil() as usize;
+            let offset = silence as f32 - shift;
+            let tallest = height - WAVE_ROOM;
+            let middle = f32::from(bounds.center().y);
+            let all = levels.iter().copied().chain(std::iter::repeat_n(0., silence)).collect::<Vec<f32>>();
+            for (from_right, level) in all.iter().rev().enumerate() {
+                let x = width - (from_right as f32 - offset + 0.5) * WAVE_PITCH;
+                if x < 0. {
+                    break;
+                }
+                if x > width {
+                    continue;
+                }
+                let (wide, tall, color) = match *level > VOICE {
+                    true => (WAVE_BAR, (level * tallest).max(WAVE_BAR), loud),
+                    false => (WAVE_DOT, WAVE_DOT, quiet),
+                };
+                let (wide, tall) = swallowed(x / WAVE_PITCH, wide, tall);
+                if wide <= 0. {
+                    continue;
+                }
+                let origin = point(bounds.left() + px(x - wide / 2.), px(middle - tall / 2.));
+                window.paint_quad(
+                    fill(Bounds::new(origin, size(px(wide), px(tall))), color.opacity(shade))
+                        .corner_radii(px(wide.min(tall) / 2.)),
+                );
+            }
+        },
+    )
+    .flex_1()
+    .h_full()
+}
+
+/// How wide and tall a bar `edge` bars from the left is drawn: shrinking to a dot over the last
+/// few, then to nothing over the last one.
+fn swallowed(edge: f32, wide: f32, tall: f32) -> (f32, f32) {
+    if edge < 1. {
+        let dot = WAVE_DOT * edge.max(0.);
+        return (dot, dot);
+    }
+    let grown = ((edge - 1.) / (WAVE_SHRINK - 1.)).min(1.);
+    (WAVE_DOT + (wide - WAVE_DOT) * grown, WAVE_DOT + (tall - WAVE_DOT) * grown)
+}
+
+/// What dictation heard, after the draft, as ChatGPT shows it: new words come in the working
+/// colour, then a soft-edged sweep runs over them from the oldest to the newest, settling each
+/// character into the muted colour. Words that come during a sweep join it. What the engine
+/// rewrote changes without colour.
+#[derive(Default)]
+pub struct PendingSweep {
+    shown: String,
+    /// How many characters are shown.
+    count: usize,
+    /// The characters before this one are settled.
+    settled: usize,
+    /// Where the sweep is, in characters, how fast it goes, and when it was last moved.
+    front: f32,
+    speed: f32,
+    moved: Option<Instant>,
+}
+
+impl PendingSweep {
+    /// The draft with `pending` after it, and whether it still changes.
+    pub fn text(&mut self, draft: &str, pending: &str, c: &theme::Colors) -> (StyledText, bool) {
+        let now = Instant::now();
+        if pending != self.shown {
+            self.arrive(pending, now);
+        }
+        let end = self.count as f32 + SWEEP_EDGE;
+        if let Some(moved) = self.moved {
+            self.front = (self.front + self.speed * (now - moved).as_secs_f32()).min(end);
+            self.moved = Some(now);
+        }
+        let (working, muted) = (Rgba::from(c.process), Rgba::from(c.muted_foreground));
+        let start = draft.len();
+        let changing = self.front < end && self.moved.is_some();
+        let mut highlights = Vec::new();
+        let first = pending.char_indices().nth(self.settled).map_or(pending.len(), |(at, _)| at);
+        if first > 0 {
+            highlights.push((start..start + first, color_style(c.muted_foreground)));
+        }
+        for (index, (at, char)) in pending.char_indices().enumerate().skip(self.settled) {
+            let settled = ((self.front - index as f32) / SWEEP_EDGE).clamp(0., 1.);
+            let from = start + at;
+            highlights.push((from..from + char.len_utf8(), color_style(Hsla::from(mix(working, muted, settled)))));
+        }
+        if !changing {
+            self.settled = self.count;
+            self.moved = None;
+        }
+        (StyledText::new(format!("{draft}{pending}")).with_highlights(highlights), changing)
+    }
+
+    /// Takes the engine's new text: what it kept or rewrote stays as it was, and what it added is
+    /// swept.
+    fn arrive(&mut self, pending: &str, now: Instant) {
+        let old = self.count;
+        let count = pending.chars().count();
+        self.shown = pending.to_string();
+        self.count = count;
+        self.settled = self.settled.min(count);
+        if count <= old {
+            self.front = self.front.min(count as f32 + SWEEP_EDGE);
+            return;
+        }
+        if self.moved.is_none() {
+            self.settled = old;
+            self.front = old as f32;
+        }
+        self.speed = (count as f32 + SWEEP_EDGE - self.front) / SWEEP.as_secs_f32();
+        self.moved = Some(now);
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+fn color_style(color: Hsla) -> HighlightStyle {
+    HighlightStyle { color: Some(color), ..Default::default() }
+}
+
+/// `from` turned `amount` of the way into `to`.
+fn mix(from: Rgba, to: Rgba, amount: f32) -> Rgba {
+    let at = |a: f32, b: f32| a + (b - a) * amount;
+    Rgba { r: at(from.r, to.r), g: at(from.g, to.g), b: at(from.b, to.b), a: at(from.a, to.a) }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use std::time::Instant;
+
+    use super::{PendingSweep, SWEEP, SWEEP_EDGE, WAVE_DOT, WAVE_SHRINK, elapsed, swallowed};
+
+    #[test]
+    fn only_what_the_engine_added_is_swept() {
+        let mut sweep = PendingSweep::default();
+        let now = Instant::now();
+        sweep.arrive("Hello", now);
+        assert_eq!((sweep.settled, sweep.front), (0, 0.));
+        sweep.front = 3.;
+        sweep.arrive("Hello, there", now);
+        assert_eq!(sweep.front, 3., "the sweep goes on to the new words");
+        assert!((sweep.speed - (12. + SWEEP_EDGE - 3.) / SWEEP.as_secs_f32()).abs() < 1e-3);
+        sweep.moved = None;
+        sweep.settled = 12;
+        sweep.arrive("Hello there friend", now);
+        assert_eq!((sweep.settled, sweep.front), (12, 12.), "a new batch sweeps from where the last ended");
+    }
+
+    #[test]
+    fn bars_are_swallowed_at_the_left_edge() {
+        assert_eq!(swallowed(20., 3., 30.), (3., 30.));
+        assert_eq!(swallowed(WAVE_SHRINK, 3., 30.), (3., 30.));
+        assert_eq!(swallowed(1., 3., 30.), (WAVE_DOT, WAVE_DOT));
+        assert_eq!(swallowed(0.5, 3., 30.), (WAVE_DOT / 2., WAVE_DOT / 2.));
+        assert_eq!(swallowed(0., 3., 30.), (0., 0.));
+    }
+
+    #[test]
+    fn the_time_shows_minutes_and_seconds() {
+        assert_eq!(elapsed(Duration::from_millis(4_900)), "0:04");
+        assert_eq!(elapsed(Duration::from_secs(65)), "1:05");
+    }
+}

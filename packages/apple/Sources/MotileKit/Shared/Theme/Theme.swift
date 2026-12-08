@@ -393,8 +393,9 @@ enum Surface {
             }
         case .composer:
             switch layer {
-            case .control, .row, .box, .chip: Theme.borderComposer
-            case .controlLit, .controlLitOnSelected, .rowSelected: Theme.borderComposerStronger
+            case .control, .rowSelected: Theme.borderComposerStronger
+            case .controlLit, .controlLitOnSelected: Theme.borderComposerStrongest
+            case .row, .box, .chip: Theme.borderComposer
             }
         case .composerBox:
             switch layer {

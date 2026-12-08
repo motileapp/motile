@@ -21,6 +21,7 @@ struct SettingsPage: View {
                     switch section {
                     case .general: general
                     case .notifications: notifications
+                    case .voice: VoiceSettingsPage()
                     case .servers: servers
                     case .agentGateway: AgentGatewaySettings()
                     case .mcpGateway: McpGatewaySettings()

@@ -24,6 +24,7 @@ use super::links::{LinksCanvas, server_target};
 use super::mcp_gateway::McpGatewayPage;
 use super::relay_sheet::RelaySheet;
 use super::server_icon_sheet::ServerIconSheet;
+use super::voice::VoicePage;
 use crate::format;
 use crate::models::{self, AGENTS, AgentAccountExt, Project, Server, agent_name, new_account};
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
@@ -151,6 +152,7 @@ pub struct SettingsPage {
     links: Option<Entity<LinksCanvas>>,
     agent_gateway: Option<Entity<AgentGatewayPage>>,
     mcp_gateway: Option<Entity<McpGatewayPage>>,
+    voice: Option<Entity<VoicePage>>,
     project_query: Entity<InputState>,
     scroll: ScrollHandle,
     /// Where the page scrolls on its way to what a search picked.
@@ -182,6 +184,7 @@ impl SettingsPage {
             links: None,
             agent_gateway: None,
             mcp_gateway: None,
+            voice: None,
             project_query,
             scroll: ScrollHandle::new(),
             scrolling: None,
@@ -1187,6 +1190,11 @@ impl SettingsPage {
         self.mcp_gateway.get_or_insert_with(|| cx.new(|cx| McpGatewayPage::new(store, cx))).clone()
     }
 
+    fn voice(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<VoicePage> {
+        let store = self.store.clone();
+        self.voice.get_or_insert_with(|| cx.new(|cx| VoicePage::new(store, window, cx))).clone()
+    }
+
     fn keybindings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<KeybindingsPage> {
         let store = self.store.clone();
         self.keybindings.get_or_insert_with(|| cx.new(|cx| KeybindingsPage::new(store, window, cx))).clone()
@@ -1304,6 +1312,7 @@ impl Render for SettingsPage {
         let groups = match section {
             SettingsSection::General => self.general(cx),
             SettingsSection::Notifications => self.notifications(cx),
+            SettingsSection::Voice => vec![self.voice(window, cx).into_any_element()],
             SettingsSection::Keyboard => Vec::new(),
             SettingsSection::Servers => self.servers(cx),
             SettingsSection::Accounts => self.agents(cx),

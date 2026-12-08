@@ -17,7 +17,7 @@ const MAX_DEPTH: usize = 64;
 const GROUPS: [&str; 7] = ["Navigation", "Threads", "Composer", "Right panel", "Usage", "Viewer", "Mark up"];
 
 /// What the conditions can ask about the client. Any other name is false.
-pub const CONDITIONS: [&str; 13] = [
+pub const CONDITIONS: [&str; 14] = [
     "composerFocus",
     "editableFocus",
     "turnRunning",
@@ -31,6 +31,7 @@ pub const CONDITIONS: [&str; 13] = [
     "markingUp",
     "imageShown",
     "undoOffered",
+    "dictating",
 ];
 
 /// Every command, by group, in the order the settings list them.
@@ -87,6 +88,8 @@ const COMMANDS: &[(&str, &str, usize)] = &[
     ("composer.server", "Choose the server", 2),
     ("composer.workspace", "Choose the workspace", 2),
     ("composer.branch", "Choose the branch", 2),
+    ("dictation.toggle", "Start or stop dictation", 2),
+    ("dictation.cancel", "Discard the dictation", 2),
     ("rightPanel.toggle", "Show or hide the right panel", 3),
     ("rightPanel.toggleMaximized", "Maximize or restore the right panel", 3),
     ("rightPanel.new", "New tab", 3),
@@ -188,6 +191,8 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("mod+shift+h", "composer.server", None),
     ("mod+shift+x", "composer.workspace", None),
     ("mod+shift+g", "composer.branch", Some("!findOpen")),
+    ("mod+shift+d", "dictation.toggle", None),
+    ("escape", "dictation.cancel", Some("dictating")),
     ("mod+f", "find.open", None),
     ("mod+shift+f", "search.focus", None),
     ("mod+g", "find.next", None),

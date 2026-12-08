@@ -1,0 +1,184 @@
+package app.motile.core
+
+import app.motile.composer.DictationPending
+import app.motile.composer.WaveLevels
+import com.google.mlkit.genai.common.FeatureStatus
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DictationTest {
+    @Test
+    fun whatIsHeardFollowsTheDraftAfterASpace() {
+        assertEquals("hello there", DictationModel.joining("hello there", ""))
+        assertEquals(" hello", DictationModel.joining("hello", "Look:"))
+        assertEquals("hello", DictationModel.joining("hello", "Look: "))
+        assertEquals("hello", DictationModel.joining("hello", "Look\n"))
+    }
+
+    @Test
+    fun theRecordingsLengthReadsAsMinutesAndSeconds() {
+        assertEquals("0:00", DictationModel.elapsed(400))
+        assertEquals("0:07", DictationModel.elapsed(7_999))
+        assertEquals("1:05", DictationModel.elapsed(65_000))
+        assertEquals("0:00", DictationModel.elapsed(-30))
+    }
+
+    @Test
+    fun theSettingsReadTheCoresEvent() {
+        val settings = VoiceSettings.of(
+            json(
+                "target" to json("kind" to "cloud", "server" to "studio", "provider" to "openai"),
+                "language" to "tr-TR",
+                "translate" to true,
+                "remove_fillers" to true,
+                "correction_cue" to "scratch that",
+                "shortcut_mode" to "hold",
+                "microphones" to listOf("bluetooth", "car_play", "built_in"),
+                "words" to listOf(json("term" to "Motile", "aliases" to listOf("motel", "mobile"))),
+            ),
+        )
+        assertEquals(VoiceTarget.Cloud("studio", "openai"), settings.target)
+        assertEquals("tr-TR", settings.language)
+        assertTrue(settings.translate)
+        assertTrue(settings.skipSilence)
+        assertTrue(settings.removeFillers)
+        assertFalse(settings.cleanup)
+        assertEquals("scratch that", settings.correctionCue)
+        assertEquals(DictationShortcut.Hold, settings.shortcut)
+        assertEquals(listOf(MicrophoneKind.Bluetooth, MicrophoneKind.BuiltIn, MicrophoneKind.Wired), settings.microphones)
+        assertEquals(listOf(VoiceWord("Motile", listOf("motel", "mobile"))), settings.words)
+
+        val fresh = VoiceSettings.of(EmptyJSON)
+        assertNull(fresh.target)
+        assertEquals(VoiceSettings.AUTO, fresh.language)
+        assertEquals(DictationShortcut.Auto, fresh.shortcut)
+        assertEquals(MicrophoneKind.entries, fresh.microphones)
+    }
+
+    @Test
+    fun aTargetGoesBackAsItCame() {
+        for (target in listOf(VoiceTarget.Device, VoiceTarget.Server("studio"), VoiceTarget.Cloud("studio", "grok"))) {
+            assertEquals(target, VoiceTarget.of(jsonOf(target.json) as JSON))
+        }
+        assertNull(VoiceTarget.of(json("kind" to "carrier pigeon")))
+        assertNull(VoiceTarget.Device.machine)
+        assertNull(VoiceTarget.Cloud("studio", "grok").machine)
+        assertEquals("studio", VoiceTarget.Server("studio").machine)
+    }
+
+    @Test
+    fun aMachinesNeedIsItsChosenModel() {
+        val turbo = model("large-v3-turbo", "missing", size = 1_624_000_000.0)
+        val base = model("base", "ready", selected = false)
+        assertEquals(DictationNeed.Unavailable, DictationNeed.of(null))
+        assertEquals(DictationNeed.Unavailable, DictationNeed.of(models(supported = false, turbo)))
+        assertEquals(DictationNeed.Download("1.6 GB"), DictationNeed.of(models(supported = true, base, turbo)))
+        assertEquals(DictationNeed.Ready, DictationNeed.of(models(supported = true, base.copy(selected = true), turbo)))
+        val downloading = turbo.copy(status = VoiceModel.Status.Downloading, received = 406_000_000.0)
+        assertEquals(DictationNeed.Downloading(0.25), DictationNeed.of(models(supported = true, downloading)))
+        assertEquals(DictationNeed.Failed("disk full"), DictationNeed.of(models(supported = true, turbo.copy(status = VoiceModel.Status.Failed, error = "disk full"))))
+    }
+
+    @Test
+    fun googlesNeedFollowsMlKitAndItsDownload() {
+        assertEquals(DictationNeed.Ready, DictationNeed.ofGoogle(FeatureStatus.AVAILABLE, null, null, preparing = false))
+        assertEquals(DictationNeed.Download(null), DictationNeed.ofGoogle(FeatureStatus.DOWNLOADABLE, null, null, preparing = false))
+        assertEquals(DictationNeed.Downloading(0.4), DictationNeed.ofGoogle(FeatureStatus.DOWNLOADABLE, 0.4, null, preparing = false))
+        assertEquals(DictationNeed.Failed("no network"), DictationNeed.ofGoogle(FeatureStatus.DOWNLOADABLE, null, "no network", preparing = false))
+        assertEquals(DictationNeed.Preparing, DictationNeed.ofGoogle(FeatureStatus.AVAILABLE, null, null, preparing = true))
+    }
+
+    @Test
+    fun googleGetsTheChosenLanguageOrTheSystemsFirstItKnows() {
+        assertEquals("tr-TR", SpeechLocales.pick("tr-TR", emptyList()))
+        assertEquals("cmn-Hant-TW", SpeechLocales.pick("zh-TW", emptyList()))
+        assertEquals("cmn-Hans-CN", SpeechLocales.pick("zh-CN", emptyList()))
+        assertEquals("en-US", SpeechLocales.pick("en-GB", emptyList()))
+        val system = listOf(Locale.forLanguageTag("nl-NL"), Locale.forLanguageTag("tr-TR-u-mu-celsius"), Locale.forLanguageTag("de-DE"))
+        assertEquals("tr-TR", SpeechLocales.pick(VoiceSettings.AUTO, system))
+        assertEquals("en-US", SpeechLocales.pick(VoiceSettings.AUTO, listOf(Locale.forLanguageTag("nl-NL"))))
+        assertEquals("cmn-Hant-TW", SpeechLocales.tag(Locale.forLanguageTag("zh-HK")))
+    }
+
+    @Test
+    fun aModelSpeaksItsLanguagesOrEvery() {
+        val english = model("base.en", "missing").copy(languages = listOf("en"))
+        val every = model("base", "missing").copy(languages = listOf("multilingual"))
+        assertTrue(english.speaks("en-GB"))
+        assertFalse(english.speaks("tr-TR"))
+        assertTrue(english.speaks(VoiceSettings.AUTO))
+        assertTrue(every.speaks("tr-TR"))
+    }
+
+    @Test
+    fun microphonesAreRankedAndTheFirstConnectedIsUsed() {
+        assertEquals(listOf(MicrophoneKind.Wired, MicrophoneKind.BuiltIn, MicrophoneKind.Bluetooth), MicrophoneKind.ranked(listOf("wired", "wired", "built_in")))
+        val connected = listOf(MicrophoneKind.BuiltIn to "phone", MicrophoneKind.Bluetooth to "buds")
+        assertEquals("buds", Microphones.first(listOf(MicrophoneKind.Wired, MicrophoneKind.Bluetooth, MicrophoneKind.BuiltIn), connected))
+        assertEquals("phone", Microphones.first(MicrophoneKind.entries, connected))
+        assertNull(Microphones.first(MicrophoneKind.entries, emptyList<Pair<MicrophoneKind, String>>()))
+    }
+
+    @Test
+    fun dictionaryWordsAreTypedWithCommasAndReplacedByTerm() {
+        assertEquals(listOf("motel", "mobile"), VoiceWord.aliases(" motel, mobile ,, motel"))
+        val words = listOf(VoiceWord("Motile", listOf("motel")), VoiceWord("Ricrac"))
+        assertEquals(listOf(VoiceWord("motile", listOf("mobile")), VoiceWord("Ricrac")), VoiceWord.replacing(words, VoiceWord("motile", listOf("mobile"))))
+        assertEquals(3, VoiceWord.replacing(words, VoiceWord("Unbind")).size)
+        assertEquals(58, VoiceWord.room(40, 2))
+        assertEquals(0, VoiceWord.room(70, 40))
+    }
+
+    @Test
+    fun theShortcutStopsOnReleaseByItsMode() {
+        assertTrue(DictationShortcut.Hold.stopsOnRelease(50))
+        assertFalse(DictationShortcut.Toggle.stopsOnRelease(5_000))
+        assertFalse(DictationShortcut.Auto.stopsOnRelease(DictationShortcut.HOLD - 1))
+        assertTrue(DictationShortcut.Auto.stopsOnRelease(DictationShortcut.HOLD))
+    }
+
+    @Test
+    fun samplesGoAsLittleEndianSixteenBits() {
+        assertEquals(listOf<Byte>(0x01, 0x02, -1, -1), DictationRecorder.bytes(shortArrayOf(0x0201, -1)).toList())
+        assertEquals(Short.MAX_VALUE, DictationRecorder.sample(2f))
+        assertEquals(0f, DictationRecorder.loudness(ShortArray(960)), 0f)
+        assertEquals(1f, DictationRecorder.loudness(ShortArray(960) { Short.MAX_VALUE }), 0f)
+    }
+
+    @Test
+    fun theSweepSettlesCharactersBehindItsSoftEdge() {
+        assertEquals(1f, DictationPending.settled(index = 3, front = 0f, from = 5), 0f)
+        assertEquals(0f, DictationPending.settled(index = 10, front = 10f, from = 5), 0f)
+        assertEquals(0.5f, DictationPending.settled(index = 10, front = 13f, from = 5), 0.001f)
+        assertEquals(1f, DictationPending.settled(index = 10, front = 16f, from = 5), 0f)
+    }
+
+    @Test
+    fun barsAreDrawnIntoADotAtTheLeftEdge() {
+        val (bar, dot, height) = Triple(3f, 2f, 20f)
+        assertEquals(3f to 10f, WaveLevels.mark(0.5f, at = 20f, bar, dot, height))
+        assertEquals(2f to 2f, WaveLevels.mark(0.01f, at = 20f, bar, dot, height))
+        assertEquals(2f to 2f, WaveLevels.mark(0.5f, at = 1f, bar, dot, height))
+        val halfway = WaveLevels.mark(0.5f, at = 2f, bar, dot, height)
+        assertEquals(2.5f, halfway.first, 0.001f)
+        assertEquals(6f, halfway.second, 0.001f)
+        assertEquals(1f to 1f, WaveLevels.mark(0.5f, at = 0.5f, bar, dot, height))
+        assertEquals(0f to 0f, WaveLevels.mark(0.5f, at = 0f, bar, dot, height))
+    }
+
+    @Test
+    fun theVoiceRunsOutAtThreeTimesItsPaceWithinASecond() {
+        assertEquals(20L, WaveLevels.drainPeriod(10f))
+        assertEquals(10L, WaveLevels.drainPeriod(99f))
+        assertEquals(20L, WaveLevels.drainPeriod(0f))
+    }
+
+    private fun model(id: String, status: String, size: Double = 1_624_000_000.0, selected: Boolean = false) =
+        VoiceModel.of(json("id" to id, "name" to id, "size" to size, "status" to status, "selected" to selected))
+
+    private fun models(supported: Boolean, vararg models: VoiceModel) = VoiceModels(null, supported, models.toList(), "auto", 180, true, false)
+}

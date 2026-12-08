@@ -13,6 +13,7 @@ import UserNotifications
 ///     continue                          goes on from the open thread of an unlinked server
 ///     type <text>                       writes in the composer
 ///     send                              sends what is written
+///     dictation press|start|download|dismiss|stop|send|cancel|remove  presses the microphone, or what dictation offers
 ///     panel diff|files|agents|screen|terminal|close  opens a tab of the panel, or closes the panel
 ///     panel pip                         shows the server's screen in picture in picture
 ///     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
@@ -130,6 +131,20 @@ enum DemoDriver {
         case "attach": store.attach(rest.split(separator: " ").map { URL(fileURLWithPath: String($0)) })
         case "send": store.send()
         case "stop": store.stop()
+        case "dictation":
+            switch rest {
+            case "press": store.dictation.pressed(in: .main)
+            case "start":
+                guard let target = store.dictation.target else { return }
+                store.dictation.choose(target, startIn: .main)
+            case "download": store.dictation.download()
+            case "dismiss": store.dictation.offered = nil
+            case "stop": store.dictation.stop()
+            case "send": store.dictation.stop(send: true)
+            case "cancel": store.dictation.cancel()
+            case "remove": store.dictation.removeModel()
+            default: break
+            }
         case "agent":
             guard let index = Int(rest), store.agents.indices.contains(index) else { return }
             let agent = store.agents[index]

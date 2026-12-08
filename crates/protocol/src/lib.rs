@@ -20,6 +20,7 @@ pub mod skills;
 pub mod terminal;
 #[cfg(feature = "auth-client")]
 pub mod tls;
+pub mod voice;
 pub mod wire;
 
 pub const ALPN: &[u8] = b"motile/1";

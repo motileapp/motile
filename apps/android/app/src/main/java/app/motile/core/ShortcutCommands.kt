@@ -19,6 +19,7 @@ fun AppStore.shortcutContext(composerFocus: Boolean, editableFocus: Boolean): Se
     if (showsThreadSettings) add("modelPickerOpen")
     if (find.shown) add("findOpen")
     if (undoTakesKeys) add("undoOffered")
+    if (dictation.busy) add("dictating")
 }
 
 /** The threads the jump keys and the next and previous thread go through: the sidebar's, as it lists them, or what its search found. */
@@ -132,6 +133,14 @@ fun AppStore.perform(command: String): Boolean {
             val index = copies.indexOfFirst { it.id == selectedDraft?.projectID }
             if (index < 0) return false
             setNewThreadProject(copies[(index + 1) % copies.size].id)
+        }
+        "dictation.toggle" -> {
+            if (!dictation.available && !dictation.busy) return false
+            if (dictation.busy) dictation.stop() else dictation.pressed(ComposerScope.Main)
+        }
+        "dictation.cancel" -> {
+            if (!dictation.busy) return false
+            dictation.cancel()
         }
         "composer.branch" -> {
             val project = composerProject ?: return false

@@ -78,26 +78,6 @@ struct AppUpdateRow: View {
     }
 }
 
-/// What an update is at, after its symbol.
-struct UpdateLabel: View {
-    let text: String
-    let symbol: Symbol
-    var tint = Color.themeMutedForeground
-    var turning = false
-
-    static var upToDate: UpdateLabel { UpdateLabel(text: "Up to date", symbol: .circleCheck, tint: .themeSuccess) }
-
-    var body: some View {
-        HStack(spacing: 7) {
-            ShelfLineMark { TurningSymbol(symbol: symbol, size: .sm, turning: turning) }
-                .foregroundStyle(tint)
-            Text(text)
-                .font(.ui(.xs, weight: .medium))
-                .lineLimit(1)
-        }
-    }
-}
-
 #endif
 
 /// What stands at the end of a server's line: the offer to update it, the update as it goes, or
@@ -175,5 +155,25 @@ struct ServerUpdateStatus<Otherwise: View>: View {
         if update.restarting { return "Restarting" }
         guard let fraction = update.fraction else { return "Updating" }
         return "Updating \(Int(fraction * 100))%"
+    }
+}
+
+/// What an update is at, after its symbol.
+struct UpdateLabel: View {
+    let text: String
+    let symbol: Symbol
+    var tint = Color.themeMutedForeground
+    var turning = false
+
+    static var upToDate: UpdateLabel { UpdateLabel(text: "Up to date", symbol: .circleCheck, tint: .themeSuccess) }
+
+    var body: some View {
+        HStack(spacing: 7) {
+            ShelfLineMark { TurningSymbol(symbol: symbol, size: .sm, turning: turning) }
+                .foregroundStyle(tint)
+            Text(text)
+                .font(.ui(.xs, weight: .medium))
+                .lineLimit(1)
+        }
     }
 }

@@ -188,6 +188,10 @@ struct SidebarView: View {
                 UndoRow(notice: undo)
                     .appearing()
             }
+            if DictationRow.shows(store.dictation) {
+                DictationRow()
+                    .appearing()
+            }
             if !store.servers.isEmpty {
                 ServersShelf(maxHeight: sidebarHeight * 0.25)
             }
@@ -198,6 +202,7 @@ struct SidebarView: View {
         }
         .clipped()
         .animation(.easeOut(duration: 0.15), value: store.undo)
+        .animation(.easeOut(duration: 0.15), value: DictationRow.shows(store.dictation))
     }
 
     private static let emptyLineHeight = scaled(15)

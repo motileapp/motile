@@ -45,3 +45,4 @@ pub mod svg;
 pub mod sync;
 pub mod terminal;
 pub mod usage;
+pub mod voice;

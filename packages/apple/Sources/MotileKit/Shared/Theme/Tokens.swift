@@ -71,6 +71,7 @@ extension Theme {
     static let accentTinted = tone(0x22242b, 0xd0d2d9)
     static let borderComposer = tone(0xeaecf0, 0x1a1b21)
     static let borderComposerStronger = tone(0xdfe2e8, 0x26272d)
+    static let borderComposerStrongest = tone(0xd3d7df, 0x32333a)
     static let borderAccent = tone(0xd9dce5, 0x25262c)
     static let canvasDot = tone(0xd3d6dd, 0x25272e)
     static let ring = tone(0x22242b, 0xd0d2d9)
@@ -214,6 +215,7 @@ extension Theme {
         case "accent-tinted": accentTinted
         case "border-composer": borderComposer
         case "border-composer-stronger": borderComposerStronger
+        case "border-composer-strongest": borderComposerStrongest
         case "border-accent": borderAccent
         case "canvas-dot": canvasDot
         case "ring": ring
@@ -357,6 +359,7 @@ extension Color {
     static let themeAccentTinted = Color(platform: Theme.accentTinted)
     static let themeBorderComposer = Color(platform: Theme.borderComposer)
     static let themeBorderComposerStronger = Color(platform: Theme.borderComposerStronger)
+    static let themeBorderComposerStrongest = Color(platform: Theme.borderComposerStrongest)
     static let themeBorderAccent = Color(platform: Theme.borderAccent)
     static let themeCanvasDot = Color(platform: Theme.canvasDot)
     static let themeRing = Color(platform: Theme.ring)

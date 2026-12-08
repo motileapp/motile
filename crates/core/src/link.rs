@@ -13,8 +13,10 @@ use iroh::endpoint::PathEvent;
 use iroh::{Endpoint, TransportAddr};
 use motile_protocol::PROTOCOL_VERSION;
 use motile_protocol::alerts::Alert;
+use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::screen::{Packet, ScreenInput, read_packet};
 use motile_protocol::terminal::{TerminalInput, TerminalUpdate};
+use motile_protocol::voice::{VoiceInput, VoiceModels, VoiceProvider, pcm_bytes};
 use motile_protocol::wire::{ClientInfo, FileKind, GitStage, Item, MachineStats, Message, Request, RestartWhen};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, mpsc};
@@ -68,6 +70,9 @@ pub enum LinkEvent {
         message: Message,
     },
     Alert(Alert),
+    /// What the server has for dictation, from a server that takes dictations.
+    VoiceModels(VoiceModels),
+    VoiceProviders(Vec<VoiceProvider>),
 }
 
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -472,6 +477,7 @@ impl Link {
 
     async fn follow_list(self: Arc<Self>, connection: Connection) {
         let mut alerts: Option<AbortHandle> = None;
+        let mut voice: Option<AbortHandle> = None;
         // The stream ends when the client fell behind; following again starts from a fresh list.
         while let Ok(mut follow) = connection.follow(&Request::Subscribe).await {
             loop {
@@ -503,6 +509,9 @@ impl Link {
                     if server.protocol >= ALERTS_PROTOCOL && alerts.as_ref().is_none_or(AbortHandle::is_finished) {
                         alerts = Some(tokio::spawn(self.clone().follow_alerts(connection.clone())).abort_handle());
                     }
+                    if server.voice && voice.as_ref().is_none_or(AbortHandle::is_finished) {
+                        voice = Some(tokio::spawn(self.clone().follow_voice(connection.clone())).abort_handle());
+                    }
                 }
                 self.emit(LinkEvent::List(message));
                 if !welcomed {
@@ -523,7 +532,27 @@ impl Link {
         if let Some(alerts) = alerts {
             alerts.abort();
         }
+        if let Some(voice) = voice {
+            voice.abort();
+        }
         connection.close();
+    }
+
+    async fn follow_voice(self: Arc<Self>, connection: Connection) {
+        while let Ok(mut follow) = connection.follow(&Request::WatchVoice).await {
+            loop {
+                match follow.next().await {
+                    Ok(Some(Message::VoiceModels { models })) => self.emit(LinkEvent::VoiceModels(models)),
+                    Ok(Some(Message::VoiceProviders { providers })) => self.emit(LinkEvent::VoiceProviders(providers)),
+                    Ok(Some(Message::Error { message })) => {
+                        return tracing::warn!(server = self.server_id, "dictation stopped: {message}");
+                    }
+                    Ok(Some(_)) => {}
+                    Ok(None) | Err(_) => break,
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
     }
 
     async fn follow_alerts(self: Arc<Self>, connection: Connection) {
@@ -669,6 +698,50 @@ impl Link {
             Err(error) => {
                 tracing::warn!(server = self.server_id, "a request failed: {error:#}");
                 Err(error)
+            }
+        }
+    }
+
+    /// Has the server write out what comes from `audio`, samples at `voice::SAMPLE_RATE`, until it
+    /// closes, telling `text` what it has written out so far as it goes. A server that goes away
+    /// ends it with an error.
+    pub async fn dictate(
+        &self,
+        request: &Request,
+        mut audio: mpsc::UnboundedReceiver<Vec<f32>>,
+        mut text: impl FnMut(String),
+    ) -> anyhow::Result<String> {
+        use base64::Engine;
+        let (mut send, mut recv) = self.connection().await?.open(request).await?;
+        let sending = async move {
+            while let Some(samples) = audio.recv().await {
+                let pcm = base64::engine::general_purpose::STANDARD.encode(pcm_bytes(&samples));
+                write_frame(&mut send, &VoiceInput::Audio { pcm }).await.map_err(lost)?;
+            }
+            write_frame(&mut send, &VoiceInput::Finish).await.map_err(lost)?;
+            send.finish().map_err(lost)?;
+            anyhow::Ok(())
+        };
+        let answer = async move {
+            loop {
+                match read_frame::<_, Message>(&mut recv).await.map_err(lost)? {
+                    Some(Message::VoiceText { text: written }) => text(written),
+                    Some(Message::VoiceDone { text }) => return Ok(text),
+                    Some(Message::Error { message }) => anyhow::bail!(message),
+                    Some(other) => anyhow::bail!("Your server gave an unexpected answer: {other:?}"),
+                    None => anyhow::bail!("Your server stopped writing out the dictation."),
+                }
+            }
+        };
+        tokio::pin!(sending, answer);
+        let mut sent = false;
+        loop {
+            tokio::select! {
+                result = &mut sending, if !sent => {
+                    result?;
+                    sent = true;
+                }
+                result = &mut answer => return result,
             }
         }
     }

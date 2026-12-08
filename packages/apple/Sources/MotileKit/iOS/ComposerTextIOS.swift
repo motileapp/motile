@@ -34,6 +34,8 @@ struct ComposerTextView: UIViewRepresentable {
     var heights = Self.minimumHeight...Self.maximumHeight
     var focused: Binding<Bool>?
     var pressed = 0
+    /// What dictation hears, shown after the text until it is written into it.
+    var pending = ""
 
     /// Says whether the text has the keyboard.
     func reporting(focus: Binding<Bool>) -> ComposerTextView {
@@ -81,12 +83,22 @@ struct ComposerTextView: UIViewRepresentable {
             context.coordinator.pressed = pressed
             DispatchQueue.main.async { view.becomeFirstResponder() }
         }
-        if view.written != text {
+        let pendingText = context.coordinator.pending
+        if pendingText.committed(view.written) != text {
+            pendingText.clear()
             view.text = text
             context.coordinator.chipify(atEnd: true)
             view.showPlaceholder()
             context.coordinator.measure()
         }
+        if pendingText.shown != pending {
+            let colors = DictationPending.Colors(
+                working: Theme.process.resolvedColor(with: view.traitCollection), settled: Theme.mutedForeground.resolvedColor(with: view.traitCollection))
+            pendingText.show(pending, in: view.textStorage, font: font, paragraph: NSParagraphStyle.default, colors: colors) { [weak view] in view?.setNeedsDisplay() }
+            view.showPlaceholder()
+            context.coordinator.measure()
+        }
+        if view.isEditable != pending.isEmpty { view.isEditable = pending.isEmpty }
         if let pick = skills?.pick, pick.id != context.coordinator.picked {
             context.coordinator.picked = pick.id
             // Out of the view update, so that the text and the height it writes are taken.
@@ -108,6 +120,7 @@ struct ComposerTextView: UIViewRepresentable {
         var pressed: Int
         /// The last skill picked from the menu that the text has put in.
         var picked: Int?
+        let pending = DictationPending()
 
         init(_ parent: ComposerTextView) {
             self.parent = parent

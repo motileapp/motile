@@ -8,6 +8,8 @@ import UniformTypeIdentifiers
 /// camera, or from the Files app. What is picked is copied into the client's own folder first, which
 /// is where the core reads it from.
 struct AttachMenu: View {
+    /// Its plus turned into the cross that drops a dictation.
+    var turned = false
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
     @State private var picksPhotos = false
@@ -17,7 +19,12 @@ struct AttachMenu: View {
 
     var body: some View {
         ActionMenu(
-            icon: .plus, help: "Attach files", symbolSize: .xl, round: true, tint: .themeForeground, margin: ComposerView.margin(leading: ComposerView.edge)
+            picture: AnyView(
+                Image(.plus, size: .xl)
+                    .rotationEffect(.degrees(turned ? 45 : 0))
+                    .animation(.easeOut(duration: DictationBar.crossfade), value: turned)
+            ),
+            help: "Attach files", round: true, tint: .themeForeground, margin: ComposerView.margin(leading: ComposerView.edge)
         ) {
             Button {
                 picksPhotos = true

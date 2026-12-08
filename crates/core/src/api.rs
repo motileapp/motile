@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use motile_protocol::alerts::Alert;
 use motile_protocol::auth_api::{PushService, ServerLink, User};
 use motile_protocol::gateway_wire::{AccountChange, Capture, McpChange};
+use motile_protocol::voice::{Device, Provider, VoiceModels, VoiceProvider, VoiceWord};
 use motile_protocol::wire::{
     Activity, Agent, Bucket, ClientForm, ClientInfo, ClientKind, ContinueSettings, DiffScope, GitAction, GitStage,
     LinearStateKind, MergeMethod, NewThread, Project, PullRequestAction, PullRequestEdit, PullRequestSettings,
@@ -690,6 +691,127 @@ pub enum Command {
     Storage,
     /// Removes the fetched images, videos and files. The servers still have them.
     ClearMedia,
+    /// Changes this device's voice settings: the fields given. `voice_settings` follows.
+    VoiceSet {
+        #[serde(flatten)]
+        change: crate::voice::Change,
+    },
+    /// Replaces the dictionary of the project on the server, which every device then uses.
+    VoiceProjectWords {
+        server: String,
+        project: String,
+        words: Vec<VoiceWord>,
+    },
+    /// The project's dictionary as this device last heard it: answers with `server`, `project` and
+    /// `words`, and a `voice_project_words` event says the same.
+    VoiceProjectWordsGet {
+        server: String,
+        project: String,
+    },
+    /// Starts fetching the model on `machine`, this device for `null` or a server, or goes on with it.
+    /// Its progress comes as `voice_models` events.
+    VoiceModelDownload {
+        #[serde(default)]
+        machine: Option<String>,
+        model: String,
+    },
+    /// Stops fetching the model and removes what came of it.
+    VoiceModelCancel {
+        #[serde(default)]
+        machine: Option<String>,
+        model: String,
+    },
+    /// Removes the model from the machine; a file of the user's is only forgotten.
+    VoiceModelRemove {
+        #[serde(default)]
+        machine: Option<String>,
+        model: String,
+    },
+    /// Selects a model that is on the machine.
+    VoiceModelUse {
+        #[serde(default)]
+        machine: Option<String>,
+        model: String,
+    },
+    /// Selects a Whisper file at `path` on the machine; it is listed as the model `existing`.
+    VoiceModelUseExisting {
+        #[serde(default)]
+        machine: Option<String>,
+        path: String,
+    },
+    /// Frees the memory the machine's model takes.
+    VoiceModelUnload {
+        #[serde(default)]
+        machine: Option<String>,
+    },
+    /// How the machine runs its models; those left out stay.
+    VoiceModelSettings {
+        #[serde(default)]
+        machine: Option<String>,
+        #[serde(default)]
+        device: Option<Device>,
+        #[serde(default)]
+        idle_unload_secs: Option<u64>,
+        #[serde(default)]
+        streaming: Option<bool>,
+    },
+    /// Keeps a cloud provider's key or model on the server. The key never comes back.
+    VoiceProviderSet {
+        server: String,
+        provider: Provider,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    /// Starts a dictation of 16-bit samples at `sample_rate`, with the dictionary of `project` if
+    /// one is given. Answers with its `session`. A `raw` one, a test of the model, finishes without
+    /// the dictionaries, the fillers and the cleanup.
+    VoiceStart {
+        target: crate::voice::Target,
+        #[serde(default)]
+        project: Option<crate::voice::ProjectRef>,
+        sample_rate: u32,
+        #[serde(default)]
+        raw: bool,
+    },
+    /// What was recorded since the last: 16-bit little-endian mono samples, in base64.
+    VoiceAudio {
+        session: String,
+        pcm: String,
+    },
+    /// Ends the dictation. Answers with its `text`, written out and polished as the settings say,
+    /// and a `notice` when the cleanup failed and it went in as heard; an error only when it
+    /// couldn't be written out. `draft` is what it goes into, for the cleanup. Empty when nothing
+    /// was said. `voice_phase` events say what it does meanwhile.
+    VoiceFinish {
+        session: String,
+        #[serde(default)]
+        draft: Option<String>,
+    },
+    /// Drops the dictation.
+    VoiceCancel {
+        session: String,
+    },
+    /// Has a finishing dictation answer without the cleanup.
+    VoiceSkipCleanup {
+        session: String,
+    },
+    /// Polishes what the client's own recognizer wrote out: the dictionaries, the fillers and the
+    /// cleanup. Answers with `text`, and a `notice` when the cleanup failed and it is as heard.
+    VoicePolish {
+        text: String,
+        #[serde(default)]
+        project: Option<crate::voice::ProjectRef>,
+        #[serde(default)]
+        draft: Option<String>,
+    },
+    /// The terms a recognizer should expect: the project's dictionary and this device's. Answers
+    /// with `terms`.
+    VoiceHints {
+        #[serde(default)]
+        project: Option<crate::voice::ProjectRef>,
+    },
     /// Asks for the highlighting of the code in rows that came without it.
     Highlight {
         thread_id: String,
@@ -1066,6 +1188,39 @@ pub enum Event {
         server_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         stats: Option<crate::server_stats::StatsView>,
+    },
+    /// This device's voice settings, at start and whenever they change.
+    VoiceSettings {
+        #[serde(flatten)]
+        settings: crate::voice::Settings,
+    },
+    /// A project's dictionary, when it is first known and whenever it changes.
+    VoiceProjectWords {
+        server: String,
+        project: String,
+        words: Vec<VoiceWord>,
+    },
+    /// The voice models of `machine`, `null` for this device, whenever they change. A server that
+    /// never sends them takes no dictations.
+    VoiceModels {
+        machine: Option<String>,
+        #[serde(flatten)]
+        models: VoiceModels,
+    },
+    /// The cloud providers a server forwards dictations to.
+    VoiceProviders {
+        server: String,
+        providers: Vec<VoiceProvider>,
+    },
+    /// All a dictation says so far, while it is recorded.
+    VoiceText {
+        session: String,
+        text: String,
+    },
+    /// What a finishing dictation does: `transcribing`, then `cleaning_up` once the cleanup starts.
+    VoicePhase {
+        session: String,
+        phase: crate::voice::Phase,
     },
     /// How a watched server's screen stands.
     Screen {

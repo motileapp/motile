@@ -58,6 +58,7 @@ What the programs agree on.
   and keys the other.
 - `terminal.rs`: a thread's terminal on a stream of its own: what changed of its rows one way, the
   client's keys, pastes and size the other.
+- `voice.rs`: dictation: a server's Whisper models and cloud providers, and a recording's stream.
 
 ### crates/openui
 
@@ -72,6 +73,16 @@ the core alike.
 - `fixtures/`: the spec's conformance cases, open-intelligent-ui's library and prompts, and the
   prompts this crate writes (`OPENUI_BLESS=1` rewrites them). The programs the clients and the
   fake agent show are the repo's `fixtures/openui`.
+
+### crates/voice
+
+Whisper for dictation, for the server and the core alike.
+
+- `catalog.rs`: the models a machine can download, pinned with their sizes and SHA-256s, and the
+  WhisperKit model Apple's clients run before macOS and iOS 26.
+- `download.rs`, `models.rs`: fetching them, going on after a break; a machine's models and how it
+  runs them. `whisper.rs` runs them with whisper.cpp. `MOTILE_DICTATION_URL` fetches from elsewhere.
+- `dictate.rs`: writing out a recording as it comes, with previews while it goes on.
 
 ### apps/auth (Rust, Axum, sqlx on Postgres)
 
@@ -160,6 +171,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `screen.rs`, `screen/`: the server's screen for the clients. On a Mac, ScreenCaptureKit and
   VideoToolbox, and screenshots of the lock screen while it is locked; on Linux, its X11 screen.
   `MOTILE_SCREEN_STAND_IN` makes it a moving test picture.
+- `voice.rs`: dictation for the clients: the server's models, the cloud providers it forwards to
+  with the keys it keeps, and cleaning up a dictation with the writer of `generate.rs`.
 - `pacing.rs`, `setup.rs`, `service.rs`, `update.rs`.
 - `tests/e2e.rs`: the server against `scripts/fake-agent` over real iroh connections.
 
@@ -179,6 +192,8 @@ for tests. `api.rs` is the JSON the client and the core exchange.
   view and the gateway pages.
 - `pull_request.rs`, `linear.rs`, `ricrac.rs`, `git.rs`, `browse.rs`, `skills.rs`, `snooze.rs`,
   `search.rs`, `markup.rs`, `server_stats.rs`: what those parts of the clients show.
+- `voice.rs`: the voice settings and the dictations, on this device or a server; `voice/polish.rs`
+  the dictionaries and the fillers every engine's text goes through.
 - `gallery.rs`: a thread's images and videos, for the panel's Media tab.
 - `server_links.rs`: the links between the account's servers and where the canvas places them.
   `server_map/` is the canvas the links are drawn and changed on: a client passes the pointer in

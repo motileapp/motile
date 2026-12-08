@@ -9,6 +9,7 @@ mod bridge;
 mod command_panel;
 mod composer;
 mod dev_drive;
+mod dictation;
 mod fonts;
 mod format;
 mod git;

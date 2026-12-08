@@ -558,6 +558,7 @@ class AppStore(private val context: Context) {
     /** The servers' screens the views show. */
     val screen = ScreenModel()
     val terminals = TerminalModel()
+    val dictation = DictationModel()
     /** The pages behind and ahead of this one, for Go Back and Go Forward. */
     val history = PageHistory()
     val linear = Linear()
@@ -603,6 +604,7 @@ class AppStore(private val context: Context) {
         rightPanel.store = this
         screen.store = this
         terminals.store = this
+        dictation.store = this
         sideChats.store = this
         linear.store = this
         ricrac.store = this
@@ -646,6 +648,8 @@ class AppStore(private val context: Context) {
         registerForPushes()
         if (!showsTurnChanges) core.send("hide_changes", json("hidden" to true))
         environment["MOTILE_RELEASES_URL"]?.let { updater.releases = it }
+        dictation.standIn(environment["MOTILE_DICTATION_INPUT"])
+        dictation.readGoogleStatus()
         if (environment["MOTILE_DEMO"] != "1") updater.start()
         lifecycle.start(context, this)
         screen.start()
@@ -751,6 +755,35 @@ class AppStore(private val context: Context) {
             "terminal" -> {
                 val terminal = TerminalEvent.of(event.obj("terminal") ?: EmptyJSON)
                 return { terminals.received(terminal) }
+            }
+            "voice_settings" -> {
+                val settings = VoiceSettings.of(event)
+                return { dictation.received(settings) }
+            }
+            "voice_models" -> {
+                val models = VoiceModels.of(event)
+                return { dictation.received(models) }
+            }
+            "voice_providers" -> {
+                val providers = event.objects("providers").map(VoiceProvider::of)
+                val server = event.string("server")
+                return { dictation.received(providers, server) }
+            }
+            "voice_project_words" -> {
+                val words = event.objects("words").map(VoiceWord::of)
+                val server = event.string("server")
+                val project = event.string("project")
+                return { dictation.received(words, server, project) }
+            }
+            "voice_phase" -> {
+                val session = event["session"]?.toString() ?: return null
+                if (event.string("phase") != "cleaning_up") return null
+                return { dictation.receivedCleaning(session) }
+            }
+            "voice_text" -> {
+                val session = event["session"]?.toString() ?: return null
+                val text = event.string("text")
+                return { dictation.received(text, session) }
             }
             "stats_placeholders" -> {
                 val placeholders = ServerStats.Placeholders(event)
@@ -2615,6 +2648,9 @@ class AppStore(private val context: Context) {
             }
         }
     }
+
+    /** A quiet line that goes away by itself, as dictation's note that its cleanup didn't run. */
+    fun notice(text: String) = show(Toast(title = text))
 
     /** What worked goes away by itself; what failed or is still under way stays until it is closed or replaced. */
     private fun show(toast: Toast, lastingMillis: Long = 10_000) {

@@ -53,6 +53,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -107,6 +109,8 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
     var chips by mutableStateOf(emptyList<ChipRange>())
         private set
     var focused by mutableStateOf(false)
+    /** What dictation hears, shown after the text until it is written into it. */
+    val pending = DictationPending()
 
     /** The draft the text was loaded from, and what was last written to it or read from it. */
     private var key: String? = null
@@ -241,7 +245,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         return added.length == 1 && asCharSequence()[added.min] == '\n'
     }
 
-    /** Shows each chip's `$name` as its chip. */
+    /** Shows each chip's `$name` as its chip, and what dictation hears after the text. */
     fun output(palette: Palette) = OutputTransformation {
         val written = asCharSequence().toString()
         for (chip in chips(written).asReversed()) {
@@ -251,6 +255,16 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
             addStyle(styles.first, chip.start, chip.start + shown.length)
             addStyle(styles.second, chip.start + 1, chip.start + 2)
             addStyle(SkillChip.leadStyle, chip.start, chip.start + 1)
+        }
+        val heard = store.dictation.pending(scope)
+        if (heard.isEmpty()) return@OutputTransformation
+        val start = length
+        append(heard)
+        val muted = palette.mutedForeground
+        addStyle(SpanStyle(color = muted), start, start + heard.length)
+        pending.settled(heard).forEachIndexed { index, settled ->
+            if (settled >= 1f) return@forEachIndexed
+            addStyle(SpanStyle(color = lerp(palette.process, muted, settled)), start + index, start + index + 1)
         }
     }
 
@@ -307,6 +321,8 @@ fun ComposerTextField(model: ComposerTextModel, placeholder: String, focusReques
         snapshotFlow { Triple(model.state.text.toString(), model.state.selection, model.focused) }.collect { model.readMenu() }
     }
     LaunchedEffect(store.skillPick) { model.put(store.skillPick) }
+    val heard = store.dictation.pending(model.scope)
+    LaunchedEffect(heard) { model.pending.show(heard) }
 
     BasicTextField(
         state = model.state,
@@ -317,6 +333,7 @@ fun ComposerTextField(model: ComposerTextModel, placeholder: String, focusReques
             .onFocusChanged { model.focused = it.isFocused }
             .onPreviewKeyEvent { store.composerKeyPress(it, model) }
             .contentReceiver(PastedImages(store, model.scope)),
+        readOnly = heard.isNotEmpty(),
         textStyle = style,
         inputTransformation = model.keeper,
         outputTransformation = output,
@@ -327,7 +344,7 @@ fun ComposerTextField(model: ComposerTextModel, placeholder: String, focusReques
         scrollState = scroll,
         decorator = { field ->
             Box(Modifier.padding(horizontal = ComposerText.horizontalInset, vertical = ComposerText.verticalInset)) {
-                if (model.state.text.isEmpty()) Text(placeholder, style = style, color = palette.mutedStrongerForeground, maxLines = 1)
+                if (model.state.text.isEmpty() && heard.isEmpty()) Text(placeholder, style = style, color = palette.mutedStrongerForeground, maxLines = 1)
                 Box(Modifier.clipToBounds().drawBehind { drawChips(model, layout[0]?.invoke(), scroll, palette, dark) }) { field() }
             }
         },

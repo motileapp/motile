@@ -171,6 +171,12 @@ impl Client {
             | Event::Notifications { .. }
             | Event::Alert { .. }
             | Event::Work { .. }
+            | Event::VoiceSettings { .. }
+            | Event::VoiceProjectWords { .. }
+            | Event::VoiceModels { .. }
+            | Event::VoiceProviders { .. }
+            | Event::VoiceText { .. }
+            | Event::VoicePhase { .. }
             | Event::Badge { .. } => {}
         }
     }
@@ -241,7 +247,8 @@ async fn run_server(data: &DataDir, endpoint: iroh::Endpoint, key: DeviceKey) {
     access.keep_fresh();
     let alerts = Alerts::start(hub.clone(), access.clone(), me.clone()).await;
     let backup = Backup::new(hub.clone(), access.clone(), me, data.media());
-    let server = Server { hub, access, alerts, attachments: data.attachments(), backup };
+    let voice = motile_server::voice::Voice::new(data.voice());
+    let server = Server { hub, access, alerts, attachments: data.attachments(), backup, voice };
     tokio::spawn(server.run(endpoint));
 }
 

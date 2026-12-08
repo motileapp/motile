@@ -14,6 +14,7 @@ use motile_protocol::activity;
 use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{LINK_ALPN, LinkReply, LinkRequest};
+use motile_protocol::voice::ModelAction;
 use motile_protocol::wire::{Actor, ClientRecord, ConnectionPath, Message, Request, RestartWhen, ServerUpdate};
 use motile_protocol::{ALPN, error_text, now};
 use tokio::io::AsyncReadExt;
@@ -86,6 +87,7 @@ pub struct Server {
     pub alerts: Arc<Alerts>,
     pub attachments: PathBuf,
     pub backup: Arc<Backup>,
+    pub voice: Arc<crate::voice::Voice>,
 }
 
 impl Server {
@@ -204,6 +206,40 @@ impl Server {
             Request::Ping => Ok(Message::Pong),
             Request::WatchStats => return follow_stats(send).await,
             Request::WatchAlerts => return follow_alerts(send, self.alerts.watch()).await,
+            Request::WatchVoice => return self.voice.follow(send).await,
+            Request::Voice { engine, language, translate, prompt } => {
+                let options = motile_voice::Options { language, translate, prompt, preview: false };
+                return self.voice.dictate(engine, options, send, recv).await;
+            }
+            Request::VoiceModel { action, model } => {
+                let models = &self.voice.models;
+                match action {
+                    ModelAction::Download => models.download(&model),
+                    ModelAction::Cancel => models.cancel(&model),
+                    ModelAction::Remove => models.remove(&model),
+                    ModelAction::Use => models.use_model(&model),
+                }
+                .map(|()| Message::Ok)
+            }
+            Request::VoiceUseExisting { path } => self.voice.models.use_existing(&path).map(|()| Message::Ok),
+            Request::VoiceUnload => {
+                self.voice.models.unload();
+                Ok(Message::Ok)
+            }
+            Request::VoiceModelSettings { device, idle_unload_secs, streaming } => {
+                self.voice.models.set(device, idle_unload_secs, streaming);
+                Ok(Message::Ok)
+            }
+            Request::VoiceProviderSet { provider, key, model } => {
+                self.voice.set_provider(provider, key, model).map(|()| Message::Ok)
+            }
+            Request::VoiceCleanup { text, draft, cue } => hub
+                .clean_up_dictation(&text, draft.as_deref(), cue.as_deref())
+                .await
+                .map(|text| Message::VoiceCleaned { text }),
+            Request::SetVoiceWords { project_id, words } => {
+                hub.set_voice_words(&project_id, words).await.map(|()| Message::Ok)
+            }
             Request::WatchScreen { width, height } => return hub.screen().serve(width, height, send, recv).await,
             Request::OpenTerminal { thread_id, terminal_id, cols, rows, create, project_id } => {
                 let start = create.then_some(project_id);

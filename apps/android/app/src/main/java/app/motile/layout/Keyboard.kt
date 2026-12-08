@@ -14,6 +14,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import app.motile.core.AppStore
+import app.motile.core.ComposerScope
 import app.motile.core.closeFind
 import app.motile.core.perform
 import app.motile.core.shortcutContext
@@ -22,13 +23,23 @@ import app.motile.core.shortcutContext
 object KeyboardFocus {
     var composer by mutableStateOf(false)
     var editable by mutableStateOf(false)
+    /** The composer that last had the keys, which the dictation shortcut dictates into. */
+    var composerScope: ComposerScope = ComposerScope.Main
 }
+
+/** The key that started dictation, whose release a hold waits for. */
+private var dictationKey: Key? = null
 
 /**
  * Runs the core's keybindings from a keyboard with keys, ahead of the focused view, as an iPad's
  * menus do. A plain key goes to what is focused unless no field has the keys.
  */
 fun AppStore.handleShortcut(event: KeyEvent): Boolean {
+    if (event.type == KeyEventType.KeyUp && event.key == dictationKey) {
+        dictationKey = null
+        dictation.shortcutReleased()
+        return true
+    }
     if (event.type != KeyEventType.KeyDown) return false
     if (event.key == Key.Escape && find.active) {
         closeFind()
@@ -43,7 +54,17 @@ fun AppStore.handleShortcut(event: KeyEvent): Boolean {
     val command = shortcuts.command(
         names, command = event.isMetaPressed, control = event.isCtrlPressed, option = event.isAltPressed, shift = event.isShiftPressed, context = context,
     ) ?: return false
+    if (command == "dictation.toggle") return dictationPressed(event)
     return perform(command)
+}
+
+/** The dictation shortcut went down, in the composer that last had the keys; held, its release may stop it. */
+private fun AppStore.dictationPressed(event: KeyEvent): Boolean {
+    if (event.nativeKeyEvent.repeatCount > 0) return true
+    if (!dictation.available && !dictation.busy) return false
+    dictationKey = event.key
+    dictation.shortcutPressed(KeyboardFocus.composerScope)
+    return true
 }
 
 private val functionKeys = listOf(Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6, Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12)

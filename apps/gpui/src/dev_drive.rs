@@ -19,6 +19,8 @@
 //!                                                       to a share of its track, or presses its button
 //!   links {"name": "link_all"}                          sends the links canvas in Settings > Servers a command
 //!   moveto <short name>                                 asks to move the open thread to that server
+//!   dictation press|start|download|dismiss|stop|send|cancel
+//!                                                       presses the microphone, or what dictation offers
 
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -301,6 +303,24 @@ fn act(verb: &str, rest: &str, store: &Entity<Store>, window: &mut Window, cx: &
             if !crate::settings::links::drive(command, window, cx) {
                 tracing::warn!("the dev driver found no links canvas");
             }
+        }
+        "dictation" => {
+            store.update(cx, |store, cx| {
+                match rest.trim() {
+                    "press" => store.press_dictation(&ComposerScope::Main, cx),
+                    "start" => store.start_offered_dictation(&ComposerScope::Main, cx),
+                    "download" => {
+                        store.dictation.offered = None;
+                        store.download_voice_model();
+                    }
+                    "dismiss" => store.dictation.offered = None,
+                    "stop" => store.stop_dictation(false, cx),
+                    "send" => store.stop_dictation(true, cx),
+                    "cancel" => store.cancel_dictation(),
+                    other => tracing::warn!("the dev driver doesn't know dictation {other}"),
+                }
+                cx.notify();
+            });
         }
         "moveto" => {
             store.update(cx, |store, cx| {

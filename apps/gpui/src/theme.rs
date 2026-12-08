@@ -243,8 +243,9 @@ impl Surface {
                 Layer::ControlLit | Layer::ControlLitOnSelected | Layer::RowSelected => c.popover_accent_stronger,
             },
             Surface::Composer => match layer {
-                Layer::Control | Layer::Row | Layer::Box | Layer::Chip => c.border_composer,
-                Layer::ControlLit | Layer::ControlLitOnSelected | Layer::RowSelected => c.border_composer_stronger,
+                Layer::Control | Layer::RowSelected => c.border_composer_stronger,
+                Layer::ControlLit | Layer::ControlLitOnSelected => c.border_composer_strongest,
+                Layer::Row | Layer::Box | Layer::Chip => c.border_composer,
             },
             Surface::ComposerBox => match layer {
                 Layer::Control | Layer::Row | Layer::Box | Layer::Chip => c.composer_accent,

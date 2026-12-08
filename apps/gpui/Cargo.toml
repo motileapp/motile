@@ -35,6 +35,10 @@ ttf-parser = "0.25"
 usvg = { version = "0.46", default-features = false }
 lyon = "1"
 openh264 = "0.9"
+# The microphone, for dictation, and the WAV file that stands in for it in the dev app.
+cpal = "0.18"
+hound = "3.5"
+base64 = "0.22"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

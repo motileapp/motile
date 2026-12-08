@@ -44,6 +44,7 @@ import java.util.concurrent.Executors
  *     continue                          goes on from the open thread of an unlinked server
  *     type <text>                       writes in the composer
  *     send                              sends what is written
+ *     dictation press|start|download|dismiss|stop|send|skip|cancel|remove  presses the microphone, or what dictation offers
  *     panel diff|files|agents|media|close   opens a tab of the panel, or closes the panel
  *     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
  *     agent <n>                         opens the nth agent of the agents tab, counting from 0
@@ -145,6 +146,22 @@ object DemoDriver {
         touch(android.view.MotionEvent.ACTION_UP, steps + 1)
     }
 
+    /** What is done with dictation: see `dictation` above. */
+    private fun dictationStep(step: String, store: AppStore) {
+        val dictation = store.dictation
+        when (step) {
+            "press" -> dictation.pressed(ComposerScope.Main)
+            "start" -> dictation.target?.let { dictation.choose(it, ComposerScope.Main) }
+            "download" -> dictation.download()
+            "dismiss" -> dictation.offered = null
+            "stop" -> dictation.stop()
+            "send" -> dictation.stop(send = true)
+            "skip" -> dictation.skipCleanup()
+            "cancel" -> dictation.cancel()
+            "remove" -> dictation.removeModel()
+        }
+    }
+
     /** What is done in the side chat the panel shows: `type <text>`, `send`, `add` to the thread's
      *  next message, or `open <title>` of one of the thread's side chats. */
     private fun sideChatStep(step: String, store: AppStore) {
@@ -217,6 +234,7 @@ object DemoDriver {
             "attach" -> store.attach(rest.split(' ').map { File(it) })
             "send" -> store.send()
             "stop" -> store.stop()
+            "dictation" -> dictationStep(rest, store)
             "agent" -> {
                 val agent = rest.toIntOrNull()?.let { store.agents.getOrNull(it) } ?: return
                 val thread = agent.threadID

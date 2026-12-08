@@ -738,6 +738,67 @@ pub enum Request {
     /// What the server's machine is doing. `Stats` answers with the samples it keeps, then again
     /// with each new one, until the client stops listening.
     WatchStats,
+    /// What the server has for dictation: `VoiceModels` and `VoiceProviders` answer now and again
+    /// whenever they change, until the client stops listening.
+    WatchVoice,
+    /// Changes one of the server's voice models. `Ok` answers.
+    VoiceModel {
+        action: crate::voice::ModelAction,
+        model: String,
+    },
+    /// Selects a Whisper file already on the server's machine. `Ok` answers.
+    VoiceUseExisting {
+        path: String,
+    },
+    /// Frees the memory the selected model takes. `Ok` answers.
+    VoiceUnload,
+    /// How the server runs its models; `None` leaves a setting as it is. `Ok` answers.
+    VoiceModelSettings {
+        #[serde(default)]
+        device: Option<crate::voice::Device>,
+        #[serde(default)]
+        idle_unload_secs: Option<u64>,
+        #[serde(default)]
+        streaming: Option<bool>,
+    },
+    /// Keeps a cloud provider's key or model on the server; `None` leaves it, an empty key removes
+    /// it. `Ok` answers.
+    VoiceProviderSet {
+        provider: crate::voice::Provider,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    /// A dictation: the client sends `voice::VoiceInput`s on the stream, the server answers
+    /// `VoiceText` while it writes out what it has and `VoiceDone` once it is finished. The
+    /// recording is never kept.
+    Voice {
+        engine: crate::voice::VoiceEngine,
+        /// A BCP 47 code; `None` finds out.
+        #[serde(default)]
+        language: Option<String>,
+        #[serde(default)]
+        translate: bool,
+        /// Words the engine should expect.
+        #[serde(default)]
+        prompt: Option<String>,
+    },
+    /// Has the server's writer fix a dictation's punctuation, numbers and self-corrections, with
+    /// the draft it goes into. `VoiceCleaned` answers.
+    VoiceCleanup {
+        text: String,
+        #[serde(default)]
+        draft: Option<String>,
+        /// What the speaker says to take back what came just before.
+        #[serde(default)]
+        cue: Option<String>,
+    },
+    /// Replaces the project's dictionary. `Ok` answers, and the projects are announced again.
+    SetVoiceWords {
+        project_id: String,
+        words: Vec<crate::voice::VoiceWord>,
+    },
     /// What the user would want to hear of the server's threads: `Alert` answers with each, as it
     /// happens, until the client stops listening.
     WatchAlerts,
@@ -1886,6 +1947,9 @@ pub struct Project {
     #[serde(default)]
     pub origin: Option<String>,
     pub created_at: f64,
+    /// The project's dictionary, which every device dictating in it uses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voice_words: Vec<crate::voice::VoiceWord>,
 }
 
 /// A git worktree of a project, made for one thread, which has it as its `cwd`.
@@ -3163,6 +3227,9 @@ pub struct ServerInfo {
     /// seconds since 1970: a client dials such a server at once instead of waiting to.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub servers_back: BTreeMap<String, f64>,
+    /// It takes dictations: `WatchVoice` says what it has for them.
+    #[serde(default)]
+    pub voice: bool,
 }
 
 /// An update kept for a server until it is back.
@@ -3606,6 +3673,22 @@ pub enum Message {
     /// The route's points, each `[lat, lng]`.
     UiRoute {
         points: Vec<[f64; 2]>,
+    },
+    VoiceModels {
+        models: crate::voice::VoiceModels,
+    },
+    VoiceProviders {
+        providers: Vec<crate::voice::VoiceProvider>,
+    },
+    /// All a dictation says so far.
+    VoiceText {
+        text: String,
+    },
+    VoiceDone {
+        text: String,
+    },
+    VoiceCleaned {
+        text: String,
     },
     Error {
         message: String,

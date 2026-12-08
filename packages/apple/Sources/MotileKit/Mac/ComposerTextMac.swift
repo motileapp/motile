@@ -44,6 +44,8 @@ struct ComposerTextView: NSViewRepresentable {
     /// What the text does with skills. Without it, a `$name` is only text.
     var skills: SkillTyping?
     var scope = ComposerScope.main
+    /// What dictation hears, shown after the text until it is written into it.
+    var pending = ""
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = ComposerScrollView()
@@ -116,11 +118,23 @@ struct ComposerTextView: NSViewRepresentable {
             view.placeholder = placeholder
             view.needsDisplay = true
         }
-        if view.text != text {
+        let pendingText = context.coordinator.pending
+        if pendingText.committed(view.text) != text {
+            pendingText.clear()
             view.string = text
             context.coordinator.chipify(atEnd: true)
             context.coordinator.measure()
         }
+        if pendingText.shown != pending, let storage = view.textStorage {
+            var colors = DictationPending.Colors(working: Theme.process, settled: Theme.mutedForeground)
+            view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                colors = DictationPending.Colors(
+                    working: Theme.process.usingColorSpace(.sRGB) ?? Theme.process, settled: Theme.mutedForeground.usingColorSpace(.sRGB) ?? Theme.mutedForeground)
+            }
+            pendingText.show(pending, in: storage, font: font, paragraph: Self.paragraphStyle, colors: colors) { [weak view] in view?.needsDisplay = true }
+            context.coordinator.measure()
+        }
+        if view.isEditable != pending.isEmpty { view.isEditable = pending.isEmpty }
         if let pick = skills?.pick, pick.id != context.coordinator.picked {
             context.coordinator.picked = pick.id
             // Out of the view update, so that the text and the height it writes are taken.
@@ -140,6 +154,7 @@ struct ComposerTextView: NSViewRepresentable {
         var focusKey: String?
         /// The last skill picked from the menu that the text has put in.
         var picked: Int?
+        let pending = DictationPending()
 
         init(_ parent: ComposerTextView) {
             self.parent = parent

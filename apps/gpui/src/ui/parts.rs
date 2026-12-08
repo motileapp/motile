@@ -741,6 +741,17 @@ pub fn button_pill(cx: &App) -> Div {
         .child(edge)
 }
 
+/// How far a download has come, in a thin track.
+pub fn progress_bar(fraction: f64, surface: Surface, cx: &App) -> Div {
+    let c = colors(cx);
+    div()
+        .w_full()
+        .h(px(4.))
+        .rounded(px(Radius::XS))
+        .bg(surface.layer(crate::theme::Layer::Control, c))
+        .child(div().h_full().w(relative(fraction.clamp(0., 1.) as f32)).rounded(px(Radius::XS)).bg(c.muted_foreground))
+}
+
 /// The look of what drops from a button or lies over the window: the popover's colour, a line
 /// around it and a faint shadow under it. What is inside lies on `Surface::Popover`.
 pub fn dropdown_card(element: Div, cx: &App) -> Div {
