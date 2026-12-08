@@ -238,6 +238,11 @@ extension PlatformImage {
         return fonts.first
     }()
 
+    /// Lucide's font at `size`, for its icons set in a line of text.
+    static func lucideFont(size: CGFloat) -> CTFont? {
+        symbolFont.map { CTFontCreateWithFontDescriptor($0, size, nil) }
+    }
+
     /// The side of a symbol's square, given as on the Mac and enlarged on iOS.
     static func symbolSide(_ size: IconSize) -> CGFloat {
         (size.rawValue * Platform.scale).rounded()

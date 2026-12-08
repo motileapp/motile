@@ -173,11 +173,11 @@ fn a_pair_leaves_and_enters_the_sides_that_face_each_other_in_straight_runs() {
     let s = route::step(start, Side::Bottom, end, 0.5);
     assert_eq!(
         s.points,
-        vec![p(0.0, 50.0), p(0.0, 150.0), p(250.0, 150.0), p(250.0, 250.0)],
+        vec![p(0.0, 60.0), p(0.0, 150.0), p(250.0, 150.0), p(250.0, 240.0)],
         "an S, its middle halfway"
     );
 
-    let left = rect_at(-500.0, -100.0);
+    let left = rect_at(-500.0, -120.0);
     assert_eq!(route::facing(a, left), (Side::Left, Side::Right));
     let [start, end] = route::level(a, Side::Left, left, Side::Right);
     let s = route::step(start, Side::Left, end, 0.5);
@@ -186,7 +186,7 @@ fn a_pair_leaves_and_enters_the_sides_that_face_each_other_in_straight_runs() {
     let above = rect_at(0.0, -200.0);
     assert_eq!(route::facing(a, above), (Side::Top, Side::Bottom));
     let [start, end] = route::level(a, Side::Top, above, Side::Bottom);
-    assert_eq!(route::step(start, Side::Top, end, 0.5).points, vec![p(0.0, -50.0), p(0.0, -150.0)]);
+    assert_eq!(route::step(start, Side::Top, end, 0.5).points, vec![p(0.0, -60.0), p(0.0, -140.0)]);
 }
 
 #[test]
@@ -486,7 +486,7 @@ fn a_line_from_an_output_snaps_within_32_points_of_a_card_and_links_that_way_on_
     let up = board.pointer("up", Point::new(200.0 - 110.0 - 28.0, 2.0), json!({}));
     assert_eq!(links(&up), BTreeSet::from([("s".to_owned(), "w".to_owned())]));
     assert_eq!(up["haptic"], "link");
-    assert_eq!(up["toast"]["text"], "studio now commands workshop");
+    assert_eq!(up["toast"]["text"], "studio now controls workshop");
     assert_eq!(up["toast"]["undo"], true);
     assert_eq!(up["animating"], true, "it draws itself in");
     assert_eq!(up["pairs"][0]["direction"], "a_to_b");
@@ -536,7 +536,7 @@ fn a_selected_line_deletes_alone_and_its_end_drags_to_another_card() {
     board.click(middle, json!({}));
     let deleted = board.key("delete", json!({}));
     assert_eq!(links(&deleted), BTreeSet::from([("w".to_owned(), "s".to_owned())]));
-    assert_eq!(deleted["toast"]["text"], "studio no longer commands workshop");
+    assert_eq!(deleted["toast"]["text"], "studio no longer controls workshop");
     board.command(json!({ "name": "undo" }));
     board.settle();
 
@@ -603,7 +603,7 @@ fn a_line_dropped_on_a_body_links_that_way_and_on_the_both_ways_pill_both_ways()
     assert_eq!(links(&up), both("s", "w"));
     assert_eq!(up["toast"]["text"], "Connected studio and workshop");
 
-    let frames = board.drag(p(0.0, 154.0), &[p(0.0, 100.0), p(-200.0, 10.0)], json!({}));
+    let frames = board.drag(p(0.0, 144.0), &[p(0.0, 100.0), p(-200.0, 10.0)], json!({}));
     assert_eq!(
         links(frames.last().unwrap()),
         both("s", "w").into_iter().chain([("l".to_owned(), "s".to_owned())]).collect()
@@ -672,7 +672,7 @@ fn selecting_a_link_shows_its_bar_whose_choices_and_delete_change_it() {
     let frame = board.click(middle, json!({}));
     let bar = &frame["toolbar"]["link"];
     assert_eq!((bar["a"].as_str(), bar["b"].as_str(), bar["direction"].as_str()), (Some("s"), Some("w"), Some("both")));
-    assert_eq!(bar["choices"][0]["title"], "Only studio commands workshop");
+    assert_eq!(bar["choices"][0]["title"], "Only studio controls workshop");
     assert_eq!((bar["a_name"].as_str(), bar["b_name"].as_str()), (Some("studio"), Some("workshop")));
 
     let one_way = board.command(bar["choices"][0]["command"].clone());
@@ -681,7 +681,7 @@ fn selecting_a_link_shows_its_bar_whose_choices_and_delete_change_it() {
     let deleted = board.key("backspace", json!({}));
     assert!(links(&deleted).is_empty());
     assert_eq!(deleted["toolbar"]["link"], Value::Null);
-    assert_eq!(deleted["toast"]["text"], "studio no longer commands workshop");
+    assert_eq!(deleted["toast"]["text"], "studio no longer controls workshop");
 }
 
 #[test]
@@ -776,7 +776,7 @@ fn menus_offer_what_fits_where_the_click_was() {
         (link["menu"]["items"][1]["title"].as_str(), link["menu"]["items"][1]["symbol"].as_str()),
         (Some("Both ways"), Some("arrow-right-left"))
     );
-    assert_eq!(link["menu"]["items"][0]["title"], "Only studio commands workshop");
+    assert_eq!(link["menu"]["items"][0]["title"], "Only studio controls workshop");
     let titles = link["menu"]["items"]
         .as_array()
         .unwrap()
@@ -815,7 +815,7 @@ fn a_line_in_use_says_so_on_hover_and_its_pair_row_too() {
     let (mut board, _) = Board::open(servers(), json!([{ "from": "s", "to": "w" }]), json!({ "activity": activity }));
     let middle = board.line("s", "w").point(0.5);
     let frame = board.pointer("hover", middle, json!({}));
-    assert_eq!(frame["tip"]["text"], "studio commands workshop · 2 agents now · last used 4 min ago");
+    assert_eq!(frame["tip"]["text"], "studio controls workshop · 2 agents now · last used 4 min ago");
     assert_eq!(frame["pairs"][0]["in_use"], true);
 }
 
@@ -906,7 +906,7 @@ fn every_card_and_link_is_an_element_with_actions() {
     assert_eq!(studio["actions"][0]["title"], "Connect to lab");
     assert!(elements.iter().any(|element| element["id"] == "link:w:s"), "an element a way");
     let link = elements.iter().find(|element| element["id"] == "link:s:w").unwrap();
-    assert_eq!(link["label"], "studio commands workshop");
+    assert_eq!(link["label"], "studio controls workshop");
     assert_eq!(link["actions"][0]["title"], "Make one way");
     let one_way = board.command(link["actions"][0]["command"].clone());
     assert_eq!(links(&one_way), BTreeSet::from([("s".to_owned(), "w".to_owned())]));
@@ -1086,20 +1086,20 @@ fn all_shown_apart(board: &Board, width: f64, height: f64) {
 #[test]
 fn a_first_layout_of_three_to_six_keeps_cards_readable_on_a_mac_and_shown_on_a_phone() {
     for count in [3, 4, 6] {
-        let (board, frame) = open_unplaced(count, 770.0, 420.0);
+        let (board, frame) = open_unplaced(count, 770.0, 440.0);
         let zoom = frame["zoom"].as_f64().unwrap();
         assert!(zoom >= 0.65, "{count} servers open at {zoom}");
         if count <= 4 {
             assert_eq!(zoom, 1.0, "{count} servers fit at full size");
         }
-        all_shown_apart(&board, 770.0, 420.0);
+        all_shown_apart(&board, 770.0, 440.0);
 
-        let (board, frame) = open_unplaced(count, 360.0, 360.0);
+        let (board, frame) = open_unplaced(count, 360.0, 400.0);
         assert!(frame["zoom"].as_f64().unwrap() >= 0.5);
-        all_shown_apart(&board, 360.0, 360.0);
+        all_shown_apart(&board, 360.0, 400.0);
     }
 
-    let (mut board, _) = open_unplaced(4, 770.0, 420.0);
+    let (mut board, _) = open_unplaced(4, 770.0, 440.0);
     board.ask(json!({ "op": "update", "map": { "positions": { "pi": [900.0, 900.0] }, "changed_at": NOW + 10.0 } }));
     board.settle();
     let arranged = board.command(json!({ "name": "arrange" }));
@@ -1107,7 +1107,7 @@ fn a_first_layout_of_three_to_six_keeps_cards_readable_on_a_mac_and_shown_on_a_p
     assert!(arranged["changes"]["map"].is_object());
     let zoom = board.ask(json!({ "op": "tick" }))["zoom"].as_f64().unwrap();
     assert!(zoom >= 0.95, "Arrange lays out to the view as the first layout does, but on the grid: {zoom}");
-    all_shown_apart(&board, 770.0, 420.0);
+    all_shown_apart(&board, 770.0, 440.0);
 }
 
 fn grid_board() -> Board {
@@ -1576,7 +1576,7 @@ fn a_line_drawn_up_into_a_card_by_touch_shows_its_pills_above_the_finger_and_the
 #[test]
 fn a_line_from_lab_up_into_studio_shows_the_both_ways_pill_outside_studio() {
     let mut board = Board::standard();
-    board.pointer("down", p(0.0, 154.0), json!({}));
+    board.pointer("down", p(0.0, 144.0), json!({}));
     let frame = board.pointer("move", p(-200.0, 10.0), json!({}));
     let items = frame["scene"]["items"].as_array().unwrap();
     let pill = items

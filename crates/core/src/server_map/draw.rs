@@ -24,8 +24,8 @@ use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 const LINK_WIDTH: f64 = 1.5;
 /// A card's layout, in points from its top left corner: the padding at its sides, the icon's tile
 /// and the gap after it, the name's and status's baselines under the tile's top, how far in the
-/// status dot sits and the room kept for it, and the top row of a card with its specs, which ends at
-/// the hairline. The tile is in the middle of its row, and the specs in the middle of the rest.
+/// status dot sits and the room kept for it, the hairline above the specs, and the baselines of the
+/// links between the tile and the hairline and of the specs under it.
 const PAD: f64 = 14.0;
 const TILE: f64 = 36.0;
 const TILE_GAP: f64 = 10.0;
@@ -33,7 +33,8 @@ const NAME_BASELINE: f64 = 15.0;
 const STATUS_BASELINE: f64 = NAME_BASELINE + 16.0;
 const DOT_INSET: f64 = PAD;
 const DOT_ROOM: f64 = 12.0;
-const HAIRLINE: f64 = PAD + TILE + PAD;
+const HAIRLINE: f64 = geometry::CARD_HEIGHT - 36.0;
+const LINKS_BASELINE: f64 = ((PAD + TILE + HAIRLINE) / 2.0 + CAP_MIDDLE).round();
 const SPECS_BASELINE: f64 = ((HAIRLINE + geometry::CARD_HEIGHT) / 2.0 + CAP_MIDDLE).round();
 /// The system's mark before the specs: its size, the gap after it, and the middle of the specs' capitals
 /// above their baseline, which it is centred on.
@@ -426,8 +427,7 @@ impl Painter<'_> {
         let unit = z * grow;
         let (left, top, right) = (rect.x0, rect.y0, rect.x1);
         let pad = PAD * unit;
-        let row = if server.told() { HAIRLINE } else { geometry::CARD_HEIGHT };
-        let tile_top = (row - TILE) / 2.0;
+        let tile_top = PAD;
         let tile = Rect::from_origin_size((left + pad, top + tile_top * unit), (TILE * unit, TILE * unit));
         let paint = Paint { opacity: dim as f32, ..Paint::fill(Color::token("card-accent")) };
         self.items.push(rounded(tile, 8.0 * unit, paint));
@@ -455,9 +455,46 @@ impl Painter<'_> {
             self.items.push(line);
         }
         self.status_dot(server, right - DOT_INSET * unit, top + DOT_INSET * unit, unit);
-        if server.told() {
-            self.machine(card, rect, unit, dim);
+        self.links_line(server, rect, unit, dim);
+        self.machine(card, rect, unit, dim);
+    }
+
+    /// Between the top row and the hairline: how many servers it controls and how many control it,
+    /// its icon and words in the columns of the specs'.
+    fn links_line(&mut self, server: &Server, rect: Rect, unit: f64, dim: f64) {
+        let links = &self.canvas.links;
+        let controls = links.iter().filter(|(from, _)| *from == server.id).count();
+        let controlled_by = links.iter().filter(|(_, to)| *to == server.id).count();
+        let (icon, words) = super::text::links(controls, controlled_by);
+        let (left, pad) = (rect.x0, PAD * unit);
+        let baseline = rect.y0 + LINKS_BASELINE * unit;
+        if let Some(glyph) = icons::glyph(icon) {
+            self.items.push(Item::Icon {
+                glyph: glyph.glyph,
+                x: round(left + pad + MARK / 2.0 * unit),
+                y: round(baseline - CAP_MIDDLE * unit),
+                size: round(MARK * unit),
+                color: Color::token("muted-foreground"),
+                opacity: dim as f32,
+            });
         }
+        let indent = (MARK + MARK_GAP) * unit;
+        let room = Some(rect.width() - 2.0 * pad - indent);
+        let mut line = text(
+            words,
+            left + pad + indent,
+            baseline,
+            11.0 * unit,
+            Weight::Regular,
+            "muted-foreground",
+            Anchor::Start,
+            room,
+        );
+        if let Item::Text(text) = &mut line {
+            text.opacity = dim as f32;
+            text.dots = Some(Color::token("muted-stronger-foreground"));
+        }
+        self.items.push(line);
     }
 
     /// The online dot near the card's top right corner, pulsing while agents work.

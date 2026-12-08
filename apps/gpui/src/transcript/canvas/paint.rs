@@ -295,7 +295,37 @@ fn paint_text(text: &Text, origin: Point<Pixels>, palette: &Palette, window: &mu
     if text.text.is_empty() {
         return;
     }
+    if text.text.chars().any(is_icon) {
+        return paint_text_with_icons(text, origin, palette, window, cx);
+    }
     let (font, size) = text_font(&text.font);
+    let (shaped, _) = shape_words(&text.text, text, &font, size, text.max_width.map(px), palette, window);
+    let left = match text.anchor {
+        Anchor::Start => px(text.x),
+        Anchor::Middle => px(text.x) - shaped.width / 2.,
+        Anchor::End => px(text.x) - shaped.width,
+    };
+    let top = origin.y + px(text.y) - shaped.ascent;
+    let line_height = shaped.ascent + shaped.descent;
+    let _ = shaped.paint(point(origin.x + left, top), line_height, TextAlign::Left, None, window, cx);
+}
+
+/// A character of the Private Use Area, which is a Lucide icon in a text.
+fn is_icon(character: char) -> bool {
+    ('\u{E000}'..='\u{F8FF}').contains(&character)
+}
+
+/// `words` of `text` shaped in its font and colours, " · " in its dots' colour, cut short with "…"
+/// to fit `room`; and whether they were cut.
+fn shape_words(
+    words: &str,
+    text: &Text,
+    font: &Font,
+    size: f32,
+    room: Option<Pixels>,
+    palette: &Palette,
+    window: &mut Window,
+) -> (ShapedLine, bool) {
     let color = palette.resolve(&text.color, text.opacity);
     let run = |len: usize, color| TextRun {
         len,
@@ -306,11 +336,11 @@ fn paint_text(text: &Text, origin: Point<Pixels>, palette: &Palette, window: &mu
         strikethrough: None,
     };
     let whole: Vec<TextRun> = match &text.dots {
-        None => vec![run(text.text.len(), color)],
+        None => vec![run(words.len(), color)],
         Some(dots) => {
             let dots = palette.resolve(dots, text.opacity);
             let mut runs = Vec::new();
-            for (index, part) in text.text.split(DOT).enumerate() {
+            for (index, part) in words.split(DOT).enumerate() {
                 if index > 0 {
                     runs.push(run(DOT.len(), dots));
                 }
@@ -321,25 +351,86 @@ fn paint_text(text: &Text, origin: Point<Pixels>, palette: &Palette, window: &mu
             runs
         }
     };
-    let (line, runs) = match text.max_width {
-        Some(width) => {
+    let words = SharedString::from(words.to_owned());
+    let (line, runs, cut) = match room {
+        Some(room) => {
             let system = window.text_system().clone();
             let mut wrapper = system.line_wrapper(font.clone(), px(size));
-            let (line, runs) =
-                wrapper.truncate_line(text.text.clone().into(), px(width), "…", &whole, TruncateFrom::End);
-            (line, runs.into_owned())
+            let (line, runs) = wrapper.truncate_line(words.clone(), room, "…", &whole, TruncateFrom::End);
+            let cut = line != words;
+            (line, runs.into_owned(), cut)
         }
-        None => (SharedString::from(text.text.clone()), whole),
+        None => (words, whole, false),
     };
-    let shaped = window.text_system().shape_line(line, px(size), &runs, None);
+    (window.text_system().shape_line(line, px(size), &runs, None), cut)
+}
+
+enum Piece {
+    Words(Box<ShapedLine>),
+    Icon(SharedString),
+}
+
+/// A text with Lucide's icons in it: its words shaped piece by piece and each icon drawn between
+/// them, an em wide and centred on the capitals.
+fn paint_text_with_icons(text: &Text, origin: Point<Pixels>, palette: &Palette, window: &mut Window, cx: &mut App) {
+    let (font, points) = text_font(&text.font);
+    let em = px(points);
+    let system = window.text_system().clone();
+    let cap = system.cap_height(system.resolve_font(&font), em);
+    let mut room = text.max_width.map(px);
+    let mut pieces = Vec::new();
+    let mut rest = text.text.as_str();
+    while !rest.is_empty() {
+        let split = rest.find(is_icon).unwrap_or(rest.len());
+        if split > 0 {
+            let (shaped, cut) = shape_words(&rest[..split], text, &font, points, room, palette, window);
+            room = room.map(|room| room - shaped.width);
+            pieces.push(Piece::Words(Box::new(shaped)));
+            if cut {
+                break;
+            }
+        }
+        let Some(icon) = rest[split..].chars().next() else { break };
+        rest = &rest[split + icon.len_utf8()..];
+        if room.is_some_and(|room| room < em) {
+            break;
+        }
+        room = room.map(|room| room - em);
+        if let Some(path) = icon_path(&icon.to_string()) {
+            pieces.push(Piece::Icon(path));
+        }
+    }
+    let width: Pixels = pieces
+        .iter()
+        .map(|piece| match piece {
+            Piece::Words(shaped) => shaped.width,
+            Piece::Icon(_) => em,
+        })
+        .sum();
     let left = match text.anchor {
         Anchor::Start => px(text.x),
-        Anchor::Middle => px(text.x) - shaped.width / 2.,
-        Anchor::End => px(text.x) - shaped.width,
+        Anchor::Middle => px(text.x) - width / 2.,
+        Anchor::End => px(text.x) - width,
     };
-    let top = origin.y + px(text.y) - shaped.ascent;
-    let line_height = shaped.ascent + shaped.descent;
-    let _ = shaped.paint(point(origin.x + left, top), line_height, TextAlign::Left, None, window, cx);
+    let baseline = origin.y + px(text.y);
+    let color = palette.resolve(&text.color, text.opacity);
+    let mut x = origin.x + left;
+    for piece in pieces {
+        match piece {
+            Piece::Words(shaped) => {
+                let line_height = shaped.ascent + shaped.descent;
+                let top = point(x, baseline - shaped.ascent);
+                let _ = shaped.paint(top, line_height, TextAlign::Left, None, window, cx);
+                x += shaped.width;
+            }
+            Piece::Icon(path) => {
+                let at = point(x, baseline - cap / 2. - em / 2.);
+                let unit = TransformationMatrix::unit();
+                let _ = window.paint_svg(Bounds::new(at, size(em, em)), path, None, unit, color, cx);
+                x += em;
+            }
+        }
+    }
 }
 
 /// The app's typeface for a label's role, and its size.

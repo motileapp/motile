@@ -141,7 +141,7 @@ pub struct LinkBar {
 #[derive(Serialize, Clone, Debug)]
 pub struct Choice {
     pub direction: Direction,
-    /// For accessibility and the tooltip: "Only studio commands workshop", "Both ways".
+    /// For accessibility and the tooltip: "Only studio controls workshop", "Both ways".
     pub title: String,
     pub command: Command,
 }

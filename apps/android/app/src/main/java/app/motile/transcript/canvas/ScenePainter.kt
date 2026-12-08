@@ -25,9 +25,13 @@ import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +44,7 @@ import app.motile.theme.Opacity
 import app.motile.theme.Palette
 import app.motile.theme.Surface
 import app.motile.theme.at
+import app.motile.R
 import app.motile.ui.drawGlyph
 import java.util.IdentityHashMap
 import kotlin.math.ceil
@@ -49,8 +54,11 @@ class CanvasText(context: Context, val density: Density) {
     private val measurer = TextMeasurer(createFontFamilyResolver(context), density, LayoutDirection.Ltr, cacheSize = 0)
 
     /** One line that doesn't `wrap` is cut short with "…" where it is wider than `width`. */
-    @Synchronized
     fun measure(text: String, style: TextStyle, width: Int = Constraints.Infinity, wraps: Boolean = true): TextLayoutResult =
+        measure(AnnotatedString(text), style, width, wraps)
+
+    @Synchronized
+    fun measure(text: AnnotatedString, style: TextStyle, width: Int = Constraints.Infinity, wraps: Boolean = true): TextLayoutResult =
         measurer.measure(
             text, style, softWrap = wraps, maxLines = if (wraps) Int.MAX_VALUE else 1, constraints = Constraints(maxWidth = width),
             overflow = if (wraps) TextOverflow.Clip else TextOverflow.Ellipsis,
@@ -63,6 +71,23 @@ class CanvasText(context: Context, val density: Density) {
         @Synchronized
         fun of(context: Context, density: Density): CanvasText = made.getOrPut(density) { CanvasText(context.applicationContext, density) }
     }
+}
+
+private val lucide = FontFamily(Font(R.font.lucide))
+
+/** A character of the Private Use Area, which is a Lucide icon in a text. */
+private fun Char.isIcon() = this in '\uE000'..'\uF8FF'
+
+/** The text with its icons in Lucide's font, which keeps their room, and unseen: they are drawn apart. */
+private fun withIcons(text: String): AnnotatedString = AnnotatedString.Builder(text).apply {
+    text.indices.filter { text[it].isIcon() }.forEach { addStyle(SpanStyle(fontFamily = lucide, color = Color.Transparent), it, it + 1) }
+}.toAnnotatedString()
+
+/** The height of the capitals of the scene's typeface `size` pixels tall. */
+private fun capHeight(size: Float): Float {
+    val bounds = android.graphics.Rect()
+    android.graphics.Paint().apply { textSize = size }.getTextBounds("H", 0, 1, bounds)
+    return bounds.height().toFloat()
 }
 
 /** How the scene's fonts are set: at the scene's own sizes, which aren't enlarged, since core placed them in points. */
@@ -89,6 +114,8 @@ class CanvasScene(val scene: Scene, val text: CanvasText) {
     /** The outlines that cast shadows, in pixels, where their blur is drawn. */
     private val shadows = IdentityHashMap<SceneItem, Path>()
     private val labels = IdentityHashMap<SceneItem.Label, TextLayoutResult>()
+    /** The capitals' height of each label with icons, which they are centred on. */
+    private val caps = IdentityHashMap<SceneItem.Label, Float>()
 
     init {
         (scene.items + scene.hits.flatMap { it.lit }).forEach(::prepare)
@@ -98,7 +125,9 @@ class CanvasScene(val scene: Scene, val text: CanvasText) {
         when (item) {
             is SceneItem.Label -> {
                 val width = item.maxWidth?.let { ceil(it * text.density.density).toInt().coerceAtLeast(0) } ?: Constraints.Infinity
-                labels[item] = text.measure(item.text, item.font.style(text.density), width, wraps = false)
+                val style = item.font.style(text.density)
+                labels[item] = text.measure(withIcons(item.text), style, width, wraps = false)
+                if (item.text.any { it.isIcon() }) caps[item] = capHeight(with(text.density) { style.fontSize.toPx() })
             }
             is SceneItem.Icon -> Unit
             else -> outline(item)?.let { path ->
@@ -117,6 +146,8 @@ class CanvasScene(val scene: Scene, val text: CanvasText) {
     internal fun shadow(item: SceneItem): Path? = shadows[item]
 
     internal fun label(item: SceneItem.Label): TextLayoutResult? = labels[item]
+
+    internal fun capHeight(item: SceneItem.Label): Float? = caps[item]
 }
 
 private fun outline(item: SceneItem): Path? = when (item) {
@@ -309,11 +340,22 @@ private fun DrawScope.label(canvas: CanvasScene, label: SceneItem.Label, colors:
     }
     val at = Offset(start, label.y * density - layout.firstBaseline)
     val color = colors.of(label.color, label.opacity)
-    val dots = label.dots ?: return drawText(layout, color, at)
     val shown = layout.getLineEnd(0, visibleEnd = true)
+    canvas.capHeight(label)?.let { cap -> icons(label, layout, at, shown, cap, color) }
+    val dots = label.dots ?: return drawText(layout, color, at)
     val boxes = Path().apply {
         label.text.indices.filter { label.text[it] == '·' && it < shown }.forEach { addRect(layout.getBoundingBox(it).translate(at)) }
     }
     clipPath(boxes, ClipOp.Difference) { drawText(layout, color, at) }
     clipPath(boxes) { drawText(layout, colors.of(dots, label.opacity), at) }
+}
+
+/** The label's icons in the room its text keeps for them, an em wide and centred on its capitals. */
+private fun DrawScope.icons(label: SceneItem.Label, layout: TextLayoutResult, at: Offset, shown: Int, cap: Float, color: Color) {
+    val baseline = at.y + layout.firstBaseline
+    label.text.indices.filter { label.text[it].isIcon() && it < shown }.forEach { index ->
+        val box = layout.getBoundingBox(index)
+        val side = box.width
+        translate(at.x + box.left, baseline - cap / 2 - side / 2) { drawGlyph(label.text[index].toString(), side, color) }
+    }
 }

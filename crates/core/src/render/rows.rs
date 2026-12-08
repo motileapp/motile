@@ -522,7 +522,7 @@ pub struct LinkChoice {
     pub direction: &'static str,
     /// "studio ⇄ workshop".
     pub label: String,
-    /// "Each commands the other".
+    /// "Each controls the other".
     pub detail: String,
 }
 
@@ -537,12 +537,12 @@ impl AskCard {
                     LinkChoice {
                         direction: BOTH_WAYS,
                         label: "Both ways".to_string(),
-                        detail: "Each commands the other".to_string(),
+                        detail: "Each controls the other".to_string(),
                     },
                     LinkChoice {
                         direction: ONE_WAY,
                         label: "One way".to_string(),
-                        detail: format!("Only {from_name} commands {to_name}"),
+                        detail: format!("Only {from_name} controls {to_name}"),
                     },
                 ];
                 Some(Self::Link { from: ask.from, from_name, to: ask.to, to_name, reason, choices })
@@ -3817,8 +3817,8 @@ mod tests {
         assert_eq!(
             card["choices"],
             serde_json::json!([
-                {"direction": "both", "label": "Both ways", "detail": "Each commands the other"},
-                {"direction": "one_way", "label": "One way", "detail": "Only studio commands workshop"},
+                {"direction": "both", "label": "Both ways", "detail": "Each controls the other"},
+                {"direction": "one_way", "label": "One way", "detail": "Only studio controls workshop"},
             ])
         );
 

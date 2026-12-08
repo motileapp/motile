@@ -98,7 +98,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "voice-dictation", title: "Dictation", section: .voice, keywords: "shortcut hold toggle push to talk microphone priority bluetooth test"),
         SettingsEntry(id: "agent-accounts", title: "Provider Accounts", section: .accounts, keywords: "agents claude codex antigravity gemini sign in account folder subscription plan api key router"),
         SettingsEntry(id: "servers", title: "Servers", section: .servers, keywords: "add remove unlink unlinked delete copies machine agents connected"),
-        SettingsEntry(id: "links", title: "Connect Servers", section: .servers, keywords: "link linked command each other canvas connect agents another server move"),
+        SettingsEntry(id: "links", title: "Connect Servers", section: .servers, keywords: "link linked control command each other canvas connect agents another server move"),
         SettingsEntry(id: "backup", title: "Backup", section: .servers, keywords: "s3 bucket r2 b2 minio storage sync media restore"),
         SettingsEntry(id: "relay", title: "Relay", section: .servers, keywords: "iroh relay network connection nat direct"),
         SettingsEntry(id: "auto-update", title: "Update automatically", section: .servers, keywords: "auto update upgrade new version release install"),
