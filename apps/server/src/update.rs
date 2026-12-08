@@ -4,7 +4,6 @@
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::spawn::AsyncStart;
@@ -157,18 +156,39 @@ fn staging_path(program: &Path) -> PathBuf {
 }
 
 static RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
-static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+static REQUESTED: std::sync::Mutex<Option<Restart>> = std::sync::Mutex::new(None);
 
-/// Asks whoever is serving to hang up and start `program` in this process's place.
-pub fn request_restart(program: PathBuf) {
-    let _ = PROGRAM.set(program);
+/// How the server goes to its new program.
+pub enum Restart {
+    /// Started anew, once its agents were stopped.
+    Program(PathBuf),
+    /// Handed everything that runs, frozen and written to the handoff, by the program of `version`.
+    HandOver(crate::cutover::freeze::Prepared, String),
+}
+
+fn request(restart: Restart) {
+    *REQUESTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(restart);
     RESTART.notify_one();
 }
 
-/// Waits until a restart is asked for, and returns the program to start.
-pub async fn restart_requested() -> PathBuf {
-    RESTART.notified().await;
-    PROGRAM.get().cloned().unwrap_or_default()
+/// Asks whoever is serving to hang up and start `program` in this process's place.
+pub fn request_restart(program: PathBuf) {
+    request(Restart::Program(program));
+}
+
+/// Asks whoever is serving to hang up and hand the server over to the new program.
+pub fn request_handoff(prepared: crate::cutover::freeze::Prepared, version: String) {
+    request(Restart::HandOver(prepared, version));
+}
+
+/// Waits until a restart is asked for, and returns how to go to the new program.
+pub async fn restart_requested() -> Restart {
+    loop {
+        RESTART.notified().await;
+        if let Some(restart) = REQUESTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
+            return restart;
+        }
+    }
 }
 
 /// Starts `program` in this process's place, with the arguments this process was given.

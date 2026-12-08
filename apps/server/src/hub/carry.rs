@@ -16,6 +16,7 @@ use super::driver::{Carried, Driver, Order};
 use super::{Hub, Live, RESTING_PROCESS_STAYS, Run, Seen, StartedTurn};
 use crate::activity::Tally;
 use crate::agents::Background;
+use crate::cutover::reaper;
 use crate::mcp::McpAccess;
 
 /// A turn that was to start while the server was frozen, which starts once it goes on.
@@ -93,6 +94,9 @@ pub(super) struct CarriedSeen {
     said: HashSet<String>,
 }
 
+/// The threads, locked from the moment they were carried.
+pub struct Held(#[allow(dead_code)] Vec<tokio::sync::OwnedMutexGuard<Live>>);
+
 /// Everything the hub holds that isn't on disk.
 #[derive(Serialize, Deserialize, Default)]
 pub struct CarriedHub {
@@ -108,6 +112,10 @@ pub struct CarriedHub {
 }
 
 impl CarriedHub {
+    pub fn thread_ids(&self) -> HashSet<String> {
+        self.threads.iter().map(|thread| thread.id.clone()).collect()
+    }
+
     /// The files the new program takes over.
     pub fn fds(&self) -> Vec<RawFd> {
         self.drivers.iter().flat_map(Carried::fds).collect()
@@ -133,8 +141,7 @@ impl Hub {
         let deadline = tokio::time::Instant::now() + within;
         let mut parked: HashSet<u32> = HashSet::new();
         loop {
-            let unparked: Vec<_> =
-                self.order_drivers().into_iter().filter(|(pid, _)| !parked.contains(pid)).collect();
+            let unparked: Vec<_> = self.order_drivers().into_iter().filter(|(pid, _)| !parked.contains(pid)).collect();
             let finishing = self.finishing.load(Ordering::SeqCst);
             if unparked.is_empty() && finishing == 0 {
                 return true;
@@ -160,7 +167,7 @@ impl Hub {
     }
 
     /// Lets the drivers go on: the update was given up, or the new program took them over.
-    pub(crate) fn resume(&self) {
+    pub(crate) fn resume_drivers(&self) {
         for (_, orders) in self.order_drivers() {
             let _ = orders.send(Order::Resume);
         }
@@ -195,8 +202,9 @@ impl Hub {
         Ok(())
     }
 
-    /// Everything the hub holds, from its parked drivers and its threads.
-    pub(crate) async fn carry(&self) -> anyhow::Result<CarriedHub> {
+    /// Everything the hub holds, from its parked drivers and its threads, with the threads locked
+    /// so that nothing changes them until the new program starts.
+    pub(crate) async fn carry(&self) -> anyhow::Result<(CarriedHub, Held)> {
         let mut drivers = Vec::new();
         for (pid, orders) in self.order_drivers() {
             let (said, heard) = oneshot::channel();
@@ -206,22 +214,25 @@ impl Hub {
             drivers.push(heard.await?);
         }
         let mut threads = Vec::new();
-        for mut live in self.every_thread().await {
-            threads.push(carry_thread(&mut live));
+        let mut held = self.every_thread().await;
+        for live in &mut held {
+            threads.push(carry_thread(live));
         }
         let tokens = self.mcp_tokens.carried();
-        let started = self.lock_started().iter().map(|((by, id), thread)| (by.clone(), id.clone(), thread.clone())).collect();
+        let started =
+            self.lock_started().iter().map(|((by, id), thread)| (by.clone(), id.clone(), thread.clone())).collect();
         let watched = self.lock_watched().iter().map(|(id, seen)| (id.clone(), carry_seen(seen))).collect();
         let (pins, placed, limit_resets) = match self.gateway.get() {
             Some(way) => way.tunnel.carried(),
             None => Default::default(),
         };
-        Ok(CarriedHub { threads, drivers, tokens, started, watched, pins, placed, limit_resets })
+        let carried = CarriedHub { threads, drivers, tokens, started, watched, pins, placed, limit_resets };
+        Ok((carried, Held(held)))
     }
 
     /// Takes up what the previous program carried, once the threads are loaded: the drivers start
     /// parked, until `release`.
-    pub(crate) async fn adopt(self: &Arc<Self>, carried: CarriedHub) -> anyhow::Result<()> {
+    pub async fn adopt(self: &Arc<Self>, carried: CarriedHub) -> anyhow::Result<()> {
         let CarriedHub { threads, drivers, tokens, started, watched, pins, placed, limit_resets } = carried;
         self.mcp_tokens.adopt(tokens);
         self.lock_started().extend(started.into_iter().map(|(by, id, thread)| ((by, id), thread)));
@@ -253,10 +264,68 @@ impl Hub {
         Ok(())
     }
 
+    /// What the server does now that can't be carried, which an update in place waits for.
+    pub(crate) async fn busy_with(&self) -> Option<String> {
+        let working = crate::cutover::working();
+        if !working.is_empty() {
+            return Some(working.join(", "));
+        }
+        if let (_, Some(gateway)) = self.listeners()
+            && gateway.upgraded() > 0
+        {
+            return Some("an agent's WebSocket to the gateway".to_string());
+        }
+        if self.computer_use.access().is_some_and(|access| access.own_display.is_some()) {
+            return Some("the computer use driver's own screen".to_string());
+        }
+        let busy = self
+            .each_thread(|live| {
+                let busy = live.preparing.is_some() || !live.server_asks.is_empty() || live.moving;
+                busy.then(|| live.stored.thread.id.clone())
+            })
+            .await;
+        busy.first().map(|thread_id| format!("thread {thread_id}"))
+    }
+
+    pub(crate) async fn park_terminals(&self) {
+        self.terminals.park_all().await;
+    }
+
+    pub(crate) fn unpark_terminals(&self) {
+        self.terminals.unpark_all();
+    }
+
+    pub(crate) fn terminal_snapshots(&self) -> Vec<(String, String, crate::terminal::SessionSnapshot)> {
+        self.terminals.snapshot_all()
+    }
+
+    /// Takes up the terminals the previous program carried, once it is released.
+    pub fn adopt_terminals(self: &Arc<Self>, snapshots: Vec<(String, String, crate::terminal::SessionSnapshot)>) {
+        let exited = |shell: i32| -> crate::terminal::Exited {
+            let exit = reaper::exit_of(shell);
+            Box::pin(async move { exit.await.code() })
+        };
+        for (thread_id, terminal_id, session) in self.terminals.adopt_all(snapshots, exited) {
+            let hub = self.clone();
+            tokio::spawn(async move {
+                session.ended().await;
+                let forgotten = hub.terminals.remove(&thread_id, &terminal_id);
+                if forgotten.is_some_and(|forgotten| Arc::ptr_eq(&forgotten, &session)) {
+                    hub.announce_terminals(&thread_id).await;
+                }
+            });
+        }
+    }
+
+    /// The processes the drivers carry, which aren't strays.
+    pub fn carried_pids(carried: &CarriedHub) -> Vec<i32> {
+        carried.drivers.iter().map(|driver| driver.pid as i32).collect()
+    }
+
     /// Lets everything the previous program carried go on: the drivers read and write again, the
     /// resting processes are let go in time, and the turns that waited for the update start.
-    pub(crate) async fn release(self: &Arc<Self>) {
-        self.resume();
+    pub async fn release(self: &Arc<Self>) {
+        self.resume_drivers();
         self.after_freeze().await;
     }
 

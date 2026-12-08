@@ -30,8 +30,7 @@ use motile_protocol::wire::{
 };
 use motile_protocol::{error_text, now};
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, OwnedMutexGuard, broadcast, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
@@ -72,7 +71,10 @@ mod side_chats;
 mod threads;
 mod updates;
 
-pub use carry::CarriedHub;
+use crate::cutover;
+use crate::http::{Handed, Listener};
+pub use carry::{CarriedHub, Held};
+use driver::{Driver, Process};
 
 pub use children::{LONGEST_WAIT, WAIT};
 pub use linked::Caller;
@@ -220,7 +222,7 @@ pub struct Hub {
     /// The tokens of the threads whose agents may read threads, and the port they read them on
     /// once that is served.
     mcp_tokens: Arc<mcp::Tokens>,
-    mcp_port: std::sync::OnceLock<u16>,
+    mcp_listener: std::sync::OnceLock<Arc<Listener>>,
     /// The way the Gateway accounts' agents reach the account's gateway, once that is served.
     gateway: std::sync::OnceLock<GatewayWay>,
     sign_ins: Arc<SignIns>,
@@ -255,6 +257,20 @@ pub struct Hub {
     children_pending: Arc<AtomicUsize>,
 }
 
+/// Where the hub keeps what isn't in its database.
+pub struct Folders {
+    /// The images and videos threads show.
+    pub media_folder: PathBuf,
+    /// The files clients upload.
+    pub attachments_folder: PathBuf,
+    /// The threads' worktrees.
+    pub worktrees_folder: PathBuf,
+    /// Where the threads started without a project work.
+    pub no_project_folder: PathBuf,
+    /// Where the computer use driver is kept.
+    pub computer_use_folder: PathBuf,
+}
+
 struct Finishing(Arc<AtomicUsize>);
 
 impl Drop for Finishing {
@@ -265,6 +281,7 @@ impl Drop for Finishing {
 
 struct GatewayWay {
     tunnel: Arc<gateway::Tunnel>,
+    listener: Arc<Listener>,
     port: u16,
     /// What the server's own calls through the gateway are made with.
     token: String,
@@ -499,6 +516,30 @@ impl Hub {
         computer_use_folder: PathBuf,
         environment: Environment,
     ) -> anyhow::Result<Arc<Self>> {
+        let folders =
+            Folders { media_folder, attachments_folder, worktrees_folder, no_project_folder, computer_use_folder };
+        Self::build(store, folders, environment, &HashSet::new())
+    }
+
+    /// The hub of a server that takes over from the previous program in its process: the threads
+    /// it carried are left as they were, to be taken up by `adopt`.
+    pub fn taking_over(
+        store: Store,
+        folders: Folders,
+        environment: Environment,
+        carried: &CarriedHub,
+    ) -> anyhow::Result<Arc<Self>> {
+        Self::build(store, folders, environment, &carried.thread_ids())
+    }
+
+    fn build(
+        store: Store,
+        folders: Folders,
+        environment: Environment,
+        carried: &HashSet<String>,
+    ) -> anyhow::Result<Arc<Self>> {
+        let Folders { media_folder, attachments_folder, worktrees_folder, no_project_folder, computer_use_folder } =
+            folders;
         let environment = stop_git_above(environment, &no_project_folder);
         let home = environment.variables.get("HOME").map(String::as_str).unwrap_or_default();
         let media = MediaStore::new(media_folder, home);
@@ -523,6 +564,9 @@ impl Hub {
             stored.session_id = store.session(&thread.id, &continuation)?.and_then(|session| session.session_id);
             let mut live = Live::new(stored, media.clone());
             live.queued = queued.remove(&live.stored.thread.id).unwrap_or_default();
+            if carried.contains(&live.stored.thread.id) {
+                return Ok((live.stored.thread.id.clone(), live));
+            }
             let cut_off = live.recover(&store)?;
             // No turn survives a restart, so what waited for one goes when the user sends it, unless
             // the thread goes on by itself. What waits for the usage limit still follows the thread.
@@ -616,7 +660,7 @@ impl Hub {
             no_project_folder,
             list_updates,
             mcp_tokens: Arc::default(),
-            mcp_port: std::sync::OnceLock::new(),
+            mcp_listener: std::sync::OnceLock::new(),
             gateway: std::sync::OnceLock::new(),
             sign_ins: Arc::default(),
         }))
@@ -624,16 +668,21 @@ impl Hub {
 
     /// Serves the tools the agents read threads and start agents with. Agents started before it
     /// serves go without.
-    pub async fn serve_mcp(self: &Arc<Self>) -> anyhow::Result<()> {
-        let port = mcp::serve(Arc::downgrade(self), self.mcp_tokens.clone()).await?;
-        let _ = self.mcp_port.set(port);
+    pub async fn serve_mcp(self: &Arc<Self>, handed: Option<Handed>) -> anyhow::Result<()> {
+        let listener = mcp::serve(Arc::downgrade(self), self.mcp_tokens.clone(), handed).await?;
+        let _ = self.mcp_listener.set(listener);
         Ok(())
+    }
+
+    /// The loopback listeners an update in place hands over: the `motile` tools' and the gateway's.
+    pub(crate) fn listeners(&self) -> (Option<Arc<Listener>>, Option<Arc<Listener>>) {
+        (self.mcp_listener.get().cloned(), self.gateway.get().map(|way| way.listener.clone()))
     }
 
     /// Where the thread's agent reads threads and reaches the gateway's MCP servers, with the token of
     /// the thread.
     fn mcp_access(&self, live: &mut Live) -> Option<McpAccess> {
-        let port = self.mcp_port.get()?;
+        let port = self.mcp_listener.get()?.port();
         let mcp_servers = match self.gateway.get().filter(|way| way.tunnel.has_gateway()) {
             Some(way) => {
                 let slugs = way.mcp_servers.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
@@ -693,14 +742,19 @@ impl Hub {
         endpoint: iroh::Endpoint,
         mut key: watch::Receiver<Option<String>>,
         folder: PathBuf,
+        handed: Option<Handed>,
     ) -> anyhow::Result<()> {
         let tunnel = gateway::Tunnel::new(endpoint, key.clone());
         let token = hex::encode(rand::random::<[u8; 32]>());
-        let port = gateway::serve(tunnel.clone(), self.mcp_tokens.clone(), token.clone(), Arc::downgrade(self)).await?;
+        let own = token.clone();
+        let listener =
+            gateway::serve(tunnel.clone(), self.mcp_tokens.clone(), own, Arc::downgrade(self), handed).await?;
+        let port = listener.port();
         std::fs::create_dir_all(folder.join(agent_accounts::usual_id(Agent::Claude)))?;
         gateway::write_codex_config(&folder.join(agent_accounts::usual_id(Agent::Codex)), port)?;
         let way = GatewayWay {
             tunnel,
+            listener,
             port,
             token,
             folder,
@@ -3917,6 +3971,7 @@ impl Hub {
     /// Carries the action out in the project's folder, or in the worktree of the run's thread,
     /// telling `started` each stage as it starts, and answers with what it did.
     pub async fn git_run(&self, project_id: &str, run: GitRun, started: impl Fn(GitStage)) -> anyhow::Result<Message> {
+        let _work = cutover::work("a git run").await;
         let path = self.git_folder(project_id, run.thread_id.as_deref()).await?;
         let done = self.git_stages(project_id, &path, &run, started).await;
         self.set_git_stage(run.thread_id.as_deref(), None).await;
@@ -4582,7 +4637,8 @@ impl Hub {
             ),
             _ => (vec![], vec![]),
         };
-        let process = match self.spawn(&turn, &thread.cwd, &account, &token).and_then(|child| Ok(Process::started(child)?)) {
+        let spawned = self.spawn(&thread.id, &turn, &thread.cwd, &account, &token);
+        let process = match spawned.and_then(|(child, marker)| Ok(Process::started(child, marker)?)) {
             Ok(process) => process,
             Err(error) => return self.end_without_agent(live, Some(error.to_string())),
         };
@@ -4734,8 +4790,16 @@ impl Hub {
         });
     }
 
-    /// Starts the agent of a turn of the thread whose token is `token`.
-    fn spawn(&self, turn: &Turn, cwd: &str, account: &AgentAccount, token: &str) -> anyhow::Result<Child> {
+    /// Starts the agent of a turn of the thread whose token is `token`, marked so that a server
+    /// that starts after this one crashed finds it. Answers with the process and its marker.
+    fn spawn(
+        &self,
+        thread_id: &str,
+        turn: &Turn,
+        cwd: &str,
+        account: &AgentAccount,
+        token: &str,
+    ) -> anyhow::Result<(Child, String)> {
         let name = executable_name(turn.agent);
         let executable = self
             .environment
@@ -4777,7 +4841,20 @@ impl Hub {
                 way.tunnel.pin(&thread, account.pin.as_deref());
             }
         }
-        command.start().with_context(|| format!("{name} couldn't be started."))
+        let marker = new_id();
+        command.env(cutover::RUN_VARIABLE, &marker);
+        self.store.record_run(&marker, Some(thread_id), now())?;
+        let child = match command.start() {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = self.store.forget_run(&marker);
+                return Err(anyhow::Error::from(error).context(format!("{name} couldn't be started.")));
+            }
+        };
+        if let Some(pid) = child.id() {
+            self.store.record_run_group(&marker, pid as i32)?;
+        }
+        Ok((child, marker))
     }
 
     async fn apply(self: &Arc<Self>, thread_id: &str, events: Vec<AgentEvent>) {

@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -628,6 +629,7 @@ impl Hub {
         let _waiting = Waiting::new(self, &own);
         let mut told = self.children_told.subscribe();
         let mut listed = self.list_updates.subscribe();
+        let mut closed_out = false;
         loop {
             let timed_out = deadline.is_some_and(|deadline| Instant::now() >= deadline);
             let mut seen = Vec::new();
@@ -641,11 +643,13 @@ impl Hub {
             // An agent that reached its usage limit is worth hearing of once, not waited for.
             let limited =
                 seen.iter().any(|(state, _, told_limit)| state.status == Status::WaitingForUsageLimit && !told_limit);
-            if deadline.is_none() || timed_out || settled || asking || limited {
+            if deadline.is_none() || timed_out || closed_out || settled || asking || limited {
                 let mut states = Vec::new();
                 for (mut state, asked, _) in seen {
-                    state.wait_timed_out = timed_out && !settled && !asking && !limited;
+                    state.wait_timed_out = (timed_out || closed_out) && !settled && !asking && !limited;
+                    // Answered early for an update, it is told again what it wasn't told here.
                     if own.contains(&state.id)
+                        && !closed_out
                         && let Some(mut live) = self.live(&state.id).await
                     {
                         self.taken(&mut live, state.status, asked)?;
@@ -659,6 +663,7 @@ impl Hub {
                 _ = told_of(&mut told, &own) => {}
                 _ = listed_of(&mut listed, &others) => {}
                 _ = tokio::time::sleep_until(deadline.into()) => {}
+                _ = crate::cutover::closing_out() => closed_out = true,
             }
         }
     }

@@ -100,7 +100,7 @@ pub fn raise_open_files() {
         return;
     }
     #[cfg(target_os = "macos")]
-    let most = limit.rlim_max.min(libc::OPEN_MAX as libc::rlim_t * 4).max(limit.rlim_cur);
+    let most = limit.rlim_max.min(10_240).max(limit.rlim_cur);
     #[cfg(not(target_os = "macos"))]
     let most = limit.rlim_max;
     limit.rlim_cur = most;
@@ -151,7 +151,12 @@ fn parent_of(pid: i32) -> Option<i32> {
 
 /// Replaces this process's program with `program`, keeping its pid, its children and the files
 /// `keep` lists, and no others. Returns only when that failed.
-pub fn exec(program: &Path, arguments: &[std::ffi::OsString], variables: &[(String, String)], keep: &[RawFd]) -> io::Error {
+pub fn exec(
+    program: &Path,
+    arguments: &[std::ffi::OsString],
+    variables: &[(String, String)],
+    keep: &[RawFd],
+) -> io::Error {
     let c = |text: &OsStr| CString::new(text.as_bytes()).map_err(io::Error::other);
     let Ok(path) = c(program.as_os_str()) else { return io::Error::other("The program's path isn't valid.") };
     let mut argv = vec![path.clone()];
@@ -182,7 +187,23 @@ pub fn exec(program: &Path, arguments: &[std::ffi::OsString], variables: &[(Stri
     argv_pointers.push(std::ptr::null());
     let mut environment_pointers: Vec<*const libc::c_char> = environment.iter().map(|pair| pair.as_ptr()).collect();
     environment_pointers.push(std::ptr::null());
-    exec_keeping(&path, &argv_pointers, &environment_pointers, keep)
+    // No process starts from here on, so the files to keep can lose their close-on-exec flag
+    // without another program getting them.
+    for fd in keep {
+        if let Err(error) = set_cloexec(*fd, false) {
+            restore(keep);
+            return error;
+        }
+    }
+    let error = exec_keeping(&path, &argv_pointers, &environment_pointers, keep);
+    restore(keep);
+    error
+}
+
+fn restore(keep: &[RawFd]) {
+    for fd in keep {
+        let _ = set_cloexec(*fd, true);
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -227,35 +248,72 @@ fn exec_keeping(
     }
 }
 
-/// No process starts from here on, so the files to keep can lose their close-on-exec flag
-/// without another program getting them.
+/// Every file but those listed closes as the program starts.
 #[cfg(not(target_os = "macos"))]
 fn exec_keeping(
     path: &CString,
     argv: &[*const libc::c_char],
     environment: &[*const libc::c_char],
-    keep: &[RawFd],
+    _keep: &[RawFd],
 ) -> io::Error {
-    for fd in keep {
-        if let Err(error) = set_cloexec(*fd, false) {
-            restore(keep);
-            return error;
-        }
-    }
     unsafe { libc::execve(path.as_ptr(), argv.as_ptr(), environment.as_ptr()) };
-    let error = io::Error::last_os_error();
-    restore(keep);
-    error
-}
-
-#[cfg(not(target_os = "macos"))]
-fn restore(keep: &[RawFd]) {
-    for fd in keep {
-        let _ = set_cloexec(*fd, true);
-    }
+    io::Error::last_os_error()
 }
 
 /// Gives up ownership of `fd` without closing it: it goes to the new program.
 pub fn leave_open(fd: OwnedFd) -> RawFd {
     fd.into_raw_fd()
+}
+
+/// Whether the process `pid` was started with `variable` in its environment, as this server's
+/// agents are with their markers, so that a process that only took a recorded pid isn't touched.
+pub fn started_with(pid: i32, variable: &str) -> bool {
+    let Some(environment) = environment_of(pid) else { return false };
+    let wanted = variable.as_bytes();
+    environment.split(|byte| *byte == 0).any(|entry| entry == wanted)
+}
+
+#[cfg(target_os = "linux")]
+fn environment_of(pid: i32) -> Option<Vec<u8>> {
+    std::fs::read(format!("/proc/{pid}/environ")).ok()
+}
+
+/// The arguments and environment of the process, as the system keeps them: what follows its
+/// arguments is its environment.
+#[cfg(not(target_os = "linux"))]
+fn environment_of(pid: i32) -> Option<Vec<u8>> {
+    let mut size: libc::size_t = 0;
+    let mut name = [libc::CTL_KERN, libc::KERN_ARGMAX];
+    let mut most: libc::c_int = 0;
+    let mut most_size = std::mem::size_of::<libc::c_int>();
+    let asked = unsafe {
+        libc::sysctl(
+            name.as_mut_ptr(),
+            2,
+            (&mut most as *mut libc::c_int).cast(),
+            &mut most_size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if asked != 0 || most <= 0 {
+        return None;
+    }
+    let mut buffer = vec![0u8; most as usize];
+    size += buffer.len();
+    let mut name = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let read =
+        unsafe { libc::sysctl(name.as_mut_ptr(), 3, buffer.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) };
+    if read != 0 {
+        return None;
+    }
+    buffer.truncate(size);
+    Some(buffer)
+}
+
+/// Stops the process group `group` and whatever is in it.
+pub fn stop_group(group: i32, signal: libc::c_int) {
+    if group > 1 {
+        unsafe { libc::killpg(group, signal) };
+    }
 }

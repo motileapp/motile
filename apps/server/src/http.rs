@@ -65,6 +65,7 @@ impl Hold {
 
 /// One listener and its connections.
 pub struct Listener {
+    router: Router,
     port: u16,
     listener_fd: RawFd,
     state: Arc<ListenerState>,
@@ -152,6 +153,7 @@ impl Listener {
     pub async fn serve(router: Router, handed: Option<Handed>) -> io::Result<Arc<Self>> {
         let (listener, detached) = match handed {
             Some(handed) => {
+                crate::cutover::fds::set_cloexec(handed.listener, true)?;
                 let listener = unsafe { std::net::TcpListener::from_raw_fd(handed.listener) };
                 listener.set_nonblocking(true)?;
                 (TcpListener::from_std(listener)?, handed.detached)
@@ -161,8 +163,9 @@ impl Listener {
         let port = listener.local_addr()?.port();
         let listener_fd = listener.as_raw_fd();
         let state = Arc::new(ListenerState::default());
-        let served = Arc::new(Self { port, listener_fd, state: state.clone() });
+        let served = Arc::new(Self { router: router.clone(), port, listener_fd, state: state.clone() });
         for Detached { fd, replay } in detached {
+            crate::cutover::fds::set_cloexec(fd, true)?;
             let stream = unsafe { std::net::TcpStream::from_raw_fd(fd) };
             stream.set_nonblocking(true)?;
             served.connect(TcpStream::from_std(stream)?, router.clone(), replay);
@@ -235,15 +238,14 @@ impl Listener {
         if pending > 0 || detached.len() > MAX_DETACHED {
             return None;
         }
-        let detached = detached
-            .iter()
-            .map(|(fd, replay)| Detached { fd: fd.as_raw_fd(), replay: replay.clone() })
-            .collect();
+        let detached =
+            detached.iter().map(|(fd, replay)| Detached { fd: fd.as_raw_fd(), replay: replay.clone() }).collect();
         Some(Handed { listener: self.listener_fd, port: self.port, detached })
     }
 
     /// Serves again as before: the update was given up.
-    pub fn reopen(self: &Arc<Self>, router: Router) {
+    pub fn reopen(self: &Arc<Self>) {
+        let router = self.router.clone();
         self.state.sealed.store(false, Ordering::SeqCst);
         self.state.fenced.send_replace(false);
         let detached = std::mem::take(&mut *self.state.detached());

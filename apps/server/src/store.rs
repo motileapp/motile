@@ -1109,8 +1109,8 @@ pub(crate) fn tokens_at(row: &rusqlite::Row, first: usize) -> rusqlite::Result<T
 fn migrate(connection: &Connection) -> anyhow::Result<()> {
     let applied = check_version(connection)?;
     for (index, migration) in MIGRATIONS.iter().enumerate().skip(applied) {
-        let migrated =
-            connection.execute_batch(&format!("BEGIN IMMEDIATE; {migration} PRAGMA user_version = {}; COMMIT;", index + 1));
+        let migrated = connection
+            .execute_batch(&format!("BEGIN IMMEDIATE; {migration} PRAGMA user_version = {}; COMMIT;", index + 1));
         if let Err(error) = migrated {
             let _ = connection.execute_batch("ROLLBACK");
             return Err(error.into());

@@ -9,11 +9,15 @@
 //! the server's endpoint, the update can be given up and everything goes on as before.
 
 pub mod fds;
+pub mod freeze;
+pub mod handoff;
 pub mod reaper;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 
 use tokio::sync::watch;
 
@@ -64,7 +68,6 @@ struct Busy {
 
 static BUSY: Mutex<Option<Busy>> = Mutex::new(None);
 static ADMITTED: AtomicUsize = AtomicUsize::new(0);
-static ADMISSIONS: AtomicU64 = AtomicU64::new(0);
 
 fn busy() -> MutexGuard<'static, Option<Busy>> {
     BUSY.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -100,7 +103,8 @@ pub fn work_now(kind: &'static str) -> Work {
 
 /// The kinds of work that run, which the update shows it waits for.
 pub fn working() -> Vec<&'static str> {
-    let mut kinds: Vec<&'static str> = busy().as_ref().map(|busy| busy.kinds.values().copied().collect()).unwrap_or_default();
+    let mut kinds: Vec<&'static str> =
+        busy().as_ref().map(|busy| busy.kinds.values().copied().collect()).unwrap_or_default();
     kinds.sort_unstable();
     kinds.dedup();
     kinds
@@ -123,7 +127,6 @@ pub async fn admit() -> Admitted {
         unfrozen().await;
         ADMITTED.fetch_add(1, Ordering::SeqCst);
         if !frozen() {
-            ADMISSIONS.fetch_add(1, Ordering::SeqCst);
             return Admitted;
         }
         ADMITTED.fetch_sub(1, Ordering::SeqCst);
@@ -133,4 +136,91 @@ pub async fn admit() -> Admitted {
 /// How many requests that change something are being done.
 pub fn admitted() -> usize {
     ADMITTED.load(Ordering::SeqCst)
+}
+
+static LOCK: OnceLock<OwnedFd> = OnceLock::new();
+
+/// Keeps the lock on the data folder for as long as the process runs, and hands it over with it.
+pub fn keep_lock(lock: OwnedFd) {
+    let _ = LOCK.set(lock);
+}
+
+fn lock() -> Option<RawFd> {
+    LOCK.get().map(AsRawFd::as_raw_fd)
+}
+
+/// The setting that names the version that failed to take over, which isn't handed over to again.
+pub const FAILED_TO_TAKE_OVER: &str = "failed_to_take_over";
+
+static DATA: OnceLock<PathBuf> = OnceLock::new();
+
+/// Where the server keeps its data, which the handoff and the copy of the program go in.
+pub fn set_data(folder: &Path) {
+    let _ = DATA.set(folder.to_path_buf());
+}
+
+pub fn data() -> Option<&'static Path> {
+    DATA.get().map(PathBuf::as_path)
+}
+
+/// Copies the program that runs before an update replaces it, for a takeover that fails to go
+/// back to.
+pub fn keep_previous_program(program: &Path) {
+    let Some(data) = data() else { return };
+    let previous = handoff::previous_program(data);
+    let staged = previous.with_extension("new");
+    let copied = std::fs::copy(program, &staged).and_then(|_| std::fs::rename(&staged, &previous));
+    if let Err(error) = copied {
+        let _ = std::fs::remove_file(&staged);
+        tracing::warn!("couldn't keep a copy of the program, so the update won't take over in place: {error}");
+        let _ = std::fs::remove_file(&previous);
+    }
+}
+
+/// Starts the new program in this process's place with what the handoff keeps open. Should that
+/// fail, starts this program again from its copy, which takes everything up as it was.
+pub fn hand_over(prepared: freeze::Prepared, version: &str) -> ! {
+    let freeze::Prepared { file, held: _held, keep, program } = prepared;
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    let told = (handoff::FD_VARIABLE.to_string(), file.as_raw_fd().to_string());
+    let error = fds::exec(&program, &arguments, std::slice::from_ref(&told), &keep);
+    tracing::error!("couldn't start the new program in place: {error}");
+    if let Some(data) = data() {
+        let variables = [told, (handoff::ROLLBACK_VARIABLE.to_string(), version.to_string())];
+        let error = fds::exec(&handoff::previous_program(data), &arguments, &variables, &keep);
+        tracing::error!("couldn't start this program again either: {error}");
+    }
+    std::process::exit(1)
+}
+
+/// What every agent is started with in its environment: a marker of its own, recorded with its
+/// process group, by which a server that starts after this one crashed finds it.
+pub const RUN_VARIABLE: &str = "MOTILE_RUN";
+/// How long the agents a crashed server left get to stop before they are killed.
+const ORPHANS_STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Stops the agents a server before this one left running when it ended without handing them
+/// over, so that none works beside the turn that continues it. Only a process that still has its
+/// marker is touched.
+pub async fn stop_orphans(store: &crate::store::Store) -> anyhow::Result<()> {
+    let runs = store.runs()?;
+    let mut stopped = Vec::new();
+    for run in &runs {
+        let Some(group) = run.process_group else { continue };
+        if fds::started_with(group, &format!("{RUN_VARIABLE}={}", run.id)) {
+            tracing::info!(group, "stopping an agent the server before this one left running");
+            fds::stop_group(group, libc::SIGTERM);
+            stopped.push(group);
+        }
+    }
+    if !stopped.is_empty() {
+        tokio::time::sleep(ORPHANS_STOP_WITHIN).await;
+        for group in stopped {
+            fds::stop_group(group, libc::SIGKILL);
+        }
+    }
+    for run in runs {
+        store.forget_run(&run.id)?;
+    }
+    Ok(())
 }

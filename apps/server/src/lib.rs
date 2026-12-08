@@ -8,6 +8,7 @@ pub mod alerts;
 pub mod backup;
 pub mod computer_use;
 pub mod config;
+pub mod cutover;
 pub mod dialogs;
 pub mod drafts;
 pub mod files;

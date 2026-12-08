@@ -11,11 +11,16 @@ use motile_server::agents::environment::Environment;
 use motile_server::alerts::Alerts;
 use motile_server::backup::Backup;
 use motile_server::config::DataDir;
-use motile_server::hub::{Hub, LIMITS_CHECK, PULL_REQUEST_FRESH, PULL_REQUEST_WATCH, SNOOZE_CHECK};
+use motile_server::cutover::{self, fds, handoff};
+use motile_server::hub::{Folders, Hub, LIMITS_CHECK, PULL_REQUEST_FRESH, PULL_REQUEST_WATCH, SNOOZE_CHECK};
 use motile_server::links::Links;
 use motile_server::serve::{BindOptions, Server, bind};
 use motile_server::store::Store;
+use motile_server::update::Restart;
 use motile_server::{pricing, service, setup, update};
+
+/// How long hanging up may take before the server goes to its new program anyway.
+const ENDPOINT_CLOSES_WITHIN: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Runs coding agents on this machine for the Motile clients.
 #[derive(Parser)]
@@ -68,10 +73,23 @@ enum CliCommand {
     /// Prints the macOS permissions computer use needs, which are the server's when it runs this.
     #[command(hide = true)]
     ComputerUsePermissions,
+    /// Says whether this program can take over from a running server with the handoff it writes,
+    /// read from the input when there is one, and prints its version.
+    #[command(hide = true)]
+    HandoffCheck {
+        /// The version of the handoff the running server writes.
+        #[arg(long)]
+        reads: u32,
+    },
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    // Before any thread starts, so that nothing this process starts is told of the handoff.
+    let told = handoff::told();
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(start(told))
+}
+
+async fn start(told: handoff::Told) -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_ansi(std::io::stdout().is_terminal())
         .with_env_filter(
@@ -90,8 +108,9 @@ async fn main() -> anyhow::Result<()> {
             setup::setup(&DataDir::new(cli.data_dir)?, options).await
         }
         CliCommand::Run { allow_keys, local, port } => {
-            run(&DataDir::new(cli.data_dir)?, allow_keys, BindOptions { local_only: local, port }).await
+            run(&DataDir::new(cli.data_dir)?, allow_keys, BindOptions { local_only: local, port }, told).await
         }
+        CliCommand::HandoffCheck { reads } => handoff_check(&DataDir::new(cli.data_dir)?, reads),
         CliCommand::Status => status(&DataDir::new(cli.data_dir)?).await,
         CliCommand::Logs => service::logs(),
         CliCommand::Uninstall => service::uninstall(),
@@ -103,15 +122,30 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) -> anyhow::Result<()> {
+async fn run(
+    data_dir: &DataDir,
+    allow_keys: Vec<String>,
+    options: BindOptions,
+    told: handoff::Told,
+) -> anyhow::Result<()> {
     if let Some(key) = allow_keys.iter().find(|key| !is_public_key(key)) {
         bail!("{key} isn't a device key.");
     }
-    if service::move_to_user_unit(data_dir.path()) {
+    let taken = told.fd.map(handoff::take).transpose()?;
+    let rolled_back = told.rolled_back_from.is_some();
+    let strays = match &taken {
+        Some((_, handoff)) => strays(handoff),
+        None => Vec::new(),
+    };
+    if taken.is_none() && service::move_to_user_unit(data_dir.path()) {
         // Stopping this unit ends the process; if it is still here, the handover failed.
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         tracing::warn!("the machine's motile.service wasn't stopped, so this server stays on it");
     }
+    let lock = fds::lock_data_dir(data_dir.path(), taken.as_ref().map(|(_, handoff)| handoff.lock))?;
+    cutover::keep_lock(lock);
+    cutover::set_data(data_dir.path());
+    fds::raise_open_files();
     let key = data_dir.device_key()?;
     let account = match data_dir.account() {
         Some(account) => Some(AccountSource {
@@ -135,23 +169,56 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
             None => tracing::warn!("{:?} isn't installed", agent.agent),
         }
     }
-    let store = Store::open(&data_dir.database()).context("The thread database can't be opened.")?;
-    if let Err(error) = store.label_actors() {
-        tracing::error!("couldn't label who took the actions from before: {error:#}");
+    let folders = Folders {
+        media_folder: data_dir.media(),
+        attachments_folder: data_dir.attachments(),
+        worktrees_folder: data_dir.worktrees(),
+        no_project_folder: data_dir.no_project(),
+        computer_use_folder: data_dir.computer_use(),
+    };
+    let (hub, handed) = match taken {
+        Some((file, handoff)) => {
+            let hub = take_over(data_dir, folders, environment, &file, handoff, rolled_back).await;
+            (hub.0, Some(hub.1))
+        }
+        None => {
+            let store = Store::open(&data_dir.database()).context("The thread database can't be opened.")?;
+            if let Err(error) = cutover::stop_orphans(&store).await {
+                tracing::error!("couldn't stop the agents the server before this one left: {error:#}");
+            }
+            if let Err(error) = store.label_actors() {
+                tracing::error!("couldn't label who took the actions from before: {error:#}");
+            }
+            let hub = Hub::new(
+                store,
+                folders.media_folder,
+                folders.attachments_folder,
+                folders.worktrees_folder,
+                folders.no_project_folder,
+                folders.computer_use_folder,
+                environment,
+            )?;
+            (hub, None)
+        }
+    };
+    cutover::reaper::collect(strays);
+    cutover::reaper::start();
+    if let Some(version) = &told.rolled_back_from
+        && let Err(error) = hub.store().set_setting(cutover::FAILED_TO_TAKE_OVER, Some(version))
+    {
+        tracing::error!("couldn't note that the update failed to take over: {error:#}");
     }
-    let hub = Hub::new(
-        store,
-        data_dir.media(),
-        data_dir.attachments(),
-        data_dir.worktrees(),
-        data_dir.no_project(),
-        data_dir.computer_use(),
-        environment,
-    )?;
+    if let Err(error) = hub.store().prune_requests(motile_protocol::now(), true) {
+        tracing::error!("couldn't forget the requests of long ago: {error:#}");
+    }
+    let (mcp, gateway, terminals) = match handed {
+        Some(Handed { mcp, gateway, terminals }) => (mcp, gateway, Some(terminals)),
+        None => (None, None, None),
+    };
     if hub.models().is_empty() {
         hub.refresh_models().await;
     }
-    if let Err(error) = hub.serve_mcp().await {
+    if let Err(error) = hub.serve_mcp(mcp).await {
         tracing::warn!("the agents can't read threads: {error:#}");
     }
     hub.keep_computer_use_running();
@@ -177,7 +244,9 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
         motile_protocol::relay::keep_following(endpoint.clone(), access.watch_relay());
     }
     hub.serve_links(Links::new(key.public(), endpoint.clone(), access.clone()));
-    if let Err(error) = hub.serve_gateway(endpoint.clone(), access.watch_gateway(), data_dir.gateway_accounts()).await {
+    if let Err(error) =
+        hub.serve_gateway(endpoint.clone(), access.watch_gateway(), data_dir.gateway_accounts(), gateway).await
+    {
         tracing::warn!("the agents can't reach your gateway: {error:#}");
     }
     tracing::info!(version = env!("CARGO_PKG_VERSION"), key = key.public(), "serving");
@@ -190,19 +259,90 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     let alerts = Alerts::start(hub.clone(), access.clone(), key.public()).await;
     let voice = motile_server::voice::Voice::new(data_dir.voice());
     let server = Server { hub: hub.clone(), access, alerts, attachments: data_dir.attachments(), backup, voice };
-    // Once the clients can connect, so the agents a restart cut off don't hold up the server.
-    hub.continue_interrupted();
+    match terminals {
+        Some(terminals) => {
+            hub.adopt_terminals(terminals);
+            hub.release().await;
+        }
+        // Once the clients can connect, so the agents a restart cut off don't hold up the server.
+        None => hub.continue_interrupted(),
+    }
     tokio::select! {
         _ = server.run(endpoint.clone()) => {}
         _ = tokio::signal::ctrl_c() => hub.close(false).await,
         _ = terminated() => hub.close(false).await,
-        program = update::restart_requested() => {
+        restart = update::restart_requested() => {
             // Hanging up first tells the clients to dial again, which the new server answers.
-            endpoint.close().await;
-            update::restart(&program)
+            let _ = tokio::time::timeout(ENDPOINT_CLOSES_WITHIN, endpoint.close()).await;
+            match restart {
+                Restart::Program(program) => update::restart(&program),
+                Restart::HandOver(prepared, version) => cutover::hand_over(prepared, &version),
+            }
         }
     }
     endpoint.close().await;
+    Ok(())
+}
+
+/// What the previous program handed over besides the hub, which is taken up once this one serves.
+struct Handed {
+    mcp: Option<motile_server::http::Handed>,
+    gateway: Option<motile_server::http::Handed>,
+    terminals: Vec<(String, String, motile_server::terminal::SessionSnapshot)>,
+}
+
+/// Takes over from the previous program in this process: its database, its threads and its
+/// agents. Until the migrations are committed nothing is read from what it handed over, so a
+/// failure goes back to it, and it takes everything up as it was.
+async fn take_over(
+    data_dir: &DataDir,
+    folders: Folders,
+    environment: Environment,
+    file: &std::fs::File,
+    handoff: handoff::Handoff,
+    rolled_back: bool,
+) -> (std::sync::Arc<Hub>, Handed) {
+    tracing::info!(from = handoff.from, "taking over from the previous program");
+    let back = handoff::Back::to(&handoff, file, rolled_back);
+    let handoff::Handoff { version: _, from: _, previous: _, lock: _, hub: carried, terminals, mcp, gateway } = handoff;
+    let store = match Store::open_taking_over(&data_dir.database()) {
+        Ok(store) => store,
+        Err(error) => back.go(&error),
+    };
+    let hub = match Hub::taking_over(store, folders, environment, &carried) {
+        Ok(hub) => hub,
+        Err(error) => back.go(&error),
+    };
+    if let Err(error) = hub.adopt(carried).await.and_then(|_| hub.store().commit_migrations()) {
+        hub.store().roll_back_migrations();
+        back.go(&error);
+    }
+    (hub, Handed { mcp, gateway, terminals })
+}
+
+/// The children of this process that nothing the previous program handed over waits for, whose
+/// ends are only collected.
+fn strays(handoff: &handoff::Handoff) -> Vec<i32> {
+    let mut carried = Hub::carried_pids(&handoff.hub);
+    carried.extend(handoff.terminals.iter().map(|(_, _, snapshot)| snapshot.shell));
+    fds::children().into_iter().filter(|pid| !carried.contains(pid)).collect()
+}
+
+/// Answers the running server, which asks before it hands itself over to this program.
+fn handoff_check(data_dir: &DataDir, reads: u32) -> anyhow::Result<()> {
+    use std::io::Read;
+    if reads != handoff::VERSION {
+        bail!("This program reads version {} of the handoff, not {reads}.", handoff::VERSION);
+    }
+    if Store::offline_pending(&data_dir.database())? {
+        bail!("This program's database changes have to be made while the server is stopped.");
+    }
+    let mut bytes = Vec::new();
+    std::io::stdin().read_to_end(&mut bytes)?;
+    if !bytes.is_empty() {
+        handoff::read(&bytes)?;
+    }
+    println!("{}", env!("CARGO_PKG_VERSION"));
     Ok(())
 }
 

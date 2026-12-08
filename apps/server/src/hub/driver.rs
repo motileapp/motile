@@ -29,6 +29,8 @@ pub(super) type Exiting = Pin<Box<dyn Future<Output = Exit> + Send>>;
 /// The agent's process: its pipes, and its end.
 pub(super) struct Process {
     pub pid: u32,
+    /// What the process was started with in its environment, under which it is recorded.
+    marker: String,
     stdin: Option<pipe::Sender>,
     stdout: Option<pipe::Receiver>,
     stderr: Option<pipe::Receiver>,
@@ -36,7 +38,7 @@ pub(super) struct Process {
 }
 
 impl Process {
-    pub fn started(mut child: Child) -> io::Result<Self> {
+    pub fn started(mut child: Child, marker: String) -> io::Result<Self> {
         let pid = child.id().unwrap_or_default();
         let stdin = child.stdin.take().map(|stdin| sender(stdin.into_owned_fd()?)).transpose()?;
         let stdout = child.stdout.take().map(|stdout| receiver(stdout.into_owned_fd()?)).transpose()?;
@@ -47,7 +49,7 @@ impl Process {
                 Err(_) => Exit::Signal(0),
             }
         });
-        Ok(Self { pid, stdin, stdout, stderr, exit })
+        Ok(Self { pid, marker, stdin, stdout, stderr, exit })
     }
 
     /// The process the previous program started, with the pipes it handed over.
@@ -64,7 +66,7 @@ impl Process {
             Some(exit) => Box::pin(std::future::ready(exit)),
             None => Box::pin(reaper::exit_of(carried.pid as i32)),
         };
-        Ok(Self { pid: carried.pid, stdin, stdout, stderr, exit })
+        Ok(Self { pid: carried.pid, marker: carried.marker.clone(), stdin, stdout, stderr, exit })
     }
 }
 
@@ -84,7 +86,9 @@ fn receiver(fd: OwnedFd) -> io::Result<pipe::Receiver> {
 pub(super) enum McpWait {
     Ready,
     /// Asking every `MCP_ASK_EVERY` for at most `left_ms` more.
-    Waiting { left_ms: u64 },
+    Waiting {
+        left_ms: u64,
+    },
 }
 
 /// What a driver holds besides its process.
@@ -112,6 +116,7 @@ pub(super) struct Carried {
     pub thread_id: String,
     pub agent: Agent,
     pub pid: u32,
+    pub marker: String,
     pub stdin: Option<RawFd>,
     pub stdout: Option<RawFd>,
     pub stderr: Option<RawFd>,
@@ -170,8 +175,18 @@ impl Driver {
         interrupted: Arc<AtomicBool>,
     ) -> io::Result<Self> {
         let process = Process::adopted(&carried)?;
-        let Carried { state, parser, thread_id: _, agent: _, pid: _, stdin: _, stdout: _, stderr: _, interrupted: _ } =
-            carried;
+        let Carried {
+            state,
+            parser,
+            thread_id: _,
+            agent: _,
+            pid: _,
+            marker: _,
+            stdin: _,
+            stdout: _,
+            stderr: _,
+            interrupted: _,
+        } = carried;
         Ok(Self { thread_id, agent, process, state, lines, parser, interrupted, parked: true })
     }
 }
@@ -188,7 +203,7 @@ impl Hub {
 
     async fn drive(self: Arc<Self>, driver: Driver, mut ordered: mpsc::UnboundedReceiver<Order>) {
         let Driver { thread_id, agent, process, mut state, mut lines, mut parser, interrupted, mut parked } = driver;
-        let Process { pid, mut stdin, mut stdout, mut stderr, mut exit } = process;
+        let Process { pid, marker, mut stdin, mut stdout, mut stderr, mut exit } = process;
         let started = Instant::now() - Duration::from_millis(state.started_ago_ms);
         let mut mcp_deadline = match state.mcp {
             Some(McpWait::Waiting { left_ms }) => Some(Instant::now() + Duration::from_millis(left_ms)),
@@ -208,7 +223,8 @@ impl Hub {
                 mcp_deadline = None;
             }
             let waits_for_mcp = mcp_deadline.is_some();
-            let writes = !parked && stdin.is_some() && (!asking.is_empty() || (!waits_for_mcp && !state.pending.is_empty()));
+            let writes =
+                !parked && stdin.is_some() && (!asking.is_empty() || (!waits_for_mcp && !state.pending.is_empty()));
             let asks = !parked && stdin.is_some() && waits_for_mcp && asking.is_empty();
             tokio::select! {
                 biased;
@@ -242,6 +258,7 @@ impl Hub {
                             thread_id: thread_id.clone(),
                             agent,
                             pid,
+                            marker: marker.clone(),
                             stdin: stdin.as_ref().map(AsRawFd::as_raw_fd),
                             stdout: stdout.as_ref().map(AsRawFd::as_raw_fd),
                             stderr: stderr.as_ref().map(AsRawFd::as_raw_fd),
@@ -346,6 +363,9 @@ impl Hub {
         let finishing = self.finishing();
         self.drivers().remove(&pid);
         drop(ordered);
+        if let Err(error) = self.store.forget_run(&marker) {
+            tracing::warn!(thread_id, "couldn't forget an agent's process: {error:#}");
+        }
         let stderr = String::from_utf8_lossy(&state.stderr).into_owned();
         let code = state.exited.and_then(Exit::code);
         self.finish_turn(&thread_id, pid, code, &stderr, interrupted.load(Ordering::Relaxed)).await;

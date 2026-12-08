@@ -155,7 +155,10 @@ impl Harness {
     /// in `gateway`.
     async fn serve_gateway(&self) {
         let endpoint = self.endpoint.clone().unwrap();
-        self.hub.serve_gateway(endpoint, self.access.watch_gateway(), self.dir.path().join("gateway")).await.unwrap();
+        self.hub
+            .serve_gateway(endpoint, self.access.watch_gateway(), self.dir.path().join("gateway"), None)
+            .await
+            .unwrap();
     }
 
     async fn connect_as(&self, key: &DeviceKey) -> Connection {
@@ -264,7 +267,7 @@ async fn serve(
         environment,
     )
     .unwrap();
-    hub.serve_mcp().await.unwrap();
+    hub.serve_mcp(None).await.unwrap();
     hub.refresh_models().await;
     hub.keep_pull_requests_current(Duration::from_millis(200));
     hub.clean_up_merged_worktrees();
@@ -6687,7 +6690,9 @@ async fn an_agents_request_reaches_the_gateway_as_its_threads_and_streams_back()
     let tunnel = gateway::Tunnel::new(endpoint, key);
     let tokens = Arc::new(mcp::Tokens::default());
     let token = tokens.mint("thread-1");
-    let port = gateway::serve(tunnel.clone(), tokens, "own".to_string(), std::sync::Weak::new()).await.unwrap();
+    let listener =
+        gateway::serve(tunnel.clone(), tokens, "own".to_string(), std::sync::Weak::new(), None).await.unwrap();
+    let port = listener.port();
 
     motile_protocol::tls::install();
     let client = reqwest::Client::new();

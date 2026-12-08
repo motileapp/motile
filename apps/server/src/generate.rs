@@ -47,6 +47,7 @@ impl Writer {
 
 /// The writer's answer to the prompt, in the shape of the JSON schema.
 pub async fn ask(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
+    let _work = crate::cutover::work("writing a title or a message").await;
     match writer.agent {
         Agent::Claude => ask_claude(writer, prompt, schema).await,
         Agent::Codex => ask_codex(writer, prompt, schema).await,

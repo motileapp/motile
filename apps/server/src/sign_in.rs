@@ -37,6 +37,8 @@ struct Running {
     environment: Environment,
     /// The account's folder, as the account was when it started.
     folder: String,
+    /// An update in place waits for the sign-in, whose CLI it can't carry.
+    _work: crate::cutover::Work,
 }
 
 /// The page a sign-in links to, and the code to enter there when the agent has one.
@@ -57,6 +59,7 @@ impl SignIns {
     ) -> anyhow::Result<Started> {
         let name = crate::agent_accounts::agent_name(agent);
         let executable = environment.executable(agent).with_context(|| format!("{name} isn't installed."))?;
+        let work = crate::cutover::work("a sign-in").await;
         let arguments = match agent {
             Agent::Claude => ["auth", "login"],
             Agent::Codex => ["login", "--device-auth"],
@@ -104,7 +107,7 @@ impl SignIns {
         .with_context(|| format!("{name} didn't give a page to sign in on."))?;
         let (url, code) = shown;
         let id = uuid::Uuid::new_v4().to_string();
-        let running = Running { agent, child, stdin, said, environment, folder };
+        let running = Running { agent, child, stdin, said, environment, folder, _work: work };
         self.running.lock().await.insert(id.clone(), running);
         let sign_ins = self.clone();
         let waiting = id.clone();

@@ -30,13 +30,38 @@ const ALERTS_BUFFER: usize = 256;
 const DEEPEST_PARENT: usize = 32;
 
 pub struct Alerts {
-    sender: broadcast::Sender<Alert>,
+    sent: Arc<Sent>,
+}
+
+/// The alerts sent, numbered, with the last of them for the clients that come back after missing
+/// some, as they do across an update.
+struct Sent {
+    sender: broadcast::Sender<(u64, Alert)>,
+    recent: std::sync::Mutex<std::collections::VecDeque<(u64, Alert)>>,
+    last: std::sync::atomic::AtomicU64,
+}
+
+impl Sent {
+    fn send(&self, alert: Alert) {
+        let mut recent = self.recent.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Numbered from the time, so that the next program's follow this one's.
+        let from_time = (now() * 1000.0) as u64 * 1000;
+        let last = self.last.load(std::sync::atomic::Ordering::SeqCst);
+        let id = from_time.max(last + 1);
+        self.last.store(id, std::sync::atomic::Ordering::SeqCst);
+        recent.push_back((id, alert.clone()));
+        if recent.len() > ALERTS_BUFFER {
+            recent.pop_front();
+        }
+        let _ = self.sender.send((id, alert));
+    }
 }
 
 impl Alerts {
     /// Follows the hub's threads from now on. `server_id` is the server's device key.
     pub async fn start(hub: Arc<Hub>, access: Arc<Access>, server_id: String) -> Arc<Self> {
         let (sender, _) = broadcast::channel(ALERTS_BUFFER);
+        let sent = Arc::new(Sent { sender, recent: Default::default(), last: Default::default() });
         let pushes = access.auth().is_some().then(|| Pusher::start(access.clone()));
         let subscription = hub.subscribe().await;
         let (releases, released) = mpsc::unbounded_channel();
@@ -44,7 +69,7 @@ impl Alerts {
             hub,
             server_id,
             access,
-            alerts: sender.clone(),
+            alerts: sent.clone(),
             pushes,
             threads: HashMap::new(),
             projects: HashMap::new(),
@@ -55,11 +80,17 @@ impl Alerts {
             held: false,
         };
         tokio::spawn(watcher.run(subscription.first, subscription.updates, released));
-        Arc::new(Self { sender })
+        Arc::new(Self { sent })
     }
 
-    pub fn watch(&self) -> broadcast::Receiver<Alert> {
-        self.sender.subscribe()
+    /// The alerts sent after `after` that are still kept, and those to come.
+    pub fn watch(&self, after: Option<u64>) -> (Vec<(u64, Alert)>, broadcast::Receiver<(u64, Alert)>) {
+        let recent = self.sent.recent.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let missed = match after {
+            Some(after) => recent.iter().filter(|(id, _)| *id > after).cloned().collect(),
+            None => Vec::new(),
+        };
+        (missed, self.sent.sender.subscribe())
     }
 }
 
@@ -85,7 +116,7 @@ struct Watcher {
     hub: Arc<Hub>,
     server_id: String,
     access: Arc<Access>,
-    alerts: broadcast::Sender<Alert>,
+    alerts: Arc<Sent>,
     pushes: Option<mpsc::UnboundedSender<Push>>,
     threads: HashMap<String, Watched>,
     /// The projects' names, by id.
@@ -251,7 +282,7 @@ impl Watcher {
             detail,
         };
         let alert = Alert::new(new, uuid::Uuid::new_v4().to_string(), now());
-        let _ = self.alerts.send(alert.clone());
+        self.alerts.send(alert.clone());
         if let Some(pushes) = &self.pushes {
             let _ = pushes.send(Push::Alert(alert));
         }
