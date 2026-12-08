@@ -59,9 +59,7 @@ fun VoicePage() {
         }
     }
     var cue by remember { mutableStateOf(dictation.settings.correctionCue) }
-    val project = store.composerProject?.takeIf { !it.noProject }
     LaunchedEffect(Unit) { dictation.readGoogleStatus() }
-    LaunchedEffect(project?.id) { project?.let(dictation::readWords) }
     DisposableEffect(Unit) { onDispose { dictation.endTests() } }
     SettingsList(target = store.settingsTarget, reached = { store.settingsTarget = null }) {
         target(dictation)
@@ -160,21 +158,14 @@ private fun SettingsGroups.language(dictation: DictationModel) {
 
 private fun SettingsGroups.dictionary(store: AppStore, navigator: SettingsNavigator) {
     val dictation = store.dictation
-    val project = store.composerProject?.takeIf { !it.noProject }
     group(
         "voice-dictionary", header = "Dictionary",
-        footer = "Words dictation gets wrong, and what it writes instead. Up to ${VoiceWord.LIMIT} in all; a project’s win, and its server keeps them for all your devices.",
+        footer = "Words dictation gets wrong, spelled the way you want them. Each project has its own in Settings → Projects.",
     ) {
         row {
             SettingsLink({ navigator.push(SettingsRoute.VoiceWords(null)) }) {
-                RowText("Personal", Modifier.weight(1f), maxLines = 1)
+                RowText("Words", Modifier.weight(1f), maxLines = 1)
                 RowText("${dictation.settings.words.size}", color = LocalPalette.current.mutedForeground)
-            }
-        }
-        if (project != null) row {
-            SettingsLink({ navigator.push(SettingsRoute.VoiceWords(project.id)) }) {
-                RowText(project.name, Modifier.weight(1f), maxLines = 1)
-                RowText("${dictation.words(project).size}", color = LocalPalette.current.mutedForeground)
             }
         }
     }
@@ -416,25 +407,34 @@ internal fun VoiceProviderPage(server: String, provider: String) {
     }
 }
 
-/** The personal dictionary, or a project's: its words with what is written instead of them, to add, change and remove. */
+/** The personal dictionary, or a project's: its words with what dictation hears them as, to add, change and remove. */
 @Composable
 internal fun VoiceWordsPage(projectID: String?) {
     val store = LocalStore.current
     val dictation = store.dictation
     val project = projectID?.let(store::project)
     val words = if (project != null) dictation.words(project) else dictation.settings.words
-    val others = if (project != null) dictation.settings.words.size else store.composerProject?.let(dictation::words)?.size ?: 0
+    val others = if (project != null) dictation.settings.words.size else 0
     val room = VoiceWord.room(words.size, others)
     var term by remember { mutableStateOf("") }
     var aliases by remember { mutableStateOf("") }
     val save = { changed: List<VoiceWord> -> if (project != null) dictation.setWords(changed, project) else dictation.setWords(changed) }
     val replaces = words.any { it.term.equals(term.trim(), ignoreCase = true) }
     LaunchedEffect(project?.id) { project?.let(dictation::readWords) }
-    SettingsScreen(project?.name ?: "Personal Dictionary") {
+    val footer = listOfNotNull(
+        "Dictation writes Motile wherever it hears motel or mo tile.",
+        "Used in this project’s threads, with yours. Where both have a word, this one wins.".takeIf { project != null },
+        "Full: ${VoiceWord.LIMIT} words at most, yours and a project’s together.".takeIf { room == 0 },
+    ).joinToString(" ")
+    SettingsScreen(if (project == null) "Dictionary" else "Dictation Dictionary") {
         SettingsList {
-            group("add", header = if (replaces) "Change a Word" else "Add a Word", footer = "$room more fit, personal and project words together.") {
-                row { SettingsField("The word, as “Motile”", term, { term = it }) }
-                row { SettingsField("What is written instead, with commas between", aliases, { aliases = it }) }
+            group("term", header = "Correct Spelling") {
+                row { SettingsField("Motile", term, { term = it }) }
+            }
+            group("aliases", header = "Heard As", footer = footer) {
+                row { SettingsField("motel, mo tile", aliases, { aliases = it }) }
+            }
+            group("add") {
                 row {
                     SettingsButton(if (replaces) "Change" else "Add", enabled = term.isNotBlank() && (room > 0 || replaces)) {
                         save(VoiceWord.replacing(words, VoiceWord(term.trim(), VoiceWord.aliases(aliases))))
@@ -449,7 +449,7 @@ internal fun VoiceWordsPage(projectID: String?) {
                         term = word.term
                         aliases = word.aliases.joinToString(", ")
                     }) {
-                        SettingsItem(word.term, word.aliases.joinToString(", ").ifEmpty { null })
+                        SettingsItem(word.term, word.aliases.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = "Heard as "))
                         ActionButton(icon = Symbol.Trash2, help = "Remove", size = ControlSize.Small) { save(words - word) }
                     }
                 }

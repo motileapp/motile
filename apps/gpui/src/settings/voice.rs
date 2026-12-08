@@ -9,16 +9,22 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde_json::json;
 
+use super::account_sheet::field;
 use super::agent_gateway::{large, outline};
 use super::layout::{Cut, GROUP_GAP, footed_label, group, label, more, note, row, switch_row};
+use super::page::SettingsPage;
 use crate::composer::dictation::{Wave, wave};
 use crate::dictation::MICROPHONES;
+use crate::models::Project;
 use crate::store::Store;
 use crate::store::settings::SettingsSection;
 use crate::store::voice::{Compute, MicTest, Model, ModelStatus, ModelTest, ShortcutMode, Target, Word, provider_name};
 use crate::theme::{ControlSize, Surface, TextSize, colors};
 use crate::ui::menu::Menu;
-use crate::ui::{ActionButton, ActionMenu, Chip, InputField, Segmented, Switch, divider_on, tabular_numbers};
+use crate::ui::modal::modal;
+use crate::ui::{
+    ActionButton, ActionMenu, Chip, InputField, Segmented, Switch, card_default, divider_on, tabular_numbers,
+};
 
 /// The languages the voice can be set to, by their BCP 47 tags, after Auto.
 const LANGUAGES: [(&str, &str); 30] = [
@@ -75,6 +81,9 @@ fn word_of(term: &str, aliases: &str) -> Option<Word> {
     Some(Word { term: term.to_string(), aliases })
 }
 
+const WORD_EXAMPLE: &str = "Dictation writes Motile wherever it hears motel or mo tile.";
+const FULL: &str = "Full: 100 words at most, yours and a project’s together.";
+
 /// The fields that add a word to one of the dictionaries.
 struct WordFields {
     term: Entity<InputState>,
@@ -82,10 +91,10 @@ struct WordFields {
 }
 
 impl WordFields {
-    fn new(window: &mut Window, cx: &mut Context<VoicePage>) -> Self {
+    fn new(window: &mut Window, cx: &mut App) -> Self {
         Self {
-            term: cx.new(|cx| InputState::new(window, cx).placeholder("Term")),
-            aliases: cx.new(|cx| InputState::new(window, cx).placeholder("Written instead, split by commas")),
+            term: cx.new(|cx| InputState::new(window, cx).placeholder("Correct spelling (Motile)")),
+            aliases: cx.new(|cx| InputState::new(window, cx).placeholder("Heard as (motel, mo tile)")),
         }
     }
 
@@ -107,9 +116,6 @@ pub struct VoicePage {
     existing: Entity<InputState>,
     cue: Entity<InputState>,
     personal: WordFields,
-    project_words: WordFields,
-    /// The project whose dictionary shows, by its server and id.
-    project: Option<(String, String)>,
     /// The key fields of each server's providers.
     keys: HashMap<(String, String), Entity<InputState>>,
     _subscriptions: Vec<Subscription>,
@@ -145,8 +151,6 @@ impl VoicePage {
             existing,
             cue,
             personal: WordFields::new(window, cx),
-            project_words: WordFields::new(window, cx),
-            project: None,
             keys: HashMap::new(),
             _subscriptions: subscriptions,
         }
@@ -599,66 +603,9 @@ impl VoicePage {
         group("voice-recognition", "Recognition", None, true, rows, cx)
     }
 
-    /// The words of a dictionary, each with the way to take it out, and the fields that add one.
-    fn word_rows(
-        &self,
-        id: &'static str,
-        words: &[Word],
-        fields: &WordFields,
-        left: usize,
-        save: impl Fn(Vec<Word>, &mut App) + Clone + 'static,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let mut rows = Vec::new();
-        for (index, word) in words.iter().enumerate() {
-            let description = (!word.aliases.is_empty()).then(|| word.aliases.join(", "));
-            let (all, save) = (words.to_vec(), save.clone());
-            let remove = ActionButton::icon((id, index), "x", "Remove")
-                .size(ControlSize::Large)
-                .surface(Surface::Card)
-                .on_click(move |_, _, cx| {
-                    let mut kept = all.clone();
-                    kept.remove(index);
-                    save(kept, cx);
-                });
-            rows.push(
-                row(vec![label(word.term.clone(), description, None, Cut::Wraps, cx)], vec![remove.into_any_element()])
-                    .into_any_element(),
-            );
-            rows.push(divider_on(Surface::Card, cx).into_any_element());
-        }
-        let fields_row = div()
-            .flex_1()
-            .flex()
-            .gap(px(8.))
-            .child(
-                div().w(px(160.)).child(InputField::new(&fields.term).size(ControlSize::Large).surface(Surface::Card)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(InputField::new(&fields.aliases).size(ControlSize::Large).surface(Surface::Card)),
-            );
-        let (all, term, aliases) = (words.to_vec(), fields.term.clone(), fields.aliases.clone());
-        let add = large((id, usize::MAX), "Add").disabled(left == 0).on_click(move |_, window, cx| {
-            let fields = WordFields { term: term.clone(), aliases: aliases.clone() };
-            let Some(word) = fields.take(window, cx) else { return };
-            let mut words = all.clone();
-            words.retain(|known| !known.term.eq_ignore_ascii_case(&word.term));
-            words.push(word);
-            save(words, cx);
-        });
-        rows.push(row(vec![fields_row.into_any_element()], vec![add.into_any_element()]).into_any_element());
-        rows
-    }
-
-    fn dictionaries(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn dictionary(&self, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
-        let project = self.project.clone().filter(|(server, id)| {
-            store.projects.iter().any(|project| &project.server_id == server && &project.id == id)
-        });
-        let left = store.voice.words_left(project.as_ref());
+        let left = store.voice.words_left(None);
         let words = store.voice.settings.words.clone();
         let saving = self.store.clone();
         let save = move |words: Vec<Word>, cx: &mut App| {
@@ -667,66 +614,14 @@ impl VoicePage {
                 cx.notify();
             })
         };
-        let caption = format!(
-            "Words dictation gets wrong: the term, and what it writes instead. Up to 100 in all; a project’s win over yours. {left} left."
+        let mut caption = format!(
+            "Words dictation gets wrong, spelled the way you want them. {WORD_EXAMPLE} Each project has its own in Settings → Projects."
         );
-        let rows = self.word_rows("voice-word", &words, &self.personal, left, save, cx);
-        let mut groups = vec![group("voice-dictionary", "Dictionary", Some(&caption), true, rows, cx)];
-        let projects: Vec<(String, String, String)> = self
-            .store
-            .read(cx)
-            .projects
-            .iter()
-            .filter(|project| !project.no_project)
-            .map(|project| (project.server_id.clone(), project.id.clone(), project.name.clone()))
-            .collect();
-        if projects.is_empty() {
-            return groups;
+        if left == 0 {
+            caption = format!("{caption} {FULL}");
         }
-        let page = cx.weak_entity();
-        let chosen_name = project
-            .as_ref()
-            .and_then(|(server, id)| projects.iter().find(|(s, p, _)| s == server && p == id))
-            .map_or("Choose a Project".to_string(), |(_, _, name)| name.clone());
-        let chosen = project.clone();
-        let store = self.store.clone();
-        let picker = ActionMenu::new("voice-project", chosen_name, move |_, _| {
-            projects.iter().fold(Menu::new(), |menu, (server, id, name)| {
-                let (page, store, key) = (page.clone(), store.clone(), (server.clone(), id.clone()));
-                menu.checked(chosen.as_ref() == Some(&key), name.clone(), move |_, cx| {
-                    let (server, project) = key.clone();
-                    store.update(cx, |store, _| store.fetch_project_words(&server, &project));
-                    let _ = page.update(cx, |page, cx| {
-                        page.project = Some((server, project));
-                        cx.notify();
-                    });
-                })
-            })
-        })
-        .button(outline);
-        let leading = label(
-            "Project",
-            Some("Kept on the project’s server, for every device. Its words win over yours.".into()),
-            None,
-            Cut::Wraps,
-            cx,
-        );
-        let mut rows = vec![row(vec![leading], vec![picker.into_any_element()]).into_any_element()];
-        if let Some((server, id)) = project {
-            rows.push(divider_on(Surface::Card, cx).into_any_element());
-            let words =
-                self.store.read(cx).voice.project_words.get(&(server.clone(), id.clone())).cloned().unwrap_or_default();
-            let saving = self.store.clone();
-            let save = move |words: Vec<Word>, cx: &mut App| {
-                saving.update(cx, |store, cx| {
-                    store.set_project_words(&server, &id, words);
-                    cx.notify();
-                })
-            };
-            rows.extend(self.word_rows("voice-project-word", &words, &self.project_words, left, save, cx));
-        }
-        groups.push(group("voice-project-dictionary", "Project Dictionary", None, true, rows, cx));
-        groups
+        let rows = word_rows("voice-word", &words, &self.personal, left, save, cx);
+        group("voice-dictionary", "Dictionary", Some(&caption), true, rows, cx)
     }
 
     /// What is done with what was heard before it goes into the draft.
@@ -952,10 +847,147 @@ impl Render for VoicePage {
         groups.extend(self.models(cx));
         groups.extend(self.providers(window, cx));
         groups.push(self.recognition(cx));
-        groups.extend(self.dictionaries(cx));
+        groups.push(self.dictionary(cx));
         groups.push(self.cleanup(cx));
         groups.push(self.shortcut(cx));
         groups.push(self.microphones(window, cx));
         div().flex().flex_col().gap(px(GROUP_GAP)).children(groups)
+    }
+}
+
+/// The words of a dictionary, each with the way to take it out, and the fields that add one.
+fn word_rows(
+    id: &'static str,
+    words: &[Word],
+    fields: &WordFields,
+    left: usize,
+    save: impl Fn(Vec<Word>, &mut App) + Clone + 'static,
+    cx: &App,
+) -> Vec<AnyElement> {
+    let mut rows = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        let description = (!word.aliases.is_empty()).then(|| format!("Heard as {}", word.aliases.join(", ")));
+        let (all, save) = (words.to_vec(), save.clone());
+        let remove = ActionButton::icon((id, index), "x", "Remove")
+            .size(ControlSize::Large)
+            .surface(Surface::Card)
+            .on_click(move |_, _, cx| {
+                let mut kept = all.clone();
+                kept.remove(index);
+                save(kept, cx);
+            });
+        rows.push(
+            row(vec![label(word.term.clone(), description, None, Cut::Wraps, cx)], vec![remove.into_any_element()])
+                .into_any_element(),
+        );
+        rows.push(divider_on(Surface::Card, cx).into_any_element());
+    }
+    let term_field = field(
+        "Correct spelling",
+        None,
+        InputField::new(&fields.term).size(ControlSize::Large).surface(Surface::Card),
+        cx,
+    );
+    let aliases_field =
+        field("Heard as", None, InputField::new(&fields.aliases).size(ControlSize::Large).surface(Surface::Card), cx);
+    let (all, term, aliases) = (words.to_vec(), fields.term.clone(), fields.aliases.clone());
+    let add = large((id, usize::MAX), "Add").disabled(left == 0).on_click(move |_, window, cx| {
+        let fields = WordFields { term: term.clone(), aliases: aliases.clone() };
+        let Some(word) = fields.take(window, cx) else { return };
+        let mut words = all.clone();
+        words.retain(|known| !known.term.eq_ignore_ascii_case(&word.term));
+        words.push(word);
+        save(words, cx);
+    });
+    let fields_row = div()
+        .flex_1()
+        .flex()
+        .items_end()
+        .gap(px(8.))
+        .py(px(10.))
+        .child(term_field.w(px(200.)))
+        .child(aliases_field.flex_1().min_w_0())
+        .child(add);
+    rows.push(row(vec![fields_row.into_any_element()], vec![]).into_any_element());
+    rows
+}
+
+/// A project's dictionary, from its menu in Settings → Projects.
+pub struct ProjectWordsSheet {
+    store: Entity<Store>,
+    page: WeakEntity<SettingsPage>,
+    project: Project,
+    fields: WordFields,
+    /// It has closed and fades out.
+    pub leaving: bool,
+    _subscription: Subscription,
+}
+
+impl ProjectWordsSheet {
+    pub fn new(
+        store: Entity<Store>,
+        page: WeakEntity<SettingsPage>,
+        project: Project,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        store.update(cx, |store, _| store.fetch_project_words(&project.server_id, &project.id));
+        let subscription = cx.observe(&store, |_, _, cx| cx.notify());
+        Self { store, page, project, fields: WordFields::new(window, cx), leaving: false, _subscription: subscription }
+    }
+
+    fn close(&self, cx: &mut App) {
+        let _ = self.page.update(cx, |page, cx| page.close_project_words(cx));
+    }
+}
+
+impl Render for ProjectWordsSheet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = colors(cx);
+        let key = (self.project.server_id.clone(), self.project.id.clone());
+        let voice = &self.store.read(cx).voice;
+        let words = voice.project_words.get(&key).cloned().unwrap_or_default();
+        let left = voice.words_left(Some(&key));
+        let saving = self.store.clone();
+        let save = move |words: Vec<Word>, cx: &mut App| {
+            saving.update(cx, |store, cx| {
+                store.set_project_words(&key.0, &key.1, words);
+                cx.notify();
+            })
+        };
+        let mut caption = format!(
+            "Used in this project’s threads, with yours. Where both have a word, this one wins. {WORD_EXAMPLE}"
+        );
+        if left == 0 {
+            caption = format!("{caption} {FULL}");
+        }
+        let rows = word_rows("project-word", &words, &self.fields, left, save, cx);
+        let content = div()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .text_color(c.foreground)
+            .child(
+                div()
+                    .text_size(TextSize::Lg)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("Dictation Dictionary for {}", self.project.name)),
+            )
+            .child(div().text_size(TextSize::Xxs).text_color(c.muted_foreground).child(caption))
+            .child(card_default(div().flex().flex_col(), cx).children(rows))
+            .child(
+                div().flex().justify_end().child(
+                    ActionButton::new("project-words-done", "Done")
+                        .primary()
+                        .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                ),
+            );
+        let close = cx.entity().downgrade();
+        modal("project-words", div().id("project-words-scroll").overflow_y_scroll().child(content), move |_, cx| {
+            close.update(cx, |this, cx| this.close(cx)).ok();
+        })
+        .width(560.)
+        .leaving(self.leaving)
     }
 }
