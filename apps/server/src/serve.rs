@@ -27,6 +27,7 @@ use crate::alerts::Alerts;
 use crate::backup::Backup;
 use crate::hub::{GitRun, Hub, ListSubscription, NewMessage, ThreadSubscription};
 use crate::media::MediaStore;
+use crate::store::Reserved;
 use crate::{files, history, linear, ricrac, stats, ui_tools, update};
 
 const NOT_LINKED: u32 = 403;
@@ -37,6 +38,11 @@ const RESTART_AFTER: Duration = Duration::from_millis(500);
 const IDLE_CHECK: Duration = Duration::from_secs(2);
 /// A long transcript is sent in pieces so the client can show the first ones while the rest travel.
 const ITEMS_PER_MESSAGE: usize = 200;
+/// What a request sent again is answered with once its reply is no longer kept.
+const EXPIRED: &str = "This was sent a while ago and its answer is no longer kept. Check the thread to see whether it was done.";
+/// How long a request sent again waits for the one that runs with its id.
+const ONCE_WAITS: Duration = Duration::from_secs(120);
+const ONCE_POLL: Duration = Duration::from_millis(100);
 /// A request that takes longer than this to answer is logged.
 const SLOW_REQUEST: Duration = Duration::from_secs(10);
 
@@ -192,6 +198,17 @@ impl Server {
 
     async fn handle_stream(self, caller: &Caller, mut send: SendStream, mut recv: RecvStream) -> anyhow::Result<()> {
         let request: Request = read_frame(&mut recv).await?.context("The stream ended before a request.")?;
+        let (request, once) = match request {
+            Request::Once { id, acked, request } => match self.reserve(caller, &id, acked, &request).await {
+                Ok(()) => (*request, Some(id)),
+                Err(reply) => {
+                    write_frame(&mut send, &reply).await?;
+                    send.finish()?;
+                    return Ok(());
+                }
+            },
+            request => (request, None),
+        };
         let hub = &self.hub;
         let (kind, asked) = (kind_of(&request), Instant::now());
         let mut uses = activity::uses(&request);
@@ -595,10 +612,80 @@ impl Server {
         if asked.elapsed() > SLOW_REQUEST {
             tracing::warn!(kind, took_ms = asked.elapsed().as_millis() as u64, "answered a request slowly");
         }
+        if let Some(id) = once {
+            let (store, device, kept) = (hub.store_arc(), caller.device.clone(), serde_json::to_string(&reply)?);
+            let finished = tokio::task::spawn_blocking(move || store.finish_request(&device, &id, &kept)).await?;
+            if let Err(error) = finished {
+                tracing::error!("couldn't keep a request's reply: {error:#}");
+            }
+        }
         write_frame(&mut send, &reply).await?;
         send.finish()?;
         Ok(())
     }
+}
+
+impl Server {
+    /// Takes the id of a request sent once, or answers with what became of it.
+    async fn reserve(&self, caller: &Caller, id: &str, mut acked: Vec<String>, request: &Request) -> Result<(), Message> {
+        if !answers_once(request) {
+            return Err(Message::Error { message: "This request can't be sent once.".to_string() });
+        }
+        let (store, device) = (self.hub.store_arc(), caller.device.clone());
+        let id = id.to_string();
+        let mut waited = Duration::ZERO;
+        loop {
+            let (store, device, id, acked) = (store.clone(), device.clone(), id.clone(), std::mem::take(&mut acked));
+            let reserved = tokio::task::spawn_blocking(move || {
+                if !acked.is_empty() {
+                    store.acknowledge_requests(&device, &acked)?;
+                }
+                store.reserve_request(&device, &id, now())
+            })
+            .await;
+            let reserved = match reserved {
+                Ok(Ok(reserved)) => reserved,
+                Ok(Err(error)) => return Err(Message::Error { message: format!("The request couldn't be kept: {error}") }),
+                Err(error) => return Err(Message::Error { message: error.to_string() }),
+            };
+            match reserved {
+                Reserved::New => return Ok(()),
+                Reserved::Done(Some(reply)) => {
+                    return Err(serde_json::from_str(&reply).unwrap_or(Message::Ok));
+                }
+                Reserved::Done(None) => return Err(Message::Error { message: EXPIRED.to_string() }),
+                Reserved::Running if waited >= ONCE_WAITS => {
+                    return Err(Message::Error { message: EXPIRED.to_string() });
+                }
+                Reserved::Running => {
+                    tokio::time::sleep(ONCE_POLL).await;
+                    waited += ONCE_POLL;
+                }
+            }
+        }
+    }
+}
+
+/// A request sent once must have one reply, which the server keeps.
+fn answers_once(request: &Request) -> bool {
+    !matches!(
+        request,
+        Request::Once { .. }
+            | Request::Subscribe
+            | Request::Open { .. }
+            | Request::WatchStats
+            | Request::WatchAlerts { .. }
+            | Request::WatchVoice
+            | Request::Voice { .. }
+            | Request::WatchScreen { .. }
+            | Request::OpenTerminal { .. }
+            | Request::UpdateServer { .. }
+            | Request::GitRun { .. }
+            | Request::Media { .. }
+            | Request::ReadFile { .. }
+            | Request::OpenCopy { .. }
+            | Request::Upload { .. }
+    )
 }
 
 /// Answers one request of another server of the account.

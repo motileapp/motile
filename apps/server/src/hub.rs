@@ -883,6 +883,10 @@ impl Hub {
         projects.into_iter().map(|project| (project.id, project.name)).collect()
     }
 
+    pub fn store_arc(&self) -> Arc<Store> {
+        self.store.clone()
+    }
+
     pub fn store(&self) -> &Store {
         &self.store
     }
