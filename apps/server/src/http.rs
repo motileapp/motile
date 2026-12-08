@@ -343,14 +343,15 @@ impl Drop for Tee {
 impl AsyncRead for Tee {
     fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
         let this = &mut *self;
+        // A connection taken over waits too, with the request it was in, until the listener reopens.
+        if this.shared.reading_stops() {
+            return Poll::Pending;
+        }
         if this.replayed < this.replay.len() {
             let given = (this.replay.len() - this.replayed).min(buf.remaining());
             buf.put_slice(&this.replay[this.replayed..this.replayed + given]);
             this.replayed += given;
             return Poll::Ready(Ok(()));
-        }
-        if this.shared.reading_stops() {
-            return Poll::Pending;
         }
         let before = buf.filled().len();
         let read = Pin::new(&mut this.stream).poll_read(cx, buf);
