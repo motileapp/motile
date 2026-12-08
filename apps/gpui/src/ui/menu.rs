@@ -14,10 +14,9 @@ use crate::ui::navigator::{NavItem, NavKey, NavMode, NavOutcome, Navigator};
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// The image in front of an item: a symbol, or an image file on this device.
+/// The image in front of an item.
 pub enum MenuIcon {
     Symbol(SharedString),
-    File(SharedString),
 }
 
 enum Entry {
@@ -872,12 +871,8 @@ fn card(
                 .when(!*enabled, |row| row.opacity(c.opacity(Opacity::Disabled)))
                 .when(any_checked, |row| row.child(check_column(*checked)))
                 .when_some(icon.as_ref(), |row, icon| {
-                    row.child(div().flex_shrink_0().flex().items_center().child(match icon {
-                        MenuIcon::Symbol(name) => icons::symbol(name, IconSize::Sm).into_any_element(),
-                        MenuIcon::File(path) => {
-                            crate::ui::logos::icon_file(path.to_string(), IconSize::Sm, "folder", cx)
-                        }
-                    }))
+                    let MenuIcon::Symbol(name) = icon;
+                    row.child(div().flex_shrink_0().flex().items_center().child(icons::symbol(name, IconSize::Sm)))
                 })
                 .child(words)
                 .when_some(tooltip.clone(), |row, tooltip| row.tooltip(crate::ui::tooltip(tooltip)))

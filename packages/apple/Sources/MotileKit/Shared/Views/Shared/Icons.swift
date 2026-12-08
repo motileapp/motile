@@ -205,18 +205,6 @@ final class ImageFiles: @unchecked Sendable {
         image.withTintColor(color, renderingMode: .alwaysOriginal)
         #endif
     }
-
-    static func sized(_ image: PlatformImage, _ side: CGFloat) -> PlatformImage {
-        #if os(macOS)
-        guard let copy = image.copy() as? NSImage else { return image }
-        copy.size = NSSize(width: side, height: side)
-        return copy
-        #else
-        let size = CGSize(width: side, height: side)
-        let drawn = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
-        return drawn.withRenderingMode(image.renderingMode)
-        #endif
-    }
 }
 
 /// A project's icon, or a folder when it has none.
@@ -376,11 +364,6 @@ struct PullRequestLabel: View {
 }
 
 extension Project {
-    /// The icon at the size a menu shows images, if it has been read already.
-    var menuIcon: PlatformImage? {
-        ImageFiles.shared.cached(iconPath).map { ImageFiles.sized($0, 16) }
-    }
-
     /// The symbol a menu shows for it when it has no icon.
     var menuSymbol: Symbol { noProject ? .messageSquareDashed : .folder }
 }

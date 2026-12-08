@@ -286,7 +286,7 @@ impl CommandPanel {
         let mut narrows = true;
         let section = |title: &str, items: Vec<Item>| Section { title: title.to_string(), items };
         let sections = match self.page() {
-            PanelPage::Projects => {
+            PanelPage::Projects | PanelPage::DraftProject => {
                 let mut items = self.project_items(cx);
                 items.push(self.add_project());
                 vec![section("Without a Project", self.no_project_items(cx)), section("Projects", items)]
@@ -388,7 +388,8 @@ impl CommandPanel {
     }
 
     fn project_items(&self, cx: &App) -> Vec<Item> {
-        let on_projects = self.page() == PanelPage::Projects;
+        let on_projects = matches!(self.page(), PanelPage::Projects | PanelPage::DraftProject);
+        let pick = self.pick_project();
         self.projects(cx)
             .into_iter()
             .enumerate()
@@ -403,16 +404,23 @@ impl CommandPanel {
                     project.name.clone(),
                     format!("{servers} {location}"),
                     ItemIcon::Project(Box::new(Some(project))),
-                    move |this, _, cx| {
-                        let id = Some(id.clone());
-                        this.store.update(cx, |store, cx| store.start_new_thread(id, cx));
-                    },
+                    move |this, _, cx| pick(this, id.clone(), cx),
                 );
                 item.detail_parts = parts;
                 item.shortcut = (position < 9 && on_projects).then_some(position + 1);
                 item
             })
             .collect()
+    }
+
+    /// What picking a project does: the draft page moves the open draft to it, the others start a
+    /// thread in it.
+    fn pick_project(&self) -> fn(&mut Self, String, &mut Context<Self>) {
+        if self.page() == PanelPage::DraftProject {
+            |this, id, cx| this.store.update(cx, |store, cx| store.set_new_thread_project(Some(id), cx))
+        } else {
+            |this, id, cx| this.store.update(cx, |store, cx| store.start_new_thread(Some(id), cx))
+        }
     }
 
     /// "No project", once for every server.
@@ -422,15 +430,13 @@ impl CommandPanel {
         };
         let servers = self.server_names(&project, cx);
         let id = project.id.clone();
+        let pick = self.pick_project();
         let mut item = Item::new(
             format!("project-{}", project.key),
             "New thread",
             servers.clone(),
             ItemIcon::Project(Box::new(Some(project))),
-            move |this, _, cx| {
-                let id = Some(id.clone());
-                this.store.update(cx, |store, cx| store.start_new_thread(id, cx));
-            },
+            move |this, _, cx| pick(this, id.clone(), cx),
         );
         if !servers.is_empty() {
             item.detail_parts = vec![servers];
@@ -1199,6 +1205,7 @@ impl CommandPanel {
         match self.page() {
             PanelPage::Commands => "Search threads, projects and commands".into(),
             PanelPage::Projects => "Start a thread in".into(),
+            PanelPage::DraftProject => "Search projects".into(),
             PanelPage::Threads => "Go to thread".into(),
             PanelPage::Servers => "Add a project on".into(),
             PanelPage::Sources(_) => "Add a project".into(),
