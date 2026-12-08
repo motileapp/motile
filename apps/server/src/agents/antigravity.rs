@@ -249,11 +249,12 @@ fn current(session: &Value, id: &str) -> Option<String> {
     option(session, id)?["currentValue"].as_str().map(String::from)
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Parser {
     access: Access,
     /// What the session is started or resumed with, and how.
     session: Value,
-    method: &'static str,
+    method: String,
     resumes: bool,
     /// The first prompt, after what the thread said before when the session didn't see it.
     prompt: String,
@@ -313,7 +314,7 @@ impl Parser {
         Self {
             access: turn.access,
             session,
-            method,
+            method: method.to_string(),
             resumes: turn.session_id.is_some(),
             prompt: turn.handoff.map_or_else(|| prompt.to_string(), |handoff| handoff.inline(prompt)),
             model: turn.model.map(String::from),
@@ -361,7 +362,7 @@ impl Parser {
                 vec![AgentEvent::Write(request(AUTHENTICATE, "authenticate", json!({"methodId": AUTH_METHOD})))]
             }
             (Some(AUTHENTICATE | SESSION), false) if signed_out(error) => self.signed_out(),
-            (Some(AUTHENTICATE), true) => vec![AgentEvent::Write(request(SESSION, self.method, self.session.clone()))],
+            (Some(AUTHENTICATE), true) => vec![AgentEvent::Write(request(SESSION, &self.method, self.session.clone()))],
             (Some(SESSION), false) if self.resumes => vec![AgentEvent::SessionMissing],
             (Some(SESSION), true) => self.session_started(&message["result"]),
             (Some(FIRST_TURN), _) => self.turn_end(message),
