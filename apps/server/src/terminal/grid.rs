@@ -17,7 +17,7 @@ use motile_protocol::terminal::{
 pub const HISTORY_SLACK: usize = 8192;
 
 /// How much went into the terminal's history, which tells a client what to add to its own.
-#[derive(Default)]
+#[derive(Default, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct History {
     /// How many lines ever went into it.
     pub scrolled: u64,
