@@ -3720,6 +3720,8 @@ impl Hub {
             let Ok(folder) = self.github_folder(&project_id, Some(&thread_id)).await else { continue };
             let Ok(found) = pull_requests::detail(&folder, &self.environment, number).await else { continue };
             self.keep_pull_request_of(&folder, &found.pull_request).await;
+            // Not carried between what was seen and telling the agent of it, so that neither is lost.
+            let _telling = cutover::work("telling an agent of its pull request").await;
             let seen = seen(&found);
             let before = self.lock_watched().insert(thread_id.clone(), seen.clone());
             let Some(before) = before else { continue };

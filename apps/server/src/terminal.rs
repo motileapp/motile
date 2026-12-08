@@ -626,7 +626,13 @@ impl Session {
     {
         let View { cols, rows, stream } = view;
         let mut size = Size::clamped(cols, rows);
-        self.resize(size);
+        // A terminal being carried keeps the size it is snapshotted with; the view sizes it again there.
+        {
+            let _taking = self.parking.taking();
+            if !*self.parking.asked.borrow() {
+                self.resize(size);
+            }
+        }
         let taken = watch::Sender::new(stream.as_deref().map(|stream| self.taken(stream)).unwrap_or(0));
         let reading = async {
             let mut parked = self.parking.asked.subscribe();

@@ -404,7 +404,7 @@ impl Link {
             let closed = tokio::select! {
                 biased;
                 _ = self.restart.notified() => None,
-                closed = self.connect_until_closed(&endpoint, &server, quiet) => Some(closed),
+                closed = self.connect_until_closed(&endpoint, &server, quiet_until.filter(|_| quiet)) => Some(closed),
             };
             let restarted = self.lock().restarting.take().is_some();
             self.drop_connection();
@@ -477,7 +477,15 @@ impl Link {
         }
     }
 
-    async fn connect_until_closed(self: &Arc<Self>, endpoint: &Endpoint, server: &ServerAddr, quick: bool) -> Closed {
+    /// Connects to `server` and serves the connection until it ends. While it is dialed again
+    /// quietly after a restart, until `quiet_until`, the link goes on saying it is connected.
+    async fn connect_until_closed(
+        self: &Arc<Self>,
+        endpoint: &Endpoint,
+        server: &ServerAddr,
+        quiet_until: Option<Instant>,
+    ) -> Closed {
+        let quick = quiet_until.is_some();
         let known = self.lock().known.clone();
         let dialed = Connection::dial_on(endpoint, server, &known, motile_protocol::ALPN);
         let timeout = if quick { RESTART_DIAL_TIMEOUT } else { DIAL_TIMEOUT };
@@ -518,6 +526,17 @@ impl Link {
                 tokio::time::sleep_until((tokio::time::Instant::now() + WELCOME_RECHECK).min(deadline)).await;
             }
         };
+        // A server that answers but is slow to send its threads after its restart shows as such.
+        let quiet_ends = async {
+            if let Some(until) = quiet_until {
+                tokio::time::sleep_until(until.into()).await;
+                if !settled() {
+                    self.lock().redialing_quietly = false;
+                    self.update_status(|status| *status = Status { state: State::Connecting, ..Status::default() });
+                }
+            }
+            std::future::pending::<()>().await
+        };
         let checked = async {
             loop {
                 tokio::time::sleep(CHECK_EVERY).await;
@@ -538,6 +557,7 @@ impl Link {
                 Closed { refused: false, reason }
             }
             () = checked => unreachable!(),
+            () = quiet_ends => unreachable!(),
         }
     }
 
