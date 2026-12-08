@@ -469,6 +469,8 @@ enum Part {
     Title(&'static str),
     Job(usize),
     Step(usize, usize),
+    /// What stands under "Jobs" while there are none.
+    NoJobs(SharedString),
     Note(SharedString),
     Loading,
     /// A line a step printed: the job's index, the step's number and the line's index.
@@ -753,12 +755,20 @@ fn parts(
         format!("facts:{:?}:{:?}:{}", page.state, page.duration, page.artifacts.len()),
         "title:jobs".to_string(),
     ];
+    if let Some(no_jobs) = &page.no_jobs {
+        parts.push(Part::NoJobs(no_jobs.clone().into()));
+        keys.push(format!("no-jobs:{no_jobs}"));
+    }
     for (index, job) in page.jobs.iter().enumerate() {
         let open = open_jobs.contains(&job.id);
         parts.push(Part::Job(index));
         keys.push(format!("job:{}:{:?}:{:?}:{open}:{}", job.id, job.state, job.duration, job.fix.is_some()));
         if !open {
             continue;
+        }
+        if let Some(no_steps) = &job.no_steps {
+            parts.push(Part::Note(no_steps.clone().into()));
+            keys.push(format!("no-steps:{}:{no_steps}", job.id));
         }
         for (step_index, step) in job.steps.iter().enumerate() {
             let open = job.has_log && open_steps.contains(&(job.id, step.number));
@@ -833,6 +843,7 @@ impl RunPlace {
                 .into_any_element(),
             Part::Job(index) => self.job_row(*index, cx).into_any_element(),
             Part::Step(job, step) => self.step_row(*job, *step, cx),
+            Part::NoJobs(text) => label(text.clone(), TextSize::Xs, c.muted_foreground).into_any_element(),
             Part::Note(text) => {
                 label(text.clone(), TextSize::Xs, c.muted_foreground).pl(px(56.)).py(px(4.)).into_any_element()
             }

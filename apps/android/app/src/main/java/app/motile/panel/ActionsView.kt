@@ -315,12 +315,14 @@ private fun RunPageView(page: WorkflowRunPage, target: PanelTarget) {
         item("header") { RunHeader(page, Modifier.padding(bottom = 16.dp)) }
         item("facts") { RunFacts(page, Modifier.padding(bottom = 20.dp)) }
         item("jobs") { SectionTitle("Jobs") }
+        page.noJobs?.let { item("no-jobs") { Text(it, size = TextSize.Xs, color = LocalPalette.current.mutedForeground) } }
         for (job in page.jobs) {
             val open = job.id in openJobs
             item("job:${job.id}") {
                 JobRow(job, page, target, open) { openJobs = if (open) openJobs - job.id else openJobs + job.id }
             }
             if (!open) continue
+            job.noSteps?.let { item("no-steps:${job.id}") { LogNote(it) } }
             for (step in job.steps) {
                 val key = StepKey(job.id, step.number)
                 val stepOpen = key in openSteps

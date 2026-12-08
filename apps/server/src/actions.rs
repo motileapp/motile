@@ -164,7 +164,7 @@ fn read_run(found: &Value) -> Option<WorkflowRun> {
         id: found["id"].as_u64()?,
         number: found["run_number"].as_u64().unwrap_or(0),
         attempt: found["run_attempt"].as_u64().unwrap_or(1) as u32,
-        title: text(&found["display_title"]),
+        title: title(found),
         workflow: text(&found["name"]),
         path: text(&found["path"]),
         branch: text(&found["head_branch"]),
@@ -183,6 +183,18 @@ fn read_run(found: &Value) -> Option<WorkflowRun> {
         updated_at: time(&found["updated_at"]).unwrap_or(0.0),
         url: text(&found["html_url"]),
     })
+}
+
+/// The run's title, whole: GitHub cuts a long one short with "…", but not the commit it names.
+fn title(found: &Value) -> String {
+    let shown = text(&found["display_title"]);
+    let Some(cut) = shown.strip_suffix('…') else { return shown };
+    let message = found["head_commit"]["message"].as_str().unwrap_or_default();
+    let first = message.lines().next().unwrap_or_default().trim();
+    match first.starts_with(cut) {
+        true => first.to_string(),
+        false => shown,
+    }
 }
 
 fn read_job(found: &Value) -> Option<WorkflowJob> {
@@ -258,6 +270,15 @@ mod tests {
         assert_eq!((run.actor.as_str(), run.state), ("bo", RunState::Running));
         assert_eq!(run.pull_requests, vec![7]);
         assert_eq!(run.started_at.unwrap() - run.created_at, 5.0);
+    }
+
+    #[test]
+    fn a_title_github_cut_short_is_read_whole_from_its_commit() {
+        let whole = "server: Update the server in place, without stopping its agents (#992)";
+        let cut = json!({"display_title": "server: Update the server in place, without stoppin…", "head_commit": {"message": format!("{whole}\n\nMore.")}});
+        assert_eq!(title(&cut), whole);
+        let other = json!({"display_title": "Ship it…", "head_commit": {"message": "Something else"}});
+        assert_eq!(title(&other), "Ship it…");
     }
 
     #[test]

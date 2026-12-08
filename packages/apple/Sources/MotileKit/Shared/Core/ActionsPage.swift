@@ -95,6 +95,8 @@ struct ActionRunPage {
         let duration: String?
         let url: URL?
         let steps: [Step]
+        /// What stands under the opened job while it has no steps.
+        let noSteps: String?
         let fix: String?
         let canRerun: Bool
         let hasLog: Bool
@@ -136,6 +138,8 @@ struct ActionRunPage {
     let attempt: String?
     let duration: String?
     let jobs: [Job]
+    /// What stands under "Jobs" while there are none.
+    let noJobs: String?
     let artifacts: [Artifact]
     let canCancel: Bool
     let canRerun: Bool
@@ -168,8 +172,9 @@ struct ActionRunPage {
                         number: step.int("number"), name: step.string("name"), state: ActionState(json: step),
                         tone: PullRequestPage.Tone(json: step), duration: step.optionalString("duration"))
                 },
-                fix: job.optionalString("fix"), canRerun: job.bool("can_rerun"), hasLog: job.bool("has_log"))
+                noSteps: job.optionalString("no_steps"), fix: job.optionalString("fix"), canRerun: job.bool("can_rerun"), hasLog: job.bool("has_log"))
         }
+        noJobs = json.optionalString("no_jobs")
         artifacts = json.objects("artifacts").map { Artifact(name: $0.string("name"), size: $0.string("size"), expired: $0.bool("expired")) }
         canCancel = json.bool("can_cancel")
         canRerun = json.bool("can_rerun")

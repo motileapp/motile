@@ -322,9 +322,18 @@ private struct ActionRunPageView: View {
                 facts
                     .padding(.bottom, 20)
                 title("Jobs")
+                if let noJobs = page.noJobs {
+                    Text(noJobs)
+                        .font(.ui(.xs))
+                        .foregroundStyle(Color.themeMutedForeground)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 ForEach(page.jobs) { job in
                     jobRow(job)
                     if openJobs.contains(job.id) {
+                        if let noSteps = job.noSteps {
+                            logNote(noSteps)
+                        }
                         ForEach(job.steps) { step in
                             stepRow(step, of: job)
                             if job.hasLog, openSteps.contains(StepKey(job: job.id, step: step.number)) {
