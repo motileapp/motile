@@ -45,18 +45,18 @@ pub enum Lead {
 
 pub const SYMBOL_SIZE: IconSize = IconSize::Sm;
 pub const PADDING: f32 = 5.;
-/// The room before the symbol, less than the padding: the symbol's drawing leaves room of its own.
-const SYMBOL_INSET: f32 = 3.;
 const GAP: f32 = 4.;
 /// The room between the chip and the text on either side.
 pub const MARGIN: f32 = 1.;
 pub const TEXT_SIZE: TextSize = TextSize::Sm;
 /// As tall as a line of the composer's text.
 const HEIGHT: f32 = 20.;
+/// How far the icon's square stands from the box's left, top and bottom alike.
+const ICON_INSET: f32 = (HEIGHT - SYMBOL_SIZE.side()) / 2.;
 
-/// The room before the name: the symbol, the room before it and the gap after it.
+/// The room before the name: the icon, the room before it and the gap after it.
 fn lead() -> f32 {
-    SYMBOL_INSET + SYMBOL_SIZE.side() + GAP
+    ICON_INSET + SYMBOL_SIZE.side() + GAP
 }
 
 /// The room a message leaves before and after a chip's name.
@@ -82,7 +82,8 @@ pub fn chip(
         .flex()
         .items_center()
         .gap(px(GAP))
-        .pl(px(SYMBOL_INSET))
+        // The border is inside the box, so the padding is the inset less the border.
+        .pl(px(ICON_INSET - 1.))
         .pr(px(PADDING))
         .rounded(px(Radius::XS))
         .border_1()
@@ -128,8 +129,7 @@ pub fn paint_box(
     let wash = c.at(color, if lit { Opacity::ColorTintChart } else { Opacity::ColorTint });
     window.paint_quad(quad(bounds, px(Radius::XS), wash, px(1.), edge, BorderStyle::Solid));
     let side = px(SYMBOL_SIZE.side());
-    let top = bounds.top() + (bounds.size.height - side) / 2.;
-    let place = Bounds::new(point(bounds.left() + px(SYMBOL_INSET), top), size(side, side));
+    let place = Bounds::new(point(bounds.left() + px(ICON_INSET), bounds.top() + px(ICON_INSET)), size(side, side));
     match lead {
         Lead::Symbol(symbol) => {
             let _ = window.paint_svg(place, icons::path(symbol), None, TransformationMatrix::unit(), color, cx);
