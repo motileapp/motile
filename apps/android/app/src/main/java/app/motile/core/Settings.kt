@@ -6,13 +6,14 @@ import app.motile.platform.Symbol
 /** A page of the settings, listed in the settings' sidebar. */
 enum class SettingsSection(val raw: String) {
     // In the order they are reached for: what the client is, then what it works with, and the keys last.
-    General("general"), Notifications("notifications"), Accounts("accounts"), Servers("servers"), AgentGateway("agentGateway"), McpGateway("mcpGateway"), Projects("projects"),
+    General("general"), Notifications("notifications"), Voice("voice"), Accounts("accounts"), Servers("servers"), AgentGateway("agentGateway"), McpGateway("mcpGateway"), Projects("projects"),
     PullRequests("pullRequests"), TextGeneration("textGeneration"), Integrations("integrations"), Keyboard("keyboard");
 
     val title: String
         get() = when (this) {
             General -> "General"
             Notifications -> "Notifications"
+            Voice -> "Voice"
             Keyboard -> "Keybindings"
             Servers -> "Servers"
             Accounts -> "Providers"
@@ -28,6 +29,7 @@ enum class SettingsSection(val raw: String) {
         get() = when (this) {
             General -> Symbol.SlidersHorizontal
             Notifications -> Symbol.Bell
+            Voice -> Symbol.Mic
             Keyboard -> Symbol.Keyboard
             Servers -> Symbol.Server
             Accounts -> Symbol.Bot
@@ -79,6 +81,15 @@ data class SettingsEntry(
             SettingsEntry("toasts", NotificationsText.toastsTitle, SettingsSection.Notifications, "toast alerts banner inside"),
             SettingsEntry("alert-choices", NotificationsText.choices, SettingsSection.Notifications, "finishes fails approval question plan usage limit alerts"),
             SettingsEntry("live-activities", NotificationsText.live, SettingsSection.Notifications, "live update notification shade working agents widget"),
+            SettingsEntry("voice-target", "Transcribe with", SettingsSection.Voice, "dictation voice speech microphone where server cloud device phone"),
+            SettingsEntry("voice-models", "Transcription", SettingsSection.Voice, "dictation whisper models download local model gpu cpu unload streaming"),
+            SettingsEntry("voice-providers", "Cloud providers", SettingsSection.Voice, "dictation openai grok openrouter elevenlabs api key transcription"),
+            SettingsEntry("voice-language", "Language", SettingsSection.Voice, "dictation voice language translate english turkish"),
+            SettingsEntry("voice-dictionary", "Dictionary", SettingsSection.Voice, "dictation words terms misspellings aliases project personal vocabulary"),
+            SettingsEntry("voice-text", "Skip silence", SettingsSection.Voice, "dictation remove fillers um uh cleanup correction cue punctuation"),
+            SettingsEntry("voice-shortcut", "Dictation shortcut", SettingsSection.Voice, "dictation keys hold toggle push to talk ctrl shift d"),
+            SettingsEntry("voice-microphones", "Microphone priority", SettingsSection.Voice, "dictation microphone bluetooth wired headset built-in"),
+            SettingsEntry("voice-tests", "Test microphone", SettingsSection.Voice, "dictation test model microphone loopback play back"),
             SettingsEntry("agent-accounts", "Provider Accounts", SettingsSection.Accounts, "agents claude codex antigravity gemini sign in account folder subscription plan api key router"),
             SettingsEntry("servers", "Servers", SettingsSection.Servers, "add remove unlink unlinked delete copies machine agents connected"),
             SettingsEntry("links", "Connect Servers", SettingsSection.Servers, "link linked servers canvas command commands agents other server move"),

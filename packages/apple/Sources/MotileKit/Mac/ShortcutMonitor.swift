@@ -14,6 +14,9 @@ final class ShortcutMonitor {
     private var hint: DispatchWorkItem?
     /// How long the threads' keys wait before they show, so a quick ⌘C doesn't flash them.
     private static let hintDelay = 0.2
+    /// The key and the modifiers of the dictation shortcut while they are held, for a hold to stop
+    /// dictating when they are let go.
+    private var dictationKeys: (code: UInt16, flags: NSEvent.ModifierFlags)?
     /// The commands that run again while their keys are held.
     private static let repeating: Set<String> = ["thread.previous", "thread.next", "rightPanel.nextTab", "rightPanel.previousTab"]
 
@@ -25,11 +28,17 @@ final class ShortcutMonitor {
         }
         let flags = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             self?.held(event.modifierFlags)
+            self?.letGo(code: nil, flags: event.modifierFlags)
             return event
         }
-        monitors = [keys, flags].compactMap { $0 }
+        let up = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
+            self?.letGo(code: event.keyCode, flags: event.modifierFlags)
+            return event
+        }
+        monitors = [keys, flags, up].compactMap { $0 }
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.held([])
+            self?.letGo(code: nil, flags: [])
         }
     }
 
@@ -61,7 +70,18 @@ final class ShortcutMonitor {
         guard store.panel == nil || command == "commandPalette.toggle" || command == "threadPicker.toggle" else { return false }
         if event.isARepeat, !Self.repeating.contains(command) { return true }
         store.typingIn = composer?.scope ?? .main
-        return store.perform(command)
+        guard store.perform(command) else { return false }
+        if command == "dictation.toggle" {
+            dictationKeys = (event.keyCode, event.modifierFlags.intersection([.command, .control, .option, .shift]))
+        }
+        return true
+    }
+
+    /// Tells dictation its shortcut was let go: its key came up, or one of its modifiers did.
+    private func letGo(code: UInt16?, flags: NSEvent.ModifierFlags) {
+        guard let keys = dictationKeys, code == keys.code || !flags.isSuperset(of: keys.flags) else { return }
+        dictationKeys = nil
+        store?.dictation.shortcutReleased()
     }
 
     private func held(_ flags: NSEvent.ModifierFlags) {

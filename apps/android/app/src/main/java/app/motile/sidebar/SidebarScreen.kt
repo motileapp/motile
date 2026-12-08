@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.motile.DemoHooks
 import app.motile.LocalStore
+import app.motile.composer.DictationRow
 import app.motile.core.AppStore
 import app.motile.core.ListedDraft
 import app.motile.core.PanelPage
@@ -456,6 +457,7 @@ fun SidebarScreen(underThread: Boolean) {
         val lastUndo = remember { arrayOf(undo) }
         if (undo != null) lastUndo[0] = undo
         Appearing(undo != null) { lastUndo[0]?.let { UndoRow(it) } }
+        Appearing(DictationRow.shows(store.dictation)) { DictationRow() }
         Footer(
             store, searching = searchFocused || store.threadSearch.isNotEmpty(), searchFocus, highlighted,
             serversExpanded = serversExpanded, toggleServers = { setServersExpanded(!serversExpanded) },

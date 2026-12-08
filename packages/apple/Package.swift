@@ -6,7 +6,8 @@ import PackageDescription
 // The clients link the core's static library themselves; the tests link the one cargo builds for
 // their platform, or the one in MOTILE_CORE_LIB_DIR. The iOS app draws maps with MapLibre Native;
 // the Mac app with MapLibre GL JS, bundled in `Map`. MotileShared is what the iOS app's extensions
-// share with it, without the core.
+// share with it, without the core. Dictation on the device runs the system's recognizer, or before
+// macOS and iOS 26 Whisper with WhisperKit, on the Neural Engine.
 let environment = ProcessInfo.processInfo.environment
 let repository = "\(Context.packageDirectory)/../.."
 
@@ -24,6 +25,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/maplibre/maplibre-gl-native-distribution", exact: "6.31.0"),
         .package(url: "https://github.com/pointfreeco/swift-snapshot-testing", from: "1.19.0"),
+        .package(url: "https://github.com/argmaxinc/argmax-oss-swift", exact: "1.1.1"),
     ],
     targets: [
         .target(name: "CMotileCore", path: "Sources/CMotileCore"),
@@ -34,6 +36,7 @@ let package = Package(
                 "CMotileCore",
                 "MotileShared",
                 .product(name: "MapLibre", package: "maplibre-gl-native-distribution", condition: .when(platforms: [.iOS])),
+                .product(name: "WhisperKit", package: "argmax-oss-swift"),
             ],
             path: "Sources/MotileKit",
             resources: [.copy("Fonts"), .copy("Map")]

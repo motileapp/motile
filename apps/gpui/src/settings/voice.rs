@@ -1,0 +1,961 @@
+//! Settings → Voice: where dictation writes out, the Whisper models of each machine that runs
+//! them, the cloud providers' keys on each server, what is done with what was heard, the
+//! dictionaries, the shortcut, and the microphones, with a test of each.
+
+use std::collections::HashMap;
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+use serde_json::json;
+
+use super::agent_gateway::{large, outline};
+use super::layout::{Cut, GROUP_GAP, footed_label, group, label, more, note, row, switch_row};
+use crate::composer::dictation::{Wave, wave};
+use crate::dictation::MICROPHONES;
+use crate::store::Store;
+use crate::store::settings::SettingsSection;
+use crate::store::voice::{Compute, MicTest, Model, ModelStatus, ModelTest, ShortcutMode, Target, Word, provider_name};
+use crate::theme::{ControlSize, Surface, TextSize, colors};
+use crate::ui::menu::Menu;
+use crate::ui::{ActionButton, ActionMenu, Chip, InputField, Segmented, Switch, divider_on, tabular_numbers};
+
+/// The languages the voice can be set to, by their BCP 47 tags, after Auto.
+const LANGUAGES: [(&str, &str); 30] = [
+    ("en", "English"),
+    ("tr", "Turkish"),
+    ("de", "German"),
+    ("fr", "French"),
+    ("es", "Spanish"),
+    ("it", "Italian"),
+    ("pt", "Portuguese"),
+    ("nl", "Dutch"),
+    ("sv", "Swedish"),
+    ("da", "Danish"),
+    ("nb", "Norwegian"),
+    ("fi", "Finnish"),
+    ("pl", "Polish"),
+    ("cs", "Czech"),
+    ("uk", "Ukrainian"),
+    ("ru", "Russian"),
+    ("el", "Greek"),
+    ("ro", "Romanian"),
+    ("hu", "Hungarian"),
+    ("ar", "Arabic"),
+    ("he", "Hebrew"),
+    ("fa", "Persian"),
+    ("hi", "Hindi"),
+    ("id", "Indonesian"),
+    ("vi", "Vietnamese"),
+    ("th", "Thai"),
+    ("zh", "Chinese"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("ca", "Catalan"),
+];
+/// How long a machine keeps its model loaded once dictation stops, in seconds; none for always.
+const UNLOAD_AFTER: [(u64, &str); 6] =
+    [(60, "1 minute"), (180, "3 minutes"), (300, "5 minutes"), (600, "10 minutes"), (1800, "30 minutes"), (0, "Never")];
+const COMPUTES: [(Compute, &str); 3] = [(Compute::Auto, "Auto"), (Compute::Gpu, "GPU"), (Compute::Cpu, "CPU")];
+
+fn language_name(code: &str) -> &str {
+    LANGUAGES
+        .iter()
+        .find(|(known, _)| *known == code)
+        .map_or(if code == "auto" { "Auto" } else { code }, |(_, name)| name)
+}
+
+/// A word and what is written for it, as the fields take them: the misspellings split at commas.
+fn word_of(term: &str, aliases: &str) -> Option<Word> {
+    let term = term.trim();
+    if term.is_empty() {
+        return None;
+    }
+    let aliases = aliases.split(',').map(str::trim).filter(|alias| !alias.is_empty()).map(String::from).collect();
+    Some(Word { term: term.to_string(), aliases })
+}
+
+/// The fields that add a word to one of the dictionaries.
+struct WordFields {
+    term: Entity<InputState>,
+    aliases: Entity<InputState>,
+}
+
+impl WordFields {
+    fn new(window: &mut Window, cx: &mut Context<VoicePage>) -> Self {
+        Self {
+            term: cx.new(|cx| InputState::new(window, cx).placeholder("Term")),
+            aliases: cx.new(|cx| InputState::new(window, cx).placeholder("Written instead, split by commas")),
+        }
+    }
+
+    /// The word they hold, which empties them.
+    fn take(&self, window: &mut Window, cx: &mut App) -> Option<Word> {
+        let word = word_of(&self.term.read(cx).value(), &self.aliases.read(cx).value())?;
+        self.term.update(cx, |field, cx| field.set_value("", window, cx));
+        self.aliases.update(cx, |field, cx| field.set_value("", window, cx));
+        Some(word)
+    }
+}
+
+pub struct VoicePage {
+    store: Entity<Store>,
+    /// The machine whose models show: `None` for this device.
+    machine: Option<Option<String>>,
+    /// The language the catalog is narrowed to.
+    language: Option<String>,
+    existing: Entity<InputState>,
+    cue: Entity<InputState>,
+    personal: WordFields,
+    project_words: WordFields,
+    /// The project whose dictionary shows, by its server and id.
+    project: Option<(String, String)>,
+    /// The key fields of each server's providers.
+    keys: HashMap<(String, String), Entity<InputState>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl VoicePage {
+    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        store.update(cx, |store, cx| store.read_microphones(cx));
+        let existing = cx.new(|cx| InputState::new(window, cx).placeholder("Path to a ggml or gguf file"));
+        let cue = store.read(cx).voice.settings.correction_cue.clone().unwrap_or_default();
+        let cue = cx.new(|cx| InputState::new(window, cx).placeholder("scratch that").default_value(cue));
+        let saving = store.clone();
+        let subscriptions = vec![
+            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.subscribe(&cue, move |_, field, event: &InputEvent, cx| {
+                if !matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    return;
+                }
+                let cue = field.read(cx).value().trim().to_string();
+                saving.update(cx, |store, cx| {
+                    let cue = Some(cue);
+                    if store.voice.settings.correction_cue != cue {
+                        store.set_voice(|settings| settings.correction_cue = cue);
+                        cx.notify();
+                    }
+                });
+            }),
+        ];
+        Self {
+            store,
+            machine: None,
+            language: None,
+            existing,
+            cue,
+            personal: WordFields::new(window, cx),
+            project_words: WordFields::new(window, cx),
+            project: None,
+            keys: HashMap::new(),
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// Where the audio goes.
+    fn target(&self, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.read(cx);
+        let targets = store.voice_targets();
+        if targets.is_empty() {
+            return group(
+                "voice-target",
+                "Dictation",
+                None,
+                true,
+                vec![note(
+                    "Dictation writes out on a server of yours, or with a cloud provider whose key is on one, once one of them offers it.",
+                    cx,
+                )],
+                cx,
+            );
+        }
+        let chosen = store.voice.target();
+        let title = chosen.as_ref().map_or("Choose".to_string(), |target| store.target_name(target));
+        let description = match &chosen {
+            Some(Target::Device) => "Whisper writes it out here; your audio never leaves this computer.".to_string(),
+            Some(Target::Server { server }) => {
+                format!(
+                    "{} writes it out with its own model; your audio goes there and nowhere else.",
+                    store.server_name(server)
+                )
+            }
+            Some(Target::Cloud { server, provider }) => format!(
+                "{} writes it out; {} sends it your audio with its key and keeps none of it.",
+                provider_name(provider),
+                store.server_name(server)
+            ),
+            None => "Nothing is recorded until you choose.".to_string(),
+        };
+        let names: Vec<(Target, String)> =
+            targets.iter().map(|target| (target.clone(), store.target_name(target))).collect();
+        let page = self.store.clone();
+        let menu = ActionMenu::new("voice-target", title, move |_, _| {
+            names.iter().fold(Menu::new(), |menu, (target, name)| {
+                let (store, target) = (page.clone(), target.clone());
+                menu.checked(chosen.as_ref() == Some(&target), name.clone(), move |_, cx| {
+                    let target = target.clone();
+                    store.update(cx, |store, cx| {
+                        store.set_voice(|settings| settings.target = Some(target));
+                        cx.notify();
+                    })
+                })
+            })
+        })
+        .button(outline);
+        let leading = label("Transcribe with", Some(description), None, Cut::Wraps, cx);
+        group(
+            "voice-target",
+            "Dictation",
+            None,
+            true,
+            vec![row(vec![leading], vec![menu.into_any_element()]).into_any_element()],
+            cx,
+        )
+    }
+
+    /// A machine's Whisper models: the catalog, a file of its own, and how it runs them.
+    fn models(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let store = self.store.read(cx);
+        let machines = store.voice.machines();
+        let machine =
+            self.machine.clone().filter(|machine| machines.contains(machine)).or_else(|| machines.first().cloned())?;
+        let models = store.voice.models.get(&machine)?.clone();
+        let mut rows = Vec::new();
+        let page = cx.weak_entity();
+        if machines.len() > 1 {
+            let names: Vec<(Option<String>, String)> =
+                machines.iter().map(|machine| (machine.clone(), store.machine_name(machine))).collect();
+            let chosen = machine.clone();
+            let picker = ActionMenu::new("voice-machine", store.machine_name(&machine), move |_, _| {
+                names.iter().fold(Menu::new(), |menu, (machine, name)| {
+                    let (page, machine) = (page.clone(), machine.clone());
+                    menu.checked(machine == chosen, name.clone(), move |_, cx| {
+                        let machine = machine.clone();
+                        let _ = page.update(cx, |page, cx| {
+                            page.machine = Some(machine);
+                            cx.notify();
+                        });
+                    })
+                })
+            })
+            .button(outline);
+            let leading = label("Machine", Some("Where these models download and run".into()), None, Cut::Wraps, cx);
+            rows.push(row(vec![leading], vec![picker.into_any_element()]).into_any_element());
+            rows.push(divider_on(Surface::Card, cx).into_any_element());
+        }
+        let language = self.language.clone();
+        let page = cx.weak_entity();
+        let filter = ActionMenu::new(
+            "voice-model-language",
+            language.as_deref().map_or("All languages", language_name).to_string(),
+            move |_, _| {
+                let choose = |language: Option<String>| {
+                    let page = page.clone();
+                    move |_: &mut Window, cx: &mut App| {
+                        let language = language.clone();
+                        let _ = page.update(cx, |page, cx| {
+                            page.language = language;
+                            cx.notify();
+                        });
+                    }
+                };
+                LANGUAGES.iter().fold(Menu::new().item("All languages", choose(None)), |menu, (code, name)| {
+                    menu.item(*name, choose(Some(code.to_string())))
+                })
+            },
+        )
+        .button(outline);
+        let leading =
+            label("Models", Some("Whisper’s, from tiny and fast to large and exact".into()), None, Cut::Wraps, cx);
+        rows.push(row(vec![leading], vec![filter.into_any_element()]).into_any_element());
+        for (index, model) in models
+            .models
+            .iter()
+            .enumerate()
+            .filter(|(_, model)| language.as_deref().is_none_or(|language| model.speaks(language)))
+        {
+            rows.push(divider_on(Surface::Card, cx).into_any_element());
+            rows.push(self.model_row(index, &machine, model, cx));
+        }
+        rows.push(divider_on(Surface::Card, cx).into_any_element());
+        let (store, used, path) = (self.store.clone(), machine.clone(), self.existing.clone());
+        let use_existing = large("voice-use-existing", "Use").on_click(move |_, window, cx| {
+            let file = path.read(cx).value().trim().to_string();
+            if file.is_empty() {
+                return;
+            }
+            path.update(cx, |field, cx| field.set_value("", window, cx));
+            store.update(cx, |store, _| store.use_existing_voice_model(&used, file));
+        });
+        let field = InputField::new(&self.existing).size(ControlSize::Large).surface(Surface::Card).into_any_element();
+        let leading = footed_label(
+            "Use existing",
+            Some(format!("A model file already on {}", self.store.read(cx).machine_name(&machine))),
+            None,
+            Cut::Wraps,
+            Some(field),
+            cx,
+        );
+        rows.push(row(vec![leading], vec![use_existing.into_any_element()]).into_any_element());
+        let mut groups = vec![group("voice-models", "Transcription", None, true, rows, cx)];
+        groups.push(self.running(&machine, &models, cx));
+        Some(div().flex().flex_col().gap(px(GROUP_GAP)).children(groups).into_any_element())
+    }
+
+    fn model_row(&self, index: usize, machine: &Option<String>, model: &Model, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let speaks = match model.languages.as_slice() {
+            [] => "Every language".to_string(),
+            [only] => language_name(only).to_string(),
+            many => format!("{} languages", many.len()),
+        };
+        let mut description = format!("{} · {speaks}", crate::format::bytes(model.size));
+        if let (ModelStatus::Failed, Some(error)) = (model.status, &model.error) {
+            description = format!("{description} · {error}");
+        }
+        let action = |id: &'static str, title: &'static str, kind: &'static str| {
+            let (store, machine, model) = (self.store.clone(), machine.clone(), model.id.clone());
+            large((id, index), title).on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.voice_model(kind, &machine, &model);
+                    cx.notify();
+                })
+            })
+        };
+        let mut trailing: Vec<AnyElement> = Vec::new();
+        match model.status {
+            ModelStatus::Missing => {
+                trailing.push(action("voice-model-download", "Download", "download").into_any_element())
+            }
+            ModelStatus::Failed => {
+                trailing.push(action("voice-model-retry", "Try Again", "download").into_any_element())
+            }
+            ModelStatus::Downloading => {
+                trailing.push(
+                    div()
+                        .text_size(TextSize::Xs)
+                        .font_features(tabular_numbers())
+                        .text_color(c.muted_stronger_foreground)
+                        .child(format!("{}%", (model.fraction() * 100.) as u32))
+                        .into_any_element(),
+                );
+                trailing.push(action("voice-model-cancel", "Cancel", "cancel").into_any_element());
+            }
+            ModelStatus::Ready if model.selected => {
+                trailing.push(Chip::new("In Use").surface(Surface::Card).into_any_element());
+            }
+            ModelStatus::Ready => trailing.push(action("voice-model-use", "Use Model", "use").into_any_element()),
+        }
+        if model.status == ModelStatus::Ready {
+            let (store, machine, id) = (self.store.clone(), machine.clone(), model.id.clone());
+            trailing.push(
+                more(("voice-model-more", index), "More", move |_, _| {
+                    let (store, machine, id) = (store.clone(), machine.clone(), id.clone());
+                    Menu::new().danger_item("Remove", move |_, cx| {
+                        store.update(cx, |store, cx| {
+                            store.voice_model("remove", &machine, &id);
+                            cx.notify();
+                        })
+                    })
+                })
+                .into_any_element(),
+            );
+        }
+        let leading = label(model.name.clone(), Some(description), None, Cut::Wraps, cx);
+        row(vec![leading], trailing).into_any_element()
+    }
+
+    /// How the machine runs its model: on what, for how long, and whether it writes out as it hears.
+    fn running(
+        &self,
+        machine: &Option<String>,
+        models: &crate::store::voice::Models,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut rows = Vec::new();
+        let set = |field: &'static str, value: serde_json::Value| {
+            let (store, machine) = (self.store.clone(), machine.clone());
+            move |cx: &mut App| {
+                let value = value.clone();
+                store.update(cx, |store, cx| {
+                    store.set_voice_models(&machine, field, value);
+                    cx.notify();
+                })
+            }
+        };
+        let selected = COMPUTES.iter().position(|(compute, _)| *compute == models.device).unwrap_or_default();
+        let sets: Vec<_> = COMPUTES.iter().map(|(compute, _)| set("device", json!(compute))).collect();
+        let device = Segmented::new(
+            "voice-compute",
+            COMPUTES.iter().map(|(_, name)| SharedString::from(*name)).collect(),
+            selected,
+        )
+        .size(ControlSize::Large)
+        .on_select(move |index, _, cx| sets[index](cx));
+        let leading = label(
+            "Run on",
+            Some("Auto uses the GPU and falls back to the CPU once if it fails.".into()),
+            None,
+            Cut::Wraps,
+            cx,
+        );
+        rows.push(row(vec![leading], vec![device.into_any_element()]).into_any_element());
+        rows.push(divider_on(Surface::Card, cx).into_any_element());
+        let after = UNLOAD_AFTER
+            .iter()
+            .find(|(secs, _)| *secs == models.idle_unload_secs)
+            .map_or("3 minutes", |(_, name)| name);
+        let (store, unloading) = (self.store.clone(), machine.clone());
+        let unload_after = ActionMenu::new("voice-unload-after", after, move |_, _| {
+            UNLOAD_AFTER.iter().fold(Menu::new(), |menu, (secs, name)| {
+                let (store, machine, secs) = (store.clone(), unloading.clone(), *secs);
+                menu.item(*name, move |_, cx| {
+                    store.update(cx, |store, cx| {
+                        store.set_voice_models(&machine, "idle_unload_secs", json!(secs));
+                        cx.notify();
+                    })
+                })
+            })
+        })
+        .button(outline);
+        let leading = label(
+            "Unload when idle",
+            Some("Frees its memory once dictation hasn’t been used for this long.".into()),
+            None,
+            Cut::Wraps,
+            cx,
+        );
+        rows.push(row(vec![leading], vec![unload_after.into_any_element()]).into_any_element());
+        rows.push(divider_on(Surface::Card, cx).into_any_element());
+        let streams = set("streaming", json!(!models.streaming));
+        let streaming = Switch::new("voice-streaming", models.streaming).on_change(move |_, _, cx| streams(cx));
+        let leading = label(
+            "Streaming transcription",
+            Some("Shows what it heard as you speak. Off, it writes out once you stop.".into()),
+            None,
+            Cut::Wraps,
+            cx,
+        );
+        rows.push(switch_row(vec![leading], streaming).into_any_element());
+        rows.push(divider_on(Surface::Card, cx).into_any_element());
+        let (store, unloaded) = (self.store.clone(), machine.clone());
+        let unload = large("voice-unload", "Unload Now").disabled(!models.loaded).on_click(move |_, _, cx| {
+            store.update(cx, |store, _| store.unload_voice_model(&unloaded));
+        });
+        let said = if models.loaded { "The model is loaded." } else { "The model isn’t loaded." };
+        let leading = label("Memory", Some(said.into()), None, Cut::Wraps, cx);
+        rows.push(row(vec![leading], vec![unload.into_any_element()]).into_any_element());
+        group("voice-advanced", "Advanced", None, true, rows, cx)
+    }
+
+    /// Each server's cloud providers and their keys.
+    fn providers(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut servers: Vec<(String, Vec<crate::store::voice::Provider>)> = self
+            .store
+            .read(cx)
+            .voice
+            .providers
+            .iter()
+            .map(|(server, providers)| (server.clone(), providers.clone()))
+            .collect();
+        servers.sort_by(|a, b| a.0.cmp(&b.0));
+        let several = servers.len() > 1;
+        let mut groups = Vec::new();
+        for (place, (server, providers)) in servers.into_iter().enumerate() {
+            let mut rows = Vec::new();
+            for (index, provider) in providers.iter().enumerate() {
+                if index > 0 {
+                    rows.push(divider_on(Surface::Card, cx).into_any_element());
+                }
+                rows.push(self.provider_row(place * 100 + index, &server, provider, window, cx));
+            }
+            let name = self.store.read(cx).server_name(&server);
+            let title = if several { format!("Providers on {name}") } else { "Providers".to_string() };
+            let caption = format!("Keys are kept on {name} and never sent back.");
+            // The search finds the first server's.
+            let id = if place == 0 { "voice-providers".to_string() } else { format!("voice-providers-{place}") };
+            groups.push(group(id, title, Some(&caption), true, rows, cx));
+        }
+        groups
+    }
+
+    fn provider_row(
+        &mut self,
+        index: usize,
+        server: &str,
+        provider: &crate::store::voice::Provider,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = self
+            .keys
+            .entry((server.to_string(), provider.id.clone()))
+            .or_insert_with(|| cx.new(|cx| InputState::new(window, cx).placeholder("API key")))
+            .clone();
+        let description = match (&provider.configured, &provider.model) {
+            (true, Some(model)) => format!("Set up · {model}"),
+            (true, None) => "Set up".to_string(),
+            (false, _) => "Needs an API key".to_string(),
+        };
+        let mut trailing = Vec::new();
+        if provider.configured && !provider.models.is_empty() {
+            let (store, server_id, id, models) =
+                (self.store.clone(), server.to_string(), provider.id.clone(), provider.models.clone());
+            let chosen = provider.model.clone();
+            trailing.push(
+                ActionMenu::new(
+                    ("voice-provider-model", index),
+                    chosen.clone().unwrap_or("Model".into()),
+                    move |_, _| {
+                        models.iter().fold(Menu::new(), |menu, model| {
+                            let (store, server, id, model) =
+                                (store.clone(), server_id.clone(), id.clone(), model.clone());
+                            menu.checked(chosen.as_ref() == Some(&model), model.clone(), move |_, cx| {
+                                let model = model.clone();
+                                store.update(cx, |store, _| store.set_voice_provider(&server, &id, None, Some(model)));
+                            })
+                        })
+                    },
+                )
+                .button(outline)
+                .into_any_element(),
+            );
+        }
+        if provider.configured {
+            let (store, server_id, id) = (self.store.clone(), server.to_string(), provider.id.clone());
+            trailing.push(
+                more(("voice-provider-more", index), "More", move |_, _| {
+                    let (store, server, id) = (store.clone(), server_id.clone(), id.clone());
+                    Menu::new().danger_item("Remove Key", move |_, cx| {
+                        store.update(cx, |store, cx| {
+                            store.set_voice_provider(&server, &id, Some(String::new()), None);
+                            cx.notify();
+                        })
+                    })
+                })
+                .into_any_element(),
+            );
+        }
+        let (store, server_id, id, field) = (self.store.clone(), server.to_string(), provider.id.clone(), key.clone());
+        trailing.push(
+            large(("voice-provider-save", index), "Save")
+                .on_click(move |_, window, cx| {
+                    let typed = field.read(cx).value().trim().to_string();
+                    if typed.is_empty() {
+                        return;
+                    }
+                    field.update(cx, |field, cx| field.set_value("", window, cx));
+                    store.update(cx, |store, _| store.set_voice_provider(&server_id, &id, Some(typed), None));
+                })
+                .into_any_element(),
+        );
+        let field =
+            InputField::new(&key).secure(true).size(ControlSize::Large).surface(Surface::Card).into_any_element();
+        let leading =
+            footed_label(provider_name(&provider.id).to_string(), Some(description), None, Cut::Wraps, Some(field), cx);
+        row(vec![leading], trailing).into_any_element()
+    }
+
+    /// The language it listens for, and translating into English.
+    fn recognition(&self, cx: &mut Context<Self>) -> AnyElement {
+        let settings = self.store.read(cx).voice.settings.clone();
+        let store = self.store.clone();
+        let chosen = settings.language.clone();
+        let menu = ActionMenu::new("voice-language", language_name(&settings.language).to_string(), move |_, _| {
+            let choose = |code: &str| {
+                let (store, code) = (store.clone(), code.to_string());
+                move |_: &mut Window, cx: &mut App| {
+                    let code = code.clone();
+                    store.update(cx, |store, cx| {
+                        store.set_voice(|settings| settings.language = code);
+                        cx.notify();
+                    })
+                }
+            };
+            let menu = Menu::new().checked(chosen == "auto", "Auto", choose("auto")).separator();
+            LANGUAGES.iter().fold(menu, |menu, (code, name)| menu.checked(chosen == *code, *name, choose(code)))
+        })
+        .button(outline);
+        let leading = label("Language", Some("Auto hears which one you speak.".into()), None, Cut::Wraps, cx);
+        let store = self.store.clone();
+        let translate = Switch::new("voice-translate", settings.translate).on_change(move |on, _, cx| {
+            store.update(cx, |store, cx| {
+                store.set_voice(|settings| settings.translate = on);
+                cx.notify();
+            })
+        });
+        let translating = label(
+            "Translate to English",
+            Some("Writes what you say in English, with Whisper and the providers that can.".into()),
+            None,
+            Cut::Wraps,
+            cx,
+        );
+        let rows = vec![
+            row(vec![leading], vec![menu.into_any_element()]).into_any_element(),
+            divider_on(Surface::Card, cx).into_any_element(),
+            switch_row(vec![translating], translate).into_any_element(),
+        ];
+        group("voice-recognition", "Recognition", None, true, rows, cx)
+    }
+
+    /// The words of a dictionary, each with the way to take it out, and the fields that add one.
+    fn word_rows(
+        &self,
+        id: &'static str,
+        words: &[Word],
+        fields: &WordFields,
+        left: usize,
+        save: impl Fn(Vec<Word>, &mut App) + Clone + 'static,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut rows = Vec::new();
+        for (index, word) in words.iter().enumerate() {
+            let description = (!word.aliases.is_empty()).then(|| word.aliases.join(", "));
+            let (all, save) = (words.to_vec(), save.clone());
+            let remove = ActionButton::icon((id, index), "x", "Remove")
+                .size(ControlSize::Large)
+                .surface(Surface::Card)
+                .on_click(move |_, _, cx| {
+                    let mut kept = all.clone();
+                    kept.remove(index);
+                    save(kept, cx);
+                });
+            rows.push(
+                row(vec![label(word.term.clone(), description, None, Cut::Wraps, cx)], vec![remove.into_any_element()])
+                    .into_any_element(),
+            );
+            rows.push(divider_on(Surface::Card, cx).into_any_element());
+        }
+        let fields_row = div()
+            .flex_1()
+            .flex()
+            .gap(px(8.))
+            .child(
+                div().w(px(160.)).child(InputField::new(&fields.term).size(ControlSize::Large).surface(Surface::Card)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(InputField::new(&fields.aliases).size(ControlSize::Large).surface(Surface::Card)),
+            );
+        let (all, term, aliases) = (words.to_vec(), fields.term.clone(), fields.aliases.clone());
+        let add = large((id, usize::MAX), "Add").disabled(left == 0).on_click(move |_, window, cx| {
+            let fields = WordFields { term: term.clone(), aliases: aliases.clone() };
+            let Some(word) = fields.take(window, cx) else { return };
+            let mut words = all.clone();
+            words.retain(|known| !known.term.eq_ignore_ascii_case(&word.term));
+            words.push(word);
+            save(words, cx);
+        });
+        rows.push(row(vec![fields_row.into_any_element()], vec![add.into_any_element()]).into_any_element());
+        rows
+    }
+
+    fn dictionaries(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let store = self.store.read(cx);
+        let project = self.project.clone().filter(|(server, id)| {
+            store.projects.iter().any(|project| &project.server_id == server && &project.id == id)
+        });
+        let left = store.voice.words_left(project.as_ref());
+        let words = store.voice.settings.words.clone();
+        let saving = self.store.clone();
+        let save = move |words: Vec<Word>, cx: &mut App| {
+            saving.update(cx, |store, cx| {
+                store.set_voice(|settings| settings.words = words);
+                cx.notify();
+            })
+        };
+        let caption = format!(
+            "Words dictation gets wrong: the term, and what it writes instead. Up to 100 in all; a project’s win over yours. {left} left."
+        );
+        let rows = self.word_rows("voice-word", &words, &self.personal, left, save, cx);
+        let mut groups = vec![group("voice-dictionary", "Dictionary", Some(&caption), true, rows, cx)];
+        let projects: Vec<(String, String, String)> = self
+            .store
+            .read(cx)
+            .projects
+            .iter()
+            .filter(|project| !project.no_project)
+            .map(|project| (project.server_id.clone(), project.id.clone(), project.name.clone()))
+            .collect();
+        if projects.is_empty() {
+            return groups;
+        }
+        let page = cx.weak_entity();
+        let chosen_name = project
+            .as_ref()
+            .and_then(|(server, id)| projects.iter().find(|(s, p, _)| s == server && p == id))
+            .map_or("Choose a Project".to_string(), |(_, _, name)| name.clone());
+        let chosen = project.clone();
+        let store = self.store.clone();
+        let picker = ActionMenu::new("voice-project", chosen_name, move |_, _| {
+            projects.iter().fold(Menu::new(), |menu, (server, id, name)| {
+                let (page, store, key) = (page.clone(), store.clone(), (server.clone(), id.clone()));
+                menu.checked(chosen.as_ref() == Some(&key), name.clone(), move |_, cx| {
+                    let (server, project) = key.clone();
+                    store.update(cx, |store, _| store.fetch_project_words(&server, &project));
+                    let _ = page.update(cx, |page, cx| {
+                        page.project = Some((server, project));
+                        cx.notify();
+                    });
+                })
+            })
+        })
+        .button(outline);
+        let leading = label(
+            "Project",
+            Some("Kept on the project’s server, for every device. Its words win over yours.".into()),
+            None,
+            Cut::Wraps,
+            cx,
+        );
+        let mut rows = vec![row(vec![leading], vec![picker.into_any_element()]).into_any_element()];
+        if let Some((server, id)) = project {
+            rows.push(divider_on(Surface::Card, cx).into_any_element());
+            let words =
+                self.store.read(cx).voice.project_words.get(&(server.clone(), id.clone())).cloned().unwrap_or_default();
+            let saving = self.store.clone();
+            let save = move |words: Vec<Word>, cx: &mut App| {
+                saving.update(cx, |store, cx| {
+                    store.set_project_words(&server, &id, words);
+                    cx.notify();
+                })
+            };
+            rows.extend(self.word_rows("voice-project-word", &words, &self.project_words, left, save, cx));
+        }
+        groups.push(group("voice-project-dictionary", "Project Dictionary", None, true, rows, cx));
+        groups
+    }
+
+    /// What is done with what was heard before it goes into the draft.
+    fn cleanup(&self, cx: &mut Context<Self>) -> AnyElement {
+        let settings = self.store.read(cx).voice.settings.clone();
+        let cleanup_caption = match self.store.read(cx).can_clean_up_dictation() {
+            true => {
+                "Has the server’s text generation fix punctuation, numbers and what you corrected as you spoke. It gets the text and the draft around it, never the audio."
+            }
+            false => "No connected server can clean up right now, so what you say goes in as it was heard.",
+        };
+        let switch = |id: &'static str, on: bool, change: fn(&mut crate::store::voice::VoiceSettings, bool)| {
+            let store = self.store.clone();
+            Switch::new(id, on).on_change(move |on, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.set_voice(|settings| change(settings, on));
+                    cx.notify();
+                })
+            })
+        };
+        let mut rows = vec![
+            switch_row(
+                vec![label(
+                    "Skip silence",
+                    Some("A recording with no speech adds nothing.".into()),
+                    None,
+                    Cut::Wraps,
+                    cx,
+                )],
+                switch("voice-skip-silence", settings.skip_silence, |settings, on| settings.skip_silence = on),
+            )
+            .into_any_element(),
+            divider_on(Surface::Card, cx).into_any_element(),
+            switch_row(
+                vec![label(
+                    "Remove fillers",
+                    Some("Leaves out um, uh, hmm and the like.".into()),
+                    None,
+                    Cut::Wraps,
+                    cx,
+                )],
+                switch("voice-remove-fillers", settings.remove_fillers, |settings, on| settings.remove_fillers = on),
+            )
+            .into_any_element(),
+            divider_on(Surface::Card, cx).into_any_element(),
+            switch_row(
+                vec![label("Transcript cleanup", Some(cleanup_caption.into()), None, Cut::Wraps, cx)],
+                switch("voice-cleanup", settings.cleanup, |settings, on| settings.cleanup = on),
+            )
+            .into_any_element(),
+        ];
+        if settings.cleanup {
+            rows.push(divider_on(Surface::Card, cx).into_any_element());
+            let field = InputField::new(&self.cue).size(ControlSize::Large).surface(Surface::Card).into_any_element();
+            let leading = footed_label(
+                "Correction cue",
+                Some("Said before a correction, it drops what came before it.".into()),
+                None,
+                Cut::Wraps,
+                Some(field),
+                cx,
+            );
+            rows.push(row(vec![leading], vec![]).into_any_element());
+        }
+        group("voice-cleanup", "Cleanup", None, true, rows, cx)
+    }
+
+    /// The keys that dictate, and whether they toggle or are held.
+    fn shortcut(&self, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.read(cx);
+        let keys = store.shortcuts.label("dictation.toggle").unwrap_or_else(|| "None".into());
+        let mode = store.voice.settings.shortcut_mode;
+        let page = self.store.clone();
+        let change = large("voice-shortcut-change", "Change").on_click(move |_, _, cx| {
+            page.update(cx, |store, cx| {
+                store.open_settings(SettingsSection::Keyboard, Some("shortcut-dictation.toggle".into()));
+                cx.notify();
+            })
+        });
+        let keys = Chip::new(keys).surface(Surface::Card).into_any_element();
+        let leading = label(
+            "Dictation shortcut",
+            Some("Starts and stops dictation in the composer.".into()),
+            None,
+            Cut::Wraps,
+            cx,
+        );
+        let description = match mode {
+            ShortcutMode::Auto => "A tap starts and stops it; held, it records until you let go.",
+            ShortcutMode::Hold => "It records while you hold the keys.",
+            ShortcutMode::Toggle => "A press starts it, the next one stops it.",
+        };
+        let store = self.store.clone();
+        let modes = Segmented::new(
+            "voice-shortcut-mode",
+            ShortcutMode::ALL.iter().map(|mode| SharedString::from(mode.label())).collect(),
+            ShortcutMode::ALL.iter().position(|known| *known == mode).unwrap_or_default(),
+        )
+        .size(ControlSize::Large)
+        .on_select(move |index, _, cx| {
+            store.update(cx, |store, cx| {
+                store.set_voice(|settings| settings.shortcut_mode = ShortcutMode::ALL[index]);
+                cx.notify();
+            })
+        });
+        let rows = vec![
+            row(vec![leading], vec![keys, change.into_any_element()]).into_any_element(),
+            divider_on(Surface::Card, cx).into_any_element(),
+            row(vec![label("Mode", Some(description.into()), None, Cut::Wraps, cx)], vec![modes.into_any_element()])
+                .into_any_element(),
+        ];
+        group("voice-shortcut", "Dictation Shortcut", None, true, rows, cx)
+    }
+
+    /// The kinds of microphone in the order they are used, and the tests.
+    fn microphones(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.read(cx);
+        let ranked = store.voice.settings.ranked_microphones();
+        let connected = store.voice.microphones.clone();
+        let mut rows = Vec::new();
+        let count = ranked.len();
+        for (place, kind) in ranked.iter().enumerate() {
+            let Some((_, name)) = MICROPHONES.iter().find(|(known, _)| known == kind) else { continue };
+            let here: Vec<&str> =
+                connected.iter().filter(|(_, of)| *of == Some(kind.as_str())).map(|(name, _)| name.as_str()).collect();
+            let description = if here.is_empty() { "None connected".to_string() } else { here.join(", ") };
+            let (store, ranked, kind) = (self.store.clone(), ranked.clone(), kind.clone());
+            let priority = more(("voice-microphone", place), "Priority", move |_, _| {
+                (0..count).fold(Menu::new(), |menu, to| {
+                    let (store, ranked, kind) = (store.clone(), ranked.clone(), kind.clone());
+                    menu.checked(to == place, format!("Priority {}", to + 1), move |_, cx| {
+                        let mut ranked = ranked.clone();
+                        ranked.retain(|known| known != &kind);
+                        ranked.insert(to.min(ranked.len()), kind.clone());
+                        store.update(cx, |store, cx| {
+                            store.set_voice(|settings| settings.microphones = ranked);
+                            cx.notify();
+                        })
+                    })
+                })
+            });
+            let title = format!("{}. {name}", place + 1);
+            rows.push(
+                row(vec![label(title, Some(description), None, Cut::Wraps, cx)], vec![priority.into_any_element()])
+                    .into_any_element(),
+            );
+            rows.push(divider_on(Surface::Card, cx).into_any_element());
+        }
+        let c = colors(cx);
+        let store = self.store.read(cx);
+        let (mic_said, mic_title, levels) = match &store.voice.mic_test {
+            Some(MicTest::Recording(recorder, started)) => (
+                format!("Recording… {}s", 10u64.saturating_sub(started.elapsed().as_secs())),
+                "Stop",
+                Some(recorder.levels()),
+            ),
+            Some(MicTest::Playing { .. }) => ("Playing it back".to_string(), "Stop", None),
+            None => ("Records 10 seconds on this computer and plays them back.".to_string(), "Test", None),
+        };
+        let page = self.store.clone();
+        let test_mic = large("voice-test-microphone", mic_title).on_click(move |_, _, cx| {
+            page.update(cx, |store, cx| {
+                store.test_microphone(cx);
+                cx.notify();
+            })
+        });
+        let wave_part = levels.map(|levels| {
+            div()
+                .w(px(120.))
+                .h(px(ControlSize::Large.height()))
+                .flex()
+                .child(wave(Wave::Recording(levels), Default::default(), c))
+                .into_any_element()
+        });
+        let mut trailing: Vec<AnyElement> = wave_part.into_iter().collect();
+        trailing.push(test_mic.into_any_element());
+        rows.push(
+            row(vec![label("Test microphone", Some(mic_said), None, Cut::Wraps, cx)], trailing).into_any_element(),
+        );
+        rows.push(divider_on(Surface::Card, cx).into_any_element());
+        let (model_said, model_title, pending) = match &store.voice.model_test {
+            Some(ModelTest::Recording(_, started)) => {
+                (format!("Recording… {}s", 5u64.saturating_sub(started.elapsed().as_secs())), "Stop", false)
+            }
+            Some(ModelTest::Transcribing) => ("Writing it out".to_string(), "Test", true),
+            Some(ModelTest::Heard(Ok(text))) if text.is_empty() => {
+                ("It heard nothing.".to_string(), "Test Again", false)
+            }
+            Some(ModelTest::Heard(Ok(text))) => (format!("“{text}”"), "Test Again", false),
+            Some(ModelTest::Heard(Err(error))) => (error.clone(), "Test Again", false),
+            None => (
+                "Records 5 seconds and shows what is written out, without the dictionary or the cleanup.".to_string(),
+                "Test",
+                false,
+            ),
+        };
+        let page = self.store.clone();
+        let test_model = large("voice-test-model", model_title)
+            .pending(pending)
+            .disabled(store.voice.target().is_none())
+            .on_click(move |_, _, cx| {
+                page.update(cx, |store, cx| {
+                    store.test_voice_model(cx);
+                    cx.notify();
+                })
+            });
+        rows.push(
+            row(vec![label("Test model", Some(model_said), None, Cut::Wraps, cx)], vec![test_model.into_any_element()])
+                .into_any_element(),
+        );
+        let recording =
+            store.voice.mic_test.is_some() || matches!(store.voice.model_test, Some(ModelTest::Recording(..)));
+        if recording {
+            window.request_animation_frame();
+        }
+        group("voice-microphones", "Microphones", Some("The first connected one is used."), true, rows, cx)
+    }
+}
+
+impl Render for VoicePage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut groups = vec![self.target(cx)];
+        groups.extend(self.models(cx));
+        groups.extend(self.providers(window, cx));
+        groups.push(self.recognition(cx));
+        groups.extend(self.dictionaries(cx));
+        groups.push(self.cleanup(cx));
+        groups.push(self.shortcut(cx));
+        groups.push(self.microphones(window, cx));
+        div().flex().flex_col().gap(px(GROUP_GAP)).children(groups)
+    }
+}

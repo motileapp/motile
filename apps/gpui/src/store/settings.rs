@@ -15,6 +15,7 @@ pub enum SettingsSection {
     #[default]
     General,
     Notifications,
+    Voice,
     Accounts,
     Servers,
     Projects,
@@ -29,9 +30,10 @@ pub enum SettingsSection {
 impl SettingsSection {
     /// In the order they are reached for: what the client is, then what it works with, and the
     /// keys last.
-    pub const ALL: [SettingsSection; 11] = [
+    pub const ALL: [SettingsSection; 12] = [
         SettingsSection::General,
         SettingsSection::Notifications,
+        SettingsSection::Voice,
         SettingsSection::Accounts,
         SettingsSection::Servers,
         SettingsSection::AgentGateway,
@@ -47,6 +49,7 @@ impl SettingsSection {
         match self {
             SettingsSection::General => "General",
             SettingsSection::Notifications => "Notifications",
+            SettingsSection::Voice => "Voice",
             SettingsSection::Keyboard => "Keybindings",
             SettingsSection::Servers => "Servers",
             SettingsSection::Accounts => "Providers",
@@ -63,6 +66,7 @@ impl SettingsSection {
         match self {
             SettingsSection::General => "sliders-horizontal",
             SettingsSection::Notifications => "bell",
+            SettingsSection::Voice => "mic",
             SettingsSection::Keyboard => "keyboard",
             SettingsSection::Servers => "server",
             SettingsSection::Accounts => "bot",
@@ -96,7 +100,7 @@ pub const ALERT_CHOICES: &str = "Alert me when an agent";
 const WORKING_SHELF: &str = "sidebar.workingShelf";
 const TURN_CHANGES: &str = "transcript.turnChanges";
 
-const ENTRIES: [(&str, &str, SettingsSection, &str); 34] = [
+const ENTRIES: [(&str, &str, SettingsSection, &str); 42] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
     ("updates", "Updates", SettingsSection::General, "version check for updates release"),
     ("appearance", "Theme", SettingsSection::General, "appearance light dark system mode"),
@@ -124,6 +128,29 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 34] = [
         SettingsSection::Notifications,
         "finishes fails approval question plan usage limit alerts",
     ),
+    (
+        "voice-target",
+        "Transcribe with",
+        SettingsSection::Voice,
+        "dictation speech to text where this computer server cloud provider audio",
+    ),
+    (
+        "voice-models",
+        "Transcription",
+        SettingsSection::Voice,
+        "whisper model download remove use existing file gpu cpu unload streaming",
+    ),
+    ("voice-providers", "Providers", SettingsSection::Voice, "openai grok openrouter elevenlabs api key cloud"),
+    ("voice-recognition", "Recognition", SettingsSection::Voice, "language auto translate english"),
+    ("voice-dictionary", "Dictionary", SettingsSection::Voice, "personal project words terms misspellings aliases"),
+    (
+        "voice-cleanup",
+        "Cleanup",
+        SettingsSection::Voice,
+        "skip silence remove fillers um uh punctuation correction cue",
+    ),
+    ("voice-shortcut", "Dictation shortcut", SettingsSection::Voice, "push to talk hold toggle auto keys"),
+    ("voice-microphones", "Microphones", SettingsSection::Voice, "priority built-in wired bluetooth test record"),
     (
         "agent-accounts",
         "Provider Accounts",

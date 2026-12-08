@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.AppStore
 import app.motile.core.ComposerScope
+import app.motile.core.DictationModel
 import app.motile.core.LocalComposerScope
 import app.motile.core.Preferences
 import app.motile.core.Server
@@ -108,8 +110,12 @@ fun ComposerView(modifier: Modifier = Modifier) {
 
     LaunchedEffect(store.draftWorktreeKey) { if (main) store.readWorktreeStart(fetch = true) }
     LaunchedEffect(store.composerSkillsKey(scope)) { store.prefetchSkills(scope) }
-    OnChange(store.composerKey(scope)) { store.closeSkillMenu() }
+    OnChange(store.composerKey(scope)) {
+        store.closeSkillMenu()
+        if (store.dictation.phase(scope) != null) store.dictation.cancel()
+    }
     OnChange(store.composerProject?.git) { if (main) store.readWorktreeStart(fetch = false) }
+    LaunchedEffect(model.focused) { if (model.focused) KeyboardFocus.composerScope = scope }
     if (main) {
         OnChange(store.composerPress) { press() }
         ComposerDemoHooks(model, focus)
@@ -123,7 +129,7 @@ fun ComposerView(modifier: Modifier = Modifier) {
         }
     }
 
-    CompositionLocalProvider(LocalSurface provides Surface.Background) {
+    CompositionLocalProvider(LocalSurface provides Surface.Composer) {
         Box(modifier, contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.widthIn(max = Theme.composerWidth).fillMaxWidth()) {
                 // Behind the composer and its strip, so its open edge tucks under theirs.
@@ -182,7 +188,9 @@ private fun ComposerBox(model: ComposerTextModel, focus: FocusRequester, press: 
     val store = LocalStore.current
     val scope = model.scope
     val shape = RoundedCornerShape(ComposerView.radius)
-    val collapsed = !model.focused && store.draft(scope).isEmpty() && store.attachments(scope).isEmpty()
+    val dictation = store.dictation
+    val collapsed = !model.focused && store.draft(scope).isEmpty() && store.attachments(scope).isEmpty() && dictation.pending(scope).isEmpty()
+    val listening = collapsed && dictation.phase(scope) != null
     Column(
         Modifier
             .fillMaxWidth()
@@ -195,7 +203,8 @@ private fun ComposerBox(model: ComposerTextModel, focus: FocusRequester, press: 
         if (store.attachments(scope).isNotEmpty()) Attachments(scope)
         ComposerRows(
             collapsed,
-            text = { ComposerTextField(model, placeholder(store, scope), focus) },
+            micRoom = if (dictation.available) ComposerMicButton.room else 0.dp,
+            text = { ComposerTextField(model, placeholder(store, scope), focus, Modifier.alpha(if (listening) 0f else 1f)) },
             controls = { compactness -> ComposerTouchControls(compactness) },
         )
     }
@@ -356,8 +365,9 @@ fun ComposerSendButtons() {
     val state = server?.state
     val connecting = state == Server.State.Connecting || state == Server.State.Disconnected
     val off = state == Server.State.Off
+    val dictating = store.dictation.phase(scope)
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (running) {
+        if (running && dictating == null) {
             val waits = connecting && !sends
             ActionButton(
                 "", picture = { StopMark() }, help = "Stop", variant = if (waits) ButtonVariant.Waiting else ButtonVariant.Danger, round = true,
@@ -365,20 +375,20 @@ fun ComposerSendButtons() {
                 signals = waits,
             ) { store.stop(scope) }
         }
-        if (sends) {
-            Disabled(!store.canSend(scope)) {
+        if (sends || dictating != null) {
+            Disabled(if (dictating != null) dictating != DictationModel.Phase.Recording else !store.canSend(scope)) {
                 ActionButton(
                     icon = Symbol.ArrowUp, help = if (off) "Sends when ${server?.shortName ?: "the server"} is back" else "Send",
                     variant = if (connecting || off) ButtonVariant.Waiting else ButtonVariant.Primary,
                     symbolSize = IconSize.Md, round = true, margin = ComposerView.margin(leading = ComposerView.sendGap, trailing = ComposerView.edge), signals = connecting,
-                    menu = {
+                    menu = if (dictating != null) null else fun MenuBuilder.() {
                         if (running) sendsOtherWay(store, scope)
                         val thread = store.selectedThread
                         if (scope == ComposerScope.Main && thread != null && store.canHaveSideChats(thread)) {
                             item("Send as side chat", Symbol.MessageSquareText) { store.sendAsSideChat() }
                         }
                     },
-                ) { store.send(scope) }
+                ) { if (dictating == null) store.send(scope) else store.dictation.stop(send = true) }
             }
         }
     }
@@ -392,6 +402,6 @@ private fun MenuBuilder.sendsOtherWay(store: AppStore, scope: ComposerScope) {
 
 /** The square the button that stops shows. */
 @Composable
-private fun StopMark() {
+fun StopMark() {
     Box(Modifier.size(scaled(11f).dp).background(LocalForeground.current, RoundedCornerShape(scaled(2.5f).dp)))
 }

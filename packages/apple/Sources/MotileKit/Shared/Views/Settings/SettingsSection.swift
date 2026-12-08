@@ -4,7 +4,7 @@ import Foundation
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     /// In the order they are reached for: what the client is, then what it works with, and the
     /// keys last.
-    case general, notifications, accounts, servers, agentGateway, mcpGateway, projects, pullRequests, textGeneration, integrations, keyboard
+    case general, notifications, voice, accounts, servers, agentGateway, mcpGateway, projects, pullRequests, textGeneration, integrations, keyboard
 
     var id: String { rawValue }
 
@@ -17,6 +17,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: "General"
         case .notifications: "Notifications"
+        case .voice: "Voice"
         case .keyboard: "Keybindings"
         case .servers: "Servers"
         case .agentGateway: "Agent Gateway"
@@ -33,6 +34,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .general: .slidersHorizontal
         case .notifications: .bell
+        case .voice: .mic
         case .keyboard: .keyboard
         case .servers: .server
         case .agentGateway: .waypoints
@@ -87,6 +89,13 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "toasts", title: "In-app notifications", section: .notifications, keywords: "toast alerts banner inside"),
         SettingsEntry(id: "alert-choices", title: NotificationsText.choices, section: .notifications, keywords: "finishes fails approval question plan usage limit alerts"),
         SettingsEntry(id: "live-activities", title: "Live Activities", section: .notifications, keywords: "lock screen dynamic island working agents widget", desktop: false),
+        SettingsEntry(id: "voice-target", title: "Transcribe with", section: .voice, keywords: "dictation speech microphone voice whisper server cloud device"),
+        SettingsEntry(id: "voice-models", title: "Local models", section: .voice, keywords: "whisper download model gpu cpu streaming unload"),
+        SettingsEntry(id: "voice-providers", title: "Cloud providers", section: .voice, keywords: "openai grok openrouter elevenlabs api key"),
+        SettingsEntry(id: "voice-recognition", title: "Recognition", section: .voice, keywords: "language translate english skip silence fillers um uh"),
+        SettingsEntry(id: "voice-cleanup", title: "Transcript cleanup", section: .voice, keywords: "punctuation numbers correction cue scratch that"),
+        SettingsEntry(id: "voice-dictionary", title: "Dictionary", section: .voice, keywords: "words terms aliases misspellings project personal"),
+        SettingsEntry(id: "voice-dictation", title: "Dictation", section: .voice, keywords: "shortcut hold toggle push to talk microphone priority bluetooth test"),
         SettingsEntry(id: "agent-accounts", title: "Provider Accounts", section: .accounts, keywords: "agents claude codex antigravity gemini sign in account folder subscription plan api key router"),
         SettingsEntry(id: "servers", title: "Servers", section: .servers, keywords: "add remove unlink unlinked delete copies machine agents connected"),
         SettingsEntry(id: "links", title: "Connect Servers", section: .servers, keywords: "link linked command each other canvas connect agents another server move"),

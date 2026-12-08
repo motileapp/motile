@@ -40,6 +40,11 @@ ratex-types = "=0.1.15"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 tiny-skia = "0.12"
 resvg = { version = "0.50", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+motile-voice.workspace = true
+
+# Apple's clients run WhisperKit themselves; the others dictate with whisper.cpp, in the core.
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+motile-voice = { workspace = true, features = ["whisper"] }
 
 [dev-dependencies]
 syn = { version = "2", features = ["full"] }

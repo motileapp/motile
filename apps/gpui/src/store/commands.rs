@@ -53,6 +53,9 @@ impl Store {
         if self.undo_takes_keys() {
             context.push("undoOffered");
         }
+        if self.dictation.busy() {
+            context.push("dictating");
+        }
         context
     }
 
@@ -89,6 +92,7 @@ impl Store {
     pub fn hold_modifiers(&mut self, held: Modifiers, cx: &mut Context<Self>) {
         self.jump_hint_task = None;
         let held = Modifiers { function: false, ..held };
+        self.release_dictation(held, cx);
         let route_open = self.panel.is_some() || self.settings.section.is_some() || self.composer_picker.is_some();
         if !held.modified() || route_open || self.shortcuts.modifiers("thread.jump.1") != Some(held) {
             self.shows_jump_hints = false;
@@ -141,6 +145,8 @@ impl Store {
             return true;
         }
         match command {
+            "dictation.toggle" => return self.toggle_dictation(cx),
+            "dictation.cancel" if self.dictation.busy() => self.cancel_dictation(),
             "commandPalette.toggle" => return self.toggle_panel(PanelPage::Commands),
             "threadPicker.toggle" => return self.toggle_panel(PanelPage::Threads),
             "search.focus" => {

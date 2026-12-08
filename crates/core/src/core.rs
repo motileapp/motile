@@ -21,6 +21,7 @@ use motile_protocol::link::{BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, MOVE_A
 use motile_protocol::now;
 use motile_protocol::screen::ScreenInput;
 use motile_protocol::terminal::TerminalInput;
+use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bucket, ComputerUse, ComputerUseState,
     ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Project,
@@ -73,6 +74,7 @@ use crate::server_stats;
 use crate::skills;
 use crate::sync::{self as relay, Origin, SYNC_PROTOCOL};
 use crate::terminal::{self, TerminalStatus, TerminalView};
+use crate::voice;
 use crate::{activity, usage};
 use motile_protocol::alerts::{ENDED_WORK_STAYS_SECS, ServerWork, WorkState};
 
@@ -652,6 +654,16 @@ struct Core {
     watched_screens: HashMap<String, WatchedScreen>,
     /// The terminals views show, by terminal.
     watched_terminals: HashMap<String, terminal::Watched>,
+    voice: Voice,
+}
+
+/// Voice input as the core has it: the device's settings and models, the dictations on their way
+/// and the projects' dictionaries last told.
+struct Voice {
+    settings: voice::Settings,
+    device: Arc<motile_voice::Models>,
+    sessions: voice::Sessions,
+    project_words: HashMap<(String, String), Vec<VoiceWord>>,
 }
 
 /// The account's gateway, as far as the client knows it.
@@ -753,6 +765,12 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
 
     // The images of files that were looked at last time.
     let _ = std::fs::remove_dir_all(config.data_dir.join(SHOWN_FILES));
+    let voice = Voice {
+        settings: cache.kept(voice::SETTINGS_KEY).unwrap_or_default(),
+        device: voice::device_models(&config.data_dir),
+        sessions: voice::Sessions::default(),
+        project_words: HashMap::new(),
+    };
     let mut core = Core {
         auth: AuthClient::new(&config.auth_url),
         me: cache.account().unwrap_or_default(),
@@ -811,6 +829,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         watched_stats: HashMap::new(),
         watched_screens: HashMap::new(),
         watched_terminals: HashMap::new(),
+        voice,
     };
     // Loading the syntax definitions takes a moment; better now than at the first code block.
     tokio::task::spawn_blocking(|| highlight::highlight("rust", "fn main() {}"));
@@ -1002,6 +1021,8 @@ impl Core {
         self.emit_account();
         self.sync_servers();
         self.emit_outbox();
+        self.emit(Event::VoiceSettings { settings: self.voice.settings.clone() });
+        self.tell_device_voice_models();
         self.emit(Event::StatsPlaceholders {
             loading: server_stats::placeholder("Loading"),
             unknown: server_stats::placeholder("Unknown"),
@@ -2543,6 +2564,7 @@ impl Core {
     /// Tells the client about a server's projects, each with its icon if this device has the file.
     /// Icons it doesn't have yet are fetched, and the projects are told again when they arrive.
     fn emit_projects(&mut self, server_id: &str, projects: Vec<Project>) {
+        self.emit_project_words(server_id, &projects);
         let folder = self.config.data_dir.join("icons");
         let threads =
             self.servers.iter().find(|server| server.device.public_key == server_id).map(|server| &server.threads);
@@ -2674,6 +2696,144 @@ impl Core {
             let _ = inputs.send(Input::MediaFetched { id: media_id, result });
         });
         self.media_waiting.insert(waiting_key, (vec![id], fetch.abort_handle()));
+    }
+
+    /// Tells the client of the projects' dictionaries that it doesn't have as they are.
+    fn emit_project_words(&mut self, server_id: &str, projects: &[Project]) {
+        for project in projects {
+            let key = (server_id.to_string(), project.id.clone());
+            if self.voice.project_words.get(&key) == Some(&project.voice_words) {
+                continue;
+            }
+            self.voice.project_words.insert(key, project.voice_words.clone());
+            let (server, project, words) = (server_id.to_string(), project.id.clone(), project.voice_words.clone());
+            self.emit(Event::VoiceProjectWords { server, project, words });
+        }
+    }
+
+    /// Tells the client of this device's models now and whenever they change.
+    fn tell_device_voice_models(&self) {
+        let (mut models, sink) = (self.voice.device.watch(), self.sink.clone());
+        tokio::spawn(async move {
+            loop {
+                let shown = models.borrow_and_update().clone();
+                sink(Event::VoiceModels { machine: None, models: shown });
+                if models.changed().await.is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Asks the server and answers with an empty object once it says `Ok`.
+    fn ask_server(&self, id: u64, server_id: &str, request: Request) {
+        let link = match self.link(server_id) {
+            Ok(link) => link,
+            Err(error) => return self.reply(id, Err(error)),
+        };
+        let sink = self.sink.clone();
+        tokio::spawn(async move {
+            let answer = link.request(&request).await.map(|_| json!({})).map_err(error_text);
+            reply(&sink, id, answer);
+        });
+    }
+
+    /// Changes the models of this device, for no `machine`, or asks the server to.
+    fn voice_model(
+        &self,
+        id: u64,
+        machine: Option<String>,
+        request: Request,
+        here: impl FnOnce(&Arc<motile_voice::Models>, Request) -> anyhow::Result<()>,
+    ) {
+        match machine {
+            Some(server) => self.ask_server(id, &server, request),
+            None => self.reply(id, here(&self.voice.device, request).map(|()| json!({})).map_err(error_text)),
+        }
+    }
+
+    /// The project's dictionary, as its server last listed the project.
+    fn project_words(&self, server_id: &str, project_id: &str) -> Vec<VoiceWord> {
+        let project = self.cache.projects(server_id).into_iter().find(|project| project.id == project_id);
+        project.map(|project| project.voice_words).unwrap_or_default()
+    }
+
+    /// The project's dictionary with this device's.
+    fn voice_words(&self, project: Option<&voice::ProjectRef>) -> Vec<VoiceWord> {
+        let words = project.map(|project| self.project_words(&project.server, &project.project)).unwrap_or_default();
+        voice::polish::merge(&self.voice.settings.words, &words)
+    }
+
+    /// The server that cleans up a dictation: the project's, else the one it went to, else any
+    /// connected one that takes dictations.
+    fn voice_writer(&self, project: Option<&voice::ProjectRef>, target: Option<&str>) -> Option<Arc<Link>> {
+        let takes = |server: &&Server| {
+            !server.removed
+                && server.status.state == State::Connected
+                && server.info.as_ref().is_some_and(|info| info.voice)
+        };
+        let named = project.map(|project| project.server.as_str()).or(target);
+        let chosen = match named {
+            Some(named) => self.servers.iter().filter(takes).find(|server| server.device.public_key == named),
+            None => self.servers.iter().find(takes),
+        };
+        chosen.and_then(|server| server.link.clone())
+    }
+
+    fn start_dictation(
+        &mut self,
+        id: u64,
+        target: voice::Target,
+        project: Option<voice::ProjectRef>,
+        sample_rate: u32,
+        raw: bool,
+    ) {
+        let server = match &target {
+            voice::Target::Device => None,
+            voice::Target::Server { server } | voice::Target::Cloud { server, .. } => Some(server.clone()),
+        };
+        let route = match &target {
+            voice::Target::Device => Ok(voice::Route::Device(self.voice.device.clone())),
+            voice::Target::Server { server } => {
+                self.voice_link(server).map(|link| voice::Route::Server(link, VoiceEngine::Local))
+            }
+            voice::Target::Cloud { server, provider } => {
+                let engine = VoiceEngine::Cloud { provider: *provider };
+                self.voice_link(server).map(|link| voice::Route::Server(link, engine))
+            }
+        };
+        let route = match route {
+            Ok(route) => route,
+            Err(error) => return self.reply(id, Err(error)),
+        };
+        let polish = (!raw).then(|| voice::Polish {
+            words: self.voice_words(project.as_ref()),
+            writer: self.voice_writer(project.as_ref(), server.as_deref()),
+        });
+        let session = std::sync::Arc::new(std::sync::OnceLock::<String>::new());
+        let (sink, named) = (self.sink.clone(), session.clone());
+        let text = move |text: String| {
+            let Some(session) = named.get() else { return };
+            sink(Event::VoiceText { session: session.clone(), text });
+        };
+        let started = voice::start(&self.voice.sessions, route, &self.voice.settings, polish, sample_rate, text);
+        let started = started.inspect(|started| {
+            let _ = session.set(started.clone());
+        });
+        self.reply(id, started.map(|session| json!({ "session": session })).map_err(error_text));
+    }
+
+    /// The link to a server that takes dictations, while it is connected.
+    fn voice_link(&self, server_id: &str) -> Result<Arc<Link>, String> {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        let name = server.map(|server| short_name(&server.device.name)).unwrap_or_else(|| "The server".to_string());
+        let Some(server) = server.filter(|server| server.status.state == State::Connected) else {
+            return Err(format!("{name} is offline, so it can't write out dictation now."));
+        };
+        if !server.info.as_ref().is_some_and(|info| info.voice) {
+            return Err(format!("Update {name} to dictate there."));
+        }
+        self.link(server_id)
     }
 
     fn cancel_media(&mut self, media_id: &str) {
@@ -3303,6 +3463,12 @@ impl Core {
             }
             LinkEvent::List(message) => self.list_message(server_id, message),
             LinkEvent::Alert(alert) => self.alert(server_id, alert),
+            LinkEvent::VoiceModels(models) => {
+                self.emit(Event::VoiceModels { machine: Some(server_id.to_string()), models });
+            }
+            LinkEvent::VoiceProviders(providers) => {
+                self.emit(Event::VoiceProviders { server: server_id.to_string(), providers });
+            }
             LinkEvent::Thread { thread_id, message } if self.open.contains_key(&thread_id) => {
                 self.thread_message(&thread_id, message)
             }
@@ -5839,6 +6005,114 @@ impl Core {
                 self.media.clear();
                 self.reply(id, Ok(json!({})));
             }
+            Command::VoiceSet { change } => {
+                self.voice.settings.apply(change);
+                self.cache.keep(voice::SETTINGS_KEY, &self.voice.settings);
+                self.emit(Event::VoiceSettings { settings: self.voice.settings.clone() });
+                self.reply(id, Ok(json!({})));
+            }
+            Command::VoiceProjectWords { server, project, words } => {
+                let request = Request::SetVoiceWords { project_id: project, words };
+                self.ask_server(id, &server, request);
+            }
+            Command::VoiceModelDownload { machine, model } => {
+                let action = ModelAction::Download;
+                self.voice_model(id, machine, Request::VoiceModel { action, model }, |models, request| {
+                    let Request::VoiceModel { model, .. } = request else { return Ok(()) };
+                    models.download(&model)
+                });
+            }
+            Command::VoiceModelCancel { machine, model } => {
+                let action = ModelAction::Cancel;
+                self.voice_model(id, machine, Request::VoiceModel { action, model }, |models, request| {
+                    let Request::VoiceModel { model, .. } = request else { return Ok(()) };
+                    models.cancel(&model)
+                });
+            }
+            Command::VoiceModelRemove { machine, model } => {
+                let action = ModelAction::Remove;
+                self.voice_model(id, machine, Request::VoiceModel { action, model }, |models, request| {
+                    let Request::VoiceModel { model, .. } = request else { return Ok(()) };
+                    models.remove(&model)
+                });
+            }
+            Command::VoiceModelUse { machine, model } => {
+                let action = ModelAction::Use;
+                self.voice_model(id, machine, Request::VoiceModel { action, model }, |models, request| {
+                    let Request::VoiceModel { model, .. } = request else { return Ok(()) };
+                    models.use_model(&model)
+                });
+            }
+            Command::VoiceModelUseExisting { machine, path } => {
+                self.voice_model(id, machine, Request::VoiceUseExisting { path }, |models, request| {
+                    let Request::VoiceUseExisting { path } = request else { return Ok(()) };
+                    models.use_existing(&path)
+                });
+            }
+            Command::VoiceModelUnload { machine } => {
+                self.voice_model(id, machine, Request::VoiceUnload, |models, _| {
+                    models.unload();
+                    Ok(())
+                });
+            }
+            Command::VoiceModelSettings { machine, device, idle_unload_secs, streaming } => {
+                let request = Request::VoiceModelSettings { device, idle_unload_secs, streaming };
+                self.voice_model(id, machine, request, |models, request| {
+                    let Request::VoiceModelSettings { device, idle_unload_secs, streaming } = request else {
+                        return Ok(());
+                    };
+                    models.set(device, idle_unload_secs, streaming);
+                    Ok(())
+                });
+            }
+            Command::VoiceProviderSet { server, provider, key, model } => {
+                self.ask_server(id, &server, Request::VoiceProviderSet { provider, key, model });
+            }
+            Command::VoiceStart { target, project, sample_rate, raw } => {
+                self.start_dictation(id, target, project, sample_rate, raw)
+            }
+            Command::VoiceProjectWordsGet { server, project } => {
+                let words = self.project_words(&server, &project);
+                let (told_server, told_project, told) = (server.clone(), project.clone(), words.clone());
+                self.emit(Event::VoiceProjectWords { server: told_server, project: told_project, words: told });
+                self.reply(id, Ok(json!({ "server": server, "project": project, "words": words })));
+            }
+            Command::VoiceAudio { session, pcm } => {
+                let passed = voice::audio(&self.voice.sessions, &session, &pcm);
+                self.reply(id, passed.map(|()| json!({})).map_err(error_text));
+            }
+            Command::VoiceFinish { session, draft } => {
+                let (sessions, settings) = (self.voice.sessions.clone(), self.voice.settings.clone());
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let phase = |phase| sink(Event::VoicePhase { session: session.clone(), phase });
+                    let finished = voice::finish(sessions, session.clone(), settings, draft, phase).await;
+                    reply(&sink, id, finished.map(|written| json!(written)).map_err(error_text));
+                });
+            }
+            Command::VoiceCancel { session } => {
+                voice::cancel(&self.voice.sessions, &session);
+                self.reply(id, Ok(json!({})));
+            }
+            Command::VoiceSkipCleanup { session } => {
+                voice::skip_cleanup(&self.voice.sessions, &session);
+                self.reply(id, Ok(json!({})));
+            }
+            Command::VoicePolish { text, project, draft } => {
+                let words = self.voice_words(project.as_ref());
+                let writer = self.voice_writer(project.as_ref(), None);
+                let (settings, sink) = (self.voice.settings.clone(), self.sink.clone());
+                tokio::spawn(async move {
+                    let text = voice::polish::polish(&text, &words, settings.remove_fillers);
+                    let skip = tokio::sync::Notify::new();
+                    let cleaned = voice::clean_up(text, &settings, draft, writer, &skip, || {}).await;
+                    reply(&sink, id, Ok(json!(cleaned)));
+                });
+            }
+            Command::VoiceHints { project } => {
+                let terms = voice::polish::terms(&self.voice_words(project.as_ref()));
+                self.reply(id, Ok(json!({ "terms": terms })));
+            }
             Command::ReloadKeybindings => {
                 if self.keybindings.reload() {
                     self.emit_keybindings();
@@ -7024,6 +7298,7 @@ mod tests {
             no_project,
             origin: origin.map(str::to_string),
             created_at: 0.0,
+            voice_words: Vec::new(),
         };
         let projects = [
             project("a", "motile", Some("github.com/o/motile"), false),

@@ -16,6 +16,7 @@ mod server_icon_sheet;
 mod sidebar;
 pub mod sign_in_again;
 pub mod sign_in_steps;
+mod voice;
 
 use std::cell::Cell;
 use std::rc::Rc;

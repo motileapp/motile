@@ -1,0 +1,612 @@
+import QuartzCore
+import SwiftUI
+
+private let micSymbolSize = IconSize.md
+
+/// The microphone beside the send button. Until dictation can record it says what it needs, and
+/// while what it needs downloads it shows how far it is. While it records, the same button is the
+/// way to stop and write it out: its microphone turns into a square.
+struct ComposerMicButton: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.composerScope) private var scope
+
+    /// The width it takes in the row, its room before it included.
+    static let room = ComposerView.sendGap + ControlSize.regular.height
+
+    var body: some View {
+        let dictation = store.dictation
+        let phase = dictation.phase(in: scope)
+        let margin = ComposerView.margin(leading: ComposerView.sendGap, trailing: 0)
+        let button = Group {
+            if phase == nil, case .downloading(let fraction) = dictation.need() {
+                ActionButton(
+                    "", picture: AnyView(ContextRing(usedPercent: fraction * 100, color: .themeForeground, size: micSymbolSize)),
+                    help: "Downloading dictation", variant: .ghost, round: true, margin: margin
+                ) { dictation.pressed(in: scope) }
+            } else {
+                ActionButton(
+                    "", picture: AnyView(MicGlyph(stops: phase != nil)),
+                    help: phase == nil ? store.shortcuts.help("Dictate", "dictation.toggle") : "Stop and write it out",
+                    variant: phase == nil ? .ghost : .secondary, pending: phase == nil && dictation.need() == .preparing,
+                    round: true, tint: .themeForeground, glass: true, margin: margin
+                ) {
+                    phase == nil ? dictation.pressed(in: scope) : dictation.stop()
+                }
+                .disabled(phase != nil && phase != .recording)
+            }
+        }
+        .accessibilityLabel(phase == nil ? "Dictate" : "Stop dictation")
+        #if os(macOS)
+        button
+            .dropdown(dictation.offered == scope, inset: margin, trailing: true, close: { dictation.offered = nil }) {
+                DictationOffer(scope: scope)
+                    .environment(store)
+                    .dropdownCard()
+            }
+        #else
+        button
+            .sheet(isPresented: offered) {
+                DictationOffer(scope: scope)
+                    .environment(store)
+                    .sheetSurface()
+            }
+        #endif
+    }
+
+    private var offered: Binding<Bool> {
+        let dictation = store.dictation
+        let scope = scope
+        return Binding { dictation.offered == scope } set: { shown in
+            if !shown, dictation.offered == scope { dictation.offered = nil }
+        }
+    }
+}
+
+/// What the offer says and the way on it gives.
+struct DictationOfferContent {
+    let title: String
+    let line: String
+    var progress: Double?
+    var preparing = false
+    var action: (title: String, run: () -> Void)?
+    var cancel: (() -> Void)?
+
+    init(title: String, line: String, progress: Double? = nil, preparing: Bool = false, action: (title: String, run: () -> Void)? = nil, cancel: (() -> Void)? = nil) {
+        self.title = title
+        self.line = line
+        self.progress = progress
+        self.preparing = preparing
+        self.action = action
+        self.cancel = cancel
+    }
+
+    /// What dictation needs before it records to where its audio goes, in a title and a line.
+    init(_ dictation: DictationModel, store: AppStore, scope: ComposerScope) {
+        let settings = { (title: "Open Settings", run: { dictation.offered = nil; store.openSettings(.voice) }) }
+        guard let target = dictation.target else {
+            self.init(title: "Choose where dictation goes", line: "One of your servers, or a cloud provider", action: settings())
+            return
+        }
+        let place = Self.place(target, dictation)
+        switch dictation.need(target) {
+        case .ready:
+            self.init(title: "Dictate", line: place, action: ("Start", { dictation.choose(target, startIn: scope) }))
+        case .download(let size):
+            self.init(title: "Download dictation", line: Self.download(target, size: size, place: place), action: ("Download", { dictation.download(target) }))
+        case .downloading(let fraction):
+            self.init(title: "Downloading dictation", line: place, progress: fraction, cancel: { dictation.offered = nil; dictation.cancelDownload(target) })
+        case .preparing:
+            self.init(title: "Getting dictation ready", line: "Once, for this \(Platform.device). It takes a few minutes.", preparing: true)
+        case .failed(let error):
+            self.init(title: "Dictation didn’t download", line: error ?? "The download stopped.", action: ("Try Again", { dictation.download(target) }))
+        case .offline:
+            self.init(title: "\(dictation.serverName(target.server ?? "")) isn’t connected", line: "Dictation sends your audio nowhere else", action: settings())
+        case .unavailable:
+            self.init(title: Self.unavailable(target, dictation), line: place, action: settings())
+        case .unsupported:
+            self.init(title: "No \(VoiceLanguage.name(dictation.settings.language)) dictation here", line: "Choose another language, or where your audio goes", action: settings())
+        }
+    }
+
+    /// Where the audio goes, in a few words.
+    static func place(_ target: VoiceTarget, _ dictation: DictationModel) -> String {
+        switch target {
+        case .device where DictationModel.systemRecognizer: "Apple’s speech model · on this \(Platform.device)"
+        case .device: "Whisper · runs on this \(Platform.device)"
+        case .server(let server): "on \(dictation.serverName(server))"
+        case .cloud(let server, let provider): "\(VoiceProvider.name(provider)) · with the key on \(dictation.serverName(server))"
+        }
+    }
+
+    private static func download(_ target: VoiceTarget, size: String?, place: String) -> String {
+        guard let size else { return place }
+        switch target {
+        case .server: return "\(size) \(place)"
+        default: return "\(size) · runs on this \(Platform.device)"
+        }
+    }
+
+    private static func unavailable(_ target: VoiceTarget, _ dictation: DictationModel) -> String {
+        switch target {
+        case .cloud(_, let provider): "Add a key for \(VoiceProvider.name(provider))"
+        case .server(let server): "\(dictation.serverName(server)) can’t write out speech"
+        case .device: "This \(Platform.device) can’t write out speech"
+        }
+    }
+}
+
+/// What dictation needs before it records: a title, one line on its size and where it runs, and
+/// the way on, as a dropdown from the microphone on the Mac and a small sheet on iOS.
+struct DictationOffer: View {
+    @Environment(AppStore.self) private var store
+    let scope: ComposerScope
+    #if os(iOS)
+    @State private var height: CGFloat = 200
+    #endif
+
+    var body: some View {
+        let content = DictationOfferContent(store.dictation, store: store, scope: scope)
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(content.title)
+                    .font(.ui(.sm, weight: .semibold))
+                    .foregroundStyle(Color.themeForeground)
+                line(content)
+            }
+            progress(content)
+            buttons(content)
+        }
+        .padding(14)
+        .frame(width: 280, alignment: .leading)
+        #else
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                line(content)
+                progress(content)
+                buttons(content)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height + $0.safeAreaInsets.top + $0.safeAreaInsets.bottom } action: { height = $0 }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .navigationTitle(content.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { GlassToolbarItem(placement: .cancellationAction) { SheetCloseButton() } }
+        }
+        .presentationDetents([.height(height)])
+        .presentationDragIndicator(.visible)
+        #endif
+    }
+
+    private func line(_ content: DictationOfferContent) -> some View {
+        HStack(spacing: 7) {
+            if content.preparing {
+                Spinner(size: ControlSize.small.symbol)
+            }
+            Text(content.line)
+                .font(.ui(.xs))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(Color.themeMutedStrongerForeground)
+    }
+
+    @ViewBuilder private func progress(_ content: DictationOfferContent) -> some View {
+        if let fraction = content.progress {
+            HStack(spacing: 8) {
+                ProgressView(value: fraction)
+                    .progressViewStyle(.linear)
+                    .controlSize(.small)
+                    .tint(Color.themeMutedForeground)
+                Text("\(Int(fraction * 100))%")
+                    .font(.ui(.xs))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.themeMutedStrongerForeground)
+            }
+        }
+    }
+
+    @ViewBuilder private func buttons(_ content: DictationOfferContent) -> some View {
+        if content.action != nil || content.cancel != nil {
+            HStack(spacing: settingsGap) {
+                Spacer()
+                if let cancel = content.cancel {
+                    ActionButton("Cancel", variant: .ghost, size: buttonSize, action: cancel)
+                } else {
+                    ActionButton("Not Now", variant: .ghost, size: buttonSize) { store.dictation.offered = nil }
+                }
+                if let action = content.action {
+                    ActionButton(action.title, variant: .primary, size: buttonSize, action: action.run)
+                }
+            }
+        }
+    }
+
+    private var settingsGap: CGFloat { 4 }
+
+    #if os(macOS)
+    private var buttonSize: ControlSize { .small }
+    #else
+    private var buttonSize: ControlSize { .regular }
+    #endif
+}
+
+/// The microphone, or the square that stops what it records, each shrinking into the other.
+private struct MicGlyph: View {
+    let stops: Bool
+
+    var body: some View {
+        ZStack {
+            Image(.mic, size: micSymbolSize)
+                .scaleEffect(stops ? 0.4 : 1)
+                .opacity(stops ? 0 : 1)
+            RoundedRectangle(cornerRadius: 2.5)
+                .frame(width: 11, height: 11)
+                .scaleEffect(stops ? 1 : 0.4)
+                .opacity(stops ? 1 : 0)
+        }
+        .animation(.easeOut(duration: DictationBar.crossfade), value: stops)
+    }
+}
+
+/// What the composer's row shows between the plus and the microphone while it records: the voice as
+/// it comes and how long it has gone. Once stopped, the wave runs out to the left before
+/// "Transcribing" shows over it.
+struct DictationBar: View {
+    /// How long the composer's row takes to turn into this one and back.
+    static let crossfade: TimeInterval = 0.2
+
+    @Environment(AppStore.self) private var store
+    @Environment(\.composerScope) private var scope
+    @State private var waveWidth: CGFloat = 0
+
+    var body: some View {
+        let dictation = store.dictation
+        let phase = dictation.phase(in: scope)
+        let ranOut = dictation.ranOut
+        HStack(spacing: 10) {
+            DictationWave(levels: dictation.levels, lastAt: dictation.lastLevelAt, stoppedAt: dictation.stoppedAt)
+                .padding(.vertical, DictationWave.inset)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { waveWidth = $0 }
+                .opacity(.disabled, when: ranOut)
+                .overlay {
+                    if ranOut {
+                        Group {
+                            if phase == .cleaning {
+                                HStack(spacing: 8) {
+                                    ShimmerText(text: "Cleaning up")
+                                    ActionButton("Skip", help: "Insert it without the cleanup", variant: .ghost, size: .small) { dictation.skipCleanup() }
+                                }
+                            } else {
+                                ShimmerText(text: "Transcribing")
+                            }
+                        }
+                        .appearing()
+                    }
+                }
+            TimelineView(.periodic(from: dictation.startedAt, by: 1)) { context in
+                Text(Self.elapsed(since: dictation.startedAt, now: dictation.stoppedAt ?? context.date))
+                    .font(.ui(.xs))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.themeMutedStrongerForeground)
+                    .fixedSize()
+            }
+            .opacity(.disabled, when: ranOut)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: ControlSize.regular.height)
+        .padding(.leading, 10)
+        .animation(.easeOut(duration: DictationWave.fadeOut), value: ranOut)
+        .task(id: dictation.stoppedAt) {
+            guard let stoppedAt = dictation.stoppedAt else { return }
+            let at = stoppedAt.addingTimeInterval(DictationWave.runOut(dictation.levels, width: waveWidth))
+            try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSinceNow)))
+            guard !Task.isCancelled else { return }
+            dictation.waveRanOut(after: stoppedAt)
+        }
+    }
+
+    static func elapsed(since start: Date, now: Date) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(start)))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+/// Muted text with a band of light sweeping across it, for work under way.
+struct ShimmerText: View {
+    let text: String
+
+    var body: some View {
+        let label = Text(text).font(.ui(.sm))
+        label
+            .foregroundStyle(Color.themeMutedForeground)
+            .overlay {
+                TimelineView(.animation) { context in
+                    let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
+                    label
+                        .foregroundStyle(Color.themeForeground)
+                        .mask {
+                            GeometryReader { proxy in
+                                let band = proxy.size.width * 0.6
+                                LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: band)
+                                    .offset(x: -band + (proxy.size.width + band) * phase)
+                            }
+                        }
+                }
+            }
+            .fixedSize()
+    }
+}
+
+/// The voice as it comes: a round bar for each stretch of it and a dot where it was quiet, entering
+/// at the right and scrolling left, where the end swallows them: bars shrink to dots, and dots to
+/// nothing. Once stopped, it scrolls on faster with silence until only dots are left.
+struct DictationWave: View {
+    let levels: [Float]
+    /// When the newest level came, which the scroll follows between levels.
+    let lastAt: Date
+    let stoppedAt: Date?
+
+    static let pitch = scaled(6)
+    static let bar = scaled(3)
+    static let dot = scaled(2)
+    /// How far the bars stay from the row's top and bottom, more on the Mac, whose row is shorter.
+    static let inset: CGFloat = Platform.name == "macos" ? 8 : scaled(4)
+    /// How often a level comes while it records, and while it runs out after.
+    static let interval: TimeInterval = 0.06
+    static let runOutInterval = interval / 3
+    /// A long wave runs out quicker, within this.
+    static let longestRunOut: TimeInterval = 1
+    /// The bars shrink to dots over this many places at the left end, and the dots to nothing in the last.
+    private static let shrinking: CGFloat = 3
+    static let fadeOut: TimeInterval = 0.25
+    /// Quieter than this is a dot.
+    static let quiet: Float = 0.02
+
+    var body: some View {
+        TimelineView(.animation) { context in
+            Canvas { canvas, size in
+                draw(in: &canvas, size: size, now: context.date)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func draw(in canvas: inout GraphicsContext, size: CGSize, now: Date) {
+        let places = Int(size.width / Self.pitch) + 2
+        let (skipped, shift) = scroll(now, width: size.width)
+        let middle = size.height / 2
+        for age in 0..<places {
+            let index = levels.count - 1 - (age - skipped)
+            let level = age >= skipped && levels.indices.contains(index) ? levels[index] : 0
+            let x = size.width - (CGFloat(age) + shift + 0.5) * Self.pitch
+            let fromLeft = x / Self.pitch
+            guard fromLeft > 0 else { break }
+            let (width, height) = Self.shape(level: level, fromLeft: fromLeft, height: size.height)
+            let rect = CGRect(x: x - width / 2, y: middle - height / 2, width: width, height: height)
+            let color = level > Self.quiet ? Color.themeForeground : Color.themeMutedStrongestPlusForeground
+            canvas.fill(Path(roundedRect: rect, cornerRadius: width / 2), with: .color(color))
+        }
+    }
+
+    /// A bar's width and height `fromLeft` places from the left end, in a wave `height` tall.
+    static func shape(level: Float, fromLeft: CGFloat, height: CGFloat) -> (CGFloat, CGFloat) {
+        guard fromLeft >= 1 else { return (dot * max(0, fromLeft), dot * max(0, fromLeft)) }
+        guard level > quiet else { return (dot, dot) }
+        let full = max(dot, CGFloat(level) * height)
+        let shrunk = dot + (full - dot) * min(1, (fromLeft - 1) / (shrinking - 1))
+        return (shrunk > bar ? bar : dot, shrunk)
+    }
+
+    /// How many silent places have come since the stop, and how far into the next one it has
+    /// scrolled, in places.
+    private func scroll(_ now: Date, width: CGFloat) -> (Int, CGFloat) {
+        guard let stoppedAt else { return (0, CGFloat(min(1, now.timeIntervalSince(lastAt) / Self.interval))) }
+        let ran = max(0, now.timeIntervalSince(stoppedAt) / Self.runOutPace(levels, width: width))
+        return (Int(ran), CGFloat(ran - ran.rounded(.down)))
+    }
+
+    /// How long after the stop the last bar has run out to the left, on a wave `width` wide.
+    static func runOut(_ levels: [Float], width: CGFloat) -> TimeInterval {
+        Double(placesToRunOut(levels, width: width)) * runOutPace(levels, width: width)
+    }
+
+    /// How long a place takes to scroll by once stopped.
+    static func runOutPace(_ levels: [Float], width: CGFloat) -> TimeInterval {
+        let places = placesToRunOut(levels, width: width)
+        guard places > 0 else { return runOutInterval }
+        return min(runOutInterval, longestRunOut / Double(places))
+    }
+
+    private static func placesToRunOut(_ levels: [Float], width: CGFloat) -> Int {
+        guard let loudest = levels.lastIndex(where: { $0 > quiet }) else { return 0 }
+        return max(0, Int(width / pitch) - (levels.count - 1 - loudest))
+    }
+}
+
+/// What dictation needs downloading in the sidebar, above the servers: how far it is, the way to
+/// stop it, then Core ML making Whisper ready, and that it is.
+struct DictationRow: View {
+    @Environment(AppStore.self) private var store
+
+    static func shows(_ dictation: DictationModel) -> Bool {
+        guard dictation.available else { return false }
+        switch dictation.need() {
+        case .downloading, .preparing: return true
+        case .failed: return dictation.settings.target != nil
+        default: return dictation.justReady
+        }
+    }
+
+    var body: some View {
+        let dictation = store.dictation
+        VStack(spacing: 0) {
+            ThemeDivider()
+            Group {
+                switch dictation.need() {
+                case .downloading(let fraction):
+                    VStack(alignment: .leading, spacing: 5) {
+                        line("Downloading dictation", symbol: .mic, tint: .themeForeground) {
+                            Text("\(Int(fraction * 100))%")
+                                .font(.ui(.xs))
+                                .foregroundStyle(Color.themeMutedStrongerForeground)
+                                .monospacedDigit()
+                            ActionButton(icon: .x, help: "Cancel the download", size: .small) { dictation.cancelDownload() }
+                        }
+                        ProgressView(value: fraction)
+                            .progressViewStyle(.linear)
+                            .controlSize(.small)
+                            .tint(Color.themeMutedForeground)
+                    }
+                case .failed(let error):
+                    VStack(alignment: .leading, spacing: 4) {
+                        line("Dictation didn’t download", symbol: .triangleAlert) {
+                            ActionButton("Try Again", size: .small) { dictation.download() }
+                        }
+                        if let error {
+                            Text(error)
+                                .font(.ui(.xs))
+                                .foregroundStyle(Color.themeMutedForeground)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                case .preparing:
+                    line("Getting dictation ready", symbol: .mic, tint: .themeForeground) {
+                        Spinner(size: ControlSize.small.symbol)
+                            .foregroundStyle(Color.themeMutedForeground)
+                    }
+                default:
+                    line("Dictation is ready", symbol: .circleCheck, tint: .themeSuccess) { EmptyView() }
+                }
+            }
+            .padding(.horizontal, sidebarEdge)
+            .padding(.vertical, 6)
+        }
+    }
+
+    private func line<Trailing: View>(
+        _ text: String, symbol: Symbol, tint: Color = .themeMutedForeground, @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
+        HStack(spacing: 7) {
+            UpdateLabel(text: text, symbol: symbol, tint: tint)
+            Spacer(minLength: 4)
+            trailing()
+        }
+        .frame(minHeight: ControlSize.small.height)
+    }
+}
+
+/// What dictation hears, after the draft in the composer's text. New words come in the working
+/// colour, and a soft sweep runs over them toward the newest, settling each into the muted colour
+/// of what is pending. What the recognizer rewrites changes in place.
+final class DictationPending {
+    /// The colours a character goes between, as its view resolves them.
+    struct Colors {
+        let working: PlatformColor
+        let settled: PlatformColor
+    }
+
+    private(set) var shown = ""
+    /// Where the sweep is, how far it goes and how fast, in characters from the pending text's start.
+    private var front = 0.0
+    private var target = 0.0
+    private var speed = 0.0
+    private var stepped: CFTimeInterval = 0
+    private var colors: Colors?
+    private var timer: Timer?
+
+    /// How long the sweep takes to reach the newest words, and how many characters its edge is soft over.
+    private static let sweep: CFTimeInterval = 0.9
+    private static let edge = 6.0
+
+    /// Puts `pending` in place of what was shown at the end of `storage`.
+    func show(
+        _ pending: String, in storage: NSTextStorage, font: PlatformFont, paragraph: NSParagraphStyle, colors: Colors, redraw: @escaping () -> Void
+    ) {
+        guard pending != shown else { return }
+        let old = shown.utf16.count
+        let base = max(0, storage.length - old)
+        let new = pending.utf16.count
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: colors.settled, .paragraphStyle: paragraph]
+        storage.replaceCharacters(in: NSRange(location: base, length: old), with: NSAttributedString(string: pending, attributes: attributes))
+        shown = pending
+        self.colors = colors
+        let now = CACurrentMediaTime()
+        front = min(front, Double(new))
+        if new > old {
+            target = Double(new) + Self.edge
+            speed = (target - front) / Self.sweep
+        }
+        target = min(target, Double(new) + Self.edge)
+        stepped = now
+        step(storage)
+        guard timer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self, weak storage] timer in
+            guard let self, let storage else { return timer.invalidate() }
+            let going = self.step(storage)
+            redraw()
+            guard !going else { return }
+            timer.invalidate()
+            self.timer = nil
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    /// `text` without the pending text at its end.
+    func committed(_ text: String) -> String {
+        guard !shown.isEmpty, text.hasSuffix(shown) else { return text }
+        return String(text.dropLast(shown.count))
+    }
+
+    /// Forgets the pending text, which the draft now holds or which was dropped.
+    func clear() {
+        timer?.invalidate()
+        timer = nil
+        front = 0
+        target = 0
+        shown = ""
+    }
+
+    /// Colours the characters the sweep is over for now; false once all have settled.
+    @discardableResult
+    private func step(_ storage: NSTextStorage) -> Bool {
+        let length = shown.utf16.count
+        guard let colors, length > 0, length <= storage.length else { return false }
+        let now = CACurrentMediaTime()
+        front = min(target, front + speed * (now - stepped))
+        stepped = now
+        let base = storage.length - length
+        let from = max(0, Int(front - Self.edge) - 1)
+        storage.beginEditing()
+        for index in from..<length {
+            let settled = min(1, max(0, (front - Double(index)) / Self.edge))
+            let color = Self.mix(colors.working, colors.settled, settled)
+            storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: base + index, length: 1))
+        }
+        storage.endEditing()
+        return front < target
+    }
+
+    private static func components(_ color: PlatformColor) -> (CGFloat, CGFloat, CGFloat, CGFloat) {
+        var (red, green, blue, alpha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 1)
+        #if os(macOS)
+        (color.usingColorSpace(.sRGB) ?? color).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        #else
+        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        #endif
+        return (red, green, blue, alpha)
+    }
+
+    /// `from` turned `amount` of the way into `to`.
+    static func mix(_ from: PlatformColor, _ to: PlatformColor, _ amount: Double) -> PlatformColor {
+        let a = components(from)
+        let b = components(to)
+        let t = CGFloat(amount)
+        let alpha = a.3 + (b.3 - a.3) * t
+        return PlatformColor(red: a.0 + (b.0 - a.0) * t, green: a.1 + (b.1 - a.1) * t, blue: a.2 + (b.2 - a.2) * t, alpha: alpha)
+    }
+}

@@ -1,0 +1,498 @@
+#if os(macOS)
+import SwiftUI
+
+/// Settings → Voice: where dictation goes, the local models and the cloud providers it can use,
+/// how it writes out and cleans up, the words it gets wrong, and the shortcut and microphones.
+struct VoiceSettingsPage: View {
+    @Environment(AppStore.self) private var store
+    @State private var machine: VoiceMachine?
+    @State private var keyFor: VoiceKeyTarget?
+    @State private var editedWord: EditedVoiceWord?
+    @State private var cue = ""
+
+    var body: some View {
+        let dictation = store.dictation
+        let settings = dictation.settings
+        VStack(alignment: .leading, spacing: SettingsGroupTitle.groupGap) {
+            SettingsGroup("voice-target", "Transcribe with", caption: VoiceText.targetCaption) {
+                SettingsRow {
+                    SettingsLabel(dictation.target.map(dictation.name) ?? "Not chosen", description: dictation.target.map { DictationOfferContent.place($0, dictation) })
+                } trailing: {
+                    if case .download = dictation.need() {
+                        ActionButton("Download", variant: .outline, size: .large) { dictation.download() }
+                    }
+                    ActionMenu(dictation.target.map(dictation.name) ?? "Choose", variant: .outline, size: .large) {
+                        ForEach(dictation.targets, id: \.self) { target in
+                            Button(dictation.name(of: target)) { store.setVoiceTarget(target) }
+                        }
+                    }
+                }
+            }
+
+            if !dictation.modelMachines.isEmpty {
+                SettingsGroup("voice-models", "Local models", caption: VoiceText.modelsCaption) {
+                    ForEach(Array(dictation.modelMachines.enumerated()), id: \.offset) { index, entry in
+                        if index > 0 { ThemeDivider() }
+                        SettingsRow {
+                            SettingsLabel(entry.name, description: VoiceText.modelsLine(dictation.models(of: entry.machine)))
+                        } trailing: {
+                            ActionButton("Models", variant: .outline, size: .large) { machine = VoiceMachine(id: entry.machine, name: entry.name) }
+                        }
+                    }
+                }
+            }
+
+            if !dictation.providerServers.isEmpty {
+                SettingsGroup("voice-providers", "Cloud providers", caption: VoiceText.providersCaption) {
+                    ForEach(dictation.providerServers) { server in
+                        ForEach(dictation.providers(of: server.id)) { provider in
+                            if server.id != dictation.providerServers.first?.id || provider.id != dictation.providers(of: server.id).first?.id { ThemeDivider() }
+                            providerRow(provider, on: server)
+                        }
+                    }
+                }
+            }
+
+            SettingsGroup("voice-recognition", "Recognition") {
+                SettingsRow {
+                    SettingsLabel("Language", description: VoiceText.languageDescription(dictation))
+                } trailing: {
+                    ActionMenu(VoiceLanguage.name(settings.language), variant: .outline, size: .large) {
+                        Button("Auto") { store.setVoice(["language": "auto"]) }
+                        Divider()
+                        ForEach(VoiceLanguage.all, id: \.self) { language in
+                            Button(VoiceLanguage.name(language)) { store.setVoice(["language": language]) }
+                        }
+                    }
+                }
+                if dictation.translates {
+                    ThemeDivider()
+                    switchRow("Translate to English", VoiceText.translate, "translate", settings.translate)
+                }
+                ThemeDivider()
+                switchRow("Skip silence", VoiceText.skipSilence, "skip_silence", settings.skipSilence)
+                ThemeDivider()
+                switchRow("Remove fillers", VoiceText.removeFillers, "remove_fillers", settings.removeFillers)
+            }
+
+            SettingsGroup("voice-cleanup", "Transcript cleanup", caption: VoiceText.cleanupCaption) {
+                switchRow("Clean up transcripts", dictation.cleanupServer(in: nil) ? nil : VoiceText.noCleanupServer, "cleanup", settings.cleanup)
+                if settings.cleanup {
+                    ThemeDivider()
+                    SettingsRow {
+                        SettingsLabel("Correction cue", description: VoiceText.correctionCue)
+                    } trailing: {
+                        InputField("scratch that", text: $cue, size: .large)
+                            .frame(width: 180)
+                            .onReturn { store.setVoice(["correction_cue": cue]) }
+                    }
+                }
+            }
+            .onAppear { cue = settings.correctionCue }
+            .onChange(of: settings.correctionCue) { cue = settings.correctionCue }
+            .onDisappear { if cue != settings.correctionCue { store.setVoice(["correction_cue": cue]) } }
+
+            SettingsGroup("voice-dictionary", "Dictionary", caption: VoiceText.dictionaryCaption) {
+                words("Yours", settings.words) { editedWord = EditedVoiceWord(project: nil, index: $0) }
+                if let project = dictation.openProject {
+                    ThemeDivider()
+                    words(project.name, dictation.words(of: project)) { editedWord = EditedVoiceWord(project: project, index: $0) }
+                }
+            }
+
+            dictationGroup(dictation)
+        }
+        .onAppear { dictation.readSystemStatus() }
+        .task(id: dictation.openProject?.id) {
+            guard let project = dictation.openProject else { return }
+            store.loadProjectVoiceWords(of: project)
+        }
+        .onDisappear {
+            dictation.microphoneTest.stop()
+            dictation.endModelTest()
+        }
+        .modal(item: $machine) { VoiceModelsSheet(machine: $0) }
+        .modal(item: $keyFor) { VoiceKeySheet(target: $0) }
+        .modal(item: $editedWord) { VoiceWordSheet(edited: $0) }
+    }
+
+    private func switchRow(_ title: String, _ description: String?, _ key: String, _ on: Bool) -> some View {
+        SettingsRow(control: Switch.height) {
+            SettingsLabel(title, description: description)
+        } trailing: {
+            Switch(isOn: Binding { on } set: { store.setVoice([key: $0]) })
+        }
+    }
+
+    private func providerRow(_ provider: VoiceProvider, on server: Server) -> some View {
+        SettingsRow {
+            SettingsLabel(provider.name, description: "\(server.name) · \(VoiceText.provider(provider))")
+        } trailing: {
+            if provider.configured, !provider.models.isEmpty {
+                ActionMenu(provider.model ?? "Model", variant: .outline, size: .large) {
+                    ForEach(provider.models, id: \.self) { model in
+                        Button(model) { store.setVoiceProvider(provider.id, on: server.id, model: model) }
+                    }
+                }
+            }
+            ActionButton(provider.configured ? "Change Key" : "Add Key", variant: .outline, size: .large) {
+                keyFor = VoiceKeyTarget(server: server.id, provider: provider.id, configured: provider.configured)
+            }
+        }
+    }
+
+    /// The words of one dictionary, and the way to add one.
+    @ViewBuilder private func words(_ title: String, _ words: [VoiceWord], edit: @escaping (Int?) -> Void) -> some View {
+        SettingsRow {
+            SettingsLabel(title, description: words.isEmpty ? "No words yet" : "\(words.count) \(words.count == 1 ? "word" : "words")")
+        } trailing: {
+            ActionButton("Add a Word", icon: .plus, variant: .outline, size: .large) { edit(nil) }
+        }
+        ForEach(Array(words.enumerated()), id: \.offset) { index, word in
+            ThemeDivider()
+            SettingsRow {
+                SettingsLabel(word.term, description: VoiceText.word(word))
+                    .padding(.leading, settingsInset)
+            } trailing: {
+                ActionButton("Edit", variant: .ghost, size: .large) { edit(index) }
+            }
+        }
+    }
+
+    @ViewBuilder private func dictationGroup(_ dictation: DictationModel) -> some View {
+        let settings = dictation.settings
+        SettingsGroup("voice-dictation", "Dictation") {
+            SettingsRow {
+                SettingsLabel("Shortcut", description: settings.shortcutMode.description) {
+                    if let keys = store.shortcuts.effective("dictation.toggle").first?.caps {
+                        KeyCaps(keys)
+                            .padding(.top, 4)
+                    }
+                }
+            } trailing: {
+                ActionMenu(settings.shortcutMode.label, variant: .outline, size: .large) {
+                    ForEach(VoiceShortcutMode.allCases) { mode in
+                        Button(mode.label) { store.setVoice(["shortcut_mode": mode.rawValue]) }
+                    }
+                }
+            }
+            ThemeDivider()
+            SettingsRow {
+                SettingsLabel("Microphones", description: VoiceText.microphones)
+            } trailing: {
+                if !settings.microphones.isEmpty {
+                    ActionButton("Use the System’s", variant: .outline, size: .large) { store.setVoice(["microphones": [String]()]) }
+                }
+            }
+            let order = dictation.microphoneOrder
+            let connected = VoiceMicrophones.connected
+            ForEach(Array(order.enumerated()), id: \.element) { index, microphone in
+                ThemeDivider()
+                SettingsRow {
+                    SettingsLabel("\(index + 1). \(microphone.label)", description: connected.contains(microphone) ? "Connected" : nil)
+                        .padding(.leading, settingsInset)
+                } controls: { half in
+                    ActionButton(icon: .arrowUp, help: "Up", size: .large, margin: .beside(trailing: half)) { dictation.move(microphone, by: -1) }
+                        .disabled(index == 0)
+                    ActionButton(icon: .arrowDown, help: "Down", size: .large, margin: .beside(leading: half)) { dictation.move(microphone, by: 1) }
+                        .disabled(index == order.count - 1)
+                }
+            }
+            ThemeDivider()
+            microphoneTestRow(dictation)
+            ThemeDivider()
+            modelTestRow(dictation)
+        }
+    }
+
+    private func microphoneTestRow(_ dictation: DictationModel) -> some View {
+        let test = dictation.microphoneTest
+        return SettingsRow {
+            TimelineView(.periodic(from: test.startedAt, by: 1)) { context in
+                SettingsLabel("Test microphone", description: VoiceText.microphoneTest(test, now: context.date)) {
+                    if test.phase == .recording {
+                        DictationWave(levels: test.levels, lastAt: Date(), stoppedAt: nil)
+                            .frame(height: ControlSize.regular.height)
+                            .padding(.top, 4)
+                    }
+                }
+            }
+        } trailing: {
+            switch test.phase {
+            case .recording: ActionButton("Play Back", variant: .outline, size: .large) { test.play() }
+            case .playing: ActionButton("Stop", variant: .outline, size: .large) { test.stop() }
+            case nil:
+                ActionButton("Test", variant: .outline, size: .large) {
+                    Task { @MainActor in
+                        do {
+                            try await test.start(microphones: dictation.settings.microphones)
+                        } catch {
+                            store.errorMessage = error.localizedDescription
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func modelTestRow(_ dictation: DictationModel) -> some View {
+        SettingsRow {
+            SettingsLabel("Test transcription", description: VoiceText.modelTest(dictation))
+        } trailing: {
+            switch dictation.modelTest {
+            case .recording: ActionButton("Stop", variant: .outline, size: .large) { Task { await dictation.stopModelTest() } }
+            case .transcribing: ActionButton("Stop", variant: .outline, size: .large, pending: true) {}
+            default:
+                ActionButton("Test", variant: .outline, size: .large) { Task { await dictation.startModelTest() } }
+                    .disabled(dictation.need() != .ready)
+            }
+        }
+    }
+}
+
+/// The Whisper models of one machine: its catalog by language, each model's download and the way
+/// to use or remove it, a model file already there, and how the machine runs them.
+private struct VoiceModelsSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.closeModal) private var close
+    let machine: VoiceMachine
+    @State private var language = "auto"
+    @State private var path = ""
+
+    var body: some View {
+        let models = store.dictation.models(of: machine.id) ?? VoiceModels()
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Models on \(machine.name)")
+                    .font(.ui(.lg, weight: .semibold))
+                Spacer()
+                ActionMenu(language == "auto" ? "All Languages" : VoiceLanguage.name(language), variant: .outline) {
+                    Button("All Languages") { language = "auto" }
+                    Divider()
+                    ForEach(VoiceLanguage.all, id: \.self) { code in
+                        Button(VoiceLanguage.name(code)) { language = code }
+                    }
+                }
+            }
+            FadingScroll(maxHeight: 320) {
+                VStack(spacing: 0) {
+                    ForEach(models.models.filter { $0.speaks(language) }) { model in
+                        if model.id != models.models.first(where: { $0.speaks(language) })?.id { ThemeDivider() }
+                        row(model)
+                    }
+                }
+            }
+            .card()
+            VStack(alignment: .leading, spacing: 6) {
+                SettingsGroupTitle("Use existing", caption: VoiceText.useExisting)
+                HStack(spacing: settingsButtonGap) {
+                    InputField("/path/to/model.bin", text: $path, monospaced: true)
+                        .onReturn(useExisting)
+                    ActionButton("Use", variant: .outline, action: useExisting)
+                        .disabled(path.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                SettingsGroupTitle("Advanced")
+                VStack(spacing: 0) {
+                    SettingsRow {
+                        SettingsLabel("Device")
+                    } trailing: {
+                        ActionMenu(models.device.label, variant: .outline, size: .large) {
+                            ForEach(VoiceModels.Device.allCases) { device in
+                                Button(device.label) { set(["device": device.rawValue]) }
+                            }
+                        }
+                    }
+                    ThemeDivider()
+                    SettingsRow {
+                        SettingsLabel("Unload when idle for")
+                    } trailing: {
+                        ActionMenu(VoiceText.idleUnload(models.idleUnloadSecs), variant: .outline, size: .large) {
+                            ForEach(VoiceText.idleUnloads, id: \.seconds) { option in
+                                Button(option.label) { set(["idle_unload_secs": option.seconds]) }
+                            }
+                        }
+                    }
+                    ThemeDivider()
+                    SettingsRow(control: Switch.height) {
+                        SettingsLabel("Streaming transcription", description: VoiceText.streaming)
+                    } trailing: {
+                        Switch(isOn: Binding { models.streaming } set: { set(["streaming": $0]) })
+                    }
+                    ThemeDivider()
+                    SettingsRow {
+                        SettingsLabel("Loaded", description: models.loaded ? "The model is in memory." : "The model isn’t in memory.")
+                    } trailing: {
+                        ActionButton("Unload Now", variant: .outline, size: .large) { unload() }
+                            .disabled(!models.loaded)
+                    }
+                }
+                .card()
+            }
+            HStack {
+                Spacer()
+                ActionButton("Done", variant: .primary) { close() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+
+    private func row(_ model: VoiceLocalModel) -> some View {
+        SettingsRow {
+            SettingsLabel(model.name, description: model.status == .failed ? model.error ?? "Didn’t download" : VoiceText.modelDetail(model))
+        } controls: { half in
+            switch model.status {
+            case .missing:
+                ActionButton("Download", variant: .outline, size: .large) { command("voice_model_download", model) }
+            case .failed:
+                ActionButton("Try Again", variant: .outline, size: .large) { command("voice_model_download", model) }
+            case .downloading:
+                Text("\(Int(model.fraction * 100))%")
+                    .font(.ui(.xs))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.themeMutedStrongerForeground)
+                ActionButton(icon: .x, help: "Cancel the download", size: .large) { command("voice_model_cancel", model) }
+            case .ready:
+                if model.selected {
+                    Chip("In Use", icon: .check, muted: true)
+                } else {
+                    ActionButton("Use Model", variant: .outline, size: .large, margin: .beside(trailing: half)) { command("voice_model_use", model) }
+                }
+                ActionMenu(icon: .ellipsis, help: "What to do with \(model.name)", size: .large, margin: .beside(leading: half)) {
+                    MenuItem("Remove", symbol: .trash2, role: .destructive) { command("voice_model_remove", model) }
+                }
+            }
+        }
+    }
+
+    private func command(_ type: String, _ model: VoiceLocalModel) {
+        store.voiceModelCommand(type, machine: machine.id, ["model": model.id])
+    }
+
+    private func set(_ fields: JSON) {
+        store.voiceModelCommand("voice_model_settings", machine: machine.id, fields)
+    }
+
+    private func unload() {
+        if machine.id == nil { store.dictation.unloadWhisper() }
+        store.voiceModelCommand("voice_model_unload", machine: machine.id)
+    }
+
+    private func useExisting() {
+        let trimmed = path.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        store.voiceModelCommand("voice_model_use_existing", machine: machine.id, ["path": trimmed])
+        path = ""
+    }
+}
+
+/// A cloud provider's key on a server, which the server keeps and never sends back.
+private struct VoiceKeySheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.closeModal) private var close
+    let target: VoiceKeyTarget
+    @State private var key = ""
+    @FocusState private var focused: Bool
+
+    private var trimmed: String { key.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(VoiceProvider.name(target.provider)) Key")
+                    .font(.ui(.lg, weight: .semibold))
+                Text("Kept on \(store.dictation.serverName(target.server)), which sends your recordings with it.")
+                    .font(.ui(.xs))
+                    .foregroundStyle(Color.themeMutedForeground)
+            }
+            InputField("API key", text: $key, secure: true, focus: $focused)
+                .onReturn(save)
+            HStack(spacing: 0) {
+                if target.configured {
+                    ActionButton("Remove Key", variant: .danger) {
+                        store.setVoiceProvider(target.provider, on: target.server, key: "")
+                        close()
+                    }
+                }
+                Spacer()
+                ActionButton("Cancel", variant: .ghost, margin: .beside(trailing: 4)) { close() }
+                    .keyboardShortcut(.cancelAction)
+                ActionButton("Save", variant: .primary, margin: .beside(leading: 4), action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(trimmed.isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+        .onAppear { focused = true }
+    }
+
+    private func save() {
+        guard !trimmed.isEmpty else { return }
+        store.setVoiceProvider(target.provider, on: target.server, key: trimmed)
+        close()
+    }
+}
+
+/// A word and what dictation writes for it instead, added or changed in its dictionary.
+private struct VoiceWordSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.closeModal) private var close
+    let edited: EditedVoiceWord
+    @State private var term = ""
+    @State private var aliases = ""
+    @FocusState private var focused: Bool
+
+    private var words: [VoiceWord] {
+        edited.project.map(store.dictation.words(of:)) ?? store.dictation.settings.words
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(edited.index == nil ? "Add a Word" : "Edit Word")
+                .font(.ui(.lg, weight: .semibold))
+            VStack(alignment: .leading, spacing: 6) {
+                InputField("Motile", text: $term, focus: $focused)
+                InputField("motel, mo tile", text: $aliases)
+                Text("What dictation writes instead, separated by commas.")
+                    .font(.ui(.xs))
+                    .foregroundStyle(Color.themeMutedForeground)
+            }
+            .onReturn(save)
+            HStack(spacing: 0) {
+                if edited.index != nil {
+                    ActionButton("Remove", variant: .ghost) { change(nil) }
+                }
+                Spacer()
+                ActionButton("Cancel", variant: .ghost, margin: .beside(trailing: 4)) { close() }
+                    .keyboardShortcut(.cancelAction)
+                ActionButton("Save", variant: .primary, margin: .beside(leading: 4), action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(term.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 380)
+        .onAppear {
+            focused = true
+            guard let index = edited.index, words.indices.contains(index) else { return }
+            term = words[index].term
+            aliases = words[index].aliases.joined(separator: ", ")
+        }
+    }
+
+    private func save() {
+        let trimmed = term.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        change(VoiceWord(term: trimmed, aliases: VoiceText.aliases(aliases)))
+    }
+
+    private func change(_ word: VoiceWord?) {
+        store.dictation.change(words, at: edited.index, to: word, in: edited.project)
+        close()
+    }
+}
+#endif

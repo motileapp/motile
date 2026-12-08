@@ -32,7 +32,7 @@ impl Store {
         self.side_chat.as_ref().filter(|side_chat| &side_chat.thread_id == thread_id)
     }
 
-    fn scoped_side_chat_mut(&mut self, scope: &ComposerScope) -> Option<&mut SideChat> {
+    pub(super) fn scoped_side_chat_mut(&mut self, scope: &ComposerScope) -> Option<&mut SideChat> {
         let ComposerScope::SideChat(thread_id) = scope else { return None };
         self.side_chat.as_mut().filter(|side_chat| &side_chat.thread_id == thread_id)
     }

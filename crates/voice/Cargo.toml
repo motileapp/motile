@@ -1,0 +1,26 @@
+[package]
+name = "motile-voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Runs the models with whisper.cpp: on the servers, and in the core of the clients that don't run
+# WhisperKit.
+whisper = ["dep:whisper-rs"]
+metal = ["whisper", "whisper-rs/metal"]
+
+[dependencies]
+motile-protocol = { workspace = true, features = ["auth-client"] }
+anyhow.workspace = true
+hex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+whisper-rs = { version = "0.16", default-features = false, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
