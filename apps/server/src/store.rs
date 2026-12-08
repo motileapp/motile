@@ -1188,6 +1188,25 @@ fn renumber_agent_accounts(connection: &Connection) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
+    /// A migration from the first release that hands the server over in place on runs while the new
+    /// program takes over, with the agents waiting: one that goes through the rows of a table runs
+    /// offline instead, while no agent works.
+    #[test]
+    fn a_migration_that_goes_through_rows_runs_offline() {
+        let first_handed_over = 39;
+        for (index, migration) in MIGRATIONS.iter().enumerate().skip(first_handed_over) {
+            let statements = migration.to_ascii_uppercase();
+            let goes_through_rows = ["UPDATE ", "DELETE ", "INSERT ", "CREATE INDEX", "CREATE UNIQUE INDEX"]
+                .iter()
+                .any(|statement| statements.contains(statement));
+            assert!(
+                !goes_through_rows || migration.starts_with(OFFLINE),
+                "migration {} goes through rows; start it with `{OFFLINE}`",
+                index + 1
+            );
+        }
+    }
+
     #[test]
     fn threads_and_usage_from_before_accounts_belong_to_their_agents_default_account() {
         let folder = tempfile::tempdir().unwrap();

@@ -46,23 +46,6 @@ pub struct Handed {
     pub detached: Vec<Detached>,
 }
 
-/// A request handler that waits before it does anything, such as for the user's approval, marks
-/// itself held, so that its connection can be handed over with it.
-#[derive(Clone)]
-pub struct Hold(Arc<Shared>);
-
-impl Hold {
-    /// Holds the request while `waiting` runs. Should the connection be handed over meanwhile,
-    /// this is dropped, and the new program answers the request from its start.
-    pub async fn around<T>(&self, waiting: impl Future<Output = T>) -> T {
-        self.0.held.store(true, Ordering::SeqCst);
-        self.0.wake();
-        let result = waiting.await;
-        self.0.held.store(false, Ordering::SeqCst);
-        result
-    }
-}
-
 /// One listener and its connections.
 pub struct Listener {
     router: Router,
@@ -97,7 +80,6 @@ struct Shared {
     fenced: watch::Receiver<bool>,
     /// Requests whose response hasn't been written in full.
     in_service: AtomicUsize,
-    held: AtomicBool,
     /// Upgraded to a WebSocket: never handed over.
     upgraded: AtomicBool,
     /// Bytes of a response were written and not yet flushed.
@@ -112,7 +94,6 @@ impl Shared {
         Self {
             fenced,
             in_service: AtomicUsize::new(0),
-            held: AtomicBool::new(false),
             upgraded: AtomicBool::new(false),
             dirty: AtomicBool::new(false),
             tee: Mutex::new(replay.to_vec()),
@@ -139,7 +120,7 @@ impl Shared {
         if self.upgraded.load(Ordering::SeqCst) || self.dirty.load(Ordering::SeqCst) {
             return false;
         }
-        self.in_service.load(Ordering::SeqCst) == 0 || self.held.load(Ordering::SeqCst)
+        self.in_service.load(Ordering::SeqCst) == 0
     }
 
     fn reading_stops(&self) -> bool {
@@ -210,7 +191,7 @@ impl Listener {
         });
     }
 
-    /// Stops reading new requests: connections between two requests, and held ones, detach.
+    /// Stops reading new requests: connections between two requests detach.
     pub fn fence(&self) {
         self.state.fenced.send_replace(true);
         for shared in self.state.connections().values() {
@@ -372,10 +353,9 @@ impl hyper::service::Service<hyper::Request<Incoming>> for Tracked {
     type Error = std::convert::Infallible;
     type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
 
-    fn call(&self, mut request: hyper::Request<Incoming>) -> Self::Future {
+    fn call(&self, request: hyper::Request<Incoming>) -> Self::Future {
         self.shared.in_service.fetch_add(1, Ordering::SeqCst);
         let guard = Serving(self.shared.clone());
-        request.extensions_mut().insert(Hold(self.shared.clone()));
         let answered = self.inner.call(request);
         Box::pin(async move {
             let response = answered.await.unwrap_or_else(|never| match never {});
@@ -395,7 +375,6 @@ impl Drop for Serving {
         if self.0.in_service.fetch_sub(1, Ordering::SeqCst) == 1 {
             self.0.tee().clear();
         }
-        self.0.held.store(false, Ordering::SeqCst);
         self.0.wake();
     }
 }
@@ -441,16 +420,7 @@ mod tests {
     use super::*;
 
     fn router() -> Router {
-        Router::new()
-            .route("/hello", get(|| async { "hi" }))
-            .route("/echo", post(|body: String| async move { body }))
-            .route(
-                "/held",
-                post(|axum::Extension(hold): axum::Extension<Hold>| async move {
-                    hold.around(std::future::pending::<()>()).await;
-                    "never"
-                }),
-            )
+        Router::new().route("/hello", get(|| async { "hi" })).route("/echo", post(|body: String| async move { body }))
     }
 
     async fn response(stream: &mut tokio::net::TcpStream) -> String {
@@ -509,25 +479,5 @@ mod tests {
         let mut waiting = tokio::net::TcpStream::connect(("127.0.0.1", new.port())).await.unwrap();
         waiting.write_all(b"GET /hello HTTP/1.1\r\nhost: x\r\n\r\n").await.unwrap();
         assert_eq!(response(&mut waiting).await, "hi");
-    }
-
-    #[tokio::test]
-    async fn a_held_request_goes_over_with_the_whole_of_its_bytes() {
-        let listener = Listener::serve(router(), None).await.unwrap();
-        let mut held = tokio::net::TcpStream::connect(("127.0.0.1", listener.port())).await.unwrap();
-        held.write_all(b"POST /held HTTP/1.1\r\nhost: x\r\ncontent-length: 2\r\n\r\nhi").await.unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
-
-        listener.fence();
-        let handed = loop {
-            if let Some(handed) = listener.seal() {
-                break handed;
-            }
-            listener.state.sealed.store(false, Ordering::SeqCst);
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        };
-
-        assert_eq!(handed.detached.len(), 1);
-        assert_eq!(handed.detached[0].replay, b"POST /held HTTP/1.1\r\nhost: x\r\ncontent-length: 2\r\n\r\nhi");
     }
 }

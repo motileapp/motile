@@ -133,9 +133,10 @@ async fn run(
     }
     let taken = told.fd.map(handoff::take).transpose()?;
     let rolled_back = told.rolled_back_from.is_some();
+    // What the program before this one in the process started, as an update starts this one.
     let strays = match &taken {
         Some((_, handoff)) => strays(handoff),
-        None => Vec::new(),
+        None => fds::children(),
     };
     if taken.is_none() && service::move_to_user_unit(data_dir.path()) {
         // Stopping this unit ends the process; if it is still here, the handover failed.
@@ -313,11 +314,20 @@ async fn take_over(
         Ok(hub) => hub,
         Err(error) => back.go(&error),
     };
-    if let Err(error) = hub.adopt(carried).await.and_then(|_| hub.store().commit_migrations()) {
+    let adopted = hub.adopt(carried).await.and_then(|_| fails_for_tests(rolled_back));
+    if let Err(error) = adopted.and_then(|_| hub.store().commit_migrations()) {
         hub.store().roll_back_migrations();
         back.go(&error);
     }
     (hub, Handed { mcp, gateway, terminals })
+}
+
+/// `MOTILE_TAKE_OVER_FAILS` has a takeover fail as late as it can, for the tests of going back.
+fn fails_for_tests(rolled_back: bool) -> anyhow::Result<()> {
+    if !rolled_back && std::env::var_os("MOTILE_TAKE_OVER_FAILS").is_some() {
+        bail!("MOTILE_TAKE_OVER_FAILS is set.");
+    }
+    Ok(())
 }
 
 /// The children of this process that nothing the previous program handed over waits for, whose

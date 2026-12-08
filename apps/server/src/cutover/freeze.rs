@@ -199,5 +199,6 @@ async fn check(program: &Path, data: &Path, handoff: &[u8]) -> anyhow::Result<St
     if !output.status.success() {
         bail!("The new program can't take over: {}", String::from_utf8_lossy(&output.stderr).trim());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    let said = String::from_utf8_lossy(&output.stdout);
+    Ok(said.lines().last().unwrap_or_default().trim().to_string())
 }

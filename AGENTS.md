@@ -152,7 +152,9 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `handoff.rs`: what an agent is told of a thread that went on without it, and what a side chat
   is told of its thread when it doesn't go on from the thread's session.
 - `actors.rs`: who took each action in a thread, and labelling the ones from before.
-- `store.rs`: SQLite. `sync.rs`: the change log and the copies of other servers' logs.
+- `store.rs`: SQLite. `sync.rs`: the change log and the copies of other servers' logs. A migration
+  that goes through a table's rows starts with `-- offline`, so that an update with it waits for
+  the agents instead of taking over in place.
 - `history.rs`: what a client is sent of a thread: its last turns on opening, earlier pages as it
   scrolls, and tool calls with their long output and input cut to their start.
 - `activity.rs`, `search.rs`, `pricing.rs`, `limits.rs`: the activity, message search, prices and
@@ -178,6 +180,13 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `dialogs.rs`, `dialogs/`, `hub/dialogs.rs`: the system dialogs on a Mac's screen, such as the
   keychain asking for a password, read from its windows, and the threads whose commands they hold
   up, which show them and whose agents are told.
+- `cutover.rs`, `cutover/`: updating in place. The new program is `exec`ed in this process and
+  takes over the agents with their pipes, the terminals and the loopback listeners' connections
+  (`http.rs`), from a handoff the old one wrote once it froze (`freeze.rs`, `hub/carry.rs`,
+  `hub/driver.rs`). A takeover that fails before it commits the migrations goes back to the old
+  program. A new program that can't take over, as before this, is started once the agents end.
+- `spawn.rs`: every process the server starts goes through it, so that an update in place can stop
+  them starting while it hands its files over. Clippy refuses `Command::spawn` and the like.
 - `pacing.rs`, `setup.rs`, `service.rs`, `update.rs`.
 - `tests/e2e.rs`: the server against `scripts/fake-agent` over real iroh connections.
 

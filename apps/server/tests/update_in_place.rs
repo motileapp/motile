@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use motile_core::connection::{Connection, Follow, ServerAddr, bind};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::{Access as AgentAccess, Agent, ItemKind, Message, NewThread, Request, RestartWhen, Thread};
+use motile_server::store::Store;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -106,29 +107,130 @@ async fn thread_where(list: &mut Follow, wanted: impl Fn(&Thread) -> bool) -> Th
     }
 }
 
-#[tokio::test]
-async fn an_update_takes_over_a_working_agent_without_cutting_its_turn() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let program = root.join("bin/motile");
-    std::fs::create_dir_all(program.parent().unwrap()).unwrap();
-    std::fs::copy(env!("CARGO_BIN_EXE_motile"), &program).unwrap();
-    let download_url = serve_release(&root.join("release")).await;
-    let data = root.join("data");
-    std::fs::create_dir_all(&data).unwrap();
-    let server_key = DeviceKey::load_or_create(&data.join("device.key")).unwrap();
-    let app_key = DeviceKey::generate();
-    let project = root.join("project");
-    std::fs::create_dir_all(&project).unwrap();
-    std::fs::write(project.join("greet.py"), "print('hello')\n").unwrap();
-    let port = free_port();
+/// The server's program run from a folder of its own, updating to the same program.
+struct Running {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    data: PathBuf,
+    address: ServerAddr,
+    app_key: DeviceKey,
+    server: Server,
+}
+
+impl Running {
+    async fn start(more: &[(&str, &str)]) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let program = root.join("bin/motile");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        std::fs::copy(env!("CARGO_BIN_EXE_motile"), &program).unwrap();
+        let download_url = serve_release(&root.join("release")).await;
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let server_key = DeviceKey::load_or_create(&data.join("device.key")).unwrap();
+        let app_key = DeviceKey::generate();
+        let port = free_port();
+        let log = root.join("server.log");
+        let process = command(&program, &root, &data, port, &app_key)
+            .env("MOTILE_DOWNLOAD_URL", &download_url)
+            .envs(more.iter().copied())
+            .stdout(std::fs::File::create(&log).unwrap())
+            .stderr(std::fs::File::create(log.with_extension("err")).unwrap())
+            .spawn()
+            .unwrap();
+        let server = Server { process, log };
+        let address: ServerAddr = format!("{}@127.0.0.1:{port}", server_key.public()).parse().unwrap();
+        Self { _dir: dir, root, data, address, app_key, server }
+    }
+
+    async fn connect(&self) -> Connection {
+        dial(&self.address, &self.app_key, &self.server).await
+    }
+
+    /// Starts a turn of a few steps in a new thread, and answers with its id once it runs.
+    async fn start_turn(&self, connection: &Connection) -> String {
+        let project = self.root.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("greet.py"), "print('hello')\n").unwrap();
+        let added = connection.request(&Request::AddProject { path: project.to_string_lossy().into_owned() }).await;
+        assert_eq!(added.unwrap(), Message::Ok);
+        let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+        let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+        let project_id = projects.into_iter().find(|kept| Path::new(&kept.path) == project).unwrap().id;
+        let new_thread = NewThread {
+            id: None,
+            project_id,
+            agent: Agent::Claude,
+            agent_account: None,
+            model: None,
+            effort: None,
+            access: AgentAccess::Full,
+            worktree: None,
+            from: None,
+            side_chat_of: None,
+        };
+        let sent = Request::Send {
+            thread_id: None,
+            new_thread: Some(new_thread),
+            text: "Look over greet.py".to_string(),
+            attachments: Vec::new(),
+            now: false,
+            context: None,
+            message_id: None,
+            side_chats: Vec::new(),
+        };
+        let Message::Sent { thread_id } = connection.request(&sent).await.unwrap() else { panic!("not sent") };
+        thread_where(&mut list, |thread| thread.id == thread_id && thread.running).await;
+        thread_id
+    }
+
+    async fn update(&self, connection: &Connection) {
+        let asked = Request::UpdateServer { when: Some(RestartWhen::Idle) };
+        let mut updating = connection.follow(&asked).await.unwrap();
+        // The server hangs up as the new program takes over, which may be before its answer arrives.
+        while let Ok(Ok(Some(message))) = tokio::time::timeout(TIMEOUT, updating.next()).await {
+            match message {
+                Message::Updating { .. } => {}
+                Message::Ok => break,
+                other => panic!("the update answered {other:?}: {}", self.server.log()),
+            }
+        }
+    }
+
+    /// Waits for the turn to end, and checks that it ran through: one agent, no error, an answer.
+    async fn turn_ran_through(&self, connection: &Connection, thread_id: &str) {
+        let log = || self.server.log();
+        let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+        let ended = thread_where(&mut list, |thread| thread.id == thread_id && !thread.running).await;
+        assert_eq!(ended.interruption, None, "{}", log());
+        let mut opened =
+            connection.follow(&Request::Open { thread_id: thread_id.to_string(), since: 0 }).await.unwrap();
+        let mut items = Vec::new();
+        loop {
+            match next(&mut opened).await {
+                Message::Items { items: more } => items.extend(more),
+                Message::Synced { .. } => break,
+                _ => {}
+            }
+        }
+        let errors: Vec<_> = items.iter().filter(|item| matches!(item.kind, ItemKind::Error { .. })).collect();
+        assert!(errors.is_empty(), "the turn was cut: {errors:?}\n{}", log());
+        assert!(items.iter().any(|item| matches!(item.kind, ItemKind::Assistant { .. })), "no answer: {items:?}");
+        let turns = std::fs::read_to_string(self.root.join("arguments.txt")).unwrap();
+        // Only a turn's agent is started with the user's messages replayed to it.
+        let started = turns.lines().filter(|line| line.contains("--replay-user-messages")).count();
+        assert_eq!(started, 1, "the agent started once: {turns}");
+    }
+}
+
+fn command(program: &Path, root: &Path, data: &Path, port: u16, app_key: &DeviceKey) -> Command {
     let fake_agent = repo_file("scripts/fake-agent");
-    let log = root.join("server.log");
-    let process = Command::new(&program)
+    let mut command = Command::new(program);
+    command
         .arg("--data-dir")
-        .arg(&data)
+        .arg(data)
         .args(["run", "--local", "--port", &port.to_string(), "--allow-key", &app_key.public()])
-        .env("HOME", &root)
+        .env("HOME", root)
         .env("MOTILE_CLAUDE_PATH", &fake_agent)
         .env("MOTILE_CODEX_PATH", &fake_agent)
         .env("MOTILE_ANTIGRAVITY_PATH", &fake_agent)
@@ -136,82 +238,53 @@ async fn an_update_takes_over_a_working_agent_without_cutting_its_turn() {
         .env("FAKE_AGENT_DELAY", "0")
         .env("FAKE_AGENT_CHILD_STEP", "1")
         .env("FAKE_AGENT_ARGUMENTS_FILE", root.join("arguments.txt"))
-        .env("MOTILE_DOWNLOAD_URL", &download_url)
         .env("MOTILE_SCREEN_STAND_IN", root.join("screen"))
         .env("MOTILE_CUA_DRIVER", repo_file("scripts/fake-cua-driver"))
         .env("RUST_LOG", "info,iroh=warn")
-        .stdin(Stdio::null())
-        .stdout(std::fs::File::create(&log).unwrap())
-        .stderr(std::fs::File::create(log.with_extension("err")).unwrap())
-        .spawn()
-        .unwrap();
-    let mut server = Server { process, log };
-    let pid = server.process.id();
-    let address: ServerAddr = format!("{}@127.0.0.1:{port}", server_key.public()).parse().unwrap();
+        .stdin(Stdio::null());
+    command
+}
 
-    let connection = dial(&address, &app_key, &server).await;
-    let added = connection.request(&Request::AddProject { path: project.to_string_lossy().into_owned() }).await;
-    assert_eq!(added.unwrap(), Message::Ok);
-    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
-    let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
-    let project_id = projects.into_iter().find(|kept| Path::new(&kept.path) == project).unwrap().id;
-    let new_thread = NewThread {
-        id: None,
-        project_id,
-        agent: Agent::Claude,
-        agent_account: None,
-        model: None,
-        effort: None,
-        access: AgentAccess::Full,
-        worktree: None,
-        from: None,
-        side_chat_of: None,
-    };
-    let sent = Request::Send {
-        thread_id: None,
-        new_thread: Some(new_thread),
-        text: "Look over greet.py".to_string(),
-        attachments: Vec::new(),
-        now: false,
-        context: None,
-        message_id: None,
-        side_chats: Vec::new(),
-    };
-    let Message::Sent { thread_id } = connection.request(&sent).await.unwrap() else { panic!("the message was sent") };
-    thread_where(&mut list, |thread| thread.id == thread_id && thread.running).await;
+#[tokio::test]
+async fn an_update_takes_over_a_working_agent_without_cutting_its_turn() {
+    let mut running = Running::start(&[]).await;
+    let pid = running.server.process.id();
+    let connection = running.connect().await;
+    let thread_id = running.start_turn(&connection).await;
 
-    let mut updating = connection.follow(&Request::UpdateServer { when: Some(RestartWhen::Idle) }).await.unwrap();
-    // The server hangs up as the new program takes over, which may be before its answer arrives.
-    while let Ok(Ok(Some(message))) = tokio::time::timeout(TIMEOUT, updating.next()).await {
-        match message {
-            Message::Updating { .. } => {}
-            Message::Ok => break,
-            other => panic!("the update answered {other:?}: {}", server.log()),
-        }
-    }
+    running.update(&connection).await;
 
-    let connection = dial(&address, &app_key, &server).await;
-    assert!(server.process.try_wait().unwrap().is_none(), "the server's process ended: {}", server.log());
-    assert!(server.log().contains("taking over from the previous program"), "{}", server.log());
-    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
-    let ended = thread_where(&mut list, |thread| thread.id == thread_id && !thread.running).await;
-    assert_eq!(ended.interruption, None, "{}", server.log());
+    let connection = running.connect().await;
+    assert!(running.server.process.try_wait().unwrap().is_none(), "the process ended: {}", running.server.log());
+    assert!(running.server.log().contains("taking over from the previous program"), "{}", running.server.log());
+    running.turn_ran_through(&connection, &thread_id).await;
+    assert_eq!(running.server.process.id(), pid);
+}
 
-    let mut opened = connection.follow(&Request::Open { thread_id: thread_id.clone(), since: 0 }).await.unwrap();
-    let mut items = Vec::new();
-    loop {
-        match next(&mut opened).await {
-            Message::Items { items: more } => items.extend(more),
-            Message::Synced { .. } => break,
-            _ => {}
-        }
-    }
-    let errors: Vec<_> = items.iter().filter(|item| matches!(item.kind, ItemKind::Error { .. })).collect();
-    assert!(errors.is_empty(), "the turn was cut: {errors:?}");
-    assert!(items.iter().any(|item| matches!(item.kind, ItemKind::Assistant { .. })), "the agent answered: {items:?}");
-    let turns = std::fs::read_to_string(root.join("arguments.txt")).unwrap();
-    // Only a turn's agent is started with the user's messages replayed to it.
-    let started = turns.lines().filter(|line| line.contains("--replay-user-messages")).count();
-    assert_eq!(started, 1, "the agent started once: {turns}");
-    assert_eq!(server.process.id(), pid);
+#[tokio::test]
+async fn a_takeover_that_fails_goes_back_to_the_previous_program_with_everything() {
+    let mut running = Running::start(&[("MOTILE_TAKE_OVER_FAILS", "1")]).await;
+    let connection = running.connect().await;
+    let thread_id = running.start_turn(&connection).await;
+
+    running.update(&connection).await;
+
+    let connection = running.connect().await;
+    assert!(running.server.process.try_wait().unwrap().is_none(), "the process ended: {}", running.server.log());
+    assert!(running.server.log().contains("going back to it"), "{}", running.server.log());
+    running.turn_ran_through(&connection, &thread_id).await;
+    let store = Store::open(&running.data.join("motile.sqlite")).unwrap();
+    let failed = store.setting(motile_server::cutover::FAILED_TO_TAKE_OVER);
+    assert_eq!(failed.as_deref(), Some(env!("CARGO_PKG_VERSION")), "the version isn't handed over to again");
+}
+
+#[tokio::test]
+async fn a_second_server_on_the_same_data_refuses_to_start() {
+    let running = Running::start(&[]).await;
+    running.connect().await;
+    let program = running.root.join("bin/motile");
+    let second = command(&program, &running.root, &running.data, free_port(), &running.app_key).output().unwrap();
+    assert!(!second.status.success());
+    let said = String::from_utf8_lossy(&second.stderr);
+    assert!(said.contains("Another Motile server already runs"), "{said}");
 }

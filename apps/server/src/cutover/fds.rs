@@ -116,7 +116,7 @@ pub fn open_files_left() -> u64 {
     let open = std::fs::read_dir(if cfg!(target_os = "linux") { "/proc/self/fd" } else { "/dev/fd" })
         .map(|entries| entries.count() as u64)
         .unwrap_or(0);
-    (limit.rlim_cur as u64).saturating_sub(open)
+    limit.rlim_cur.saturating_sub(open)
 }
 
 /// The processes whose parent is this one.

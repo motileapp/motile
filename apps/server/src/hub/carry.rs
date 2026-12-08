@@ -473,7 +473,7 @@ fn carry_thread(live: &mut Live) -> CarriedThread {
         told_ask: told_ask.clone(),
         told_limit: *told_limit,
         limited_ago_ms: limited_at.map(ago),
-        context: context.clone(),
+        context: *context,
         tools: *tools,
         move_after_turn: move_after_turn.clone(),
         tally: tally.clone(),
@@ -549,7 +549,7 @@ fn adopt_thread(live: &mut Live, carried: CarriedThread) -> Option<mpsc::Unbound
     live.move_after_turn = move_after_turn;
     live.tally = tally;
     live.deferred = deferred;
-    let Some(run) = run else { return None };
+    let run = run?;
     let CarriedRun {
         process_id,
         started_ago_ms,

@@ -1084,13 +1084,8 @@ async fn follow_stats(mut send: SendStream) -> anyhow::Result<()> {
 }
 
 /// Sends each alert as it happens, until the client stops listening.
-async fn follow_alerts(
-    mut send: SendStream,
-    (missed, mut alerts): (
-        Vec<(u64, motile_protocol::alerts::Alert)>,
-        tokio::sync::broadcast::Receiver<(u64, motile_protocol::alerts::Alert)>,
-    ),
-) -> anyhow::Result<()> {
+async fn follow_alerts(mut send: SendStream, watching: crate::alerts::Watching) -> anyhow::Result<()> {
+    let crate::alerts::Watching { missed, coming: mut alerts } = watching;
     for (id, alert) in missed {
         write_frame(&mut send, &Message::Alert { alert, id: Some(id) }).await?;
     }

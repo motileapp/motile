@@ -88,12 +88,6 @@ impl Drop for Work {
 pub async fn work(kind: &'static str) -> Work {
     let mut phase = PHASE.subscribe();
     let _ = phase.wait_for(|phase| *phase == Phase::Open).await;
-    work_now(kind)
-}
-
-/// Starts work of `kind` that can't be carried, whatever the update does: work that finishes what
-/// was started, such as a sign-in's last step.
-pub fn work_now(kind: &'static str) -> Work {
     let mut busy = busy();
     let busy = busy.get_or_insert_with(Busy::default);
     busy.next += 1;

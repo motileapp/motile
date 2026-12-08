@@ -35,9 +35,18 @@ pub struct Alerts {
 
 /// The alerts sent, numbered, with the last of them for the clients that come back after missing
 /// some, as they do across an update.
+/// An alert with its number.
+pub type Numbered = (u64, Alert);
+
+/// What a client that watches the alerts is sent: those it missed, then those that come.
+pub struct Watching {
+    pub missed: Vec<Numbered>,
+    pub coming: broadcast::Receiver<Numbered>,
+}
+
 struct Sent {
-    sender: broadcast::Sender<(u64, Alert)>,
-    recent: std::sync::Mutex<std::collections::VecDeque<(u64, Alert)>>,
+    sender: broadcast::Sender<Numbered>,
+    recent: std::sync::Mutex<std::collections::VecDeque<Numbered>>,
     last: std::sync::atomic::AtomicU64,
 }
 
@@ -84,13 +93,13 @@ impl Alerts {
     }
 
     /// The alerts sent after `after` that are still kept, and those to come.
-    pub fn watch(&self, after: Option<u64>) -> (Vec<(u64, Alert)>, broadcast::Receiver<(u64, Alert)>) {
+    pub fn watch(&self, after: Option<u64>) -> Watching {
         let recent = self.sent.recent.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let missed = match after {
             Some(after) => recent.iter().filter(|(id, _)| *id > after).cloned().collect(),
             None => Vec::new(),
         };
-        (missed, self.sent.sender.subscribe())
+        Watching { missed, coming: self.sent.sender.subscribe() }
     }
 }
 
