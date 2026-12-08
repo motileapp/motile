@@ -160,20 +160,27 @@ final class SpeechEngine: VoiceEngine {
         }
     }
 
-    /// Hands over what of `recording` it hasn't taken, as when it was stopped before it started.
+    /// Hands over what of `recording` it hasn't taken, as when it was stopped before it started. With
+    /// no audio at all the analyzer's results never end, so they are let go.
     @MainActor func finish(_ recording: [Float], draft: String) async throws -> String {
         let rest = lock.withLock { taken < recording.count ? Array(recording[taken...]) : [] }
         if !rest.isEmpty { take(rest) }
         lock.withLock { input?.finish() }
         let analyzer = analyzer
+        let results = results
         let givingUp = Task { [weak self] in
             try await Task.sleep(for: Self.longestFinish)
             self?.lock.withLock { self?.gaveUp = true }
             await analyzer?.cancelAndFinishNow()
+            results?.cancel()
         }
         defer { givingUp.cancel() }
         do {
             try await analyzer?.finalizeAndFinishThroughEndOfInput()
+            guard lock.withLock({ taken > 0 }) else {
+                results?.cancel()
+                return ""
+            }
             try await results?.value
         } catch {
             guard lock.withLock({ gaveUp }) else { throw error }

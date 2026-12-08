@@ -77,6 +77,22 @@ impl Dictation {
         self.phase.is_some()
     }
 
+    /// The microphone or the shortcut is down on a press that started recording, which a release
+    /// leaves recording or a hold ends.
+    pub fn pressing(&self) -> bool {
+        self.mic_down.is_some_and(|(_, stops)| !stops) || self.held.is_some()
+    }
+
+    /// The shortcut is held past a tap, and records until it is let go.
+    pub fn keys_held(&self) -> bool {
+        self.held.is_some() && self.hold.is_some() && self.mic_down.is_none()
+    }
+
+    /// The shortcut that started it is still held, which Esc drops it during.
+    pub fn shortcut_held(&self) -> bool {
+        self.held.is_some() && self.busy()
+    }
+
     /// The voice as it comes, newest last.
     pub fn levels(&self) -> Vec<f32> {
         self.recorder.as_ref().map(Recorder::levels).unwrap_or_default()
@@ -185,9 +201,38 @@ impl Store {
         let pushes = self.voice.settings.shortcut_mode != ShortcutMode::Toggle;
         let modified = self.shortcuts.modifiers(shortcut_command(sends)).is_some_and(|shortcut| shortcut.modified());
         if self.dictation.busy() && pushes && modified {
-            self.dictation.held = Some(Instant::now());
+            let pressed = Instant::now();
+            self.dictation.held = Some(pressed);
+            self.arm_shortcut(pressed, sends, cx);
         }
         true
+    }
+
+    /// The shortcut that started the recording, once held past a tap, says what letting it go does.
+    fn arm_shortcut(&mut self, pressed: Instant, sends: bool, cx: &mut Context<Self>) {
+        let wait = match self.voice.settings.shortcut_mode {
+            ShortcutMode::Hold => Duration::ZERO,
+            _ => HOLD,
+        };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |store, cx| {
+                let dictation = &mut store.dictation;
+                let held = dictation.held == Some(pressed) && dictation.mic_down.is_none();
+                if !held || dictation.phase != Some(Phase::Recording) || dictation.hold.is_some() {
+                    return;
+                }
+                dictation.hold = Some(if sends { Hold::Send } else { Hold::Stop });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Esc while the shortcut is held drops what it heard, and letting go then does nothing.
+    pub fn cancel_held_dictation(&mut self) {
+        self.dictation.held = None;
+        self.cancel_dictation();
     }
 
     /// The shortcut's modifiers let go: push-to-talk stops, as Hold always does and Auto after a
@@ -446,7 +491,7 @@ impl Store {
         if let Some(notice) = reply["notice"].as_str() {
             self.show_toast(Toast::new(notice.to_string(), None), cx);
         }
-        if send && here {
+        if send && here && !text.is_empty() {
             self.send_message(scope, false, cx);
         }
     }

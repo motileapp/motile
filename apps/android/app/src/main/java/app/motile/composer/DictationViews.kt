@@ -136,7 +136,7 @@ fun ComposerMicButton() {
             if (phase != null && dictation.hold != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
         }
         ActionButton(
-            "", picture = { MicGlyph(stops = phase == DictationModel.Phase.Recording && dictation.hold == null) },
+            "", picture = { MicGlyph(stops = phase == DictationModel.Phase.Recording && dictation.hold == null && !dictation.pressing) },
             modifier = Modifier.holding(dictation, scope, LocalComposerPlace.current),
             help = if (phase == null) store.shortcuts.help("Dictate", "dictation.toggle") else "Stop and write it out",
             variant = if (phase == null) ButtonVariant.Ghost else ButtonVariant.Stop,
@@ -159,19 +159,25 @@ private fun Modifier.holding(dictation: DictationModel, scope: ComposerScope, co
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             down.consume()
             dictation.micPressed(scope)
+            var lifted = false
             try {
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
                     change.consume()
-                    if (!change.pressed) break
-                    val box = composer.coordinates?.takeIf { it.isAttached } ?: continue
-                    val button = mine.coordinates?.takeIf { it.isAttached } ?: continue
-                    val y = box.localPositionOf(button, change.position).y / density
-                    val rowTop = box.localPositionOf(button, Offset.Zero).y / density
-                    dictation.micMoved(DictationModel.holdZone(y, rowTop))
+                    val box = composer.coordinates?.takeIf { it.isAttached }
+                    val button = mine.coordinates?.takeIf { it.isAttached }
+                    if (box != null && button != null) {
+                        val y = box.localPositionOf(button, change.position).y / density
+                        val rowTop = box.localPositionOf(button, Offset.Zero).y / density
+                        dictation.micMoved(DictationModel.holdZone(y, rowTop))
+                    }
+                    if (!change.pressed) {
+                        lifted = true
+                        break
+                    }
                 }
             } finally {
-                dictation.micReleased()
+                dictation.micReleased(cancelled = !lifted)
             }
         }
     }
@@ -399,7 +405,8 @@ fun DictationBar() {
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         dictation.hold?.takeIf { recording }?.let {
-            Text(it.release, Modifier.padding(start = 6.dp), size = TextSize.Xs, color = Theme.colors.mutedForeground, maxLines = 1)
+            val text = if (dictation.keysHeld) "${it.release} · Esc to cancel" else it.release
+            Text(text, Modifier.padding(start = 6.dp), size = TextSize.Xs, color = Theme.colors.mutedForeground, maxLines = 1)
         }
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
             DictationWave(dictation.levels, Modifier.fillMaxSize().alpha(waved).padding(vertical = 4.dp))

@@ -75,6 +75,13 @@ fn handle(store: &Entity<Store>, event: &KeystrokeEvent, window: &mut Window, cx
         return taken;
     }
     let state = store.read(cx);
+    if event.keystroke.key == "escape" && state.dictation.shortcut_held() {
+        store.update(cx, |store, cx| {
+            store.cancel_held_dictation();
+            cx.notify();
+        });
+        return true;
+    }
     if state.viewing.is_some() {
         return false;
     }

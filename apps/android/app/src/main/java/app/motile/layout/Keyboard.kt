@@ -85,6 +85,10 @@ fun AppStore.handleShortcut(event: KeyEvent): Boolean {
         return true
     }
     if (event.type != KeyEventType.KeyDown) return false
+    if (event.key == Key.Escape && dictationKey != null && dictation.shortcutCancelled()) {
+        dictationKey = null
+        return true
+    }
     if (event.key == Key.Escape && find.active) {
         closeFind()
         return true

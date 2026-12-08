@@ -28,7 +28,7 @@ struct ComposerMicButton: View {
                 ) { dictation.pressed(in: scope) }
             } else {
                 ActionButton(
-                    "", picture: AnyView(MicGlyph(stops: phase == .recording && dictation.hold == nil)),
+                    "", picture: AnyView(MicGlyph(stops: phase == .recording && dictation.hold == nil && !dictation.pressing)),
                     help: phase == nil ? store.shortcuts.help("Dictate", "dictation.toggle") : "Stop and write it out",
                     variant: phase == nil ? .ghost : .stop, pending: phase == nil && dictation.need() == .preparing,
                     round: true, tint: .themeForeground, margin: margin
@@ -38,7 +38,10 @@ struct ComposerMicButton: View {
                 .disabled(phase != nil && phase != .recording)
                 .highPriorityGesture(holding)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ComposerView.space)).minY } action: { rowTop = $0 }
-                .onChange(of: touching) { if !touching { dictation.micReleased() } }
+                .onChange(of: touching) {
+                    guard !touching else { return }
+                    DispatchQueue.main.async { dictation.micReleased(cancelled: true) }
+                }
                 #if os(iOS)
                 .sensoryFeedback(.selection, trigger: dictation.hold) { _, now in now != nil }
                 #endif
@@ -62,9 +65,10 @@ struct ComposerMicButton: View {
         #endif
     }
 
-    /// The press that records, held or not, and the finger's height while it is held. The press and
-    /// the release are taken from the gesture's own events, as a quick tap can go down and up before
-    /// the view draws again; a gesture the system cancels lets go when `touching` resets.
+    /// The press that records, held or not, and the finger's height while it is held, up to where it
+    /// lets go. The press and the release are taken from the gesture's own events, as a quick tap can
+    /// go down and up before the view draws again, and done after them, in order, outside the
+    /// gesture's update. A gesture the system cancels lets go when `touching` resets.
     private var holding: some Gesture {
         let dictation = store.dictation
         let scope = scope
@@ -73,10 +77,16 @@ struct ComposerMicButton: View {
             .updating($touching) { _, touching, _ in
                 guard !touching else { return }
                 touching = true
-                dictation.micPressed(in: scope)
+                DispatchQueue.main.async { dictation.micPressed(in: scope) }
             }
             .onChanged { drag in dictation.micMoved(to: DictationModel.holdZone(at: drag.location.y, rowTop: rowTop)) }
-            .onEnded { _ in dictation.micReleased() }
+            .onEnded { drag in
+                let zone = DictationModel.holdZone(at: drag.location.y, rowTop: rowTop)
+                DispatchQueue.main.async {
+                    dictation.micMoved(to: zone)
+                    dictation.micReleased()
+                }
+            }
     }
 
     private var offered: Binding<Bool> {
@@ -390,7 +400,7 @@ struct DictationBar: View {
         let stopped = phase != .recording
         HStack(spacing: 8) {
             if let hold = dictation.hold, !stopped {
-                Text(hold.release)
+                Text(dictation.keysHeld ? "\(hold.release) · Esc to cancel" : hold.release)
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedForeground)
                     .lineLimit(1)

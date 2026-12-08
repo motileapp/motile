@@ -557,6 +557,7 @@ private struct ControlBody<Label: View>: View {
         surfaced(look, dimmed: dimmed)
             .contentShape(Rectangle())
             .animation(.easeOut(duration: ControlLook.recolor), value: look.variant)
+            .geometryGroup()
             .onHover { hovering = $0 }
             .onChange(of: look.variant, initial: true) { old, new in reveal(new, over: old) }
             .onChange(of: signals, initial: true) { _, signals in signal(signals, look: look) }

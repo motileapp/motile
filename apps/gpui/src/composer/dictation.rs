@@ -106,7 +106,19 @@ pub fn mic_button(
             .children(offer(store, scope, cx));
         anchored_popover(*bounds.read(cx), panel, window)
     });
-    div().relative().flex().child(crate::ui::tracks_bounds(bounds.clone())).child(button).children(popover)
+    let released = store.clone();
+    div()
+        .relative()
+        .flex()
+        .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+            released.update(cx, |store, cx| {
+                store.release_mic(cx);
+                cx.notify();
+            })
+        })
+        .child(crate::ui::tracks_bounds(bounds.clone()))
+        .child(button)
+        .children(popover)
 }
 
 /// The microphone, or the square that stops what it records, `stops` of the way from one to the other.
@@ -317,6 +329,7 @@ pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
         None => (Wave::Recording(dictation.levels()), started.elapsed()),
         Some((levels, at)) => (Wave::Stopped(levels.clone(), *at), at.saturating_duration_since(started)),
     };
+    let keys_held = dictation.keys_held();
     let release = dictation.hold.filter(|_| stopped.is_none()).map(|hold| {
         div()
             .flex_shrink_0()
@@ -324,7 +337,10 @@ pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
             .whitespace_nowrap()
             .text_size(TextSize::Xs)
             .text_color(c.muted_foreground)
-            .child(release_words(hold))
+            .child(match keys_held {
+                true => format!("{} · Esc to cancel", release_words(hold)),
+                false => release_words(hold).to_string(),
+            })
     });
     let words_in = stopped.as_ref().map_or(0., |(_, at)| {
         let after = at.elapsed().saturating_sub(DOTS_OUT).as_secs_f32() / DOTS_OUT.as_secs_f32();

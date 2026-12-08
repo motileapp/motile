@@ -117,11 +117,12 @@ final class DictationModel {
     @ObservationIgnored private var run = 0
     /// What was written out, waiting for its cleanup, which Skip inserts as it is.
     @ObservationIgnored private var raw: (text: String, send: Bool)?
-    @ObservationIgnored private var shortcutDown: Date?
+    /// When the shortcut that started it went down, while it is held.
+    private var shortcutDown: Date?
     /// The held shortcut sends what it wrote out once it is let go.
     @ObservationIgnored private var shortcutSends = false
     /// When the microphone went down, and whether letting it go stops what was recording before.
-    @ObservationIgnored private var micDown: (at: Date, stops: Bool)?
+    private var micDown: (at: Date, stops: Bool)?
     /// A start waits for the microphone to be allowed.
     @ObservationIgnored private var startPending = false
     /// The held shortcut was let go while the start waited, which drops it.
@@ -374,9 +375,39 @@ final class DictationModel {
             if phase == .recording { stop(send: sends) }
             return
         }
-        shortcutDown = settings.shortcutMode == .toggle ? nil : Date()
         shortcutSends = sends
         pressed(in: scope)
+    }
+
+    /// The keys of the shortcut that just started dictating are down, so a hold records until they
+    /// are let go.
+    func shortcutHeld() {
+        guard settings.shortcutMode != .toggle, startPending, shortcutDown == nil else { return }
+        shortcutDown = Date()
+    }
+
+    /// The shortcut is held past a tap, and records until it is let go.
+    var keysHeld: Bool { shortcutDown != nil && hold != nil && micDown == nil }
+
+    /// Esc while the shortcut that started dictating is held drops what it heard, and letting go then
+    /// does nothing. Whether it did.
+    @discardableResult func shortcutCancelled() -> Bool {
+        guard shortcutDown != nil, busy else { return false }
+        shortcutDown = nil
+        cancel()
+        return true
+    }
+
+    /// The shortcut that started the recording, once held past a tap, says what letting it go does.
+    private func armShortcut() {
+        guard let down = shortcutDown else { return }
+        let wait = settings.shortcutMode == .hold ? 0 : max(0, Self.hold - Date().timeIntervalSince(down))
+        let sends = shortcutSends
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self, self.shortcutDown == down, self.phase == .recording, self.hold == nil, self.micDown == nil else { return }
+            self.hold = sends ? .send : .stop
+        }
     }
 
     /// The dictation shortcut was let go: a hold stops the recording it started.
@@ -415,8 +446,13 @@ final class DictationModel {
         hold = zone
     }
 
+    /// The microphone or the shortcut is down on a press that started recording, which a release
+    /// leaves recording or a hold ends.
+    var pressing: Bool { micDown?.stops == false || shortcutDown != nil }
+
     /// The microphone was let go: a tap goes on recording, a hold does what the finger's place says.
-    func micReleased() {
+    /// A touch the system took away never sends: it only stops.
+    func micReleased(cancelled: Bool = false) {
         guard let down = micDown else { return }
         micDown = nil
         let held = hold
@@ -424,7 +460,7 @@ final class DictationModel {
         if down.stops { return stop() }
         switch held {
         case nil: break
-        case .send: stop(send: true)
+        case .send: stop(send: !cancelled)
         case .stop: stop()
         case .cancel: cancel()
         }
@@ -442,6 +478,10 @@ final class DictationModel {
         guard phase == .recording, let scope, let engine else { return }
         hold = nil
         let recording = recorder.stop()
+        guard !recording.isEmpty else {
+            engine.cancel()
+            return finish()
+        }
         capping?.cancel()
         stoppedAt = Date()
         phase = .transcribing
@@ -490,7 +530,7 @@ final class DictationModel {
         heard = ""
         insert(text, in: scope)
         finish()
-        if send, here { store?.send(in: scope) }
+        if send, here, !text.isEmpty { store?.send(in: scope) }
         unloadLater()
     }
 
@@ -516,6 +556,7 @@ final class DictationModel {
         lastLevelAt = startedAt
         stoppedAt = nil
         phase = .recording
+        armShortcut()
         unloading?.cancel()
         recorder.start(microphones: settings.microphones) { [weak self] level in
             self?.heard(level)
@@ -523,6 +564,10 @@ final class DictationModel {
             guard let self, let error, self.run == run else { return }
             self.cancel()
             store.errorMessage = "The microphone couldn’t start: \(error.localizedDescription)"
+        } lost: { [weak self] error in
+            guard let self, self.run == run, self.phase == .recording else { return }
+            self.stop()
+            store.errorMessage = "The microphone stopped: \(error.localizedDescription)"
         }
         engine.onText = { [weak self] text in
             guard let self, self.run == run, self.phase == .recording else { return }
