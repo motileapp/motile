@@ -296,7 +296,7 @@ async fn serve(
 
     let access = Access::new(vec![app_key.public()], None);
     let backup = Backup::new(hub.clone(), access.clone(), server_key.public(), dir.path().join("media"));
-    let alerts = Alerts::start(hub.clone(), access.clone(), server_key.public()).await;
+    let alerts = Alerts::start(hub.clone(), access.clone(), server_key.public(), Vec::new()).await;
     let attachments = dir.path().join("attachments");
     if let Some(account) = account {
         join_account(&hub, &access, server_key, &endpoint, account).await;

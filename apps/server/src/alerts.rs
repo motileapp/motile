@@ -34,10 +34,18 @@ pub struct Alerts {
     sent: Arc<Sent>,
 }
 
-/// The alerts sent, numbered, with the last of them for the clients that come back after missing
-/// some, as they do across an update.
 /// An alert with its number.
 pub type Numbered = (u64, Alert);
+
+/// The server's alerts, for the next program in this process to go on with.
+static LATEST: std::sync::Mutex<Option<std::sync::Weak<Sent>>> = std::sync::Mutex::new(None);
+
+/// The last alerts sent, which the clients that missed them across an update are sent there.
+pub fn kept() -> Vec<Numbered> {
+    let latest = LATEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Some(sent) = latest.as_ref().and_then(std::sync::Weak::upgrade) else { return Vec::new() };
+    sent.recent.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().cloned().collect()
+}
 
 /// What a client that watches the alerts is sent: those it missed, then those that come.
 pub struct Watching {
@@ -45,6 +53,8 @@ pub struct Watching {
     pub coming: broadcast::Receiver<Numbered>,
 }
 
+/// The alerts sent, numbered, with the last of them for the clients that come back after missing
+/// some, as they do across an update.
 struct Sent {
     sender: broadcast::Sender<Numbered>,
     recent: std::sync::Mutex<std::collections::VecDeque<Numbered>>,
@@ -68,10 +78,13 @@ impl Sent {
 }
 
 impl Alerts {
-    /// Follows the hub's threads from now on. `server_id` is the server's device key.
-    pub async fn start(hub: Arc<Hub>, access: Arc<Access>, server_id: String) -> Arc<Self> {
+    /// Follows the hub's threads from now on, going on from the alerts the previous program `kept`.
+    /// `server_id` is the server's device key.
+    pub async fn start(hub: Arc<Hub>, access: Arc<Access>, server_id: String, kept: Vec<Numbered>) -> Arc<Self> {
         let (sender, _) = broadcast::channel(ALERTS_BUFFER);
-        let sent = Arc::new(Sent { sender, recent: Default::default(), last: Default::default() });
+        let last = kept.last().map(|(id, _)| *id).unwrap_or_default();
+        let sent = Arc::new(Sent { sender, recent: std::sync::Mutex::new(kept.into()), last: last.into() });
+        *LATEST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Arc::downgrade(&sent));
         let pushes = access.auth().is_some().then(|| Pusher::start(access.clone()));
         let subscription = hub.subscribe().await;
         let (releases, released) = mpsc::unbounded_channel();

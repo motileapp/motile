@@ -484,8 +484,13 @@ impl Link {
         self.attach(&connection);
         let welcomed = async {
             tokio::time::sleep(WELCOME_TIMEOUT).await;
-            let state = self.status().state;
-            if state == State::Connected || state.is_outdated() {
+            // While it dials again quietly the link still says it is connected until a welcome.
+            let welcomed = {
+                let inner = self.lock();
+                let state = inner.status.state;
+                (state == State::Connected && !(quick && inner.redialing_quietly)) || state.is_outdated()
+            };
+            if welcomed {
                 std::future::pending::<()>().await;
             }
         };
@@ -837,14 +842,15 @@ impl Link {
     /// any request.
     async fn request_once(&self, request: &Request) -> anyhow::Result<Message> {
         let id = uuid::Uuid::now_v7().to_string();
-        let first = SystemTime::now();
+        // Counted from when its answer was first lost, as the server may work on it for long.
+        let mut lost_at = None;
         let mut sent = false;
         loop {
             let connection = match self.connection().await {
                 Ok(connection) => connection,
                 Err(error) if !sent => return Err(error),
                 Err(error) => {
-                    self.give_up_once(first, &error)?;
+                    self.give_up_once(*lost_at.get_or_insert_with(SystemTime::now), &error)?;
                     continue;
                 }
             };
@@ -871,22 +877,22 @@ impl Link {
                     self.lock().acked.extend(acked);
                     let error = answer.err().unwrap_or_else(|| lost("the stream ended without an answer"));
                     tracing::info!(server = self.server_id, "sending a request again: {error:#}");
-                    self.give_up_once(first, &error)?;
+                    self.give_up_once(*lost_at.get_or_insert_with(SystemTime::now), &error)?;
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
             }
         }
     }
 
-    /// Ends sending again a request sent once first at `first`: when its server hasn't answered for
-    /// too long, or the link has stopped or can't read the server anymore.
-    fn give_up_once(&self, first: SystemTime, error: &anyhow::Error) -> anyhow::Result<()> {
+    /// Ends sending again a request whose answer was lost at `lost_at`: when its server hasn't
+    /// answered for too long since, or the link has stopped or can't read the server anymore.
+    fn give_up_once(&self, lost_at: SystemTime, error: &anyhow::Error) -> anyhow::Result<()> {
         let stopped = self.lock().dialer.is_none();
         let state = self.status().state;
         if stopped || state.is_outdated() || state == State::Refused {
             anyhow::bail!("{error:#}");
         }
-        if first.elapsed().unwrap_or_default() >= self.once_sent_for {
+        if lost_at.elapsed().unwrap_or_default() >= self.once_sent_for {
             anyhow::bail!(ONCE_GIVEN_UP);
         }
         Ok(())

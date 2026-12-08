@@ -36,6 +36,9 @@ pub struct Handoff {
     pub terminals: Vec<(String, String, SessionSnapshot)>,
     pub mcp: Option<Handed>,
     pub gateway: Option<Handed>,
+    /// The last alerts sent, for the clients that missed them.
+    #[serde(default)]
+    pub alerts: Vec<crate::alerts::Numbered>,
 }
 
 impl Handoff {

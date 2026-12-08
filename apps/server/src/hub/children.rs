@@ -1121,7 +1121,7 @@ impl Hub {
             programs: Vec::new(),
             side_chats: Vec::new(),
         };
-        let waits = live.preparing.is_some() || live.limited();
+        let waits = live.preparing.is_some() || live.deferred.is_some() || live.limited();
         let Some(run) = live.run.as_ref().filter(|run| run.resting.is_none()).filter(|_| !waits) else {
             if waits {
                 live.queued.push(queued);

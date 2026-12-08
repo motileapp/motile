@@ -118,6 +118,7 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
         terminals,
         mcp,
         gateway,
+        alerts: crate::alerts::kept(),
     };
     if !handoff.previous.is_file() {
         bail!("There is no copy of this program to go back to.");

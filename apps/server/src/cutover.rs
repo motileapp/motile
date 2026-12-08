@@ -16,7 +16,7 @@ pub mod reaper;
 use std::collections::{HashMap, HashSet};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 
 use tokio::sync::watch;
@@ -174,6 +174,31 @@ pub fn program() -> std::io::Result<PathBuf> {
     }
 }
 
+/// Puts this program back where it is installed, once the update failed to take over from it, so
+/// that the service starts this one again and the update is installed anew.
+pub fn restore_program() -> std::io::Result<()> {
+    let Some(data) = data() else { return Ok(()) };
+    let program = program()?;
+    let staged = program.with_extension("restoring");
+    let restored =
+        std::fs::copy(handoff::previous_program(data), &staged).and_then(|_| std::fs::rename(&staged, &program));
+    if restored.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    restored
+}
+
+/// Whether the clients find the server again after an update, at whatever address it listens.
+static FOUND_AGAIN: AtomicBool = AtomicBool::new(true);
+
+pub fn set_found_again(found: bool) {
+    FOUND_AGAIN.store(found, Ordering::SeqCst);
+}
+
+pub fn found_again() -> bool {
+    FOUND_AGAIN.load(Ordering::SeqCst)
+}
+
 /// Where the server keeps its data, which the handoff and the copy of the program go in.
 pub fn set_data(folder: &Path) {
     let _ = DATA.set(folder.to_path_buf());
@@ -236,10 +261,8 @@ pub async fn stop_orphans(store: &crate::store::Store) -> anyhow::Result<()> {
         }
         if !left.is_empty() {
             tokio::time::sleep(ORPHANS_STOP_WITHIN).await;
-            for (pid, marker) in fds::started_with(RUN_VARIABLE, &markers) {
-                if left.contains(&(pid, marker)) {
-                    unsafe { libc::kill(pid, libc::SIGKILL) };
-                }
+            for (pid, _) in fds::started_with(RUN_VARIABLE, &markers) {
+                unsafe { libc::kill(pid, libc::SIGKILL) };
             }
         }
     }

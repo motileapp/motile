@@ -241,7 +241,7 @@ impl Server {
             Request::WatchAlerts { after } => return follow_alerts(send, self.alerts.watch(after)).await,
             Request::WatchVoice => return self.voice.follow(send).await,
             Request::Voice { engine, language, translate, prompt } => {
-                let _dictating = cutover::work_now("a dictation");
+                let _dictating = cutover::work("a dictation").await;
                 let options = motile_voice::Options { language, translate, prompt, preview: false };
                 return self.voice.dictate(engine, options, send, recv).await;
             }
@@ -621,7 +621,7 @@ impl Server {
                 files::list_dir(path.as_deref(), &hub.server_info().home, icons, hidden)
             }
             Request::Upload { name, size, poster_of } => {
-                let _uploading = cutover::work_now("an upload");
+                let _uploading = cutover::work("an upload").await;
                 let saved =
                     files::receive_upload(&mut recv, &self.attachments, &name, size, poster_of.as_deref()).await;
                 saved.map(|path| Message::Uploaded { path })
@@ -896,6 +896,10 @@ async fn takes_over(hub: &Hub, program: &Path) -> bool {
     let Some(data) = cutover::data() else { return false };
     if hub.has_own_screen() {
         tracing::info!("the server's own screen can't be carried, so the update waits for the agents");
+        return false;
+    }
+    if !cutover::found_again() {
+        tracing::info!("the clients wouldn't find the server at its new port, so the update waits for the agents");
         return false;
     }
     let version = match cutover::freeze::takes_over(program, data).await {

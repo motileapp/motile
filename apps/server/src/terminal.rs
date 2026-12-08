@@ -286,6 +286,8 @@ struct Parking {
     asked: watch::Sender<bool>,
     reader: watch::Sender<Side>,
     writer: watch::Sender<Side>,
+    /// Held while a view's input is taken, and while the terminal is snapshotted.
+    taking: Mutex<()>,
 }
 
 impl Parking {
@@ -294,7 +296,12 @@ impl Parking {
             asked: watch::Sender::new(false),
             reader: watch::Sender::new(Side::Running),
             writer: watch::Sender::new(Side::Running),
+            taking: Mutex::new(()),
         }
+    }
+
+    fn taking(&self) -> MutexGuard<'_, ()> {
+        self.taking.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -626,9 +633,15 @@ impl Session {
             while let Some(input) = read_frame::<_, TerminalInput>(&mut recv).await? {
                 // While the terminal is carried to the new program, what comes isn't taken: the
                 // client sends it again there.
-                if parked.wait_for(|asked| !asked).await.is_err() {
-                    return anyhow::Ok(());
-                }
+                let _taking = loop {
+                    if parked.wait_for(|asked| !asked).await.is_err() {
+                        return anyhow::Ok(());
+                    }
+                    let taking = self.parking.taking();
+                    if !*self.parking.asked.borrow() {
+                        break taking;
+                    }
+                };
                 let (TerminalInput::Numbered { seq, input }, Some(stream)) = (&input, &stream) else {
                     self.take(input, &mut size);
                     continue;
@@ -744,6 +757,7 @@ impl Session {
 
     /// The terminal as it is, to be taken over by the next program. Taken once it is parked.
     pub fn snapshot(&self) -> SessionSnapshot {
+        let _taking = self.parking.taking();
         let screen = self.lock();
         let size = screen.size;
         SessionSnapshot {

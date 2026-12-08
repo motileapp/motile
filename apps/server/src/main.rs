@@ -146,6 +146,8 @@ async fn run(
     let lock = fds::lock_data_dir(data_dir.path(), taken.as_ref().map(|(_, handoff)| handoff.lock))?;
     cutover::keep_lock(lock);
     cutover::set_data(data_dir.path());
+    // Reachable only where it is bound, on a port of the system's choosing, it would move.
+    cutover::set_found_again(!options.local_only || options.port.is_some());
     fds::raise_open_files();
     let key = data_dir.device_key()?;
     let account = match data_dir.account() {
@@ -216,31 +218,36 @@ async fn run(
     {
         tracing::error!("couldn't note that the update failed to take over: {error:#}");
     }
+    if told.rolled_back_from.is_some()
+        && let Err(error) = cutover::restore_program()
+    {
+        tracing::warn!("couldn't put this program back where it is installed: {error}");
+    }
     // A request a server that stopped was running is done, and how it ended isn't known. One the
     // previous program in this process ran has ended.
     if let Err(error) = hub.store().prune_requests(motile_protocol::now(), handed.is_none()) {
         tracing::error!("couldn't forget the requests of long ago: {error:#}");
     }
-    let (mcp, gateway, terminals) = match handed {
-        Some(Handed { mcp, gateway, terminals }) => (mcp, gateway, Some(terminals)),
-        None => (None, None, None),
+    let (mcp, gateway, terminals, kept_alerts) = match handed {
+        Some(Handed { mcp, gateway, terminals, alerts }) => (mcp, gateway, Some(terminals), alerts),
+        None => (None, None, None, Vec::new()),
     };
     if terminals.is_none() && hub.models().is_empty() {
         hub.refresh_models().await;
-    }
-    if let Err(error) = hub.serve_mcp(mcp).await {
-        tracing::warn!("the agents can't read threads: {error:#}");
     }
     if !options.local_only {
         motile_protocol::relay::keep_following(endpoint.clone(), access.watch_relay());
     }
     hub.serve_links(Links::new(key.public(), endpoint.clone(), access.clone()));
+    if let Err(error) = hub.serve_mcp(mcp).await {
+        tracing::warn!("the agents can't read threads: {error:#}");
+    }
     if let Err(error) =
         hub.serve_gateway(endpoint.clone(), access.watch_gateway(), data_dir.gateway_accounts(), gateway).await
     {
         tracing::warn!("the agents can't reach your gateway: {error:#}");
     }
-    let alerts = Alerts::start(hub.clone(), access.clone(), key.public()).await;
+    let alerts = Alerts::start(hub.clone(), access.clone(), key.public(), kept_alerts).await;
     // The agents the previous program handed over go on as soon as they can be served.
     if let Some(terminals) = terminals {
         hub.adopt_terminals(terminals);
@@ -300,6 +307,7 @@ struct Handed {
     mcp: Option<motile_server::http::Handed>,
     gateway: Option<motile_server::http::Handed>,
     terminals: Vec<(String, String, motile_server::terminal::SessionSnapshot)>,
+    alerts: Vec<motile_server::alerts::Numbered>,
 }
 
 /// Takes over from the previous program in this process: its database, its threads and its
@@ -330,6 +338,7 @@ async fn take_over(
         terminals,
         mcp,
         gateway,
+        alerts,
     } = handoff;
     let store = match Store::open_taking_over(&data_dir.database()) {
         Ok(store) => store,
@@ -344,7 +353,7 @@ async fn take_over(
         hub.store().roll_back_migrations();
         back.go(&error);
     }
-    (hub, Handed { mcp, gateway, terminals })
+    (hub, Handed { mcp, gateway, terminals, alerts })
 }
 
 /// `MOTILE_TAKE_OVER_FAILS` has a takeover fail as late as it can, for the tests of going back.

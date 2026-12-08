@@ -318,7 +318,14 @@ impl Hub {
         let keeps_ids = !read_only && links.keeps_ids(server).await;
         let request_id = keeps_ids.then(|| uuid::Uuid::now_v7().to_string());
         let request = LinkRequest::Tool { caller: remote, tool: tool.to_string(), arguments, request_id };
-        let reply = links.request_again(server, &request, read_only || keeps_ids).await;
+        // A call that only reads, as one that waits for agents does, is answered early for an update.
+        let reply = tokio::select! {
+            reply = links.request_again(server, &request, read_only || keeps_ids) => reply,
+            () = crate::cutover::closing_out(), if read_only => {
+                self.count_call(server, false);
+                bail!("Your server is updating. Call this again in a moment.");
+            }
+        };
         self.count_call(server, false);
         let sometimes_off = links.access.account_servers().await.get(server).is_some_and(|named| named.sometimes_off);
         let reply = reply.map_err(|error| {
@@ -501,7 +508,9 @@ impl Hub {
         };
         for agent in started {
             let hub = self.clone();
+            let stopping = crate::cutover::work_now("stopping an agent on another server");
             tokio::spawn(async move {
+                let _stopping = stopping;
                 let Some(links) = hub.links() else { return };
                 if !links.access.links_to(links.me(), &agent.server).await {
                     return;

@@ -2511,6 +2511,8 @@ impl Core {
                 tokio::spawn(async move {
                     sink(Event::Terminal { terminal: TerminalView::status(&id, TerminalStatus::Connecting, None) });
                     let mut tries = 0;
+                    // Once shown, a terminal opened again is the same one, never a new shell.
+                    let mut create = create;
                     loop {
                         let (stream, (cols, rows)) = {
                             let typed = typed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2530,6 +2532,7 @@ impl Core {
                             .watch_terminal(&request, &mut received, &typed, |update| {
                                 let Some(view) = TerminalView::of(&id, update) else { return };
                                 tries = 0;
+                                create = false;
                                 if view.status == TerminalStatus::Ended {
                                     ended.store(true, std::sync::atomic::Ordering::Relaxed);
                                 }

@@ -1899,7 +1899,7 @@ impl Hub {
             let thread = &live.stored.thread;
             activity::keep_used(&self.store, sender, uses, &thread.id, &thread.project_id);
         }
-        if live.preparing.is_some() {
+        if live.preparing.is_some() || live.deferred.is_some() {
             live.queued.push(message);
             live.save_queued(&self.store)?;
             live.send_activity();
@@ -2333,7 +2333,7 @@ impl Hub {
         let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
         let live = &mut *live;
         let index = live.queued_index(message_id)?;
-        if live.preparing.is_some() {
+        if live.preparing.is_some() || live.deferred.is_some() {
             bail!("The agent isn't ready yet. Send it again in a moment.");
         }
         let Some(run) = live.run.as_ref().filter(|run| run.resting.is_none()) else {
@@ -3833,6 +3833,7 @@ impl Hub {
         if !self.pull_request_settings().pull_default_branch {
             return;
         }
+        let _pulling = cutover::work("pulling the default branch").await;
         let Ok(path) = self.project_path(project_id).await else { return };
         let Some((status, _, _)) = git::status(&path, &self.environment).await else { return };
         let behind = status.default && status.upstream && status.behind > 0;
@@ -3867,6 +3868,7 @@ impl Hub {
         let due =
             self.each_thread(|live| merged_cleanup_due(live, cleanup).then(|| live.stored.thread.id.clone())).await;
         for thread_id in due {
+            let _cleaning = cutover::work("cleaning up a worktree").await;
             // It may have been brought back meanwhile.
             let Some(live) = self.live(&thread_id).await else { continue };
             if !merged_cleanup_due(&live, cleanup) {
