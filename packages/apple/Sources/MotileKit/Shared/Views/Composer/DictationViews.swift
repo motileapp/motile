@@ -27,7 +27,7 @@ struct ComposerMicButton: View {
                 ActionButton(
                     "", picture: AnyView(MicGlyph(stops: phase != nil)),
                     help: phase == nil ? store.shortcuts.help("Dictate", "dictation.toggle") : "Stop and write it out",
-                    variant: phase == nil ? .ghost : .secondary, pending: phase == nil && dictation.need() == .preparing,
+                    variant: phase == nil ? .ghost : .stop, pending: phase == nil && dictation.need() == .preparing,
                     round: true, tint: .themeForeground, margin: margin
                 ) {
                     phase == nil ? dictation.pressed(in: scope) : dictation.stop()
@@ -293,28 +293,38 @@ private struct MicGlyph: View {
     }
 }
 
+/// The composer's plus, turned into the cross that drops a dictation while `turned`. Only the
+/// symbol turns, about its own middle, so the cross stands where the plus did.
+struct TurningPlus: View {
+    let turned: Bool
+    let size: IconSize
+
+    var body: some View {
+        Image(.plus, size: size)
+            .rotationEffect(.degrees(turned ? 45 : 0))
+            .animation(.easeOut(duration: DictationBar.crossfade), value: turned)
+    }
+}
+
 /// What the composer's row shows between the plus and the microphone while it records: the voice as
-/// it comes and how long it has gone. Once stopped, the wave runs out to the left before
-/// "Transcribing" shows over it.
+/// it comes and how long it has gone. Once stopped, the wave stands still, dimmed, under "Transcribing".
 struct DictationBar: View {
     /// How long the composer's row takes to turn into this one and back.
     static let crossfade: TimeInterval = 0.2
 
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
-    @State private var waveWidth: CGFloat = 0
 
     var body: some View {
         let dictation = store.dictation
         let phase = dictation.phase(in: scope)
-        let ranOut = dictation.ranOut
+        let stopped = phase != .recording
         HStack(spacing: 10) {
             DictationWave(levels: dictation.levels, lastAt: dictation.lastLevelAt, stoppedAt: dictation.stoppedAt)
                 .padding(.vertical, DictationWave.inset)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { waveWidth = $0 }
-                .opacity(.disabled, when: ranOut)
+                .opacity(.disabled, when: stopped)
                 .overlay {
-                    if ranOut {
+                    if stopped {
                         Group {
                             if phase == .cleaning {
                                 HStack(spacing: 8) {
@@ -335,19 +345,13 @@ struct DictationBar: View {
                     .foregroundStyle(Color.themeMutedStrongerForeground)
                     .fixedSize()
             }
-            .opacity(.disabled, when: ranOut)
+            .opacity(.disabled, when: stopped)
         }
         .frame(maxWidth: .infinity)
         .frame(height: ControlSize.regular.height)
-        .padding(.leading, 10)
-        .animation(.easeOut(duration: DictationWave.fadeOut), value: ranOut)
-        .task(id: dictation.stoppedAt) {
-            guard let stoppedAt = dictation.stoppedAt else { return }
-            let at = stoppedAt.addingTimeInterval(DictationWave.runOut(dictation.levels, width: waveWidth))
-            try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSinceNow)))
-            guard !Task.isCancelled else { return }
-            dictation.waveRanOut(after: stoppedAt)
-        }
+        .padding(.leading, 3)
+        .padding(.trailing, 4)
+        .animation(.easeOut(duration: DictationWave.fadeOut), value: stopped)
     }
 
     static func elapsed(since start: Date, now: Date) -> String {
@@ -385,7 +389,7 @@ struct ShimmerText: View {
 
 /// The voice as it comes: a round bar for each stretch of it and a dot where it was quiet, entering
 /// at the right and scrolling left, where the end swallows them: bars shrink to dots, and dots to
-/// nothing. Once stopped, it scrolls on faster with silence until only dots are left.
+/// nothing. Once stopped, it stands still.
 struct DictationWave: View {
     let levels: [Float]
     /// When the newest level came, which the scroll follows between levels.
@@ -397,11 +401,8 @@ struct DictationWave: View {
     static let dot = scaled(2)
     /// How far the bars stay from the row's top and bottom, more on the Mac, whose row is shorter.
     static let inset: CGFloat = Platform.name == "macos" ? 8 : scaled(4)
-    /// How often a level comes while it records, and while it runs out after.
+    /// How often a level comes while it records.
     static let interval: TimeInterval = 0.06
-    static let runOutInterval = interval / 3
-    /// A long wave runs out quicker, within this.
-    static let longestRunOut: TimeInterval = 1
     /// The bars shrink to dots over this many places at the left end, and the dots to nothing in the last.
     private static let shrinking: CGFloat = 3
     static let fadeOut: TimeInterval = 0.25
@@ -419,11 +420,11 @@ struct DictationWave: View {
 
     private func draw(in canvas: inout GraphicsContext, size: CGSize, now: Date) {
         let places = Int(size.width / Self.pitch) + 2
-        let (skipped, shift) = scroll(now, width: size.width)
+        let shift = CGFloat(min(1, (stoppedAt ?? now).timeIntervalSince(lastAt) / Self.interval))
         let middle = size.height / 2
         for age in 0..<places {
-            let index = levels.count - 1 - (age - skipped)
-            let level = age >= skipped && levels.indices.contains(index) ? levels[index] : 0
+            let index = levels.count - 1 - age
+            let level = levels.indices.contains(index) ? levels[index] : 0
             let x = size.width - (CGFloat(age) + shift + 0.5) * Self.pitch
             let fromLeft = x / Self.pitch
             guard fromLeft > 0 else { break }
@@ -441,31 +442,6 @@ struct DictationWave: View {
         let full = max(dot, CGFloat(level) * height)
         let shrunk = dot + (full - dot) * min(1, (fromLeft - 1) / (shrinking - 1))
         return (shrunk > bar ? bar : dot, shrunk)
-    }
-
-    /// How many silent places have come since the stop, and how far into the next one it has
-    /// scrolled, in places.
-    private func scroll(_ now: Date, width: CGFloat) -> (Int, CGFloat) {
-        guard let stoppedAt else { return (0, CGFloat(min(1, now.timeIntervalSince(lastAt) / Self.interval))) }
-        let ran = max(0, now.timeIntervalSince(stoppedAt) / Self.runOutPace(levels, width: width))
-        return (Int(ran), CGFloat(ran - ran.rounded(.down)))
-    }
-
-    /// How long after the stop the last bar has run out to the left, on a wave `width` wide.
-    static func runOut(_ levels: [Float], width: CGFloat) -> TimeInterval {
-        Double(placesToRunOut(levels, width: width)) * runOutPace(levels, width: width)
-    }
-
-    /// How long a place takes to scroll by once stopped.
-    static func runOutPace(_ levels: [Float], width: CGFloat) -> TimeInterval {
-        let places = placesToRunOut(levels, width: width)
-        guard places > 0 else { return runOutInterval }
-        return min(runOutInterval, longestRunOut / Double(places))
-    }
-
-    private static func placesToRunOut(_ levels: [Float], width: CGFloat) -> Int {
-        guard let loudest = levels.lastIndex(where: { $0 > quiet }) else { return 0 }
-        return max(0, Int(width / pitch) - (levels.count - 1 - loudest))
     }
 }
 

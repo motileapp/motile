@@ -19,12 +19,8 @@ struct AttachMenu: View {
 
     var body: some View {
         ActionMenu(
-            picture: AnyView(
-                Image(.plus, size: .xl)
-                    .rotationEffect(.degrees(turned ? 45 : 0))
-                    .animation(.easeOut(duration: DictationBar.crossfade), value: turned)
-            ),
-            help: "Attach files", round: true, tint: .themeForeground, margin: ComposerView.margin(leading: ComposerView.edge)
+            picture: AnyView(TurningPlus(turned: turned, size: .xl)), help: "Attach files", round: true, tint: .themeForeground,
+            margin: ComposerView.margin(leading: ComposerView.edge)
         ) {
             Button {
                 picksPhotos = true

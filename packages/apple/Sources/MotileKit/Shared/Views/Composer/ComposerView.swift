@@ -372,12 +372,11 @@ struct ComposerView: View {
         let dictating = store.dictation.phase(in: scope) != nil
         return HStack(spacing: 0) {
             ActionButton(
-                icon: .plus, help: dictating ? "Cancel dictation" : "Attach files", symbolSize: .lg, round: true, tint: .themeForeground,
-                margin: Self.margin(leading: Self.edge)
+                "", picture: AnyView(TurningPlus(turned: dictating, size: .lg)), help: dictating ? "Cancel dictation" : "Attach files",
+                variant: .ghost, round: true, tint: .themeForeground, margin: Self.margin(leading: Self.edge)
             ) {
                 dictating ? store.dictation.cancel() : chooseFiles()
             }
-            .rotationEffect(.degrees(dictating ? 45 : 0))
             .accessibilityLabel(dictating ? "Cancel dictation" : "Attach files")
             ZStack {
                 HStack(spacing: 0) {

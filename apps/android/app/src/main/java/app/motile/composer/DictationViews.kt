@@ -122,7 +122,7 @@ fun ComposerMicButton() {
         ActionButton(
             "", picture = { MicGlyph(stops = phase != null) },
             help = if (phase == null) store.shortcuts.help("Dictate", "dictation.toggle") else "Stop and write it out",
-            variant = if (phase == null) ButtonVariant.Ghost else ButtonVariant.Secondary,
+            variant = if (phase == null) ButtonVariant.Ghost else ButtonVariant.Stop,
             pending = phase == null && need == DictationNeed.Preparing, round = true, tint = Theme.colors.foreground, margin = margin,
             disabled = phase != null && phase != DictationModel.Phase.Recording,
         ) { if (phase == null) press() else dictation.stop() }
@@ -300,8 +300,7 @@ fun ComposerLeadingButton(dictating: Boolean) {
 
 /**
  * What the composer's row shows between the plus and the microphone while it records: the voice as it
- * comes and how long it has gone. Once stopped, the voice runs out to the left and "Transcribing"
- * takes its place.
+ * comes and how long it has gone. Once stopped, the wave stands still, dimmed, under "Transcribing".
  */
 @Composable
 fun DictationBar() {
@@ -309,18 +308,14 @@ fun DictationBar() {
     val dictation = store.dictation
     val phase = dictation.phase(LocalComposerScope.current)
     val recording = phase == DictationModel.Phase.Recording
-    var drained by remember(dictation.startedAt) { mutableStateOf(false) }
-    val working = drained && !recording
+    val working = phase != null && !recording
     val dimmed by animateFloatAsState(if (working) Opacity.Disabled.value(LocalDark.current) else 1f, tween(250), label = "dim")
     Row(
-        Modifier.fillMaxWidth().height(ControlSize.Regular.height).padding(start = 10.dp),
+        Modifier.fillMaxWidth().height(ControlSize.Regular.height).padding(start = 3.dp, end = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            DictationWave(dictation.levels, draining = !recording, onDrained = {
-                drained = true
-                dictation.ranOut()
-            }, modifier = Modifier.fillMaxSize().alpha(dimmed).padding(vertical = 4.dp))
+            DictationWave(dictation.levels, Modifier.fillMaxSize().alpha(dimmed).padding(vertical = 4.dp))
             WorkUnderWay(working, cleaning = phase == DictationModel.Phase.Cleaning) { dictation.skipCleanup() }
         }
         Box(Modifier.alpha(dimmed)) { Elapsed(dictation.startedAt, running = recording) }
@@ -387,46 +382,23 @@ class WaveLevels {
         private set
     var now by mutableLongStateOf(0L)
     private var arrived = 0L
-    private var period = STRETCH
     /** The wave's width in pitches. */
     var room by mutableFloatStateOf(0f)
 
     fun take(levels: List<Float>) {
         this.levels = levels.takeLast(room.toInt() + 2)
         arrived = now
-        period = STRETCH
-    }
-
-    /** Silence, faster, to run the voice out to the left: a stretch each [period] milliseconds, answered. */
-    fun drain(): Long {
-        if (period == STRETCH) {
-            val farthest = positions().zip(levels).filter { it.second > QUIET }.maxOfOrNull { it.first } ?: 0f
-            period = drainPeriod(farthest)
-        }
-        levels = (levels + 0f).takeLast(room.toInt() + 2)
-        arrived = now
-        return period
     }
 
     /** Pitches from the left edge to the middle of each level, newest last. */
     fun positions(): List<Float> {
-        val moved = ((now - arrived).toFloat() / period).coerceIn(0f, 1f)
+        val moved = ((now - arrived).toFloat() / STRETCH).coerceIn(0f, 1f)
         return levels.indices.map { index -> room - (levels.size - 1 - index + moved) - 0.5f }
     }
-
-    /** Every bar louder than the room has run out at the left. */
-    val drained: Boolean get() = positions().zip(levels).none { (at, level) -> level > QUIET && at > 0f }
 
     companion object {
         /** Milliseconds of a stretch. */
         const val STRETCH = 60L
-        /** How much faster silence comes in once stopped. */
-        const val DRAINING = 3
-        /** The longest the voice takes to run out, faster if it has far to go. */
-        const val RUN_OUT = 1_000L
-
-        /** Milliseconds a stretch of silence takes to come in once stopped, with the farthest bar `farthest` pitches from the left edge. */
-        fun drainPeriod(farthest: Float): Long = maxOf(1L, minOf(STRETCH / DRAINING, (RUN_OUT / maxOf(1f, farthest + 1f)).toLong()))
         /** Quieter than this is the room rather than the voice, drawn as a dot. */
         const val QUIET = 0.02f
         /** The pitches over which a bar is drawn into a dot. */
@@ -448,9 +420,9 @@ class WaveLevels {
     }
 }
 
-/** The voice as it comes: a capsule for each stretch of it and a dot where it was quiet, scrolling left. Draining, silence runs it out. */
+/** The voice as it comes: a capsule for each stretch of it and a dot where it was quiet, scrolling left. Once the levels stop, it stands still. */
 @Composable
-fun DictationWave(levels: List<Float>, draining: Boolean, onDrained: () -> Unit, modifier: Modifier = Modifier) {
+fun DictationWave(levels: List<Float>, modifier: Modifier = Modifier) {
     val colors = Theme.colors
     val wave = remember { WaveLevels() }
     val pitch = scaled(6f).dp
@@ -459,14 +431,7 @@ fun DictationWave(levels: List<Float>, draining: Boolean, onDrained: () -> Unit,
     LaunchedEffect(Unit) {
         while (true) withFrameMillis { wave.now = it }
     }
-    LaunchedEffect(levels) { if (!draining) wave.take(levels) }
-    LaunchedEffect(draining) {
-        if (!draining) return@LaunchedEffect
-        while (!wave.drained) {
-            delay(wave.drain())
-        }
-        onDrained()
-    }
+    LaunchedEffect(levels) { wave.take(levels) }
     val step = with(LocalDensity.current) { pitch.toPx() }
     Canvas(modifier.onSizeChanged { wave.room = it.width / step }) {
         val middle = size.height / 2

@@ -39,6 +39,11 @@ final class SpeechEngine: VoiceEngine {
     private let lock = NSLock()
     private var settled = ""
     private var volatile = ""
+    /// How many of the recording's samples it has taken.
+    private var taken = 0
+    private var gaveUp = false
+    /// Past this, a finish that hasn't come is given up, with what was heard by then.
+    private static let longestFinish: Duration = .seconds(10)
 
     /// `language` is a BCP 47 language or `auto`.
     init(language: String, hints: @escaping () async -> [String]) {
@@ -134,6 +139,7 @@ final class SpeechEngine: VoiceEngine {
         guard let buffer = DictationRecorder.buffer(samples) else { return }
         lock.withLock {
             guard let input, let format else { return }
+            taken += samples.count
             guard let converter else {
                 input.yield(AnalyzerInput(buffer: buffer))
                 return
@@ -154,10 +160,24 @@ final class SpeechEngine: VoiceEngine {
         }
     }
 
+    /// Hands over what of `recording` it hasn't taken, as when it was stopped before it started.
     @MainActor func finish(_ recording: [Float], draft: String) async throws -> String {
+        let rest = lock.withLock { taken < recording.count ? Array(recording[taken...]) : [] }
+        if !rest.isEmpty { take(rest) }
         lock.withLock { input?.finish() }
-        try await analyzer?.finalizeAndFinishThroughEndOfInput()
-        try await results?.value
+        let analyzer = analyzer
+        let givingUp = Task { [weak self] in
+            try await Task.sleep(for: Self.longestFinish)
+            self?.lock.withLock { self?.gaveUp = true }
+            await analyzer?.cancelAndFinishNow()
+        }
+        defer { givingUp.cancel() }
+        do {
+            try await analyzer?.finalizeAndFinishThroughEndOfInput()
+            try await results?.value
+        } catch {
+            guard lock.withLock({ gaveUp }) else { throw error }
+        }
         return Self.joined(settled, volatile)
     }
 

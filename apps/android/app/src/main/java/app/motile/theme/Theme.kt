@@ -318,9 +318,9 @@ enum class ControlSize {
 /** The side of an icon's square, given as on the Mac and enlarged. */
 fun symbolSide(size: IconSize): Dp = (size.side * Platform.scale).roundToInt().dp
 
-/** What a view lies on: the page, a box on it, a card, a popover, the composer and its strips or a box on it, like an attachment's tile. What is drawn on a surface takes the surface's accent. */
+/** What a view lies on: the page, a box on it, a card, a popover or a box on the composer, like an attachment's tile. What is drawn on a surface takes the surface's accent. */
 enum class Surface {
-    Background, Secondary, Card, Popover, Composer, ComposerBox;
+    Background, Secondary, Card, Popover, ComposerBox;
 
     /** What is drawn on a surface, each in the surface's own accent. */
     enum class Layer {
@@ -345,7 +345,6 @@ enum class Surface {
         Secondary -> palette.backgroundSecondary
         Card -> palette.card
         Popover -> palette.popover
-        Composer -> palette.composer
         ComposerBox -> palette.composerAccentWeaker
     }
 
@@ -354,7 +353,6 @@ enum class Surface {
         Background, Secondary -> palette.border
         Card -> palette.borderCard
         Popover -> palette.borderPopover
-        Composer -> palette.borderComposer
         ComposerBox -> palette.composerAccent
     }
 
@@ -375,11 +373,6 @@ enum class Surface {
         Popover -> when (layer) {
             Layer.Control, Layer.Row, Layer.Box, Layer.Chip -> palette.popoverAccent
             Layer.ControlLit, Layer.ControlLitOnSelected, Layer.RowSelected -> palette.popoverAccentStronger
-        }
-        Composer -> when (layer) {
-            Layer.Control, Layer.RowSelected -> palette.borderComposerStronger
-            Layer.ControlLit, Layer.ControlLitOnSelected -> palette.borderComposerStrongest
-            Layer.Row, Layer.Box, Layer.Chip -> palette.borderComposer
         }
         ComposerBox -> when (layer) {
             Layer.Control, Layer.Row, Layer.Box, Layer.Chip -> palette.composerAccent

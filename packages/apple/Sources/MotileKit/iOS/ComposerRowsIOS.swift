@@ -55,18 +55,22 @@ struct ComposerTouchControls: View {
     var body: some View {
         let dictating = store.dictation.phase(in: scope) != nil
         HStack(spacing: 0) {
-            AttachMenu(turned: dictating)
-                .allowsHitTesting(!dictating)
-                .overlay {
-                    if dictating {
-                        Color.clear
-                            .contentShape(Rectangle())
-                            .onTapGesture { store.dictation.cancel() }
-                            .accessibilityElement()
-                            .accessibilityLabel("Cancel dictation")
-                            .accessibilityAddTraits(.isButton)
-                    }
+            ZStack {
+                AttachMenu(turned: dictating)
+                    .opacity(dictating ? 0 : 1)
+                    .allowsHitTesting(!dictating)
+                    .accessibilityHidden(dictating)
+                ActionButton(
+                    "", picture: AnyView(TurningPlus(turned: dictating, size: .xl)), help: "Cancel dictation", variant: .ghost, round: true, tint: .themeForeground,
+                    margin: ComposerView.margin(leading: ComposerView.edge)
+                ) {
+                    store.dictation.cancel()
                 }
+                .opacity(dictating ? 1 : 0)
+                .allowsHitTesting(dictating)
+                .accessibilityHidden(!dictating)
+            }
+            .transaction { $0.animation = nil }
             ZStack {
                 settings
                     .opacity(dictating ? 0 : 1)

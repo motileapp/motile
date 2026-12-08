@@ -191,11 +191,13 @@ struct VoiceSettingsPage: View {
                 SettingsRow {
                     SettingsLabel("\(index + 1). \(microphone.label)", description: connected.contains(microphone) ? "Connected" : nil)
                         .padding(.leading, settingsInset)
-                } controls: { half in
-                    ActionButton(icon: .arrowUp, help: "Up", size: .large, margin: .beside(trailing: half)) { dictation.move(microphone, by: -1) }
-                        .disabled(index == 0)
-                    ActionButton(icon: .arrowDown, help: "Down", size: .large, margin: .beside(leading: half)) { dictation.move(microphone, by: 1) }
-                        .disabled(index == order.count - 1)
+                } trailing: {
+                    HStack(spacing: 0) {
+                        ActionButton(icon: .arrowUp, help: "Up", size: .large) { dictation.move(microphone, by: -1) }
+                            .disabled(index == 0)
+                        ActionButton(icon: .arrowDown, help: "Down", size: .large) { dictation.move(microphone, by: 1) }
+                            .disabled(index == order.count - 1)
+                    }
                 }
             }
             ThemeDivider()

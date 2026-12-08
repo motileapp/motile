@@ -170,13 +170,6 @@ class DictationTest {
         assertEquals(0f to 0f, WaveLevels.mark(0.5f, at = 0f, bar, dot, height))
     }
 
-    @Test
-    fun theVoiceRunsOutAtThreeTimesItsPaceWithinASecond() {
-        assertEquals(20L, WaveLevels.drainPeriod(10f))
-        assertEquals(10L, WaveLevels.drainPeriod(99f))
-        assertEquals(20L, WaveLevels.drainPeriod(0f))
-    }
-
     private fun model(id: String, status: String, size: Double = 1_624_000_000.0, selected: Boolean = false) =
         VoiceModel.of(json("id" to id, "name" to id, "size" to size, "status" to status, "selected" to selected))
 

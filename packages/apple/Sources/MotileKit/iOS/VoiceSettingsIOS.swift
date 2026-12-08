@@ -211,10 +211,12 @@ struct VoiceSettingsPage: View {
                         }
                     }
                     Spacer()
-                    ActionButton(icon: .arrowUp, help: "Up") { dictation.move(microphone, by: -1) }
-                        .disabled(index == 0)
-                    ActionButton(icon: .arrowDown, help: "Down") { dictation.move(microphone, by: 1) }
-                        .disabled(index == order.count - 1)
+                    HStack(spacing: 0) {
+                        ActionButton(icon: .arrowUp, help: "Up") { dictation.move(microphone, by: -1) }
+                            .disabled(index == 0)
+                        ActionButton(icon: .arrowDown, help: "Down") { dictation.move(microphone, by: 1) }
+                            .disabled(index == order.count - 1)
+                    }
                 }
             }
             if !settings.microphones.isEmpty {

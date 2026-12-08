@@ -159,9 +159,6 @@ class DictationModel {
     /** What was written out, waiting for its cleanup, which Skip inserts as it is, and whether it is then sent. */
     private var raw: Pair<String, Boolean>? = null
     private var shortcutDown: Long? = null
-    /** The wave has run out after Stop, and what waits for it to land. */
-    private var ranOut = true
-    private var landing: (() -> Unit)? = null
     /** The held shortcut was let go while Android asked for the microphone, which drops the start. */
     private var letGoEarly = false
     /** The models downloaded from the offer, by machine, to use once they are ready. */
@@ -519,12 +516,7 @@ class DictationModel {
         recorder.stop()
         capping?.cancel()
         phase = Phase.Transcribing
-        ranOut = false
         val run = run
-        work.launch {
-            delay(RUN_OUT_LONGEST)
-            if (this@DictationModel.run == run) ranOut()
-        }
         val starting = starting
         val draft = written(scope)
         work.launch {
@@ -539,7 +531,7 @@ class DictationModel {
                     if (this@DictationModel.run != run || raw == null) return@launch
                     raw = null
                 }
-                land { done(text, scope, send) }
+                done(text, scope, send)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -556,22 +548,7 @@ class DictationModel {
         val scope = scope ?: return
         val raw = raw ?: return session?.skipCleanup() ?: Unit
         this.raw = null
-        land { done(raw.first, scope, raw.second) }
-    }
-
-    /** The wave has run out after Stop: what was written out lands now, or once it is. */
-    fun ranOut() {
-        if (ranOut) return
-        ranOut = true
-        val landing = landing ?: return
-        this.landing = null
-        landing()
-    }
-
-    /** Lands the text once the wave has run out. */
-    private fun land(action: () -> Unit) {
-        if (ranOut) return action()
-        landing = action
+        done(raw.first, scope, raw.second)
     }
 
     /** Drops what is being recorded or written out. */
@@ -648,7 +625,6 @@ class DictationModel {
 
     private fun finish() {
         run += 1
-        landing = null
         phase = null
         scope = null
         key = null
@@ -784,8 +760,6 @@ class DictationModel {
         const val LEVEL_COUNT = 240
         /** A recording stops by itself after this long, as Stop does. */
         const val LONGEST = 300_000L
-        /** The text lands by then after Stop even if the wave doesn't say it ran out. */
-        private const val RUN_OUT_LONGEST = 1_500L
         private const val READY_SHOWN = 4_000L
         private const val DOWNLOAD_STOPPED = "The download stopped."
         const val MICROPHONE_REFUSED = "Motile can’t use the microphone. Allow it in Settings, Apps, Motile, Permissions."

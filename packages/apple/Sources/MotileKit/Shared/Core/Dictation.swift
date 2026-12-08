@@ -80,11 +80,9 @@ final class DictationModel {
     private(set) var phase: Phase?
     private(set) var levels: [Float] = []
     private(set) var startedAt = Date()
-    /// When the newest level came, and when the recording stopped, which the wave scrolls by.
+    /// When the newest level came, which the wave scrolls by, and when the recording stopped.
     private(set) var lastLevelAt = Date()
     private(set) var stoppedAt: Date?
-    /// The wave has run out since the stop; what was written out waits for it.
-    private(set) var ranOut = false
     /// What it heard so far, before it is written into the draft.
     private(set) var heard = ""
     let microphoneTest = MicrophoneTest()
@@ -110,8 +108,6 @@ final class DictationModel {
     @ObservationIgnored private var run = 0
     /// What was written out, waiting for its cleanup, which Skip inserts as it is.
     @ObservationIgnored private var raw: (text: String, send: Bool)?
-    /// What was written out, waiting for the wave to run out.
-    @ObservationIgnored private var landing: (text: String, scope: ComposerScope, send: Bool)?
     @ObservationIgnored private var shortcutDown: Date?
     /// A start waits for the microphone to be allowed.
     @ObservationIgnored private var startPending = false
@@ -383,17 +379,11 @@ final class DictationModel {
         guard phase == .recording, let scope, let engine else { return }
         let recording = recorder.stop()
         capping?.cancel()
-        let stoppedAt = Date()
-        self.stoppedAt = stoppedAt
-        ranOut = false
+        stoppedAt = Date()
         phase = .transcribing
         let run = run
         let starting = starting
         let draft = written(in: scope)
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(DictationWave.longestRunOut + 0.2))
-            self?.waveRanOut(after: stoppedAt)
-        }
         Task { @MainActor in
             do {
                 try await starting?.value
@@ -431,16 +421,7 @@ final class DictationModel {
         finish()
     }
 
-    /// The wave of the recording stopped at `stoppedAt` has run out, which lets what was written out in.
-    func waveRanOut(after stoppedAt: Date) {
-        guard self.stoppedAt == stoppedAt, !ranOut else { return }
-        ranOut = true
-        guard let landing else { return }
-        done(landing.text, in: landing.scope, send: landing.send)
-    }
-
     private func done(_ text: String, in scope: ComposerScope, send: Bool) {
-        guard ranOut else { return landing = (text, scope, send) }
         let here = phase(in: scope) != nil
         heard = ""
         insert(text, in: scope)
@@ -476,7 +457,6 @@ final class DictationModel {
         startedAt = Date()
         lastLevelAt = startedAt
         stoppedAt = nil
-        ranOut = false
         phase = .recording
         unloading?.cancel()
         engine.onText = { [weak self] text in
@@ -595,7 +575,6 @@ final class DictationModel {
         starting = nil
         engine = nil
         raw = nil
-        landing = nil
         phase = nil
         scope = nil
         key = nil

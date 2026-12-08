@@ -898,7 +898,7 @@ impl VoicePage {
                 .w(px(120.))
                 .h(px(ControlSize::Large.height()))
                 .flex()
-                .child(wave(Wave::Recording(levels), Default::default(), c))
+                .child(wave(Wave::Recording(levels), c))
                 .into_any_element()
         });
         let mut trailing: Vec<AnyElement> = wave_part.into_iter().collect();
