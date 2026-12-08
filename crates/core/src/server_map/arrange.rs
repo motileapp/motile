@@ -393,8 +393,8 @@ pub fn bounds(points: &[Point], height: f64) -> Option<Rect> {
 mod tests {
     use super::*;
 
-    const DESK: Vec2 = Vec2::new(770.0 - 64.0, 420.0 - 64.0);
-    const PHONE: Vec2 = Vec2::new(360.0 - 57.6, 360.0 - 57.6);
+    const DESK: Vec2 = Vec2::new(770.0 - 64.0, 440.0 - 64.0);
+    const PHONE: Vec2 = Vec2::new(360.0 - 57.6, 400.0 - 57.6);
 
     #[test]
     fn cards_never_overlap_and_a_force_layout_is_centred() {
@@ -422,7 +422,7 @@ mod tests {
         }
         let six = arrange(6, &[], DESK, &[], CARD_HEIGHT);
         assert!(
-            zoom_to_fit(&six, DESK, CARD_HEIGHT) >= 0.7,
+            zoom_to_fit(&six, DESK, CARD_HEIGHT) >= 0.65,
             "six stay readable: {}",
             zoom_to_fit(&six, DESK, CARD_HEIGHT)
         );

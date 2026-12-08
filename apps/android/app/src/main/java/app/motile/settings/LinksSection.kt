@@ -59,7 +59,7 @@ import app.motile.ui.floatingSurface
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** How tall the links card is in the list of servers. */
-private val cardHeight = 360.dp
+private val cardHeight = 400.dp
 /** How much of the full-screen canvas its toolbar covers, in points, with the gap under it. */
 private val TOOLBAR_COVER = LINKS_TOOLBAR_HEIGHT.value + 24f
 

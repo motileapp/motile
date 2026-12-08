@@ -61,13 +61,6 @@ fn server_icon() -> String {
     motile_protocol::auth_api::DEFAULT_SERVER_ICON.to_string()
 }
 
-impl Server {
-    /// Whether it tells anything of its machine, which its card then shows under its name.
-    pub fn told(&self) -> bool {
-        self.os.is_some() || self.cores.is_some() || self.memory.is_some()
-    }
-}
-
 fn yes() -> bool {
     true
 }
@@ -218,7 +211,6 @@ pub struct Card {
 }
 
 impl Card {
-    /// Tall with its machine's specs, else its top row alone.
     pub fn height(&self) -> f64 {
         geometry::CARD_HEIGHT
     }
@@ -1841,7 +1833,7 @@ impl Canvas {
             return;
         }
         let Some(target) = target else {
-            let toast = format!("{} no longer commands {}", self.name(&dir.0), self.name(&dir.1));
+            let toast = format!("{} no longer controls {}", self.name(&dir.0), self.name(&dir.1));
             self.commit_links(next, Some(toast), None, false);
             return;
         };
@@ -1949,7 +1941,7 @@ impl Canvas {
 
     fn delete(&mut self) {
         if let Some(dir) = self.selected_link.clone() {
-            let toast = format!("{} no longer commands {}", self.name(&dir.0), self.name(&dir.1));
+            let toast = format!("{} no longer controls {}", self.name(&dir.0), self.name(&dir.1));
             self.remove_where(|way| *way == dir, |_| toast, None);
             return;
         }
@@ -2197,9 +2189,9 @@ impl Canvas {
     fn choices(&self, a: &str, b: &str) -> Vec<Choice> {
         let (name_a, name_b) = (self.name(a), self.name(b));
         [
-            (Direction::AToB, format!("Only {name_a} commands {name_b}")),
+            (Direction::AToB, format!("Only {name_a} controls {name_b}")),
             (Direction::Both, "Both ways".to_owned()),
-            (Direction::BToA, format!("Only {name_b} commands {name_a}")),
+            (Direction::BToA, format!("Only {name_b} controls {name_a}")),
         ]
         .into_iter()
         .map(|(direction, title)| Choice {
@@ -2256,7 +2248,7 @@ impl Canvas {
 
     fn link_tip(&self, from: &str, to: &str) -> String {
         let (agents, _, last) = self.activity_of(from, to);
-        let mut parts = vec![text::commands(&self.name(from), &self.name(to), true, false)];
+        let mut parts = vec![text::controls(&self.name(from), &self.name(to), true, false)];
         if agents > 0 {
             parts.push(format!("{} now", text::agents(agents)));
         }
@@ -2527,7 +2519,7 @@ impl Canvas {
             };
             elements.push(Element {
                 id: format!("link:{from}:{to}"),
-                label: text::commands(&self.name(&from), &self.name(&to), true, false),
+                label: text::controls(&self.name(&from), &self.name(&to), true, false),
                 value: self.link_tip(&from, &to),
                 frame: frame(line.route.bounds()),
                 actions: vec![other_way, Action { title: "Disconnect".to_owned(), command: remove }],

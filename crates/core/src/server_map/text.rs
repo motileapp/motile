@@ -1,4 +1,6 @@
-//! What the canvas says: a card's second line, a link's tip, toasts.
+//! What the canvas says: a card's second line and its links, a link's tip, toasts.
+
+use crate::render::openui::tree::icons;
 
 /// "1 agent", "3 agents".
 pub fn agents(count: u32) -> String {
@@ -45,13 +47,28 @@ pub fn status(capable: bool, online: bool, off: bool, agents_working: u32, offli
     }
 }
 
-/// "studio commands workshop", "studio and workshop command each other".
-pub fn commands(a: &str, b: &str, a_to_b: bool, b_to_a: bool) -> String {
+/// "studio controls workshop", "studio and workshop control each other".
+pub fn controls(a: &str, b: &str, a_to_b: bool, b_to_a: bool) -> String {
     match (a_to_b, b_to_a) {
-        (true, true) => format!("{a} and {b} command each other"),
-        (true, false) => format!("{a} commands {b}"),
-        (false, true) => format!("{b} commands {a}"),
+        (true, true) => format!("{a} and {b} control each other"),
+        (true, false) => format!("{a} controls {b}"),
+        (false, true) => format!("{b} controls {a}"),
         (false, false) => format!("{a} and {b} aren't connected"),
+    }
+}
+
+/// A card's links: the Lucide icon before them, and "Controls 2 · Controlled by 1" with the
+/// sides that have any, the icon of the second in the text.
+pub fn links(controls: usize, controlled_by: usize) -> (&'static str, String) {
+    let (out, into) = ("arrow-up-from-dot", "arrow-down-to-dot");
+    match (controls, controlled_by) {
+        (0, 0) => ("unlink-2", "No links yet".to_owned()),
+        (n, 0) => (out, format!("Controls {n}")),
+        (0, n) => (into, format!("Controlled by {n}")),
+        (a, b) => {
+            let icon = icons::glyph(into).map(|glyph| glyph.glyph).unwrap_or_default();
+            (out, format!("Controls {a} · {icon} Controlled by {b}"))
+        }
     }
 }
 
@@ -76,11 +93,11 @@ pub fn width(words: &str, size: f64, semibold: bool) -> f64 {
     words.chars().count() as f64 * size * if semibold { 0.64 } else { 0.6 }
 }
 
-/// "Connected studio and workshop", or one way "studio now commands workshop".
+/// "Connected studio and workshop", or one way "studio now controls workshop".
 pub fn linked(from: &str, to: &str, both: bool) -> String {
     match both {
         true => format!("Connected {from} and {to}"),
-        false => format!("{from} now commands {to}"),
+        false => format!("{from} now controls {to}"),
     }
 }
 
@@ -112,10 +129,18 @@ mod tests {
         assert_eq!(status(false, false, false, 0, Some(120.0)), "Offline for 2 min");
         assert_eq!(status(true, false, true, 0, Some(360.0)), "Off for 6 min");
         assert_eq!(status(true, false, true, 0, None), "Off");
-        assert_eq!(commands("studio", "workshop", false, true), "workshop commands studio");
+        assert_eq!(controls("studio", "workshop", false, true), "workshop controls studio");
         assert_eq!(specs(Some("macOS 27.2"), Some(12), Some(16 << 30)), "macOS 27.2 · 12 cores · 16 GB");
         assert_eq!(specs(None, Some(1), Some(17_000_000_000)), "1 core · 16 GB");
         assert_eq!(specs(Some("Ubuntu 24.04"), None, None), "Ubuntu 24.04");
         assert_eq!(specs(None, None, None), "");
+    }
+
+    #[test]
+    fn says_what_a_server_controls_and_what_controls_it() {
+        assert_eq!(links(0, 0), ("unlink-2", "No links yet".to_owned()));
+        assert_eq!(links(3, 0), ("arrow-up-from-dot", "Controls 3".to_owned()));
+        assert_eq!(links(0, 2), ("arrow-down-to-dot", "Controlled by 2".to_owned()));
+        assert_eq!(links(1, 3), ("arrow-up-from-dot", "Controls 1 · \u{e44d} Controlled by 3".to_owned()));
     }
 }

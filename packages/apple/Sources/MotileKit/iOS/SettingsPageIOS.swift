@@ -1159,7 +1159,7 @@ private struct LinksSection: View {
 
     var body: some View {
         Section {
-            LinksCard(model: model, height: 360, expand: { store.linksFullScreen = true })
+            LinksCard(model: model, height: 400, expand: { store.linksFullScreen = true })
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)

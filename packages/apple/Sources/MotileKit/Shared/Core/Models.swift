@@ -1776,7 +1776,7 @@ struct LinkAsk: Equatable {
         let direction: String
         /// "studio ⇄ workshop".
         let label: String
-        /// "Each commands the other".
+        /// "Each controls the other".
         let detail: String
 
         var id: String { direction }

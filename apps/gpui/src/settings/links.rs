@@ -27,7 +27,7 @@ use crate::ui::menu::{Menu, MenuIcon};
 use crate::ui::{ActionButton, popover_card};
 
 /// How tall the canvas is, and the line that stands in for it with fewer than two servers.
-const HEIGHT: f32 = 420.;
+const HEIGHT: f32 = 440.;
 const EMPTY_HEIGHT: f32 = 96.;
 /// The room around the controls of a floating bar, and between the bars and the canvas's edge.
 const BAR_INSET: f32 = 4.;
@@ -1012,7 +1012,7 @@ mod tests {
             true => ids.windows(2).flat_map(|pair| [json!({ "from": pair[0], "to": pair[1] })]).collect(),
             false => Vec::new(),
         };
-        let mut op = json!({ "op": "open", "width": 800, "height": 420, "appearance": "dark", "time": 0.0 });
+        let mut op = json!({ "op": "open", "width": 800, "height": 440, "appearance": "dark", "time": 0.0 });
         op["servers"] = Value::Array(servers);
         op["links"] = Value::Array(links);
         serde_json::from_str(&server_map_json(&op.to_string())).expect("a frame")

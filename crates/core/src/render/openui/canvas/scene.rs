@@ -215,7 +215,9 @@ pub struct Stop {
     pub opacity: f32,
 }
 
-/// A line of text whose baseline starts, centres or ends at (`x`, `y`), by `anchor`.
+/// A line of text whose baseline starts, centres or ends at (`x`, `y`), by `anchor`. A character of
+/// the Private Use Area in it is a Lucide icon, drawn in Lucide's font at the text's size and
+/// centred on its capitals.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Text {
     pub text: String,
