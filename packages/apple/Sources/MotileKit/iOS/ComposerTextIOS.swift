@@ -99,7 +99,6 @@ struct ComposerTextView: UIViewRepresentable {
             view.showPlaceholder()
             context.coordinator.measure()
         }
-        if view.isEditable != pending.isEmpty { view.isEditable = pending.isEmpty }
         if let pick = skills?.pick, pick.id != context.coordinator.picked {
             context.coordinator.picked = pick.id
             // Out of the view update, so that the text and the height it writes are taken.
@@ -150,9 +149,11 @@ struct ComposerTextView: UIViewRepresentable {
             }
         }
 
-        /// The on-screen keyboard's Return picks from the skills' menu while it is open or on its
-        /// way, and starts a new line when there is no skill to pick.
+        /// Nothing is typed while dictation writes in, which keeps the keyboard up. The on-screen
+        /// keyboard's Return picks from the skills' menu while it is open or on its way, and starts
+        /// a new line when there is no skill to pick.
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard pending.shown.isEmpty else { return false }
             guard text == "\n", textView.markedTextRange == nil, let skills = parent.skills, skills.takesKeys() else { return true }
             skills.key(.pick(orElse: { [weak textView] in textView?.insertText("\n") }))
             return false

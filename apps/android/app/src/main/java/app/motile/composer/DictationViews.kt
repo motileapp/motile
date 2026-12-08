@@ -80,6 +80,7 @@ import app.motile.ui.Icon
 import app.motile.ui.ButtonVariant
 import app.motile.ui.LocalCloseModal
 import app.motile.ui.Modal
+import app.motile.ui.SheetBar
 import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.ThemeDivider
@@ -148,9 +149,9 @@ private fun MicGlyph(stops: Boolean) {
 }
 
 /**
- * What dictation needs before its first use, in a short sheet: where its audio goes and what that
- * needs first, a download which goes on in the background while the composer is used, a server that
- * is connected, or a provider's key.
+ * What dictation needs before its first use, in a short sheet: what writes out what is said and
+ * where the audio goes, what it downloads, and one full-width button on. A download goes on in the
+ * background while the composer is used.
  */
 @Composable
 private fun DictationOffer() {
@@ -160,71 +161,51 @@ private fun DictationOffer() {
     val close = LocalCloseModal.current
     val target = dictation.target
     val need = dictation.need(target)
-    val notNow: Pair<String, () -> Unit> = "Not Now" to { close() }
-    val settings: Pair<String, () -> Unit> = "Open Settings" to {
+    val settings = "Open Settings" to {
         close()
         store.openSettings(SettingsSection.Voice)
     }
-    Column(
-        Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (target == null) {
-            OfferHeader("Dictation", "Choose where what you say is written out: on one of your servers, or by a cloud provider.")
-            return@Column OfferButtons(notNow, settings)
-        }
-        when (need) {
-            DictationNeed.Ready -> {
-                OfferHeader("Dictation", DictationOffer.destination(target, dictation))
-                OfferButtons(notNow, "Start Dictating" to {
-                    close()
-                    dictation.choose(target, scope)
-                })
-            }
-            is DictationNeed.Download -> {
-                OfferHeader("Download dictation", DictationOffer.download(target, need.size, dictation))
-                OfferButtons(notNow, "Download" to {
-                    close()
-                    dictation.download(target)
-                })
-            }
-            is DictationNeed.Downloading -> {
-                OfferHeader("Downloading dictation", DictationOffer.download(target, null, dictation))
-                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+    val runs = target?.let { DictationOffer.runs(it, dictation) }.orEmpty()
+    Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars)) {
+        when {
+            target == null -> Offer(
+                "Choose where dictation goes",
+                listOf(Symbol.Server to "One of your servers can write out what you say.", Symbol.Cloud to "Or a cloud provider, with your key."),
+                settings,
+            )
+            need == DictationNeed.Ready -> Offer("Dictate", runs, "Start Dictating" to {
+                close()
+                dictation.choose(target, scope)
+            })
+            need is DictationNeed.Download -> Offer("Download dictation", runs + DictationOffer.download(target, need.size, dictation), "Download" to {
+                close()
+                dictation.download(target)
+            })
+            need is DictationNeed.Downloading -> Offer("Downloading dictation", runs, "Cancel Download" to {
+                close()
+                dictation.cancelDownload(target)
+            }, primary = false) {
+                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { UpdateProgress(need.fraction) }
                     Text("${(need.fraction * 100).toInt()}%", style = Theme.uiDigits(TextSize.Xs), color = Theme.colors.mutedStrongerForeground)
                 }
-                OfferButtons("Close" to { close() }, "Cancel Download" to {
-                    close()
-                    dictation.cancelDownload(target)
-                }, primary = false)
             }
-            DictationNeed.Preparing -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Spinner(ControlSize.Small.symbol, color = Theme.colors.mutedForeground)
-                OfferHeader("Getting dictation ready", "Once, after its download.")
-            }
-            is DictationNeed.Failed -> {
-                OfferHeader("Dictation didn’t download", need.error ?: "The download stopped.")
-                OfferButtons(notNow, "Try Again" to {
-                    close()
-                    dictation.download(target)
-                })
-            }
-            DictationNeed.Offline -> {
-                OfferHeader("Dictation", "${dictation.serverName(target.server.orEmpty())} isn’t connected, and dictation never sends your audio anywhere else.")
-                OfferButtons(notNow, settings)
-            }
-            DictationNeed.Unavailable -> {
-                OfferHeader("Dictation", DictationOffer.unavailable(target, dictation))
-                OfferButtons(notNow, settings)
-            }
-            DictationNeed.Unsupported -> {
-                OfferHeader(
-                    "Dictation",
-                    "This ${Platform.device} doesn’t write out ${SpeechLocales.name(dictation.settings.language)}. Choose another language, or where your audio goes.",
-                )
-                OfferButtons(notNow, settings)
-            }
+            need == DictationNeed.Preparing -> Offer("Getting dictation ready", listOf(Symbol.Cpu to "Once, after its download."), preparing = true)
+            need is DictationNeed.Failed -> Offer("Dictation didn’t download", listOf(Symbol.TriangleAlert to (need.error ?: "The download stopped.")), "Try Again" to {
+                close()
+                dictation.download(target)
+            })
+            need == DictationNeed.Offline -> Offer(
+                "${dictation.serverName(target.server.orEmpty())} isn’t connected",
+                listOf(Symbol.Lock to "Dictation sends your audio there and nowhere else."),
+                settings,
+            )
+            need == DictationNeed.Unavailable -> Offer(DictationOffer.unavailable(target, dictation), runs, settings)
+            else -> Offer(
+                "No ${SpeechLocales.name(dictation.settings.language)} dictation here",
+                listOf(Symbol.Globe to "Choose another language, or where your audio goes."),
+                settings,
+            )
         }
     }
 }
@@ -237,39 +218,64 @@ object DictationOffer {
         is VoiceTarget.Cloud -> "Sent to ${VoiceProvider.name(target.provider)} with the key on ${dictation.serverName(target.server)}, which writes it out."
     }
 
-    /** What is downloaded and where it runs: "574 MB · on this phone". */
-    fun download(target: VoiceTarget, size: String?, dictation: DictationModel): String {
-        val google = target == VoiceTarget.Device && dictation.deviceEngine == DeviceEngine.Google
-        val what = if (google) "Google’s speech model" else size
-        val where = target.server?.let { "on ${dictation.serverName(it)}" } ?: "on this ${Platform.device}"
-        return listOfNotNull(what, where).joinToString(" · ")
+    /** What writes out what is said, and where the audio goes. */
+    fun runs(target: VoiceTarget, dictation: DictationModel): List<Pair<Symbol, String>> = when (target) {
+        VoiceTarget.Device -> {
+            val model = if (dictation.deviceEngine == DeviceEngine.Google) "Google’s speech model" else "Whisper"
+            listOf(Symbol.Mic to "$model writes out what you say.", Symbol.Lock to "It runs on this ${Platform.device}, so your audio never leaves it.")
+        }
+        is VoiceTarget.Server -> {
+            val name = dictation.serverName(target.server)
+            listOf(Symbol.Server to "Whisper on $name writes out what you say.", Symbol.Lock to "Your audio goes to $name and nowhere else.")
+        }
+        is VoiceTarget.Cloud -> listOf(
+            Symbol.Cloud to "${VoiceProvider.name(target.provider)} writes out what you say.",
+            Symbol.KeyRound to "With the key on ${dictation.serverName(target.server)}.",
+        )
+    }
+
+    /** What is downloaded, and where. */
+    fun download(target: VoiceTarget, size: String?, dictation: DictationModel): Pair<Symbol, String> {
+        val what = size?.let { "$it, downloaded" } ?: "Downloaded"
+        val server = target.server ?: return Symbol.Download to "$what once. Then it works offline."
+        return Symbol.Download to "$what once on ${dictation.serverName(server)}."
     }
 
     fun unavailable(target: VoiceTarget, dictation: DictationModel): String = when (target) {
-        is VoiceTarget.Cloud -> "${VoiceProvider.name(target.provider)} has no key on ${dictation.serverName(target.server)} yet."
-        is VoiceTarget.Server -> "${dictation.serverName(target.server)} doesn’t write out speech. Update it, or choose where your audio goes."
-        VoiceTarget.Device -> "This ${Platform.device} can’t write out speech. Choose one of your servers, or a cloud provider."
+        is VoiceTarget.Cloud -> "Add a key for ${VoiceProvider.name(target.provider)}"
+        is VoiceTarget.Server -> "${dictation.serverName(target.server)} can’t write out speech"
+        VoiceTarget.Device -> "This ${Platform.device} can’t write out speech"
     }
 }
 
+/** The offer in its sheet: the title in the sheet's bar, the notes, each beside its symbol, what `below` adds and the full-width button on. */
 @Composable
-private fun OfferHeader(title: String, line: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, size = TextSize.Lg, weight = FontWeight.SemiBold, color = Theme.colors.foreground)
-        Text(line, size = TextSize.Sm, color = Theme.colors.mutedForeground)
-    }
-}
-
-@Composable
-private fun OfferButtons(dismiss: Pair<String, () -> Unit>, answer: Pair<String, () -> Unit>, primary: Boolean = true) {
-    Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        ActionButton(
-            dismiss.first, modifier = Modifier.weight(1f), variant = ButtonVariant.Secondary, size = ControlSize.Large, round = true, fills = true, onClick = dismiss.second,
-        )
-        ActionButton(
-            answer.first, modifier = Modifier.weight(1f), variant = if (primary) ButtonVariant.Primary else ButtonVariant.Secondary, size = ControlSize.Large, round = true,
-            fills = true, onClick = answer.second,
-        )
+private fun Offer(
+    title: String, notes: List<Pair<Symbol, String>>, answer: Pair<String, () -> Unit>? = null, primary: Boolean = true, preparing: Boolean = false,
+    below: @Composable () -> Unit = {},
+) {
+    SheetBar(title)
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            notes.forEachIndexed { index, (symbol, text) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val level = Modifier.padding(top = 3.dp)
+                    if (preparing && index == 0) {
+                        Spinner(IconSize.Sm, level, color = Theme.colors.mutedForeground)
+                    } else {
+                        Icon(symbol, IconSize.Sm, level, color = Theme.colors.mutedForeground)
+                    }
+                    Text(text, size = TextSize.Sm, color = Theme.colors.mutedForeground)
+                }
+            }
+        }
+        below()
+        answer?.let {
+            ActionButton(
+                it.first, modifier = Modifier.fillMaxWidth().padding(top = 22.dp), variant = if (primary) ButtonVariant.Primary else ButtonVariant.Secondary,
+                size = ControlSize.Large, round = true, fills = true, onClick = it.second,
+            )
+        }
     }
 }
 

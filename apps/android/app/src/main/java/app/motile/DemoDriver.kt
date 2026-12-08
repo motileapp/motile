@@ -7,6 +7,7 @@ import app.motile.core.Access
 import app.motile.core.AgentAccount
 import app.motile.core.Agent
 import app.motile.core.ComposerScope
+import app.motile.core.VoiceTarget
 import app.motile.core.CoreError
 import app.motile.core.AppStore
 import app.motile.core.Appearance
@@ -45,6 +46,7 @@ import java.util.concurrent.Executors
  *     type <text>                       writes in the composer
  *     send                              sends what is written
  *     dictation press|start|download|dismiss|stop|send|skip|cancel|remove  presses the microphone, or what dictation offers
+ *     dictation server                  sends what is dictated to the first server
  *     panel diff|files|agents|media|close   opens a tab of the panel, or closes the panel
  *     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
  *     agent <n>                         opens the nth agent of the agents tab, counting from 0
@@ -163,6 +165,7 @@ object DemoDriver {
             "skip" -> dictation.skipCleanup()
             "cancel" -> dictation.cancel()
             "remove" -> dictation.removeModel()
+            "server" -> store.servers.firstOrNull()?.let { dictation.setTarget(VoiceTarget.Server(it.id)) }
         }
     }
 

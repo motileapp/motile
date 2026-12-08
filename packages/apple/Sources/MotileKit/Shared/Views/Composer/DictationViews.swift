@@ -28,7 +28,7 @@ struct ComposerMicButton: View {
                     "", picture: AnyView(MicGlyph(stops: phase != nil)),
                     help: phase == nil ? store.shortcuts.help("Dictate", "dictation.toggle") : "Stop and write it out",
                     variant: phase == nil ? .ghost : .secondary, pending: phase == nil && dictation.need() == .preparing,
-                    round: true, tint: .themeForeground, glass: true, margin: margin
+                    round: true, tint: .themeForeground, margin: margin
                 ) {
                     phase == nil ? dictation.pressed(in: scope) : dictation.stop()
                 }
@@ -64,47 +64,59 @@ struct ComposerMicButton: View {
 
 /// What the offer says and the way on it gives.
 struct DictationOfferContent {
+    typealias Note = (symbol: Symbol, text: String)
+
     let title: String
-    let line: String
+    let notes: [Note]
     var progress: Double?
     var preparing = false
     var action: (title: String, run: () -> Void)?
     var cancel: (() -> Void)?
 
-    init(title: String, line: String, progress: Double? = nil, preparing: Bool = false, action: (title: String, run: () -> Void)? = nil, cancel: (() -> Void)? = nil) {
+    init(title: String, notes: [Note], progress: Double? = nil, preparing: Bool = false, action: (title: String, run: () -> Void)? = nil, cancel: (() -> Void)? = nil) {
         self.title = title
-        self.line = line
+        self.notes = notes
         self.progress = progress
         self.preparing = preparing
         self.action = action
         self.cancel = cancel
     }
 
-    /// What dictation needs before it records to where its audio goes, in a title and a line.
+    /// What dictation needs before it records to where its audio goes: a title, what runs where,
+    /// and what it downloads.
     init(_ dictation: DictationModel, store: AppStore, scope: ComposerScope) {
         let settings = { (title: "Open Settings", run: { dictation.offered = nil; store.openSettings(.voice) }) }
         guard let target = dictation.target else {
-            self.init(title: "Choose where dictation goes", line: "One of your servers, or a cloud provider", action: settings())
+            self.init(
+                title: "Choose where dictation goes",
+                notes: [(.server, "One of your servers can write out what you say."), (.cloud, "Or a cloud provider, with your key.")], action: settings()
+            )
             return
         }
-        let place = Self.place(target, dictation)
+        let runs = Self.runs(target, dictation)
         switch dictation.need(target) {
         case .ready:
-            self.init(title: "Dictate", line: place, action: ("Start", { dictation.choose(target, startIn: scope) }))
+            self.init(title: "Dictate", notes: runs, action: ("Start Dictating", { dictation.choose(target, startIn: scope) }))
         case .download(let size):
-            self.init(title: "Download dictation", line: Self.download(target, size: size, place: place), action: ("Download", { dictation.download(target) }))
+            self.init(title: "Download dictation", notes: runs + [Self.download(target, size: size, dictation)], action: ("Download", { dictation.download(target) }))
         case .downloading(let fraction):
-            self.init(title: "Downloading dictation", line: place, progress: fraction, cancel: { dictation.offered = nil; dictation.cancelDownload(target) })
+            self.init(title: "Downloading dictation", notes: runs, progress: fraction, cancel: { dictation.offered = nil; dictation.cancelDownload(target) })
         case .preparing:
-            self.init(title: "Getting dictation ready", line: "Once, for this \(Platform.device). It takes a few minutes.", preparing: true)
+            self.init(title: "Getting dictation ready", notes: [(.cpu, "Once, for this \(Platform.device). It takes a few minutes.")], preparing: true)
         case .failed(let error):
-            self.init(title: "Dictation didn’t download", line: error ?? "The download stopped.", action: ("Try Again", { dictation.download(target) }))
+            self.init(title: "Dictation didn’t download", notes: [(.triangleAlert, error ?? "The download stopped.")], action: ("Try Again", { dictation.download(target) }))
         case .offline:
-            self.init(title: "\(dictation.serverName(target.server ?? "")) isn’t connected", line: "Dictation sends your audio nowhere else", action: settings())
+            self.init(
+                title: "\(dictation.serverName(target.server ?? "")) isn’t connected", notes: [(.lock, "Dictation sends your audio there and nowhere else.")],
+                action: settings()
+            )
         case .unavailable:
-            self.init(title: Self.unavailable(target, dictation), line: place, action: settings())
+            self.init(title: Self.unavailable(target, dictation), notes: runs, action: settings())
         case .unsupported:
-            self.init(title: "No \(VoiceLanguage.name(dictation.settings.language)) dictation here", line: "Choose another language, or where your audio goes", action: settings())
+            self.init(
+                title: "No \(VoiceLanguage.name(dictation.settings.language)) dictation here",
+                notes: [(.globe, "Choose another language, or where your audio goes.")], action: settings()
+            )
         }
     }
 
@@ -118,12 +130,25 @@ struct DictationOfferContent {
         }
     }
 
-    private static func download(_ target: VoiceTarget, size: String?, place: String) -> String {
-        guard let size else { return place }
+    /// What writes out what is said, and where the audio goes.
+    private static func runs(_ target: VoiceTarget, _ dictation: DictationModel) -> [Note] {
         switch target {
-        case .server: return "\(size) \(place)"
-        default: return "\(size) · runs on this \(Platform.device)"
+        case .device:
+            let model = DictationModel.systemRecognizer ? "Apple’s speech model" : "Whisper"
+            return [(.mic, "\(model) writes out what you say."), (.lock, "It runs on this \(Platform.device), so your audio never leaves it.")]
+        case .server(let server):
+            let name = dictation.serverName(server)
+            return [(.server, "Whisper on \(name) writes out what you say."), (.lock, "Your audio goes to \(name) and nowhere else.")]
+        case .cloud(let server, let provider):
+            return [(.cloud, "\(VoiceProvider.name(provider)) writes out what you say."), (.keyRound, "With the key on \(dictation.serverName(server)).")]
         }
+    }
+
+    private static func download(_ target: VoiceTarget, size: String?, _ dictation: DictationModel) -> Note {
+        if case .server(let server) = target {
+            return (.download, "\(size.map { "\($0), downloaded" } ?? "Downloaded") once on \(dictation.serverName(server)).")
+        }
+        return (.download, "\(size.map { "\($0), downloaded" } ?? "Downloaded") once. Then it works offline.")
     }
 
     private static func unavailable(_ target: VoiceTarget, _ dictation: DictationModel) -> String {
@@ -135,36 +160,36 @@ struct DictationOfferContent {
     }
 }
 
-/// What dictation needs before it records: a title, one line on its size and where it runs, and
-/// the way on, as a dropdown from the microphone on the Mac and a small sheet on iOS.
+/// What dictation needs before it records: a title, what runs where and what it downloads, and the
+/// way on, as a dropdown from the microphone on the Mac and a sheet with one full-width button on iOS.
 struct DictationOffer: View {
     @Environment(AppStore.self) private var store
     let scope: ComposerScope
     #if os(iOS)
-    @State private var height: CGFloat = 200
+    @State private var height: CGFloat = 300
     #endif
 
     var body: some View {
         let content = DictationOfferContent(store.dictation, store: store, scope: scope)
         #if os(macOS)
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(content.title)
-                    .font(.ui(.sm, weight: .semibold))
-                    .foregroundStyle(Color.themeForeground)
-                line(content)
-            }
+            Text(content.title)
+                .font(.ui(.sm, weight: .semibold))
+                .foregroundStyle(Color.themeForeground)
+            notes(content)
             progress(content)
             buttons(content)
         }
         .padding(14)
-        .frame(width: 280, alignment: .leading)
+        .frame(width: 300, alignment: .leading)
         #else
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                line(content)
+            VStack(alignment: .leading, spacing: 0) {
+                notes(content)
                 progress(content)
+                    .padding(.top, 16)
                 buttons(content)
+                    .padding(.top, 22)
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
@@ -181,16 +206,24 @@ struct DictationOffer: View {
         #endif
     }
 
-    private func line(_ content: DictationOfferContent) -> some View {
-        HStack(spacing: 7) {
-            if content.preparing {
-                Spinner(size: ControlSize.small.symbol)
+    private func notes(_ content: DictationOfferContent) -> some View {
+        VStack(alignment: .leading, spacing: Self.noteGap) {
+            ForEach(Array(content.notes.enumerated()), id: \.offset) { index, note in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if content.preparing, index == 0 {
+                        Spinner(size: .sm)
+                            .levelWithFirstLine(Self.noteText)
+                    } else {
+                        Image(note.symbol, size: .sm)
+                            .levelWithFirstLine(Self.noteText)
+                    }
+                    Text(note.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Text(content.line)
-                .font(.ui(.xs))
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .foregroundStyle(Color.themeMutedStrongerForeground)
+        .font(.ui(Self.noteText))
+        .foregroundStyle(Color.themeMutedForeground)
     }
 
     @ViewBuilder private func progress(_ content: DictationOfferContent) -> some View {
@@ -208,28 +241,37 @@ struct DictationOffer: View {
         }
     }
 
+    #if os(macOS)
+    private static let noteText = TextSize.xs
+    private static let noteGap: CGFloat = 8
+
     @ViewBuilder private func buttons(_ content: DictationOfferContent) -> some View {
         if content.action != nil || content.cancel != nil {
-            HStack(spacing: settingsGap) {
+            HStack(spacing: 4) {
                 Spacer()
                 if let cancel = content.cancel {
-                    ActionButton("Cancel", variant: .ghost, size: buttonSize, action: cancel)
+                    ActionButton("Cancel Download", variant: .ghost, size: .small, action: cancel)
                 } else {
-                    ActionButton("Not Now", variant: .ghost, size: buttonSize) { store.dictation.offered = nil }
+                    ActionButton("Not Now", variant: .ghost, size: .small) { store.dictation.offered = nil }
                 }
                 if let action = content.action {
-                    ActionButton(action.title, variant: .primary, size: buttonSize, action: action.run)
+                    ActionButton(action.title, variant: .primary, size: .small, action: action.run)
                 }
             }
         }
     }
-
-    private var settingsGap: CGFloat { 4 }
-
-    #if os(macOS)
-    private var buttonSize: ControlSize { .small }
     #else
-    private var buttonSize: ControlSize { .regular }
+    private static let noteText = TextSize.sm
+    private static let noteGap: CGFloat = 12
+
+    /// One full-width button, as iOS's sheets have; the sheet's close button is the way out.
+    @ViewBuilder private func buttons(_ content: DictationOfferContent) -> some View {
+        if let action = content.action {
+            ActionButton(action.title, variant: .primary, size: .large, round: true, fills: true, glass: true, action: action.run)
+        } else if let cancel = content.cancel {
+            ActionButton("Cancel Download", variant: .secondary, size: .large, round: true, fills: true, glass: true, action: cancel)
+        }
+    }
     #endif
 }
 
