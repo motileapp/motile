@@ -349,7 +349,7 @@ impl Store {
                 voice.project_words.insert(key, words);
             }
             "voice_text" => self.hear_dictation(&event["session"], event["text"].as_str().unwrap_or_default()),
-            "voice_phase" => self.dictation_phase(&event["session"], event["phase"].as_str().unwrap_or_default()),
+            "voice_phase" => self.heard_dictation_phase(&event["session"], event["phase"].as_str().unwrap_or_default()),
             _ => {}
         }
     }

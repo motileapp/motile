@@ -119,6 +119,13 @@ class DictationModel {
         private set
     var scope by mutableStateOf<ComposerScope?>(null)
         private set
+
+    /** The draft it writes into: the thread's or side chat's it started in, wherever the composer goes since. */
+    private var key by mutableStateOf<String?>(null)
+
+    /** The project whose dictionary it uses, as the core names it. */
+    private var project: Map<String, Any?>? = null
+        private set
     var phase by mutableStateOf<Phase?>(null)
         private set
     /** How loud each stretch was, newest last. */
@@ -430,11 +437,19 @@ class DictationModel {
 
     val standIn: String? get() = recorder.standIn
 
-    fun phase(scope: ComposerScope): Phase? = if (this.scope == scope) phase else null
+    fun phase(scope: ComposerScope): Phase? = if (this.scope == scope && key == store?.composerKey(scope)) phase else null
+
+    /** It records or writes out in the composer it started in, which still shows its draft. */
+    val shown: Boolean get() = scope?.let { phase(it) } != null
+
+    /** The composer of `scope` went to another draft: what it records stops and is written into the draft it started in. */
+    fun left(scope: ComposerScope) {
+        if (this.scope == scope && phase == Phase.Recording) stop()
+    }
 
     /** What it heard, as it follows the draft of `scope`. */
     fun pending(scope: ComposerScope): String {
-        if (this.scope != scope || phase == null || heard.isEmpty()) return ""
+        if (phase(scope) == null || heard.isEmpty()) return ""
         val store = store ?: return ""
         return joining(heard, store.draft(scope))
     }
@@ -511,7 +526,7 @@ class DictationModel {
             if (this@DictationModel.run == run) ranOut()
         }
         val starting = starting
-        val draft = store?.draft(scope).orEmpty()
+        val draft = written(scope)
         work.launch {
             try {
                 starting?.await()
@@ -520,7 +535,7 @@ class DictationModel {
                 if (!session.polishes && text.isNotEmpty()) {
                     raw = text to send
                     if (settings.cleanup && canCleanUp) phase = Phase.Cleaning
-                    text = polish(text, draft, scope)
+                    text = polish(text, draft)
                     if (this@DictationModel.run != run || raw == null) return@launch
                     raw = null
                 }
@@ -594,6 +609,8 @@ class DictationModel {
         }
         this.session = session
         this.scope = scope
+        key = store.composerKey(scope)
+        project = projectFields(scope)
         startedAt = SystemClock.elapsedRealtime()
         phase = Phase.Recording
         session.onText = { text -> if (this.run == run && phase == Phase.Recording) heard = text }
@@ -622,10 +639,11 @@ class DictationModel {
     }
 
     private fun done(text: String, scope: ComposerScope, send: Boolean) {
+        val here = phase(scope) != null
         heard = ""
         insert(text, scope)
         finish()
-        if (send) store?.send(scope)
+        if (send && here) store?.send(scope)
     }
 
     private fun finish() {
@@ -633,17 +651,28 @@ class DictationModel {
         landing = null
         phase = null
         scope = null
+        key = null
+        project = null
         heard = ""
         session = null
         starting = null
         raw = null
     }
 
+    /** What is written in the draft it writes into. */
+    private fun written(scope: ComposerScope): String {
+        val store = store ?: return ""
+        val key = key?.takeIf { it != store.composerKey(scope) } ?: return store.draft(scope)
+        return store.written(key)
+    }
+
     private fun insert(text: String, scope: ComposerScope) {
         val store = store ?: return
         if (text.isEmpty()) return
-        val draft = store.draft(scope)
-        store.setDraft(draft + joining(text, draft), scope)
+        val draft = written(scope)
+        val joined = draft + joining(text, draft)
+        val key = key?.takeIf { it != store.composerKey(scope) } ?: return store.setDraft(joined, scope)
+        store.setText(joined, key)
     }
 
     /** What writes out a recording to `target`. `raw` leaves out the dictionary, the fillers and the cleanup. */
@@ -662,12 +691,12 @@ class DictationModel {
     }
 
     /** Has the core put Google's text through the dictionary, the fillers and the cleanup; as it is if that fails. */
-    private suspend fun polish(text: String, draft: String, scope: ComposerScope): String {
+    private suspend fun polish(text: String, draft: String): String {
         val core = store?.core ?: return text
         val fields = buildMap {
             put("text", text)
             put("draft", draft)
-            projectFields(scope)?.let { put("project", it) }
+            project?.let { put("project", it) }
         }
         return try {
             val value = core.ask("voice_polish", fields)

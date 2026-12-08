@@ -438,6 +438,7 @@ class AppStore(private val context: Context) {
     var selection: Selection
         get() = selectionState
         private set(value) {
+            if (value != selectionState) dictation.left(ComposerScope.Main)
             selectionState = value
             Preferences.set("selection", value.id)
             showSelectedThread()

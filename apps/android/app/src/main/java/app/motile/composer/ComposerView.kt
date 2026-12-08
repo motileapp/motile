@@ -110,10 +110,7 @@ fun ComposerView(modifier: Modifier = Modifier) {
 
     LaunchedEffect(store.draftWorktreeKey) { if (main) store.readWorktreeStart(fetch = true) }
     LaunchedEffect(store.composerSkillsKey(scope)) { store.prefetchSkills(scope) }
-    OnChange(store.composerKey(scope)) {
-        store.closeSkillMenu()
-        if (store.dictation.phase(scope) != null) store.dictation.cancel()
-    }
+    OnChange(store.composerKey(scope)) { store.closeSkillMenu() }
     OnChange(store.composerProject?.git) { if (main) store.readWorktreeStart(fetch = false) }
     LaunchedEffect(model.focused) { if (model.focused) KeyboardFocus.composerScope = scope }
     if (main) {

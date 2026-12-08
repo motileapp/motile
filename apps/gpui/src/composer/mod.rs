@@ -259,7 +259,7 @@ impl Composer {
         cx.stop_propagation();
         let scope = self.scope.clone();
         self.store.update(cx, |store, cx| {
-            match store.dictation.phase_in(&scope) {
+            match store.dictation_phase(&scope) {
                 Some(_) => store.stop_dictation(true, cx),
                 None => store.send_message(&scope, false, cx),
             }
@@ -304,10 +304,10 @@ impl Composer {
         let wants_picker = main && store.shows_branches;
         let wants_settings = store.composer_picker.is_some() && store.composer_picker_scope == *scope;
         let tick = self.tick_period(cx);
-        let left_dictation = key.0 != self.loaded.0 && store.dictation.phase_in(scope).is_some();
+        let left_dictation = key.0 != self.loaded.0 && store.dictation.scope.as_ref() == Some(scope);
         let offered = store.dictation.offered.as_ref() == Some(scope);
-        let recording = store.dictation.phase_in(scope) == Some(Phase::Recording);
-        let dictating = store.dictation.phase_in(scope).is_some();
+        let recording = store.dictation_phase(scope) == Some(Phase::Recording);
+        let dictating = store.dictation_phase(scope).is_some();
         if self.loaded != key {
             let draft = store.draft(scope);
             let (focus, blur) = (key.0 != self.loaded.0 || key.2 != self.loaded.2, key.3 != self.loaded.3);
@@ -375,8 +375,9 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         if left {
+            let scope = self.scope.clone();
             self.store.update(cx, |store, cx| {
-                store.cancel_dictation();
+                store.leave_dictation(&scope, cx);
                 cx.notify();
             });
         }
@@ -577,7 +578,7 @@ impl Composer {
     /// margins, so each takes clicks up to the next one and to the composer's edges.
     fn controls(&self, fit: SettingsFit, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
-        let dictating = self.store.read(cx).dictation.phase_in(&self.scope).is_some();
+        let dictating = self.store.read(cx).dictation_phase(&self.scope).is_some();
         let dictates = dictating || self.store.read(cx).voice.offered();
         let turning =
             self.turned.map(|at| at.elapsed().as_secs_f32() / DICTATION_TURN.as_secs_f32()).filter(|t| *t < 1.);
@@ -792,7 +793,7 @@ impl Composer {
     fn send_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let store = self.store.read(cx);
-        let dictation = store.dictation.phase_in(&self.scope);
+        let dictation = store.dictation_phase(&self.scope);
         let running = store.composer_runs(&self.scope) && dictation.is_none();
         let can_send = match dictation {
             Some(phase) => phase == Phase::Recording,
