@@ -64,13 +64,27 @@ pub fn room() -> (f32, f32) {
     (MARGIN + lead(), PADDING + MARGIN)
 }
 
-/// The chip in the composer's text, `height` tall. A thread's shows `lead`, its project's icon.
+/// How far the name's baseline lies below that of a name centred on a line, to lie on the
+/// baseline of text of `text` centred on the same line.
+fn name_drop(text: TextSize, cx: &App) -> Pixels {
+    let system = cx.text_system();
+    let id = system.resolve_font(&crate::transcript::rows::font(crate::theme::UI_FONT, FontWeight::NORMAL, false));
+    let middle = |size: TextSize| {
+        let size = Pixels::from(size);
+        (system.ascent(id, size) - system.descent(id, size).abs()) / 2.
+    };
+    middle(text) - middle(TEXT_SIZE)
+}
+
+/// The chip in the composer's text of `text`, `height` tall, its name on the text's baseline. A
+/// thread's shows `lead`, its project's icon.
 pub fn chip(
     label: SharedString,
     kind: Kind,
     lead: Option<AnyElement>,
     selected: bool,
     height: Pixels,
+    text: TextSize,
     cx: &App,
 ) -> Div {
     let c = colors(cx);
@@ -91,7 +105,11 @@ pub fn chip(
         .bg(c.wash(color, selected))
         .child(lead)
         .child(
+            // As tall as the box inside the border, which leaves it unrounded, on a line that puts
+            // its baseline on the text's.
             div()
+                .h(height - px(2.))
+                .line_height(height - px(2.) + name_drop(text, cx) * 2.)
                 .text_size(TEXT_SIZE)
                 .font_weight(FontWeight::NORMAL)
                 .text_color(color)
