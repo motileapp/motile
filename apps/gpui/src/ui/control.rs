@@ -1010,6 +1010,12 @@ impl ActionButton {
         self
     }
 
+    /// Acts on the pointer's press rather than its release, as a button held down does; the keys
+    /// still click it.
+    pub fn on_press(self, handler: impl Fn(Opened, &mut Window, &mut App) + 'static) -> Self {
+        self.on_open(handler)
+    }
+
     pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
         self

@@ -1,14 +1,14 @@
 #if os(iOS)
 import GameController
 
-/// Tells dictation when its shortcut is let go on a hardware keyboard, for a hold to stop dictating:
-/// the menu that runs the shortcut only hears it go down.
+/// Tells dictation when the shortcut of `command` is let go on a hardware keyboard, for a hold to stop
+/// dictating: the menu that runs the shortcut only hears it go down.
 enum DictationKeyRelease {
     private static var watching: Task<Void, Never>?
 
-    static func watch(_ store: AppStore) {
+    static func watch(_ store: AppStore, command: String) {
         watching?.cancel()
-        guard let keys = store.shortcuts.effective("dictation.toggle").first?.keys, let code = code(keys.key),
+        guard let keys = store.shortcuts.effective(command).first?.keys, let code = code(keys.key),
               let keyboard = GCKeyboard.coalesced?.keyboardInput else { return }
         watching = Task { @MainActor in
             while !Task.isCancelled, keyboard.button(forKeyCode: code)?.isPressed == true {

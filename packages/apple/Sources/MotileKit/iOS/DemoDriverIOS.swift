@@ -14,6 +14,7 @@ import UserNotifications
 ///     type <text>                       writes in the composer
 ///     send                              sends what is written
 ///     dictation press|start|download|dismiss|stop|send|cancel|remove  presses the microphone, or what dictation offers
+///     dictation hold|hold send|hold stop|hold cancel|release  holds the microphone down, moves the finger, lets go
 ///     dictation server|device           sends what is dictated to the first server, or this device
 ///     panel diff|files|agents|screen|terminal|close  opens a tab of the panel, or closes the panel
 ///     panel pip                         shows the server's screen in picture in picture
@@ -148,6 +149,11 @@ enum DemoDriver {
             case "send": store.dictation.stop(send: true)
             case "cancel": store.dictation.cancel()
             case "remove": store.dictation.removeModel()
+            case "hold": store.dictation.micPressed(in: .main)
+            case "hold send": store.dictation.micMoved(to: .send)
+            case "hold stop": store.dictation.micMoved(to: .stop)
+            case "hold cancel": store.dictation.micMoved(to: .cancel)
+            case "release": store.dictation.micReleased()
             case "server":
                 guard let server = store.servers.first else { return }
                 store.setVoiceTarget(.server(server.id))

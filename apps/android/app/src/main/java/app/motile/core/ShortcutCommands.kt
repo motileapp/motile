@@ -134,9 +134,9 @@ fun AppStore.perform(command: String): Boolean {
             if (index < 0) return false
             setNewThreadProject(copies[(index + 1) % copies.size].id)
         }
-        "dictation.toggle" -> {
+        "dictation.toggle", "dictation.send" -> {
             if (!dictation.available && !dictation.busy) return false
-            if (dictation.busy) dictation.stop() else dictation.pressed(ComposerScope.Main)
+            if (dictation.busy) dictation.stop(send = command == "dictation.send") else dictation.pressed(ComposerScope.Main)
         }
         "dictation.cancel" -> {
             if (!dictation.shown) return false

@@ -31,6 +31,18 @@ final class DictationTests: XCTestCase {
         XCTAssertTrue(again(recorded: 9, spoken: 8, written: 5))
     }
 
+    func testAHeldMicrophoneStopsAboveTheRowAndCancelsAboveTheComposer() {
+        XCTAssertEqual(DictationModel.holdZone(at: 130, rowTop: 100), .send)
+        XCTAssertEqual(DictationModel.holdZone(at: 99, rowTop: 100), .stop)
+        XCTAssertEqual(DictationModel.holdZone(at: 1, rowTop: 100), .stop)
+        XCTAssertEqual(DictationModel.holdZone(at: -1, rowTop: 100), .cancel)
+    }
+
+    func testAOneLineComposerStillHasRoomToStop() {
+        XCTAssertEqual(DictationModel.holdZone(at: -30, rowTop: 0), .stop)
+        XCTAssertEqual(DictationModel.holdZone(at: -45, rowTop: 0), .cancel)
+    }
+
     func testTextJoinsTheDraftWithOneSpace() {
         XCTAssertEqual(DictationModel.joining("hello", after: ""), "hello")
         XCTAssertEqual(DictationModel.joining("hello", after: "Say "), "hello")
