@@ -1,11 +1,5 @@
 package app.motile.composer
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -92,15 +86,9 @@ fun ComposerTouchControls(compactness: Float) {
     val dictating = dictation.phase(LocalComposerScope.current) != null
     Row(verticalAlignment = Alignment.CenterVertically) {
         ComposerLeadingButton(dictating)
-        AnimatedContent(
-            dictating, Modifier.weight(1f),
-            transitionSpec = {
-                if (targetState) fadeIn(tween(250)) togetherWith fadeOut(tween(250)) else EnterTransition.None togetherWith ExitTransition.None
-            },
-            label = "dictation",
-        ) { recording ->
-            if (recording) return@AnimatedContent DictationBar()
-            Box(Modifier.fillMaxWidth().padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) { Settings(compactness) }
+        Box(Modifier.weight(1f)) {
+            if (dictating) DictationBar()
+            else Box(Modifier.fillMaxWidth().padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) { Settings(compactness) }
         }
         if (dictation.available) ComposerMicButton()
         ComposerSendButtons()

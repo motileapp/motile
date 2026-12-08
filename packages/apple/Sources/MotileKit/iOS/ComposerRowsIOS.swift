@@ -70,21 +70,17 @@ struct ComposerTouchControls: View {
                 .allowsHitTesting(dictating)
                 .accessibilityHidden(!dictating)
             }
-            .transaction { $0.animation = nil }
             ZStack {
                 settings
                     .opacity(dictating ? 0 : 1)
                     .allowsHitTesting(!dictating)
                 if dictating {
                     DictationBar()
-                        .appearing()
                 }
             }
-            .transaction { if !dictating { $0.animation = nil } }
             if store.dictation.available { ComposerMicButton() }
             ComposerSendButtons()
         }
-        .animation(.easeOut(duration: DictationBar.crossfade), value: dictating)
     }
 
     /// A narrow row names the model without its account, then leaves out the server, then the effort,

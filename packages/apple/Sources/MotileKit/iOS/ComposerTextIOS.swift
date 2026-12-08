@@ -87,7 +87,8 @@ struct ComposerTextView: UIViewRepresentable {
         let pendingText = context.coordinator.pending
         if pendingText.committed(view.written) != text {
             pendingText.clear()
-            view.text = text
+            view.attributedText = NSAttributedString(string: text, attributes: typing)
+            view.typingAttributes = typing
             context.coordinator.chipify(atEnd: true)
             view.showPlaceholder()
             context.coordinator.measure()
@@ -96,9 +97,13 @@ struct ComposerTextView: UIViewRepresentable {
             let colors = DictationPending.Colors(
                 working: Theme.process.resolvedColor(with: view.traitCollection), settled: Theme.mutedForeground.resolvedColor(with: view.traitCollection))
             pendingText.show(pending, in: view.textStorage, font: font, paragraph: NSParagraphStyle.default, colors: colors) { [weak view] in view?.setNeedsDisplay() }
+            if pending.isEmpty { view.typingAttributes = typing }
             view.showPlaceholder()
             context.coordinator.measure()
+            if !pending.isEmpty { view.scrollToEnd() }
         }
+        let tint = pending.isEmpty ? Theme.primary : .clear
+        if view.tintColor != tint { view.tintColor = tint }
         if let pick = skills?.pick, pick.id != context.coordinator.picked {
             context.coordinator.picked = pick.id
             // Out of the view update, so that the text and the height it writes are taken.
@@ -110,6 +115,11 @@ struct ComposerTextView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ComposerUITextView, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
         return CGSize(width: width, height: proposal.height ?? height)
+    }
+
+    /// What the draft is written in, whatever colour dictation's words had.
+    private var typing: [NSAttributedString.Key: Any] {
+        [.font: font, .foregroundColor: Theme.foreground]
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -255,6 +265,11 @@ final class ComposerUITextView: UITextView {
 
     func showPlaceholder() {
         placeholderLabel.isHidden = !text.isEmpty
+    }
+
+    /// Keeps the last line in sight as dictation writes.
+    func scrollToEnd() {
+        scrollRangeToVisible(NSRange(location: textStorage.length, length: 0))
     }
 
     override func layoutSubviews() {

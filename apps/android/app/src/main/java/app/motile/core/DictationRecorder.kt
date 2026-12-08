@@ -43,13 +43,27 @@ class DictationRecorder {
     @Volatile private var session = 0
     private var record: AudioRecord? = null
 
-    /** Starts recording from the first microphone of `microphones` that is connected. `take` gets the samples on the recorder's thread, `level` how loud they were on the main one. */
-    fun start(microphones: List<MicrophoneKind>, take: (ShortArray) -> Unit, level: (Float) -> Unit) {
-        val read = standIn?.let { played(File(it)) } ?: microphone(microphones)
-        session += 1
-        val mine = session
-        val record = record
+    /**
+     * Starts recording from the first microphone of `microphones` that is connected, which opens on the recorder's thread as that
+     * takes a moment. `take` gets the samples on that thread, `level` how loud they were on the main one, and `failed` there why the
+     * microphone didn't open.
+     */
+    fun start(microphones: List<MicrophoneKind>, take: (ShortArray) -> Unit, level: (Float) -> Unit, failed: (Exception) -> Unit = {}) {
+        val mine = synchronized(this) { ++session }
+        val standIn = standIn
         thread(name = "motile-dictation", isDaemon = true) {
+            var opened: AudioRecord? = null
+            val read = try {
+                standIn?.let { played(File(it)) } ?: microphone(microphones).let { record ->
+                    opened = record
+                    synchronized(this) { if (session == mine) this.record = record }
+                    val read: (ShortArray) -> Boolean = { chunk -> record.read(chunk, 0, chunk.size, AudioRecord.READ_BLOCKING) == chunk.size }
+                    read
+                }
+            } catch (error: Exception) {
+                main.post { if (session == mine) failed(error) }
+                return@thread
+            }
             val chunk = ShortArray(CHUNK)
             try {
                 while (session == mine && read(chunk)) {
@@ -59,19 +73,21 @@ class DictationRecorder {
                     main.post { if (session == mine) level(shown) }
                 }
             } finally {
-                record?.release()
+                opened?.release()
             }
         }
     }
 
     fun stop() {
-        session += 1
-        record?.let { runCatching { it.stop() } }
-        record = null
+        synchronized(this) {
+            session += 1
+            record?.let { runCatching { it.stop() } }
+            record = null
+        }
     }
 
     @SuppressLint("MissingPermission")
-    private fun microphone(microphones: List<MicrophoneKind>): (ShortArray) -> Boolean {
+    private fun microphone(microphones: List<MicrophoneKind>): AudioRecord {
         val least = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (least <= 0) error("There is no microphone.")
         val record = AudioRecord(
@@ -83,8 +99,7 @@ class DictationRecorder {
         }
         Microphones.preferred(microphones)?.let { record.setPreferredDevice(it) }
         record.startRecording()
-        this.record = record
-        return { chunk -> record.read(chunk, 0, chunk.size, AudioRecord.READ_BLOCKING) == chunk.size }
+        return record
     }
 
     /** Hands over the file's samples as fast as they would be spoken, as the microphone would, then silence. */
@@ -166,18 +181,24 @@ class MicrophoneTest {
     private var ending: Job? = null
     @Volatile private var track: AudioTrack? = null
 
-    fun start(microphones: List<MicrophoneKind>, standIn: String?): Result<Unit> {
-        if (phase != null) return Result.success(Unit)
+    /** Records from now on; `failed` says on the main thread why the microphone didn't open. */
+    fun start(microphones: List<MicrophoneKind>, standIn: String?, failed: (Exception) -> Unit) {
+        if (phase != null) return
         recorder.standIn = standIn
         synchronized(recorded) { recorded.clear() }
-        runCatching { recorder.start(microphones, take = { synchronized(recorded) { recorded += it } }, level = {}) }.onFailure { return Result.failure(it) }
         startedAt = SystemClock.elapsedRealtime()
         phase = Phase.Recording
+        recorder.start(microphones, take = { synchronized(recorded) { recorded += it } }, level = {}) { error ->
+            if (phase != Phase.Recording) return@start
+            ending?.cancel()
+            recorder.stop()
+            phase = null
+            failed(error)
+        }
         ending = work.launch {
             delay(LENGTH)
             play()
         }
-        return Result.success(Unit)
     }
 
     /** Plays back what it has recorded so far, or stops playing. */

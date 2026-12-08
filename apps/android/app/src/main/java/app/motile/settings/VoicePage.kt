@@ -267,7 +267,7 @@ private fun SettingsGroups.tests(dictation: DictationModel, allowing: (() -> Uni
                 ActionButton(title, size = ControlSize.Small) {
                     if (microphone.phase != null) return@ActionButton microphone.stop()
                     allowing {
-                        microphone.start(dictation.settings.microphones, dictation.standIn).onFailure { dictation.store?.errorMessage = "The microphone couldn’t start: ${it.message}" }
+                        microphone.start(dictation.settings.microphones, dictation.standIn) { dictation.store?.errorMessage = "The microphone couldn’t start: ${it.message}" }
                     }
                 }
             }

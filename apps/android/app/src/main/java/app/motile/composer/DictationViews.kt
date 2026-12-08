@@ -49,9 +49,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.DeviceEngine
@@ -328,11 +330,38 @@ private val AFTER_CROSS = 1.dp
 /** "Transcribing" over the dimmed wave, or "Cleaning up" with the way to skip it. */
 @Composable
 private fun WorkUnderWay(shown: Boolean, cleaning: Boolean, skip: () -> Unit) {
-    AnimatedVisibility(shown, enter = fadeIn(tween(250)), exit = fadeOut(tween(150))) {
-        if (!cleaning) return@AnimatedVisibility ShimmerText("Transcribing")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            ShimmerText("Cleaning up")
-            ActionButton("Skip", help = "Insert what was written out, without the cleanup", variant = ButtonVariant.Ghost, size = ControlSize.Small, onClick = skip)
+    AnimatedVisibility(shown, Modifier.fillMaxSize(), enter = fadeIn(tween(250)), exit = fadeOut(tween(150))) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (!cleaning) return@Box ShimmerText("Transcribing")
+            CenteredBesideEnd(
+                words = { ShimmerText("Cleaning up") },
+                button = { ActionButton("Skip", help = "Insert what was written out, without the cleanup", variant = ButtonVariant.Ghost, size = ControlSize.Small, onClick = skip) },
+            )
+        }
+    }
+}
+
+/** Between the words and the button of `CenteredBesideEnd` at the least, and the button's room from the end. */
+private val BESIDE_END_GAP = 12.dp
+private val BESIDE_END_INSET = 4.dp
+
+/**
+ * Words in the middle and a button at the end, 4dp in. The words move over when they would come closer to the button than
+ * 12dp, and are cut short when there is no room left for them.
+ */
+@Composable
+private fun CenteredBesideEnd(words: @Composable () -> Unit, button: @Composable () -> Unit) {
+    Layout(contents = listOf(words, button), Modifier.fillMaxSize()) { (texts, buttons), constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val gap = BESIDE_END_GAP.roundToPx()
+        val end = buttons.first().measure(Constraints())
+        val endX = width - BESIDE_END_INSET.roundToPx() - end.width
+        val text = texts.first().measure(Constraints(maxWidth = max(0, endX - gap)))
+        val x = ((width - text.width) / 2).coerceAtMost(endX - gap - text.width).coerceAtLeast(0)
+        layout(width, height) {
+            end.place(endX, (height - end.height) / 2)
+            text.place(x, (height - text.height) / 2)
         }
     }
 }

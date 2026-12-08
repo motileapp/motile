@@ -83,11 +83,7 @@ struct ComposerTextView: NSViewRepresentable {
         view.isAutomaticTextReplacementEnabled = false
         view.isAutomaticSpellingCorrectionEnabled = false
         view.defaultParagraphStyle = Self.paragraphStyle
-        view.typingAttributes = [
-            .font: font,
-            .foregroundColor: Theme.foreground,
-            .paragraphStyle: Self.paragraphStyle,
-        ]
+        view.typingAttributes = typing
         view.onSubmit = onSubmit
         view.onFiles = onFiles
         view.onFileDrag = onFileDrag
@@ -123,6 +119,8 @@ struct ComposerTextView: NSViewRepresentable {
         if pendingText.committed(view.text) != text {
             pendingText.clear()
             view.string = text
+            view.textStorage?.addAttributes(typing, range: NSRange(location: 0, length: (text as NSString).length))
+            view.typingAttributes = typing
             context.coordinator.chipify(atEnd: true)
             context.coordinator.measure()
         }
@@ -133,6 +131,7 @@ struct ComposerTextView: NSViewRepresentable {
                     working: Theme.process.usingColorSpace(.sRGB) ?? Theme.process, settled: Theme.mutedForeground.usingColorSpace(.sRGB) ?? Theme.mutedForeground)
             }
             pendingText.show(pending, in: storage, font: font, paragraph: Self.paragraphStyle, colors: colors) { [weak view] in view?.needsDisplay = true }
+            if pending.isEmpty { view.typingAttributes = typing }
             context.coordinator.measure()
         }
         if view.isEditable != pending.isEmpty { view.isEditable = pending.isEmpty }
@@ -145,6 +144,11 @@ struct ComposerTextView: NSViewRepresentable {
             context.coordinator.focusKey = focusKey
             DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         }
+    }
+
+    /// What the draft is written in, whatever colour dictation's words had.
+    private var typing: [NSAttributedString.Key: Any] {
+        [.font: font, .foregroundColor: Theme.foreground, .paragraphStyle: Self.paragraphStyle]
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }

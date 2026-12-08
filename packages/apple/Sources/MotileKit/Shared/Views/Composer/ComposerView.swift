@@ -388,15 +388,12 @@ struct ComposerView: View {
                 .allowsHitTesting(!dictating)
                 if dictating {
                     DictationBar()
-                        .appearing()
                 }
             }
-            .transaction { if !dictating { $0.animation = nil } }
             if store.dictation.available { ComposerMicButton() }
             ComposerSendButtons()
         }
         .fixedSize(horizontal: false, vertical: true)
-        .animation(.easeOut(duration: DictationBar.crossfade), value: dictating)
     }
 
     private func chooseFiles() {

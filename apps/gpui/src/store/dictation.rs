@@ -231,13 +231,16 @@ impl Store {
 
     fn start_dictation(&mut self, scope: &ComposerScope, cx: &mut Context<Self>) {
         let Some(target) = self.voice.target() else { return };
-        let recorder = match Recorder::start(&self.voice.settings.microphones) {
-            Ok(recorder) => recorder,
-            Err(error) => return self.fail(error),
-        };
+        let serial = self.dictation.serial + 1;
+        let recorder = self.record(cx, move |store, error| {
+            if store.dictation.serial == serial {
+                store.cancel_dictation();
+                store.fail(error);
+            }
+        });
         let key = self.composer_key(scope);
         let dictation = &mut self.dictation;
-        dictation.serial += 1;
+        dictation.serial = serial;
         dictation.recorder = Some(recorder);
         dictation.session = None;
         dictation.stopped = None;
@@ -246,7 +249,6 @@ impl Store {
         dictation.key = Some(key);
         dictation.started_at = Some(Instant::now());
         dictation.phase = Some(Phase::Recording);
-        let serial = dictation.serial;
         let start = json!({
             "type": "voice_start",
             "target": target,
@@ -280,6 +282,20 @@ impl Store {
                 }
             }
         }));
+    }
+
+    /// Starts recording; `failed` runs if the microphone doesn't open.
+    pub(super) fn record(&self, cx: &mut Context<Self>, failed: impl FnOnce(&mut Self, String) + 'static) -> Recorder {
+        let (recorder, failure) = Recorder::start(&self.voice.settings.microphones);
+        cx.spawn(async move |this, cx| {
+            let Ok(error) = failure.await else { return };
+            let _ = this.update(cx, |store, cx| {
+                failed(store, error);
+                cx.notify();
+            });
+        })
+        .detach();
+        recorder
     }
 
     /// Hands the core what was recorded since the last time, and stops the recording once it has
