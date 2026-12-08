@@ -1494,13 +1494,13 @@ final class AgentRowView: RowView {
         cardClip.clipsToBounds = true
         #endif
         onHover = { [weak self] point in
-            guard let self else { return }
+            guard let self, self.content?.opens == true else { return }
             // A row of a card lights in the card's own accent, inside the card's border.
             let light = self.content?.card == nil ? Theme.backgroundAccentLarger : Theme.cardAccent
             self.highlight.fill = point != nil ? light : .clear
         }
         onPress = { [weak self] _ in
-            guard let self, let content = self.content else { return }
+            guard let self, let content = self.content, content.opens else { return }
             if let thread = content.thread, let server = content.serverID { return self.owner?.openThread(id: thread, on: server) ?? () }
             if let thread = content.thread { return self.owner?.openThread(id: thread) ?? () }
             self.owner?.openAgent(itemID: self.itemID)
@@ -1527,6 +1527,7 @@ final class AgentRowView: RowView {
         label.isHidden = !content.flagged
         line.attributed = content.line(font: .ui(.xs), color: content.state == .failed ? Theme.destructive : Theme.mutedForeground)
         chevron.show(.chevronRight, size: .xs)
+        chevron.isHidden = !content.opens
         keepTime()
     }
 

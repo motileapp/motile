@@ -35,6 +35,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -657,6 +658,7 @@ private fun AgentRow(row: RowModel, content: AgentContent) {
                     if (thread != null) actions.openThread(thread) else actions.openAgent(row.itemID)
                 },
                 modifier = Modifier.fillMaxSize().bleed(AgentRow.bleed),
+                enabled = content.opens,
                 inset = PaddingValues(horizontal = lit, vertical = AgentRow.lightGap),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -677,7 +679,7 @@ private fun AgentRow(row: RowModel, content: AgentContent) {
                         Text(content.line, Modifier.padding(top = 1.dp), size = TextSize.Xs, color = color, maxLines = 1, inlineContent = GatewayMark.content(color, TextSize.Xs))
                     }
                     if (time.isNotEmpty()) Text(time, Modifier.padding(start = 12.dp), style = Theme.uiDigits(TextSize.Xs), color = palette.mutedStrongerForeground, maxLines = 1)
-                    AgentRowChevron(open = false)
+                    AgentRowChevron(open = false, shown = content.opens)
                 }
             }
         }
@@ -697,8 +699,9 @@ private fun agentTime(content: AgentContent): String {
 }
 
 @Composable
-private fun AgentRowChevron(open: Boolean) {
-    Icon(if (open) Symbol.ChevronDown else Symbol.ChevronRight, IconSize.Xs, Modifier.padding(start = 6.dp), color = LocalPalette.current.mutedStrongerForeground)
+private fun AgentRowChevron(open: Boolean, shown: Boolean = true) {
+    // Hidden, it keeps its room, so that the times of a card's rows line up.
+    Icon(if (open) Symbol.ChevronDown else Symbol.ChevronRight, IconSize.Xs, Modifier.padding(start = 6.dp).alpha(if (shown) 1f else 0f), color = LocalPalette.current.mutedStrongerForeground)
 }
 
 /** Agents started one after the other: their avatars side by side, how many and how they are doing, and how long they have worked. A tap opens it into a card of their rows. */

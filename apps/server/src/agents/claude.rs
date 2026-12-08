@@ -242,6 +242,9 @@ pub fn mcp_ready(line: &str, waited: Duration) -> Option<bool> {
 pub struct Parser {
     message_id: String,
     open_block: Option<(u64, String)>,
+    /// The tool calls that started streaming and aren't written out yet.
+    #[serde(default)]
+    unwritten_tools: Vec<String>,
     anonymous_blocks: u64,
     /// The turn has ended; the next one starts in the same process.
     ended: bool,
@@ -294,7 +297,7 @@ impl Parser {
                 self.api_error = Some(content_text(&object["message"]["content"]));
                 self.rate_limited = object["error"] == "rate_limit";
                 self.signed_out = object["error"] == "authentication_failed";
-                vec![]
+                self.cut_off_tools()
             }
             Some("rate_limit_event") => {
                 self.note_rate_limit(&object["rate_limit_info"]);
@@ -546,7 +549,7 @@ impl Parser {
         match event["type"].as_str() {
             Some("message_start") => {
                 self.message_id = event["message"]["id"].as_str().map(String::from).unwrap_or_else(random_id);
-                vec![]
+                self.cut_off_tools()
             }
             Some("content_block_start") => {
                 let block = &event["content_block"];
@@ -557,6 +560,7 @@ impl Parser {
                     "thinking" | "redacted_thinking" => vec![AgentEvent::Thinking { active: true }],
                     "tool_use" => match (block["id"].as_str(), block["name"].as_str()) {
                         (Some(id), Some(name)) => {
+                            self.unwritten_tools.push(id.to_string());
                             vec![AgentEvent::ToolStarted { id: id.to_string(), name: name.to_string() }]
                         }
                         _ => vec![],
@@ -600,6 +604,7 @@ impl Parser {
                 }
                 Some("tool_use") => {
                     let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) else { continue };
+                    self.unwritten_tools.retain(|unwritten| unwritten != id);
                     events.push(AgentEvent::ToolInput {
                         id: id.to_string(),
                         name: name.to_string(),
@@ -610,6 +615,17 @@ impl Parser {
             }
         }
         events
+    }
+
+    /// Fails the tool calls the connection was lost in the middle of. Claude Code drops them and
+    /// asks the model again, so they never run.
+    fn cut_off_tools(&mut self) -> Vec<AgentEvent> {
+        let output = "The connection to the model was lost while the agent wrote this call, so it never ran.";
+        let cut_off = std::mem::take(&mut self.unwritten_tools);
+        cut_off
+            .into_iter()
+            .map(|id| AgentEvent::ToolResult { id, output: output.to_string(), is_error: true })
+            .collect()
     }
 
     /// The id of the block that streamed this content, when partial messages are on.
@@ -1317,6 +1333,44 @@ mod tests {
         assert_eq!(parser.parse(init), vec![AgentEvent::Session { id: "s1".to_string(), model: None }]);
         let failed = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0}"#;
         assert!(matches!(parser.parse(failed)[..], [AgentEvent::Completed { .. }]));
+    }
+
+    #[test]
+    fn a_tool_call_the_connection_was_lost_in_fails_with_why() {
+        let mut parser = Parser::default();
+        let start = |message: &str| {
+            format!(r#"{{"type":"stream_event","event":{{"type":"message_start","message":{{"id":"{message}"}}}}}}"#)
+        };
+        let tool = |id: &str| {
+            format!(
+                r#"{{"type":"stream_event","event":{{"type":"content_block_start","index":0,
+                "content_block":{{"type":"tool_use","id":"{id}","name":"mcp__motile__start_agent","input":{{}}}}}}}}"#
+            )
+        };
+        let written = r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1",
+            "name":"mcp__motile__start_agent","input":{"prompt":"Look over"}}]}}"#;
+        let lost = r#"{"type":"assistant","error":"server_error","message":{"id":"e","model":"<synthetic>",
+            "content":[{"type":"text","text":"API Error: Connection lost mid-response."}]}}"#;
+        let cut_off = |events: Vec<AgentEvent>| -> Vec<String> {
+            events
+                .into_iter()
+                .filter_map(|event| match event {
+                    AgentEvent::ToolResult { id, is_error: true, .. } => Some(id),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        parser.parse(&start("m1"));
+        parser.parse(&tool("t1"));
+        parser.parse(written);
+        parser.parse(&start("m2"));
+        parser.parse(&tool("t2"));
+        assert_eq!(cut_off(parser.parse(lost)), ["t2"]);
+        assert!(cut_off(parser.parse(&start("m3"))).is_empty());
+
+        parser.parse(&tool("t3"));
+        assert_eq!(cut_off(parser.parse(&start("m4"))), ["t3"], "a message that starts after it was cut off");
     }
 
     #[test]
