@@ -25,6 +25,11 @@ extension Server {
         }
     }
 
+    /// What a server out of reach is called: "Off" when it is sometimes on.
+    var offlineWord: String {
+        state == .off ? "Off" : "Offline"
+    }
+
     /// "Off", and when the client last had it, once that is a while ago.
     var offLabel: String {
         guard let offlineSince, Date().timeIntervalSince1970 - offlineSince >= 60 else { return "Off" }

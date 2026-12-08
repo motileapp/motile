@@ -399,6 +399,11 @@ impl Server {
         }
     }
 
+    /// What a server out of reach is called: "Off" when it is sometimes on.
+    pub fn offline_word(&self) -> &'static str {
+        if self.state == State::Off { "Off" } else { "Offline" }
+    }
+
     /// "Off", and when the client last had it, once that is a while ago.
     pub fn off_label(&self) -> String {
         let Some(since) = self.offline_since.filter(|since| now() - since >= 60.) else { return "Off".into() };

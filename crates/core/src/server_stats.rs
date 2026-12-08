@@ -227,7 +227,7 @@ pub fn view(stats: &MachineStats) -> StatsView {
 }
 
 /// The rows with nothing in them and `value` where their amounts go: "Loading" before the server
-/// answers, "Offline" while it is away, "Unknown" once it can't say. They take the room the stats will, so nothing moves when
+/// answers, "Off" or "Offline" while it is away, "Unknown" once it can't say. They take the room the stats will, so nothing moves when
 /// they come.
 pub fn placeholder(value: &str) -> StatsView {
     let mut view = view(&MachineStats::default());

@@ -33,7 +33,7 @@ const val OFFLINE_DETAIL = "This is the last known state."
 @Composable
 fun OfflineStrip(server: Server?) {
     val palette = Theme.colors
-    val title = "${server?.shortName ?: "Its server"} is offline"
+    val title = "${server?.shortName ?: "Its server"} is off"
     val detail = server?.offlineSince?.let { "This is the last known state, as of ${Time.stamp(it)}." } ?: OFFLINE_DETAIL
     Row(
         Modifier.fillMaxWidth().composerStrip(ComposerStrip.Edge.Top, height = null)

@@ -2389,7 +2389,7 @@ impl Core {
 
     /// Tells an open dropdown that its server is offline, or that it can't say what its machine does.
     fn stats_ended(&self, server_id: &str) {
-        let stats = self.is_offline(server_id).then(|| server_stats::placeholder("Offline"));
+        let stats = self.is_offline(server_id).then(|| server_stats::placeholder(self.offline_word(server_id)));
         self.emit(Event::ServerStats { server_id: server_id.to_string(), stats });
     }
 
@@ -2399,6 +2399,15 @@ impl Core {
             return false;
         };
         server.out_of_reach || matches!(server.status.state, State::Off | State::Disconnected)
+    }
+
+    /// "Off" for a server that is sometimes on, "Offline" for one that should be there.
+    fn offline_word(&self, server_id: &str) -> &'static str {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        match server.is_some_and(|server| server.out_of_reach || server.status.state == State::Off) {
+            true => "Off",
+            false => "Offline",
+        }
     }
 
     /// Shows the server's screen until `WatchScreen` turns it off, or it fails.

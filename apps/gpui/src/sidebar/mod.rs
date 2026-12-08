@@ -163,7 +163,7 @@ fn move_menu(store: &Entity<Store>, thread_id: &str, targets: &[Server], idle: b
         };
         menu = match server.connected() {
             true => menu.item_if(idle, server.short_name.clone(), ask),
-            false => menu.detailed_item(false, server.short_name.clone(), "Offline", ask),
+            false => menu.detailed_item(false, server.short_name.clone(), server.offline_word(), ask),
         };
     }
     menu

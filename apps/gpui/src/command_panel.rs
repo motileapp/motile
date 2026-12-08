@@ -473,7 +473,7 @@ impl CommandPanel {
             .map(|(_, server)| {
                 let projects = store.projects.iter().filter(|project| project.server_id == server.id).count();
                 let detail = match (server.connected(), projects) {
-                    (false, _) => "Offline".to_string(),
+                    (false, _) => server.offline_word().to_string(),
                     (true, 1) => "1 project".to_string(),
                     (true, count) => format!("{count} projects"),
                 };
@@ -757,7 +757,7 @@ impl CommandPanel {
                 } else if thread.section == motile_core::api::Section::Snoozed {
                     "snoozed".to_string()
                 } else if thread.out_of_reach && thread.unfinished() {
-                    "offline".to_string()
+                    "off".to_string()
                 } else if let Some(waits) = thread.waits_for() {
                     waiting_phrase(waits).into()
                 } else if thread.working() {
@@ -843,7 +843,7 @@ impl CommandPanel {
             let mut item = Item::new(
                 format!("move-to-{}", server.id),
                 format!("Move to {}", server.short_name),
-                if online { thread.title.clone() } else { "Offline".to_string() },
+                if online { thread.title.clone() } else { server.offline_word().to_string() },
                 ItemIcon::Symbol("arrow-right-left"),
                 move |this, _, cx| {
                     this.store.update(cx, |store, cx| {

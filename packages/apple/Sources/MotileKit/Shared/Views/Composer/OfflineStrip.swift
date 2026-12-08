@@ -29,7 +29,7 @@ struct OfflineStrip: View {
     }
 
     private var title: String {
-        "\(server?.shortName ?? "Its server") is offline"
+        "\(server?.shortName ?? "Its server") is off"
     }
 
     private var detail: String {

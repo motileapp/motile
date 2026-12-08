@@ -475,7 +475,7 @@ struct CommandPanel: View {
         let servers = store.servers.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
         return servers.map(\.element).map { server in
             let projects = store.projects.filter { $0.serverID == server.id }.count
-            let detail = server.state != .connected ? "Offline" : projects == 1 ? "1 project" : "\(projects) projects"
+            let detail = server.state != .connected ? server.offlineWord : projects == 1 ? "1 project" : "\(projects) projects"
             var item = PanelItem(id: "server-\(server.id)", title: server.shortName, detail: detail, icon: .symbol(server.icon.symbol), keepsOpen: true) {
                 open(.sources(server.id))
             }
@@ -621,7 +621,7 @@ struct CommandPanel: View {
             let project = store.project(thread.projectID)
             let name = project?.name ?? URL(fileURLWithPath: thread.cwd).lastPathComponent
             let from = thread.parentID.flatMap { store.anyThread($0)?.title }.map { " · from \($0)" } ?? ""
-            let state = thread.isArchived ? "archived" : thread.section == .snoozed ? "snoozed" : thread.outOfReach && thread.unfinished ? "offline" : thread.waitsFor?.phrase ?? (thread.working ? "working" : thread.monitoring ? "monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt))
+            let state = thread.isArchived ? "archived" : thread.section == .snoozed ? "snoozed" : thread.outOfReach && thread.unfinished ? "off" : thread.waitsFor?.phrase ?? (thread.working ? "working" : thread.monitoring ? "monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt))
             return PanelItem(id: "thread-\(thread.id)", title: thread.title, detail: "\(name)\(from) · \(state)", icon: .project(project)) {
                 store.reveal(thread.id)
             }

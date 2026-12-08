@@ -355,7 +355,7 @@ pub fn dialog_strip(store: &Entity<Store>, thread: &ThreadInfo, cx: &App) -> Opt
 /// the transcript shows is how the thread last was, not what it does now.
 pub fn offline_strip(server: Option<&Server>, cx: &App) -> Div {
     let c = colors(cx);
-    let title = format!("{} is offline", server.map_or("Its server", |server| server.short_name.as_str()));
+    let title = format!("{} is off", server.map_or("Its server", |server| server.short_name.as_str()));
     let detail = match server.and_then(|server| server.offline_since) {
         Some(since) => format!("This is the last known state, as of {}.", crate::format::stamp(since)),
         None => crate::models::OFFLINE_DETAIL.to_string(),

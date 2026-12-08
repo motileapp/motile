@@ -32,6 +32,9 @@ pub struct Server {
     pub platform: String,
     #[serde(default)]
     pub online: bool,
+    /// It is sometimes on, so it is off rather than offline while it is away.
+    #[serde(default)]
+    pub off: bool,
     /// Its protocol links servers.
     #[serde(default = "yes")]
     pub capable: bool,
@@ -2529,7 +2532,7 @@ impl Canvas {
     pub fn status(&self, card: &Card) -> String {
         let server = &card.server;
         let offline_for = server.offline_since.map(|since| (self.now - since).max(0.0));
-        text::status(server.capable, server.online, server.agents, offline_for)
+        text::status(server.capable, server.online, server.off, server.agents, offline_for)
     }
 
     pub fn pairs(&self) -> Vec<PairRow> {

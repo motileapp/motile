@@ -427,7 +427,7 @@ extension AppStore {
         guard movable(thread) else { return nil }
         let servers = moveTargets(for: thread).map { server in
             let online = server.state == .connected
-            return RowAction(title: online ? server.name : "\(server.name) · Offline", disabled: !online) { self.chooseMove(thread, to: server.id) }
+            return RowAction(title: online ? server.name : "\(server.name) · \(server.offlineWord)", disabled: !online) { self.chooseMove(thread, to: server.id) }
         }
         return RowAction(title: "Move to Server", children: [servers])
     }
@@ -1143,7 +1143,7 @@ struct ThreadStatus: View {
             }
             .tooltip("Its server is unlinked, so this thread can only be read or continued on another server.")
         } else if thread.outOfReach, thread.unfinished {
-            label("Offline", Color.themeMutedStrongerForeground) {
+            label("Off", Color.themeMutedStrongerForeground) {
                 StateRing(tint: .themeMutedForeground)
             }
             .tooltip(OfflineStrip.detail)

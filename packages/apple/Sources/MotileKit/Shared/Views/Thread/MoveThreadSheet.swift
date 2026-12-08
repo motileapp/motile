@@ -82,7 +82,7 @@ struct MoveThreadSheet: View {
     }
 
     private func detail(of server: Server, from thread: ThreadInfo) -> String {
-        guard Self.online(server) else { return "Offline" }
+        guard Self.online(server) else { return server.offlineWord }
         return store.serverLinks.links(thread.serverID, to: server.id) ? "Connected" : "Not connected yet"
     }
 
