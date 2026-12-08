@@ -336,7 +336,7 @@ def seeded_runs():
         run(14, 101, "Say goodbye", "bye", "pull_request", at - 30, [
             job("test", at - 30, [["Run python -m pytest", 12, "success"]])], held="queued"),
         run(13, 103, "Docs", "main", "push", at - 60, [
-            job("deploy", at - 60, [["Run mkdocs gh-deploy", 9, "success"]])], held="waiting"),
+            job("deploy", at - 60, [["Run mkdocs gh-deploy", 9, "success"]])], held="pending"),
         run(12, 102, "Greet by name", "main", "push", at - 75, [
             job("build (macos)", at - 73, [["Run cargo build --release", 150, "success"], ["Run cargo test", 60, "success"]]),
             job("build (linux)", at - 73, [["Run cargo build --release", 90, "success"]]),
@@ -361,8 +361,9 @@ def stamp(at):
 def timed_steps(run, job):
     """Each step of the job with when it started and ended, and how, as far as it has gone."""
     if run.get("held"):
-        held = ("completed", "cancelled") if run["cancelled"] else ("queued", None)
-        return [(name, None, None, *held) for name, _, _ in job["steps"]]
+        if not run["cancelled"]:
+            return []
+        return [(name, None, None, "completed", "cancelled") for name, _, _ in job["steps"]]
     at, failed, found = job["start"], False, []
     clock = run["cancelled"] or time.time()
     for name, seconds, conclusion in job["steps"]:
@@ -388,11 +389,13 @@ def job_view(run, index, job):
     steps = timed_steps(run, job)
     statuses = [status for _, _, _, status, _ in steps]
     conclusions = [conclusion for _, _, _, _, conclusion in steps]
-    if all(status == "completed" for status in statuses):
+    if not steps:
+        status, conclusion = "queued", None
+    elif all(status == "completed" for status in statuses):
         status = "completed"
         conclusion = "cancelled" if "cancelled" in conclusions else "failure" if "failure" in conclusions else "success"
     else:
-        status, conclusion = run.get("held") or ("in_progress" if steps[0][1] is not None else "queued"), None
+        status, conclusion = "in_progress" if steps[0][1] is not None else "queued", None
     ended = [end for _, _, end, _, _ in steps if end]
     return {
         "id": run["id"] * 100 + index, "name": job["name"], "status": status, "conclusion": conclusion,
@@ -477,7 +480,9 @@ def actions_api(state, path, query):
     if parts[0] == "runs":
         run = find_run(state, int(parts[1]))
         if parts[2:] == ["jobs"]:
-            return {"total_count": len(run["jobs"]), "jobs": [job_view(run, index, job) for index, job in enumerate(run["jobs"])]}
+            behind = run.get("held") == "pending" and not run["cancelled"]
+            jobs = [] if behind else [job_view(run, index, job) for index, job in enumerate(run["jobs"])]
+            return {"total_count": len(jobs), "jobs": jobs}
         if parts[2:] == ["artifacts"]:
             done = run_view(run)["conclusion"] == "success"
             artifacts = [{"name": "greet-macos", "size_in_bytes": 2_841_954, "expired": False}] if done and run["workflow"] == 102 else []

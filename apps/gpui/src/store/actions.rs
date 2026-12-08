@@ -77,6 +77,9 @@ pub struct Page {
     pub duration: Option<String>,
     #[serde(default)]
     pub jobs: Vec<Job>,
+    /// What stands under "Jobs" while there are none.
+    #[serde(default)]
+    pub no_jobs: Option<String>,
     #[serde(default)]
     pub artifacts: Vec<Artifact>,
     pub can_cancel: bool,
@@ -96,6 +99,9 @@ pub struct Job {
     pub url: String,
     #[serde(default)]
     pub steps: Vec<Step>,
+    /// What stands under the opened job while it has no steps.
+    #[serde(default)]
+    pub no_steps: Option<String>,
     /// The prompt that has the agent fix it.
     #[serde(default)]
     pub fix: Option<String>,
