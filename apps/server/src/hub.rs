@@ -2448,6 +2448,13 @@ impl Hub {
             }
             return;
         }
+        // A turn held back for an update that was given up hasn't started yet.
+        if live.deferred.take().is_some() {
+            if let Err(error) = self.end_without_agent(live, None) {
+                tracing::error!(thread_id, "couldn't save the end of a turn: {error:#}");
+            }
+            return;
+        }
         let Some(run) = live.run.as_ref().filter(|run| run.resting.is_none()) else {
             if live.limited()
                 && let Err(error) = self.stop_waiting_for_limit(live)
@@ -5409,7 +5416,12 @@ impl Hub {
 
     async fn after_turn(self: &Arc<Self>, live: &mut Live) {
         if let Some(to) = live.move_after_turn.take() {
-            tokio::spawn(self.clone().move_once_idle(live.stored.thread.id.clone(), to));
+            let moving = cutover::work_now("moving a thread");
+            let move_once_idle = self.clone().move_once_idle(live.stored.thread.id.clone(), to);
+            tokio::spawn(async move {
+                let _moving = moving;
+                move_once_idle.await
+            });
         }
         if let Err(error) = self.send_back_programs(live) {
             tracing::error!(thread_id = live.stored.thread.id, "couldn't send programs back to be fixed: {error:#}");

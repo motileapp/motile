@@ -22,6 +22,8 @@ use crate::spawn::AsyncStart;
 const HOLD_AFTER: Duration = Duration::from_secs(5 * 60);
 /// The update gives up waiting for a moment when nothing that can't be carried runs.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(10 * 60);
+/// What started as the listeners closed out, such as the alert for a turn that just ended.
+const SETTLES_WITHIN: Duration = Duration::from_secs(10);
 /// The agents' requests to the gateway that were read before it closed, which stream for a while.
 const GATEWAY_DRAINS_WITHIN: Duration = Duration::from_secs(120);
 const TOOLS_DRAIN_WITHIN: Duration = Duration::from_secs(10);
@@ -63,9 +65,9 @@ async fn quiet(hub: &Hub) -> anyhow::Result<()> {
             set_phase(Phase::Open);
             bail!("The server was busy with {busy} for too long.");
         }
-        if started.elapsed() >= HOLD_AFTER {
-            set_phase(Phase::Holding);
-        }
+        // Only work that holding back ends is held back.
+        let holds = started.elapsed() >= HOLD_AFTER && hub.blocked_besides_work().await.is_none();
+        set_phase(if holds { Phase::Holding } else { Phase::Open });
         tokio::time::sleep(LOOK_EVERY * 2).await;
     }
 }
@@ -86,8 +88,12 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
             .await
             .context("The agents' calls of the motile tools didn't end in time.")?;
     }
-    if let Some(busy) = hub.busy_with().await {
-        bail!("The server became busy with {busy}.");
+    let settled = Instant::now() + SETTLES_WITHIN;
+    while let Some(busy) = hub.busy_with().await {
+        if Instant::now() >= settled {
+            bail!("The server became busy with {busy}.");
+        }
+        tokio::time::sleep(LOOK_EVERY).await;
     }
 
     set_phase(Phase::Frozen);
@@ -99,6 +105,10 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
     }
     hub.settle(left(deadline)).await?;
     tokio::time::timeout(left(deadline), hub.park_terminals()).await.context("The terminals didn't stop in time.")?;
+    // The alerts read the threads, which are held still from here.
+    tokio::time::timeout(left(deadline), crate::alerts::catch_up())
+        .await
+        .context("The alerts didn't catch up in time.")?;
     let (carried, held) =
         tokio::time::timeout(left(deadline), hub.carry()).await.context("The threads weren't free in time.")??;
     let working = super::working();

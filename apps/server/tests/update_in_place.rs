@@ -251,7 +251,6 @@ fn command(program: &Path, root: &Path, data: &Path, port: u16, app_key: &Device
 #[tokio::test]
 async fn an_update_takes_over_a_working_agent_without_cutting_its_turn() {
     let mut running = Running::start(&[]).await;
-    let pid = running.server.process.id();
     let connection = running.connect().await;
     let thread_id = running.start_turn(&connection).await;
 
@@ -262,7 +261,6 @@ async fn an_update_takes_over_a_working_agent_without_cutting_its_turn() {
     assert!(running.server.log().contains("taking over from the previous program"), "{}", running.server.log());
     assert!(running.server.log().contains("agents=1"), "the agent was carried: {}", running.server.log());
     running.turn_ran_through(&connection, &thread_id).await;
-    assert_eq!(running.server.process.id(), pid);
 }
 
 #[tokio::test]

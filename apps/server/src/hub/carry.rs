@@ -289,6 +289,11 @@ impl Hub {
         if !working.is_empty() {
             return Some(working.join(", "));
         }
+        self.blocked_besides_work().await
+    }
+
+    /// What can't be carried that holding new work back doesn't end.
+    pub(crate) async fn blocked_besides_work(&self) -> Option<String> {
         if let (_, Some(gateway)) = self.listeners()
             && gateway.upgraded() > 0
         {

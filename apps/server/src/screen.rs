@@ -341,7 +341,12 @@ impl Screen {
                 packet = sent.recv() => {
                     let Some(packet) = packet else { break Ok(()) };
                     let failed = matches!(packet, Packet::Update(ScreenUpdate::Error { .. }));
-                    if let Err(error) = write_packet(send, &packet).await {
+                    // A slow client doesn't keep the session, and what it holds down, past an update.
+                    let written = tokio::select! {
+                        written = write_packet(send, &packet) => written,
+                        _ = async { ending.wait_for(|ending| *ending).await.is_ok() } => break Ok(()),
+                    };
+                    if let Err(error) = written {
                         break Err(error.into());
                     }
                     if failed {

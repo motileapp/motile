@@ -49,6 +49,7 @@ const EXPIRED: &str = "How this ended isn't known: it was sent long ago, or your
 /// How long a request sent again waits for the one that runs with its id.
 const ONCE_WAITS: Duration = Duration::from_secs(120);
 const ONCE_POLL: Duration = Duration::from_millis(100);
+const LINK_REPLY_ARRIVES_WITHIN: Duration = Duration::from_secs(1);
 /// A request that takes longer than this to answer is logged.
 const SLOW_REQUEST: Duration = Duration::from_secs(10);
 
@@ -241,7 +242,7 @@ impl Server {
             Request::WatchAlerts { after } => return follow_alerts(send, self.alerts.watch(after)).await,
             Request::WatchVoice => return self.voice.follow(send).await,
             Request::Voice { engine, language, translate, prompt } => {
-                let _dictating = cutover::work("a dictation").await;
+                let _dictating = cutover::work_unless_frozen("a dictation").await;
                 let options = motile_voice::Options { language, translate, prompt, preview: false };
                 return self.voice.dictate(engine, options, send, recv).await;
             }
@@ -621,7 +622,7 @@ impl Server {
                 files::list_dir(path.as_deref(), &hub.server_info().home, icons, hidden)
             }
             Request::Upload { name, size, poster_of } => {
-                let _uploading = cutover::work("an upload").await;
+                let _uploading = cutover::work_unless_frozen("an upload").await;
                 let saved =
                     files::receive_upload(&mut recv, &self.attachments, &name, size, poster_of.as_deref()).await;
                 saved.map(|path| Message::Uploaded { path })
@@ -722,6 +723,8 @@ async fn answer_link(hub: Arc<Hub>, server: &str, mut send: SendStream, mut recv
     let reply: LinkReply = hub.answer_link(server, request, &mut recv).await;
     write_frame(&mut send, &reply).await?;
     send.finish()?;
+    // An update waits until the reply arrived, so that what it answers isn't sent again.
+    let _ = tokio::time::timeout(LINK_REPLY_ARRIVES_WITHIN, send.stopped()).await;
     Ok(())
 }
 
@@ -923,7 +926,8 @@ async fn hand_over(hub: &Arc<Hub>, program: &Path, now: &mut bool) -> bool {
     let Some(data) = cutover::data() else { return false };
     let waits = HANDS_OVER_AGAIN_AFTER.iter().copied().map(Some).chain([None]);
     for wait in waits {
-        while hub.updating.load(Ordering::SeqCst) {
+        // Held until the handover, so that no other release replaces the program it checked.
+        while hub.updating.swap(true, Ordering::SeqCst) {
             tokio::time::sleep(IDLE_CHECK).await;
         }
         match cutover::freeze::prepare(hub, program, data).await {
@@ -937,6 +941,7 @@ async fn hand_over(hub: &Arc<Hub>, program: &Path, now: &mut bool) -> bool {
                 return true;
             }
             Err(error) => {
+                hub.updating.store(false, Ordering::SeqCst);
                 tracing::warn!("couldn't hand the server over to the update yet: {error:#}");
                 hub.set_update(Some(ServerUpdate::Waiting));
             }
@@ -971,7 +976,7 @@ async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf, takes_over: bool) {
             _ = RESTART_NOW.notified() => now = true,
         }
     }
-    while hub.updating.load(Ordering::SeqCst) {
+    while hub.updating.swap(true, Ordering::SeqCst) {
         tokio::time::sleep(IDLE_CHECK).await;
     }
     hub.set_update(Some(ServerUpdate::Restarting));

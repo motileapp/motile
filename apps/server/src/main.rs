@@ -219,9 +219,9 @@ async fn run(
         tracing::error!("couldn't note that the update failed to take over: {error:#}");
     }
     if told.rolled_back_from.is_some()
-        && let Err(error) = cutover::restore_program()
+        && let Err(error) = cutover::restore_program().await
     {
-        tracing::warn!("couldn't put this program back where it is installed: {error}");
+        tracing::warn!("couldn't put this program back where it is installed: {error:#}");
     }
     // A request a server that stopped was running is done, and how it ended isn't known. One the
     // previous program in this process ran has ended.

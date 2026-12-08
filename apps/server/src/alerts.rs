@@ -13,7 +13,7 @@ use motile_protocol::auth_api::{PushTarget, PushWork, SealedAlert, SealedFor};
 use motile_protocol::now;
 use motile_protocol::wire::{Ask, Dialog, Interruption, Message, Project, Thread, TurnOutcome, TurnStarter};
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::access::Access;
@@ -39,6 +39,20 @@ pub type Numbered = (u64, Alert);
 
 /// The server's alerts, for the next program in this process to go on with.
 static LATEST: std::sync::Mutex<Option<std::sync::Weak<Sent>>> = std::sync::Mutex::new(None);
+
+/// Where the watcher is asked to catch up with the threads' changes.
+static CATCH_UP: std::sync::Mutex<Option<mpsc::UnboundedSender<oneshot::Sender<()>>>> = std::sync::Mutex::new(None);
+
+/// Returns once the alerts of every change of the threads so far were sent, as an update waits
+/// for before it holds the threads still.
+pub async fn catch_up() {
+    let (caught_up, done) = oneshot::channel();
+    let asked =
+        CATCH_UP.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|ask| ask.send(caught_up));
+    if asked.is_some_and(|sent| sent.is_ok()) {
+        let _ = done.await;
+    }
+}
 
 /// The last alerts sent, which the clients that missed them across an update are sent there.
 pub fn kept() -> Vec<Numbered> {
@@ -88,6 +102,8 @@ impl Alerts {
         let pushes = access.auth().is_some().then(|| Pusher::start(access.clone()));
         let subscription = hub.subscribe().await;
         let (releases, released) = mpsc::unbounded_channel();
+        let (catch_up, catching_up) = mpsc::unbounded_channel();
+        *CATCH_UP.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(catch_up);
         let watcher = Watcher {
             hub,
             server_id,
@@ -102,7 +118,7 @@ impl Alerts {
             sent_at: None,
             held: false,
         };
-        tokio::spawn(watcher.run(subscription.first, subscription.updates, released));
+        tokio::spawn(watcher.run(subscription.first, subscription.updates, released, catching_up));
         Arc::new(Self { sent })
     }
 
@@ -162,6 +178,7 @@ impl Watcher {
         first: Message,
         mut updates: broadcast::Receiver<Message>,
         mut released: mpsc::UnboundedReceiver<Release>,
+        mut catching_up: mpsc::UnboundedReceiver<oneshot::Sender<()>>,
     ) {
         self.take(first).await;
         loop {
@@ -177,6 +194,12 @@ impl Watcher {
                     Err(RecvError::Closed) => return,
                 },
                 Some(release) = released.recv() => self.release(release),
+                Some(caught_up) = catching_up.recv() => {
+                    while let Ok(message) = updates.try_recv() {
+                        self.take(message).await;
+                    }
+                    let _ = caught_up.send(());
+                }
                 _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {}
             }
             self.keep_work_sent();

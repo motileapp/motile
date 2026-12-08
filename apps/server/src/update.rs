@@ -126,7 +126,7 @@ async fn download(url: &str, to: &Path, progress: &mut impl FnMut(u64, Option<u6
 /// A running program can't be written to, but it can be replaced: the new one is put next to
 /// it and renamed over it. Where this user may not do that, `sudo` is asked to, without a
 /// password.
-async fn replace(program: &Path, new_program: &Path) -> anyhow::Result<()> {
+pub(crate) async fn replace(program: &Path, new_program: &Path) -> anyhow::Result<()> {
     let staged = staging_path(program);
     let direct = std::fs::copy(new_program, &staged).and_then(|_| std::fs::rename(&staged, program));
     let Err(error) = direct else { return Ok(()) };

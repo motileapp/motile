@@ -97,6 +97,18 @@ pub async fn work(kind: &'static str) -> Work {
     }
 }
 
+/// Starts work of `kind` that the user waits for in a client: at once, unless the server is frozen
+/// for its update, when it waits until the new program serves.
+pub async fn work_unless_frozen(kind: &'static str) -> Work {
+    let work = work_now(kind);
+    // A freeze that began meanwhile may not have seen this one.
+    if phase() != Phase::Frozen {
+        return work;
+    }
+    drop(work);
+    self::work(kind).await
+}
+
 /// Starts work of `kind` that can't be carried at once, which an update waits for while it can:
 /// what a client streams, or what is on its way to the user.
 pub fn work_now(kind: &'static str) -> Work {
@@ -176,16 +188,9 @@ pub fn program() -> std::io::Result<PathBuf> {
 
 /// Puts this program back where it is installed, once the update failed to take over from it, so
 /// that the service starts this one again and the update is installed anew.
-pub fn restore_program() -> std::io::Result<()> {
+pub async fn restore_program() -> anyhow::Result<()> {
     let Some(data) = data() else { return Ok(()) };
-    let program = program()?;
-    let staged = program.with_extension("restoring");
-    let restored =
-        std::fs::copy(handoff::previous_program(data), &staged).and_then(|_| std::fs::rename(&staged, &program));
-    if restored.is_err() {
-        let _ = std::fs::remove_file(&staged);
-    }
-    restored
+    crate::update::replace(&program()?, &handoff::previous_program(data)).await
 }
 
 /// Whether the clients find the server again after an update, at whatever address it listens.
