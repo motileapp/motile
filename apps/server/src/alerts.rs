@@ -12,7 +12,7 @@ use motile_protocol::alerts::{
 use motile_protocol::auth_api::{PushTarget, PushWork, SealedAlert, SealedFor};
 use motile_protocol::now;
 use motile_protocol::wire::{Ask, Dialog, Interruption, Message, Project, Thread, TurnOutcome, TurnStarter};
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
 
@@ -195,8 +195,16 @@ impl Watcher {
                 },
                 Some(release) = released.recv() => self.release(release),
                 Some(caught_up) = catching_up.recv() => {
-                    while let Ok(message) = updates.try_recv() {
-                        self.take(message).await;
+                    loop {
+                        match updates.try_recv() {
+                            Ok(message) => self.take(message).await,
+                            Err(TryRecvError::Lagged(_)) => {
+                                let subscription = self.hub.subscribe().await;
+                                updates = subscription.updates;
+                                self.take(subscription.first).await;
+                            }
+                            Err(_) => break,
+                        }
                     }
                     let _ = caught_up.send(());
                 }

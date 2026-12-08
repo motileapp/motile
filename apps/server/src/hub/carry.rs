@@ -1,7 +1,7 @@
 //! What the threads and the hub hold, as an update in place carries it to the new program, and
 //! taking it up there.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::os::fd::RawFd;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -340,12 +340,18 @@ impl Hub {
     }
 
     /// Takes up the terminals the previous program carried, once it is released.
-    pub fn adopt_terminals(self: &Arc<Self>, snapshots: Vec<(String, String, crate::terminal::SessionSnapshot)>) {
+    pub async fn adopt_terminals(self: &Arc<Self>, snapshots: Vec<(String, String, crate::terminal::SessionSnapshot)>) {
         let exited = |shell: i32| -> crate::terminal::Exited {
             let exit = reaper::exit_of(shell);
             Box::pin(async move { exit.await.code() })
         };
-        for (thread_id, terminal_id, session) in self.terminals.adopt_all(snapshots, exited) {
+        let adopted = self.terminals.adopt_all(snapshots, exited);
+        // The threads were read from the database, which doesn't keep their terminals.
+        let threads: BTreeSet<String> = adopted.iter().map(|(thread_id, ..)| thread_id.clone()).collect();
+        for thread_id in &threads {
+            self.announce_terminals(thread_id).await;
+        }
+        for (thread_id, terminal_id, session) in adopted {
             let hub = self.clone();
             tokio::spawn(async move {
                 session.ended().await;

@@ -2601,7 +2601,7 @@ impl Hub {
     }
 
     /// Tells the clients which terminals the thread has now.
-    async fn announce_terminals(&self, thread_id: &str) {
+    pub(super) async fn announce_terminals(&self, thread_id: &str) {
         let Some(mut live) = self.live(thread_id).await else { return };
         live.stored.thread.terminals = self.terminals.of(thread_id);
         self.announce(&live.stored.thread);

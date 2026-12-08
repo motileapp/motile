@@ -30,6 +30,8 @@ use tokio::sync::watch;
 
 /// The most connections one listener hands over; past it the update waits for another moment.
 pub const MAX_DETACHED: usize = 512;
+/// How much room a connection keeps for the start of its next request.
+const TEE_KEPT: usize = 64 * 1024;
 
 /// A connection handed to the new program: its socket and the bytes of the request it was in.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -347,8 +349,10 @@ impl AsyncRead for Tee {
         }
         let before = buf.filled().len();
         let read = Pin::new(&mut this.stream).poll_read(cx, buf);
+        // What is read while a request is in service is forgotten once it is answered.
         if let Poll::Ready(Ok(())) = read
             && !this.shared.upgraded.load(Ordering::SeqCst)
+            && this.shared.in_service.load(Ordering::SeqCst) == 0
         {
             this.shared.tee().extend_from_slice(&buf.filled()[before..]);
         }
@@ -425,7 +429,9 @@ impl Drop for Serving {
         // connection can't be handed over.
         self.0.dirty.store(true, Ordering::SeqCst);
         if self.0.in_service.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.0.tee().clear();
+            let mut tee = self.0.tee();
+            tee.clear();
+            tee.shrink_to(TEE_KEPT);
         }
         self.0.wake();
     }

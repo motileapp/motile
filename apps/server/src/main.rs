@@ -239,18 +239,19 @@ async fn run(
         motile_protocol::relay::keep_following(endpoint.clone(), access.watch_relay());
     }
     hub.serve_links(Links::new(key.public(), endpoint.clone(), access.clone()));
-    if let Err(error) = hub.serve_mcp(mcp).await {
-        tracing::warn!("the agents can't read threads: {error:#}");
-    }
     if let Err(error) =
         hub.serve_gateway(endpoint.clone(), access.watch_gateway(), data_dir.gateway_accounts(), gateway).await
     {
         tracing::warn!("the agents can't reach your gateway: {error:#}");
     }
+    // Once the gateway is there, so that an agent started through the tools runs on its accounts.
+    if let Err(error) = hub.serve_mcp(mcp).await {
+        tracing::warn!("the agents can't read threads: {error:#}");
+    }
     let alerts = Alerts::start(hub.clone(), access.clone(), key.public(), kept_alerts).await;
     // The agents the previous program handed over go on as soon as they can be served.
     if let Some(terminals) = terminals {
-        hub.adopt_terminals(terminals);
+        hub.adopt_terminals(terminals).await;
         hub.release().await;
     }
     hub.keep_computer_use_running();

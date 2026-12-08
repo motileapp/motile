@@ -14,6 +14,7 @@ pub mod wallpaper;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -200,7 +201,7 @@ pub struct Screen {
     info: watch::Sender<Option<ScreenInfo>>,
     /// The sessions end, as the server goes to its update: what a client holds down is let go.
     ending: watch::Sender<bool>,
-    sessions: Arc<std::sync::atomic::AtomicUsize>,
+    sessions: Arc<AtomicUsize>,
 }
 
 /// The folder of the stand-in screen the server shows in place of its own, if it has one.
@@ -290,7 +291,7 @@ impl Screen {
     pub async fn end_sessions(&self, within: std::time::Duration) {
         self.ending.send_replace(true);
         let ended = async {
-            while self.sessions.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            while self.sessions.load(Ordering::SeqCst) > 0 {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         };
@@ -303,9 +304,9 @@ impl Screen {
         if *ending.borrow_and_update() {
             return Ok(());
         }
-        self.sessions.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.sessions.fetch_add(1, Ordering::SeqCst);
         let served = self.serve_session(width, height, &mut send, recv, &mut ending).await;
-        self.sessions.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.sessions.fetch_sub(1, Ordering::SeqCst);
         served
     }
 
@@ -328,8 +329,11 @@ impl Screen {
             }
         };
         let (to_backend, for_backend) = std::sync::mpsc::channel::<ToBackend>();
-        let driving =
-            std::thread::Builder::new().name("screen-input".into()).spawn(move || drive(backend, &for_backend))?;
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stops = stopped.clone();
+        let driving = std::thread::Builder::new()
+            .name("screen-input".into())
+            .spawn(move || drive(backend, &for_backend, &stops))?;
         let (packets, mut sent) = mpsc::channel::<Packet>(1);
         let encoding = {
             let feed = feed.clone();
@@ -358,6 +362,7 @@ impl Screen {
                 _ = async { ending.wait_for(|ending| *ending).await.is_ok() } => break Ok(()),
             }
         };
+        stopped.store(true, Ordering::SeqCst);
         feed.close();
         reading.abort();
         drop(sent);
@@ -373,9 +378,13 @@ enum ToBackend {
     Resize(u32, u32),
 }
 
-/// Hands the backend what the client does until the session ends, then drops it.
-fn drive(mut backend: Box<dyn Backend>, told: &std::sync::mpsc::Receiver<ToBackend>) {
+/// Hands the backend what the client does until the session ends, then drops it, letting go of
+/// what is held down. What the client did that wasn't done by then isn't.
+fn drive(mut backend: Box<dyn Backend>, told: &std::sync::mpsc::Receiver<ToBackend>, stopped: &AtomicBool) {
     for told in told {
+        if stopped.load(Ordering::SeqCst) {
+            break;
+        }
         match told {
             ToBackend::Input(input) => backend.input(input),
             ToBackend::Resize(width, height) => backend.resize(width, height),

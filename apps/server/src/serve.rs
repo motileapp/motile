@@ -930,7 +930,7 @@ async fn hand_over(hub: &Arc<Hub>, program: &Path, now: &mut bool) -> bool {
         while hub.updating.swap(true, Ordering::SeqCst) {
             tokio::time::sleep(IDLE_CHECK).await;
         }
-        match cutover::freeze::prepare(hub, program, data).await {
+        match cutover::freeze::prepare(hub, program, data, &RESTART_NOW).await {
             Ok(prepared) => {
                 RESTARTING.send_replace(true);
                 tracing::info!(version = prepared.version, "updated; handing the server over to the new program");
@@ -939,6 +939,11 @@ async fn hand_over(hub: &Arc<Hub>, program: &Path, now: &mut bool) -> bool {
                 tokio::time::sleep(HANDS_OVER_AFTER).await;
                 update::request_handoff(prepared);
                 return true;
+            }
+            Err(error) if error.is::<cutover::freeze::RestartNow>() => {
+                hub.updating.store(false, Ordering::SeqCst);
+                *now = true;
+                return false;
             }
             Err(error) => {
                 hub.updating.store(false, Ordering::SeqCst);

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use motile_protocol::wire::ServerUpdate;
 use tokio::io::AsyncWriteExt;
+use tokio::sync::Notify;
 
 use super::handoff::{self, Handoff};
 use super::{Phase, admitted, fds, set_phase};
@@ -46,9 +47,22 @@ pub struct Prepared {
     pub version: String,
 }
 
-/// Waits for a moment the server can be handed over in, and freezes it there.
-pub async fn prepare(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<Prepared> {
-    quiet(hub).await?;
+/// The user asked to restart at once while the update waited for a moment to hand over in.
+#[derive(Debug)]
+pub struct RestartNow;
+
+impl std::fmt::Display for RestartNow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("The server was asked to restart now.")
+    }
+}
+
+impl std::error::Error for RestartNow {}
+
+/// Waits for a moment the server can be handed over in, and freezes it there. Asked to restart
+/// `now` meanwhile, it gives up with `RestartNow`.
+pub async fn prepare(hub: &Arc<Hub>, program: &Path, data: &Path, now: &Notify) -> anyhow::Result<Prepared> {
+    quiet(hub, now).await?;
     let prepared = freeze(hub, program, data).await;
     if prepared.is_err() {
         give_up(hub).await;
@@ -57,7 +71,7 @@ pub async fn prepare(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Res
 }
 
 /// Waits until no work that can't be carried runs, holding new work after a while.
-async fn quiet(hub: &Hub) -> anyhow::Result<()> {
+async fn quiet(hub: &Hub, now: &Notify) -> anyhow::Result<()> {
     let started = Instant::now();
     loop {
         let Some(busy) = hub.busy_with().await else { return Ok(()) };
@@ -68,7 +82,13 @@ async fn quiet(hub: &Hub) -> anyhow::Result<()> {
         // Only work that holding back ends is held back.
         let holds = started.elapsed() >= HOLD_AFTER && hub.blocked_besides_work().await.is_none();
         set_phase(if holds { Phase::Holding } else { Phase::Open });
-        tokio::time::sleep(LOOK_EVERY * 2).await;
+        tokio::select! {
+            () = tokio::time::sleep(LOOK_EVERY * 2) => {}
+            () = now.notified() => {
+                set_phase(Phase::Open);
+                return Err(RestartNow.into());
+            }
+        }
     }
 }
 
@@ -109,6 +129,9 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
     tokio::time::timeout(left(deadline), crate::alerts::catch_up())
         .await
         .context("The alerts didn't catch up in time.")?;
+    until(deadline, || super::working().is_empty())
+        .await
+        .with_context(|| format!("The server became busy with {}.", super::working().join(", ")))?;
     let (carried, held) =
         tokio::time::timeout(left(deadline), hub.carry()).await.context("The threads weren't free in time.")??;
     let working = super::working();
