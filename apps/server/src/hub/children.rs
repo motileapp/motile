@@ -434,8 +434,28 @@ impl Hub {
             side_chat_of: None,
         };
         let folder = (!start.worktree).then(|| own.cwd.clone());
-        let mut stored = self.new_thread(new_thread, &prompt, &[], folder).await?;
+        let once = request.as_ref().map(|(key, id)| (format!("agent:{key}"), id.clone()));
+        if let Some((sender, id)) = &once
+            && let Some(child) = self.take_once(sender, id, LONGEST_WAIT).await?
+        {
+            return Ok(self.child_states(caller, &[child], wait).await?.remove(0));
+        }
+        let mut stored = match self.new_thread(new_thread, &prompt, &[], folder).await {
+            Ok(stored) => stored,
+            Err(error) => {
+                if let Some((sender, id)) = &once {
+                    self.let_go_once(sender, id);
+                }
+                return Err(error);
+            }
+        };
         let child_id = stored.thread.id.clone();
+        if let Some((sender, id)) = &once {
+            self.keep_once(sender, id, &child_id);
+        }
+        if let Some(request) = request {
+            self.lock_started().insert(request, child_id.clone());
+        }
         let model = stored.thread.model.clone().map(|model| self.model_name(account.agent, &model).unwrap_or(model));
         let runs_on = RunsOn { model, thread_id: Some(child_id.clone()), ..self.shown_account(&child_id, &account) };
         let tool_id = self.show_started(caller, &text, role, runs_on).await?;
@@ -460,9 +480,6 @@ impl Hub {
         live.append_queued(&self.store, plain_message(prompt.clone(), by))?;
         self.start_turn(&mut live, prompt)?;
         drop(live);
-        if let Some(request) = request {
-            self.lock_started().insert(request, child_id.clone());
-        }
         if title.is_none() {
             tokio::spawn(self.clone().title_from_first_message(child_id.clone(), text));
         }

@@ -103,7 +103,24 @@ impl Hub {
             side_chat_of: None,
         };
         let message = NewMessage::text(text, self.agent_actor(caller).await);
-        let thread_id = self.send_started_by(None, Some(new_thread), message, Some(caller)).await?;
+        let once = request.as_ref().map(|(key, id)| (format!("agent:{key}"), id.clone()));
+        if let Some((sender, id)) = &once
+            && let Some(created) = self.take_once(sender, id, super::children::LONGEST_WAIT).await?
+        {
+            return self.thread_json_of(&created).await;
+        }
+        let thread_id = match self.send_started_by(None, Some(new_thread), message, Some(caller)).await {
+            Ok(thread_id) => thread_id,
+            Err(error) => {
+                if let Some((sender, id)) = &once {
+                    self.let_go_once(sender, id);
+                }
+                return Err(error);
+            }
+        };
+        if let Some((sender, id)) = &once {
+            self.keep_once(sender, id, &thread_id);
+        }
         if let Some(request) = request {
             self.lock_started().insert(request, thread_id.clone());
         }
