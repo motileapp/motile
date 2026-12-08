@@ -444,6 +444,8 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | A side chat's first turn (`/side <question>`) | Reads its main thread with `read_thread` and answers about it without going on with its task (Claude Code) |
 | A message that links to a thread (`@`, or Add to chat on a side chat) | Reads the thread with `read_thread` and says what it will do (Claude Code) |
 | "link a thread" | Lists the threads with `list_threads` and answers with the link of the first resting one, which shows as its chip (Claude Code) |
+| "leave an agent working" | Starts an agent in the background that works until the process is stopped (Claude Code) |
+| "go on with the agent" | In a process of its own, starts that agent again with `SendMessage` and waits for its report (Claude Code) |
 | "run the workflow" | Runs a workflow of two phases, whose last agent fails (Claude Code) |
 | "wait for more" | Sent now while it writes, waits for the next message sent now, which stops it before its answer, so it is never repeated (Claude Code) |
 | "too late" | Sent while it works, is refused once the turn ends, as a steer that comes as the turn ends is (Codex) |

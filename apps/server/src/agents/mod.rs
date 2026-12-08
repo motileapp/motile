@@ -393,10 +393,18 @@ pub enum Parser {
 
 impl Parser {
     /// Reads the output of the process started for `turn` with this prompt. Claude Code counts what
-    /// it spends on from `spent_before`, what the session it resumes had spent.
-    pub fn new(turn: &Turn, cwd: &str, prompt: &str, prompt_id: &str, spent_before: Vec<ModelUsage>) -> Self {
+    /// it spends on from `spent_before`, what the session it resumes had spent, and brings the
+    /// agents it had `started` back on their calls.
+    pub fn new(
+        turn: &Turn,
+        cwd: &str,
+        prompt: &str,
+        prompt_id: &str,
+        spent_before: Vec<ModelUsage>,
+        started: Vec<claude::StartedAgent>,
+    ) -> Self {
         match turn.agent {
-            Agent::Claude => Self::Claude(Box::new(claude::Parser::resuming(spent_before))),
+            Agent::Claude => Self::Claude(Box::new(claude::Parser::resuming(spent_before, started))),
             Agent::Codex => Self::Codex(Box::new(codex::Parser::new(turn, cwd, prompt, prompt_id))),
             Agent::Antigravity => Self::Antigravity(Box::new(antigravity::Parser::new(turn, cwd, prompt))),
         }

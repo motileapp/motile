@@ -15,7 +15,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use motile_protocol::wire::{
-    Access, Approval, SkillMention, Subagent, Tokens, ToolStatus, TurnSummary, Workflow, WorkflowAgent,
+    Access, Approval, Item, ItemKind, SkillMention, Subagent, Tokens, ToolStatus, TurnSummary, Workflow, WorkflowAgent,
 };
 use serde_json::{Value, json};
 
@@ -29,6 +29,8 @@ const WATCH_TASKS: [&str; 4] = ["local_bash", "shell", "monitor", "monitor_mcp"]
 const IDLE_TASKS: [&str; 2] = ["plan", "dream"];
 /// A background task that runs a workflow, a script that starts agents of its own.
 const WORKFLOW_TASK: &str = "local_workflow";
+/// Where the reply of the call that started an agent says its id, which a message to it names.
+const AGENT_ID: &str = "agentId: ";
 /// What Claude Code says when the session it was told to resume isn't in its folder.
 pub const NO_CONVERSATION: &str = "No conversation found";
 /// What the answer to `mcp_lines` is known by.
@@ -273,9 +275,11 @@ pub struct Parser {
 }
 
 impl Parser {
-    /// Reads a process that resumes or forks a session which had spent `spent`.
-    pub fn resuming(spent: Vec<ModelUsage>) -> Self {
-        Self { spent, ..Self::default() }
+    /// Reads a process that resumes or forks a session which had spent `spent`, and had started
+    /// the agents in `started`, which a message brings back on the calls that started them.
+    pub fn resuming(spent: Vec<ModelUsage>, started: Vec<StartedAgent>) -> Self {
+        let tasks = started.into_iter().map(|agent| (agent.id, (agent.tool_id, false))).collect();
+        Self { spent, tasks, ..Self::default() }
     }
 
     pub fn parse(&mut self, line: &str) -> Vec<AgentEvent> {
@@ -760,6 +764,24 @@ fn grew_from(total: &Tokens, last: &Tokens) -> bool {
         && total.output >= last.output
 }
 
+/// An agent the session started, by its id, and the tool call that started it.
+pub struct StartedAgent {
+    pub id: String,
+    pub tool_id: String,
+}
+
+/// The agents the session's calls started, which a later process brings back on those calls when
+/// it sends one of them a message. Claude Code says each one's id in its call's reply.
+pub fn started_agents(calls: &[Item]) -> Vec<StartedAgent> {
+    let started = |item: &Item| {
+        let ItemKind::Tool { call } = &item.kind else { return None };
+        let (_, after) = call.output.as_deref()?.rsplit_once(AGENT_ID)?;
+        let id = after.split_whitespace().next()?.to_string();
+        Some(StartedAgent { id, tool_id: call.id.clone() })
+    };
+    calls.iter().filter_map(started).collect()
+}
+
 /// What the session had spent when its last process ended, which a process that resumes or forks
 /// it counts on from. Claude Code keeps it in the session's file as its last `cost-state`.
 pub fn spent_before(sessions_folder: &Path, session_id: &str) -> Vec<ModelUsage> {
@@ -903,7 +925,7 @@ mod tests {
 
     #[test]
     fn a_process_counts_only_what_its_turns_added_to_the_session_it_resumed() {
-        let mut parser = Parser::resuming(vec![opus(100, 900_000, 2786.5)]);
+        let mut parser = Parser::resuming(vec![opus(100, 900_000, 2786.5)], vec![]);
 
         let first = spent(&parser.parse(&result(&opus(104, 1_815_000, 2787.0))));
         assert_eq!(first, vec![opus(4, 915_000, 0.5)]);
@@ -913,7 +935,7 @@ mod tests {
 
     #[test]
     fn a_session_that_counts_from_nothing_spent_all_it_says() {
-        let mut parser = Parser::resuming(vec![opus(100, 900_000, 2786.5)]);
+        let mut parser = Parser::resuming(vec![opus(100, 900_000, 2786.5)], vec![]);
         assert_eq!(spent(&parser.parse(&result(&opus(4, 915_000, 0.5)))), vec![opus(4, 915_000, 0.5)]);
     }
 
@@ -1020,6 +1042,61 @@ mod tests {
             parser.parse(init),
             vec![AgentEvent::Session { id: "s1".to_string(), model: None }, AgentEvent::Woke]
         );
+    }
+
+    #[test]
+    fn an_agent_an_earlier_process_started_goes_on_under_its_call_when_a_message_starts_it_again() {
+        let call = |id: &str, name: &str, output: &str| Item {
+            id: id.into(),
+            seq: 1,
+            rev: 1,
+            created_at: 0.0,
+            media: Vec::new(),
+            parent: None,
+            ui: Default::default(),
+            kind: ItemKind::Tool {
+                call: motile_protocol::wire::ToolCall {
+                    id: id.into(),
+                    name: name.into(),
+                    input: "{}".into(),
+                    output: Some(output.into()),
+                    status: ToolStatus::Succeeded,
+                    agent: None,
+                    decided_by: motile_protocol::wire::Actor::Unknown,
+                    cut: false,
+                },
+            },
+        };
+        let calls = [
+            call(
+                "toolu_bg",
+                "Agent",
+                "Async agent launched successfully.\nagentId: ae08b1 (internal ID - do not mention to user.)",
+            ),
+            call(
+                "toolu_fg",
+                "Agent",
+                "Two files.\nagentId: a37d02 (use SendMessage with to: 'a37d02' to continue this agent)",
+            ),
+            call("toolu_ls", "Bash", "a.txt"),
+        ];
+        let mut parser = Parser::resuming(vec![], started_agents(&calls));
+        let again = r#"{"type":"system","subtype":"task_started","task_id":"ae08b1","tool_use_id":"toolu_send",
+            "description":"Record the videos","task_type":"local_agent"}"#;
+        let ended = r#"{"type":"system","subtype":"task_notification","task_id":"ae08b1","status":"completed",
+            "summary":"Recorded"}"#;
+
+        let tool_ids = |events: Vec<AgentEvent>| {
+            let ids = events.into_iter().filter_map(|event| match event {
+                AgentEvent::Task { tool_id, .. } => Some(tool_id),
+                _ => None,
+            });
+            ids.collect::<Vec<_>>()
+        };
+        assert_eq!(tool_ids(parser.parse(again)), ["toolu_bg"]);
+        assert_eq!(tool_ids(parser.parse(ended)), ["toolu_bg"]);
+        let progress = r#"{"type":"system","subtype":"task_progress","task_id":"a37d02","description":"Reading"}"#;
+        assert_eq!(tool_ids(parser.parse(progress)), Vec::<String>::new(), "it doesn't work until started again");
     }
 
     #[test]

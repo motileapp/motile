@@ -4484,9 +4484,12 @@ impl Hub {
             mcp: mcp.as_ref(),
             gateway_token: account.gateway.then_some(token.as_str()),
         };
-        let spent_before = match (agent, turn.session_id) {
-            (Agent::Claude, Some(session_id)) => claude::spent_before(Path::new(&continuation.folder), session_id),
-            _ => vec![],
+        let (spent_before, started) = match (agent, turn.session_id) {
+            (Agent::Claude, Some(session_id)) => (
+                claude::spent_before(Path::new(&continuation.folder), session_id),
+                claude::started_agents(&self.store.agent_calls_before(&thread.id, u64::MAX)?),
+            ),
+            _ => (vec![], vec![]),
         };
         let child = match self.spawn(&turn, &thread.cwd, &account, &token) {
             Ok(child) => child,
@@ -4506,7 +4509,7 @@ impl Hub {
             _ => prompt.clone(),
         };
         let _ = input.send(agents::opening(agent, &opening, &live.skills, &prompt_id));
-        let parser = Parser::new(&turn, &thread.cwd, &prompt, &prompt_id, spent_before);
+        let parser = Parser::new(&turn, &thread.cwd, &prompt, &prompt_id, spent_before, started);
         live.turn = Some(StartedTurn { prompt_id, prompt, message_seq, retried, accepted: false });
         live.run = Some(Run {
             process_id: child.id().unwrap_or_default(),
@@ -4852,6 +4855,7 @@ impl Hub {
                 added?;
             }
             AgentEvent::Task { tool_id, mut agent } => {
+                live.reopen(store, &tool_id)?;
                 if let Some(tally) = &mut live.tally {
                     tally.subagent(&tool_id);
                 }
@@ -5673,6 +5677,18 @@ impl Live {
             AgentEvent::Tool { call } => self.upsert(store, call.id.clone(), ItemKind::Tool { call }),
             _ => Ok(()),
         }
+    }
+
+    /// Lets the turn change a stored item again, as an agent an earlier process started is changed
+    /// when a message brings it back.
+    fn reopen(&mut self, store: &Store, id: &str) -> anyhow::Result<()> {
+        if self.open.contains_key(id) {
+            return Ok(());
+        }
+        if let Some(item) = store.item(&self.stored.thread.id, id)? {
+            self.open.insert(id.to_string(), item);
+        }
+        Ok(())
     }
 
     /// Notes how far the agent is that the tool call started.
