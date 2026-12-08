@@ -242,7 +242,8 @@ pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
         None => (Wave::Recording(dictation.levels()), started.elapsed()),
         Some((levels, at)) => (Wave::Stopped(levels.clone(), *at), at.saturating_duration_since(started)),
     };
-    let mut wave_room = div().relative().flex_1().min_w_0().h_full().flex().child(wave(shown, dictation.wave_slots.clone(), c));
+    let mut wave_room =
+        div().relative().flex_1().min_w_0().h_full().flex().child(wave(shown, dictation.wave_slots.clone(), c));
     let working = transcribing && ran_out.is_some() && !dictation.landed;
     if working {
         let said = if dictation.cleaning { "Cleaning up" } else { "Transcribing" };
