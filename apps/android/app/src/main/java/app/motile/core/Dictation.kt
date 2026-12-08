@@ -547,12 +547,12 @@ class DictationModel {
     }
 
     /** The dictation shortcut was let go: a hold stops the recording it started. */
-    fun shortcutReleased() {
+    fun shortcutReleased(focusLost: Boolean = false) {
         val down = shortcutDown ?: return
         shortcutDown = null
         if (hold == null && !settings.shortcut.stopsOnRelease(SystemClock.elapsedRealtime() - down)) return
         if (asking != null) letGoEarly = true
-        stop(send = shortcutSends)
+        stop(send = shortcutSends && !focusLost)
     }
 
     // Holding the microphone

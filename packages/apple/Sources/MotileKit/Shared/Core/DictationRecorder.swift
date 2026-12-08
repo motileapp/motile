@@ -24,6 +24,8 @@ final class DictationRecorder {
     private var engine: AVAudioEngine?
     /// Hears the engine's input move to another route, on `queue` only.
     private var changes: NSObjectProtocol?
+    /// Hears a call or another app take the microphone away, on `queue` only.
+    private var interruptions: NSObjectProtocol?
     private var playing: Timer?
     private let lock = NSLock()
     /// Counts the recordings, under the lock: what an earlier one hears is dropped.
@@ -114,7 +116,21 @@ final class DictationRecorder {
         changes = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
             self?.queue.async { self?.resume(engine, microphones: microphones, generation: mine, level: level, lost: lost) }
         }
+        #if os(iOS)
+        interruptions = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
+            guard (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .began else { return }
+            self?.queue.async { self?.interrupted(engine, generation: mine, lost: lost) }
+        }
+        #endif
         try tap(engine, generation: mine, level: level)
+    }
+
+    /// A call or another app took the microphone, which stops the engine until it gives it back.
+    private func interrupted(_ engine: AVAudioEngine, generation mine: Int, lost: @escaping (Error) -> Void) {
+        guard self.engine === engine, lock.withLock({ generation == mine }) else { return }
+        close()
+        let error = NSError(domain: "Dictation", code: 2, userInfo: [NSLocalizedDescriptionKey: "Another app took the microphone."])
+        DispatchQueue.main.async { lost(error) }
     }
 
     /// The microphone went to another route, as a headset connecting does, which stops the engine:
@@ -192,7 +208,9 @@ final class DictationRecorder {
     /// Lets the engine go, on `queue`.
     private func shut() {
         if let changes { NotificationCenter.default.removeObserver(changes) }
+        if let interruptions { NotificationCenter.default.removeObserver(interruptions) }
         changes = nil
+        interruptions = nil
         guard let engine else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()

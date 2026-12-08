@@ -112,6 +112,7 @@ pub fn mic_button(
         .flex()
         .on_mouse_up(MouseButton::Left, move |_, _, cx| {
             released.update(cx, |store, cx| {
+                store.move_mic(Hold::Send);
                 store.release_mic(cx);
                 cx.notify();
             })

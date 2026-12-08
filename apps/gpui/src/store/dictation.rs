@@ -247,6 +247,17 @@ impl Store {
         if holds(held, shortcut) {
             return;
         }
+        self.let_go_of_shortcut(pressed, sends, cx);
+    }
+
+    /// Motile went to the back while the shortcut was held, which hides its letting go: it stops as
+    /// letting go would, without sending.
+    pub fn drop_held_shortcut(&mut self, cx: &mut Context<Self>) {
+        let Some(pressed) = self.dictation.held else { return };
+        self.let_go_of_shortcut(pressed, false, cx);
+    }
+
+    fn let_go_of_shortcut(&mut self, pressed: Instant, sends: bool, cx: &mut Context<Self>) {
         self.dictation.held = None;
         let held = self.dictation.hold.is_some() && self.dictation.mic_down.is_none();
         if self.voice.settings.shortcut_mode == ShortcutMode::Hold || held || pressed.elapsed() >= HOLD {

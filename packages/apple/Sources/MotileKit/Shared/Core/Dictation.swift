@@ -725,19 +725,22 @@ final class DictationModel {
     /// Records until `stopModelTest`, then shows what the chosen destination wrote out, without
     /// the dictionary or the cleanup.
     @MainActor func startModelTest() async {
-        guard modelTest == nil || modelTest?.recording == nil, let target, need(target) == .ready else { return }
+        guard testEngine == nil, let target, need(target) == .ready else { return }
         guard await Self.allowMicrophone() else { return modelTest = .failed(Self.microphoneRefused) }
         let recorder = DictationRecorder()
-        guard let engine = engine(for: target, in: nil, raw: true, recorder: recorder) else { return }
+        guard testEngine == nil, let engine = engine(for: target, in: nil, raw: true, recorder: recorder) else { return }
+        testRecorder = recorder
+        testEngine = engine
         do {
             try await recorder.open(microphones: settings.microphones) { _ in }
-            testRecorder = recorder
-            testEngine = engine
+            guard testRecorder === recorder, testEngine != nil else { return }
             modelTest = .recording(Date())
             try await engine.start()
             recorder.feed { engine.take($0) }
         } catch {
             _ = recorder.stop()
+            guard testRecorder === recorder, testEngine != nil else { return }
+            testEngine = nil
             modelTest = .failed(error.localizedDescription)
         }
     }
@@ -756,7 +759,7 @@ final class DictationModel {
     }
 
     func endModelTest() {
-        if modelTest?.recording != nil { _ = testRecorder.stop() }
+        if testEngine != nil, modelTest != .transcribing { _ = testRecorder.stop() }
         testEngine?.cancel()
         testEngine = nil
         modelTest = nil
