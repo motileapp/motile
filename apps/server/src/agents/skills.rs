@@ -252,6 +252,11 @@ mod tests {
         );
         assert_eq!(claude_content("$ship-it", &skills), json!([{"type": "text", "text": "/ship-it"}]));
         assert_eq!(claude_content("costs $HOME", &skills), json!("costs $HOME"));
+        let printing = [mention("3dprint")];
+        assert_eq!(
+            claude_content("$3dprint a mount", &printing),
+            json!([{"type": "text", "text": "/3dprint a mount"}])
+        );
     }
 
     #[test]

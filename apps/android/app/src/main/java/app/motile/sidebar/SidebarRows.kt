@@ -185,9 +185,10 @@ fun AppStore.offersNewThread(drafts: List<ListedDraft>, active: List<ThreadInfo>
     return projects.isNotEmpty() || noProjects.isNotEmpty()
 }
 
-/** What a thread's menu offers, in groups a line divides. */
+/** What a thread's menu offers, in groups a line divides. A removed server's thread can only be deleted. */
 fun MenuBuilder.threadMenu(store: AppStore, thread: ThreadInfo, rename: (ThreadInfo) -> Unit, delete: (ThreadInfo) -> Unit) {
-    if (store.onRemovedServer(thread) || thread.deleting) return
+    if (thread.deleting) return
+    if (store.onRemovedServer(thread)) return item("Delete", destructive = true) { delete(thread) }
     if (thread.isArchived) {
         item("Unarchive") { store.setArchived(listOf(thread.id), false) }
     } else {

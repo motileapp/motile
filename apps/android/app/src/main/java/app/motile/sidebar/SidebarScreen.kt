@@ -213,6 +213,7 @@ fun SidebarScreen(underThread: Boolean) {
     val highlightedID = results.getOrNull(highlighted.index)?.id
     val items = if (searching) searchItems(results, store.messageSearch.searching) else items(store, active, starting, sections, ::expanded)
     val shown = reorder.arranged(items) { it.id }
+    KeepsTop(list, shown.map { it.id }, moving = reorder.key != null)
     val gapIndex by rememberUpdatedState(shown.indexOf(SidebarItem.Gap))
     val gap = remember { SectionsGap { gapIndex } }
     val places = if (store.showsJumpHints) jumpPlaces(store.jumpThreads) else emptyMap()
@@ -328,7 +329,12 @@ fun SidebarScreen(underThread: Boolean) {
         val thread = store.swipeStep?.let(store::anyThread) ?: return@LaunchedEffect
         swiped = if (thread.section == ThreadSection.Active) thread.id else "slim:${thread.id}"
     }
-    val target = if (searching) highlightedID?.let { "result:$it" } else items.firstOrNull { (it.rowThread?.id ?: it.startingDraft?.id) == store.revealedThreadID }?.id
+    val revealed = store.revealedThreadID
+    val target = when {
+        searching -> highlightedID?.let { "result:$it" }
+        revealed == null -> null
+        else -> items.firstOrNull { (it.rowThread?.id ?: it.startingDraft?.id) == revealed }?.id
+    }
     val targetIndex = target?.let { id -> shown.indexOfFirst { it.id == id } } ?: -1
     val revealedSection = if (starting.any { it.id == store.revealedThreadID }) {
         ThreadSection.Working
@@ -402,7 +408,7 @@ fun SidebarScreen(underThread: Boolean) {
                         is SidebarItem.Result -> {
                             val result = item.result
                             val thread = result.threadInfo
-                            val menu: (MenuBuilder.() -> Unit)? = thread?.takeIf { !store.onRemovedServer(it) && !it.deleting }?.let { found -> { threadMenu(store, found, ::beginRename) { deleting = it } } }
+                            val menu: (MenuBuilder.() -> Unit)? = thread?.takeIf { !it.deleting }?.let { found -> { threadMenu(store, found, ::beginRename) { deleting = it } } }
                             WithMenu(menu) { modifier, openMenu ->
                                 SearchResultRow(
                                     result, highlighted = result.id == highlightedID, modifier = modifier.peeks(thread?.id, peek),
@@ -486,7 +492,8 @@ private fun items(
     sections: List<Pair<ThreadSection, List<ThreadInfo>>>,
     expanded: (ThreadSection) -> Boolean,
 ): List<SidebarItem> = buildList {
-    add(SidebarItem.Drafts)
+    // An empty row would stand first in the list without being seen, which leaves the list unable to tell it is at its top.
+    if (store.listedDrafts.isNotEmpty()) add(SidebarItem.Drafts)
     active.forEach { add(SidebarItem.Active(it)) }
     if (active.isEmpty()) add(SidebarItem.Empty)
     if (store.offersNewThread(store.listedDrafts, active)) add(SidebarItem.NewThread)
@@ -535,6 +542,19 @@ private fun searchItems(results: List<SearchResult>, searching: Boolean): List<S
 /** Where each thread is among those the jump keys go through, the first place it has. */
 private fun jumpPlaces(threads: List<ThreadInfo>): Map<String, Int> = buildMap {
     threads.forEachIndexed { index, thread -> putIfAbsent(thread.id, index) }
+}
+
+/**
+ * Keeps the list at its top when its rows change there, as a thread that starts or ends its work
+ * moves to the top. The list would keep the row in sight in its place and the moved one out of sight above it.
+ */
+@Composable
+private fun KeepsTop(list: LazyListState, keys: List<String>, moving: Boolean) {
+    val last = remember { arrayOf(keys) }
+    if (keys == last[0]) return
+    last[0] = keys
+    if (moving || list.isScrollInProgress || list.canScrollBackward) return
+    list.requestScrollToItem(0)
 }
 
 /** Scrolls the row into view, or to the top of the list, with `anchor` there in its place when both fit: its section's line. */
@@ -586,7 +606,7 @@ private fun MovableRow(
     row: @Composable (modifier: Modifier, content: Modifier, onLongClick: (() -> Unit)?) -> Unit,
 ) {
     val menu = rememberMenuState()
-    val menuless = store.onRemovedServer(thread) || thread.deleting
+    val menuless = thread.deleting
     Box {
         row(
             Modifier.pressPosition(menu),

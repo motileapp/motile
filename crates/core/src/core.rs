@@ -127,6 +127,9 @@ const LIMITS_STALE: Duration = Duration::from_secs(5 * 60);
 const BUSY_AFTER: Duration = Duration::from_secs(1);
 /// How long a message that didn't reach its server waits before it is sent again.
 const OUTBOX_RETRY: Duration = Duration::from_secs(3);
+/// How long a message waits for its server's answer before it is taken as lost and sent again,
+/// longer than the server takes over one.
+const OUTBOX_ANSWER_WITHIN: Duration = Duration::from_secs(120);
 /// How often the user's time that didn't reach its server is sent again, in ticks.
 const ENGAGED_RETRY_TICKS: u64 = 30;
 /// An endpoint that reached no server for this long is replaced, in case the fault is its own.
@@ -284,6 +287,11 @@ enum Input {
         thread_id: String,
         item_id: String,
         result: Result<Item, String>,
+    },
+    /// A server deleted a removed server's threads from its copy.
+    CopyDeleted {
+        origin: String,
+        thread_ids: Vec<String>,
     },
     /// A server's copy of the transcript of a removed server's thread.
     CopyOpened {
@@ -1148,6 +1156,11 @@ impl Core {
             Input::Relayed(round) => self.relayed(round),
             Input::CopiesFetched { origin, projects, threads } => self.copies_fetched(&origin, projects, threads),
             Input::CopyOpened { thread_id, result } => self.copy_opened(&thread_id, result),
+            Input::CopyDeleted { origin, thread_ids } => {
+                for thread_id in thread_ids {
+                    self.list_message(&origin, Message::ThreadDeleted { thread_id });
+                }
+            }
             Input::StatsEnded { server_id } => {
                 if self.watched_stats.contains_key(&server_id) {
                     self.stats_ended(&server_id);
@@ -3185,8 +3198,14 @@ impl Core {
         if !self.servers.iter().any(|server| server.device.public_key == origin && server.removed) {
             return;
         }
-        self.relay.read.insert(origin.to_string());
         let threads: Vec<Thread> = threads.into_iter().map(stopped).collect();
+        let shown = self.servers.iter().find(|server| server.device.public_key == origin).map(|server| &server.threads);
+        let same = shown.is_some_and(|shown| {
+            shown.len() == threads.len() && threads.iter().all(|thread| shown.get(&thread.id) == Some(thread))
+        });
+        if !self.relay.read.insert(origin.to_string()) && same {
+            return;
+        }
         self.media.remove(&self.cache.set_threads(origin, &threads));
         self.cache.set_projects(origin, &projects);
         let behind: Vec<String> = threads
@@ -3202,6 +3221,64 @@ impl Core {
         for thread_id in behind {
             self.open_copy(origin, &thread_id);
         }
+    }
+
+    fn is_removed(&self, server_id: &str) -> bool {
+        self.servers.iter().any(|server| server.device.public_key == server_id && server.removed)
+    }
+
+    /// The connected servers that keep a copy of the removed server's threads, or the one that
+    /// would be asked for them when none is known to.
+    fn copy_holders(&self, origin: &str) -> Vec<String> {
+        let peers = self.peers();
+        let copies = |id: &String| self.relay.marks.get(id).is_some_and(|marks| marks.copies.contains_key(origin));
+        let mut ids: Vec<String> = peers.keys().cloned().collect();
+        ids.sort();
+        let holders: Vec<String> = ids.iter().filter(|id| copies(id)).cloned().collect();
+        match holders.is_empty() {
+            true => ids.into_iter().take(1).collect(),
+            false => holders,
+        }
+    }
+
+    /// Deletes a removed server's thread and the agents it started from every connected server's
+    /// copy. Each logs the deletion, so the copies that aren't connected drop them too.
+    fn delete_copy(&mut self, id: u64, origin: &str, thread_id: &str) {
+        let name = self.server_name(origin);
+        let holders = self.copy_holders(origin);
+        if holders.is_empty() {
+            return self.reply(id, Err(format!("Connect a server that keeps “{name}”'s threads to delete this one.")));
+        }
+        let protocol = |id: &String| {
+            let server = self.servers.iter().find(|server| server.device.public_key == *id);
+            server.and_then(|server| server.info.as_ref()).map_or(0, |info| info.protocol)
+        };
+        let able: Vec<Arc<Link>> = holders
+            .iter()
+            .filter(|id| protocol(id) >= motile_protocol::DELETE_COPY_PROTOCOL)
+            .filter_map(|id| self.servers.iter().find(|server| server.device.public_key == *id)?.link.clone())
+            .collect();
+        if able.is_empty() {
+            return self.reply(id, Err(format!("Update your servers to delete “{name}”'s threads.")));
+        }
+        let thread_ids = self.start_deleting(origin, thread_id);
+        let request = Request::DeleteCopy { origin: origin.to_string(), thread_id: thread_id.to_string() };
+        let (sink, inputs, origin) = (self.sink.clone(), self.inputs.clone(), origin.to_string());
+        tokio::spawn(async move {
+            let mut asked = tokio::task::JoinSet::new();
+            for holder in able {
+                let request = request.clone();
+                asked.spawn(async move { holder.request(&request).await.map_err(error_text) });
+            }
+            let answers = asked.join_all().await;
+            if answers.iter().any(Result::is_ok) {
+                let _ = inputs.send(Input::CopyDeleted { origin, thread_ids });
+                return reply(&sink, id, Ok(json!({})));
+            }
+            let error = answers.into_iter().find_map(Result::err).unwrap_or_default();
+            let _ = inputs.send(Input::DeleteFailed { server_id: origin, thread_ids });
+            reply(&sink, id, Err(error));
+        });
     }
 
     /// Reads the transcript of a removed server's thread from a server's copy of it.
@@ -4192,7 +4269,7 @@ impl Core {
             let Some(message) = self.outbox.start(&self.cache, &message.id) else { continue };
             let inputs = self.inputs.clone();
             tokio::spawn(async move {
-                let result = link.request(&message.request()).await.map_err(error_text);
+                let result = link.request_within(&message.request(), OUTBOX_ANSWER_WITHIN).await.map_err(error_text);
                 let _ = inputs.send(Input::Delivered { message_id: message.id, result });
             });
         }
@@ -4685,6 +4762,9 @@ impl Core {
             Command::MarkSeen { thread_id } => {
                 self.mark_seen(&thread_id);
                 self.reply(id, Ok(json!({})));
+            }
+            Command::Request { server_id, request: Request::Delete { thread_id } } if self.is_removed(&server_id) => {
+                self.delete_copy(id, &server_id, &thread_id);
             }
             Command::Request { server_id, request } => {
                 let link = match self.link(&server_id) {

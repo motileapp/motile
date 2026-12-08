@@ -49,6 +49,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0034_links.sql"),
     include_str!("../migrations/0035_queued_updates.sql"),
     include_str!("../migrations/0036_usage_per_process.sql"),
+    include_str!("../migrations/0037_copy_deletions.sql"),
 ];
 
 pub struct Store {

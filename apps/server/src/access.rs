@@ -91,6 +91,11 @@ impl Access {
         self.is_listed(public_key).await
     }
 
+    /// This server's own key, when it belongs to an account.
+    pub fn own_key(&self) -> Option<String> {
+        self.account.as_ref().map(|account| account.key.public())
+    }
+
     /// Whether the device is allowed as far as the server knows right now.
     pub async fn is_listed(&self, public_key: &str) -> bool {
         self.fixed.contains(public_key) || self.linked.read().await.contains(public_key)

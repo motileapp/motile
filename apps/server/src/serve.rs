@@ -401,6 +401,15 @@ impl Server {
                 copies.map(|(projects, threads)| Message::Copies { projects, threads }).map_err(Into::into)
             }
             Request::OpenCopy { origin, thread_id } => return open_copy(send, hub.clone(), origin, thread_id).await,
+            Request::DeleteCopy { origin, thread_id } => {
+                if self.access.own_key().as_deref() == Some(origin.as_str()) {
+                    Err(anyhow::anyhow!("That thread is this server's own."))
+                } else {
+                    let hub = hub.clone();
+                    let deleted = tokio::task::spawn_blocking(move || hub.store().delete_copy(&origin, &thread_id));
+                    deleted.await?.map(|_| Message::Ok)
+                }
+            }
             Request::LinkPullRequest { thread_id, number } => {
                 hub.link_pull_request(&thread_id, number).await.map(|_| Message::Ok)
             }

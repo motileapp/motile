@@ -767,9 +767,7 @@ impl Store {
 
     /// Hides the thread at once, and deletes it on its server once the offer to undo it goes.
     pub fn delete(&mut self, thread_id: &str, cx: &mut Context<Self>) {
-        let Some(thread) = self.threads.get(thread_id).filter(|thread| !self.on_removed_server(thread)).cloned() else {
-            return;
-        };
+        let Some(thread) = self.threads.get(thread_id).cloned() else { return };
         if self.deletions.contains_key(thread_id) {
             return;
         }
@@ -793,9 +791,7 @@ impl Store {
             .deletions
             .iter()
             .filter(|(id, server_id)| {
-                !offered.contains(id)
-                    && !self.sending_deletions.contains(*id)
-                    && self.server(Some(server_id.as_str())).is_some_and(Server::connected)
+                !offered.contains(id) && !self.sending_deletions.contains(*id) && self.deletes_now(server_id)
             })
             .map(|(id, server_id)| (id.clone(), server_id.clone()))
             .collect();
@@ -809,6 +805,15 @@ impl Store {
                 }
             });
         }
+    }
+
+    /// Whether a deletion on the server can go now: it is connected, or for a removed server's
+    /// thread, one that keeps a copy of it may be.
+    fn deletes_now(&self, server_id: &str) -> bool {
+        if self.is_removed(server_id) {
+            return self.live_servers().any(Server::connected);
+        }
+        self.server(Some(server_id)).is_some_and(Server::connected)
     }
 
     fn offered_deletions(&self) -> Vec<String> {

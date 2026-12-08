@@ -673,6 +673,16 @@ impl Link {
         }
     }
 
+    /// Asks as `request` does, but takes an answer that hasn't come `within` as lost on the way,
+    /// for a request that can safely be asked again.
+    pub async fn request_within(&self, request: &Request, within: Duration) -> anyhow::Result<Message> {
+        let Ok(answer) = tokio::time::timeout(within, self.request(request)).await else {
+            tracing::warn!(server = self.server_id, "a request got no answer within {}s", within.as_secs());
+            return Err(lost(format!("no answer within {}s", within.as_secs())));
+        };
+        answer
+    }
+
     /// Has the server install the latest release, telling `progress` how far the download is
     /// and `waiting` once it waits for its agents to finish before it restarts.
     pub async fn update(
@@ -928,6 +938,79 @@ mod tests {
         let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
         let address = format!("{}@127.0.0.1:{port}", endpoint.id()).parse().unwrap();
         (endpoint, address)
+    }
+
+    /// A server that sends its threads and answers every check, but never answers anything else,
+    /// as one whose answer to a request got lost does.
+    async fn server_that_loses_an_answer() -> (Endpoint, ServerAddr) {
+        let endpoint =
+            Endpoint::builder(iroh::endpoint::presets::Minimal).alpns(vec![ALPN.to_vec()]).bind().await.unwrap();
+        let accepting = endpoint.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = accepting.accept().await {
+                let Ok(connection) = incoming.await else { continue };
+                tokio::spawn(async move {
+                    let mut unanswered = Vec::new();
+                    while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                        let Ok(Some(request)) = motile_protocol::frame::read_frame::<_, Request>(&mut recv).await
+                        else {
+                            continue;
+                        };
+                        let answer = match request {
+                            Request::Subscribe => {
+                                let server = serde_json::json!({
+                                    "version": "1.0.0", "protocol": PING_PROTOCOL, "hostname": "studio", "home": "/",
+                                    "agents": [], "models": [],
+                                });
+                                let server = serde_json::from_value(server).unwrap();
+                                Message::Welcome { server, threads: Vec::new(), projects: Vec::new() }
+                            }
+                            Request::Ping => Message::Pong,
+                            _ => {
+                                unanswered.push((send, recv));
+                                continue;
+                            }
+                        };
+                        motile_protocol::frame::write_frame(&mut send, &answer).await.unwrap();
+                        unanswered.push((send, recv));
+                    }
+                });
+            }
+        });
+        let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+        let address = format!("{}@127.0.0.1:{port}", endpoint.id()).parse().unwrap();
+        (endpoint, address)
+    }
+
+    #[tokio::test]
+    async fn a_message_whose_answer_never_comes_is_given_up_to_be_sent_again() {
+        let (_server, address) = server_that_loses_an_answer().await;
+        let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
+        let (events, _heard) = mpsc::unbounded_channel();
+        let link = Link::connect(endpoint, address, Away::new(), events, false);
+        while link.status().state != State::Connected {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let within = Duration::from_secs(12);
+        let message = Request::Send {
+            thread_id: Some("t".to_string()),
+            new_thread: None,
+            text: "hi".to_string(),
+            attachments: Vec::new(),
+            now: false,
+            context: None,
+            message_id: Some("m".to_string()),
+            side_chats: Vec::new(),
+        };
+        let sent = link.request_within(&message, within);
+        let failed =
+            tokio::time::timeout(within + Duration::from_secs(5), sent).await.expect("the message waited forever");
+
+        let error = failed.unwrap_err().to_string();
+        assert!(offline(&error), "{error}");
+        assert_eq!(link.status().state, State::Connected);
+        link.shutdown();
     }
 
     #[tokio::test]
