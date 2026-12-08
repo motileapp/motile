@@ -39,7 +39,7 @@ final class ShortcutMonitor {
         monitors = [keys, flags, up].compactMap { $0 }
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.held([])
-            self?.letGo(code: nil, flags: [])
+            self?.letGo(code: nil, flags: [], focusLost: true)
         }
     }
 
@@ -84,10 +84,10 @@ final class ShortcutMonitor {
     }
 
     /// Tells dictation its shortcut was let go: its key came up, or one of its modifiers did.
-    private func letGo(code: UInt16?, flags: NSEvent.ModifierFlags) {
+    private func letGo(code: UInt16?, flags: NSEvent.ModifierFlags, focusLost: Bool = false) {
         guard let keys = dictationKeys, code == keys.code || !flags.isSuperset(of: keys.flags) else { return }
         dictationKeys = nil
-        store?.dictation.shortcutReleased()
+        store?.dictation.shortcutReleased(focusLost: focusLost)
     }
 
     private func held(_ flags: NSEvent.ModifierFlags) {

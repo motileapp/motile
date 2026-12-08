@@ -191,6 +191,9 @@ impl Store {
         if !self.voice.offered() {
             return false;
         }
+        if self.dictation.held.is_some() {
+            return true;
+        }
         if self.dictation.busy() {
             self.stop_dictation(sends, cx);
             return true;
@@ -245,7 +248,8 @@ impl Store {
             return;
         }
         self.dictation.held = None;
-        if self.voice.settings.shortcut_mode == ShortcutMode::Hold || pressed.elapsed() >= HOLD {
+        let held = self.dictation.hold.is_some() && self.dictation.mic_down.is_none();
+        if self.voice.settings.shortcut_mode == ShortcutMode::Hold || held || pressed.elapsed() >= HOLD {
             self.stop_dictation(sends, cx);
         }
     }

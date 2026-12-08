@@ -13,8 +13,9 @@ enum DictationKeyRelease {
               let keyboard = GCKeyboard.coalesced?.keyboardInput, keyboard.button(forKeyCode: code)?.isPressed == true else { return }
         store.dictation.shortcutHeld()
         watching = Task { @MainActor in
-            while !Task.isCancelled, keyboard.button(forKeyCode: code)?.isPressed == true {
+            while !Task.isCancelled {
                 if keyboard.button(forKeyCode: .escape)?.isPressed == true, store.dictation.shortcutCancelled() { return }
+                guard keyboard.button(forKeyCode: code)?.isPressed == true else { break }
                 try? await Task.sleep(for: .milliseconds(30))
             }
             guard !Task.isCancelled else { return }

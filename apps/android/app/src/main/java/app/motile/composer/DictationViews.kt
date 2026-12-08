@@ -163,7 +163,9 @@ private fun Modifier.holding(dictation: DictationModel, scope: ComposerScope, co
             try {
                 while (true) {
                     val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    val cancelled = change.isConsumed
                     change.consume()
+                    if (cancelled) break
                     val box = composer.coordinates?.takeIf { it.isAttached }
                     val button = mine.coordinates?.takeIf { it.isAttached }
                     if (box != null && button != null) {

@@ -39,8 +39,8 @@ struct ComposerMicButton: View {
                 .highPriorityGesture(holding)
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ComposerView.space)).minY } action: { rowTop = $0 }
                 .onChange(of: touching) {
-                    guard !touching else { return }
-                    DispatchQueue.main.async { dictation.micReleased(cancelled: true) }
+                    let touching = touching
+                    DispatchQueue.main.async { touching ? dictation.micDrawnHeld() : dictation.micReleased(cancelled: true) }
                 }
                 #if os(iOS)
                 .sensoryFeedback(.selection, trigger: dictation.hold) { _, now in now != nil }

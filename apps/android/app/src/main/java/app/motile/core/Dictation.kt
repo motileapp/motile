@@ -520,6 +520,7 @@ class DictationModel {
         shortcutDown = if (settings.shortcut == DictationShortcut.Toggle) null else SystemClock.elapsedRealtime()
         shortcutSends = sends
         pressed(scope)
+        if (phase != Phase.Recording) shortcutDown = null
     }
 
     /** The shortcut is held past a tap, and records until it is let go. */
@@ -549,7 +550,7 @@ class DictationModel {
     fun shortcutReleased() {
         val down = shortcutDown ?: return
         shortcutDown = null
-        if (!settings.shortcut.stopsOnRelease(SystemClock.elapsedRealtime() - down)) return
+        if (hold == null && !settings.shortcut.stopsOnRelease(SystemClock.elapsedRealtime() - down)) return
         if (asking != null) letGoEarly = true
         stop(send = shortcutSends)
     }
@@ -732,6 +733,7 @@ class DictationModel {
         run += 1
         hold = null
         micDown = null
+        shortcutDown = null
         phase = null
         scope = null
         key = null

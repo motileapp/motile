@@ -65,6 +65,8 @@ final class DictationRecorder {
             if lock.withLock({ generation == mine }) {
                 do {
                     try listen(microphones, generation: mine, level: level, lost: lost)
+                } catch is CancellationError {
+                    close()
                 } catch {
                     close()
                     failure = error
@@ -128,6 +130,7 @@ final class DictationRecorder {
             try tap(engine, generation: mine, level: level)
         } catch {
             close()
+            guard !(error is CancellationError) else { return }
             DispatchQueue.main.async { lost(error) }
         }
     }
@@ -149,6 +152,7 @@ final class DictationRecorder {
         let format = Self.format
         var converter: AVAudioConverter?
         input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+            guard buffer.format.sampleRate > 0 else { return }
             if converter?.inputFormat != buffer.format { converter = AVAudioConverter(from: buffer.format, to: format) }
             let frames = AVAudioFrameCount(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate) + 1
             guard let self, let converter, let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
@@ -412,7 +416,7 @@ enum VoiceMicrophones {
         try session.setActive(true)
         let inputs = session.availableInputs ?? []
         let port = ranked.compactMap(VoiceMicrophone.init).lazy.compactMap { kind in inputs.first { Self.kind(of: $0.portType) == kind } }.first
-        try session.setPreferredInput(port)
+        try? session.setPreferredInput(port)
         let deadline = Date().addingTimeInterval(DictationRecorder.settling)
         while Date() < deadline, recording() {
             let current = session.currentRoute.inputs
