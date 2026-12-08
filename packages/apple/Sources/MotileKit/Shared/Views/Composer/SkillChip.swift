@@ -40,11 +40,9 @@ enum SkillChip {
 
     static let font = PlatformFont.ui(.sm, weight: .regular)
     static let symbol = Kind.skill.symbol
-    /// Smaller than the icon for its text, to keep clear of the box's edges, which hug the text.
-    static let symbolSize = IconSize.sm
     static let padding: CGFloat = 5
-    /// The room before the symbol, less than the padding: the symbol's drawing leaves room of its own.
-    static let symbolInset: CGFloat = 3
+    /// How far the icon's square stands from the box's left, top and bottom alike.
+    static let iconInset: CGFloat = 3
     static let gap: CGFloat = 4
     /// The room between the chip and the text on either side.
     static let margin: CGFloat = 1
@@ -55,10 +53,15 @@ enum SkillChip {
     private static let commandWashes = [Theme.thinned(Theme.process, .colorTint), Theme.thinned(Theme.process, .colorTintChart)]
     private static let commandEdges = [Theme.thinned(Theme.process, .colorTintChart), Theme.thinned(Theme.process, .colorTintChartStronger)]
 
-    static var symbolSide: CGFloat { PlatformImage.symbolSide(symbolSize) }
+    /// The side of the icon's square in a box `height` tall, which leaves it `iconInset` from the box's left, top and bottom.
+    static func iconSide(in height: CGFloat) -> CGFloat {
+        height - iconInset * 2
+    }
 
-    /// The room before the name: the symbol, the room before it and the gap after it.
-    static var lead: CGFloat { symbolInset + symbolSide + gap }
+    /// The room before the name in a box `height` tall: the icon, the room before it and the gap after it.
+    static func lead(in height: CGFloat) -> CGFloat {
+        iconInset + iconSide(in: height) + gap
+    }
 
     /// How tall the chip is beside text of `font`: from its ascender to its descender, as inline
     /// code's box is, so that it never rises above its line, where the first line's is cut off.
@@ -70,8 +73,7 @@ enum SkillChip {
     /// view whose y grows downwards.
     static func box(from left: CGFloat, to right: CGFloat, baseline: CGFloat, beside font: PlatformFont) -> CGRect {
         let top = (baseline - font.ascender).rounded()
-        let bottom = (baseline - font.descender).rounded()
-        return CGRect(x: left + margin, y: top, width: right - left - margin * 2, height: bottom - top)
+        return CGRect(x: left + margin, y: top, width: right - left - margin * 2, height: height(beside: font))
     }
 
     /// The chip's box, its edge and its symbol in `rect`, in a view whose y grows downwards. A
@@ -82,8 +84,8 @@ enum SkillChip {
         RoundedBox.fill(box, radius: radius)
         kind.edge(lit: lit).drawn.setStroke()
         RoundedBox.stroke(box, radius: radius)
-        let side = symbolSide
-        let place = CGRect(x: rect.minX + symbolInset, y: (rect.midY - side / 2).rounded(), width: side, height: side)
+        let side = iconSide(in: rect.height)
+        let place = CGRect(x: rect.minX + iconInset, y: rect.minY + iconInset, width: side, height: side)
         let icon = kind == .thread ? thread.flatMap(threadIcon) : nil
         switch icon {
         case .picture(let image): drawPicture(image, in: place)
@@ -117,13 +119,14 @@ enum SkillChip {
         drawBox(in: box, kind: kind, thread: thread)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: kind.color.drawn]
         let lineHeight = font.ascender - font.descender
-        let origin = CGPoint(x: box.minX + lead, y: (box.midY - lineHeight / 2).rounded())
+        let origin = CGPoint(x: box.minX + lead(in: box.height), y: (box.midY - lineHeight / 2).rounded())
         (label as NSString).draw(at: origin, withAttributes: attributes)
     }
 
     static func size(_ label: String, beside text: PlatformFont) -> CGSize {
         let width = (label as NSString).size(withAttributes: [.font: font]).width
-        return CGSize(width: ceil(lead + width + padding + margin * 2), height: height(beside: text))
+        let height = height(beside: text)
+        return CGSize(width: ceil(lead(in: height) + width + padding + margin * 2), height: height)
     }
 
     /// A message's text with its skills' `$name`s and its threads' links as chips, which the
@@ -160,10 +163,12 @@ enum SkillChip {
         return attributes
     }
 
-    /// Room for the symbol on the chip's first character, which keeps the text's font so that a line
-    /// of chips alone is as tall as their boxes, and for the padding after its last.
+    /// Room for the icon on the chip's first character, which keeps the text's font so that a line
+    /// of chips alone is as tall as their boxes, and for the padding after its last. The box is as
+    /// tall as beside the message's font, which the transcript draws it beside.
     private static func makeRoom(in text: NSMutableAttributedString, range: NSRange, beside textFont: PlatformFont) {
         let space = ("\u{00A0}" as NSString).size(withAttributes: [.font: textFont]).width
+        let lead = lead(in: height(beside: Typesetter.messageFont))
         text.addAttributes([.font: textFont, .kern: max(0, margin + lead - space)], range: NSRange(location: range.location, length: 1))
         text.addAttribute(.kern, value: padding + margin, range: NSRange(location: NSMaxRange(range) - 1, length: 1))
     }

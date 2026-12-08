@@ -16,7 +16,6 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -49,7 +48,7 @@ import kotlin.math.roundToInt
 object SkillChip {
     val symbol = Symbol.Box
     private val textSize = TextSize.Sm
-    /** Smaller than the icon for its text, to keep clear of the box's edges, which hug the text. */
+    /** The room the symbol's character keeps in the text, before the name. */
     private val symbolSize = IconSize.Sm
     val radius = Radius.xs
     /** Measures the system's font, which the text around a chip is in. */
@@ -89,30 +88,30 @@ object SkillChip {
         Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = ResourcesCompat.getFont(Platform.context, R.font.lucide) }
     }
 
-    /** The room before the chip's symbol, less than the padding: its drawing leaves room of its own. */
-    private const val symbolInset = 3f
+    /** How far the icon's square stands from the box's left, top and bottom alike. */
+    private const val iconInset = 3f
 
     /**
-     * The style of the room before the chip's symbol, its first character: a narrow space, spaced to
-     * [symbolInset] wide. A letter's spacing falls half before it and half after, inside the chip's box.
+     * The style of the room before the chip's icon, its first character: a narrow space, spaced to
+     * [iconInset] wide. A letter's spacing falls half before it and half after, inside the chip's box.
      */
     val leadStyle: SpanStyle by lazy {
         val narrow = Paint().apply { textSize = 100f }.measureText(narrowSpace.toString()) / 100f
-        SpanStyle(letterSpacing = (symbolInset / textSize.fontSize.value - narrow).em)
+        SpanStyle(letterSpacing = (iconInset / textSize.fontSize.value - narrow).em)
     }
 
     /** The style of what the chip shows, and of its symbol, the second character of it. */
     fun styles(palette: Palette, kind: ChipKind = ChipKind.Skill): Pair<SpanStyle, SpanStyle> {
         val text = SpanStyle(color = palette.chipColor(kind), fontSize = textSize.fontSize, fontWeight = FontWeight.Normal)
-        val mark = SpanStyle(fontFamily = lucide, fontSize = symbolSide(symbolSize).value.sp, baselineShift = BaselineShift(-0.12f))
-        // A thread's symbol only keeps the room for its project's icon, which its box draws.
-        return text to if (kind == ChipKind.Thread) mark.copy(color = Color.Transparent) else mark
+        // The symbol's character only keeps the room for the icon, which the box draws.
+        val mark = SpanStyle(fontFamily = lucide, fontSize = symbolSide(symbolSize).value.sp, color = Color.Transparent)
+        return text to mark
     }
 
     /**
      * Draws the chip's box behind what it shows, from `start` to `end` of the shown text, on each line it lies on: from the
-     * ascent of the text's font to its descent, as inline code's box is, so that the symbol has room above and below it. A
-     * thread's, by its id, has its project's icon drawn in its symbol's place.
+     * ascent of the text's font to its descent, as inline code's box is, with its icon in a square [iconInset] from its left,
+     * top and bottom. A thread's, by its id, has its project's icon.
      */
     fun DrawScope.drawBox(
         layout: TextLayoutResult, start: Int, end: Int, scrolled: Float, palette: Palette, dark: Boolean,
@@ -138,21 +137,22 @@ object SkillChip {
             val size = Size(right - left - half * 2, bottom - top - half * 2)
             drawRoundRect(wash, origin, size, corner)
             drawRoundRect(edge, origin, size, corner, style = Stroke(1.dp.toPx()))
-            if (line == firstLine && thread != null && start + 1 < end) {
-                drawThreadIcon(threadIcon(thread), layout.getBoundingBox(start + 1).center.x, (top + bottom) / 2, palette.chipColor(kind))
+            if (line == firstLine && start + 1 < end) {
+                val inset = iconInset.dp.toPx()
+                val icon = thread?.let(threadIcon) ?: ThreadIcon(symbol(kind))
+                drawIcon(icon, Offset(left + inset, top + inset), bottom - top - inset * 2, palette.chipColor(kind))
             }
         }
     }
 
-    /** The project's icon file in its own colours, or until it is read the project's symbol in the chip's colour, centred on `x`, `y`. */
-    private fun DrawScope.drawThreadIcon(icon: ThreadIcon, x: Float, y: Float, color: Color) {
-        val side = symbolSide(symbolSize).toPx()
+    /** The icon file in its own colours, or until it is read the symbol in the chip's colour, in the square of `side` at `origin`. */
+    private fun DrawScope.drawIcon(icon: ThreadIcon, origin: Offset, side: Float, color: Color) {
         // Read here, so that the chip is drawn again once the file is read.
         ImageFiles.loads
         val image = ImageFiles.cached(icon.path)
         if (image != null) {
-            val origin = IntOffset((x - side / 2).roundToInt(), (y - side / 2).roundToInt())
-            return drawImage(image, dstOffset = origin, dstSize = IntSize(side.roundToInt(), side.roundToInt()), filterQuality = FilterQuality.High)
+            val at = IntOffset(origin.x.roundToInt(), origin.y.roundToInt())
+            return drawImage(image, dstOffset = at, dstSize = IntSize(side.roundToInt(), side.roundToInt()), filterQuality = FilterQuality.High)
         }
         icon.path?.takeIf { warmed.add(it) }?.let { ImageFiles.warm(listOf(it)) }
         val character = icon.symbol.character ?: return
@@ -162,6 +162,7 @@ object SkillChip {
         }
         val width = paint.measureText(character)
         val metrics = paint.fontMetrics
+        val (x, y) = origin.x + side / 2 to origin.y + side / 2
         drawIntoCanvas { it.nativeCanvas.drawText(character, x - width / 2, y - (metrics.ascent + metrics.descent) / 2, paint) }
     }
 }
