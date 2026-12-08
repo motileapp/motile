@@ -609,6 +609,7 @@ internal fun ProjectSettingsPage(projectID: String) {
     var removal by remember { mutableStateOf<Removal?>(null) }
     val project = store.projects.firstOrNull { it.id == projectID }
     LaunchedEffect(project == null) { if (project == null) navigator.pop() }
+    LaunchedEffect(project?.id) { project?.let(store.dictation::readWords) }
     SettingsScreen(project?.name ?: "Project") {
         SettingsList {
             if (project == null) return@SettingsList
@@ -632,6 +633,12 @@ internal fun ProjectSettingsPage(projectID: String) {
                     SettingsLink({ navigator.push(SettingsRoute.WorktreeSetup(project.id)) }) {
                         RowText("Worktree Setup", Modifier.weight(1f), maxLines = 1)
                         RowText(if (project.setup == null) "None" else "Script", color = LocalPalette.current.mutedForeground)
+                    }
+                }
+                row {
+                    SettingsLink({ navigator.push(SettingsRoute.VoiceWords(project.id)) }) {
+                        RowText("Dictation Dictionary", Modifier.weight(1f), maxLines = 1)
+                        RowText("${store.dictation.words(project).size}", color = LocalPalette.current.mutedForeground)
                     }
                 }
             }

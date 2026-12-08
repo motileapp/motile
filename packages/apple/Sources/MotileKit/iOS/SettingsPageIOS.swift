@@ -825,6 +825,11 @@ private struct ProjectSettingsPage: View {
                             LabeledContent("Worktree Setup", value: project.setup == nil ? "None" : "Script")
                         }
                     }
+                    NavigationLink {
+                        VoiceWordsPage(project: project).glassBackButton()
+                    } label: {
+                        LabeledContent("Dictation Dictionary", value: "\(store.dictation.words(of: project).count)")
+                    }
                 }
                 Section {
                     Button("Remove Project", role: .destructive) { removal = .project(project) }
@@ -834,6 +839,10 @@ private struct ProjectSettingsPage: View {
         }
         .navigationTitle(store.projects.first { $0.id == projectID }?.name ?? "Project")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: projectID) {
+            guard let project = store.projects.first(where: { $0.id == projectID }) else { return }
+            store.loadProjectVoiceWords(of: project)
+        }
         .confirmsRemoval($removal)
         .onChange(of: store.projects.contains { $0.id == projectID }) { _, kept in
             guard !kept else { return }

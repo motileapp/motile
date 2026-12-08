@@ -284,10 +284,10 @@ struct AgentAccountSheet: View {
             if isNew && installed.count > 1 {
                 Segmented(installed.map { ($0.name, $0) }, selection: $account.agent)
             }
-            field("Name") {
+            FormField("Name") {
                 InputField("Personal", text: $account.name)
             }
-            field("Folder", caption: folderCaption) {
+            FormField("Folder", caption: folderCaption) {
                 InputField(account.usualFolder, text: $account.folder, monospaced: true)
             }
             if account.agent == .codex {
@@ -305,7 +305,7 @@ struct AgentAccountSheet: View {
                     Switch(isOn: $account.sharesSessions)
                 }
             }
-            field("Variables", caption: "Given to its agent: an API key or a router. A sensitive value stays on \(server.shortName) and is never shown again.") {
+            FormField("Variables", caption: "Given to its agent: an API key or a router. A sensitive value stays on \(server.shortName) and is never shown again.") {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach($variables) { $edited in
                         variableRow($edited)
@@ -322,9 +322,9 @@ struct AgentAccountSheet: View {
     /// How the account is signed in: on its server, with its folder.
     @ViewBuilder private var signInField: some View {
         if signsInHere {
-            field("Sign In", caption: signInCaption, failure: signIn.error) { signInSteps }
+            FormField("Sign In", caption: signInCaption, failure: signIn.error) { signInSteps }
         } else {
-            field("Sign In", caption: "Run it in a terminal on \(server.shortName). Who is signed in shows in the list once the agent says.") {
+            FormField("Sign In", caption: "Run it in a terminal on \(server.shortName). Who is signed in shows in the list once the agent says.") {
                 CommandBox(command: account.signInCommand)
             }
         }
@@ -352,24 +352,6 @@ struct AgentAccountSheet: View {
                 ActionButton(icon: .x, help: "Remove the variable", size: .small, margin: .beside(leading: 4)) {
                     variables.removeAll { $0.id == edited.wrappedValue.id }
                 }
-            }
-        }
-    }
-
-    private func field<Content: View>(
-        _ title: String, caption: String? = nil, failure: String? = nil, @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.ui(.xs, weight: .medium))
-                .padding(.horizontal, 4)
-            content()
-            if let caption = failure ?? caption {
-                Text(caption)
-                    .font(.ui(.xs))
-                    .foregroundStyle(failure == nil ? Color.themeMutedStrongerForeground : Color.themeDestructive)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
             }
         }
     }

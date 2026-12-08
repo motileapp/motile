@@ -102,14 +102,7 @@ struct VoiceSettingsPage: View {
                     NavigationLink {
                         VoiceWordsPage(project: nil).glassBackButton()
                     } label: {
-                        LabeledContent("Yours", value: "\(settings.words.count)")
-                    }
-                    if let project = dictation.openProject {
-                        NavigationLink {
-                            VoiceWordsPage(project: project).glassBackButton()
-                        } label: {
-                            LabeledContent(project.name, value: "\(dictation.words(of: project).count)")
-                        }
+                        LabeledContent("Words", value: "\(settings.words.count)")
                     }
                 } header: {
                     Text("Dictionary")
@@ -128,10 +121,6 @@ struct VoiceSettingsPage: View {
             }
         }
         .onAppear { dictation.readSystemStatus() }
-        .task(id: dictation.openProject?.id) {
-            guard let project = dictation.openProject else { return }
-            store.loadProjectVoiceWords(of: project)
-        }
         .onDisappear {
             dictation.microphoneTest.stop()
             dictation.endModelTest()
@@ -399,9 +388,9 @@ private struct VoiceModelsPage: View {
     }
 }
 
-/// The words of the user's dictionary or a project's, each with what dictation writes for it
-/// instead, and the way to add one.
-private struct VoiceWordsPage: View {
+/// The words of the user's dictionary or a project's, each with what dictation hears it as, and
+/// the way to add one.
+struct VoiceWordsPage: View {
     @Environment(AppStore.self) private var store
     let project: Project?
     @State private var term = ""
@@ -413,12 +402,21 @@ private struct VoiceWordsPage: View {
 
     var body: some View {
         SettingsList {
-            Section {
-                TextField("Term, as in Motile", text: $term)
+            Section("Correct Spelling") {
+                TextField(VoiceText.termPrompt, text: $term)
                     .autocorrectionDisabled()
-                TextField("What it writes instead, separated by commas", text: $aliases)
+            }
+            Section {
+                TextField(VoiceText.aliasesPrompt, text: $aliases)
                     .autocorrectionDisabled()
                     .onSubmit(add)
+            } header: {
+                Text("Heard As")
+            } footer: {
+                Text(project == nil ? VoiceText.wordExample : "\(VoiceText.wordExample) \(VoiceText.projectDictionaryCaption)")
+                    .foregroundStyle(Color.themeMutedForeground)
+            }
+            Section {
                 Button { add() } label: { SettingsActionLabel("Add a Word", symbol: .plus) }
                     .disabled(term.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -442,8 +440,12 @@ private struct VoiceWordsPage: View {
                 }
             }
         }
-        .navigationTitle(project?.name ?? "Your Words")
+        .navigationTitle(project == nil ? "Dictionary" : "Dictation Dictionary")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: project?.id) {
+            guard let project else { return }
+            store.loadProjectVoiceWords(of: project)
+        }
     }
 
     private func add() {

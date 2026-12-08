@@ -7,7 +7,13 @@ enum VoiceText {
     static let providersCaption = "Your servers send recordings to these with their own keys, and ask them not to keep the audio where they allow it."
     static let noCleanupServer = "No connected server can clean up right now."
     static let cleanupCaption = "Your server’s text model fixes punctuation, numbers and corrections you speak. It gets the text and your draft, never the audio."
-    static let dictionaryCaption = "Words dictation gets wrong: the term, and what it writes instead. Up to 100 in all; a project’s win over yours."
+    static let dictionaryCaption = "Words dictation gets wrong, spelled the way you want them. Each project has its own in Settings → Projects."
+    static let projectDictionaryCaption = "Used in this project’s threads, with yours. Where both have a word, this one wins."
+    static let termTitle = "Correct spelling"
+    static let termPrompt = "Motile"
+    static let aliasesTitle = "Heard as"
+    static let aliasesPrompt = "motel, mo tile"
+    static let wordExample = "Dictation writes Motile wherever it hears motel or mo tile."
     static let translate = "Writes what you say in English. Whisper and some cloud providers do."
     static let skipSilence = "A recording without speech inserts nothing."
     static let removeFillers = "Leaves out um, uh, hmm and the like."
@@ -51,7 +57,7 @@ enum VoiceText {
     }
 
     static func word(_ word: VoiceWord) -> String? {
-        word.aliases.isEmpty ? nil : word.aliases.joined(separator: ", ")
+        word.aliases.isEmpty ? nil : "Heard as " + word.aliases.joined(separator: ", ")
     }
 
     static func aliases(_ text: String) -> [String] {
@@ -118,12 +124,6 @@ extension DictationModel {
     /// The servers that forward recordings to cloud providers.
     var providerServers: [Server] {
         store?.servers.filter { !(providers[$0.id] ?? []).isEmpty } ?? []
-    }
-
-    /// The words the open project keeps, and the project.
-    var openProject: Project? {
-        guard let project = store?.composerProject, !project.noProject else { return nil }
-        return project
     }
 
     func words(of project: Project) -> [VoiceWord] {

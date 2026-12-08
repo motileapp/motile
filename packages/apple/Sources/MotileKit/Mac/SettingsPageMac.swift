@@ -9,6 +9,7 @@ struct SettingsPage: View {
     @AppStorage(AppStore.steersKey) private var steers = AppStore.steersByDefault
     @AppStorage(AppStore.managesNewThreadsKey) private var managesNewThreads = false
     @State private var setupProject: Project?
+    @State private var wordsProject: Project?
     @State private var editedAccount: EditedAccount?
     @State private var editedIcon: EditedServerIcon?
     @State private var removal: Removal?
@@ -58,6 +59,9 @@ struct SettingsPage: View {
         }
         .modal(item: $setupProject) { project in
             SetupSheet(project: project)
+        }
+        .modal(item: $wordsProject) { project in
+            ProjectWordsSheet(project: project)
         }
         .modal(item: $editedAccount) { edited in
             AgentAccountSheet(server: edited.server, account: edited.account, signsIn: edited.signsIn)
@@ -631,6 +635,7 @@ struct SettingsPage: View {
                         if (store.server(project.serverID)?.protocolVersion ?? 0) >= 6 {
                             MenuItem("Worktree Setup", symbol: .terminal) { setupProject = project }
                         }
+                        MenuItem("Dictation Dictionary", symbol: .mic) { wordsProject = project }
                         Divider()
                         MenuItem("Remove Project", symbol: .trash2, role: .destructive) { removal = .project(project) }
                     }

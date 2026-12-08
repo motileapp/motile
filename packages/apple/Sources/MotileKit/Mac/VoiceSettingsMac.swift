@@ -93,20 +93,12 @@ struct VoiceSettingsPage: View {
             .onDisappear { if cue != settings.correctionCue { store.setVoice(["correction_cue": cue]) } }
 
             SettingsGroup("voice-dictionary", "Dictionary", caption: VoiceText.dictionaryCaption) {
-                words("Yours", settings.words) { editedWord = EditedVoiceWord(project: nil, index: $0) }
-                if let project = dictation.openProject {
-                    ThemeDivider()
-                    words(project.name, dictation.words(of: project)) { editedWord = EditedVoiceWord(project: project, index: $0) }
-                }
+                VoiceWordRows(words: settings.words) { editedWord = EditedVoiceWord(project: nil, index: $0) }
             }
 
             dictationGroup(dictation)
         }
         .onAppear { dictation.readSystemStatus() }
-        .task(id: dictation.openProject?.id) {
-            guard let project = dictation.openProject else { return }
-            store.loadProjectVoiceWords(of: project)
-        }
         .onDisappear {
             dictation.microphoneTest.stop()
             dictation.endModelTest()
@@ -137,24 +129,6 @@ struct VoiceSettingsPage: View {
             }
             ActionButton(provider.configured ? "Change Key" : "Add Key", variant: .outline, size: .large) {
                 keyFor = VoiceKeyTarget(server: server.id, provider: provider.id, configured: provider.configured)
-            }
-        }
-    }
-
-    /// The words of one dictionary, and the way to add one.
-    @ViewBuilder private func words(_ title: String, _ words: [VoiceWord], edit: @escaping (Int?) -> Void) -> some View {
-        SettingsRow {
-            SettingsLabel(title, description: words.isEmpty ? "No words yet" : "\(words.count) \(words.count == 1 ? "word" : "words")")
-        } trailing: {
-            ActionButton("Add a Word", icon: .plus, variant: .outline, size: .large) { edit(nil) }
-        }
-        ForEach(Array(words.enumerated()), id: \.offset) { index, word in
-            ThemeDivider()
-            SettingsRow {
-                SettingsLabel(word.term, description: VoiceText.word(word))
-                    .padding(.leading, settingsInset)
-            } trailing: {
-                ActionButton("Edit", variant: .ghost, size: .large) { edit(index) }
             }
         }
     }
@@ -439,7 +413,65 @@ private struct VoiceKeySheet: View {
     }
 }
 
-/// A word and what dictation writes for it instead, added or changed in its dictionary.
+/// The words of one dictionary, each to edit, and the way to add one.
+struct VoiceWordRows: View {
+    let words: [VoiceWord]
+    let edit: (Int?) -> Void
+
+    var body: some View {
+        SettingsRow {
+            SettingsLabel("Words", description: words.isEmpty ? "No words yet" : "\(words.count) \(words.count == 1 ? "word" : "words")")
+        } trailing: {
+            ActionButton("Add a Word", icon: .plus, variant: .outline, size: .large) { edit(nil) }
+        }
+        ForEach(Array(words.enumerated()), id: \.offset) { index, word in
+            ThemeDivider()
+            SettingsRow {
+                SettingsLabel(word.term, description: VoiceText.word(word))
+                    .padding(.leading, settingsInset)
+            } trailing: {
+                ActionButton("Edit", variant: .ghost, size: .large) { edit(index) }
+            }
+        }
+    }
+}
+
+/// A project's dictionary, from its menu in Settings → Projects.
+struct ProjectWordsSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.closeModal) private var close
+    let project: Project
+    @State private var editedWord: EditedVoiceWord?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Dictation Dictionary for \(project.name)")
+                .font(.ui(.lg, weight: .semibold))
+            Text(VoiceText.projectDictionaryCaption)
+                .font(.ui(.xxs))
+                .foregroundStyle(Color.themeMutedForeground)
+                .fixedSize(horizontal: false, vertical: true)
+            FadingScroll(maxHeight: settingsListHeight) {
+                VStack(spacing: 0) {
+                    VoiceWordRows(words: store.dictation.words(of: project)) { editedWord = EditedVoiceWord(project: project, index: $0) }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+            .card()
+            HStack(spacing: 0) {
+                Spacer()
+                ActionButton("Done", variant: .primary) { close() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .task { store.loadProjectVoiceWords(of: project) }
+        .modal(item: $editedWord) { VoiceWordSheet(edited: $0) }
+    }
+}
+
+/// A word and what dictation hears it as, added or changed in its dictionary.
 private struct VoiceWordSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.closeModal) private var close
@@ -456,12 +488,13 @@ private struct VoiceWordSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text(edited.index == nil ? "Add a Word" : "Edit Word")
                 .font(.ui(.lg, weight: .semibold))
-            VStack(alignment: .leading, spacing: 6) {
-                InputField("Motile", text: $term, focus: $focused)
-                InputField("motel, mo tile", text: $aliases)
-                Text("What dictation writes instead, separated by commas.")
-                    .font(.ui(.xs))
-                    .foregroundStyle(Color.themeMutedForeground)
+            VStack(alignment: .leading, spacing: 14) {
+                FormField(VoiceText.termTitle) {
+                    InputField(VoiceText.termPrompt, text: $term, focus: $focused)
+                }
+                FormField(VoiceText.aliasesTitle, caption: VoiceText.wordExample) {
+                    InputField(VoiceText.aliasesPrompt, text: $aliases)
+                }
             }
             .onReturn(save)
             HStack(spacing: 0) {

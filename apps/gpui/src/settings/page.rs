@@ -24,7 +24,7 @@ use super::links::{LinksCanvas, server_target};
 use super::mcp_gateway::McpGatewayPage;
 use super::relay_sheet::RelaySheet;
 use super::server_icon_sheet::ServerIconSheet;
-use super::voice::VoicePage;
+use super::voice::{ProjectWordsSheet, VoicePage};
 use crate::format;
 use crate::models::{self, AGENTS, AgentAccountExt, Project, Server, agent_name, new_account};
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
@@ -142,6 +142,7 @@ pub struct SettingsPage {
     store: Entity<Store>,
     branch_editors: HashMap<String, Entity<BranchInstructions>>,
     setup: Option<Entity<SetupSheet>>,
+    project_words: Option<Entity<ProjectWordsSheet>>,
     account: Option<Entity<AccountSheet>>,
     backup: Option<Entity<BackupSheet>>,
     relay: Option<Entity<RelaySheet>>,
@@ -175,6 +176,7 @@ impl SettingsPage {
             store,
             branch_editors: HashMap::new(),
             setup: None,
+            project_words: None,
             account: None,
             backup: None,
             relay: None,
@@ -990,6 +992,7 @@ impl SettingsPage {
             let menu = more(("project-menu", index), format!("What to do with {}", project.name), move |_, _| {
                 let (store, icon_project) = (store.clone(), chosen.id.clone());
                 let (setup_page, setup_project) = (setup_page.clone(), chosen.clone());
+                let (words_page, words_project) = (setup_page.clone(), chosen.clone());
                 let remove = remove.clone();
                 Menu::new()
                     .symbol_item("Choose an Icon", "image", move |_, cx| {
@@ -1003,6 +1006,10 @@ impl SettingsPage {
                             let project = setup_project.clone();
                             let _ = setup_page.update(cx, |page, cx| page.open_setup(project, window, cx));
                         })
+                    })
+                    .symbol_item("Dictation Dictionary", "mic", move |window, cx| {
+                        let project = words_project.clone();
+                        let _ = words_page.update(cx, |page, cx| page.open_project_words(project, window, cx));
                     })
                     .separator()
                     .danger_symbol_item("Remove Project", "trash-2", move |window, cx| remove(window, cx))
@@ -1051,6 +1058,17 @@ impl SettingsPage {
     fn open_setup(&mut self, project: Project, window: &mut Window, cx: &mut Context<Self>) {
         let (store, page) = (self.store.clone(), cx.weak_entity());
         self.setup = Some(cx.new(|cx| SetupSheet::new(store, page, project, window, cx)));
+        cx.notify();
+    }
+
+    fn open_project_words(&mut self, project: Project, window: &mut Window, cx: &mut Context<Self>) {
+        let (store, page) = (self.store.clone(), cx.weak_entity());
+        self.project_words = Some(cx.new(|cx| ProjectWordsSheet::new(store, page, project, window, cx)));
+        cx.notify();
+    }
+
+    pub fn close_project_words(&mut self, cx: &mut Context<Self>) {
+        self.project_words = None;
         cx.notify();
     }
 
@@ -1336,6 +1354,13 @@ impl Render for SettingsPage {
         self.step_scrolling(window);
         let removal = self.removal_confirmation(window, cx);
         let setup = present_sheet("setup", self.setup.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
+        let project_words = present_sheet(
+            "project-words",
+            self.project_words.clone(),
+            |sheet, leaving| sheet.leaving = leaving,
+            window,
+            cx,
+        );
         let account =
             present_sheet("agent-account", self.account.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
         let backup = present_sheet("backup", self.backup.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
@@ -1370,6 +1395,7 @@ impl Render for SettingsPage {
             })
             .child(top_fade(c.background))
             .children(setup)
+            .children(project_words)
             .children(account)
             .children(backup)
             .children(relay)
