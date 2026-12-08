@@ -166,7 +166,7 @@ pub fn line_mark(mark: impl IntoElement) -> Div {
 
 /// A state as a dot in a ring of its colour's tint, the size of a symbol. Both are even, so that
 /// the dot sits in the ring's middle on whole points.
-pub fn state_ring(tint: Hsla, cx: &App) -> Div {
+fn state_ring(tint: Hsla, cx: &App) -> Div {
     let ring = colors(cx).at(tint, Opacity::ColorTintChartStronger);
     div()
         .size(px(12.))

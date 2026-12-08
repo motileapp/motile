@@ -341,6 +341,8 @@ fun PanelTabChip(tab: PanelTab, active: Boolean, lift: Lift?, movable: Boolean, 
     }
 }
 
+private val launcherTop = 20.dp
+
 /** What a blank tab shows: the tabs there are to open, in the order kept for them. A hold lifts a row to move it. */
 @Composable
 private fun PanelLauncher(target: PanelTarget) {
@@ -370,7 +372,7 @@ private fun PanelLauncher(target: PanelTarget) {
         keys.holds = false
         entry.action()
     }
-    Column(
+    LazyColumn(
         Modifier
             .fillMaxSize()
             .onEscape { keys.giveBack(store) }
@@ -381,25 +383,27 @@ private fun PanelLauncher(target: PanelTarget) {
             }
             .focusRequester(keys.requester)
             .focusTarget(),
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        state = list,
+        contentPadding = PaddingValues(top = launcherTop, bottom = panelEndRoom),
+        verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Open", size = TextSize.Sm, weight = FontWeight.SemiBold, color = LocalPalette.current.foreground)
-        LazyColumn(Modifier.width(250.dp), state = list) {
-            items(shown, key = { it.tab.id }) { entry ->
-                Box(Modifier.placed(this, reorder, entry.tab.id, fades = false)) {
-                    LauncherRow(
-                        entry, store.shortcuts.shown, keys.focused, { open(entry) }, reorder.lift(entry.tab.id),
-                        Modifier.reorders(
-                            entries.size > 1, entry.tab.id, reorder,
-                            keys = { shown.map { it.tab.id } },
-                            movable = { entries.map { it.tab.id }.toSet() },
-                            openMenu = {}, closeMenu = {},
-                            put = { index -> panel.moveLauncherRow(entry.tab, index, entries.map { it.tab }) },
-                            lift = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
-                        ),
-                    )
-                }
+        item(key = "launcher-title") {
+            Text("Open", Modifier.padding(bottom = 12.dp), size = TextSize.Sm, weight = FontWeight.SemiBold, color = LocalPalette.current.foreground)
+        }
+        items(shown, key = { it.tab.id }) { entry ->
+            Box(Modifier.width(250.dp).placed(this, reorder, entry.tab.id, fades = false)) {
+                LauncherRow(
+                    entry, store.shortcuts.shown, keys.focused, { open(entry) }, reorder.lift(entry.tab.id),
+                    Modifier.reorders(
+                        entries.size > 1, entry.tab.id, reorder,
+                        keys = { shown.map { it.tab.id } },
+                        movable = { entries.map { it.tab.id }.toSet() },
+                        openMenu = {}, closeMenu = {},
+                        put = { index -> panel.moveLauncherRow(entry.tab, index, entries.map { it.tab }) },
+                        lift = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                    ),
+                )
             }
         }
     }

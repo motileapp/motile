@@ -16,10 +16,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.core.Server
 import app.motile.core.Time
-import app.motile.sidebar.StateRing
+import app.motile.theme.IconSize
+import app.motile.platform.Symbol
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.platform.scaled
+import app.motile.ui.Icon
 import app.motile.ui.Text
 import app.motile.ui.lined
 
@@ -41,7 +43,7 @@ fun OfflineStrip(server: Server?) {
             .semantics { contentDescription = "$title. $detail" },
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.height(scaled(20f).dp), contentAlignment = Alignment.Center) { StateRing(palette.mutedForeground) }
+        Box(Modifier.height(scaled(20f).dp), contentAlignment = Alignment.Center) { Icon(Symbol.Power, IconSize.Sm, color = palette.mutedForeground) }
         Column {
             Text(title, style = Theme.ui(TextSize.Sm, FontWeight.Medium).lined(20f), color = palette.foreground)
             Text(detail, style = Theme.ui(TextSize.Sm).lined(20f), color = palette.mutedForeground)

@@ -30,7 +30,6 @@ pub use self::footer::SidebarFooter;
 use self::list::{Layout, RecycledList, place};
 use self::rows::{EMPTY_LINE_HEIGHT, LIST_DIVIDER, THREAD_ROW_HEIGHT, list_divider};
 use self::search::RESULT_ROW_HEIGHT;
-pub use self::shelves::state_ring;
 pub use self::stats::{mark_symbol, show_stats};
 pub use self::update_by_hand::UpdateByHandSheet;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};

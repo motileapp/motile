@@ -362,9 +362,11 @@ private struct PanelLauncher: View {
     private static let gap: CGFloat = 2
     /// The light a dragged row lies on, as its own light does.
     private static let light = ReorderLight(inset: EdgeInsets(top: gap / 2, leading: 0, bottom: gap / 2, trailing: 0))
+    private static let top: CGFloat = 20
     @Environment(AppStore.self) private var store
     let target: PanelTarget
     @State private var reorder = Reorder(.vertical)
+    @State private var height: CGFloat = 0
     /// It has the keyboard, as ⌘T gives it, so a row's letter opens the row.
     @FocusState private var focused: Bool
     @Environment(\.panelInView) private var inView
@@ -381,27 +383,33 @@ private struct PanelLauncher: View {
     var body: some View {
         let shown = store.rightPanel.launcher.filter(offered)
         let ids = shown.map(\.id)
-        VStack(spacing: 12) {
-            Text("Open")
-                .font(.ui(.sm, weight: .semibold))
-                .foregroundStyle(Color.themeForeground)
-            VStack(spacing: 0) {
-                ForEach(reorder.arranged(shown, by: \.id)) { tab in
-                    row(tab)
-                        .reorderable(tab.id, in: reorder)
+        ScrollView {
+            VStack(spacing: 12) {
+                Text("Open")
+                    .font(.ui(.sm, weight: .semibold))
+                    .foregroundStyle(Color.themeForeground)
+                VStack(spacing: 0) {
+                    ForEach(reorder.arranged(shown, by: \.id)) { tab in
+                        row(tab)
+                            .reorderable(tab.id, in: reorder)
+                    }
                 }
-            }
-            .reorderSpace(reorder, ids: ids, light: Self.light) { id, index in
-                guard let tab = shown.first(where: { $0.id == id }) else { return }
-                store.rightPanel.moveLauncherRow(tab, to: index, among: shown)
-            } copy: { id in
-                if let tab = shown.first(where: { $0.id == id }) {
-                    row(tab)
+                .reorderSpace(reorder, ids: ids, light: Self.light) { id, index in
+                    guard let tab = shown.first(where: { $0.id == id }) else { return }
+                    store.rightPanel.moveLauncherRow(tab, to: index, among: shown)
+                } copy: { id in
+                    if let tab = shown.first(where: { $0.id == id }) {
+                        row(tab)
+                    }
                 }
+                .frame(width: 250)
             }
-            .frame(width: 250)
+            .padding(.top, Self.top)
+            .padding(.bottom, panelEndRoom)
+            .frame(maxWidth: .infinity, minHeight: height)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .scrollBounceBehavior(.basedOnSize)
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
         .focusable()
         .focusEffectDisabled()
         .focused($focused)

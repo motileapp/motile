@@ -163,6 +163,7 @@ enum class Symbol(val character: String?) {
     Play("\uE13C"),
     Plug("\uE37F"),
     Plus("\uE13D"),
+    Power("\uE140"),
     RadioTower("\uE404"),
     Redo2("\uE2A0"),
     RefreshCw("\uE145"),

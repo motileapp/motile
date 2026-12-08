@@ -197,6 +197,9 @@ const LONG_PRESS: f64 = 0.5;
 pub const SNAP_GROW: f64 = 0.03;
 pub const DRAW_IN: f64 = 0.35;
 pub const FADE: f64 = 0.2;
+pub const RETRACT: f64 = 0.25;
+/// How far inside its card a line let go starts, past its rounded end.
+const RETRACT_INSIDE: f64 = 4.0;
 const STAGGER: f64 = 0.08;
 pub const TRAIL_FADE: f64 = 0.25;
 const TOAST_SECONDS: f64 = 5.0;
@@ -428,9 +431,10 @@ pub struct Fade {
     pub start: f64,
 }
 
+/// The lines let go away from a card, which draw back into it along their routes.
 pub struct Retract {
-    pub sources: Vec<String>,
-    pub end: Spring2,
+    pub routes: Vec<Route>,
+    pub start: f64,
 }
 
 pub struct KeyLink {
@@ -1313,14 +1317,11 @@ impl Canvas {
             if let Some(Gesture::Connect { end, .. } | Gesture::Reconnect { end, .. }) = &mut self.gesture {
                 end.step(seconds);
             }
-            if let Some(retract) = &mut self.retract {
-                retract.end.step(seconds);
-            }
-        }
-        if self.retract.as_ref().is_some_and(|retract| !retract.end.moving()) {
-            self.retract = None;
         }
         let now = self.time;
+        if self.retract.as_ref().is_some_and(|retract| now >= retract.start + RETRACT) {
+            self.retract = None;
+        }
         self.draws.retain(|draw| now < draw.start + DRAW_IN);
         self.fades.retain(|fade| now < fade.start + FADE);
         if self.trail.as_ref().is_some_and(|(_, start)| now >= start + TRAIL_FADE) {
@@ -1795,7 +1796,7 @@ impl Canvas {
             Gesture::Connect { sources, target: Some(Target { card, both: true, .. }), .. } => {
                 self.link(&sources, &card);
             }
-            Gesture::Connect { sources, end, .. } => self.retract_to(sources, end),
+            Gesture::Connect { sources, end, .. } => self.retract_to(&sources, end.value()),
             Gesture::Reconnect { dir, moved: false, .. } => {
                 self.selected.clear();
                 self.selected_link = Some(dir);
@@ -1815,10 +1816,22 @@ impl Canvas {
         }
     }
 
-    fn retract_to(&mut self, sources: Vec<String>, mut end: Spring2) {
-        let Some(card) = sources.first().and_then(|id| self.card(id)) else { return };
-        end.to(geometry::border_point(&card.shape(0.0), end.value()));
-        self.retract = Some(Retract { sources, end });
+    /// Each line starts a little inside its card, so that its rounded end goes behind the card too.
+    fn retract_to(&mut self, sources: &[String], end: Point) {
+        let routes: Vec<Route> = sources
+            .iter()
+            .filter_map(|id| self.card(id))
+            .filter_map(|card| self.route_to_point(card, end))
+            .map(|mut route| {
+                let way = (route.points[1] - route.points[0]).normalize();
+                route.points[0] -= way * RETRACT_INSIDE;
+                route
+            })
+            .collect();
+        if routes.is_empty() {
+            return;
+        }
+        self.retract = Some(Retract { routes, start: self.time });
     }
 
     /// The `input` end (or output end) of `dir` dropped on `target`, or on the background.
@@ -1855,7 +1868,7 @@ impl Canvas {
                     self.record(before);
                 }
             }
-            Some(Gesture::Connect { sources, end, .. }) => self.retract_to(sources, end),
+            Some(Gesture::Connect { sources, end, .. }) => self.retract_to(&sources, end.value()),
             _ => {}
         }
         self.settle_lights();
