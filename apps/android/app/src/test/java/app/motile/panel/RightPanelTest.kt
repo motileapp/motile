@@ -46,14 +46,6 @@ class RightPanelTest {
     }
 
     @Test
-    fun eachLauncherRowHasItsOwnLetterAndOtherTabsHaveNone() {
-        assertEquals("asftdplwirmc", LauncherOrder.default.mapNotNull { it.launcherKey }.joinToString(""))
-        assertEquals(null, PanelTab.SideChat("thread").launcherKey)
-        assertEquals(null, PanelTab.Terminal("t1").launcherKey)
-        assertEquals(null, PanelTab.Blank(0).launcherKey)
-    }
-
-    @Test
     fun aLauncherRowMovesAmongTheShownOnesAndTheHiddenOnesKeepTheirPlaces() {
         val order = LauncherOrder.default
         val shown = listOf(Agents, Files, Diff, PullRequest, Ricrac)
@@ -89,38 +81,10 @@ class RightPanelTest {
     }
 
     @Test
-    fun aSideChatTabIsKeptByItsThreadAndComesBackAsItWas() {
-        val tab = PanelTab.SideChat("s1")
-        val tabs = PanelTabs(tabs = listOf(a, tab), active = tab)
-        val kept = jsonOf(tabs.json) as JsonObject
-        assertEquals(tabs, PanelTabs.of(kept))
-        assertEquals("side_chat:s1", tab.id)
-    }
-
-    @Test
-    fun anActionRunTabIsKeptByItsRunAndComesBackWithItsTitle() {
+    fun everyKindOfTabIsKeptAndComesBackAsItWas() {
         val run = PanelTab.ActionRun(951, "Release #951")
-        val tabs = PanelTabs(tabs = listOf(Actions, run), active = run)
+        val tabs = PanelTabs(tabs = listOf(a, PanelTab.SideChat("s1"), Actions, run, Screen, PanelTab.Terminal("t1"), terminal), active = run)
         assertEquals(tabs, PanelTabs.of(jsonOf(tabs.json) as JsonObject))
-        assertEquals("action_run:951", run.id)
-        assertEquals("Release #951", run.title)
-    }
-
-    @Test
-    fun theScreenTabIsKeptAndComesBackAsItWas() {
-        val tabs = PanelTabs(tabs = listOf(a, Screen), active = Screen)
-        assertEquals(tabs, PanelTabs.of(jsonOf(tabs.json) as JsonObject))
-        assertEquals("screen", Screen.id)
-        assertEquals("Screen", Screen.title)
-    }
-
-    @Test
-    fun aTerminalTabIsKeptByItsTerminalAndComesBackAsItWas() {
-        val tab = PanelTab.Terminal("t1")
-        val tabs = PanelTabs(tabs = listOf(a, tab), active = tab)
-        assertEquals(tabs, PanelTabs.of(jsonOf(tabs.json) as JsonObject))
-        assertEquals("terminal:t1", tab.id)
-        assertEquals("terminal", terminal.id)
     }
 
     @Test

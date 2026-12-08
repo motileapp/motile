@@ -23,9 +23,6 @@ class SideChats {
     var focusing by mutableStateOf<String?>(null)
     /** The settings of the shown side chat while it waits for its first message, by its id. */
     private var draftSettings by mutableStateOf<Pair<String, ThreadInfo>?>(null)
-    /** The side chats each thread's next message points its agent at, by thread. */
-    var added by mutableStateOf(mapOf<String, List<String>>())
-        private set
 
     fun focus(id: String? = transcript.threadID) {
         focusing = id
@@ -124,12 +121,6 @@ class SideChats {
         store.setText("", id)
     }
 
-    /** The side chat is gone, from its thread's composer too. */
-    fun forget(id: String) {
-        if (added.values.none { id in it }) return
-        added = added.mapValues { (_, ids) -> ids - id }.filterValues { it.isNotEmpty() }
-    }
-
     // Writing
 
     /** Whether the shown side chat's agent waits with the tool call. */
@@ -164,27 +155,13 @@ class SideChats {
 
     // Adding to the thread's chat
 
-    /** Puts the side chat in its thread's composer, which points the next message's agent at it. */
+    /** Writes the side chat's link at the end of its thread's draft, which points the next message's agent at it. */
     fun addToChat(id: String, parentID: String) {
-        val ids = added[parentID].orEmpty()
-        if (id !in ids) added = added + (parentID to ids + id)
-    }
-
-    fun removeFromChat(id: String, parentID: String) {
-        val ids = added[parentID].orEmpty() - id
-        added = if (ids.isEmpty()) added - parentID else added + (parentID to ids)
-    }
-
-    /** The side chats the thread's message points its agent at, which leave its composer with it. */
-    fun take(parentID: String): List<String> {
-        val ids = added[parentID].orEmpty()
-        added = added - parentID
-        return ids
-    }
-
-    /** Side chats of a message that wasn't sent go back to its thread's composer. */
-    fun putBack(ids: List<String>, parentID: String) {
-        for (id in ids) if (store.anyThread(id) != null) addToChat(id, parentID)
+        val sideChat = store.anyThread(id) ?: return
+        val link = ThreadLink(sideChat.serverID, id).markdown(sideChat.title)
+        val written = store.written(parentID)
+        val space = if (written.isEmpty() || written.last().isWhitespace()) "" else " "
+        store.setText("$written$space$link ", parentID)
     }
 
     companion object {

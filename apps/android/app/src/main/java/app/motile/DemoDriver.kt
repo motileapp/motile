@@ -51,6 +51,10 @@ import java.util.concurrent.Executors
  *     child                             opens the first agent's thread that waits for the user
  *     parent                            goes back from an agent to the thread that started it
  *     group                             opens or closes the first row of agents started together
+ *     dialog                            opens the server's screen on the open thread's dialog
+ *     dismiss                           dismisses the dialogs open on the open thread's server's screen
+ *     click <x> <y>                     clicks the server's screen there, in parts of its width and height
+ *     note                              opens or closes the last line of the server's in the transcript
  *     file <path>                       opens a file in the panel
  *     stats <server>                    opens the sheet of what the server with that short name does
  *     update by hand                    fails the first server's update as one that can't install it itself
@@ -271,6 +275,26 @@ object DemoDriver {
                 "max" -> store.rightPanel.toggleMaximized()
                 "open" -> store.rightPanel.isOpen = true
                 else -> store.rightPanel.isOpen = false
+            }
+            "dialog" -> {
+                val thread = store.selectedThread ?: return
+                val dialog = thread.dialogs.firstOrNull() ?: return
+                store.openScreen(dialog, thread)
+            }
+            "dismiss" -> store.selectedThread?.let(store::dismissDialogs)
+            "click" -> {
+                // A click on the screen at parts of its width and height: "click 0.6 0.56".
+                val place = rest.split(" ").mapNotNull { it.toDoubleOrNull() }
+                val serverID = store.panelTarget?.serverID ?: return
+                if (place.size != 2) return
+                for (buttons in listOf(1, 0)) {
+                    store.screen.input(serverID, mapOf("type" to "pointer", "x" to place[0], "y" to place[1], "buttons" to buttons))
+                }
+            }
+            "note" -> {
+                val threadID = store.transcript.threadID ?: return
+                val row = store.transcript.rows.lastOrNull { it.kind is RowModel.Kind.ServerNote } ?: return
+                store.core.send("toggle_row", mapOf("thread_id" to threadID, "row_id" to row.id))
             }
             "file" -> store.rightPanel.open(PanelTab.File(rest))
             "stats" -> store.statsServerID = store.servers.firstOrNull { it.shortName == rest }?.id

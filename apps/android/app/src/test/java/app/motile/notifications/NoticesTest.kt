@@ -25,15 +25,6 @@ class NoticesTest {
     }
 
     @Test
-    fun anAlertThatCantBeOpenedStillOpensItsThread() {
-        val notice = AlertNotice.placeholder("t1", AlertKind.Failed)
-        assertEquals("t1", notice.link.threadID)
-        assertEquals("Motile", notice.title)
-        assertEquals("An agent failed", notice.body)
-        assertEquals(AlertNotifications.UPDATES, notice.channel)
-    }
-
-    @Test
     fun theOngoingNotificationListsTheFirstThreeWhatWaitsFirst() {
         val items = listOf(
             WorkItem("w1", "Build", "motile", WorkState.Working, 4.0),

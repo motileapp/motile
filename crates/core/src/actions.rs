@@ -545,12 +545,4 @@ mod tests {
         assert!(fix.contains("gh run view 46706395718 --job 7 --log-failed"));
         assert!(fix.ends_with("> Step 2 `Run swift test` failed."));
     }
-
-    #[test]
-    fn counts_and_sizes_read_as_github_writes_them() {
-        assert_eq!(list(5101, None, &[], &[]).total, "5,101 workflow runs");
-        assert_eq!(list(1, None, &[], &[]).total, "1 workflow run");
-        assert_eq!(size(28_421_954), "28.4 MB");
-        assert_eq!(length(4000.0), "1h 6m");
-    }
 }

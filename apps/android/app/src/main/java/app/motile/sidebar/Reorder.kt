@@ -72,6 +72,9 @@ class Reorder(private val list: LazyListState, private val scope: CoroutineScope
 
     val horizontal: Boolean get() = list.layoutInfo.orientation == Orientation.Horizontal
 
+    /** Whether the list scrolls, when its rows move only with it. */
+    val scrolling: Boolean get() = list.isScrollInProgress
+
     /** How far the lifted row is drawn from its place in the list: under the finger, then on its way back. */
     val offset: Float
         get() {
@@ -231,7 +234,11 @@ fun Modifier.placed(item: LazyItemScope, reorder: Reorder, key: String, fades: B
             scaleY = reorder.scale
         }
     }
-    val slide = if (reorder.key != null) tween(MAKE_WAY, easing = EaseOut) else spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow, IntOffset.VisibilityThreshold)
+    val slide = when {
+        reorder.key != null -> tween(MAKE_WAY, easing = EaseOut)
+        reorder.scrolling -> null
+        else -> spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow, IntOffset.VisibilityThreshold)
+    }
     return with(item) { if (fades) animateItem(placementSpec = slide) else animateItem(fadeInSpec = null, placementSpec = slide, fadeOutSpec = null) }
 }
 

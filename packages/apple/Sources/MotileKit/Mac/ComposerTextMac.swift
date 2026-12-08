@@ -1,4 +1,5 @@
 #if os(macOS)
+import MotileShared
 import AppKit
 import SwiftUI
 
@@ -167,7 +168,8 @@ struct ComposerTextView: NSViewRepresentable {
             measure(deferred: false)
             let cursor = view.selectedRange().location
             let before = cursor > 0 ? (view.string as NSString).character(at: cursor - 1) : 0
-            if let before = UnicodeScalar(before), CharacterSet.whitespacesAndNewlines.contains(before) {
+            let ended = UnicodeScalar(before).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
+            if ended || ThreadLink.mayBeIn(view.string) {
                 chipify(atEnd: false)
             }
         }
@@ -184,8 +186,9 @@ struct ComposerTextView: NSViewRepresentable {
             skills.typing(typing ? (view.string as NSString).substring(to: selection.location) : "")
         }
 
-        /// Makes the text's `$name`s of skills chips, and the side chat command it starts with:
-        /// those a space or a line follows, and with `atEnd` the one that ends the text too.
+        /// Makes the text's `$name`s of skills chips, the side chat command it starts with and its
+        /// threads' links: a skill or a command once a space or a line follows it, or with `atEnd`
+        /// when it ends the text, and a link as soon as it is whole.
         func chipify(atEnd: Bool) {
             guard let view = textView, let skills = parent.skills, SkillSpan.mayBeIn(view.string) else { return }
             let asked = view.string
@@ -194,11 +197,11 @@ struct ComposerTextView: NSViewRepresentable {
                 let text = asked as NSString
                 let ended = spans.filter { span in
                     let end = NSMaxRange(span.range)
-                    guard end < text.length else { return atEnd }
+                    guard span.kind != .thread, end < text.length else { return atEnd || span.kind == .thread }
                     return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
                 }
                 for span in ended.reversed() {
-                    self.replace(span.range, with: SkillChipAttachment(name: span.name, label: span.label, kind: span.kind, beside: self.parent.font), space: false)
+                    self.replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, beside: self.parent.font), space: false)
                 }
             }
         }
@@ -207,18 +210,7 @@ struct ComposerTextView: NSViewRepresentable {
         func put(_ pick: SkillPick) {
             guard let view = textView else { return }
             guard let typed = (view.string as NSString).skillWord(endingAt: view.selectedRange().location) else { return }
-            switch pick.kind {
-            case .skill: replace(typed, with: SkillChipAttachment(name: pick.name, label: pick.label, kind: .skill, beside: parent.font), space: true)
-            case .command: replace(typed, with: SkillChipAttachment(name: pick.name, label: pick.label, kind: .command, beside: parent.font), space: true)
-            case .sideChat: replace(typed, with: "")
-            }
-        }
-
-        private func replace(_ range: NSRange, with text: String) {
-            guard let view = textView, let storage = view.textStorage, view.shouldChangeText(in: range, replacementString: text) else { return }
-            storage.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: view.typingAttributes))
-            view.setSelectedRange(NSRange(location: range.location + (text as NSString).length, length: 0))
-            view.didChangeText()
+            replace(typed, with: SkillChipAttachment(label: pick.label, kind: pick.kind, written: pick.written, beside: parent.font), space: true)
         }
 
         private func replace(_ range: NSRange, with chip: SkillChipAttachment, space: Bool) {
@@ -270,7 +262,7 @@ final class ComposerNSTextView: PointerTextView {
     /// Return sends what is written: the composer's text, not a `TextArea`.
     var sends: Bool { onSubmit != nil }
 
-    /// What is written, with each skill's chip as its `$name`.
+    /// What is written, with each chip as it stands in the text.
     var text: String { textStorage?.withSkillNames ?? string }
 
     override func keyDown(with event: NSEvent) {

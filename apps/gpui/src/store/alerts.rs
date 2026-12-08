@@ -10,6 +10,7 @@ use motile_protocol::alerts::{Alert, AlertKind};
 
 use super::{Store, Toast};
 use crate::notifier::Notifier;
+use crate::panel::state::PanelTab;
 
 const TOAST_LASTS: Duration = Duration::from_secs(6);
 
@@ -55,19 +56,25 @@ impl Store {
     }
 
     /// Opens the thread an alert is of, over the settings or the usage, or once it is known. A
-    /// side chat opens beside its parent.
+    /// side chat opens beside its parent. A thread a dialog holds up opens with its server's screen.
     pub fn open_alerted_thread(&mut self, thread_id: &str, cx: &mut Context<Self>) {
         self.close_route();
         let Some(thread) = self.threads.get(thread_id) else {
             self.last_selection = Some(thread_id.to_string());
             return;
         };
+        let held = !thread.dialogs.is_empty();
         match thread.side_chat_of().map(str::to_string) {
             Some(parent) => {
                 self.reveal_thread(parent, cx);
                 self.open_side_chat(thread_id.to_string(), cx);
             }
-            None => self.reveal_thread(thread_id.to_string(), cx),
+            None => {
+                self.reveal_thread(thread_id.to_string(), cx);
+                if held {
+                    self.open_tab(PanelTab::Screen);
+                }
+            }
         }
         self.forget_alerts_of(thread_id, cx);
     }

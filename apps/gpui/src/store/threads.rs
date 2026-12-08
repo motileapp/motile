@@ -320,10 +320,6 @@ impl Store {
         let steers = existing.is_some() && self.steers() != alternate;
         let asks_on_the_side = self.asks_on_the_side(&text);
         let command = if let Some(thread) = &existing {
-            let side_chats = match asks_on_the_side {
-                true => Vec::new(),
-                false => self.side_chat_mentions.remove(&key).unwrap_or_default(),
-            };
             Command::Send {
                 server_id: thread.server_id.clone(),
                 thread_id: Some(thread.id.clone()),
@@ -333,7 +329,6 @@ impl Store {
                 now: steers,
                 shown: shown_value(&attached),
                 side_chat_of: None,
-                side_chats: side_chats.into_iter().map(|mention| mention.thread_id).collect(),
             }
         } else {
             let draft = self.selected_draft().cloned();
@@ -374,7 +369,6 @@ impl Store {
                 now: false,
                 shown: shown_value(&attached),
                 side_chat_of: None,
-                side_chats: Vec::new(),
             };
             let sending = SendingDraft {
                 text: text.clone(),
@@ -463,7 +457,6 @@ impl Store {
             now: false,
             shown: shown_value(&attached),
             side_chat_of: Some(thread.id.clone()),
-            side_chats: Vec::new(),
         };
         self.set_draft(&main, String::new());
         self.draft_version += 1;
@@ -935,6 +928,17 @@ impl Store {
         self.update_thread(&thread, change, |thread| {
             thread.thread.interruption = Some(Interruption::Limit { resets_at, continues: on })
         });
+    }
+
+    /// The dialogs open on the screen aren't the thread's: it stops showing and waiting on them.
+    pub fn dismiss_dialogs(&mut self, thread_id: &str) {
+        let Some(thread) = self.threads.get(thread_id) else { return };
+        let ids: Vec<String> = thread.dialogs.iter().map(|dialog| dialog.id.clone()).collect();
+        for id in ids {
+            let Some(thread) = self.threads.get(thread_id).cloned() else { return };
+            let change = ThreadChange { dismissed_dialog: Some(id.clone()), ..Default::default() };
+            self.update_thread(&thread, change, |thread| thread.thread.dialogs.retain(|dialog| dialog.id != id));
+        }
     }
 
     /// Archives threads or brings them back. A thread that is working or monitoring can't be

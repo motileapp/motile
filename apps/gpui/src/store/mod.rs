@@ -45,9 +45,7 @@ use motile_core::api::{AccountView, BackupView, ClientDescription, Command, Conf
 use motile_core::limits::ContextFill;
 use motile_core::outbox::Outgoing;
 use motile_core::render::agents::AgentView;
-use motile_protocol::wire::{
-    Access, Branch, ChangedFile, GitHubState, GitStage, NewThread, Repo, Request, SideChatMention,
-};
+use motile_protocol::wire::{Access, Branch, ChangedFile, GitHubState, GitStage, NewThread, Repo, Request};
 use motile_protocol::wire::{ClientForm, ClientKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -467,7 +465,6 @@ pub struct Store {
     pub side_chat: Option<side_chats::SideChat>,
     pub side_transcript: Entity<Transcript>,
     /// The side chats each composer's message points at, by what the composer's text is kept under.
-    side_chat_mentions: HashMap<String, Vec<SideChatMention>>,
     open_thread_id: Option<String>,
     /// The thread that was open when the app was last closed, until it has been opened again.
     last_selection: Option<String>,
@@ -640,7 +637,6 @@ impl Store {
             agent_transcript: cx.new(|_| Transcript::new()),
             side_chat: None,
             side_transcript: cx.new(|_| Transcript::new()),
-            side_chat_mentions: HashMap::new(),
             open_thread_id: None,
             last_selection: None,
             draft_awaiting_server: None,

@@ -64,6 +64,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSLocalNetworkUsageDescription</key><string>Motile connects straight to your server when it is on the same network.</string>
     <key>NSMicrophoneUsageDescription</key><string>Motile writes out what you dictate, where you choose in Settings, Voice.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Motile writes out what you dictate with this Mac’s speech recognition.</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>app.motile.motile</string>
+            <key>CFBundleURLSchemes</key><array><string>motile</string></array>
+        </dict>
+    </array>
     <key>MotileAuthURL</key><string>${MOTILE_AUTH_URL:-https://auth.motile.app}</string>
 </dict>
 </plist>

@@ -48,6 +48,12 @@ private func item(_ thread: String, _ state: WorkState, since: Double) -> WorkIt
     #expect(ThreadLink(url: URL(string: "motile://auth?code=1")!) == nil)
 }
 
+@Test func aMessagesThreadLinkNamesItsServerOrLeavesItToTheMessage() {
+    #expect(ThreadLink(url: URL(string: "motile://thread/s1/t-1")!) == ThreadLink(serverId: "s1", threadId: "t-1"))
+    #expect(ThreadLink(url: URL(string: "motile://thread/t-1")!) == ThreadLink(serverId: "", threadId: "t-1"))
+    #expect(ThreadLink(url: URL(string: "motile://thread/a/b/c")!) == nil)
+}
+
 /// They share the App Group's defaults, so they take turns.
 @Suite(.serialized) struct SharedStateTests {
     @Test func theBadgeCountsEachAlertedThreadOnce() {

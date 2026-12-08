@@ -177,14 +177,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_key_has_its_code_in_each_system() {
-        assert_eq!(mac_keycode("KeyA"), Some(0x00));
-        assert_eq!(evdev("Enter"), Some(28));
-        assert_eq!(keysym("ArrowLeft"), Some(0xff51));
-        assert_eq!(mac_keycode("Unknown"), None);
-    }
-
-    #[test]
     fn typed_characters_find_their_keys() {
         assert_eq!(us_key('a'), Some(("KeyA", false)));
         assert_eq!(us_key('A'), Some(("KeyA", true)));

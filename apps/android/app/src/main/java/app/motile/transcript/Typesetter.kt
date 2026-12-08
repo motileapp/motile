@@ -11,7 +11,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
+import app.motile.core.ChipKind
 import app.motile.core.JSON
+import app.motile.core.SkillSpan
 import app.motile.core.string
 import app.motile.core.objects
 import app.motile.platform.Platform
@@ -111,7 +113,7 @@ object Typesetter {
     /** A message's line height: its text with five points between its lines. */
     val messageLineHeight: TextUnit get() = (14f * Platform.scale * 1.2f + 5f).sp
 
-    /** A message's text with its links, and its skills' `$name`s as chips that the transcript draws behind their names. */
+    /** A message's text with its links, and its skills' `$name`s and its threads' links as chips that the transcript draws behind their names. A thread's chip opens it. */
     fun message(message: MessageText, color: androidx.compose.ui.graphics.Color, palette: Palette): AnnotatedString {
         val text = message.text
         val chips = message.skills.filter { it.start >= 0 && it.length > 0 && it.end <= text.length }.sortedBy { it.start }
@@ -120,19 +122,10 @@ object Typesetter {
         /** Where a place in the message's text went: past every chip before it, which is longer than its `$name`. */
         val moves = mutableListOf<Pair<Int, Int>>()
         var at = 0
-        // A chip shows as the composer shows it: its symbol and its name, in the skill colour.
-        val (chipStyle, symbolStyle) = SkillChip.styles(palette)
         for (chip in chips) {
             if (chip.start < at) continue
             builder.append(text.substring(at, chip.start))
-            val start = builder.length
-            val shown = SkillChip.shown(chip.label)
-            builder.pushStyle(chipStyle)
-            builder.append(shown)
-            builder.pop()
-            builder.addStyle(symbolStyle, start + 1, start + 2)
-            builder.addStyle(SkillChip.leadStyle, start, start + 1)
-            builder.addStringAnnotation(TextMarks.skill, chip.name, start, builder.length)
+            val shown = addChip(builder, chip, palette)
             moves += chip.end to (shown.length - chip.length)
             at = chip.end
         }
@@ -146,6 +139,30 @@ object Typesetter {
             addLink(builder, link.url, moved(link.start), moved(end), palette)
         }
         return builder.toAnnotatedString()
+    }
+
+    /**
+     * Appends the chip as the composer shows it: its symbol and its name, a skill's in the skill colour and a thread's in the working
+     * colour, which opens the thread. Answers with what it shows.
+     */
+    private fun addChip(builder: AnnotatedString.Builder, chip: SkillSpan, palette: Palette): String {
+        val kind = if (chip.kind == ChipKind.Thread) ChipKind.Thread else ChipKind.Skill
+        val start = builder.length
+        val shown = SkillChip.shown(chip.label, kind)
+        builder.append(shown)
+        styleChip(builder, chip.copy(kind = kind), start, palette)
+        return shown
+    }
+
+    /** Styles the chip's text from `start`, which shows it, and has a thread's open the thread. */
+    private fun styleChip(builder: AnnotatedString.Builder, chip: SkillSpan, start: Int, palette: Palette) {
+        val (chipStyle, symbolStyle) = SkillChip.styles(palette, chip.kind)
+        val end = start + SkillChip.shown(chip.label, chip.kind).length
+        builder.addStyle(chipStyle, start, end)
+        builder.addStyle(symbolStyle, start + 1, start + 2)
+        builder.addStyle(SkillChip.leadStyle, start, start + 1)
+        builder.addStringAnnotation(TextMarks.of(chip.kind), chip.name, start, end)
+        chip.url?.let { url -> builder.addLink(LinkAnnotation.Url(url) { Platform.open(url) }, start, end) }
     }
 
     private fun addLink(builder: AnnotatedString.Builder, url: String, start: Int, end: Int, palette: Palette) {
@@ -323,6 +340,10 @@ object Typesetter {
         for (link in source.links) {
             if (!valid(link.start, link.length)) continue
             addLink(builder, link.url, link.start, link.start + link.length, palette)
+        }
+        for (chip in source.chips) {
+            if (!valid(chip.start, chip.length)) continue
+            styleChip(builder, chip, chip.start, palette)
         }
         return blocks(source, builder.toAnnotatedString())
     }

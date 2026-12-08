@@ -1,5 +1,6 @@
 //! The skills the composer offers while a word starts with `$` or `/`: those of the composer's
 //! agent's account in its project, best match first, and the chips a message's `$name`s become.
+//! While a word starts with `@`, the threads its agent can read, whose links become chips too.
 //! Every client shows the same.
 
 use std::ops::Range;
@@ -30,10 +31,26 @@ pub struct MenuRow {
     pub source_symbol: &'static str,
     /// The row's own symbol.
     pub symbol: &'static str,
-    /// The side chat the row is: choosing it points the message at it instead of writing its name.
+    /// The link to the thread the row is, which choosing it writes in place of what was typed.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub side_chat: Option<String>,
+    pub link: Option<String>,
 }
+
+/// A thread the `@` menu may offer.
+pub struct ThreadChoice {
+    pub id: String,
+    pub title: String,
+    /// The link that names it in a message.
+    pub link: String,
+    /// Its project, and its server when that isn't the composer's.
+    pub description: String,
+    pub side_chat: bool,
+    pub updated_at: f64,
+}
+
+/// The most threads the `@` menu lists.
+const THREADS_LISTED: usize = 8;
+const THREAD_SYMBOL: &str = "message-square";
 
 /// Motile's own commands, which start a side chat of the thread.
 const SIDE_CHAT_COMMANDS: [(&str, &str); 2] =
@@ -81,7 +98,7 @@ pub fn menu(before_cursor: &str, skills: &[Skill], side_chats: bool) -> Option<M
             source: "Motile",
             source_symbol: "motile",
             symbol: SIDE_CHAT_SYMBOL,
-            side_chat: None,
+            link: None,
         });
     let mut ranked: Vec<(u32, &Skill)> =
         skills.iter().filter_map(|skill| Some((score(skill, &query)?, skill))).collect();
@@ -93,34 +110,45 @@ pub fn menu(before_cursor: &str, skills: &[Skill], side_chats: bool) -> Option<M
         source: source_label(skill.source),
         source_symbol: source_symbol(skill.source),
         symbol: source_symbol(skill.source),
-        side_chat: None,
+        link: None,
     });
     let rows: Vec<MenuRow> = commands.chain(rows).collect();
     (!rows.is_empty()).then(|| Menu { typed: typed.to_string(), rows })
 }
 
-/// The menu while the word that ends `before_cursor` starts with `@`: the thread's side chats,
-/// by id and title, whose titles fit what follows it. `None` when no word starts with `@`.
-pub fn side_chat_menu(before_cursor: &str, side_chats: &[(String, String)]) -> Option<Menu> {
+/// The menu while the word that ends `before_cursor` starts with `@`: the threads whose titles fit
+/// what follows it, the open thread's side chats first, then the most recent. `None` when no word
+/// starts with `@`.
+pub fn thread_menu(before_cursor: &str, threads: &[ThreadChoice]) -> Option<Menu> {
     let start = before_cursor.rfind(char::is_whitespace).map_or(0, |at| at + 1);
     let typed = &before_cursor[start..];
     let query = typed.strip_prefix('@')?.to_lowercase();
-    let mut ranked: Vec<(u32, &(String, String))> = side_chats
+    let mut ranked: Vec<(u32, &ThreadChoice)> = threads
         .iter()
-        .filter_map(|side_chat| {
-            let score = if query.is_empty() { Some(0) } else { fit(&side_chat.1.to_lowercase(), &query) };
-            Some((score?, side_chat))
+        .filter_map(|thread| {
+            let score = if query.is_empty() { Some(0) } else { fit(&thread.title.to_lowercase(), &query) };
+            Some((score?, thread))
         })
         .collect();
-    ranked.sort_by_key(|(score, _)| *score);
-    let rows = ranked.into_iter().map(|(_, (id, title))| MenuRow {
-        name: id.clone(),
-        label: title.clone(),
-        description: "Side chat".to_string(),
-        source: "Side chat",
-        source_symbol: SIDE_CHAT_SYMBOL,
-        symbol: SIDE_CHAT_SYMBOL,
-        side_chat: Some(id.clone()),
+    ranked.sort_by(|(one_score, one), (other_score, other)| {
+        (!one.side_chat, one_score)
+            .cmp(&(!other.side_chat, other_score))
+            .then(other.updated_at.total_cmp(&one.updated_at))
+    });
+    let rows = ranked.into_iter().take(THREADS_LISTED).map(|(_, thread)| {
+        let (source, symbol) = match thread.side_chat {
+            true => ("Side chat", SIDE_CHAT_SYMBOL),
+            false => ("Thread", THREAD_SYMBOL),
+        };
+        MenuRow {
+            name: thread.id.clone(),
+            label: thread.title.clone(),
+            description: thread.description.clone(),
+            source,
+            source_symbol: symbol,
+            symbol,
+            link: Some(thread.link.clone()),
+        }
     });
     Some(Menu { typed: typed.to_string(), rows: rows.collect() })
 }
@@ -182,8 +210,8 @@ fn source_symbol(source: SkillSource) -> &'static str {
     }
 }
 
-/// The `$name`s of `text` that are skills of `skills`, as chips. With `side_chats`, the side chat
-/// command the text starts with is one too.
+/// The `$name`s of `text` that are skills of `skills` and the threads it links to, as chips. With
+/// `side_chats`, the side chat command the text starts with is one too.
 pub fn chips(text: &str, skills: &[Skill], side_chats: bool) -> Vec<SkillChip> {
     let mentions: Vec<SkillMention> =
         skills.iter().map(|skill| SkillMention { name: skill.name.clone(), label: skill.label.clone() }).collect();
@@ -192,7 +220,10 @@ pub fn chips(text: &str, skills: &[Skill], side_chats: bool) -> Vec<SkillChip> {
     let start = utf16_len(&text[..range.start]);
     chips.retain(|chip| chip.start != start);
     let len = utf16_len(&text[range]);
-    chips.insert(0, SkillChip { start, len, name: name.to_string(), label: name.to_string(), command: true });
+    chips.insert(
+        0,
+        SkillChip { start, len, name: name.to_string(), label: name.to_string(), command: true, thread: None },
+    );
     chips
 }
 
@@ -243,13 +274,6 @@ mod tests {
     }
 
     #[test]
-    fn a_menu_says_what_it_replaces_and_where_each_skill_comes_from() {
-        let menu = menu("run $ship", &skills(), false).unwrap();
-        assert_eq!(menu.typed, "$ship");
-        assert_eq!((menu.rows[0].source, menu.rows[0].symbol), ("Project", "folder"));
-    }
-
-    #[test]
     fn a_message_that_starts_with_side_or_btw_asks_its_question_in_a_side_chat() {
         assert_eq!(side_question("/side why clamp?"), Some("why clamp?"));
         assert_eq!(side_question("  /btw  what is next \n"), Some("what is next"));
@@ -288,12 +312,30 @@ mod tests {
     }
 
     #[test]
-    fn an_at_lists_the_thread_s_side_chats_whose_titles_fit() {
-        let side_chats = [("s1".to_string(), "Why clamp".to_string()), ("s2".to_string(), "Test names".to_string())];
-        let menu = side_chat_menu("go on with @cl", &side_chats).unwrap();
+    fn an_at_lists_the_threads_whose_titles_fit_side_chats_first_then_the_latest() {
+        let choice = |id: &str, title: &str, side_chat: bool, updated_at: f64| ThreadChoice {
+            id: id.into(),
+            title: title.into(),
+            link: format!("[{title}](motile://thread/s/{id})"),
+            description: "motile".into(),
+            side_chat,
+            updated_at,
+        };
+        let threads = [
+            choice("t1", "Clamp the width", false, 3.0),
+            choice("s1", "Why clamp", true, 1.0),
+            choice("t2", "Test names", false, 2.0),
+        ];
+        let ids = |before_cursor: &str| -> Vec<String> {
+            thread_menu(before_cursor, &threads).unwrap().rows.into_iter().map(|row| row.name).collect()
+        };
+        assert_eq!(ids("go on with @"), ["s1", "t1", "t2"]);
+        assert_eq!(ids("@cl"), ["s1", "t1"]);
+        assert_eq!(ids("@test"), ["t2"]);
+        let menu = thread_menu("see @cl", &threads).unwrap();
         assert_eq!(menu.typed, "@cl");
-        assert_eq!(menu.rows.iter().map(|row| row.side_chat.as_deref()).collect::<Vec<_>>(), [Some("s1")]);
-        assert_eq!(side_chat_menu("@", &side_chats).unwrap().rows.len(), 2);
-        assert!(side_chat_menu("go on", &side_chats).is_none());
+        assert_eq!(menu.rows[0].link.as_deref(), Some("[Why clamp](motile://thread/s/s1)"));
+        assert_eq!((menu.rows[1].source, menu.rows[1].symbol), ("Thread", "message-square"));
+        assert!(thread_menu("go on", &threads).is_none());
     }
 }

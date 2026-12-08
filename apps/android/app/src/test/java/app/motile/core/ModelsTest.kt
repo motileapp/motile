@@ -1,6 +1,8 @@
 package app.motile.core
 
+import app.motile.composer.SkillChip
 import app.motile.transcript.AgentContent
+import app.motile.transcript.ProseSource
 import app.motile.transcript.RowModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -194,15 +196,6 @@ class ModelsTest {
     }
 
     @Test
-    fun aRemovedServerKeepsItsLastNameWithoutInfo() {
-        val server = Server(json("id" to "s", "name" to "build-box", "short_name" to "build-box", "removed" to true, "state" to "disconnected", "info" to null))
-        assertTrue(server.removed)
-        assertEquals("build-box", server.name)
-        assertEquals(Server.State.Disconnected, server.state)
-        assertFalse(server.known)
-    }
-
-    @Test
     fun aProgramShowsItsSourceAndAnUnknownRowKeepsItsPlace() {
         val program = RowModel.parse(json("id" to "a/1", "item" to "a", "kind" to "ui", "source" to "root = Col([])", "complete" to true, "tree" to null))
         assertEquals("root = Col([])", (program?.kind as? RowModel.Kind.Ui)?.content?.code?.code)
@@ -238,18 +231,39 @@ class ModelsTest {
     }
 
     @Test
-    fun aMessageShowsTheSideChatsItPointsAtAfterItsFiles() {
-        val files = listOf(mapOf("name" to "a.png", "media" to "m1"))
-        val mentions = listOf(mapOf("thread_id" to "s1", "title" to "Why clamp"))
-        val user = RowModel.parse(
-            json("id" to "u", "item" to "u", "kind" to "user", "text" to "go on", "attachments" to files, "side_chats" to mentions),
-        )?.kind as? RowModel.Kind.User
-        assertEquals(listOf(null, "s1"), user?.attachments?.map { it.sideChat })
-        val sideChat = user?.attachments?.last()
-        assertEquals("Why clamp", sideChat?.name)
-        assertFalse(sideChat?.pictured ?: true)
-        val queued = RowModel.parse(json("id" to "q", "item" to "q", "kind" to "queued", "text" to "go on", "side_chats" to mentions))?.kind as? RowModel.Kind.Queued
-        assertEquals(listOf("s1"), queued?.content?.attachments?.map { it.sideChat })
+    fun aMessagesThreadLinksAreChipsThatOpenTheirThreads() {
+        val link = "[Why clamp](motile://thread/s1/t1)"
+        val chips = listOf(
+            mapOf("start" to 0, "len" to 7, "name" to "review", "label" to "Review"),
+            mapOf("start" to 8, "len" to link.length, "name" to "t1", "label" to "Why clamp", "thread" to mapOf("url" to "motile://thread/s1/t1", "written" to link)),
+        )
+        val user = RowModel.parse(json("id" to "u", "item" to "u", "kind" to "user", "text" to "\$review $link", "skills" to chips))?.kind as? RowModel.Kind.User
+        val spans = user?.text?.skills.orEmpty()
+        assertEquals(listOf(ChipKind.Skill, ChipKind.Thread), spans.map { it.kind })
+        assertEquals(listOf(null, "motile://thread/s1/t1"), spans.map { it.url })
+        assertTrue(SkillSpan.mayBeIn("see $link"))
+        assertFalse(SkillSpan.mayBeIn("see motile.app"))
+    }
+
+    @Test
+    fun aReplysThreadLinkShowsAsItsChipWithWhatFollowsMovedPastIt() {
+        val chip = mapOf("start" to 4, "len" to 6, "name" to "t1", "label" to "Fix it", "thread" to mapOf("url" to "motile://thread/t1"))
+        val source = ProseSource(
+            json(
+                "text" to "See Fix it now.\n", "runs" to listOf(listOf(11, 3, 1)), "links" to emptyList<Any>(),
+                "paras" to listOf(mapOf("start" to 0, "len" to 16, "kind" to "body")), "chips" to listOf(chip),
+            ),
+        )
+        val shown = SkillChip.shown("Fix it", ChipKind.Thread)
+        val extra = shown.length - 6
+        assertEquals("See ${shown} now.\n", source.text)
+        assertEquals(listOf(4 to shown.length), source.chips.map { it.start to it.length })
+        assertEquals(listOf(11 + extra, 3, 1), source.runs.single().toList())
+        assertEquals(16 + extra, source.paras.single().length)
+        assertEquals("See Fix it now.\n", source.plain())
+        assertEquals(listOf(11 + extra until 14 + extra), source.shown(FoundMarks(listOf(11 until 14), 0))?.ranges)
+        assertEquals(11, source.written(11 + extra))
+        assertEquals(4, source.written(6))
     }
 
     @Test
@@ -260,15 +274,6 @@ class ModelsTest {
         assertTrue(SideChats.asks("\$btw are we done?"))
         assertFalse(SideChats.asks("/sidebar is broken"))
         assertFalse(SideChats.asks("see /side"))
-    }
-
-    @Test
-    fun aMessageOnItsWayThatStartsASideChatSaysWhose() {
-        val newThread = mapOf("project_id" to "p", "side_chat_of" to "t")
-        val message = OutgoingMessage(json("id" to "m", "server_id" to "s", "thread_id" to "s1", "new_thread" to newThread, "text" to "why?"))
-        assertTrue(message.startsThread)
-        assertEquals("t", message.sideChatOf)
-        assertNull(OutgoingMessage(json("id" to "m", "server_id" to "s", "thread_id" to "t", "text" to "hi")).sideChatOf)
     }
 
     @Test
@@ -293,52 +298,10 @@ class ModelsTest {
     }
 
     @Test
-    fun agentsStartedTogetherAreOneRowOfTheirAvatars() {
-        val avatars = listOf(mapOf("agent" to "claude", "state" to "done"), mapOf("state" to "failed"))
-        val row = RowModel.parse(
-            json("id" to "t1/agents", "item" to "t1", "kind" to "agents", "title" to "2 agents", "summary" to listOf(mapOf("text" to "1 done", "state" to "done"), mapOf("text" to "1 failed", "state" to "failed")), "avatars" to avatars, "more" to 0, "duration_ms" to 4000, "open" to true),
-        )
-        val agents = (row?.kind as? RowModel.Kind.Agents)?.content
-        assertEquals(listOf(Agent.Claude to AgentState.Done, null to AgentState.Failed), agents?.avatars)
-        assertEquals(listOf("1 done" to AgentState.Done, "1 failed" to AgentState.Failed), agents?.summary)
-        assertEquals(4000, agents?.durationMs)
-        assertNull(agents?.startedAt)
-        assertTrue(agents?.open == true)
-    }
-
-    @Test
     fun theQueueLeavesOutWhatTheAgentIsToldOfTheAgentsItStarted() {
         val notice = mapOf("thread_id" to "c", "title" to "Review", "event" to "finished")
         val queued = listOf(mapOf("id" to "1", "text" to "hi"), mapOf("id" to "2", "text" to "Review finished", "notice" to notice))
         val activity = Activity.of(json("queued" to queued), emptyList())
         assertEquals(listOf("1"), activity.queued.map { it.id })
-    }
-
-    @Test
-    fun aDraftKeepsTheThreadItContinuesAndOneKeptBeforeHasNone() {
-        val kept = ThreadDraft.of(json("id" to "D", "projectID" to "p", "access" to "full"))
-        assertNull(kept.from)
-        val from = ContinuedThread(origin = "gone", threadID = "t", title = "Fix the build")
-        val draft = kept.copy(from = from)
-        assertEquals(from, ThreadDraft.of(jsonOf(draft.json) as JSON).from)
-    }
-
-    @Test
-    fun aServerStatsEventIsShownAsItsRowsOrUnknown() {
-        val bars = listOf(mapOf("height" to 0.0, "tone" to "success"), mapOf("height" to 0.9, "tone" to "warning"))
-        val cpu = mapOf("kind" to "cpu", "label" to "CPU", "detail" to "12 cores", "value" to "76%", "bars" to bars)
-        val disk = mapOf("kind" to "disk", "label" to "Disk", "used" to "120 GB", "value" to "24%", "bars" to emptyList<Any>(), "fill" to mapOf("height" to 0.24, "tone" to "pending"))
-        val os = mapOf("kind" to "os", "label" to "OS", "value" to "macOS 27.2", "bars" to emptyList<Any>(), "mark" to "macos")
-        val shown = ServerStats.shown(json("server_id" to "s", "stats" to mapOf("uptime" to "11d 5h", "rows" to listOf(cpu, disk, os))))
-        val stats = (shown as ServerStats.Shown.Showing).stats
-        assertEquals("11d 5h", stats.uptime)
-        assertEquals(listOf(ServerStats.Row.Kind.Cpu, ServerStats.Row.Kind.Disk, ServerStats.Row.Kind.Os), stats.rows.map { it.kind })
-        assertEquals(listOf(null, null, ServerStats.Row.Mark.Macos), stats.rows.map { it.mark })
-        assertEquals("12 cores", stats.rows[0].detail)
-        assertNull(stats.rows[0].used)
-        assertEquals(listOf(LimitsReport.Window.Tone.Success, LimitsReport.Window.Tone.Warning), stats.rows[0].bars.map { it.tone })
-        assertNull(stats.rows[0].fill)
-        assertEquals(ServerStats.Bar(0.24, LimitsReport.Window.Tone.Pending), stats.rows[1].fill)
-        assertEquals(ServerStats.Shown.Unknown, ServerStats.shown(json("server_id" to "s")))
     }
 }

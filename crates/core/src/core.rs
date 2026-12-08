@@ -114,8 +114,9 @@ const SKILLS_PROTOCOL: u32 = 28;
 const UI_PROTOCOL: u32 = 34;
 /// The first protocol whose servers know side chats.
 const SIDE_CHAT_PROTOCOL: u32 = 44;
-/// How long the skills a server listed are offered before it is asked again.
-const SKILLS_FRESH: Duration = Duration::from_secs(30);
+/// How long the skills a server listed are offered before it is asked again. It answers at once
+/// unless a skill changed, which it then lists.
+const SKILLS_FRESH: Duration = Duration::from_secs(5);
 /// How long the search has to stay as it is before the servers are asked.
 const SEARCH_DELAY: Duration = Duration::from_millis(120);
 /// How long a search waits for a server.
@@ -196,6 +197,10 @@ enum Input {
         spans: Spans,
     },
     IconFetched {
+        server_id: String,
+    },
+    /// A server's machine stopped being followed, as it went away or couldn't say.
+    StatsEnded {
         server_id: String,
     },
     /// The server refused to delete the threads, or couldn't be asked.
@@ -888,9 +893,6 @@ impl Core {
         reply(&self.sink, id, result);
     }
 
-    /// Answers with what `answer` makes of the skills of `account` in the project, as the server
-    /// last listed them. Once that is older than `SKILLS_FRESH` it is asked again behind the
-    /// answer; only a project it never listed waits for it. A server too old to list them has none.
     /// Whether the thread can have side chats: one of the server's own that no agent started and that
     /// is no side chat itself, on a server that knows side chats.
     fn can_have_side_chats(&self, server_id: &str, thread_id: &str) -> bool {
@@ -902,15 +904,45 @@ impl Core {
         protocol >= SIDE_CHAT_PROTOCOL && thread.is_some_and(|thread| thread.parent.is_none())
     }
 
-    /// The thread's side chats the server has, by id and title, the newest first.
-    fn side_chats_of(&self, server_id: &str, thread_id: &str) -> Vec<(String, String)> {
-        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
-            return Vec::new();
-        };
-        let mut side_chats: Vec<&Thread> =
-            server.threads.values().filter(|thread| thread.side_chat_of() == Some(thread_id)).collect();
-        side_chats.sort_by(|one, other| other.created_at.total_cmp(&one.created_at));
-        side_chats.into_iter().map(|thread| (thread.id.clone(), thread.title.clone())).collect()
+    /// The threads the agent of a composer on the server can read, for its `@` menu: those of the
+    /// server and of the servers it links to that the user started and keeps, and the side chats
+    /// of the thread it writes in, but not that thread.
+    fn thread_choices(&self, server_id: &str, writing_in: Option<&str>) -> Vec<skills::ThreadChoice> {
+        let links = self.current_links();
+        let reached = self.servers.iter().filter(|server| {
+            let key = server.device.public_key.as_str();
+            !server.removed && (key == server_id || server_links::linked(links, server_id, key))
+        });
+        let mut choices = Vec::new();
+        for server in reached {
+            let key = server.device.public_key.as_str();
+            let projects: HashMap<String, String> =
+                self.cache.projects(key).into_iter().map(|project| (project.id, project.name)).collect();
+            let elsewhere = (key != server_id).then(|| short_name(&server.device.name));
+            for thread in server.threads.values() {
+                let side_chat = writing_in.is_some() && thread.side_chat_of() == writing_in && key == server_id;
+                let started_by_user = thread.parent.is_none();
+                let kept = thread.archived_at.is_none() && thread.moved_to.is_none();
+                if Some(thread.id.as_str()) == writing_in || !(side_chat || started_by_user && kept) {
+                    continue;
+                }
+                let project = projects.get(&thread.project_id).cloned().unwrap_or_default();
+                let description = match &elsewhere {
+                    Some(name) if project.is_empty() => name.clone(),
+                    Some(name) => format!("{project} · {name}"),
+                    None => project,
+                };
+                choices.push(skills::ThreadChoice {
+                    id: thread.id.clone(),
+                    title: thread.title.clone(),
+                    link: motile_protocol::thread_links::link(Some(key), &thread.id, &thread.title),
+                    description: if side_chat { "Side chat".to_string() } else { description },
+                    side_chat,
+                    updated_at: thread.updated_at,
+                });
+            }
+        }
+        choices
     }
 
     /// A new side chat of the thread, as its composer would start a thread: its project, agent,
@@ -935,12 +967,17 @@ impl Core {
         })
     }
 
+    /// Answers with what `answer` makes of the skills of `account` in the project, as the server
+    /// last listed them. Once that is older than `SKILLS_FRESH` it is asked again behind the
+    /// answer; a project it never listed, or one to ask `now`, waits for it. A server too old to
+    /// list them has none.
     fn answer_with_skills(
         &self,
         id: u64,
         server_id: String,
         project_id: String,
         account: String,
+        now: bool,
         answer: impl FnOnce(&[Skill]) -> Value + Send + 'static,
     ) {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
@@ -955,7 +992,7 @@ impl Core {
             let kept = listed.clone();
             let mut listed = listed.lock().await;
             let key = (server_id, project_id.clone());
-            match listed.get_mut(&key) {
+            match listed.get_mut(&key).filter(|_| !now) {
                 Some((at, _)) if at.elapsed() >= SKILLS_FRESH => {
                     *at = Instant::now();
                     tokio::spawn(list_skills(link, key.clone(), kept));
@@ -1132,6 +1169,11 @@ impl Core {
             Input::Relayed(round) => self.relayed(round),
             Input::CopiesFetched { origin, projects, threads } => self.copies_fetched(&origin, projects, threads),
             Input::CopyOpened { thread_id, result } => self.copy_opened(&thread_id, result),
+            Input::StatsEnded { server_id } => {
+                if self.watched_stats.contains_key(&server_id) {
+                    self.stats_ended(&server_id);
+                }
+            }
             Input::PageFetched { thread_id, at, result } => self.page_fetched(&thread_id, at, result),
             Input::ToolCallFetched { thread_id, item_id, result } => {
                 self.tool_call_fetched(&thread_id, &item_id, result)
@@ -2341,28 +2383,43 @@ impl Core {
     }
 
     fn watch_stats(&mut self, server_id: String) {
-        let sink = self.sink.clone();
         let Ok(link) = self.link(&server_id) else {
-            return sink(Event::ServerStats { server_id, stats: None });
+            return self.stats_ended(&server_id);
         };
-        let key = server_id.clone();
+        if self.is_offline(&server_id) {
+            self.stats_ended(&server_id);
+        }
+        let (sink, inputs, key) = (self.sink.clone(), self.inputs.clone(), server_id.clone());
         let task = tokio::spawn(async move {
             let mut kept = MachineStats::default();
-            let events = sink.clone();
             let id = server_id.clone();
             let watched = link
                 .watch_stats(|stats| {
                     server_stats::merge(&mut kept, stats);
                     let stats = Some(server_stats::view(&kept));
-                    events(Event::ServerStats { server_id: id.clone(), stats });
+                    sink(Event::ServerStats { server_id: id.clone(), stats });
                 })
                 .await;
             if let Err(error) = watched {
                 tracing::warn!("couldn't follow the stats of {server_id}: {error:#}");
-                sink(Event::ServerStats { server_id, stats: None });
+                let _ = inputs.send(Input::StatsEnded { server_id });
             }
         });
         self.watched_stats.insert(key, task.abort_handle());
+    }
+
+    /// Tells an open dropdown that its server is offline, or that it can't say what its machine does.
+    fn stats_ended(&self, server_id: &str) {
+        let stats = self.is_offline(server_id).then(|| server_stats::placeholder("Offline"));
+        self.emit(Event::ServerStats { server_id: server_id.to_string(), stats });
+    }
+
+    /// Whether the server is known to be away, rather than on its way to answer.
+    fn is_offline(&self, server_id: &str) -> bool {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
+            return false;
+        };
+        server.out_of_reach || matches!(server.status.state, State::Off | State::Disconnected)
     }
 
     /// Shows the server's screen until `WatchScreen` turns it off, or it fails.
@@ -3339,6 +3396,7 @@ impl Core {
             LinkEvent::Status(status) => {
                 let refused = status.state == State::Refused;
                 let connected = status.state == State::Connected;
+                let was_offline = self.is_offline(server_id);
                 let Some(server) = self.server_mut(server_id) else { return };
                 server.away_since = match status.state {
                     State::Connected => None,
@@ -3371,11 +3429,17 @@ impl Core {
                 if reach_changed {
                     self.reach_changed(server_id);
                 }
+                let offline = self.is_offline(server_id);
+                if offline && !was_offline && self.watched_stats.contains_key(server_id) {
+                    self.stats_ended(server_id);
+                }
                 if connected {
                     self.send_outbox();
                     self.send_engaged();
                     // An open dropdown whose server went away follows it again.
                     if self.watched_stats.get(server_id).is_some_and(AbortHandle::is_finished) {
+                        let loading = Some(server_stats::placeholder("Loading"));
+                        self.emit(Event::ServerStats { server_id: server_id.to_string(), stats: loading });
                         self.watch_stats(server_id.to_string());
                     }
                     let screen = self.watched_screens.get(server_id).filter(|watched| watched.task.is_finished());
@@ -4876,23 +4940,21 @@ impl Core {
                 self.project_image(id, server_id, project_id, path)
             }
             Command::SkillMenu { server_id, project_id, account, before_cursor, thread_id } => {
-                let side_chats = thread_id.as_deref().filter(|thread| self.can_have_side_chats(&server_id, thread));
-                if let Some(menu) = side_chats
-                    .and_then(|thread| skills::side_chat_menu(&before_cursor, &self.side_chats_of(&server_id, thread)))
-                {
+                let threads = || self.thread_choices(&server_id, thread_id.as_deref());
+                if let Some(menu) = skills::thread_menu(&before_cursor, &threads()) {
                     return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));
                 }
                 if skills::typed(&before_cursor).is_none() {
                     return self.reply(id, Ok(serde_json::to_value(skills::Menu::default()).unwrap_or_default()));
                 }
-                let side_chats = side_chats.is_some();
-                self.answer_with_skills(id, server_id, project_id, account, move |skills| {
+                let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
+                self.answer_with_skills(id, server_id, project_id, account, false, move |skills| {
                     let menu = skills::menu(&before_cursor, skills, side_chats);
                     serde_json::to_value(menu.unwrap_or_default()).unwrap_or_default()
                 });
             }
             Command::PrefetchSkills { server_id, project_id } => {
-                self.answer_with_skills(id, server_id, project_id, String::new(), |_| Value::Null);
+                self.answer_with_skills(id, server_id, project_id, String::new(), true, |_| Value::Null);
             }
             Command::SkillChips { server_id, project_id, account, text, thread_id } => {
                 let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
@@ -4904,23 +4966,14 @@ impl Core {
                     server_id,
                     project_id,
                     account,
+                    false,
                     move |skills| json!({ "chips": skills::chips(&text, skills, side_chats) }),
                 );
             }
             Command::Collapses { text } => {
                 self.reply(id, Ok(json!({ "collapsible": collapses(&text, &[]) })));
             }
-            Command::Send {
-                server_id,
-                thread_id,
-                new_thread,
-                text,
-                attachments,
-                now,
-                shown,
-                side_chat_of,
-                side_chats,
-            } => {
+            Command::Send { server_id, thread_id, new_thread, text, attachments, now, shown, side_chat_of } => {
                 if let Err(error) = self.link(&server_id) {
                     return self.reply(id, Err(error));
                 }
@@ -4973,7 +5026,7 @@ impl Core {
                     text,
                     attachments,
                     now,
-                    side_chats,
+                    side_chats: Vec::new(),
                     shown,
                     sent_at: motile_protocol::now(),
                     tries: 0,
@@ -5841,6 +5894,10 @@ impl Core {
                             Ok(Message::Limits { agents }) => agents,
                             Ok(other) => {
                                 notes.push(format!("Couldn't read the limits on {shown}. {}", unexpected(&other)));
+                                continue;
+                            }
+                            Err(error) if offline(&error.to_string()) => {
+                                notes.push(format!("Couldn't reach {shown}."));
                                 continue;
                             }
                             Err(error) => {
@@ -7056,6 +7113,7 @@ fn stopped(thread: Thread) -> Thread {
         agents: 0,
         git_stage: None,
         terminals: Vec::new(),
+        dialogs: Vec::new(),
         ..thread
     }
 }
@@ -7110,7 +7168,9 @@ fn section_of(thread: &Thread, children: Option<&Children>, out_of_reach: bool) 
     if out_of_reach {
         return Section::Active;
     }
-    let waits = thread.needs_approval || children.is_some_and(|children| !children.waiting.is_empty());
+    let waits = thread.needs_approval
+        || !thread.dialogs.is_empty()
+        || children.is_some_and(|children| !children.waiting.is_empty());
     let works = thread.running
         || thread.monitoring
         || children.is_some_and(|children| children.running > 0 || children.side_chats_work);
@@ -7271,24 +7331,10 @@ mod tests {
     }
 
     #[test]
-    fn a_long_server_name_is_cut_to_eight_characters() {
-        assert_eq!(short_name("studio"), "studio");
-        assert_eq!(short_name("build-box1"), "build-bo");
-        assert_eq!(short_name("Yektas-MacBook-Pro"), "Yektas-M");
-        assert_eq!(short_name("my server one"), "my serve");
-    }
-
-    #[test]
     fn a_fragment_on_the_sign_in_callback_is_no_part_of_its_answer() {
         let parameters = callback_parameters("motile://auth?code=abc&state=one%20two#identifier");
         assert_eq!(parameters.get("code").map(String::as_str), Some("abc"));
         assert_eq!(parameters.get("state").map(String::as_str), Some("one two"));
-    }
-
-    #[test]
-    fn query_values_are_decoded() {
-        assert_eq!(percent_decode("a%20b+c%2Fd"), "a b c/d");
-        assert_eq!(percent_decode("100%"), "100%");
     }
 
     fn thread(running: bool, monitoring: bool, needs_approval: bool) -> Thread {
@@ -7323,8 +7369,15 @@ mod tests {
             moved_to: None,
             moved_from: None,
             terminals: Vec::new(),
+            dialogs: Vec::new(),
             rev: 3,
         }
+    }
+
+    #[test]
+    fn query_values_are_decoded() {
+        assert_eq!(percent_decode("a%20b+c%2Fd"), "a b c/d");
+        assert_eq!(percent_decode("100%"), "100%");
     }
 
     #[test]

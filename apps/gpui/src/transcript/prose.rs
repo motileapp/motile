@@ -7,6 +7,9 @@ use std::ops::Range;
 
 use gpui_kit::SharedString;
 use motile_core::render::markdown::{BOLD, CODE, ITALIC, Para, ParaKind, Prose, STRIKE};
+use motile_core::render::rows::SkillChip;
+
+use crate::ui::skill_chip::Kind;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParaStyle {
@@ -22,7 +25,28 @@ pub enum ParaStyle {
     Quote(u8),
 }
 
-/// A paragraph: its text, the stretches of it that aren't plain, and its links.
+/// A chip of a text, by bytes of it: what it says, what it stands for, and the thread it opens.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chip {
+    pub range: Range<usize>,
+    pub label: String,
+    pub kind: Kind,
+    pub url: Option<String>,
+}
+
+impl Chip {
+    fn of(range: Range<usize>, chip: &SkillChip) -> Self {
+        let kind = match (&chip.thread, chip.command) {
+            (Some(_), _) => Kind::Thread,
+            (None, true) => Kind::Command,
+            (None, false) => Kind::Skill,
+        };
+        Self { range, label: chip.label.clone(), kind, url: chip.thread.as_ref().map(|thread| thread.url.clone()) }
+    }
+}
+
+/// A paragraph: its text, the stretches of it that aren't plain, its links and the chips of the
+/// threads it links to.
 #[derive(Clone, Debug)]
 pub struct TextPara {
     pub style: ParaStyle,
@@ -30,6 +54,7 @@ pub struct TextPara {
     /// The style bits of the core (`BOLD`, `ITALIC`, `CODE`, `STRIKE`, `LINK`) by byte range.
     pub runs: Vec<(Range<usize>, u32)>,
     pub links: Vec<(Range<usize>, String)>,
+    pub chips: Vec<Chip>,
     /// More room above it than its style keeps, where a list, a quote or a table ended.
     pub extra_above: f32,
     /// Where its text starts in the row's, in UTF-16 units.
@@ -190,6 +215,12 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
                 piece.range(from, to - from).map(|range| (range, link.url.clone()))
             })
             .collect();
+        let chips: Vec<Chip> = prose
+            .chips
+            .iter()
+            .filter(|chip| chip.start >= start && chip.start + chip.len <= end)
+            .filter_map(|chip| Some(Chip::of(piece.range(chip.start - start, chip.len)?, chip)))
+            .collect();
 
         match &para.kind {
             ParaKind::Pre { depth, language, spans, .. } => {
@@ -216,6 +247,7 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
                         text: piece.text.into(),
                         runs,
                         links,
+                        chips,
                         extra_above: 0.,
                         source: start,
                     },
@@ -243,6 +275,7 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
                 let mut text = piece.text;
                 let mut runs = runs;
                 let mut links = links;
+                let mut chips = chips;
                 let mut source = start;
                 if let ParaStyle::ListItem { marker: Some(_), depth, quote } = &style {
                     // The text starts with the marker and a tab.
@@ -263,10 +296,23 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
                             .map(|(range, url)| (shift(range), url.clone()))
                             .filter(|(range, _)| !range.is_empty())
                             .collect();
+                        chips = chips
+                            .into_iter()
+                            .map(|chip| Chip { range: shift(&chip.range), ..chip })
+                            .filter(|chip| !chip.range.is_empty())
+                            .collect();
                         style = ParaStyle::ListItem { depth: *depth, marker: Some(marker.into()), quote: *quote };
                     }
                 }
-                blocks.push(ProseBlock::Para(TextPara { style, text: text.into(), runs, links, extra_above, source }));
+                blocks.push(ProseBlock::Para(TextPara {
+                    style,
+                    text: text.into(),
+                    runs,
+                    links,
+                    chips,
+                    extra_above,
+                    source,
+                }));
             }
         }
     }
@@ -309,12 +355,12 @@ pub fn link_ranges(text: &str, links: &[motile_core::render::markdown::Link]) ->
     links.iter().filter_map(|link| piece.range(link.start, link.len).map(|range| (range, link.url.clone()))).collect()
 }
 
-/// The skills a message names, from the core's UTF-16 units to bytes of its text, with their
-/// labels.
-pub fn skill_ranges(text: &str, skills: &[motile_core::render::rows::SkillChip]) -> Vec<(Range<usize>, String)> {
+/// The chips of a message, its skills and the threads it links to, from the core's UTF-16 units to
+/// bytes of its text.
+pub fn skill_ranges(text: &str, skills: &[SkillChip]) -> Vec<Chip> {
     let units: Vec<u16> = text.encode_utf16().collect();
     let piece = Piece::new(&units);
-    skills.iter().filter_map(|skill| Some((piece.range(skill.start, skill.len)?, skill.label.clone()))).collect()
+    skills.iter().filter_map(|skill| Some(Chip::of(piece.range(skill.start, skill.len)?, skill))).collect()
 }
 
 /// Text with the core's `[start, length, style bits]` runs and its links, all in UTF-16 units, as
@@ -366,6 +412,16 @@ mod tests {
         assert_eq!(&first.text[first.links[0].0.clone()], "a link");
         let ProseBlock::Para(second) = &prepared.blocks[1] else { panic!("not a paragraph") };
         assert_eq!(&second.text[second.runs[0].0.clone()], "code");
+    }
+
+    #[test]
+    fn a_thread_s_link_is_a_chip_of_its_paragraph_that_opens_it() {
+        let prepared = prose("Intro\n\n- see [Fix the clamp](motile://thread/s1/t1) first");
+        let ProseBlock::Para(item) = &prepared.blocks[1] else { panic!("not a paragraph") };
+        let chip = &item.chips[0];
+        assert_eq!(&item.text[chip.range.clone()], "\u{a0}Fix the clamp");
+        assert_eq!((chip.kind, chip.url.as_deref()), (Kind::Thread, Some("motile://thread/s1/t1")));
+        assert!(item.links.is_empty());
     }
 
     #[test]

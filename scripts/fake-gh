@@ -7,7 +7,8 @@ git button; `api graphql` for the pull request tab, its reactions, conversations
 `pr list` for the list of pull requests; `pr diff` and `api …/commits/<sha>` for their changes;
 `api …/stacks` for stacks; `api …/pulls/<n>/reviews` for a review with comments on lines; and
 `pr merge`, `ready`, `close`, `reopen`, `update-branch`, `revert`, `comment`, `review` and `edit` for
-what the tab does; `api …/actions/…`, `run cancel` and `run rerun` for the Actions tabs.
+what the tab does; `api …/actions/…`, `run cancel` and `run rerun` for the Actions tabs; `api user/repos` and `repo clone`
+for adding a project from GitHub, a clone taking `clone_delay` seconds (5 unless the file says).
 
 A new pull request's checks pass and it merges cleanly; to see it otherwise, edit the file. The
 checks of a pull request are `[name, status]` pairs, a status being `success`, `failure`, `pending`
@@ -19,6 +20,10 @@ the file, in seconds, slows down every call that changes something, to see a cli
 
 The runs of GitHub Actions are in `runs`, each job a plan of `[step, seconds, conclusion]` from its
 `start`, so a run goes on while it is looked at. A run that is run again starts over and passes.
+
+With FAKE_GH_CALLS_FILE every call is written down there, one JSON object per line: its `arguments`
+and the `checks` of each pull request, by number, as it read them. A call is written down once it
+has read the file, so a test can wait until a pull request has been seen in some state.
 """
 import json
 import os
@@ -30,6 +35,11 @@ import time
 STATE = os.environ.get("FAKE_GH_STATE") or os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), "fake-gh.json")
 REPOSITORY = "https://github.com/acme/app"
 USER = "demo"
+REPOS = [
+    {"full_name": "acme/app", "description": "The app our customers use", "private": True},
+    {"full_name": "acme/site", "description": "The marketing site", "private": False},
+    {"full_name": "demo/dotfiles", "description": None, "private": False},
+]
 REACTIONS = ["THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES"]
 
 
@@ -528,7 +538,10 @@ def api(state, arguments):
         found = actions_api(state, path, query)
         print(found if isinstance(found, str) else json.dumps(found), end="")
         return
-    if "/stacks" in path:
+    if path.startswith("user/repos"):
+        first = "page=1" in path or "page=" not in path
+        print("".join(json.dumps(repo) + "\n" for repo in REPOS) if first else "", end="")
+    elif "/stacks" in path:
         number = int(path.split("pull_request=")[1])
         print(json.dumps([stack for stack in state["stacks"]
                           if any(layer["number"] == number for layer in stack["pull_requests"])][:1]))
@@ -547,15 +560,40 @@ def api(state, arguments):
         print("[]")
 
 
+def cloned(state, repo, into):
+    if repo not in {listed["full_name"] for listed in REPOS}:
+        fail(f"GraphQL: Could not resolve to a Repository with the name '{repo}'.")
+    time.sleep(state.get("clone_delay", 5))
+    remote = os.path.join(os.path.dirname(STATE), "github", f"{repo}.git")
+    if not os.path.isdir(remote):
+        subprocess.run(["git", "init", "--quiet", "--bare", "-b", "main", remote], check=True)
+        seed = os.path.join(remote, "seed")
+        subprocess.run(["git", "clone", "--quiet", remote, seed], check=True, stderr=subprocess.DEVNULL)
+        subprocess.run(["git", "-C", seed, "commit", "--quiet", "--allow-empty", "-m", "Start"], check=True)
+        subprocess.run(["git", "-C", seed, "push", "--quiet", "origin", "main"], check=True)
+        subprocess.run(["rm", "-rf", seed], check=True)
+    subprocess.run(["git", "clone", "--quiet", remote, into], check=True)
+
+
+def called(arguments, state):
+    if os.environ.get("FAKE_GH_CALLS_FILE"):
+        checks = {str(pull["number"]): pull.get("checks") for pull in state["pulls"]} if state else {}
+        with open(os.environ["FAKE_GH_CALLS_FILE"], "a") as calls:
+            calls.write(json.dumps({"arguments": arguments, "checks": checks}) + "\n")
+
+
 def main(arguments):
     command = " ".join(arguments[:2])
     if arguments[:1] == ["--version"]:
+        called(arguments, None)
         print("gh version 2.0.0 (fake)")
         return
     if command == "auth token":
+        called(arguments, None)
         print("fake-token")
         return
     state = load()
+    called(arguments, state)
     if command == "api graphql":
         variables = fields(arguments)
         query = variables.pop("query", "")
@@ -569,6 +607,9 @@ def main(arguments):
         return
     if command == "pr list":
         listed(state, arguments)
+        return
+    if command == "repo clone":
+        cloned(state, arguments[2], arguments[3])
         return
     if command in ("run cancel", "run rerun"):
         act_on_run(state, arguments)

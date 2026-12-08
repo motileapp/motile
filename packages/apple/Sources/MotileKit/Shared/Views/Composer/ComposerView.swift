@@ -62,7 +62,7 @@ struct ComposerView: View {
         .composerOutlineShadow()
         .frame(maxWidth: Theme.composerWidth)
         .task(id: store.draftWorktreeKey) { if scope == .main { store.readWorktreeStart(fetch: true) } }
-        .task(id: store.composerSkillsKey) { store.prefetchSkills() }
+        .task(id: store.composerSkillsKey(scope)) { store.prefetchSkills() }
         .onChange(of: store.composerKey(scope)) {
             store.closeSkillMenu()
             if store.dictation.phase(in: scope) != nil { store.dictation.cancel() }
@@ -78,6 +78,8 @@ struct ComposerView: View {
             WaitingStrip(approval: approval, count: activity.approvals.count)
         } else if scope != .main {
             EmptyView()
+        } else if let thread = store.selectedThread, !thread.dialogs.isEmpty {
+            DialogStrip(thread: thread)
         } else if let children = store.selectedThread?.children, let first = children.waiting.first,
                   let text = children.waitingText {
             ChildrenStrip(text: text, first: first, count: children.waiting.count)
@@ -192,15 +194,6 @@ struct ComposerView: View {
         }
         if scope == .main, !store.attachments.isEmpty {
             attachments
-        }
-        if scope == .main, !store.composerMentions.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(store.composerMentions) { SideChatMentionChip(mention: $0) }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-            }
         }
     }
 

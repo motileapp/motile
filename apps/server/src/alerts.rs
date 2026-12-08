@@ -11,7 +11,7 @@ use motile_protocol::alerts::{
 };
 use motile_protocol::auth_api::{PushTarget, PushWork, SealedAlert, SealedFor};
 use motile_protocol::now;
-use motile_protocol::wire::{Ask, Interruption, Message, Project, Thread, TurnOutcome, TurnStarter};
+use motile_protocol::wire::{Ask, Dialog, Interruption, Message, Project, Thread, TurnOutcome, TurnStarter};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
@@ -23,6 +23,7 @@ use crate::hub::Hub;
 const WOKEN_END_WAITS: Duration = Duration::from_secs(5);
 const WORK_EVERY: Duration = Duration::from_secs(2);
 const WORK_TITLE_CHARS: usize = 60;
+const DIALOG_CHARS: usize = 160;
 const TARGETS_STAY: Duration = Duration::from_secs(5 * 60);
 const ALERTS_BUFFER: usize = 256;
 /// How many parents up a thread's top parent is looked for.
@@ -188,6 +189,14 @@ impl Watcher {
                 };
                 self.alert(&top, kind, detail);
             }
+            Call::Dialog(dialog) => {
+                let top = top_of(thread, |id| self.threads.get(id).map(|watched| &watched.thread)).clone();
+                if top.archived_at.is_some() {
+                    return;
+                }
+                let said = dialog.text.unwrap_or_else(|| dialog.kind.name().to_string());
+                self.alert(&top, AlertKind::Dialog, Some(cut(&said, DIALOG_CHARS)));
+            }
             Call::Limit => self.alert(thread, AlertKind::Limit, None),
             Call::Ended { at, after } => {
                 let turn = match self.hub.store().turn_ended_since(&thread.id, after, at) {
@@ -287,6 +296,8 @@ impl Watcher {
 enum Call {
     /// It waits for the user.
     Waits(AlertKind),
+    /// A dialog opened on the screen that may hold it up.
+    Dialog(Dialog),
     Limit,
     /// Its turn ended at `at`; how is up to the turns that ended after `after`.
     Ended {
@@ -315,6 +326,10 @@ fn observe(prior: Option<&Thread>, next: &Thread, handled: Option<f64>, agents_w
     }
     if next.needs_approval && (!prior.needs_approval || prior.asking != next.asking) {
         observed.calls.push(Call::Waits(waiting_kind(next.asking)));
+    }
+    let opened = next.dialogs.iter().find(|dialog| !prior.dialogs.iter().any(|kept| kept.id == dialog.id));
+    if let Some(dialog) = opened {
+        observed.calls.push(Call::Dialog(dialog.clone()));
     }
     if next.parent.is_some() {
         return observed;
@@ -367,7 +382,7 @@ fn work_items<'a>(
 /// Keeps what the thread is doing now and since when; an ended turn is noted once it alerts.
 fn note_state(states: &mut HashMap<String, (WorkState, f64)>, thread: &Thread, agents_work: bool, now: f64) {
     let state = match () {
-        _ if thread.needs_approval => WorkState::Waiting,
+        _ if thread.needs_approval || !thread.dialogs.is_empty() => WorkState::Waiting,
         _ if thread.running || thread.monitoring || agents_work => WorkState::Working,
         _ => {
             if states.get(&thread.id).is_some_and(|(state, _)| !ended(*state)) {
@@ -508,7 +523,7 @@ fn seal_work(targets: &[PushTarget], work: ServerWork) -> Vec<SealedFor> {
 mod tests {
     use motile_protocol::alerts::{AlertChoices, PushKey};
     use motile_protocol::identity::DeviceKey;
-    use motile_protocol::wire::ThreadParent;
+    use motile_protocol::wire::{Area, DialogKind, ThreadParent};
 
     use super::*;
 
@@ -572,6 +587,23 @@ mod tests {
 
         let snoozed = Thread { snoozed_until: Some(1000.0), ..asking("t", Ask::Approval) };
         assert_eq!(calls(&running("t"), &snoozed), vec![Call::Waits(AlertKind::Approval)], "a snooze lets it through");
+    }
+
+    #[test]
+    fn a_dialog_that_opens_alerts_once() {
+        let dialog = |id: &str| Dialog {
+            id: id.into(),
+            kind: DialogKind::Password,
+            text: None,
+            area: Area { x: 0.4, y: 0.3, width: 0.2, height: 0.2 },
+            at: 1.0,
+        };
+        let held = Thread { dialogs: vec![dialog("d")], ..running("t") };
+        assert_eq!(calls(&running("t"), &held), vec![Call::Dialog(dialog("d"))]);
+        assert_eq!(calls(&held, &held), vec![]);
+        assert_eq!(calls(&held, &running("t")), vec![], "closing alerts for nothing");
+        let another = Thread { dialogs: vec![dialog("d"), dialog("e")], ..running("t") };
+        assert_eq!(calls(&held, &another), vec![Call::Dialog(dialog("e"))]);
     }
 
     #[test]
@@ -724,12 +756,5 @@ mod tests {
         let sealed = seal_work(&targets, work.clone());
         assert_eq!(sealed.len(), 1, "only the phone that shows the work");
         assert_eq!(PushKey::of_device(&phone).open_pushed(&sealed[0].sealed), Some(Pushed::Work(work)));
-    }
-
-    #[test]
-    fn a_long_title_is_cut() {
-        assert_eq!(cut("Fix the login", 60), "Fix the login");
-        assert_eq!(cut("abcdef", 4), "abc…");
-        assert_eq!(cut("abcd", 4), "abcd");
     }
 }

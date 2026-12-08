@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -36,6 +35,7 @@ import app.motile.core.ComposerScope
 import app.motile.core.LocalComposerScope
 import app.motile.core.ThreadInfo
 import app.motile.core.Time
+import app.motile.layout.keyboardPadding
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.sidebar.lineHeight
@@ -70,7 +70,7 @@ fun SideChatSurface(id: String) {
     val previous = if (thread == null && sideChats.transcript.pending == null) store.sideChatsOf(parent.id) else emptyList()
     Column(Modifier.fillMaxSize()) {
         SideChatBar(id, parent, thread)
-        Box(Modifier.weight(1f).fillMaxWidth().imePadding()) {
+        Box(Modifier.weight(1f).fillMaxWidth().keyboardPadding()) {
             val bottom = composerHeight + TranscriptView.composerGap - TranscriptView.overlayGap
             if (previous.isEmpty()) {
                 TranscriptView(sideChats.transcript, Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom), contextFrom = parent.title, inPanel = true)

@@ -93,6 +93,7 @@ fn main() {
             store
         });
         app_menu::install(&store, cx);
+        transcript::thread_links::install(&store, cx);
         keyboard::install(&store, cx);
         dev_drive::start(&store, cx);
         lifecycle::start(&store, cx);
@@ -103,6 +104,13 @@ fn main() {
             while let Some(urls) = opened_urls.next().await {
                 cx.update(app_window::bring_forward);
                 for url in urls {
+                    if url.starts_with(motile_protocol::thread_links::SCHEME) {
+                        let _ = signing_in.update(cx, |store, cx| {
+                            store.open_thread_link(&url, cx);
+                            cx.notify();
+                        });
+                        continue;
+                    }
                     if sign_in::deliver(&url) || !url.starts_with(motile_protocol::APP_REDIRECT) {
                         continue;
                     }

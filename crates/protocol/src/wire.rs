@@ -104,8 +104,60 @@ pub struct Thread {
     /// The ids of the thread's terminals the server keeps, in the order they were opened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terminals: Vec<String>,
+    /// The system dialogs open on the server's screen that appeared while the agent ran commands,
+    /// which may be what it waits on, until they close.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialogs: Vec<Dialog>,
     /// The transcript's revision; a client whose copy is older has catching up to do.
     pub rev: u64,
+}
+
+/// A system dialog on the server's screen, such as the keychain asking for a password.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Dialog {
+    pub id: String,
+    pub kind: DialogKind,
+    /// What it says, when it could be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Where it is on the screen, in fractions of the screen's width and height.
+    pub area: Area,
+    pub at: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum DialogKind {
+    /// The keychain or the system asks for a password.
+    Password,
+    /// Touch ID or the password, for an app.
+    TouchId,
+    /// A permission to grant, such as Accessibility.
+    Permission,
+    /// Any other alert of the system's, such as an app it won't open.
+    Alert,
+    #[serde(other)]
+    Other,
+}
+
+impl DialogKind {
+    /// "Password dialog", as the strip and the notification name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Password => "Password dialog",
+            Self::TouchId => "Touch ID dialog",
+            Self::Permission => "Permission dialog",
+            Self::Alert | Self::Other => "System dialog",
+        }
+    }
 }
 
 /// The thread whose agent started a thread, and the tool call it did it with.
@@ -188,7 +240,8 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// before would drop as it caches them, so that clients read their threads again. 1: who took each
 /// action. 2: compactions. 3: what each agent spent. 4: the account an error has to sign in. 5: the
 /// side chats a message points at. 6: the server of an agent that acts from or runs on another one.
-pub const ITEMS_FORMAT: u32 = 6;
+/// 7: a dialog the server told the agent of.
+pub const ITEMS_FORMAT: u32 = 7;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -416,6 +469,8 @@ pub enum ServerReason {
     Limit,
     /// It told the agent that the thread's pull request changed.
     PullRequest,
+    /// It told the agent that a system dialog opened on the server's screen.
+    Dialog,
     /// Kept before reasons were, or by a newer server.
     #[default]
     #[serde(other)]
@@ -686,6 +741,9 @@ pub struct ThreadChange {
     /// the conversation so far.
     #[serde(default)]
     pub agent_account: Option<String>,
+    /// Drops a dialog the user says isn't the thread's: it stops showing and waiting on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismissed_dialog: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -3748,7 +3806,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (6, "74a0380e97f725f7".to_string()),
+            (7, "192bd055064dd6b1".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

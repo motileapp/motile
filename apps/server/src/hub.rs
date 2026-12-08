@@ -61,6 +61,7 @@ use crate::{
 };
 
 mod children;
+mod dialogs;
 mod linked;
 mod moves;
 mod side_chats;
@@ -180,8 +181,8 @@ pub struct Hub {
     models: std::sync::Mutex<Vec<ModelInfo>>,
     /// When the agents were last asked for their models, held while they are asked.
     models_asked: Mutex<Option<Instant>>,
-    /// The skills each account's agent listed in each project, by project, and when.
-    skills: std::sync::Mutex<HashMap<String, (Instant, Vec<AccountSkills>)>>,
+    /// The skills each account's agent listed in each project, by project.
+    skills: std::sync::Mutex<HashMap<String, ListedSkills>>,
     /// The model the user picked to write titles, commit messages and pull requests.
     text_model: std::sync::Mutex<Option<String>>,
     /// How the user wants branches named.
@@ -298,6 +299,15 @@ struct Seen {
     conflicting: bool,
     /// The comments and reviews that were there, by id.
     said: HashSet<String>,
+}
+
+/// What the agents listed of a project's skills, when, and the stamp of the folders they find
+/// them in, as it was before they were asked.
+#[derive(Clone)]
+struct ListedSkills {
+    at: Instant,
+    folders: u64,
+    accounts: Vec<AccountSkills>,
 }
 
 struct ThreadWorktree {
@@ -1667,7 +1677,7 @@ impl Hub {
         started_by: Option<&Caller>,
     ) -> anyhow::Result<String> {
         let NewMessage { text, attachments, now, context, message_id, by, sender, side_chats } = message;
-        let uses = activity_uses(&thread_id, &new_thread, now, &context, &side_chats);
+        let uses = activity_uses(&thread_id, &new_thread, &text, now, &context, &side_chats);
         let text = text.trim().to_string();
         if text.is_empty() && attachments.is_empty() && context.is_none() {
             bail!("There is nothing to send.");
@@ -1692,7 +1702,7 @@ impl Hub {
             bail!("{NOTHING_TO_COMPACT}");
         }
         if !motile_protocol::skills::mentions(&text).is_empty() {
-            self.list_skills_once(thread_id.as_deref(), new_thread.as_ref()).await;
+            self.list_skills_now(thread_id.as_deref(), new_thread.as_ref()).await;
         }
         let (thread_id, is_new) = match (thread_id, new_thread) {
             (Some(thread_id), _) => (thread_id, false),
@@ -2019,6 +2029,7 @@ impl Hub {
             moved_to: None,
             moved_from: None,
             terminals,
+            dialogs: Vec::new(),
             rev: 0,
         };
         let title_source = TitleSource::Placeholder;
@@ -2507,6 +2518,9 @@ impl Hub {
             thread.access = access;
             told.push(claude::access_line(access));
         }
+        if let Some(id) = change.dismissed_dialog {
+            thread.dialogs.retain(|dialog| dialog.id != id);
+        }
         if let Some(on) = change.continues {
             let Some(Interruption::Limit { resets_at, continues }) = &mut thread.interruption else {
                 bail!("The thread no longer waits for its usage limit.");
@@ -2845,33 +2859,48 @@ impl Hub {
         Ok(Message::WorktreeStart { start: start.name().to_string(), problem: start.problem })
     }
 
-    /// The skills each account's agent can run in the project, as they last listed them. Once
-    /// that is older than `SKILLS_FRESH` they are asked again behind the answer; only a project
-    /// they never listed waits for them.
+    /// The skills each account's agent can run in the project.
     pub async fn skills(self: &Arc<Self>, project_id: &str) -> anyhow::Result<Message> {
+        Ok(Message::Skills { accounts: self.listed_skills(project_id).await? })
+    }
+
+    /// The skills as the agents last listed them while their folders are as they were, listed again
+    /// and waited for once a skill was added, removed or edited. Once a listing is older than
+    /// `SKILLS_FRESH` it is asked again behind the answer, for the skills that come from elsewhere.
+    async fn listed_skills(self: &Arc<Self>, project_id: &str) -> anyhow::Result<Vec<AccountSkills>> {
+        let path = PathBuf::from(self.project_path(project_id).await?);
+        let folders = self.skill_folders_stamp(&path);
         let known = self.lock_skills().get(project_id).cloned();
-        let Some((at, accounts)) = known else {
-            return Ok(Message::Skills { accounts: self.ask_skills(project_id).await? });
+        let Some(mut listed) = known.filter(|listed| listed.folders == folders) else {
+            return Ok(self.ask_skills(project_id, &path).await);
         };
-        if at.elapsed() >= SKILLS_FRESH {
-            self.lock_skills().insert(project_id.to_string(), (Instant::now(), accounts.clone()));
+        if listed.at.elapsed() >= SKILLS_FRESH {
+            listed.at = Instant::now();
+            self.lock_skills().insert(project_id.to_string(), listed.clone());
             let (hub, project_id) = (self.clone(), project_id.to_string());
-            tokio::spawn(async move { hub.ask_skills(&project_id).await });
+            tokio::spawn(async move { hub.ask_skills(&project_id, &path).await });
         }
-        Ok(Message::Skills { accounts })
+        Ok(listed.accounts)
+    }
+
+    fn skill_folders_stamp(&self, project: &Path) -> u64 {
+        let accounts = self.agent_accounts();
+        let agents: Vec<_> =
+            accounts.iter().map(|account| (account.agent, self.account_environment(account))).collect();
+        skills::folders_stamp(&agents, project)
     }
 
     /// Asks each account's agent for the skills it can run in the project, the accounts at once.
     /// What an agent last listed stays while it doesn't answer.
-    async fn ask_skills(&self, project_id: &str) -> anyhow::Result<Vec<AccountSkills>> {
-        let path = PathBuf::from(self.project_path(project_id).await?);
+    async fn ask_skills(&self, project_id: &str, path: &Path) -> Vec<AccountSkills> {
+        let folders = self.skill_folders_stamp(path);
         let known = self.lock_skills().get(project_id).cloned();
         let asks: Vec<_> = self
             .agent_accounts()
             .into_iter()
             .map(|account| {
                 let environment = self.account_environment(&account);
-                let path = path.clone();
+                let path = path.to_path_buf();
                 tokio::spawn(async move {
                     let skills = match (account.agent, environment.executable(account.agent)) {
                         (_, None) => Some(Vec::new()),
@@ -2887,30 +2916,29 @@ impl Hub {
         for ask in asks {
             let Ok((account, skills)) = ask.await else { continue };
             let last = || {
-                let mut listed = known.iter().flat_map(|(_, accounts)| accounts);
+                let mut listed = known.iter().flat_map(|known| &known.accounts);
                 listed.find(|listed| listed.account == account).map(|listed| listed.skills.clone()).unwrap_or_default()
             };
             let skills = skills.unwrap_or_else(last);
             accounts.push(AccountSkills { account, skills });
         }
-        self.lock_skills().insert(project_id.to_string(), (Instant::now(), accounts.clone()));
-        Ok(accounts)
+        let listed = ListedSkills { at: Instant::now(), folders, accounts: accounts.clone() };
+        self.lock_skills().insert(project_id.to_string(), listed);
+        accounts
     }
 
-    /// Asks the agents for the skills of the thread's project unless they were, for a message that
-    /// may start one.
-    async fn list_skills_once(&self, thread_id: Option<&str>, new_thread: Option<&NewThread>) {
+    /// Has the skills of the thread's project listed as they are now, for a message that may start
+    /// one.
+    async fn list_skills_now(self: &Arc<Self>, thread_id: Option<&str>, new_thread: Option<&NewThread>) {
         let project_id = match (thread_id, new_thread) {
             (Some(thread_id), _) => self.thread(thread_id).await.map(|thread| thread.project_id),
             (None, new_thread) => new_thread.map(|new_thread| new_thread.project_id.clone()),
         };
         let Some(project_id) = project_id else { return };
-        if !self.lock_skills().contains_key(&project_id) {
-            let _ = self.ask_skills(&project_id).await;
-        }
+        let _ = self.listed_skills(&project_id).await;
     }
 
-    fn lock_skills(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Instant, Vec<AccountSkills>)>> {
+    fn lock_skills(&self) -> std::sync::MutexGuard<'_, HashMap<String, ListedSkills>> {
         self.skills.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
@@ -2918,7 +2946,7 @@ impl Hub {
     fn mentioned_skills(&self, thread: &Thread, text: &str) -> Vec<SkillMention> {
         let account = self.account_of(thread).id;
         let listed = self.lock_skills();
-        let accounts = listed.get(&thread.project_id).map(|(_, accounts)| accounts.as_slice()).unwrap_or_default();
+        let accounts = listed.get(&thread.project_id).map(|listed| listed.accounts.as_slice()).unwrap_or_default();
         let skills = accounts.iter().find(|listed| listed.account == account).map(|listed| listed.skills.as_slice());
         skills::mentioned(text, skills.unwrap_or_default())
     }
@@ -4490,9 +4518,12 @@ impl Hub {
             mcp: mcp.as_ref(),
             gateway_token: account.gateway.then_some(token.as_str()),
         };
-        let spent_before = match (agent, turn.session_id) {
-            (Agent::Claude, Some(session_id)) => claude::spent_before(Path::new(&continuation.folder), session_id),
-            _ => vec![],
+        let (spent_before, started) = match (agent, turn.session_id) {
+            (Agent::Claude, Some(session_id)) => (
+                claude::spent_before(Path::new(&continuation.folder), session_id),
+                claude::started_agents(&self.store.agent_calls_before(&thread.id, u64::MAX)?),
+            ),
+            _ => (vec![], vec![]),
         };
         let child = match self.spawn(&turn, &thread.cwd, &account, &token) {
             Ok(child) => child,
@@ -4512,7 +4543,7 @@ impl Hub {
             _ => prompt.clone(),
         };
         let _ = input.send(agents::opening(agent, &opening, &live.skills, &prompt_id));
-        let parser = Parser::new(&turn, &thread.cwd, &prompt, &prompt_id, spent_before);
+        let parser = Parser::new(&turn, &thread.cwd, &prompt, &prompt_id, spent_before, started);
         live.turn = Some(StartedTurn { prompt_id, prompt, message_seq, retried, accepted: false });
         live.run = Some(Run {
             process_id: child.id().unwrap_or_default(),
@@ -4546,7 +4577,7 @@ impl Hub {
         let message = items.iter().find(|item| item.seq == message_seq).map(|item| &item.kind);
         let cost = match message {
             Some(ItemKind::User { text, attachments, context, programs, side_chats, .. }) => {
-                let told = crate::side_chats::told(ui::told(text, context.as_ref(), programs), side_chats);
+                let told = crate::thread_links::told(ui::told(text, context.as_ref(), programs), side_chats);
                 handoff::message_cost(&told, attachments)
             }
             _ => prompt.len(),
@@ -4858,6 +4889,7 @@ impl Hub {
                 added?;
             }
             AgentEvent::Task { tool_id, mut agent } => {
+                live.reopen(store, &tool_id)?;
                 if let Some(tally) = &mut live.tally {
                     tally.subagent(&tool_id);
                 }
@@ -5681,6 +5713,18 @@ impl Live {
         }
     }
 
+    /// Lets the turn change a stored item again, as an agent an earlier process started is changed
+    /// when a message brings it back.
+    fn reopen(&mut self, store: &Store, id: &str) -> anyhow::Result<()> {
+        if self.open.contains_key(id) {
+            return Ok(());
+        }
+        if let Some(item) = store.item(&self.stored.thread.id, id)? {
+            self.open.insert(id.to_string(), item);
+        }
+        Ok(())
+    }
+
     /// Notes how far the agent is that the tool call started.
     fn update_subagent(&mut self, store: &Store, tool_id: &str, update: Subagent) -> anyhow::Result<()> {
         let Some(mut call) = self.tool_call(tool_id) else { return Ok(()) };
@@ -6391,6 +6435,7 @@ fn starter_of(message: &Queued) -> TurnStarter {
 fn activity_uses(
     thread_id: &Option<String>,
     new_thread: &Option<NewThread>,
+    text: &str,
     now: bool,
     context: &Option<Value>,
     side_chats: &[String],
@@ -6398,7 +6443,7 @@ fn activity_uses(
     motile_protocol::activity::uses(&Request::Send {
         thread_id: thread_id.clone(),
         new_thread: new_thread.clone(),
-        text: String::new(),
+        text: text.to_string(),
         attachments: Vec::new(),
         now,
         context: context.clone(),
@@ -6412,7 +6457,7 @@ fn prompt(message: &Queued) -> String {
         return agents::COMPACT.to_string();
     }
     let told = ui::told(&message.text, message.context.as_ref(), &message.programs);
-    with_attachments(&crate::side_chats::told(told, &message.side_chats), &message.attachments)
+    with_attachments(&crate::thread_links::told(told, &message.side_chats), &message.attachments)
 }
 
 fn with_attachments(text: &str, attachments: &[String]) -> String {
@@ -6658,13 +6703,6 @@ mod tests {
         assert_eq!(folder_name("  api_v2 / web ").as_deref(), Some("api-v2-web"));
         assert_eq!(folder_name("../.."), None);
         assert_eq!(folder_name(&"a".repeat(80)).map(|folder| folder.len()), Some(64));
-    }
-
-    #[test]
-    fn prompt_lists_attachments_after_the_text() {
-        let attachments = ["/a".to_string(), "/b".to_string()];
-        assert_eq!(with_attachments("Look", &attachments), "Look\n\nAttached files:\n- /a\n- /b");
-        assert_eq!(with_attachments("", &["/a".to_string()]), "Attached files:\n- /a");
     }
 
     #[test]

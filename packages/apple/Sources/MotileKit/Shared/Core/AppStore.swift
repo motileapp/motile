@@ -576,8 +576,6 @@ final class AppStore {
     @ObservationIgnored let agentTranscript = TranscriptModel()
     /// The side chat the right panel shows.
     var sideChat: SideChat?
-    /// The side chats each composer's message points at, by what the composer's text is kept under.
-    var sideChatMentions: [String: [SideChatMention]] = [:]
     @ObservationIgnored private var signInSession: SignInSession?
     @ObservationIgnored private let lifecycle = Lifecycle()
     @ObservationIgnored private let engagement = Engagement()
@@ -604,6 +602,7 @@ final class AppStore {
     init() {
         loadPreferences()
         rightPanel.store = self
+        SkillChip.threadIcon = { [weak self] in self?.chipIcon(ofThread: $0) }
         screen.store = self
         terminals.store = self
         dictation.store = self
@@ -1513,6 +1512,26 @@ final class AppStore {
         return server(target.serverID)?.screen != nil
     }
 
+    /// Opens the thread's server's screen in the panel, on iOS zoomed in on the dialog.
+    func openScreen(on dialog: ScreenDialog, of thread: ThreadInfo) {
+        screen.focus[thread.serverID] = ScreenFocus(area: dialog.area)
+        rightPanel.open(.screen)
+    }
+
+    /// Opens the thread's server's screen, on the dialog that is open there if there is one.
+    func openScreen(of threadID: String) {
+        guard let thread = anyThread(threadID), let dialog = thread.dialogs.first else { return rightPanel.open(.screen) }
+        openScreen(on: dialog, of: thread)
+    }
+
+    /// The dialogs open on the screen aren't the thread's: it stops showing and waiting on them.
+    func dismissDialogs(of thread: ThreadInfo) {
+        for dialog in thread.dialogs {
+            guard let now = anyThread(thread.id) else { return }
+            update(now, ["dismissed_dialog": dialog.id]) { $0.dialogs.removeAll { $0.id == dialog.id } }
+        }
+    }
+
     /// Shows the open thread's server's screen above the other apps: in a window of its own on the
     /// Mac, in the system's picture in picture on iOS. On the Mac it leaves the place it was in.
     func popOutScreen(from place: ScreenPlace) {
@@ -2356,11 +2375,12 @@ final class AppStore {
         })
     }
 
-    /// Clones the repository while the toast says so, and opens a thread in it once it is
-    /// there. Someone who has gone elsewhere meanwhile is offered the thread instead.
+    /// Clones the repository while the toast over the thread says so, and opens a thread in it
+    /// once it is there. Someone who has gone elsewhere meanwhile is offered the thread instead.
     func clone(_ repo: String, on serverID: String) {
         let into = server(serverID).map { " on \($0.shortName)" } ?? ""
         show(Toast(title: "Cloning \(repo)", description: "Into ~/projects\(into)", pending: true))
+        threadsShown += 1
         let from = selection
         add(["type": "clone_repo", "repo": repo], on: serverID, arrived: { [weak self] project in
             guard let self else { return }
@@ -2974,11 +2994,12 @@ final class AppStore {
     /// Opens the thread an alert is about, over the settings or the usage, or once it is known.
     func openThread(serverId: String, threadId: String) {
         closeSettings()
-        guard anyThread(threadId)?.serverID == serverId else {
+        guard let thread = anyThread(threadId), thread.serverID == serverId else {
             lastSelection = threadId
             return
         }
         reveal(threadId)
+        if let dialog = thread.dialogs.first { openScreen(on: dialog, of: thread) }
     }
 
     // MARK: Notifications
@@ -3075,11 +3096,6 @@ final class AppStore {
             command["server_id"] = thread.serverID
             command["thread_id"] = thread.id
             command["now"] = steers
-            let mentions = sideChatMentions[key] ?? []
-            if !mentions.isEmpty {
-                command["side_chats"] = mentions.map(\.threadID)
-                sideChatMentions[key] = nil
-            }
         } else {
             guard let draft = selectedDraft, let project = project(draft.projectID), let model = composerModel else {
                 errorMessage = "No agent is installed. Install Claude Code, Codex or Antigravity on your server and try again."

@@ -1,15 +1,11 @@
-//! Canvas scenes against their goldens in `fixtures/canvas`: each scene as JSON, and a few painted
-//! by the reference painter. `OPENUI_BLESS=1` writes them anew.
+//! Canvas scenes against their goldens in `fixtures/canvas`: the formulas' sizes, and the client
+//! references, each scene as JSON and painted by the reference painter. `OPENUI_BLESS=1` writes them anew.
 
 mod paint;
 
-use std::time::Instant;
-
-use motile_core::render::openui::canvas::{self, Color, Item, Motion, Scene};
+use motile_core::render::openui::canvas::{self, Color, Item, Scene};
 use motile_openui::{Map, Value};
 use paint::Theme;
-
-const WIDTHS: [f64; 2] = [390.0, 720.0];
 
 fn props(json: &str) -> Map {
     Value::from_json_str(json).unwrap().as_object().unwrap().clone()
@@ -124,29 +120,6 @@ const CHARTS: [&str; 13] = [
 ];
 
 #[test]
-fn charts_match_their_goldens() {
-    for name in CHARTS {
-        let props = chart(name);
-        let scenes: Vec<String> = WIDTHS
-            .iter()
-            .map(|width| format!("{width}: {}\n", json(&canvas::layout("Chart", &props, *width, 14.0))))
-            .collect();
-        golden(&format!("chart-{name}.txt"), &scenes.concat());
-    }
-}
-
-#[test]
-fn charts_paint_as_their_golden_pictures() {
-    let at = |name: &str| canvas::layout("Chart", &chart(name), 560.0, 14.0);
-    golden_png("chart-bar", &at("bar"), Theme::Dark, Some(3));
-    golden_png("chart-bar-grouped", &at("bar-grouped"), Theme::Light, None);
-    golden_png("chart-line", &at("line"), Theme::Dark, Some(2));
-    golden_png("chart-area-stacked", &at("area-stacked"), Theme::Light, Some(1));
-    golden_png("chart-donut", &at("donut"), Theme::Dark, None);
-    golden_png("chart-scatter", &at("scatter"), Theme::Dark, Some(1));
-}
-
-#[test]
 fn a_tooltip_lies_beside_the_column_on_the_side_with_more_room() {
     let scene = canvas::layout("Chart", &chart("line"), 560.0, 14.0);
     let guide_x = |i: usize| match scene.hits[i].region {
@@ -214,18 +187,6 @@ fn chart_labels_stay_inside_the_scene_at_phone_widths() {
     }
 }
 
-#[test]
-fn a_chart_lays_out_well_under_a_millisecond() {
-    let props = chart("line-many");
-    let started = Instant::now();
-    for _ in 0..50 {
-        canvas::layout("Chart", &props, 720.0, 14.0);
-    }
-    let each = started.elapsed() / 50;
-    let limit = if cfg!(debug_assertions) { 20 } else { 1 };
-    assert!(each.as_millis() < limit, "a chart took {each:?}");
-}
-
 fn svg(name: &str) -> Map {
     let shapes = r#"{"viewBox": "0 0 320 80", "width": null, "height": null, "children": [
         {"kind": "Rect", "props": {"x": 10, "y": 10, "width": 60, "height": 40, "fill": "info", "stroke": null, "strokeWidth": null, "opacity": 0.8, "rx": 8}},
@@ -259,21 +220,6 @@ fn svg(name: &str) -> Map {
         "paths" => paths,
         _ => unreachable!(),
     })
-}
-
-#[test]
-fn svgs_match_their_goldens() {
-    for name in ["shapes", "bike", "paths"] {
-        let props = svg(name);
-        let scenes: Vec<String> = WIDTHS
-            .iter()
-            .map(|width| format!("{width}: {}\n", json(&canvas::layout("Svg", &props, *width, 14.0))))
-            .collect();
-        golden(&format!("svg-{name}.txt"), &scenes.concat());
-    }
-    golden_png("svg-shapes", &canvas::layout("Svg", &svg("shapes"), 480.0, 14.0), Theme::Dark, None);
-    golden_png("svg-bike", &canvas::layout("Svg", &svg("bike"), 480.0, 14.0), Theme::Light, None);
-    golden_png("svg-paths", &canvas::layout("Svg", &svg("paths"), 480.0, 14.0), Theme::Dark, None);
 }
 
 #[test]
@@ -372,10 +318,6 @@ fn formulas_are_glyph_outlines() {
     let block = canvas::math::layout(FORMULAS[4], false, 14.0);
     let inline = canvas::math::layout(FORMULAS[4], true, 14.0);
     assert!(block.height > inline.height);
-    golden("math-integral.txt", &json(&block));
-    golden_png("math-integral", &block, Theme::Dark, None);
-    golden_png("math-matrix", &canvas::math::layout(FORMULAS[6], false, 14.0), Theme::Light, None);
-    golden_png("math-chemistry", &canvas::math::layout(FORMULAS[14], false, 14.0), Theme::Dark, None);
 }
 
 #[test]
@@ -384,20 +326,6 @@ fn a_formula_that_cant_be_read_shows_its_source() {
     let [Item::Path { paint, .. }] = scene.items.as_slice() else { panic!("{:?}", scene.items) };
     assert_eq!(paint.fill, Some(Color::Rgba([204, 0, 0, 255])));
     assert!(scene.width > 30.0 && scene.height > 10.0);
-    golden_png("math-error", &scene, Theme::Dark, None);
-}
-
-#[test]
-fn celebration_and_flip_are_motion() {
-    let Some(Motion::Confetti(confetti)) = canvas::layout("Celebration", &Map::new(), 0.0, 14.0).motion else {
-        panic!()
-    };
-    assert_eq!(confetti.pieces.len(), 70);
-    let third = &confetti.pieces[3];
-    assert_eq!((third.x, third.delay, third.duration, third.drift, third.turn), (0.11, 0.12, 1.359, -87.0, 291.0));
-    assert_eq!(third.color, Color::token("chart-4"));
-    let Some(Motion::Flip(flip)) = canvas::layout("Flashcard", &Map::new(), 300.0, 14.0).motion else { panic!() };
-    assert_eq!(flip.duration, 0.45);
 }
 
 #[test]

@@ -180,7 +180,7 @@ function Row({
       )
     case "handoff":
       return (
-        <div className="flex h-9 items-center text-(length:--type-xs) text-muted-stronger-foreground">
+        <div className="flex h-11 items-center text-(length:--type-xs) text-muted-stronger-foreground">
           <span className="h-px flex-1 bg-border" />
           <span className="mx-[11px] flex items-center gap-2">
             <Handoff end={item.from} />

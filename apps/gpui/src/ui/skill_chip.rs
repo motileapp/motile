@@ -1,17 +1,49 @@
 //! A skill a message names, drawn as a chip in the composer and in the transcript: the skill's
 //! symbol and its name in the skill colour, on its wash, as the Mac app's `SkillChip` draws it.
-//! The side chat command a message starts with is one in the primary colour, with the side chat's
-//! symbol.
+//! The side chat command a message starts with is one in the working colour with the side chat's
+//! symbol, and so is a thread it links to, with its project's icon.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{IconSize, Opacity, Radius, TextSize, colors};
+use crate::theme::{Colors, IconSize, Opacity, Radius, TextSize, colors};
 use crate::ui::icons;
 
 pub const SYMBOL: &str = "box";
-const COMMAND_SYMBOL: &str = "message-square-text";
-const SYMBOL_SIZE: IconSize = IconSize::Sm;
+
+/// What a chip stands for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Skill,
+    Command,
+    Thread,
+}
+
+impl Kind {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Skill => SYMBOL,
+            Self::Command => "message-square-text",
+            Self::Thread => "message-square",
+        }
+    }
+
+    pub fn color(self, c: &Colors) -> Hsla {
+        match self {
+            Self::Skill => c.skill,
+            Self::Command | Self::Thread => c.process,
+        }
+    }
+}
+
+/// What a chip draws before its name: a symbol in its colour, or a project's icon in its own.
+#[derive(Clone)]
+pub enum Lead {
+    Symbol(&'static str),
+    Image(std::sync::Arc<RenderImage>),
+}
+
+pub const SYMBOL_SIZE: IconSize = IconSize::Sm;
 pub const PADDING: f32 = 5.;
 /// The room before the symbol, less than the padding: the symbol's drawing leaves room of its own.
 const SYMBOL_INSET: f32 = 3.;
@@ -32,10 +64,18 @@ pub fn room() -> (f32, f32) {
     (MARGIN + lead(), PADDING + MARGIN)
 }
 
-/// The chip in the composer's text, `height` tall: a skill's, or with `command` the command's.
-pub fn chip(label: SharedString, command: bool, selected: bool, height: Pixels, cx: &App) -> Div {
+/// The chip in the composer's text, `height` tall. A thread's shows `lead`, its project's icon.
+pub fn chip(
+    label: SharedString,
+    kind: Kind,
+    lead: Option<AnyElement>,
+    selected: bool,
+    height: Pixels,
+    cx: &App,
+) -> Div {
     let c = colors(cx);
-    let (symbol, color) = if command { (COMMAND_SYMBOL, c.primary) } else { (SYMBOL, c.skill) };
+    let color = kind.color(c);
+    let lead = lead.unwrap_or_else(|| icons::symbol(kind.symbol(), SYMBOL_SIZE).text_color(color).into_any_element());
     div()
         .mx(px(MARGIN))
         .h(height)
@@ -48,7 +88,7 @@ pub fn chip(label: SharedString, command: bool, selected: bool, height: Pixels, 
         .border_1()
         .border_color(c.at(color, Opacity::ColorTintChart))
         .bg(c.wash(color, selected))
-        .child(icons::symbol(symbol, SYMBOL_SIZE).text_color(color))
+        .child(lead)
         .child(
             div()
                 .text_size(TEXT_SIZE)
@@ -59,16 +99,43 @@ pub fn chip(label: SharedString, command: bool, selected: bool, height: Pixels, 
         )
 }
 
-/// The chip's box and symbol behind a message's name of a skill, which runs from `start` to
-/// `end` on a line `line_height` tall whose top is at `start.y`.
-pub fn paint_box(start: Point<Pixels>, end: Point<Pixels>, line_height: Pixels, window: &mut Window, cx: &App) {
-    let c = colors(cx);
+/// The box a chip's name from `start` to `end` is drawn on, on a line `line_height` tall whose
+/// top is at `start.y`.
+fn box_bounds(start: Point<Pixels>, end: Point<Pixels>, line_height: Pixels) -> Bounds<Pixels> {
     let height = px(HEIGHT);
     let top = start.y + (line_height - height) / 2.;
-    let bounds = Bounds::from_corners(point(start.x - px(lead()), top), point(end.x + px(PADDING), top + height));
-    let edge = c.at(c.skill, Opacity::ColorTintChart);
-    window.paint_quad(quad(bounds, px(Radius::XS), c.wash(c.skill, false), px(1.), edge, BorderStyle::Solid));
+    Bounds::from_corners(point(start.x - px(lead()), top), point(end.x + px(PADDING), top + height))
+}
+
+/// The chip's box and what leads it behind a message's name of a skill or a thread, which runs from
+/// `start` to `end` on a line `line_height` tall whose top is at `start.y`. A `lit` one is under the
+/// pointer.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_box(
+    start: Point<Pixels>,
+    end: Point<Pixels>,
+    line_height: Pixels,
+    kind: Kind,
+    lead: Lead,
+    lit: bool,
+    window: &mut Window,
+    cx: &App,
+) {
+    let c = colors(cx);
+    let color = kind.color(c);
+    let bounds = box_bounds(start, end, line_height);
+    let edge = c.at(color, if lit { Opacity::ColorTintChartStronger } else { Opacity::ColorTintChart });
+    let wash = c.at(color, if lit { Opacity::ColorTintChart } else { Opacity::ColorTint });
+    window.paint_quad(quad(bounds, px(Radius::XS), wash, px(1.), edge, BorderStyle::Solid));
     let side = px(SYMBOL_SIZE.side());
-    let symbol = Bounds::new(point(bounds.left() + px(SYMBOL_INSET), top + (height - side) / 2.), size(side, side));
-    let _ = window.paint_svg(symbol, icons::path(SYMBOL), None, TransformationMatrix::unit(), c.skill, cx);
+    let top = bounds.top() + (bounds.size.height - side) / 2.;
+    let place = Bounds::new(point(bounds.left() + px(SYMBOL_INSET), top), size(side, side));
+    match lead {
+        Lead::Symbol(symbol) => {
+            let _ = window.paint_svg(place, icons::path(symbol), None, TransformationMatrix::unit(), color, cx);
+        }
+        Lead::Image(image) => {
+            let _ = window.paint_image(place, place, Corners::default(), image, 0, false);
+        }
+    }
 }

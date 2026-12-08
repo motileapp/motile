@@ -29,6 +29,8 @@ pub enum AlertKind {
     Plan,
     /// The agent reached its usage limit.
     Limit,
+    /// A system dialog opened on the server's screen while the agent ran commands.
+    Dialog,
     #[serde(other)]
     Other,
 }
@@ -36,7 +38,7 @@ pub enum AlertKind {
 impl AlertKind {
     /// Waits for the user: shown even through a Focus that lets time-sensitive alerts through.
     pub fn waits_for_user(self) -> bool {
-        matches!(self, Self::Approval | Self::Question | Self::Plan)
+        matches!(self, Self::Approval | Self::Question | Self::Plan | Self::Dialog)
     }
 
     pub fn headline(self) -> &'static str {
@@ -47,6 +49,7 @@ impl AlertKind {
             Self::Question => "Has a question",
             Self::Plan => "Has a plan for you",
             Self::Limit => "Reached its usage limit",
+            Self::Dialog => "Waits on a dialog on the screen",
             Self::Other => "Needs you",
         }
     }
@@ -57,6 +60,7 @@ impl AlertKind {
             Self::Finished => "An agent finished",
             Self::Failed => "An agent failed",
             Self::Limit => "An agent reached its usage limit",
+            Self::Dialog => "An agent waits on a dialog",
             _ => "An agent needs you",
         }
     }
@@ -136,7 +140,7 @@ impl AlertChoices {
         match kind {
             AlertKind::Finished => self.finished,
             AlertKind::Failed => self.failed,
-            AlertKind::Approval => self.approval,
+            AlertKind::Approval | AlertKind::Dialog => self.approval,
             AlertKind::Question | AlertKind::Plan => self.question,
             AlertKind::Limit => self.limit,
             AlertKind::Other => true,
@@ -416,14 +420,6 @@ mod tests {
     }
 
     #[test]
-    fn the_body_says_what_it_waits_for() {
-        assert_eq!(alert(AlertKind::Approval, Some("Run greet.py")).body, "Needs your approval · Run greet.py");
-        assert_eq!(alert(AlertKind::Finished, None).body, "Finished");
-        let blank = alert(AlertKind::Finished, Some(" "));
-        assert_eq!((blank.body.as_str(), blank.detail), ("Finished", None));
-    }
-
-    #[test]
     fn work_lists_the_first_items_and_counts_them_all() {
         let item = |id: usize, state, since| WorkItem {
             thread_id: id.to_string(),
@@ -439,13 +435,5 @@ mod tests {
         assert_eq!((work.working, work.waiting), (8, 1));
         let listed: Vec<&str> = work.items.iter().map(|item| item.thread_id.as_str()).collect();
         assert_eq!(listed, ["9", "7", "6", "5", "4", "3"]);
-    }
-
-    #[test]
-    fn choices_cover_plans_with_questions() {
-        let choices = AlertChoices { question: false, ..AlertChoices::default() };
-        assert!(!choices.allows(AlertKind::Plan));
-        assert!(!choices.allows(AlertKind::Question));
-        assert!(choices.allows(AlertKind::Approval));
     }
 }

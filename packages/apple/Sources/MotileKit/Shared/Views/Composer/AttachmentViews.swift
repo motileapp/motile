@@ -9,9 +9,14 @@ struct AttachmentTile: View {
     let attachment: Attachment
     let open: () -> Void
     @State private var picture: CGImage?
+    /// The checkerboard the picture lies on, when it has parts that are seen through.
+    @State private var checker: Pictures.Checker?
 
     var body: some View {
         ZStack {
+            if picture != nil, let checker {
+                CheckerBoard(checker: checker)
+            }
             if let picture {
                 Image(decorative: picture, scale: 1)
                     .resizable()
@@ -32,20 +37,44 @@ struct AttachmentTile: View {
 
     private func loadPicture() {
         let key = "tile:\(attachment.id)"
-        picture = Pictures.cached(key)
+        let show = { (image: CGImage?) in
+            picture = image
+            checker = Pictures.isSeenThrough(key) ? Pictures.checker(behind: key) : nil
+        }
+        show(Pictures.cached(key))
         guard picture == nil else { return }
         let maxPixels = Self.side * 2 * Platform.pixelsPerPoint
         let decode = { (file: URL) in
             guard attachment.video, attachment.file != nil else {
-                return Pictures.decode(file, id: key, maxPixels: maxPixels) { picture = $0 }
+                return Pictures.decode(file, id: key, maxPixels: maxPixels, done: show)
             }
-            Pictures.firstFrame(file, id: key, maxPixels: maxPixels) { picture = $0 }
+            Pictures.firstFrame(file, id: key, maxPixels: maxPixels, done: show)
         }
         if let file = attachment.file { return decode(file) }
         guard let id = attachment.attached.picture else { return }
         store.media(id) { file in
             guard let file else { return }
             decode(file)
+        }
+    }
+}
+
+/// The checkerboard a see-through picture lies on, in squares of `Pictures.Checker.square`.
+private struct CheckerBoard: View {
+    let checker: Pictures.Checker
+
+    var body: some View {
+        Canvas { context, size in
+            let (one, other) = checker.colors
+            let square = Pictures.Checker.square
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(platform: one)))
+            var squares = Path()
+            for row in 0..<Int((size.height / square).rounded(.up)) {
+                for column in 0..<Int((size.width / square).rounded(.up)) where (row + column) % 2 == 1 {
+                    squares.addRect(CGRect(x: CGFloat(column) * square, y: CGFloat(row) * square, width: square, height: square))
+                }
+            }
+            context.fill(squares, with: .color(Color(platform: other)))
         }
     }
 }

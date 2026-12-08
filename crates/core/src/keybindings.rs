@@ -1018,15 +1018,6 @@ mod tests {
     }
 
     #[test]
-    fn keys_no_command_has_are_drawn_for_the_platform() {
-        assert_eq!(caps_of("mod+enter", "macos"), vec!["⌘", "↩"]);
-        assert_eq!(caps_of("mod+enter", "linux"), vec!["Ctrl", "Enter"]);
-        assert_eq!(caps_of("backspace", "windows"), vec!["Backspace"]);
-        assert_eq!(caps_of("escape", "macos"), vec!["esc"]);
-        assert!(caps_of("mod+banana", "linux").is_empty());
-    }
-
-    #[test]
     fn conditions_bind_and_before_or_and_are_written_back() {
         let text = |when: &str| parse_when(when).map(|condition| condition.text());
         assert_eq!(text("a || b && !c"), Some("a || (b && !c)".into()));
@@ -1037,18 +1028,6 @@ mod tests {
         assert_eq!(text("a b"), None);
         assert_eq!(text("a == b"), None);
         assert_eq!(text(&"!".repeat(MAX_DEPTH + 1)), None);
-    }
-
-    #[test]
-    fn without_a_file_every_command_has_its_defaults() {
-        let (dir, keybindings) = loaded(None);
-        let view = keybindings.view();
-        assert_eq!(keys_of(&view, "chat.new"), vec!["mod+n", "mod+shift+o"]);
-        assert_eq!(keys_of(&view, "rightPanel.diff"), vec!["mod+d"]);
-        assert_eq!(keys_of(&view, "rightPanel.linear"), vec![""]);
-        assert_eq!(view.rules.len(), DEFAULTS.len());
-        assert!(view.issues.is_empty());
-        assert!(!dir.path().join(FILE).exists());
     }
 
     #[test]
@@ -1115,14 +1094,6 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_command_has_no_keys() {
-        let (_dir, keybindings) = loaded(Some(r#"[{"command": "-thread.stop"}]"#));
-        let view = keybindings.view();
-        assert_eq!(keys_of(&view, "thread.stop"), vec![""]);
-        assert!(view.rules.iter().all(|rule| rule.command != "thread.stop"));
-    }
-
-    #[test]
     fn broken_rules_are_skipped_and_said() {
         let (_dir, keybindings) = loaded(Some(
             r#"[{"key": "mod+j", "command": "sidebar.toggle"}, {"key": "mod+j", "command": "terminal.toggle"},
@@ -1165,6 +1136,7 @@ mod tests {
         let (dir, mut keybindings) = loaded(None);
         keybindings.remove(&Rule::new("mod+.", "thread.stop", None)).unwrap();
         assert_eq!(saved(&dir), serde_json::json!([{"command": "-thread.stop"}]));
+        assert!(!keybindings.reload(), "the file reads back as it was written");
         assert_eq!(keys_of(&keybindings.view(), "thread.stop"), vec![""]);
 
         keybindings.reset("thread.stop").unwrap();

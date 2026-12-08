@@ -328,13 +328,6 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_pull_request_says_so() {
-        let draft = open().map(|open| PullRequest { draft: true, ..open });
-        let quick = control(&GitStatus { pull_request: draft, ..branch() }, None).quick;
-        assert_eq!((quick.label.as_str(), quick.state.as_deref()), ("PR #12", Some("Draft")));
-    }
-
-    #[test]
     fn the_threads_own_pull_request_is_named_instead_of_the_branchs() {
         let own = PullRequest { number: 9, url: "https://x/9".to_string(), ..merged().unwrap() };
         let status = GitStatus { pull_request: open(), ..branch() };

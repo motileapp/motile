@@ -41,6 +41,8 @@ const PROGRESS_CHARS: usize = 120;
 pub struct ChildState {
     pub id: String,
     pub title: String,
+    /// The thread's link, which the user's clients show as its chip.
+    pub link: String,
     pub agent: &'static str,
     /// The account's name, when its agent has more than one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -750,6 +752,7 @@ impl Hub {
         let mut state = ChildState {
             id: thread.id.clone(),
             title: thread.title.clone(),
+            link: self.thread_link(&thread.id, &thread.title),
             agent: agent_name(thread.agent),
             account: self.account_name(&account),
             model: thread.model.clone().or_else(|| live.session_model.clone()),

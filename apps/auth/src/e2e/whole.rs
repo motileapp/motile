@@ -271,6 +271,8 @@ fn kinds(client: &Client) -> Vec<&'static str> {
         RowKind::Gap => "gap",
         RowKind::Handoff { .. } => "handoff",
         RowKind::Compaction { .. } => "compaction",
+        RowKind::ServerNote { .. } => "server_note",
+        RowKind::ShowScreen => "show_screen",
         RowKind::Agent { .. } => "agent",
         RowKind::Agents { .. } => "agents",
         RowKind::Moved { .. } => "moved",
@@ -411,7 +413,6 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let sent = client.ask(send).await.unwrap();
     let thread_id = sent["thread_id"].as_str().unwrap().to_string();
@@ -507,7 +508,6 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let showing = client.ask(send).await.unwrap()["thread_id"].as_str().unwrap().to_string();
     client.ask(Command::CloseThread { thread_id: thread_id.clone() }).await.unwrap();
@@ -563,7 +563,6 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     client.ask(more).await.unwrap();
     client
@@ -587,7 +586,6 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let unopened = client.ask(send).await.unwrap()["thread_id"].as_str().unwrap().to_string();
     client
@@ -709,7 +707,6 @@ async fn a_removed_servers_threads_stay_readable_from_the_copies_until_it_is_del
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let thread_id = client.ask(send).await.unwrap()["thread_id"].as_str().unwrap().to_string();
     client.ask(Command::OpenThread { server_id: build.clone(), thread_id: thread_id.clone() }).await.unwrap();
@@ -750,7 +747,6 @@ async fn a_removed_servers_threads_stay_readable_from_the_copies_until_it_is_del
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let refused =
         "“build-bo” is unlinked, so its threads are read-only. You can delete “build-bo” in settings to remove them.";
@@ -774,7 +770,6 @@ async fn a_removed_servers_threads_stay_readable_from_the_copies_until_it_is_del
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let continued = client.ask(send).await.unwrap()["thread_id"].as_str().unwrap().to_string();
     client.ask(Command::OpenThread { server_id: spare.clone(), thread_id: continued.clone() }).await.unwrap();
@@ -902,7 +897,6 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let thread_id = first.ask(send).await.unwrap()["thread_id"].as_str().unwrap().to_string();
     first

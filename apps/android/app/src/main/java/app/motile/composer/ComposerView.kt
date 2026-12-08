@@ -6,8 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +47,8 @@ import app.motile.core.ThreadSection
 import app.motile.core.Time
 import app.motile.core.asking
 import app.motile.core.closeSkillMenu
+import app.motile.core.composerSkillsKey
+import app.motile.core.prefetchSkills
 import app.motile.layout.KeyboardFocus
 import app.motile.panel.PanelTab
 import app.motile.platform.Symbol
@@ -109,6 +109,7 @@ fun ComposerView(modifier: Modifier = Modifier) {
     }
 
     LaunchedEffect(store.draftWorktreeKey) { if (main) store.readWorktreeStart(fetch = true) }
+    LaunchedEffect(store.composerSkillsKey(scope)) { store.prefetchSkills(scope) }
     OnChange(store.composerKey(scope)) {
         store.closeSkillMenu()
         if (store.dictation.phase(scope) != null) store.dictation.cancel()
@@ -149,6 +150,7 @@ fun ComposerView(modifier: Modifier = Modifier) {
                                 OfflineStrip(store.server(thread.serverID))
                             thread != null && approval != null -> WaitingStrip(approval, activity.approvals.size, Modifier.weight(1f, fill = false))
                             !main -> {}
+                            thread != null && thread.dialogs.isNotEmpty() -> DialogStrip(thread)
                             waitingChild != null && waitingText != null -> ChildrenStrip(waitingText, waitingChild, children.waiting.size)
                             thread != null && !thread.busy && !store.activity.busy && interruption != null -> InterruptionStrip(interruption)
                             thread != null && store.activity.monitoring -> MonitoringStrip(thread)
@@ -198,7 +200,6 @@ private fun ComposerBox(model: ComposerTextModel, focus: FocusRequester, press: 
         val thread = store.selectedThread?.takeIf { scope == ComposerScope.Main }
         if (thread != null) PutAwayBanner(thread)
         store.composerDraft(scope)?.from?.let { ContinuedThreadChip(it, Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)) }
-        thread?.let { store.sideChats.added[it.id] }?.let { SideChatChips(it, thread.id) }
         if (store.attachments(scope).isNotEmpty()) Attachments(scope)
         ComposerRows(
             collapsed,
@@ -308,18 +309,6 @@ private fun PutAwayBanner(thread: ThreadInfo) {
         Text(title, size = TextSize.Xs, weight = FontWeight.Medium, color = Theme.colors.foreground)
         Spacer(Modifier.weight(1f))
         ActionButton(action, variant = ButtonVariant.Link, round = true, onClick = perform)
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SideChatChips(ids: List<String>, parentID: String) {
-    FlowRow(
-        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        for (id in ids) SideChatChip(id, parentID)
     }
 }
 

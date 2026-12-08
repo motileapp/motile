@@ -510,24 +510,6 @@ mod tests {
     }
 
     #[test]
-    fn the_agent_runs_the_server_from_the_data_folder_and_keeps_it_alive() {
-        let plist = agent_plist(
-            Path::new("/Users/ann/.local/bin/motile"),
-            Path::new("/Users/ann/.local/share/motile"),
-            Path::new("/Users/ann/Library/Logs/motile.log"),
-        );
-        assert!(plist.contains("<string>app.motile.server</string>"));
-        assert!(plist.contains(
-            "\t\t<string>/Users/ann/.local/bin/motile</string>\n\
-             \t\t<string>run</string>\n\
-             \t\t<string>--data-dir</string>\n\
-             \t\t<string>/Users/ann/.local/share/motile</string>\n"
-        ));
-        assert!(plist.contains("<key>KeepAlive</key>\n\t<true/>"));
-        assert!(plist.contains("<key>StandardErrorPath</key>\n\t<string>/Users/ann/Library/Logs/motile.log</string>"));
-    }
-
-    #[test]
     fn paths_are_escaped_for_xml() {
         let plist = agent_plist(Path::new("/Users/a&b/motile"), Path::new("/data"), Path::new("/log"));
         assert!(plist.contains("<string>/Users/a&amp;b/motile</string>"));

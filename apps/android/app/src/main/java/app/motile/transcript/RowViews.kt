@@ -1,6 +1,7 @@
 package app.motile.transcript
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
@@ -84,6 +87,7 @@ import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.theme.iconSize
 import app.motile.theme.opacity
+import app.motile.theme.symbolSide
 import app.motile.theme.wash
 import app.motile.transcript.openui.UiRow
 import app.motile.ui.ActionButton
@@ -124,6 +128,8 @@ fun TranscriptRow(row: RowModel) {
         is RowModel.Kind.TurnEnd -> TurnEndRow(row, kind.content)
         is RowModel.Kind.Handoff -> HandoffRow(row, kind.content)
         is RowModel.Kind.Compaction -> CompactionRow(row, kind.label)
+        is RowModel.Kind.ServerNote -> ServerNoteRow(row, kind.note)
+        RowModel.Kind.ShowScreen -> ShowScreenRow()
         is RowModel.Kind.Moved -> MovedRow(kind.moved)
         RowModel.Kind.Gap -> GapRow(row)
         RowModel.Kind.Unknown -> {}
@@ -374,17 +380,17 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val blocks = remember(prose, palette) { prose.blocks.get(palette) }
-    val marks = actions.model.found[row.id]
+    val marks = prose.source.shown(actions.model.found[row.id])
     SelectionContainer {
         Column(Modifier.fillMaxWidth().padding(top = (3 + row.above).dp, bottom = (Typesetter.PROSE_GAP - 3).dp)) {
-            for (block in blocks) ProseBlockView(block, marks) { _, window -> actions.currentMatch(row.id, window) }
+            for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
         }
     }
 }
 
-/** A block of prose, with finding's `marks` in the row's text drawn over it. */
+/** A block of prose, with finding's `marks` in the row's text drawn over it. `written` maps a place in the prose as it shows to the row's text. */
 @Composable
-fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, onCurrent: ((Rect, Rect) -> Unit)? = null) {
+fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, written: (Int) -> Int = { it }, onCurrent: ((Rect, Rect) -> Unit)? = null) {
     val palette = LocalPalette.current
     val bars = Modifier.quoteBars(block.quote, palette.border)
     val placed = if (block.joined) bars.padding(top = block.top.dp) else Modifier.padding(top = block.top.dp).then(bars)
@@ -394,16 +400,16 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, onCurrent: ((Re
             Row(placed.fillMaxWidth().padding(start = (if (block.marker != null) block.markerIndent else block.indent).dp)) {
                 block.marker?.let { marker ->
                     Box(Modifier.width((block.indent - block.markerIndent).dp)) {
-                        MarkedText(marker, style, found = marks.within(block.markerOffset, marker.length), onCurrent = onCurrent, sent = { block.markerOffset + it })
+                        MarkedText(marker, style, found = marks.within(block.markerOffset, marker.length), onCurrent = onCurrent, sent = { written(block.markerOffset + it) })
                     }
                 }
-                MarkedText(block.text, style, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent, sent = { block.offset + it })
+                MarkedText(block.text, style, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent, sent = { written(block.offset + it) })
             }
         }
         is CodeBlock -> Box(placed.fillMaxWidth().padding(start = block.indent.dp)) {
             CodeBox(
                 block.language, block.code, block.text, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent,
-                sent = { block.offset + it },
+                sent = { written(block.offset + it) },
             )
         }
         is RuleBlock -> Box(
@@ -411,7 +417,7 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, onCurrent: ((Re
                 drawRect(palette.border, Offset(0f, size.height / 2), Size(size.width, 1.dp.toPx()))
             },
         )
-        is TableBlock -> TableView(block, placed, marks, onCurrent)
+        is TableBlock -> TableView(block, placed, marks, written, onCurrent)
     }
 }
 
@@ -928,7 +934,7 @@ private fun HandoffRow(row: RowModel, handoff: HandoffContent) {
             color = palette.foreground, maxLines = 1, inlineContent = GatewayMark.content(palette.foreground, TextSize.Xs, ControlSize.Regular.symbol),
         )
     }
-    Row(Modifier.fillMaxWidth().height(ControlSize.Large.height), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(lineRowHeight), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(1.dp).background(palette.border))
         Spacer(Modifier.width(lineGap))
         End(handoff.from, 0)
@@ -951,6 +957,9 @@ private fun GapRow(row: RowModel) {
     }
 }
 
+/** The height of every line across the transcript, with room above and below to set it apart. */
+private val lineRowHeight = ControlSize.Large.height + scaled(8f).dp
+
 /** Where the agent summarized its conversation: a line across, broken by a symbol and what it shrank its context from and to. */
 @Composable
 private fun CompactionRow(row: RowModel, label: String) {
@@ -958,7 +967,7 @@ private fun CompactionRow(row: RowModel, label: String) {
     val actions = LocalTranscript.current
     val found = actions.model.found[row.id].within(0, label.length)
     val lineGap = ControlSize.Regular.padding
-    Row(Modifier.fillMaxWidth().height(ControlSize.Large.height), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(lineRowHeight), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(1.dp).background(palette.border))
         Spacer(Modifier.width(lineGap))
         Icon(Symbol.ScrollText, ControlSize.Regular.symbol, color = palette.mutedStrongerForeground)
@@ -972,13 +981,69 @@ private fun CompactionRow(row: RowModel, label: String) {
     }
 }
 
+/** A message the server sent the agent by itself: a line across, broken by what it was, which opens onto what the agent read. Its label wraps rather than push the line off either side. */
+@Composable
+private fun ServerNoteRow(row: RowModel, note: ServerNote) {
+    val palette = LocalPalette.current
+    val actions = LocalTranscript.current
+    val found = actions.model.found[row.id].within(0, note.label.length)
+    val lineGap = ControlSize.Regular.padding
+    val symbolGap = ControlSize.Regular.gap
+    val symbol = ControlSize.Regular.symbol
+    val color = when (note.tone) {
+        "success" -> palette.success
+        "warning" -> palette.warning
+        else -> palette.mutedStrongerForeground
+    }
+    val words = "${note.label}. ${if (note.open) "Hide" else "Show"} what the agent read"
+    BoxWithConstraints(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = lineRowHeight)
+            .clickable(onClickLabel = words) { actions.toggleRow(row.id) },
+        contentAlignment = Alignment.Center,
+    ) {
+        val room = maxWidth - (shortestNoteLine + lineGap + symbolSide(symbol) + symbolGap) * 2
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).height(1.dp).background(palette.border))
+            Spacer(Modifier.width(lineGap))
+            Icon(note.symbol, symbol, color = color)
+            Spacer(Modifier.width(symbolGap))
+            MarkedText(
+                AnnotatedString(note.label), Theme.smallFont.copy(textAlign = TextAlign.Center), found = found,
+                onCurrent = { _, window -> actions.currentMatch(row.id, window) },
+                color = color, modifier = Modifier.widthIn(max = room.coerceAtLeast(0.dp)).padding(vertical = noteTextMargin),
+            )
+            Spacer(Modifier.width(symbolGap))
+            Icon(if (note.open) Symbol.ChevronDown else Symbol.ChevronRight, symbol, color = color)
+            Spacer(Modifier.width(lineGap))
+            Box(Modifier.weight(1f).height(1.dp).background(palette.border))
+        }
+    }
+}
+
+/** The button at the top of an open note of the server's screen, which shows the screen. */
+@Composable
+private fun ShowScreenRow() {
+    val actions = LocalTranscript.current
+    Box(Modifier.fillMaxWidth().height(RowButton.size.height + 8.dp), contentAlignment = Alignment.CenterStart) {
+        RowButton("Show", "Show it on the server's screen", solid = true, fill = ButtonVariant.Warning) { actions.openScreen() }
+    }
+}
+
+/** The shortest the line gets on each side of a server's note before its label wraps. */
+private val shortestNoteLine = scaled(24f).dp
+
+/** The room above and under a server's note's label once it wraps onto more lines than one. */
+private val noteTextMargin = scaled(14f).dp
+
 /** Where the thread moved to another server, or came from one: a line across, broken by the button that opens it there. */
 @Composable
 private fun MovedRow(moved: MovedThread) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val lineGap = ControlSize.Regular.padding
-    Row(Modifier.fillMaxWidth().height(ControlSize.Large.height), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(lineRowHeight), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(1.dp).background(palette.border))
         Spacer(Modifier.width(lineGap))
         ActionButton(

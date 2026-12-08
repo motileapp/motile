@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +53,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import app.motile.LocalStore
+import app.motile.core.ScreenFocus
 import app.motile.core.ScreenDecoder
 import app.motile.core.ScreenKeys
 import app.motile.core.ScreenStreams
@@ -95,6 +97,8 @@ fun ScreenPicture(serverID: String, viewer: Any, screenSize: Size?, control: Scr
         val density = LocalDensity.current
         val bounds = with(density) { Size(maxWidth.toPx(), maxHeight.toPx()) }
         pad.bounds = bounds
+        val focus = screen.focus[serverID]?.takeIf { controls }
+        LaunchedEffect(focus, screenSize, bounds) { pad.zoomInOn(focus) }
         val picture = pad.picture
         val zoomed = pad.zoomed
         AndroidView(
@@ -162,6 +166,7 @@ private class Trackpad(private val pointers: MutableMap<String, Offset>) {
         }
     var zoom by mutableFloatStateOf(1f)
     private var buttons = 0
+    private var focused: ScreenFocus? = null
 
     /** The screen fitted to the view, at its own size. */
     val picture: Rect
@@ -189,6 +194,19 @@ private class Trackpad(private val pointers: MutableMap<String, Offset>) {
     private fun shift(start: Float, end: Float, low: Float, high: Float): Float {
         if (end - start >= high - low) return if (start > low) low - start else if (end < high) high - end else 0f
         return if (start < low) low - start else if (end > high) high - end else 0f
+    }
+
+    /** Zooms in until the focus fills most of the view, with the pointer in its middle, once the screen's size is known. */
+    fun zoomInOn(focus: ScreenFocus?) {
+        if (focus == null || focus === focused || screenSize == null || bounds.width <= 0 || bounds.height <= 0) return
+        focused = focus
+        val area = focus.area
+        if (area.width <= 0 || area.height <= 0) return
+        val picture = picture
+        val fits = min(bounds.width / (area.width.toFloat() * picture.width), bounds.height / (area.height.toFloat() * picture.height)) * 0.9f
+        zoom = fits.coerceIn(1f, MOST_ZOOM)
+        pointer = Offset((area.x + area.width / 2).toFloat(), (area.y + area.height / 2).toFloat())
+        sendPointer()
     }
 
     private fun sendPointer() = send(mapOf("type" to "pointer", "x" to pointer.x.toDouble(), "y" to pointer.y.toDouble(), "buttons" to buttons))

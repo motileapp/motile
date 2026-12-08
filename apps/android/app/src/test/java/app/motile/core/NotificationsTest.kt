@@ -13,27 +13,6 @@ class NotificationsTest {
         ServerWork(id, "server $id", items, working, waiting, at)
 
     @Test
-    fun theSettingsReadAndWriteTheCoresJson() {
-        val settings = NotificationSettings.of(
-            json("mode" to "off", "toasts" to false, "choices" to json("finished" to false, "question" to false), "live" to false),
-        )
-        assertEquals(NotificationMode.Off, settings.mode)
-        assertFalse(settings.notifies)
-        assertEquals(AlertChoices(finished = false, question = false), settings.choices)
-        assertEquals(settings, NotificationSettings.of(settings.json))
-        assertEquals(NotificationSettings(), NotificationSettings.of(EmptyJSON))
-    }
-
-    @Test
-    fun eachSwitchChangesItsOwnChoice() {
-        val (_, approval) = AlertChoices.rows.first { it.first == "Needs approval" }
-        val choices = approval.with(AlertChoices(), false)
-        assertEquals(AlertChoices(approval = false), choices)
-        assertFalse(approval.isOn(choices))
-        assertEquals(5, AlertChoices.rows.size)
-    }
-
-    @Test
     fun eachServersLatestWorkIsKeptAndWhatWentQuietGoes() {
         val now = 100_000.0
         val kept = listOf(server("a", now - 60, emptyList()), server("b", now - 30, emptyList()), server("old", now - 3 * 60 * 60, emptyList()))
@@ -83,13 +62,6 @@ class NotificationsTest {
     }
 
     @Test
-    fun aWorkPushCarriesItsSealedPartsAsText() {
-        assertEquals(listOf("one", "two"), sealedParts("""["one","two"]"""))
-        assertEquals(emptyList<String>(), sealedParts(null))
-        assertEquals(emptyList<String>(), sealedParts("nope"))
-    }
-
-    @Test
     fun aThreadsLinkReadsBack() {
         val link = ThreadLink("server key", "thread/1")
         assertEquals(link, ThreadLink.of(link.url))
@@ -98,9 +70,12 @@ class NotificationsTest {
     }
 
     @Test
-    fun anAlertThatCantBeOpenedSaysWhatKindItIs() {
-        assertEquals("An agent needs you", AlertKind.of("question").placeholder)
-        assertEquals("An agent reached its usage limit", AlertKind.of("limit").placeholder)
-        assertEquals(AlertKind.Other, AlertKind.of("new"))
+    fun aMessagesLinkNamesAThreadOfAServerOrOfItsOwn() {
+        assertEquals(ThreadLink("s1", "t-1"), ThreadLink.of("motile://thread/s1/t-1"))
+        assertEquals(ThreadLink("", "t2"), ThreadLink.of("motile://thread/t2"))
+        assertNull(ThreadLink.of("motile://thread/"))
+        assertNull(ThreadLink.of("motile://thread/a/b/c"))
+        assertEquals("[Why clamp now](motile://thread/s1/t1)", ThreadLink("s1", "t1").markdown("Why [clamp]\nnow"))
+        assertEquals("[Thread](motile://thread/s1/t1)", ThreadLink("s1", "t1").markdown("  "))
     }
 }

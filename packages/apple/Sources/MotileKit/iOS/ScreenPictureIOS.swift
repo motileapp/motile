@@ -10,6 +10,7 @@ import UIKit
 struct ScreenPicture: UIViewRepresentable {
     let serverID: String
     let screenSize: CGSize?
+    var focus: ScreenFocus?
     let control: ScreenControl
     let input: (JSON) -> Void
 
@@ -22,6 +23,7 @@ struct ScreenPicture: UIViewRepresentable {
         view.input = input
         view.screenSize = screenSize
         view.serverID = serverID
+        view.focus = focus
     }
 
     static func dismantleUIView(_ view: ScreenPictureView, coordinator: ()) {
@@ -37,6 +39,10 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     var screenSize: CGSize? {
         didSet { if screenSize != oldValue { setNeedsLayout() } }
     }
+    var focus: ScreenFocus? {
+        didSet { if focus != oldValue { setNeedsLayout() } }
+    }
+    private var zoomedFocus: ScreenFocus?
     var serverID: String? {
         didSet {
             guard serverID != oldValue else { return }
@@ -94,6 +100,7 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        zoomInOnFocus()
         let picture = picture
         let point = CGPoint(x: picture.minX + pointer.x * picture.width, y: picture.minY + pointer.y * picture.height)
         // Zoomed in about the pointer, then moved back as far as it takes to leave no room around it.
@@ -110,6 +117,20 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         let shown = CGPoint(x: zoomed.minX + pointer.x * zoomed.width, y: zoomed.minY + pointer.y * zoomed.height)
         // The arrow's tip is at its square's top left corner, a little inside it.
         cursor.frame = CGRect(origin: CGPoint(x: shown.x - side.width * 0.2, y: shown.y - side.height * 0.2), size: side)
+    }
+
+    /// Zooms in until the focus fills most of the view, with the pointer in its middle, once the
+    /// screen's size is known.
+    private func zoomInOnFocus() {
+        guard let focus, focus != zoomedFocus, screenSize != nil, !bounds.isEmpty else { return }
+        zoomedFocus = focus
+        let area = focus.area
+        guard area.width > 0, area.height > 0 else { return }
+        let picture = picture
+        let fits = min(bounds.width / (area.width * picture.width), bounds.height / (area.height * picture.height)) * 0.9
+        zoom = min(max(fits, Self.zooms.lowerBound), Self.zooms.upperBound)
+        pointer = CGPoint(x: area.midX, y: area.midY)
+        input(["type": "pointer", "x": pointer.x, "y": pointer.y, "buttons": buttons])
     }
 
     /// How far a span that may be larger than the room is moved to cover it, or to lie inside it.

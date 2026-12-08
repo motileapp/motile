@@ -49,19 +49,6 @@ pub fn attachments(store: &Entity<Store>, scope: &ComposerScope, cx: &mut App) -
         ));
         items.push(chip.into_any_element());
     }
-    let mentions = if main { store.read(cx).composer_mentions() } else { Vec::new() };
-    for mention in mentions {
-        let (store, id) = (store.clone(), format!("drop-side-chat-{}", mention.thread_id));
-        let chip = removable_chip("message-square-text", format!("Side chat · {}", mention.title), cx).child(
-            remove_button(&id, "Leave it out", move |cx| {
-                store.update(cx, |store, cx| {
-                    store.drop_mention(&mention.thread_id);
-                    cx.notify();
-                })
-            }),
-        );
-        items.push(chip.into_any_element());
-    }
     for (index, attachment) in pictured.iter().enumerate() {
         let (opens, viewed) = (store.clone(), viewed.clone());
         let open = Rc::new(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -96,22 +83,31 @@ fn tile(attachment: &Attachment, store: Entity<Store>, open: Rc<OnClick>, cx: &m
                 false => Pictures::load_file(&key, file, max_pixels, cx),
             };
             match picture {
-                // The tile's own shape, which GPUI would otherwise take from the image.
-                Picture::Ready(shown) => Some(
-                    img(ImageSource::Render(shown.image))
+                Picture::Ready(shown) => {
+                    // A picture with see-through parts lies on its checkerboard, as an agent's does.
+                    let c = colors(cx);
+                    let checker = shown.ink.is_some().then(|| shown.checker(c));
+                    // The tile's own shape, which GPUI would otherwise take from the image.
+                    let image = img(ImageSource::Render(shown.image))
                         .size(px(TILE))
                         .aspect_ratio(1.)
-                        .object_fit(ObjectFit::Contain)
-                        .into_any_element(),
-                ),
+                        .object_fit(ObjectFit::Contain);
+                    Some(match checker {
+                        Some(checker) => div()
+                            .relative()
+                            .size(px(TILE))
+                            .child(checker.board(TILE_RADIUS - 1., c))
+                            .child(image)
+                            .into_any_element(),
+                        None => image.into_any_element(),
+                    })
+                }
                 _ => None,
             }
         }
-        None => attachment
-            .attached()
-            .picture()
-            .cloned()
-            .map(|id| crate::media::MediaImage::new(store.clone(), id).size(TILE).into_any_element()),
+        None => attachment.attached().picture().cloned().map(|id| {
+            crate::media::MediaImage::new(store.clone(), id).size(TILE).radius(TILE_RADIUS - 1.).into_any_element()
+        }),
     };
     let tile = frame(attachment, cx);
     let tile = crate::ui::dims(tile, cx).children(picture).when(attachment.video, |tile| {

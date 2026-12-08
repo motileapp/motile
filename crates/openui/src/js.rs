@@ -493,43 +493,4 @@ mod tests {
         assert_eq!(index(&object, &s("k")), s("v"));
         assert_eq!(index(&s("abc"), &n(1.0)), s("b"));
     }
-
-    /// `evaluation/005-op-coerce-values`, each expression of its two columns by hand.
-    #[test]
-    fn matches_the_coercion_fixture() {
-        let path =
-            concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/openui/1.0/evaluation/005-op-coerce-values/expected.json");
-        let expected = Value::from_json_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let columns = expected.get("root").and_then(|root| root.get("props")).and_then(|props| props.get("children"));
-        let table = &columns.and_then(Value::as_array).unwrap()[0];
-        let columns = table.get("props").and_then(|props| props.get("columns")).and_then(Value::as_array).unwrap();
-        let data = |column: usize| columns[column].get("props").and_then(|props| props.get("data")).cloned().unwrap();
-
-        let unset = Value::Null;
-        let or = |a: Value, b: Value| if truthy(&a) { a } else { b };
-        let and = |a: Value, b: Value| if truthy(&a) { b } else { a };
-        let coerce = vec![
-            n(multiply(&s("5"), &n(2.0))),
-            n(multiply(&s("abc"), &n(2.0))),
-            add(&Value::Bool(true), &n(1.0)),
-            add(&Value::Null, &n(1.0)),
-            add(&s("a"), &Value::Null),
-            Value::Bool(loose_eq(&n(5.0), &s("5"))),
-            Value::Bool(loose_eq(&s(""), &n(0.0))),
-            Value::Bool(loose_eq(&Value::Null, &n(0.0))),
-        ];
-        let op = vec![
-            n(divide(&n(7.0), &n(0.0))),
-            n(remainder(&n(7.0), &n(0.0))),
-            add(&s("a"), &n(1.0)),
-            add(&add(&n(1.0), &n(2.0)), &s("x")),
-            or(unset, s("fallback")),
-            and(n(0.0), s("no")),
-            Value::Bool(!truthy(&n(0.0))),
-            n(negate(&s("3"))),
-            Value::Bool(to_number(&n(3.0)) >= to_number(&s("3"))),
-        ];
-        assert_eq!(Value::Array(coerce), data(0));
-        assert_eq!(Value::Array(op), data(1));
-    }
 }

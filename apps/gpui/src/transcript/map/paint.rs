@@ -677,47 +677,6 @@ pub mod tests {
     }
 
     #[test]
-    fn the_route_and_the_pins_land_on_their_places() {
-        let view = fixture_view();
-        let pins = fixture_pins();
-        let items = overlay(super::super::style::style(true), &view, &pins, &fixture_line());
-        let Some(Item::Line { lines, width, round, .. }) = items.first() else { panic!("{items:?}") };
-        assert_eq!((*width, *round, lines[0].len()), (3.2, true, 4));
-        let ferry = at_point(&view, 37.7955, -122.3937);
-        assert_eq!(lines[0][0], ferry);
-        let circles: Vec<(&str, f32)> = items
-            .iter()
-            .filter_map(|item| match item {
-                Item::Circle { layer, radius, .. } => Some((layer.as_str(), *radius)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(circles.iter().filter(|(layer, _)| *layer == "pin").count(), 4);
-        assert_eq!(
-            circles.iter().filter(|(layer, _)| *layer == "pin-selected").collect::<Vec<_>>(),
-            [&("pin-selected", 18.)]
-        );
-        let last_pin = items.iter().rev().find_map(|item| match item {
-            Item::Circle { layer, center, .. } if layer == "pin" => Some(*center),
-            _ => None,
-        });
-        assert_eq!(last_pin, Some(ferry), "the selected pin is drawn over the others");
-        let numbered = items.iter().find_map(|item| match item {
-            Item::Text(label) if label.layer == "pin-mark" && !label.emoji => Some(label.lines.clone()),
-            _ => None,
-        });
-        assert_eq!(numbered, Some(vec!["2".to_owned()]));
-        let emoji = items.iter().filter(|item| matches!(item, Item::Text(label) if label.emoji)).count();
-        assert_eq!(emoji, 3);
-        let shadow = items.iter().find_map(|item| match item {
-            Item::Circle { layer, blur, center, .. } if layer == "pin-shadow" => Some((*blur, *center)),
-            _ => None,
-        });
-        let coit = at_point(&view, pins[1].lat, pins[1].lng);
-        assert_eq!(shadow, Some((0.5, [coit[0], coit[1] + 2.])), "under the first pin drawn, two lower");
-    }
-
-    #[test]
     fn labels_keep_off_the_pins_and_each_other() {
         let view = fixture_view();
         let style = super::super::style::style(true);

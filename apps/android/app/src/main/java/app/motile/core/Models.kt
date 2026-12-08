@@ -998,6 +998,8 @@ data class ThreadInfo(
     val readOnly: Boolean = false,
     /** Its server is out of reach: this is how it was when the client last reached it. */
     val outOfReach: Boolean = false,
+    /** The system dialogs open on its server's screen that may hold up its agent's commands. */
+    val dialogs: List<ScreenDialog> = emptyList(),
 ) {
     val isArchived: Boolean get() = archivedAt != null
 
@@ -1014,7 +1016,7 @@ data class ThreadInfo(
     val unfinished: Boolean get() = busy || waitsOnAgents
 
     /** What it, or else an agent it started, waits for the user to answer. */
-    val waitsFor: Ask? get() = asking ?: children?.waiting?.firstOrNull()?.ask
+    val waitsFor: Ask? get() = asking ?: Ask.Dialog.takeIf { dialogs.isNotEmpty() } ?: children?.waiting?.firstOrNull()?.ask
 
     val monitoringSince: Double get() = turnEndedAt ?: updatedAt
 
@@ -1081,6 +1083,7 @@ data class ThreadInfo(
                 moved = MovedThread.of(json.obj("moved")),
                 readOnly = json.bool("read_only"),
                 outOfReach = json.bool("out_of_reach"),
+                dialogs = json.objects("dialogs").map(::ScreenDialog),
             )
         }
 
@@ -1143,13 +1146,17 @@ enum class ThreadSection(val raw: String) {
 
 /** What a tool call that waits for the user asks of them. */
 enum class Ask(val raw: String) {
-    Approval("approval"), Question("question"), Plan("plan");
+    Approval("approval"), Question("question"), Plan("plan"),
+
+    /** A dialog on the server's screen, which only the client's user can answer. */
+    Dialog("dialog");
 
     val word: String
         get() = when (this) {
             Approval -> "Approval"
             Question -> "Question"
             Plan -> "Plan"
+            Dialog -> "Dialog"
         }
 
     /** What a thread is said to do while it waits. */
@@ -1158,6 +1165,7 @@ enum class Ask(val raw: String) {
             Approval -> "needs approval"
             Question -> "has a question"
             Plan -> "has a plan"
+            Dialog -> "waits on a dialog"
         }
 
     val symbol: Symbol
@@ -1165,6 +1173,7 @@ enum class Ask(val raw: String) {
             Approval -> Symbol.Shield
             Question -> Symbol.MessageCircleQuestionMark
             Plan -> Symbol.ClipboardList
+            Dialog -> Symbol.AppWindow
         }
 
     /** What the transcript says while the agent waits for it. */
@@ -1173,11 +1182,42 @@ enum class Ask(val raw: String) {
             Approval -> "Waiting for your approval"
             Question -> "Waiting for your answer"
             Plan -> "Waiting for you to review the plan"
+            Dialog -> "Waiting on a dialog on the screen"
         }
 
     companion object {
         fun of(raw: String): Ask? = entries.firstOrNull { it.raw == raw }
     }
+}
+
+/** A system dialog on a server's screen, such as the keychain asking for a password. */
+data class ScreenDialog(
+    val id: String,
+    val kind: Kind,
+    /** What it says, when the server could read it. */
+    val text: String?,
+    /** Where it is, in parts of the screen's width and height from its top left corner. */
+    val area: ScreenArea,
+) {
+    enum class Kind(val raw: String) {
+        Password("password"), TouchId("touch_id"), Permission("permission"), Alert("alert"), Other("other");
+
+        companion object {
+            fun of(raw: String): Kind = entries.firstOrNull { it.raw == raw } ?: Other
+        }
+    }
+
+    constructor(json: JSON) : this(
+        id = json.string("id"),
+        kind = Kind.of(json.string("kind")),
+        text = json.optionalString("text"),
+        area = json.obj("area")?.let(::ScreenArea) ?: ScreenArea(0.0, 0.0, 0.0, 0.0),
+    )
+}
+
+/** A part of a screen, in parts of its width and height from its top left corner. */
+data class ScreenArea(val x: Double, val y: Double, val width: Double, val height: Double) {
+    constructor(json: JSON) : this(json.double("x"), json.double("y"), json.double("width"), json.double("height"))
 }
 
 /** Why a thread's agent stopped before it finished. */
@@ -1486,20 +1526,13 @@ data class OutgoingMessage(
     }
 }
 
-/** A file attached to a message, as the transcript shows it. An image or a video names the file the core has it under, and a video the image that stands for it until it plays. Any other `file` the core has is one to download. A `sideChat` the message points the agent at shows as a file's card, named with its title. */
+/** A file attached to a message, as the transcript shows it. An image or a video names the file the core has it under, and a video the image that stands for it until it plays. Any other `file` the core has is one to download. */
 data class AttachedFile(
     val name: String, val media: String?, val video: Boolean, val poster: String?, val file: Boolean = false, val size: Long = 0,
-    val sideChat: String? = null,
 ) {
     constructor(json: JSON) : this(
         json.string("name"), json.optionalString("media"), json.bool("video"), json.optionalString("poster"), json.bool("file"), json.long("size"),
     )
-
-    companion object {
-        /** The side chats a message points the agent at, as its cards. */
-        fun sideChats(json: JSON): List<AttachedFile> =
-            json.objects("side_chats").map { AttachedFile(it.string("title"), null, false, null, sideChat = it.string("thread_id")) }
-    }
 
     val json: Map<String, Any?> get() = mapOf("name" to name, "media" to media, "video" to video, "poster" to poster, "file" to file, "size" to size)
 

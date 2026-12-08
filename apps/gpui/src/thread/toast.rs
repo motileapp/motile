@@ -35,6 +35,7 @@ fn alert_label(kind: AlertKind) -> (&'static str, &'static str) {
         AlertKind::Question => ("Has a question", "message-circle-question-mark"),
         AlertKind::Plan => ("Has a plan", "clipboard-list"),
         AlertKind::Limit => ("Usage limit reached", "clock"),
+        AlertKind::Dialog => ("Waits on a dialog", "app-window"),
         AlertKind::Other => ("Needs you", "bell"),
     }
 }

@@ -94,16 +94,6 @@ class SceneTest {
         assertEquals(96f, (scene.items[3] as SceneItem.Label).maxWidth)
     }
 
-    @Test
-    fun aSceneFromBeforeTheLinksCanvasHasNoneOfItsParts() {
-        val scene = Scene.parse("""{"width": 10, "height": 10, "items": [{"kind": "text", "text": "a", "x": 0, "y": 0, "color": "current"},
-            {"kind": "path", "verbs": "ML", "points": [0, 0, 1, 1], "stroke": {"color": "current", "width": 1}}]}""")!!
-        assertNull(scene.grid)
-        assertNull((scene.items[0] as SceneItem.Label).maxWidth)
-        assertEquals(0f, (scene.items[1] as SceneItem.Path).paint.stroke?.dashOffset)
-        assertNull((scene.items[1] as SceneItem.Path).paint.shadow)
-    }
-
     private val flip = Flip(0.45f, floatArrayOf(0.3f, 0.7f, 0.3f, 1f), 0.2f, listOf(floatArrayOf(0f, 1f), floatArrayOf(0.2f, 0f), floatArrayOf(1f, 1f)))
 
     @Test

@@ -1,3 +1,4 @@
+import MotileShared
 import Foundation
 import SwiftUI
 import QuartzCore
@@ -42,11 +43,13 @@ final class TranscriptView: FlippedView, RowOwner {
     /// The diff of the turn that ended with the item is to be shown, with a file in view.
     var onOpenDiff: ((String, String?) -> Void)?
     var onSignIn: ((String) -> Void)?
+    var onOpenScreen: (() -> Void)?
     /// What the agent did that the item's tool call started is to be shown.
     var onOpenAgent: ((String) -> Void)?
     var onOpenThread: ((String) -> Void)?
     var onOpenThreadOn: ((String, String) -> Void)?
-    var onOpenSideChat: ((String) -> Void)?
+    var onOpenThreadLink: ((ThreadLink) -> Void)?
+    var describeThread: ((ThreadLink) -> String?)?
     /// A row asked for was brought into sight.
     var onRevealed: ((String) -> Void)?
     var makeSenderCard: ((MessageAvatar, MessageSender) -> AnyView)?
@@ -825,6 +828,8 @@ final class TranscriptView: FlippedView, RowOwner {
         case is QueuedRowView: "queued"
         case is HandoffRowView: "handoff"
         case is CompactionRowView: "compaction"
+        case is ServerNoteRowView: "serverNote"
+        case is ShowScreenRowView: "showScreen"
         case is MovedRowView: "moved"
         case is AgentRowView: "agent"
         case is AgentsRowView: "agents"
@@ -1220,13 +1225,16 @@ final class TranscriptView: FlippedView, RowOwner {
     func openDiff(turn itemID: String, path: String?) { onOpenDiff?(itemID, path) }
 
     func signIn(accountID: String) { onSignIn?(accountID) }
+    func openScreen() { onOpenScreen?() }
 
     func openAgent(itemID: String) { onOpenAgent?(itemID) }
 
     func openThread(id: String) { onOpenThread?(id) }
 
     func openThread(id: String, on serverID: String) { onOpenThreadOn?(id, serverID) }
-    func openSideChat(id: String) { onOpenSideChat?(id) }
+    func openThreadLink(_ link: ThreadLink) { onOpenThreadLink?(link) }
+
+    func summary(of link: ThreadLink) -> String? { describeThread?(link) }
 
     func senderCard(avatar: MessageAvatar, sender: MessageSender) -> AnyView? { makeSenderCard?(avatar, sender) }
 

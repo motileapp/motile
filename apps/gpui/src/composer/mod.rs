@@ -153,8 +153,8 @@ pub struct Composer {
     /// the worktree would start at.
     worktree_key: Option<String>,
     project_git: Option<motile_protocol::wire::GitStatus>,
-    /// The project whose skills were last listed ahead of the menu.
-    skills_key: Option<(String, String)>,
+    /// The project and the composer's thread whose skills were last listed ahead of the menu.
+    skills_key: Option<((String, String), String)>,
     /// How wide the composer is, as the thread lays it out.
     pub width: f32,
     skills: skills::SkillTyping,
@@ -403,9 +403,11 @@ impl Composer {
         }));
     }
 
-    /// Has the skills of the composer's project listed once it has one, before its menu opens.
+    /// Has the skills of the composer's project listed once it has one, before its menu opens, and
+    /// again for each thread it writes in.
     fn follow_skills_key(&mut self, cx: &mut Context<Self>) {
-        let key = self.store.read(cx).composer_skills_key(&self.scope);
+        let store = self.store.read(cx);
+        let key = store.composer_skills_key(&self.scope).map(|key| (key, store.composer_key(&self.scope)));
         if key == self.skills_key {
             return;
         }
@@ -891,8 +893,7 @@ impl Composer {
         let store = self.store.read(cx);
         let main = self.scope == ComposerScope::Main;
         let continues = main && store.selected_draft().is_some_and(|draft| draft.from.is_some());
-        let mentions = main && !store.composer_mentions().is_empty();
-        let has_attachments = continues || mentions || !store.attachments(&self.scope).is_empty();
+        let has_attachments = continues || !store.attachments(&self.scope).is_empty();
         let (store_handle, scope) = (self.store.clone(), self.scope.clone());
         let pasted = self.skills.pasted.clone();
         let text = Textarea::new(&self.text)
@@ -905,10 +906,15 @@ impl Composer {
             .pb(px(TEXT_BOTTOM))
             .max_h(px(MAX_TEXT_HEIGHT))
             .token(|token, _, cx| {
-                let command = skills::is_command(token.token());
+                let kind = skills::kind_of(token.token());
+                let lead = skills::thread_url(token.token()).map(|url| {
+                    let color = kind.color(colors(cx));
+                    crate::transcript::thread_links::icon(&url, crate::ui::skill_chip::SYMBOL_SIZE, color, cx)
+                });
                 crate::ui::skill_chip::chip(
                     token.token().label().clone(),
-                    command,
+                    kind,
+                    lead,
                     token.is_selected(),
                     token.line_height(),
                     cx,
@@ -1267,6 +1273,8 @@ impl Render for Composer {
                 drawn: self.strip_scroll.clone(),
             };
             Some(waiting_strip(&self.store, approval, count, room, cx))
+        } else if let Some(strip) = parent.and_then(|thread| strips::dialog_strip(&self.store, thread, cx)) {
+            Some(strip)
         } else if let Some(side_chat) = &side_chat_waits {
             Some(children::side_chat_strip(&self.store, side_chat, cx))
         } else if let Some((text, first, count)) = waiting_children {

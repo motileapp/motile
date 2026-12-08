@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.SkillMenu
 import app.motile.core.SkillRow
+import app.motile.core.ThreadLink
 import app.motile.core.pickSkill
 import app.motile.onboarding.MarkSymbol
 import app.motile.platform.Symbol
@@ -34,6 +35,7 @@ import app.motile.theme.Theme
 import app.motile.ui.Chip
 import app.motile.ui.HighlightButton
 import app.motile.ui.Icon
+import app.motile.ui.ProjectIcon
 import app.motile.ui.Text
 import kotlin.math.min
 
@@ -95,13 +97,19 @@ private fun SkillMenuRow(row: SkillRow) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val skill = row.sideChat == null && !row.command
+        val skill = row.link == null && !row.command
         val color = when {
             skill -> palette.skill
-            row.command -> palette.primary
+            row.command -> palette.process
             else -> palette.foreground
         }
-        Icon(if (skill) SkillChip.symbol else row.symbol, iconSize(text = TextSize.Sm), color = color)
+        val store = LocalStore.current
+        val thread = row.link?.let { ThreadLink.of(it) }?.let { store.anyThread(it.threadID) }
+        when {
+            thread != null -> ProjectIcon(store.project(thread.projectID), size = iconSize(text = TextSize.Sm))
+            row.link != null -> Icon(row.symbol, iconSize(text = TextSize.Sm), color = palette.process)
+            else -> Icon(if (skill) SkillChip.symbol else row.symbol, iconSize(text = TextSize.Sm), color = color)
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(row.label, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
             Text(row.description, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)

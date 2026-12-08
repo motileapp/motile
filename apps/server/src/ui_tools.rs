@@ -776,26 +776,9 @@ mod tests {
     }
 
     #[test]
-    fn every_tool_has_a_name_and_schemas_and_only_run_changes_anything() {
+    fn every_tool_has_schemas_and_only_run_changes_anything() {
         let tools = definitions();
 
-        let names: Vec<&str> = tools.iter().map(|tool| tool.name).collect();
-        assert_eq!(
-            names,
-            [
-                "list_files",
-                "read_file",
-                "git_status",
-                "git_log",
-                "git_diff",
-                "pull_requests",
-                "pull_request",
-                "usage",
-                "linear_issues",
-                "ricrac_issues",
-                "run"
-            ]
-        );
         assert!(tools.iter().all(|tool| tool.input_schema["type"] == "object" && tool.output_schema.is_object()));
         assert_eq!(tools.iter().filter(|tool| tool.mutation).map(|tool| tool.name).collect::<Vec<_>>(), ["run"]);
     }

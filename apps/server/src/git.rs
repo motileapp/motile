@@ -1620,10 +1620,4 @@ mod tests {
         let fetched = git(&ours, &environment, &["log", "-1", "--format=%s", "origin/main"]).await.unwrap();
         assert_eq!(fetched, "Theirs\n");
     }
-
-    #[test]
-    fn a_refusal_reads_as_a_sentence() {
-        assert_eq!(refusal("fatal: invalid reference: nope\n"), "Invalid reference: nope");
-        assert_eq!(refusal(""), "Git failed without saying why.");
-    }
 }

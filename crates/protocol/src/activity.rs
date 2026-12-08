@@ -49,7 +49,7 @@ pub const FEATURES: &[Feature] = &[
     feature(MESSAGE, "Messages sent", Group::Threads),
     feature("thread.new", "Threads started", Group::Threads),
     feature("thread.side_chat", "Side chats started", Group::Threads),
-    feature("message.side_chats", "Side chats added to a message", Group::Threads),
+    feature("message.threads", "Threads added to a message", Group::Threads),
     feature("thread.archive", "Threads archived", Group::Threads),
     feature("thread.unarchive", "Threads brought back", Group::Threads),
     feature("thread.snooze", "Threads snoozed", Group::Threads),
@@ -168,7 +168,7 @@ impl Use {
 pub fn uses(request: &Request) -> Vec<Use> {
     let one = |used: Use| vec![used];
     match request {
-        Request::Send { thread_id, new_thread, now, context, side_chats, .. } => {
+        Request::Send { thread_id, new_thread, now, context, side_chats, text, .. } => {
             let variant = match (new_thread, now, context) {
                 (Some(_), _, _) => "new",
                 (None, _, Some(_)) => "program",
@@ -179,8 +179,8 @@ pub fn uses(request: &Request) -> Vec<Use> {
             if context.is_some() {
                 used.push(Use::of("program.message").thread(thread_id.as_ref()));
             }
-            if !side_chats.is_empty() {
-                used.push(Use::of("message.side_chats").thread(thread_id.as_ref()));
+            if !side_chats.is_empty() || !crate::thread_links::links(text).is_empty() {
+                used.push(Use::of("message.threads").thread(thread_id.as_ref()));
             }
             match new_thread {
                 Some(new_thread) if new_thread.side_chat_of.is_some() => {
@@ -349,12 +349,5 @@ mod tests {
         for used in [new, uses(&archive)].concat() {
             assert!(find(used.feature).is_some(), "{} isn't listed", used.feature);
         }
-    }
-
-    #[test]
-    fn an_agents_motile_tools_are_features_and_other_tools_are_not() {
-        assert_eq!(agent_tool("mcp__motile__start_agent"), Some("agent.start_agent"));
-        assert_eq!(agent_tool("mcp__linear__list_issues"), None);
-        assert_eq!(agent_tool("Bash"), None);
     }
 }

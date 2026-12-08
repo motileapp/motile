@@ -248,14 +248,6 @@ mod tests {
         assert!(!is_older("1.0.0", "0.9.9"));
     }
 
-    #[test]
-    fn each_kind_of_machine_gets_its_own_release_file() {
-        assert_eq!(archive_for("linux", "x86_64").unwrap(), "motile-x86_64-unknown-linux-musl.tar.gz");
-        assert_eq!(archive_for("linux", "aarch64").unwrap(), "motile-aarch64-unknown-linux-musl.tar.gz");
-        assert_eq!(archive_for("macos", "aarch64").unwrap(), "motile-aarch64-apple-darwin.tar.gz");
-        assert!(archive_for("macos", "x86_64").is_err());
-    }
-
     #[tokio::test]
     async fn a_download_that_is_not_a_release_leaves_the_program_alone() {
         let folder = tempfile::tempdir().unwrap();

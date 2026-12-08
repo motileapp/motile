@@ -155,14 +155,25 @@ impl RenderOnce for MediaImage {
         let Picture::Ready(shown) = picture else {
             return div().w(px(self.width)).h(px(self.height)).bg(c.background_secondary).into_any_element();
         };
+        // A picture with see-through parts lies on its checkerboard, as an agent's does.
+        let checker = shown.ink.is_some().then(|| shown.checker(c));
         // The box's own shape, which GPUI would otherwise take from the image.
-        img(ImageSource::Render(shown.image))
+        let image = img(ImageSource::Render(shown.image))
             .w(px(self.width))
             .h(px(self.height))
             .aspect_ratio(self.width / self.height)
             .rounded(px(self.radius))
-            .object_fit(ObjectFit::Contain)
-            .into_any_element()
+            .object_fit(ObjectFit::Contain);
+        match checker {
+            Some(checker) => div()
+                .relative()
+                .w(px(self.width))
+                .h(px(self.height))
+                .child(checker.board(self.radius, c))
+                .child(image)
+                .into_any_element(),
+            None => image.into_any_element(),
+        }
     }
 }
 

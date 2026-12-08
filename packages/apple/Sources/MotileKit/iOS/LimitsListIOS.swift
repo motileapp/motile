@@ -28,12 +28,14 @@ struct LimitsListIOS: View {
                         LimitRowsIOS(windows: section.windows, resets: section.resets, note: section.note, width: width) {
                             model.refresh()
                         }
+                    } footer: {
+                        if section.id == report.sections.last?.id, !report.notes.isEmpty {
+                            Text(report.notes.joined(separator: "\n"))
+                        }
                     }
                 }
-                if !report.notes.isEmpty {
-                    Section {} footer: {
-                        Text(report.notes.joined(separator: "\n"))
-                    }
+                if report.sections.isEmpty, !report.notes.isEmpty {
+                    Section { note(report.notes.joined(separator: "\n")) }
                 }
             }
         }

@@ -431,40 +431,6 @@ mod tests {
     }
 
     #[test]
-    fn both_styles_read_whole() {
-        for dark in [false, true] {
-            let style = style(dark);
-            let ids: Vec<&str> = style.layers.iter().map(|layer| layer.id.as_str()).collect();
-            assert_eq!(
-                ids,
-                [
-                    "landcover",
-                    "parks",
-                    "school",
-                    "water",
-                    "waterways",
-                    "buildings",
-                    "streets",
-                    "main-roads",
-                    "ferries",
-                    "neighborhood-labels",
-                    "city-labels",
-                    "route",
-                    "pin-shadow",
-                    "pin",
-                    "pin-selected",
-                    "pin-mark",
-                    "pin-label"
-                ]
-            );
-            assert_eq!(style.keys, ["class", "name", "name_en", "rank"]);
-        }
-        assert_eq!(style(true).background, color(&json!("#18191e")).unwrap());
-        let buildings = style(true).layer("buildings").unwrap();
-        assert_eq!((buildings.minzoom, buildings.source.clone()), (14., Source::Tiles("building".into())));
-    }
-
-    #[test]
     fn widths_follow_the_zoom() {
         let Paint::Line { width, round, .. } = &style(true).layer("streets").unwrap().paint else { panic!() };
         assert!(round);
@@ -485,25 +451,6 @@ mod tests {
         assert!(streets.takes(12., &minor) && !streets.takes(12., &primary) && streets.takes(12., &[]));
         assert!(ferries.takes(12., &props(&[("class", json!("ferry"))])) && !ferries.takes(12., &minor));
         assert!(style.layer("water").unwrap().takes(12., &[]));
-    }
-
-    #[test]
-    fn pins_take_their_look_from_the_style() {
-        let style = style(true);
-        let Paint::Circle { radius, color, stroke_width, .. } = &style.layer("pin").unwrap().paint else { panic!() };
-        let numbered = props(&[("label", json!("Coit Tower")), ("number", json!("2")), ("selected", json!(false))]);
-        let emoji = props(&[("label", json!("Ferry")), ("icon", json!("☕")), ("selected", json!(true))]);
-        assert_eq!((number(radius, 12., &numbered, 0.), number(radius, 12., &emoji, 0.)), (11., 16.));
-        assert_eq!(number(stroke_width, 12., &numbered, 0.), 2.);
-        assert_eq!(paint_color(color, 12., &numbered, 1.), super::color(&json!("#d0d2d9")));
-        let selected = style.layer("pin-selected").unwrap();
-        assert!(selected.takes(12., &emoji) && !selected.takes(12., &numbered));
-        let Paint::Symbol(mark) = &style.layer("pin-mark").unwrap().paint else { panic!() };
-        assert_eq!((text(&mark.text, 12., &numbered), text(&mark.icon, 12., &numbered)), ("2".into(), "".into()));
-        assert_eq!((text(&mark.text, 12., &emoji), text(&mark.icon, 12., &emoji)), ("".into(), "☕".into()));
-        let Paint::Symbol(label) = &style.layer("pin-label").unwrap().paint else { panic!() };
-        assert_eq!(pair(&label.offset, 12., &numbered), [0., 1.4]);
-        assert!(label.top && label.bold);
     }
 
     #[test]

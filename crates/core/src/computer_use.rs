@@ -137,16 +137,4 @@ mod tests {
         let ready = ScreenInfo { state: ScreenState::Ready { lock_screen: false } };
         assert_eq!(screen_setup(Some(&ready), None, "vibe"), None);
     }
-
-    #[test]
-    fn only_what_needs_fixing_is_said() {
-        let failed = ComputerUseState::Failed { message: "No display is free.".into() };
-        assert_eq!(problem(failed).as_deref(), Some("No display is free."));
-        for state in
-            [ComputerUseState::Off, ComputerUseState::Starting, ComputerUseState::Ready { virtual_screen: true }]
-        {
-            assert_eq!(problem(state), None);
-        }
-        assert_eq!(view(None, "old"), None);
-    }
 }

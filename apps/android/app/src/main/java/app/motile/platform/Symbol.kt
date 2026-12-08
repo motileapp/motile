@@ -139,6 +139,7 @@ enum class Symbol(val character: String?) {
     Maximize("\uE112"),
     Menu("\uE115"),
     MessageCircleQuestionMark("\uE568"),
+    MessageSquare("\uE117"),
     MessageSquareDashed("\uE40B"),
     MessageSquareText("\uE575"),
     Mic("\uE118"),
@@ -224,6 +225,7 @@ enum class Symbol(val character: String?) {
             "user-round" -> UserRound
             "blocks" -> Blocks
             "box" -> Box
+            "message-square" -> MessageSquare
             "message-square-text" -> MessageSquareText
             "link" -> Link
             "arrow-right" -> ArrowRight

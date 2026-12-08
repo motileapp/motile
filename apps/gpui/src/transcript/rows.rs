@@ -11,7 +11,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::render::agents::AgentState;
 use motile_core::render::rows::{
-    AgentRow, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, RowKind, StateCount, Tool,
+    AgentRow, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, NoteTone, RowKind, StateCount,
+    Tool,
 };
 use motile_protocol::wire::{Ask, ToolStatus};
 
@@ -19,12 +20,14 @@ use super::find::{self, Marks};
 use super::kit::{GrowthFade, RowButton, Shimmer, Sideways, TailLine, dashed_outline};
 use super::model::RowModel;
 use super::prose::{self, CodeBox, ParaStyle, ProseBlock, TableCell, TextPara};
-use super::sender::SenderAvatar;
+use super::sender::{SenderAvatar, agent_of};
 use super::view::TranscriptView;
 use crate::models::{AttachedFile, duration, elapsed};
+use crate::panel::state::PanelTab;
 use crate::store::Store;
 use crate::theme::{self, Colors, ControlSize, IconSize, Radius, Surface, TextSize, colors};
 use crate::ui::rich_text::Sent;
+use crate::ui::skill_chip::Kind;
 use crate::ui::{ActionButton, GatewayMark, Highlight, edges, icons};
 
 /// The room a prose row has around its text, which is what keeps two rows apart.
@@ -214,7 +217,10 @@ pub fn text_runs(
         .collect()
 }
 
-pub fn open_link(url: &str, _: &mut Window, cx: &mut App) {
+pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
+    if url.starts_with(motile_protocol::thread_links::SCHEME) {
+        return super::thread_links::open(url, window, cx);
+    }
     cx.open_url(url);
 }
 
@@ -236,17 +242,26 @@ fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Mark
         return crate::ui::rich_text::RichText::with_runs(id, " ", runs).row(key).into_any_element();
     }
     let plain = Plain { family: theme::UI_FONT, size, color, weight, heading };
-    let runs = text_runs(&para.text, &para.runs, &para.links, plain, cx);
-    let code: Vec<Range<usize>> =
-        para.runs.iter().filter(|(_, bits)| prose::is_code(*bits)).map(|(range, _)| range.clone()).collect();
     let found = marks.map(|marks| marks.in_text(&para.text, para.source)).unwrap_or_default();
-    crate::ui::rich_text::RichText::with_runs(id, para.text.clone(), runs)
+    let message = Message { text: &para.text, links: para.links.clone(), skills: para.chips.clone() };
+    let shown = with_skill_chips(message, cx);
+    let moved = |range: &Range<usize>| if para.chips.is_empty() { Some(range.clone()) } else { shown.moved(range) };
+    let styled: Vec<(Range<usize>, u32)> =
+        para.runs.iter().filter_map(|(range, bits)| Some((moved(range)?, *bits))).collect();
+    let found: Vec<(Range<usize>, bool)> =
+        found.iter().filter_map(|(range, current)| Some((moved(range)?, *current))).collect();
+    let text = SharedString::from(shown.text);
+    let runs = with_skill_names(text_runs(&text, &styled, &shown.links, plain, cx), &shown.labels, cx);
+    let code: Vec<Range<usize>> =
+        styled.iter().filter(|(_, bits)| prose::is_code(*bits)).map(|(range, _)| range.clone()).collect();
+    crate::ui::rich_text::RichText::with_runs(id, text.clone(), runs)
         .row(key)
-        .links(para.links.clone(), open_link)
+        .links(shown.links, open_link)
+        .skills(shown.labels)
         .tinted(code, c.inline_code)
         .tint_size(crate::fonts::inline_code_size(size).into())
         .found(found, cx)
-        .sent(find::stretch(para.text.clone(), para.source))
+        .sent(find::stretch(text, para.source))
         .into_any_element()
 }
 
@@ -262,7 +277,7 @@ fn plain(
     id: &str,
     text: &str,
     links: &[(Range<usize>, String)],
-    skills: &[Range<usize>],
+    skills: &[(Range<usize>, Kind)],
     found: &[(Range<usize>, bool)],
     sent: Option<&Sent>,
     color: Hsla,
@@ -284,7 +299,8 @@ fn plain(
         let inside = |range: &Range<usize>| range.start < part.end && range.end > part.start;
         let links: Vec<(Range<usize>, String)> =
             links.iter().filter(|(range, _)| inside(range)).map(|(range, url)| (shift(range), url.clone())).collect();
-        let skills: Vec<Range<usize>> = skills.iter().filter(|range| inside(range)).map(shift).collect();
+        let skills: Vec<(Range<usize>, Kind)> =
+            skills.iter().filter(|(range, _)| inside(range)).map(|(range, kind)| (shift(range), *kind)).collect();
         let found: Vec<(Range<usize>, bool)> =
             found.iter().filter(|(range, _)| inside(range)).map(|(range, current)| (shift(range), *current)).collect();
         let words: SharedString = text[part.clone()].to_string().into();
@@ -313,25 +329,25 @@ fn plain(
     }))
 }
 
-/// The runs with the names of skills in the skill colour, as a chip has them.
-fn with_skill_names(runs: Vec<TextRun>, names: &[Range<usize>], cx: &App) -> Vec<TextRun> {
+/// The runs with the names on chips in their chips' colours.
+fn with_skill_names(runs: Vec<TextRun>, names: &[(Range<usize>, Kind)], cx: &App) -> Vec<TextRun> {
     if names.is_empty() {
         return runs;
     }
-    let skill = colors(cx).skill;
+    let c = colors(cx);
     let mut split = Vec::new();
     let mut at = 0;
     for run in runs {
         let end = at + run.len;
         let mut cuts = vec![at, end];
-        cuts.extend(names.iter().flat_map(|name| [name.start, name.end]).filter(|cut| *cut > at && *cut < end));
+        cuts.extend(names.iter().flat_map(|(name, _)| [name.start, name.end]).filter(|cut| *cut > at && *cut < end));
         cuts.sort_unstable();
         for pair in cuts.windows(2) {
             let mut piece = run.clone();
             piece.len = pair[1] - pair[0];
-            if names.iter().any(|name| name.start <= pair[0] && name.end >= pair[1]) {
+            if let Some((_, kind)) = names.iter().find(|(name, _)| name.start <= pair[0] && name.end >= pair[1]) {
                 piece.font.weight = FontWeight::MEDIUM;
-                piece.color = skill;
+                piece.color = kind.color(c);
             }
             split.push(piece);
         }
@@ -344,7 +360,7 @@ fn with_skill_names(runs: Vec<TextRun>, names: &[Range<usize>], cx: &App) -> Vec
 struct Shown {
     text: String,
     links: Vec<(Range<usize>, String)>,
-    labels: Vec<Range<usize>>,
+    labels: Vec<(Range<usize>, Kind)>,
     /// Where each skill's `$name` ended in the message, and where its chip ends in `text`.
     shifts: Vec<(usize, usize)>,
     /// The skills' `$name`s, by bytes of the message.
@@ -376,29 +392,35 @@ impl Shown {
     }
 }
 
-/// Each skill's `$name` is its label, which no line breaks, between the room its chip takes. The
-/// links move with the text.
-fn with_skill_chips(message: Message, window: &mut Window) -> Shown {
+/// Each chip's `$name` or link is its label, which no line breaks, between the room its chip
+/// takes. The links move with the text, and a thread's chip opens it.
+fn with_skill_chips(message: Message, cx: &App) -> Shown {
     let Message { text, links, skills } = message;
     if skills.is_empty() {
         return Shown { text: text.to_string(), links, labels: Vec::new(), shifts: Vec::new(), names: Vec::new() };
     }
     let (before, after) = crate::ui::skill_chip::room();
-    let (lead, trail) = (spacer(before, window), spacer(after, window));
+    let (lead, trail) = (spacer(before, cx), spacer(after, cx));
     let mut shown = String::new();
     let mut labels = Vec::new();
+    let mut opened = Vec::new();
     let mut shifts: Vec<(usize, usize)> = Vec::new();
     let mut at = 0;
-    for (range, label) in &skills {
+    for chip in &skills {
+        let range = &chip.range;
         if range.start < at || range.end > text.len() {
             continue;
         }
         shown.push_str(&text[at..range.start]);
+        let room = shown.len();
         shown.push_str(&lead);
         let start = shown.len();
-        shown.push_str(&label.replace(' ', "\u{a0}"));
-        labels.push(start..shown.len());
+        shown.push_str(&chip.label.replace(' ', "\u{a0}"));
+        labels.push((start..shown.len(), chip.kind));
         shown.push_str(&trail);
+        if let Some(url) = &chip.url {
+            opened.push((room..shown.len(), url.clone()));
+        }
         at = range.end;
         shifts.push((at, shown.len()));
     }
@@ -406,12 +428,15 @@ fn with_skill_chips(message: Message, window: &mut Window) -> Shown {
     let moved = |offset: usize| {
         shifts.iter().rev().find(|(end, _)| *end <= offset).map_or(offset, |(end, shown)| shown + offset - end)
     };
+    let overlaps =
+        |link: &Range<usize>| skills.iter().any(|chip| chip.range.start < link.end && link.start < chip.range.end);
     let links = links
         .into_iter()
-        .filter(|(link, _)| !skills.iter().any(|(skill, _)| skill.start < link.end && link.start < skill.end))
+        .filter(|(link, _)| !overlaps(link))
         .map(|(link, url)| (moved(link.start)..moved(link.end), url))
+        .chain(opened)
         .collect();
-    let names = skills.iter().map(|(range, _)| range.clone()).collect();
+    let names = skills.iter().map(|chip| chip.range.clone()).collect();
     Shown { text: shown, links, labels, shifts, names }
 }
 
@@ -421,17 +446,17 @@ thread_local! {
 
 /// Spaces that no line breaks, as near `width` wide in a message's text as they come, short of
 /// it by no more than the room a chip keeps from the text.
-fn spacer(width: f32, window: &mut Window) -> String {
+fn spacer(width: f32, cx: &App) -> String {
     if let Some(kept) = SPACERS.with_borrow(|kept| kept.get(&width.to_bits()).cloned()) {
         return kept;
     }
     let (wide, narrow) = ('\u{a0}', '\u{202f}');
-    let measure = |space: char, window: &mut Window| {
-        let text = SharedString::from(space.to_string());
-        let runs = [run(text.len(), font(theme::UI_FONT, FontWeight::NORMAL, false), Hsla::default())];
-        f32::from(window.text_system().shape_line(text, theme::PROSE_SIZE.into(), &runs, None).width)
+    let text_system = cx.text_system();
+    let font_id = text_system.resolve_font(&font(theme::UI_FONT, FontWeight::NORMAL, false));
+    let measure = |space: char| {
+        text_system.advance(font_id, theme::PROSE_SIZE.into(), space).map_or(0., |size| f32::from(size.width))
     };
-    let (wide_width, narrow_width) = (measure(wide, window), measure(narrow, window));
+    let (wide_width, narrow_width) = (measure(wide), measure(narrow));
     let fits = (0..=8usize)
         .flat_map(|wides| (0..=16usize).map(move |narrows| (wides, narrows)))
         .map(|(wides, narrows)| (wides as f32 * wide_width + narrows as f32 * narrow_width, wides, narrows))
@@ -828,7 +853,7 @@ pub const META_FADE: Duration = Duration::from_millis(120);
 struct Message<'a> {
     text: &'a str,
     links: Vec<(Range<usize>, String)>,
-    skills: Vec<(Range<usize>, String)>,
+    skills: Vec<prose::Chip>,
 }
 
 /// A cut message shows nine lines, cut where the next one starts, and is only cut when that hides
@@ -863,7 +888,7 @@ fn bubble_content(
 ) -> (Div, bool) {
     let text = message.text;
     let found = ctx.found.get(&model.row.id).map(|marks| marks.in_text(text, 0)).unwrap_or_default();
-    let shown = with_skill_chips(message, window);
+    let shown = with_skill_chips(message, cx);
     let sent = shown.sent(text);
     let found: Vec<(Range<usize>, bool)> =
         found.iter().filter_map(|(range, current)| Some((shown.moved(range)?, *current))).collect();
@@ -910,18 +935,16 @@ fn bubble_widest(width: f32, avatar: MessageAvatar) -> f32 {
 }
 
 /// The circle beside a message the user didn't write, in the bubble's colour, with the logo of
-/// the agent that sent it in the agent's colour, or the server's in the text's colour.
+/// the agent that sent it in the agent's colour.
 fn message_avatar(
     model: &RowModel,
     avatar: MessageAvatar,
     sender: &MessageSender,
     ctx: &RowContext,
 ) -> Option<SenderAvatar> {
-    if avatar == MessageAvatar::None {
-        return None;
-    }
+    let agent = agent_of(avatar)?;
     let id = format!("{}-avatar", model.row.id);
-    Some(SenderAvatar::new(id, avatar, sender.clone(), AVATAR_SIDE, ctx.store.clone(), ctx.thread_id.clone()))
+    Some(SenderAvatar::new(id, agent, sender.clone(), AVATAR_SIDE, ctx.store.clone(), ctx.thread_id.clone()))
 }
 
 /// What covers the end of a cut message: the bubble's colour, coming in to its bottom.
@@ -2216,7 +2239,7 @@ fn handoff_row(
     };
     let rule = || div().flex_1().h(px(1.)).bg(c.border);
     div()
-        .h(px(ControlSize::Large.height()))
+        .h(px(LINE_ROW_HEIGHT))
         .flex()
         .items_center()
         .child(rule())
@@ -2238,7 +2261,6 @@ fn handoff_row(
         .into_any_element()
 }
 
-/// Where the agent summarized its conversation: a line across, broken by a symbol and what it came to.
 /// Turns the client doesn't have yet, which it fetches as the row shows.
 fn gap_row(model: &RowModel, ctx: &RowContext, cx: &mut App) -> AnyElement {
     let (view, row_id) = (ctx.view.clone(), model.row.id.clone());
@@ -2254,6 +2276,10 @@ fn gap_row(model: &RowModel, ctx: &RowContext, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
+/// The height of every line across the transcript, with room above and below to set it apart.
+const LINE_ROW_HEIGHT: f32 = ControlSize::Large.height() + 8.;
+
+/// Where the agent summarized its conversation: a line across, broken by a symbol and what it came to.
 fn compaction_row(model: &RowModel, label: &str, ctx: &RowContext, cx: &App) -> AnyElement {
     let c = colors(cx);
     let found = find::in_lines(ctx.found.get(&model.row.id), &[label]).pop().unwrap_or_default();
@@ -2261,7 +2287,7 @@ fn compaction_row(model: &RowModel, label: &str, ctx: &RowContext, cx: &App) -> 
     let text = marked(format!("{}-label", model.row.id), label, plain, c.muted_stronger_foreground, found, cx);
     let rule = || div().flex_1().h(px(1.)).bg(c.border);
     div()
-        .h(px(ControlSize::Large.height()))
+        .h(px(LINE_ROW_HEIGHT))
         .flex()
         .items_center()
         .gap(px(ControlSize::Regular.padding()))
@@ -2288,6 +2314,85 @@ fn compaction_row(model: &RowModel, label: &str, ctx: &RowContext, cx: &App) -> 
         .into_any_element()
 }
 
+/// A message the server sent the agent by itself: a line across, broken by what it was, which opens
+/// onto what the agent read. Its label wraps rather than push the line off either side.
+fn server_note_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
+    let RowKind::ServerNote { label, icon, tone, open, .. } = &model.row.kind else {
+        return div().into_any_element();
+    };
+    let c = colors(cx);
+    let found = find::in_lines(ctx.found.get(&model.row.id), &[label]).pop().unwrap_or_default();
+    let plain = font(theme::UI_FONT, FontWeight::NORMAL, false);
+    let group: SharedString = format!("{}-note", model.row.id).into();
+    let color = match tone {
+        NoteTone::Success => c.success,
+        NoteTone::Warning => c.warning,
+        NoteTone::Muted => c.muted_stronger_foreground,
+    };
+    let text = marked(format!("{}-label", model.row.id), label, plain, color, found, cx);
+    let symbol = match *icon {
+        "restart" => "refresh-cw",
+        "limit" => "gauge",
+        "pull_request" => "git-pull-request",
+        "dialog" => "app-window",
+        "continue" => "play",
+        _ => "server",
+    };
+    let size = ControlSize::Regular.symbol();
+    let rule = || div().flex_1().min_w(px(SHORTEST_NOTE_LINE)).h(px(1.)).bg(c.border);
+    let (view, row_id) = (ctx.view.clone(), model.row.id.clone());
+    let mut row = div()
+        .id(group.clone())
+        .group(group.clone())
+        .min_h(px(LINE_ROW_HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(ControlSize::Regular.padding()))
+        .cursor_pointer()
+        .text_color(color);
+    if *tone == NoteTone::Muted {
+        row = row.group_hover(group, |row| row.text_color(c.foreground));
+    }
+    row.child(rule())
+        .child(
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap(px(ControlSize::Regular.gap()))
+                .child(icons::symbol(symbol, size))
+                .child(div().min_w_0().py(px(NOTE_TEXT_MARGIN)).text_center().text_size(TextSize::Xs).child(text))
+                .child(icons::symbol(if *open { "chevron-down" } else { "chevron-right" }, size)),
+        )
+        .child(rule())
+        .on_click(move |_, _, cx| {
+            let _ = view.update(cx, |view, cx| view.toggle_in_core(&row_id, cx));
+        })
+        .into_any_element()
+}
+
+/// The button at the top of an open note of the server's screen, which shows the screen.
+fn show_screen_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
+    let c = colors(cx);
+    let store = ctx.store.clone();
+    let show =
+        RowButton::new(SharedString::from(format!("{}-show", model.row.id)), "Show", "Show it on the server's screen")
+            .solid()
+            .fill(c.warning, c.warning_foreground)
+            .on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.open_tab(PanelTab::Screen);
+                    cx.notify();
+                })
+            });
+    div().h(px(RowButton::METRICS.height() + 8.)).flex().items_center().child(show).into_any_element()
+}
+
+/// The shortest the line gets on each side of a server's note before its label wraps.
+const SHORTEST_NOTE_LINE: f32 = 24.;
+/// The room above and under a server's note's label: as a line row's for one line.
+const NOTE_TEXT_MARGIN: f32 = 14.;
+
 /// Where the thread went on, or came from: a line across, broken by a button that opens it there.
 fn moved_row(model: &RowModel, moved: &Moved, ctx: &RowContext, cx: &App) -> AnyElement {
     let c = colors(cx);
@@ -2304,7 +2409,7 @@ fn moved_row(model: &RowModel, moved: &Moved, ctx: &RowContext, cx: &App) -> Any
         });
     let rule = || div().flex_1().h(px(1.)).bg(c.border);
     div()
-        .h(px(ControlSize::Large.height()))
+        .h(px(LINE_ROW_HEIGHT))
         .flex()
         .items_center()
         .gap(px(ControlSize::Regular.padding()))
@@ -2332,9 +2437,8 @@ fn fitted(from: f32, to: f32, room: f32) -> (f32, f32) {
 
 pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut App) -> AnyElement {
     match &model.row.kind {
-        RowKind::User { text, links, skills, attachments, side_chats, at, collapsible, avatar, sender } => {
-            let files: Vec<AttachedFile> =
-                attachments.iter().map(AttachedFile::from).chain(AttachedFile::side_chats(side_chats)).collect();
+        RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender } => {
+            let files: Vec<AttachedFile> = attachments.iter().map(AttachedFile::from).collect();
             let message =
                 Message { text, links: prose::link_ranges(text, links), skills: prose::skill_ranges(text, skills) };
             user_row(model, message, &files, *at, *collapsible, *avatar, sender, ctx, window, cx)
@@ -2358,11 +2462,12 @@ pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &
         }
         RowKind::Handoff { from, to } => handoff_row(model, from, to, ctx, window, cx),
         RowKind::Compaction { label } => compaction_row(model, label, ctx, cx),
+        RowKind::ServerNote { .. } => server_note_row(model, ctx, cx),
+        RowKind::ShowScreen => show_screen_row(model, ctx, cx),
         RowKind::Gap => gap_row(model, ctx, cx),
         RowKind::Moved { moved } => moved_row(model, moved, ctx, cx),
-        RowKind::Queued { text, skills, attachments, side_chats, status } => {
-            let files: Vec<AttachedFile> =
-                attachments.iter().map(AttachedFile::from).chain(AttachedFile::side_chats(side_chats)).collect();
+        RowKind::Queued { text, skills, attachments, status } => {
+            let files: Vec<AttachedFile> = attachments.iter().map(AttachedFile::from).collect();
             let message = Message { text, links: Vec::new(), skills: prose::skill_ranges(text, skills) };
             queued_row(model, message, &files, status, ctx, window, cx)
         }

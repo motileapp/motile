@@ -1,3 +1,4 @@
+import MotileShared
 import Foundation
 
 /// The skills that fit the word being typed before the composer's cursor, as the core ranks them,
@@ -21,8 +22,8 @@ struct SkillRow: Equatable, Identifiable {
     let source: String
     let sourceSymbol: String
     let symbol: Symbol
-    /// The side chat it is, which the message points at instead of naming it.
-    let sideChat: String?
+    /// The link of the thread it is, which picking it writes in place of what was typed.
+    let link: String?
 
     var id: String { name }
 
@@ -33,41 +34,47 @@ struct SkillRow: Equatable, Identifiable {
         source = json.string("source")
         sourceSymbol = json.string("source_symbol")
         symbol = Symbol(lucide: json.string("symbol")) ?? .box
-        sideChat = json.optionalString("side_chat")
+        link = json.optionalString("link")
     }
 }
 
-/// A skill a text starts, where its `$name` is, or the side chat command it starts with.
+/// A chip of a text: a skill it starts, where its `$name` is, the side chat command it starts
+/// with, or a thread it links to.
 struct SkillSpan {
     let range: NSRange
-    let name: String
     let label: String
     let kind: SkillChip.Kind
+    /// What it stands for in the text.
+    let written: String
+    /// The address that opens a thread's chip.
+    let thread: String?
 
     init(json: JSON) {
         range = NSRange(location: json.int("start"), length: json.int("len"))
-        name = json.string("name")
         label = json.string("label")
-        kind = json.bool("command") ? .command : .skill
+        let thread = json.object("thread")
+        self.thread = thread?.string("url")
+        kind = thread != nil ? .thread : json.bool("command") ? .command : .skill
+        switch kind {
+        case .thread: written = thread?.string("written") ?? ""
+        case .command: written = "/" + json.string("name")
+        case .skill: written = "$" + json.string("name")
+        }
     }
 
-    /// Whether `text` may have chips: a `$name`, or a command it starts with.
+    /// Whether `text` may have chips: a `$name`, a command it starts with, or a thread's link.
     static func mayBeIn(_ text: String) -> Bool {
-        text.contains("$") || text.drop { $0.isWhitespace }.hasPrefix("/")
+        text.contains("$") || text.drop { $0.isWhitespace }.hasPrefix("/") || ThreadLink.mayBeIn(text)
     }
 }
 
 /// What the composer's text puts in place of the word typed before its cursor: a skill's chip,
-/// Motile's own command's, or nothing, for a side chat the message then points at.
+/// Motile's own command's or a thread's.
 struct SkillPick: Equatable {
-    enum Kind: Equatable {
-        case skill, command, sideChat
-    }
-
     let id: Int
-    let name: String
     let label: String
-    var kind = Kind.skill
+    var kind = SkillChip.Kind.skill
+    let written: String
 }
 
 /// What the composer's text does with skills: says what is typed before its cursor, gives the
@@ -95,6 +102,7 @@ extension Symbol {
         case "user-round": self = .userRound
         case "blocks": self = .blocks
         case "box": self = .box
+        case "message-square": self = .messageSquare
         case "message-square-text": self = .messageSquareText
         case "link": self = .link
         case "link-2": self = .link2
@@ -141,10 +149,11 @@ extension AppStore {
     /// The menu is open, or asked for and on its way.
     var skillMenuTakesKeys: Bool { skillMenu != nil || skillMenuAsking }
 
-    /// The composer's project on its server while it is connected, whose skills its menu offers.
-    var composerSkillsKey: String? {
+    /// The composer and its project on its server while it is connected, whose skills its menu
+    /// offers. Each composer that opens lists them again.
+    func composerSkillsKey(_ scope: ComposerScope) -> String? {
         guard let project = composerProject, server(project.serverID)?.state == .connected else { return nil }
-        return "\(project.serverID)#\(project.id)"
+        return "\(project.serverID)#\(project.id)#\(composerKey(scope))"
     }
 
     /// Has the composer's skills listed before its menu opens, so that it opens with them.
@@ -228,9 +237,12 @@ extension AppStore {
     /// Puts the skill, or the lit one, in place of the word typed.
     func pickSkill(_ row: SkillRow? = nil) {
         guard let menu = skillMenu, let row = row ?? (menu.rows.indices.contains(skillHighlight.index) ? menu.rows[skillHighlight.index] : nil) else { return }
-        let kind: SkillPick.Kind = row.sideChat != nil ? .sideChat : row.source == "Motile" ? .command : .skill
-        skillPick = SkillPick(id: (skillPick?.id ?? 0) + 1, name: row.name, label: row.label, kind: kind)
-        if let sideChat = row.sideChat { mention(sideChat: sideChat) }
+        let id = (skillPick?.id ?? 0) + 1
+        skillPick = switch (row.link, row.source == "Motile") {
+        case (let link?, _): SkillPick(id: id, label: row.label, kind: .thread, written: link)
+        case (nil, true): SkillPick(id: id, label: row.label, kind: .command, written: "/" + row.name)
+        case (nil, false): SkillPick(id: id, label: row.label, kind: .skill, written: "$" + row.name)
+        }
         closeSkillMenu()
     }
 
