@@ -152,6 +152,8 @@ class LinksFrame(
 /** A server as the canvas takes it: online now, able to link, and how many of its agents work. */
 data class CanvasServer(
     val id: String, val name: String, val platform: String, val online: Boolean, val capable: Boolean, val agents: Int,
+    /** It is sometimes on, so it is off rather than offline while it is away. */
+    val off: Boolean = false,
     val icon: ServerIcon = ServerIcon.Server,
     /** Since when this client can't reach it, in seconds since 1970. */
     val offlineSince: Double? = null,
@@ -159,7 +161,7 @@ data class CanvasServer(
 ) {
     val json: Map<String, Any?>
         get() = mapOf(
-            "id" to id, "name" to name, "platform" to platform, "online" to online, "capable" to capable, "agents" to agents, "offline_since" to offlineSince,
+            "id" to id, "name" to name, "platform" to platform, "online" to online, "off" to off, "capable" to capable, "agents" to agents, "offline_since" to offlineSince,
             "icon" to icon.raw,
         ) + (machine?.json ?: emptyMap())
 
@@ -170,7 +172,7 @@ data class CanvasServer(
             return servers.filter { !it.removed }.map { server ->
                 CanvasServer(
                     server.id, server.shortName, server.platform, server.state == Server.State.Connected,
-                    capable = server.id in links.capable, agents = working[server.id] ?: 0, offlineSince = server.offlineSince,
+                    off = server.state == Server.State.Off, capable = server.id in links.capable, agents = working[server.id] ?: 0, offlineSince = server.offlineSince,
                     machine = links.machines[server.id], icon = server.icon,
                 )
             }

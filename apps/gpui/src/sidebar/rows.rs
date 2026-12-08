@@ -748,7 +748,7 @@ pub fn thread_status(thread: &ThreadInfo, read_only: bool, cx: &App) -> AnyEleme
     }
     if thread.out_of_reach && thread.unfinished() {
         return label(
-            "Offline".into(),
+            "Off".into(),
             c.muted_stronger_foreground,
             super::shelves::state_ring(c.muted_foreground, cx).into_any_element(),
         )

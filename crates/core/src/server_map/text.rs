@@ -26,12 +26,14 @@ pub fn ago(seconds: f64) -> String {
     format!("{} ago", span(seconds))
 }
 
-/// A card's second line. Offline comes first: a server never reached has no known protocol.
-pub fn status(capable: bool, online: bool, agents_working: u32, offline_for: Option<f64>) -> String {
+/// A card's second line. Offline comes first: a server never reached has no known protocol. A
+/// server that is sometimes on is "Off" rather than "Offline" while it is away.
+pub fn status(capable: bool, online: bool, off: bool, agents_working: u32, offline_for: Option<f64>) -> String {
     if !online {
+        let word = if off { "Off" } else { "Offline" };
         return match offline_for {
-            Some(seconds) => format!("Offline for {}", span(seconds)),
-            None => "Offline".to_owned(),
+            Some(seconds) => format!("{word} for {}", span(seconds)),
+            None => word.to_owned(),
         };
     }
     if !capable {
@@ -101,13 +103,15 @@ mod tests {
         assert_eq!(span(3.0 * 86400.0 + 5.0), "3 d");
         assert_eq!(ago(10.0), "just now");
         assert_eq!(ago(240.0), "4 min ago");
-        assert_eq!(status(true, true, 3, None), "3 agents working");
-        assert_eq!(status(true, true, 1, None), "1 agent working");
-        assert_eq!(status(true, true, 0, None), "Idle");
-        assert_eq!(status(true, false, 0, Some(7200.0)), "Offline for 2 h");
-        assert_eq!(status(false, true, 2, None), "Update to connect");
-        assert_eq!(status(false, false, 0, None), "Offline");
-        assert_eq!(status(false, false, 0, Some(120.0)), "Offline for 2 min");
+        assert_eq!(status(true, true, false, 3, None), "3 agents working");
+        assert_eq!(status(true, true, false, 1, None), "1 agent working");
+        assert_eq!(status(true, true, false, 0, None), "Idle");
+        assert_eq!(status(true, false, false, 0, Some(7200.0)), "Offline for 2 h");
+        assert_eq!(status(false, true, false, 2, None), "Update to connect");
+        assert_eq!(status(false, false, false, 0, None), "Offline");
+        assert_eq!(status(false, false, false, 0, Some(120.0)), "Offline for 2 min");
+        assert_eq!(status(true, false, true, 0, Some(360.0)), "Off for 6 min");
+        assert_eq!(status(true, false, true, 0, None), "Off");
         assert_eq!(commands("studio", "workshop", false, true), "workshop commands studio");
         assert_eq!(specs(Some("macOS 27.2"), Some(12), Some(16 << 30)), "macOS 27.2 · 12 cores · 16 GB");
         assert_eq!(specs(None, Some(1), Some(17_000_000_000)), "1 core · 16 GB");

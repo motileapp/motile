@@ -18,6 +18,7 @@ import app.motile.LocalStore
 import app.motile.core.AppStore
 import app.motile.core.Server
 import app.motile.core.ThreadInfo
+import app.motile.settings.offlineWord
 import app.motile.theme.ControlSize
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
@@ -87,7 +88,7 @@ fun MoveThreadSheet(thread: ThreadInfo, to: String? = null) {
 }
 
 private fun moveDetail(store: AppStore, thread: ThreadInfo, server: Server): String = when {
-    server.state != Server.State.Connected -> "Offline"
+    server.state != Server.State.Connected -> server.offlineWord
     store.serverLinks.links(thread.serverID, server.id) -> "Connected"
     else -> "Not connected yet"
 }

@@ -28,6 +28,10 @@ val Server.stateLabel: String
         Server.State.ServerOutdated -> "Update it to connect"
     }
 
+/** What a server out of reach is called: "Off" when it is sometimes on. */
+val Server.offlineWord: String
+    get() = if (state == Server.State.Off) "Off" else "Offline"
+
 /** "Off", and when the client last had it, once that is a while ago. */
 val Server.offLabel: String
     get() {
