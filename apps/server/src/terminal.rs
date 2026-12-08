@@ -725,7 +725,10 @@ impl Session {
         };
         signal(libc::SIGHUP);
         let mut ended = self.ended.subscribe();
+        // An update waits for it to end, as it no longer carries the terminal.
+        let closing = crate::cutover::work_now("closing a terminal");
         tokio::spawn(async move {
+            let _closing = closing;
             if tokio::time::timeout(GRACE, ended.wait_for(Option::is_some)).await.is_err() {
                 signal(libc::SIGKILL);
             }

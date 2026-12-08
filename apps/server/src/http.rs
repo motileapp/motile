@@ -151,8 +151,10 @@ impl Shared {
 
 impl Listener {
     /// Serves `router` on a port of the loopback interface that the system picks, or on the
-    /// listener and connections the previous program handed over.
+    /// listener and connections the previous program handed over. Those wait for `reopen`, once
+    /// what `router` reaches is in place.
     pub async fn serve(router: Router, handed: Option<Handed>) -> io::Result<Arc<Self>> {
+        let adopted = handed.is_some();
         let (listener, detached) = match handed {
             Some(handed) => {
                 crate::cutover::fds::set_cloexec(handed.listener, true)?;
@@ -165,6 +167,9 @@ impl Listener {
         let port = listener.local_addr()?.port();
         let listener_fd = listener.as_raw_fd();
         let state = Arc::new(ListenerState::default());
+        if adopted {
+            state.fenced.send_replace(true);
+        }
         let served = Arc::new(Self { router: router.clone(), port, listener_fd, state: state.clone() });
         for Detached { fd, replay } in detached {
             crate::cutover::fds::set_cloexec(fd, true)?;
@@ -515,7 +520,9 @@ mod tests {
         let detached =
             handed.detached.iter().map(|kept| Detached { fd: copy(kept.fd), replay: kept.replay.clone() }).collect();
         let copied = Handed { listener: copy(handed.listener), port: handed.port, detached };
-        Listener::serve(router(), Some(copied)).await.unwrap()
+        let new = Listener::serve(router(), Some(copied)).await.unwrap();
+        new.reopen();
+        new
     }
 
     #[tokio::test]

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::bail;
-use motile_protocol::wire::{Activity, Actor, Agent, ContextUsed, Item, Queued, SkillMention};
+use motile_protocol::wire::{Activity, Actor, Agent, ContextUsed, Item, ItemKind, Queued, SkillMention, ToolStatus};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
@@ -118,11 +118,16 @@ pub struct CarriedTunnel {
     pins: HashMap<String, String>,
     placed: HashMap<String, String>,
     limit_resets: HashMap<String, f64>,
+    /// The gateway's MCP servers, which the agents started before it lists them again are given.
+    #[serde(default)]
+    mcp_servers: Vec<String>,
 }
 
 impl CarriedTunnel {
-    pub(super) fn adopt_into(self, tunnel: &crate::gateway::Tunnel) {
+    /// Takes up the tunnel's state, and answers with the gateway's MCP servers.
+    pub(super) fn adopt_into(self, tunnel: &crate::gateway::Tunnel) -> Vec<String> {
         tunnel.adopt(self.pins, self.placed, self.limit_resets);
+        self.mcp_servers
     }
 }
 
@@ -240,7 +245,8 @@ impl Hub {
         let tunnel = match self.gateway.get() {
             Some(way) => {
                 let (pins, placed, limit_resets) = way.tunnel.carried();
-                CarriedTunnel { pins, placed, limit_resets }
+                let mcp_servers = way.mcp_servers.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+                CarriedTunnel { pins, placed, limit_resets, mcp_servers }
             }
             None => CarriedTunnel::default(),
         };
@@ -302,12 +308,18 @@ impl Hub {
         if self.has_own_screen() {
             return Some("the computer use driver's own screen".to_string());
         }
-        // Only Claude Code takes up the computer use driver that starts again after the update.
+        // Only Claude Code takes up the computer use driver that starts again after the update, and
+        // not in the middle of one of its calls.
         if self.computer_use.access().is_some() {
+            let driver_tools = format!("mcp__{}__", crate::computer_use::SERVER_NAME);
             let others = self
                 .each_thread(|live| {
                     let running = live.run.as_ref().is_some_and(|run| run.input.is_some());
-                    (running && live.stored.thread.agent != Agent::Claude).then_some(())
+                    let calling = live.open.values().any(|item| {
+                        matches!(&item.kind, ItemKind::Tool { call }
+                            if call.status == ToolStatus::Running && call.name.starts_with(&driver_tools))
+                    });
+                    (running && (live.stored.thread.agent != Agent::Claude || calling)).then_some(())
                 })
                 .await;
             if !others.is_empty() {

@@ -673,7 +673,8 @@ impl Hub {
     /// serves go without.
     pub async fn serve_mcp(self: &Arc<Self>, handed: Option<Handed>) -> anyhow::Result<()> {
         let listener = mcp::serve(Arc::downgrade(self), self.mcp_tokens.clone(), handed).await?;
-        let _ = self.mcp_listener.set(listener);
+        let _ = self.mcp_listener.set(listener.clone());
+        listener.reopen();
         Ok(())
     }
 
@@ -750,9 +751,7 @@ impl Hub {
         let tunnel = gateway::Tunnel::new(endpoint, key.clone());
         let carried = self.carried_tunnel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         let taking_over = carried.is_some();
-        if let Some(carried) = carried {
-            carried.adopt_into(&tunnel);
-        }
+        let mcp_servers = carried.map(|carried| carried.adopt_into(&tunnel)).unwrap_or_default();
         let token = hex::encode(rand::random::<[u8; 32]>());
         let own = token.clone();
         let listener =
@@ -768,11 +767,13 @@ impl Hub {
             folder,
             pool: std::sync::Mutex::default(),
             pool_read: std::sync::Mutex::default(),
-            mcp_servers: std::sync::Mutex::default(),
+            mcp_servers: std::sync::Mutex::new(mcp_servers),
         };
+        let listener = way.listener.clone();
         if self.gateway.set(way).is_err() {
             bail!("The way to the gateway is served already.");
         }
+        listener.reopen();
         // Taking over, the agents wait for nothing that can be done after: the loop offers them at once.
         if !taking_over {
             let has_gateway = key.borrow_and_update().is_some();
