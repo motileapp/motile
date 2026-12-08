@@ -593,7 +593,9 @@ final class TranscriptView: FlippedView, RowOwner {
         let kept = Set(new.map(\.id))
         for index in range where !kept.contains(rows[index].id) { recycle(rows[index].id) }
 
-        if animates {
+        // What opens shows at once; only what streams in fades.
+        let fades = animates && opening == nil
+        if fades {
             fresh.formUnion(new.filter { known[$0.id] == nil && !$0.isSentMessage }.map(\.id))
         }
         rows.replaceSubrange(range, with: new)
@@ -616,7 +618,7 @@ final class TranscriptView: FlippedView, RowOwner {
             }
             view.configure(row)
             view.mark(found[row.id])
-            view.fadesGrowth = animates
+            view.fadesGrowth = fades
             stale.insert(row.id)
         }
         if opening != nil {

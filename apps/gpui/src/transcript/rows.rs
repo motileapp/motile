@@ -2315,7 +2315,8 @@ fn compaction_row(model: &RowModel, label: &str, ctx: &RowContext, cx: &App) -> 
 }
 
 /// A message the server sent the agent by itself: a line across, broken by what it was, which opens
-/// onto what the agent read. Its label wraps rather than push the line off either side.
+/// onto what the agent read. What it was opens and lights as a tool call's line does. Its label wraps
+/// rather than push the line off either side.
 fn server_note_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
     let RowKind::ServerNote { label, icon, tone, open, .. } = &model.row.kind else {
         return div().into_any_element();
@@ -2323,7 +2324,6 @@ fn server_note_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
     let c = colors(cx);
     let found = find::in_lines(ctx.found.get(&model.row.id), &[label]).pop().unwrap_or_default();
     let plain = font(theme::UI_FONT, FontWeight::NORMAL, false);
-    let group: SharedString = format!("{}-note", model.row.id).into();
     let color = match tone {
         NoteTone::Success => c.success,
         NoteTone::Warning => c.warning,
@@ -2339,35 +2339,36 @@ fn server_note_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
         _ => "server",
     };
     let size = ControlSize::Regular.symbol();
+    let light = TOOL_ROW_HEIGHT - 2.;
+    let bleed = ((light - size.side()) / 2.).round();
     let rule = || div().flex_1().min_w(px(SHORTEST_NOTE_LINE)).h(px(1.)).bg(c.border);
     let (view, row_id) = (ctx.view.clone(), model.row.id.clone());
-    let mut row = div()
-        .id(group.clone())
-        .group(group.clone())
+    div()
         .min_h(px(LINE_ROW_HEIGHT))
         .flex()
         .items_center()
-        .gap(px(ControlSize::Regular.padding()))
-        .cursor_pointer()
-        .text_color(color);
-    if *tone == NoteTone::Muted {
-        row = row.group_hover(group, |row| row.text_color(c.foreground));
-    }
-    row.child(rule())
+        .gap(px(ControlSize::Regular.padding() - bleed))
+        .text_color(color)
+        .child(rule())
         .child(
             div()
+                .id(SharedString::from(format!("{}-note", model.row.id)))
                 .min_w_0()
+                .min_h(px(light))
+                .px(px(bleed))
                 .flex()
                 .items_center()
                 .gap(px(ControlSize::Regular.gap()))
+                .rounded(px(Radius::SM))
+                .hover(|header| header.bg(c.background_accent_larger))
                 .child(icons::symbol(symbol, size))
-                .child(div().min_w_0().py(px(NOTE_TEXT_MARGIN)).text_center().text_size(TextSize::Xs).child(text))
-                .child(icons::symbol(if *open { "chevron-down" } else { "chevron-right" }, size)),
+                .child(div().min_w_0().py(px(NOTE_LIGHT_MARGIN)).text_center().text_size(TextSize::Xs).child(text))
+                .child(icons::symbol(if *open { "chevron-down" } else { "chevron-right" }, size))
+                .on_click(move |_, _, cx| {
+                    let _ = view.update(cx, |view, cx| view.toggle_in_core(&row_id, cx));
+                }),
         )
         .child(rule())
-        .on_click(move |_, _, cx| {
-            let _ = view.update(cx, |view, cx| view.toggle_in_core(&row_id, cx));
-        })
         .into_any_element()
 }
 
@@ -2390,8 +2391,8 @@ fn show_screen_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
 
 /// The shortest the line gets on each side of a server's note before its label wraps.
 const SHORTEST_NOTE_LINE: f32 = 24.;
-/// The room above and under a server's note's label: as a line row's for one line.
-const NOTE_TEXT_MARGIN: f32 = 14.;
+/// The room above and under a server's note's label inside its light: as a tool call's for one line.
+const NOTE_LIGHT_MARGIN: f32 = 5.;
 
 /// Where the thread went on, or came from: a line across, broken by a button that opens it there.
 fn moved_row(model: &RowModel, moved: &Moved, ctx: &RowContext, cx: &App) -> AnyElement {

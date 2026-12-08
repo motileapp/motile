@@ -582,7 +582,8 @@ fun TranscriptView(
                 ) { index ->
                     val entry = entries[index]
                     val row = entry as? RowModel
-                    val fades = animates && row?.isSentMessage != true
+                    val opening = follower.hold?.let { model.version <= it } == true
+                    val fades = animates && !opening && row?.isSentMessage != true
                     val placed = Modifier.fillMaxWidth().animateItem(fadeInSpec = if (fades) tween(350) else null, placementSpec = null, fadeOutSpec = null)
                     Box(placed) {
                         when {
