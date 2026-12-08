@@ -69,6 +69,11 @@ sealed interface SettingsRoute {
     data object GatewayLog : SettingsRoute
     data class GatewayRequest(val entry: Long) : SettingsRoute
     data object McpServerActivity : SettingsRoute
+    /** The Whisper models of a machine: null for this device. */
+    data class VoiceModels(val machine: String?) : SettingsRoute
+    data class VoiceProvider(val server: String, val provider: String) : SettingsRoute
+    /** The personal dictionary, or a project's. */
+    data class VoiceWords(val projectID: String?) : SettingsRoute
 }
 
 /** The pages pushed over the settings' list, kept while the command panel covers the settings so that they come back as they were. */
@@ -198,6 +203,9 @@ private fun RoutePage(route: SettingsRoute) {
         SettingsRoute.GatewayLog -> GatewayLogPage()
         is SettingsRoute.GatewayRequest -> GatewayRequestPage(route.entry)
         SettingsRoute.McpServerActivity -> McpServerActivityPage()
+        is SettingsRoute.VoiceModels -> VoiceModelsPage(route.machine)
+        is SettingsRoute.VoiceProvider -> VoiceProviderPage(route.server, route.provider)
+        is SettingsRoute.VoiceWords -> VoiceWordsPage(route.projectID)
     }
 }
 
@@ -217,7 +225,7 @@ fun SettingsBar(title: String, trailing: (@Composable () -> Unit)? = null, subti
 }
 
 private val sectionGroups = listOf(
-    listOf(SettingsSection.General, SettingsSection.Notifications),
+    listOf(SettingsSection.General, SettingsSection.Notifications, SettingsSection.Voice),
     listOf(SettingsSection.Accounts, SettingsSection.Servers, SettingsSection.AgentGateway, SettingsSection.McpGateway, SettingsSection.Projects),
     listOf(SettingsSection.PullRequests, SettingsSection.TextGeneration),
     listOf(SettingsSection.Integrations),

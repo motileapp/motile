@@ -61,6 +61,11 @@ impl DataDir {
         self.0.join("computer-use")
     }
 
+    /// Dictation's models and the keys of its cloud providers.
+    pub fn voice(&self) -> PathBuf {
+        self.0.join("voice")
+    }
+
     /// The account's clients and its gateway, as the auth server last listed them.
     pub fn account_keys(&self) -> PathBuf {
         self.0.join("account-keys.json")

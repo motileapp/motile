@@ -31,7 +31,7 @@ import app.motile.ui.Text
 fun MovedThreadBar(moved: MovedThread, modifier: Modifier = Modifier) {
     val store = LocalStore.current
     val palette = Theme.colors
-    CompositionLocalProvider(LocalSurface provides Surface.Background) {
+    CompositionLocalProvider(LocalSurface provides Surface.Composer) {
         Column(
             modifier
                 .widthIn(max = Theme.composerWidth)

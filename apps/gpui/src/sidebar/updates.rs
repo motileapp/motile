@@ -8,9 +8,10 @@ use motile_protocol::wire::RestartWhen;
 
 use crate::models::{Server, ServerUpdate};
 use crate::store::Store;
-use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
+use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
 use crate::ui::control::turning_symbol;
 use crate::ui::menu::Menu;
+use crate::ui::parts::progress_bar;
 use crate::ui::{ActionButton, ActionMenu, Spinner, Variant, beside, tabular_numbers, tooltip};
 use crate::updater::UpdateState;
 
@@ -106,7 +107,7 @@ impl AppUpdateRow {
 }
 
 /// A line of the row: the label, and what can be done after it.
-fn line(label: UpdateLabel, trailing: Vec<AnyElement>) -> Div {
+pub(super) fn line(label: UpdateLabel, trailing: Vec<AnyElement>) -> Div {
     div()
         .w_full()
         .min_h(px(ControlSize::Small.height()))
@@ -204,17 +205,6 @@ impl RenderOnce for AppUpdateRow {
                 .child(div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(message)),
         }
     }
-}
-
-/// How far a download has come, in a thin track.
-fn progress_bar(fraction: f64, surface: Surface, cx: &App) -> Div {
-    let c = colors(cx);
-    div()
-        .w_full()
-        .h(px(4.))
-        .rounded(px(Radius::XS))
-        .bg(surface.layer(crate::theme::Layer::Control, c))
-        .child(div().h_full().w(relative(fraction.clamp(0., 1.) as f32)).rounded(px(Radius::XS)).bg(c.muted_foreground))
 }
 
 /// What stands at the end of a server's line: the offer to update it, the update as it goes, or

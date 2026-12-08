@@ -7,6 +7,7 @@ mod alerts;
 mod attachments;
 mod commands;
 mod composer;
+pub mod dictation;
 pub mod engaged;
 pub mod find;
 pub mod gallery;
@@ -31,6 +32,7 @@ pub mod skills;
 pub mod terminals;
 mod threads;
 pub mod usage;
+pub mod voice;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -362,6 +364,8 @@ pub struct Store {
     pub server_stats: server_stats::ServerStats,
     pub screens: screen::Screens,
     pub terminals: terminals::Terminals,
+    pub dictation: dictation::Dictation,
+    pub voice: voice::Voice,
     /// The folders the user added. "No project" of each server is in `no_projects`.
     pub projects: Vec<Project>,
     /// The project of each server that threads start in without one, in the servers' order.
@@ -574,6 +578,8 @@ impl Store {
             server_stats: server_stats::ServerStats::default(),
             screens,
             terminals,
+            dictation: dictation::Dictation::default(),
+            voice: voice::Voice::default(),
             projects: Vec::new(),
             no_projects: Vec::new(),
             threads: HashMap::new(),
@@ -1042,6 +1048,16 @@ impl Store {
             Event::Alert { alert, server_name, shown } => self.present_alert(alert, server_name, shown, cx),
             Event::Badge { count } => self.notifier.badge(count),
             Event::Work { .. } => {}
+            // Read by their JSON, as the clients and the core agree on it.
+            event @ (Event::VoiceSettings { .. }
+            | Event::VoiceProjectWords { .. }
+            | Event::VoiceModels { .. }
+            | Event::VoiceProviders { .. }
+            | Event::VoiceText { .. }
+            | Event::VoicePhase { .. }) => {
+                let Ok(event) = serde_json::to_value(&event) else { return };
+                self.apply_voice(event, cx);
+            }
         }
     }
 

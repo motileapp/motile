@@ -86,6 +86,7 @@ fn copied_project(id: String, path: String, created_at: f64, setup: Option<Strin
         setup,
         no_project: false,
         created_at,
+        voice_words: Vec::new(),
     }
 }
 

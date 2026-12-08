@@ -562,6 +562,7 @@ final class AppStore {
     /// The servers' screens the views show.
     let screen = ScreenModel()
     let terminals = TerminalsModel()
+    let dictation = DictationModel()
     /// The pages behind and ahead of this one, for Go Back and Go Forward.
     var history = PageHistory()
     @ObservationIgnored var pageCheckPending = false
@@ -604,6 +605,7 @@ final class AppStore {
         SkillChip.threadIcon = { [weak self] in self?.chipIcon(ofThread: $0) }
         screen.store = self
         terminals.store = self
+        dictation.store = self
         linear.store = self
         ricrac.store = self
         updater.onFound = { [weak self] asked in
@@ -778,6 +780,29 @@ final class AppStore {
         case "terminal":
             let terminal = TerminalEvent(json: event.object("terminal") ?? [:])
             return { [weak self] in self?.terminals.received(terminal) }
+        case "voice_settings":
+            let settings = VoiceSettings(json: event)
+            return { [weak self] in self?.dictation.received(settings: settings) }
+        case "voice_models":
+            let models = VoiceModels(json: event)
+            let machine = event.optionalString("machine")
+            return { [weak self] in self?.dictation.received(models: models, machine: machine) }
+        case "voice_providers":
+            let providers = event.objects("providers").map(VoiceProvider.init)
+            let server = event.string("server")
+            return { [weak self] in self?.dictation.received(providers: providers, server: server) }
+        case "voice_project_words":
+            let key = DictationModel.wordsKey(server: event.string("server"), project: event.string("project"))
+            let words = VoiceWord.list(event.objects("words"))
+            return { [weak self] in self?.dictation.projectWords[key] = words }
+        case "voice_text":
+            let session = event.string("session")
+            let text = event.string("text")
+            return { [weak self] in self?.dictation.received(text: text, session: session) }
+        case "voice_phase":
+            let session = event.string("session")
+            let cleaningUp = event.string("phase") == "cleaning_up"
+            return { [weak self] in self?.dictation.received(cleaningUp: cleaningUp, session: session) }
         case "stats_placeholders":
             let placeholders = ServerStats.Placeholders(
                 loading: ServerStats(json: event.object("loading") ?? [:]), unknown: ServerStats(json: event.object("unknown") ?? [:])
@@ -2669,6 +2694,11 @@ final class AppStore {
         }
     }
 
+    /// A line that goes away by itself.
+    func showNotice(_ title: String) {
+        show(Toast(title: title))
+    }
+
     /// Says what didn't work, until it is closed.
     func showFailure(_ title: String, description: String? = nil) {
         show(Toast(title: title, description: description, failed: true))
@@ -2794,11 +2824,12 @@ final class AppStore {
         showsUsage = true
     }
 
-    /// What Esc does when the focused view claims nothing: leaves a route, restores the
+    /// What Esc does when the focused view claims nothing: drops a dictation, leaves a route, restores the
     /// maximized right panel, or hides a right panel that only has its blank tab. Nothing while
     /// the command panel, the viewer or the branches have it.
     var escapes: (() -> Void)? {
         guard panel == nil, viewing == nil, expandedPage == nil, !showsBranches else { return nil }
+        if dictation.busy { return { [self] in dictation.cancel() } }
         if settings != nil || showsUsage { return { [self] in closeRoute() } }
         if find.active { return { [self] in closeFind() } }
         if rightPanel.isMaximized { return { [self] in rightPanel.toggleMaximized() } }

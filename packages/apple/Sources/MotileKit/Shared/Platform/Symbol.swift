@@ -143,6 +143,7 @@ enum Symbol: String {
     /// The Mac mini and the Mac Studio, which Lucide doesn't have, stroked as its icons are.
     case macMini = "macMini"
     case macStudio = "macStudio"
+    case mic = "\u{e118}"
     case minimize2 = "\u{e11b}"
     case minus = "\u{e11c}"
     case monitor = "\u{e11d}"

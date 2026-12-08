@@ -6,6 +6,7 @@ import {
   FolderIcon,
   GitBranchIcon,
   LockIcon,
+  MicIcon,
   PlusIcon,
   ShieldOffIcon,
   SquareTerminalIcon,
@@ -160,6 +161,9 @@ export function Composer({
             >
               {thread.approval ? "Supervised" : "Full access"}
             </Setting>
+          </span>
+          <span className="mr-0.5 flex size-8 cursor-default items-center justify-center rounded-full text-foreground hover:bg-border-composer">
+            <MicIcon className="size-4" />
           </span>
           <button
             type="button"

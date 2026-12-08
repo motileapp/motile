@@ -453,6 +453,8 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Motile attaches the photos you take to your messages.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Motile connects straight to your server when it is on the same network.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Motile writes out what you dictate, where you choose in Settings, Voice.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Motile writes out what you dictate with this device’s speech recognition.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Motile saves the images and videos you choose to keep.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
@@ -497,6 +499,8 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Motile attaches the photos you take to your messages.";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Motile connects straight to your server when it is on the same network.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Motile writes out what you dictate, where you choose in Settings, Voice.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Motile writes out what you dictate with this device’s speech recognition.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Motile saves the images and videos you choose to keep.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";

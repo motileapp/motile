@@ -21,6 +21,7 @@ use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{
     BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, LinkReply, LinkRequest, MOVE_ASK_TOOL, MoveAsk, RemoteCaller,
 };
+use motile_protocol::voice::{ModelStatus, Provider, VoiceEngine, VoiceModels, VoiceWord};
 use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, CONTINUE_PROMPT, Change,
     CheckStatus, ClientForm, ClientInfo, ClientKind, ComputerUse, ComputerUseState, CopiedThread, DialogKind,
@@ -41,6 +42,7 @@ use motile_server::links::Links;
 use motile_server::mcp;
 use motile_server::serve::{BindOptions, Server};
 use motile_server::store::Store;
+use motile_server::voice::Voice;
 use serde_json::json;
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message as WebSocketMessage;
@@ -295,9 +297,36 @@ async fn serve(
     if let Some(account) = account {
         join_account(&hub, &access, server_key, &endpoint, account).await;
     }
-    let server = Server { hub: hub.clone(), access: access.clone(), alerts, attachments, backup };
+    let voice = Voice::with_engine(dir.path().join("voice"), Some(Arc::new(Timing)), true);
+    let server = Server { hub: hub.clone(), access: access.clone(), alerts, attachments, backup, voice };
     tokio::spawn(server.run(endpoint.clone()));
     (endpoint, address, hub, access)
+}
+
+/// Stands in for Whisper: says how long the recording was, and in which language.
+struct Timing;
+
+impl motile_voice::Transcriber for Timing {
+    fn load(&self, _: &Path, _: bool) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    fn transcribe(
+        &self,
+        _: &Path,
+        _: bool,
+        samples: &[f32],
+        options: &motile_voice::Options,
+    ) -> anyhow::Result<String> {
+        let language = options.language.as_deref().unwrap_or("auto");
+        Ok(format!("um, {} seconds on the motel in {language}", samples.len() / 16_000))
+    }
+
+    fn unload(&self) {}
+
+    fn is_loaded(&self) -> bool {
+        false
+    }
 }
 
 /// The stand-in screen's folder, one for the whole run.
@@ -990,6 +1019,79 @@ async fn a_link_given_a_new_endpoint_leaves_the_old_one_and_connects_again() {
     stale.close().await;
     let add = Request::AddProject { path: harness.folder("project") };
     assert_eq!(link.request(&add).await.unwrap(), Message::Ok);
+    link.shutdown();
+}
+
+/// What the server next says it has for dictation.
+async fn voice_models(events: &mut mpsc::UnboundedReceiver<(String, LinkEvent)>) -> VoiceModels {
+    loop {
+        let (_, event) = tokio::time::timeout(TIMEOUT, events.recv()).await.expect("no voice models came").unwrap();
+        if let LinkEvent::VoiceModels(models) = event {
+            return models;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_dictation_goes_to_the_server_and_comes_back_written_out_and_polished() {
+    use base64::Engine;
+    use motile_core::voice::{self, Phase, Polish, Route, Sessions, Settings};
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let (events, mut received) = mpsc::unbounded_channel();
+    let link =
+        Link::connect(bind(&harness.app_key, true).await.unwrap(), harness.address.clone(), Away::new(), events, false);
+    let models = voice_models(&mut received).await;
+    let turbo = models.models.iter().find(|model| model.id == "large-v3-turbo").unwrap();
+    assert!(turbo.selected && turbo.status == ModelStatus::Missing && models.supported);
+
+    let file = harness.dir.path().join("whisper.bin");
+    std::fs::write(&file, b"ggml").unwrap();
+    let path = file.to_string_lossy().into_owned();
+    assert_eq!(link.request(&Request::VoiceUseExisting { path }).await.unwrap(), Message::Ok);
+    let mut models = voice_models(&mut received).await;
+    while !models.models.iter().any(|model| model.id == "existing" && model.selected) {
+        models = voice_models(&mut received).await;
+    }
+
+    let sessions = Sessions::default();
+    let settings = Settings { remove_fillers: true, language: "tr-TR".into(), ..Settings::default() };
+    let words = vec![VoiceWord { term: "Motile".into(), aliases: vec!["motel".into()] }];
+    let (told, mut previews) = mpsc::unbounded_channel();
+    let route = Route::Server(link.clone(), VoiceEngine::Local);
+    let preview = move |text| told.send(text).unwrap();
+    let polish = Some(Polish { words, writer: None });
+    let session = voice::start(&sessions, route, &settings, polish, 48_000, preview).unwrap();
+    let tone: Vec<f32> = (0..4_800).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+    let pcm = base64::engine::general_purpose::STANDARD.encode(motile_protocol::voice::pcm_bytes(&tone));
+    for _ in 0..30 {
+        voice::audio(&sessions, &session, &pcm).unwrap();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let phases = std::sync::Mutex::new(Vec::new());
+    let phase = |phase| phases.lock().unwrap().push(phase);
+    let written = voice::finish(sessions.clone(), session, settings.clone(), None, phase).await.unwrap();
+
+    assert_eq!(written.text, "3 seconds on the Motile in tr-TR");
+    assert_eq!(*phases.lock().unwrap(), [Phase::Transcribing]);
+    assert!(previews.try_recv().unwrap().ends_with("seconds on the motel in tr-TR"));
+    let route = Route::Server(link.clone(), VoiceEngine::Local);
+    let session = voice::start(&sessions, route, &settings, None, 16_000, |_| {}).unwrap();
+    voice::audio(&sessions, &session, &pcm).unwrap();
+    let raw = voice::finish(sessions.clone(), session, settings.clone(), None, |_| {}).await.unwrap();
+    assert_eq!(raw.text, "um, 0 seconds on the motel in tr-TR");
+    let route = Route::Server(link.clone(), VoiceEngine::Cloud { provider: Provider::Openai });
+    let session = voice::start(&sessions, route, &settings, None, 16_000, |_| {}).unwrap();
+    voice::audio(&sessions, &session, &pcm).unwrap();
+    let refused = voice::finish(sessions, session, settings.clone(), None, |_| {}).await.unwrap_err();
+    assert_eq!(refused.to_string(), "Add a key for OpenAI on this server first.");
+    let settings = Settings { cleanup: true, ..settings };
+    let skip = tokio::sync::Notify::new();
+    let unwritten = voice::clean_up("so um".into(), &settings, None, None, &skip, || panic!("no server can")).await;
+    assert_eq!((unwritten.text.as_str(), unwritten.notice), ("so um", None));
+    let long = "so um ".repeat(4_000);
+    let failed = voice::clean_up(long.clone(), &settings, None, Some(link.clone()), &skip, || {}).await;
+    assert_eq!(failed.text, long);
+    assert_eq!(failed.notice.as_deref(), Some("The cleanup didn't work, so it went in as heard."));
     link.shutdown();
 }
 

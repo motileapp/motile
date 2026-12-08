@@ -1,5 +1,6 @@
 package app.motile.composer
 
+import androidx.compose.ui.Modifier
 import app.motile.core.LocalComposerScope
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -37,7 +38,7 @@ import java.util.UUID
  * own folder first, which is where the core reads it from.
  */
 @Composable
-fun AttachMenu() {
+fun AttachMenu(modifier: Modifier = Modifier) {
     val store = LocalStore.current
     val composer = LocalComposerScope.current
     val scope = rememberCoroutineScope()
@@ -66,7 +67,7 @@ fun AttachMenu() {
     val hasCamera = remember { Platform.context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
 
     ActionMenu(
-        icon = Symbol.Plus, help = "Attach files", symbolSize = IconSize.Xl, round = true, tint = Theme.colors.foreground,
+        icon = Symbol.Plus, modifier = modifier, help = "Attach files", symbolSize = IconSize.Xl, round = true, tint = Theme.colors.foreground,
         margin = ComposerView.margin(leading = ComposerView.edge),
     ) {
         item("Photo Library", Symbol.Images) {

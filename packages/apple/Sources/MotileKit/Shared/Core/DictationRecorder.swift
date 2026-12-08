@@ -1,0 +1,353 @@
+import AVFoundation
+import Foundation
+import Observation
+#if os(macOS)
+import CoreAudio
+#endif
+
+/// Records the microphone as the recognizers hear it: one channel of floats at 16 kHz, with how
+/// loud it was every 60 milliseconds or so. The first connected microphone of the kinds the user
+/// ranked is used. In the dev apps `MOTILE_DICTATION_INPUT` names an audio file that stands in for
+/// the microphone, played as it would be said.
+final class DictationRecorder {
+    static let standIn = ProcessInfo.processInfo.environment["MOTILE_DICTATION_INPUT"].map(URL.init(fileURLWithPath:))
+    static let sampleRate = 16_000.0
+    static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
+
+    /// Louder than this is the voice rather than the room.
+    private static let voice: Float = 0.02
+
+    private var engine: AVAudioEngine?
+    private var playing: Timer?
+    private let lock = NSLock()
+    private var samples: [Float] = []
+    private var loudest: Float = 0
+    private var counted = 0
+    private var spoken = 0
+    /// Where each new stretch goes once a recognizer takes it, on the audio's thread.
+    private var feeding: (([Float]) -> Void)?
+
+    func start(microphones: [String] = [], level: @escaping (Float) -> Void) throws {
+        lock.withLock {
+            samples = []
+            samples.reserveCapacity(Int(Self.sampleRate) * 60)
+            loudest = 0
+            counted = 0
+            spoken = 0
+            feeding = nil
+        }
+        if let standIn = Self.standIn { return try play(standIn, level: level) }
+        #if os(iOS)
+        try VoiceMicrophones.activate(microphones, playback: false)
+        #endif
+        let engine = AVAudioEngine()
+        self.engine = engine
+        let input = engine.inputNode
+        #if os(macOS)
+        VoiceMicrophones.choose(microphones, for: input)
+        #endif
+        let heard = input.outputFormat(forBus: 0)
+        guard heard.sampleRate > 0, heard.channelCount > 0, let converter = AVAudioConverter(from: heard, to: Self.format) else {
+            throw NSError(domain: "Dictation", code: 1, userInfo: [NSLocalizedDescriptionKey: "There is no microphone."])
+        }
+        let format = Self.format
+        input.installTap(onBus: 0, bufferSize: 1024, format: heard) { [weak self] buffer, _ in
+            let frames = AVAudioFrameCount(Double(buffer.frameLength) * format.sampleRate / heard.sampleRate) + 1
+            guard let self, let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
+            var given = false
+            converter.convert(to: out, error: nil) { _, status in
+                guard !given else {
+                    status.pointee = .noDataNow
+                    return nil
+                }
+                given = true
+                status.pointee = .haveData
+                return buffer
+            }
+            guard let channel = out.floatChannelData?[0] else { return }
+            let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
+            if let shown = self.append(chunk) {
+                DispatchQueue.main.async { level(shown) }
+            }
+        }
+        engine.prepare()
+        try engine.start()
+    }
+
+    /// What it has recorded so far, and how far into it the voice was last heard.
+    var progress: (samples: [Float], spoken: Int) { lock.withLock { (samples, spoken) } }
+
+    /// Hands what was recorded so far to `take`, and from then on each new stretch as it comes.
+    func feed(_ take: @escaping ([Float]) -> Void) {
+        lock.withLock {
+            if !samples.isEmpty { take(samples) }
+            feeding = take
+        }
+    }
+
+    /// Keeps the samples, and answers with how loud the last stretch was once one is complete.
+    private func append(_ chunk: [Float]) -> Float? {
+        lock.withLock {
+            samples.append(contentsOf: chunk)
+            feeding?(chunk)
+            let power = chunk.reduce(0) { $0 + $1 * $1 } / Float(max(chunk.count, 1))
+            if power.squareRoot() > Self.voice { spoken = samples.count }
+            loudest = max(loudest, power.squareRoot())
+            counted += chunk.count
+            guard counted >= 960 else { return nil }
+            let shown = min(1, pow(loudest * 6, 0.7))
+            loudest = 0
+            counted = 0
+            return shown
+        }
+    }
+
+    /// Hands over the file's samples as fast as they would be spoken, as the microphone would.
+    private func play(_ file: URL, level: @escaping (Float) -> Void) throws {
+        let all = try Self.read(file)
+        let started = Date()
+        var at = 0
+        let timer = Timer(timeInterval: 0.06, repeats: true) { [weak self] _ in
+            let due = Int(Date().timeIntervalSince(started) * Self.sampleRate)
+            while at + 960 <= due {
+                let chunk = at + 960 <= all.count ? Array(all[at..<at + 960]) : [Float](repeating: 0, count: 960)
+                at += 960
+                if let shown = self?.append(chunk) { level(shown) }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        playing = timer
+    }
+
+    /// The file's audio as the recorder records it.
+    static func read(_ file: URL) throws -> [Float] {
+        let audio = try AVAudioFile(forReading: file)
+        guard let read = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: AVAudioFrameCount(audio.length)),
+              let converter = AVAudioConverter(from: audio.processingFormat, to: format) else { return [] }
+        try audio.read(into: read)
+        let frames = AVAudioFrameCount(Double(read.frameLength) * sampleRate / audio.processingFormat.sampleRate) + 1
+        guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return [] }
+        var given = false
+        converter.convert(to: out, error: nil) { _, status in
+            guard !given else {
+                status.pointee = .endOfStream
+                return nil
+            }
+            given = true
+            status.pointee = .haveData
+            return read
+        }
+        guard let channel = out.floatChannelData?[0] else { return [] }
+        return Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
+    }
+
+    func stop() -> [Float] {
+        if let playing {
+            playing.invalidate()
+            self.playing = nil
+        } else if let engine {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            self.engine = nil
+            #if os(iOS)
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            #endif
+        }
+        return lock.withLock {
+            feeding = nil
+            let recorded = samples
+            samples = []
+            return recorded
+        }
+    }
+
+    /// The samples as a buffer of the recorder's format.
+    static func buffer(_ samples: [Float]) -> AVAudioPCMBuffer? {
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(max(samples.count, 1))),
+              let channel = buffer.floatChannelData?[0] else { return nil }
+        samples.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: samples.count) }
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        return buffer
+    }
+
+    /// The samples as 16-bit little-endian PCM, as the core takes them.
+    static func pcm16(_ samples: [Float]) -> Data {
+        var data = Data(capacity: samples.count * 2)
+        for sample in samples {
+            let value = Int16(max(-1, min(1, sample)) * Float(Int16.max)).littleEndian
+            withUnsafeBytes(of: value) { data.append(contentsOf: $0) }
+        }
+        return data
+    }
+}
+
+/// The microphones the device has, by kind, and using the first of the kinds the user ranked.
+enum VoiceMicrophones {
+    #if os(macOS)
+    /// Points the engine's input at the first connected microphone of the ranked kinds; the
+    /// system's choice when none are ranked or connected.
+    static func choose(_ ranked: [String], for input: AVAudioInputNode) {
+        guard !ranked.isEmpty, let unit = input.audioUnit else { return }
+        let devices = inputDevices()
+        let preferred = defaultInput()
+        for kind in ranked.compactMap(VoiceMicrophone.init) {
+            let matching = devices.filter { $0.kind == kind }
+            guard let device = matching.first(where: { $0.id == preferred }) ?? matching.first else { continue }
+            var id = device.id
+            AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, UInt32(MemoryLayout<AudioDeviceID>.size))
+            return
+        }
+    }
+
+    /// The kinds of microphone connected now.
+    static var connected: Set<VoiceMicrophone> { Set(inputDevices().map(\.kind)) }
+
+    private static func inputDevices() -> [(id: AudioDeviceID, kind: VoiceMicrophone)] {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size) == noErr else { return [] }
+        var ids = [AudioDeviceID](repeating: 0, count: Int(size) / MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &ids) == noErr else { return [] }
+        return ids.compactMap { id in
+            guard hasInput(id), let kind = kind(of: id) else { return nil }
+            return (id, kind)
+        }
+    }
+
+    private static func hasInput(_ id: AudioDeviceID) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioDevicePropertyScopeInput, mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        return AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr && size > 0
+    }
+
+    private static func kind(of id: AudioDeviceID) -> VoiceMicrophone? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &transport) == noErr else { return nil }
+        switch transport {
+        case kAudioDeviceTransportTypeBuiltIn: return .builtIn
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return .bluetooth
+        case kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeFireWire, kAudioDeviceTransportTypeThunderbolt, kAudioDeviceTransportTypePCI,
+             kAudioDeviceTransportTypeHDMI, kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeAVB:
+            return .wired
+        default: return nil
+        }
+    }
+
+    private static func defaultInput() -> AudioDeviceID? {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(0)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id) == noErr else { return nil }
+        return id
+    }
+    #else
+    /// Sets the session up to record, with the first connected microphone of the ranked kinds as
+    /// its input; the system's choice when none are ranked or connected.
+    static func activate(_ ranked: [String], playback: Bool) throws {
+        let session = AVAudioSession.sharedInstance()
+        if playback {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        } else {
+            try session.setCategory(.record, mode: .measurement, options: [.duckOthers, .allowBluetoothHFP])
+        }
+        try session.setActive(true)
+        guard !ranked.isEmpty else { return }
+        let inputs = session.availableInputs ?? []
+        for kind in ranked.compactMap(VoiceMicrophone.init) {
+            guard let port = inputs.first(where: { Self.kind(of: $0.portType) == kind }) else { continue }
+            try session.setPreferredInput(port)
+            return
+        }
+    }
+
+    /// The kinds of microphone connected now.
+    static var connected: Set<VoiceMicrophone> {
+        Set((AVAudioSession.sharedInstance().availableInputs ?? []).compactMap { kind(of: $0.portType) })
+    }
+
+    private static func kind(of port: AVAudioSession.Port) -> VoiceMicrophone? {
+        switch port {
+        case .builtInMic: .builtIn
+        case .headsetMic, .usbAudio, .lineIn: .wired
+        case .bluetoothHFP, .bluetoothLE: .bluetooth
+        case .carAudio: .carPlay
+        default: nil
+        }
+    }
+    #endif
+}
+
+/// Settings → Voice → Test microphone: ten seconds recorded, then played back, without writing
+/// anything out.
+@Observable
+final class MicrophoneTest {
+    enum Phase: Equatable {
+        case recording, playing
+    }
+
+    static let length: TimeInterval = 10
+
+    private(set) var phase: Phase?
+    private(set) var levels: [Float] = []
+    private(set) var startedAt = Date()
+    @ObservationIgnored private let recorder = DictationRecorder()
+    @ObservationIgnored private var player: AVAudioPlayer?
+    @ObservationIgnored private var timer: Task<Void, Never>?
+
+    func start(microphones: [String]) async throws {
+        guard phase == nil else { return }
+        guard await DictationModel.allowMicrophone() else { throw NSError(domain: "Dictation", code: 2, userInfo: [NSLocalizedDescriptionKey: DictationModel.microphoneRefused]) }
+        levels = []
+        try recorder.start(microphones: microphones) { [weak self] level in
+            guard let self, self.phase == .recording else { return }
+            if self.levels.count >= DictationModel.levelCount { self.levels.removeFirst() }
+            self.levels.append(level)
+        }
+        startedAt = Date()
+        phase = .recording
+        timer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.length))
+            guard !Task.isCancelled else { return }
+            self?.play()
+        }
+    }
+
+    /// Stops recording early and plays what it has.
+    func play() {
+        guard phase == .recording else { return }
+        timer?.cancel()
+        let samples = recorder.stop()
+        guard let buffer = DictationRecorder.buffer(samples) else { return stop() }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("motile-microphone-test.caf")
+        do {
+            try? FileManager.default.removeItem(at: file)
+            let audio = try AVAudioFile(forWriting: file, settings: DictationRecorder.format.settings)
+            try audio.write(from: buffer)
+            #if os(iOS)
+            try AVAudioSession.sharedInstance().setCategory(.playback)
+            try AVAudioSession.sharedInstance().setActive(true)
+            #endif
+            let player = try AVAudioPlayer(contentsOf: file)
+            self.player = player
+            player.play()
+            phase = .playing
+            timer = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(player.duration + 0.2))
+                guard !Task.isCancelled else { return }
+                self?.stop()
+            }
+        } catch {
+            stop()
+        }
+    }
+
+    func stop() {
+        timer?.cancel()
+        if phase == .recording { _ = recorder.stop() }
+        player?.stop()
+        player = nil
+        phase = nil
+    }
+}

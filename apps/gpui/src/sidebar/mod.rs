@@ -5,6 +5,7 @@
 //! was found.
 
 mod card;
+mod dictation;
 mod drag;
 mod footer;
 mod list;
@@ -839,6 +840,13 @@ impl Render for Sidebar {
         let header = self.header(cx);
         let threads = self.threads(&plan, window, cx);
         let undo = self.undo(cx);
+        let dictation = self.store.read(cx).voice.shows_row().then(|| {
+            div().flex_shrink_0().child(dictation::DictationRow::new(&self.store)).with_animation(
+                "dictation-row",
+                Animation::new(shelves::UNDO_FADE).with_easing(crate::ui::ease_out),
+                |row, delta| row.opacity(delta),
+            )
+        });
         let servers = has_servers.then(|| self.servers_shelf(room * 0.25, window, cx));
         let pulling = self.pulling.is_some();
         div()
@@ -852,6 +860,7 @@ impl Render for Sidebar {
             .child(header)
             .child(threads)
             .children(undo)
+            .children(dictation)
             .children(servers)
             .when(has_servers, |sidebar| sidebar.child(divider(cx)))
             .child(self.footer.clone())

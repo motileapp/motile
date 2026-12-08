@@ -18,6 +18,7 @@ use anyhow::{Context, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount};
+use motile_protocol::voice::VoiceWord;
 use motile_protocol::wire::{
     AccountSkills, ActionRecord, Activity, Actor, ActorKind, Agent, AgentAccount, AgentLimits, AgentNotice, AllServers,
     Approval, BackupState, BranchInstructions, CONTINUE_PROMPT, ChangedFile, ContextUsed, ContinueSettings,
@@ -911,6 +912,7 @@ impl Hub {
             machine: Some(crate::stats::machine()),
             queued_updates: self.store.queued_updates().unwrap_or_default(),
             servers_back: self.servers_back.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
+            voice: true,
         }
     }
 
@@ -2673,6 +2675,7 @@ impl Hub {
             icon,
             icon_chosen: false,
             setup: None,
+            voice_words: Vec::new(),
         };
         let id = project.id.clone();
         self.store.add_project(&project)?;
@@ -2805,6 +2808,36 @@ impl Hub {
         self.store.save_project_setup(project)?;
         self.announce_projects(&projects);
         Ok(())
+    }
+
+    /// Replaces the project's dictionary for dictation.
+    pub async fn set_voice_words(&self, project_id: &str, words: Vec<VoiceWord>) -> anyhow::Result<()> {
+        let words = crate::voice::checked_words(words)?;
+        let mut projects = self.projects.lock().await;
+        let project = projects
+            .iter_mut()
+            .find(|project| project.id == project_id)
+            .context("That project is no longer on your server.")?;
+        project.voice_words = words;
+        self.store.save_voice_words(project)?;
+        self.announce_projects(&projects);
+        Ok(())
+    }
+
+    /// Has the writer clean up a dictation, as `voice::cleanup_prompt` asks.
+    pub async fn clean_up_dictation(
+        &self,
+        text: &str,
+        draft: Option<&str>,
+        cue: Option<&str>,
+    ) -> anyhow::Result<String> {
+        anyhow::ensure!(text.len() <= crate::voice::MAX_CLEANUP, "That dictation is too long to clean up.");
+        let (writer, _) = self.writer_of(None).await?;
+        let prompt = crate::voice::cleanup_prompt(text, draft, cue);
+        let answer = generate::ask(&writer, &prompt, &crate::voice::cleanup_schema()).await;
+        self.keep_written(&writer, Purpose::Dictation, "", None);
+        let cleaned = answer?["text"].as_str().map(str::trim).unwrap_or_default().to_string();
+        Ok(if cleaned.is_empty() { text.to_string() } else { cleaned })
     }
 
     /// The branches of the project's repository. The project is announced again too, since the
@@ -4072,6 +4105,7 @@ impl Hub {
             no_project: self.is_no_project(stored),
             origin: git::origin_of(&stored.path),
             created_at: stored.created_at,
+            voice_words: stored.voice_words.clone(),
         };
         stored.iter().map(project).collect()
     }
@@ -6191,7 +6225,15 @@ fn ensure_no_project(store: &Store, projects: &mut Vec<StoredProject>, folder: &
     if projects.iter().any(|project| project.path == path) {
         return Ok(());
     }
-    let project = StoredProject { id: new_id(), path, created_at: now(), icon: None, icon_chosen: false, setup: None };
+    let project = StoredProject {
+        id: new_id(),
+        path,
+        created_at: now(),
+        icon: None,
+        icon_chosen: false,
+        setup: None,
+        voice_words: Vec::new(),
+    };
     store.add_project(&project)?;
     projects.push(project);
     Ok(())

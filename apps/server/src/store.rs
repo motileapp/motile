@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use motile_protocol::link::LinkRequest;
+use motile_protocol::voice::VoiceWord;
 use motile_protocol::wire::{
     Access, Agent, Item, ItemKind, Media, Queued, QueuedUpdate, Thread, ThreadAt, ThreadParent, Tokens, UsageBucket,
 };
@@ -49,7 +50,8 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0034_links.sql"),
     include_str!("../migrations/0035_queued_updates.sql"),
     include_str!("../migrations/0036_usage_per_process.sql"),
-    include_str!("../migrations/0037_copy_deletions.sql"),
+    include_str!("../migrations/0037_voice_words.sql"),
+    include_str!("../migrations/0038_copy_deletions.sql"),
 ];
 
 pub struct Store {
@@ -92,6 +94,8 @@ pub enum Purpose {
     Branch,
     Commit,
     PullRequest,
+    /// Cleaning up what was dictated.
+    Dictation,
 }
 
 impl Purpose {
@@ -102,6 +106,7 @@ impl Purpose {
             Self::Branch => "branch",
             Self::Commit => "commit",
             Self::PullRequest => "pull_request",
+            Self::Dictation => "dictation",
         }
     }
 }
@@ -172,6 +177,8 @@ pub struct StoredProject {
     pub icon_chosen: bool,
     /// The shell script that runs in every new worktree.
     pub setup: Option<String>,
+    /// Its dictionary for dictation.
+    pub voice_words: Vec<VoiceWord>,
 }
 
 pub struct ThreadSummary {
@@ -491,8 +498,9 @@ impl Store {
 
     pub fn load_projects(&self) -> rusqlite::Result<Vec<StoredProject>> {
         let connection = self.connection();
-        let mut statement = connection
-            .prepare("SELECT id, path, created_at, icon, icon_chosen, setup FROM projects ORDER BY created_at")?;
+        let mut statement = connection.prepare(
+            "SELECT id, path, created_at, icon, icon_chosen, setup, voice_words FROM projects ORDER BY created_at",
+        )?;
         let projects = statement.query_map([], |row| {
             Ok(StoredProject {
                 id: row.get(0)?,
@@ -501,6 +509,10 @@ impl Store {
                 icon: row.get(3)?,
                 icon_chosen: row.get(4)?,
                 setup: row.get(5)?,
+                voice_words: row
+                    .get::<_, Option<String>>(6)?
+                    .and_then(|words| serde_json::from_str(&words).ok())
+                    .unwrap_or_default(),
             })
         })?;
         projects.collect()
@@ -525,6 +537,12 @@ impl Store {
     pub fn save_project_setup(&self, project: &StoredProject) -> rusqlite::Result<()> {
         self.connection()
             .execute("UPDATE projects SET setup = ?2 WHERE id = ?1", params![project.id, project.setup])?;
+        Ok(())
+    }
+
+    pub fn save_voice_words(&self, project: &StoredProject) -> rusqlite::Result<()> {
+        let words = serde_json::to_string(&project.voice_words).unwrap_or_default();
+        self.connection().execute("UPDATE projects SET voice_words = ?2 WHERE id = ?1", params![project.id, words])?;
         Ok(())
     }
 

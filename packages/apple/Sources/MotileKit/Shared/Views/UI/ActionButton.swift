@@ -575,12 +575,13 @@ private struct ControlBody<Label: View>: View {
     }
 
     #if os(iOS)
-    /// On glass its new colour is the glass's own tint, which glass blends into from the old one.
+    /// On glass its new colour is the glass's own tint, which glass blends into from the old one. A
+    /// ghost has no glass, and grows it when it turns into another variant.
     @available(iOS 26.0, *)
     private func glassed(_ look: ControlLook, dimmed: Bool) -> some View {
         label
             .foregroundStyle(look.foreground)
-            .glassEffect(.regular.tint(look.glassTint).interactive(), in: GlassShape(shape: look.shape, insets: margin))
+            .glassEffect(look.variant == .ghost ? .identity : .regular.tint(look.glassTint).interactive(), in: GlassShape(shape: look.shape, insets: margin))
             .opacity(.disabled, when: dimmed)
     }
     #endif

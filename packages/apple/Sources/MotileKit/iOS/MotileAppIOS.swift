@@ -158,6 +158,12 @@ struct MotileCommands: Commands {
             Button("Stop") { store.stop() }
                 .shortcut("thread.stop", in: keys)
                 .disabled(!store.activity.busy || store.openThreadRemovedServer != nil)
+            Button(store.dictation.busy ? "Stop Dictating" : "Dictate") {
+                guard store.perform("dictation.toggle") else { return }
+                DictationKeyRelease.watch(store)
+            }
+            .shortcut("dictation.toggle", in: keys)
+            .disabled(!store.dictation.available)
             Button("Previous Thread") { _ = store.perform("thread.previous") }
                 .shortcut("thread.previous", in: keys)
                 .disabled(store.jumpThreads.isEmpty)

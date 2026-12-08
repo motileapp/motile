@@ -188,7 +188,8 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     let backup = Backup::new(hub.clone(), access.clone(), key.public(), data_dir.media());
     backup.start();
     let alerts = Alerts::start(hub.clone(), access.clone(), key.public()).await;
-    let server = Server { hub: hub.clone(), access, alerts, attachments: data_dir.attachments(), backup };
+    let voice = motile_server::voice::Voice::new(data_dir.voice());
+    let server = Server { hub: hub.clone(), access, alerts, attachments: data_dir.attachments(), backup, voice };
     // Once the clients can connect, so the agents a restart cut off don't hold up the server.
     hub.continue_interrupted();
     tokio::select! {

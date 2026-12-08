@@ -45,6 +45,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key><true/>
     <key>NSSupportsAutomaticTermination</key><false/>
     <key>NSLocalNetworkUsageDescription</key><string>Motile connects straight to your server when it is on the same network.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Motile writes out what you dictate, on this Mac.</string>
     <key>LSEnvironment</key>
     <dict>
         <key>MOTILE_AUTH_URL</key><string>${MOTILE_AUTH_URL:-https://auth.motile.app}</string>
@@ -54,7 +55,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 if [ -n "${MOTILE_SIGN_IDENTITY:-}" ]; then
-    codesign --force --options runtime --timestamp --sign "$MOTILE_SIGN_IDENTITY" "$APP"
+    codesign --force --options runtime --timestamp --entitlements ../macos/Resources/Motile.entitlements \
+        --sign "$MOTILE_SIGN_IDENTITY" "$APP"
 else
     codesign --force --deep --sign - "$APP" >/dev/null
 fi

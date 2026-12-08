@@ -71,6 +71,7 @@
   --accent-tinted: #22242b;
   --border-composer: #eaecf0;
   --border-composer-stronger: #dfe2e8;
+  --border-composer-strongest: #d3d7df;
   --border-accent: #d9dce5;
   --canvas-dot: #d3d6dd;
   --ring: #22242b;
@@ -233,6 +234,7 @@
   --accent-tinted: #d0d2d9;
   --border-composer: #1a1b21;
   --border-composer-stronger: #26272d;
+  --border-composer-strongest: #32333a;
   --border-accent: #25262c;
   --canvas-dot: #25272e;
   --ring: #d0d2d9;
