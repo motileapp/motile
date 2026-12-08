@@ -1513,6 +1513,12 @@ pub enum Request {
         origin: String,
         thread_id: String,
     },
+    /// Deletes a removed server's thread and the agents it started from this server's copy, for
+    /// good: the deletion goes into this server's own log, so every copy drops it. `Ok` answers.
+    DeleteCopy {
+        origin: String,
+        thread_id: String,
+    },
 }
 
 /// Which page of a thread `History` asks for. `stop` is the item the page goes no further than,
@@ -1608,6 +1614,15 @@ pub struct ChangeSet {
     pub actions: Vec<Logged<ActionRecord>>,
     #[serde(default)]
     pub engaged: Vec<Logged<EngagedRecord>>,
+    #[serde(default)]
+    pub copy_deletions: Vec<Logged<CopyDeletion>>,
+}
+
+/// A removed server's thread the user deleted, which no copy keeps or brings back.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct CopyDeletion {
+    pub origin: String,
+    pub thread_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

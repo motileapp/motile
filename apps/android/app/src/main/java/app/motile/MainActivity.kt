@@ -33,7 +33,10 @@ class MainActivity : ComponentActivity() {
             application.store.start(environment)
             DemoDriver.startIfRequested(application.store, environment)
         }
-        intent?.let(::opened)
+        // A restored activity, or one opened again from the recent apps, comes back with the address it was first
+        // opened with, which was followed then: following it again would leave the thread the user went to since.
+        val fresh = savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        if (fresh) opened(intent)
         if (BuildConfig.DEBUG) DemoHooks.touch = { window.decorView.dispatchTouchEvent(it) }
         setContent { Root(application.store) }
     }

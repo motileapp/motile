@@ -3397,7 +3397,7 @@ final class AppStore {
 
     /// Hides the thread at once, and deletes it on its server once the offer to undo it goes.
     func delete(_ thread: ThreadInfo) {
-        guard !onRemovedServer(thread), deletions[thread.id] == nil else { return }
+        guard deletions[thread.id] == nil else { return }
         endUndo()
         let wasOpen = selection == .thread(thread.id)
         leave([thread])
@@ -3410,7 +3410,7 @@ final class AppStore {
     /// Deletes the threads whose offer to undo it has gone on their servers, once they are connected.
     private func sendDeletions() {
         let offered = offeredDeletions
-        for (id, serverID) in deletions where !offered.contains(id) && !sendingDeletions.contains(id) && server(serverID)?.state == .connected {
+        for (id, serverID) in deletions where !offered.contains(id) && !sendingDeletions.contains(id) && deletesNow(on: serverID) {
             sendingDeletions.insert(id)
             request(serverID, ["type": "delete", "thread_id": id], done: { [weak self] in
                 self?.sendingDeletions.remove(id)
@@ -3419,6 +3419,13 @@ final class AppStore {
                 self?.restoreDeleted(id)
             })
         }
+    }
+
+    /// Whether a deletion on the server can go now: it is connected, or for a removed server's
+    /// thread, one that keeps a copy of it may be.
+    private func deletesNow(on serverID: String) -> Bool {
+        guard isRemoved(serverID) else { return server(serverID)?.state == .connected }
+        return servers.contains { $0.state == .connected }
     }
 
     private var offeredDeletions: [String] {

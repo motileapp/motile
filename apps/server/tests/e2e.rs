@@ -5895,6 +5895,33 @@ async fn a_removed_servers_threads_reach_a_new_server_from_a_copy_and_are_search
 }
 
 #[tokio::test]
+async fn a_removed_servers_thread_deleted_on_one_server_goes_from_the_others_copies() {
+    let a = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let b = a.another("fixtures/read-and-bash.jsonl").await;
+    let c = a.another("fixtures/read-and-bash.jsonl").await;
+    let on_a = a.connect().await;
+    let kept = send(&on_a, None, a.new_thread(&on_a, Agent::Claude).await, "Look around").await;
+    let gone = send(&on_a, None, a.new_thread(&on_a, Agent::Claude).await, "Look again").await;
+    finished_transcript(&on_a, &kept).await;
+    finished_transcript(&on_a, &gone).await;
+    relay::round(peers(&[&a, &b, &c]).await, named(&[&a, &b, &c]), false, |_| {}).await;
+
+    // A is removed, and its thread is deleted on B.
+    let on_b = b.connect().await;
+    let delete = |origin: String| Request::DeleteCopy { origin, thread_id: gone.clone() };
+    assert_eq!(on_b.request(&delete(a.server_key.public())).await.unwrap(), Message::Ok);
+    let unknown = on_b.request(&delete(DeviceKey::generate().public())).await.unwrap();
+    assert!(matches!(unknown, Message::Error { .. }), "{unknown:?}");
+    relay::round(peers(&[&b, &c]).await, named(&[&a, &b, &c]), false, |_| {}).await;
+
+    for server in [&b, &c] {
+        let (_, threads) = copies(&server.connect().await, &a).await;
+        assert_eq!(threads.iter().map(|thread| thread.id.as_str()).collect::<Vec<_>>(), vec![kept.as_str()]);
+    }
+    assert!(copied_transcript(&c.connect().await, &a, &gone).await.is_empty());
+}
+
+#[tokio::test]
 async fn two_clients_relaying_at_once_leave_the_same_copy_as_one() {
     let a = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let b = a.another("fixtures/read-and-bash.jsonl").await;

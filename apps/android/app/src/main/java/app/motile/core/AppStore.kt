@@ -3465,7 +3465,7 @@ class AppStore(private val context: Context) {
 
     /** Hides the thread at once, and deletes it on its server once the offer to undo it goes. */
     fun delete(thread: ThreadInfo) {
-        if (onRemovedServer(thread) || thread.id in deletions) return
+        if (thread.id in deletions) return
         endUndo()
         val wasOpen = selection == Selection.Thread(thread.id)
         leave(listOf(thread))
@@ -3479,13 +3479,19 @@ class AppStore(private val context: Context) {
     private fun sendDeletions() {
         val offered = offeredDeletions
         for ((id, serverID) in deletions) {
-            if (id in offered || id in sendingDeletions || server(serverID)?.state != Server.State.Connected) continue
+            if (id in offered || id in sendingDeletions || !deletesNow(serverID)) continue
             sendingDeletions += id
             request(serverID, mapOf("type" to "delete", "thread_id" to id), done = { sendingDeletions -= id }, failed = {
                 sendingDeletions -= id
                 restoreDeleted(id)
             })
         }
+    }
+
+    /** Whether a deletion on the server can go now: it is connected, or for a removed server's thread, one that keeps a copy of it may be. */
+    private fun deletesNow(serverID: String): Boolean {
+        if (isRemoved(serverID)) return servers.any { it.state == Server.State.Connected }
+        return server(serverID)?.state == Server.State.Connected
     }
 
     private val offeredDeletions: List<String>

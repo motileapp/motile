@@ -416,9 +416,10 @@ struct RowAction {
 }
 
 extension AppStore {
-    /// What a thread's menu offers, in groups a line divides.
+    /// What a thread's menu offers, in groups a line divides. A removed server's thread can only be deleted.
     func rowActions(for thread: ThreadInfo, rename: @escaping (ThreadInfo) -> Void, delete: @escaping (ThreadInfo) -> Void) -> [[RowAction]] {
-        guard !onRemovedServer(thread), !thread.deleting else { return [] }
+        guard !thread.deleting else { return [] }
+        guard !onRemovedServer(thread) else { return [[RowAction(title: "Delete", destructive: true) { delete(thread) }]] }
         let archive = thread.isArchived
             ? RowAction(title: "Unarchive") { self.setArchived([thread.id], archived: false) }
             : RowAction(title: "Archive", disabled: thread.unfinished) { self.setArchived([thread.id], archived: true, fromSidebar: true) }
