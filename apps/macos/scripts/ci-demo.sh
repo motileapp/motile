@@ -8,7 +8,9 @@ cd "$(dirname "$0")/.."
 
 ROOT="$(cd ../.. && pwd)"
 BIN="$ROOT/target/release"
-APP="$PWD/build/Motile.app/Contents/MacOS/Motile"
+# A copy with its own identifier, so the demo never touches the preferences of a Motile installed
+# on this Mac.
+IDENTIFIER=app.motile.motile.demo
 OUT="$PWD/screenshots"
 WORK="$(mktemp -d)"
 LOCK="$HOME/Library/Caches/motile-dev/demo.lock"
@@ -23,8 +25,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# One demo runs at a time on this Mac: every run shares the client's preferences and the project
-# folder, and another's load skews the stall numbers.
+# One demo runs at a time on this Mac: every run shares the demo client's preferences and the
+# project folder, and another's load skews the stall numbers.
 until mkdir "$LOCK" 2>/dev/null; do
     holder="$(cat "$LOCK/pid" 2>/dev/null || true)"
     if [ -n "$holder" ] && ! kill -0 "$holder" 2>/dev/null; then
@@ -78,8 +80,12 @@ git -C "$PROJECT" -c user.name=Demo -c user.email=demo@motile.app add -A && git 
 git -C "$PROJECT" branch release 2>/dev/null || true
 
 echo "▸ Starting the client…"
-defaults delete app.motile.motile >/dev/null 2>&1 || true
-defaults write app.motile.motile adoptedFormerSettings -bool true
+cp -R build/Motile.app "$WORK/Motile.app"
+plutil -replace CFBundleIdentifier -string "$IDENTIFIER" "$WORK/Motile.app/Contents/Info.plist"
+codesign --force --deep --sign - "$WORK/Motile.app" >/dev/null 2>&1
+APP="$WORK/Motile.app/Contents/MacOS/Motile"
+defaults delete "$IDENTIFIER" >/dev/null 2>&1 || true
+defaults write "$IDENTIFIER" adoptedFormerSettings -bool true
 MOTILE_DEMO=1 MOTILE_DEMO_OUTPUT="$OUT" MOTILE_DEMO_TOKEN_FILE="$WORK/token" MOTILE_DEMO_PROJECT="$PROJECT" \
     MOTILE_DATA_DIR="$WORK/app" MOTILE_AUTH_URL="$AUTH_URL" MOTILE_LOCAL=1 MOTILE_SERVER_ADDR="127.0.0.1:$SERVER_PORT" \
     "$APP" > "$OUT/app.log" 2>&1 &
