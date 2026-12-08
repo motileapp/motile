@@ -87,8 +87,8 @@ class ServerLinksTest {
             parseJSON(
                 """{"id": "r1", "ask": "approval", "title": "Link studio to workshop", "allow": "Link", "refuse": "Refuse",
                     "card": {"kind": "link", "from": "a", "from_name": "studio", "to": "b", "to_name": "workshop", "reason": "Run the tests on the GPU",
-                      "choices": [{"direction": "both", "label": "Both ways", "detail": "Each commands the other"},
-                                  {"direction": "one_way", "label": "One way", "detail": "Only studio commands workshop"}]}}""",
+                      "choices": [{"direction": "both", "label": "Both ways", "detail": "Each controls the other"},
+                                  {"direction": "one_way", "label": "One way", "detail": "Only studio controls workshop"}]}}""",
             )!!,
         )
         val card = link.card as AskCard.Link

@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.motile.platform.Platform
+import app.motile.platform.Symbol
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import java.io.ByteArrayOutputStream
@@ -84,6 +85,12 @@ class DictationModel {
         Cleaning,
     }
 
+    /** What letting go of the held microphone does, by where the finger is. */
+    enum class Hold { Send, Stop, Cancel }
+
+    /** When the microphone went down, and whether letting it go stops what was recording before. */
+    private class MicDown(val at: Long, val stops: Boolean)
+
     /** Settings, Voice's Test Model: a few seconds recorded and written out as they are. */
     sealed interface ModelTest {
         data class Recording(val since: Long) : ModelTest
@@ -137,6 +144,9 @@ class DictationModel {
     /** What it heard so far, before it is written into the draft. */
     var heard by mutableStateOf("")
         private set
+    /** The microphone is held past a tap, and what letting it go does. */
+    var hold by mutableStateOf<Hold?>(null)
+        private set
     var modelTest by mutableStateOf<ModelTest?>(null)
         private set
     val microphoneTest = MicrophoneTest()
@@ -159,6 +169,9 @@ class DictationModel {
     /** What was written out, waiting for its cleanup, which Skip inserts as it is, and whether it is then sent. */
     private var raw: Pair<String, Boolean>? = null
     private var shortcutDown: Long? = null
+    /** The held shortcut sends what it wrote out once it is let go. */
+    private var shortcutSends = false
+    private var micDown: MicDown? = null
     /** The held shortcut was let go while Android asked for the microphone, which drops the start. */
     private var letGoEarly = false
     /** The models downloaded from the offer, by machine, to use once they are ready. */
@@ -194,11 +207,33 @@ class DictationModel {
     /** The servers that forward recordings to cloud providers. */
     val providerServers: List<Server> get() = store?.servers?.filter { providers[it.id].orEmpty().isNotEmpty() }.orEmpty()
 
+    /** Each cloud provider once, in the order its servers offer them. */
+    val providerIDs: List<String> get() = providerServers.flatMap { server -> providers(server.id).map { it.id } }.distinct()
+
+    /** The servers that forward recordings to `provider`. */
+    fun providerServers(provider: String): List<Server> = providerServers.filter { server -> providers(server.id).any { it.id == provider } }
+
+    fun hasKey(server: String, provider: String): Boolean = providers(server).any { it.id == provider && it.configured }
+
+    fun keySummary(provider: String): String {
+        val servers = providerServers(provider)
+        val keyed = servers.filter { hasKey(it.id, provider) }.map { it.name }
+        return VoiceProvider.keySummary(keyed, servers.size, oneServer = providerServers.size == 1)
+    }
+
     fun name(target: VoiceTarget): String = when (target) {
         VoiceTarget.Device -> "This ${Platform.device}"
         is VoiceTarget.Server -> serverName(target.server)
         is VoiceTarget.Cloud -> "${VoiceProvider.name(target.provider)} on ${serverName(target.server)}"
     }
+
+    fun symbol(target: VoiceTarget): Symbol = when (target) {
+        VoiceTarget.Device -> Platform.deviceSymbol
+        is VoiceTarget.Server -> serverSymbol(target.server)
+        is VoiceTarget.Cloud -> VoiceProvider.symbol(target.provider)
+    }
+
+    fun serverSymbol(id: String): Symbol = store?.server(id)?.icon?.symbol ?: Symbol.Server
 
     fun serverName(id: String): String = store?.server(id)?.name ?: "the server"
 
@@ -475,13 +510,14 @@ class DictationModel {
         begin(scope)
     }
 
-    /** The dictation shortcut went down: starts, or stops what it started. */
-    fun shortcutPressed(scope: ComposerScope) {
+    /** A dictation shortcut went down: starts, or stops what it started, and sends it with `sends`. */
+    fun shortcutPressed(scope: ComposerScope, sends: Boolean = false) {
         if (busy) {
-            if (phase == Phase.Recording) stop()
+            if (phase == Phase.Recording) stop(send = sends)
             return
         }
         shortcutDown = if (settings.shortcut == DictationShortcut.Toggle) null else SystemClock.elapsedRealtime()
+        shortcutSends = sends
         pressed(scope)
     }
 
@@ -491,7 +527,49 @@ class DictationModel {
         shortcutDown = null
         if (!settings.shortcut.stopsOnRelease(SystemClock.elapsedRealtime() - down)) return
         if (asking != null) letGoEarly = true
-        stop()
+        stop(send = shortcutSends)
+    }
+
+    // Holding the microphone
+
+    /** The microphone went down: it records at once, and held past a tap it records until it is let go. While it records, the press is the tap that stops it. */
+    fun micPressed(scope: ComposerScope) {
+        if (phase(scope) != null) {
+            micDown = if (phase == Phase.Recording) MicDown(SystemClock.elapsedRealtime(), stops = true) else null
+            return
+        }
+        if (busy) return
+        pressed(scope)
+        if (asking == null && phase != Phase.Recording) return
+        val down = MicDown(SystemClock.elapsedRealtime(), stops = false)
+        micDown = down
+        work.launch {
+            delay(DictationShortcut.HOLD)
+            if (micDown !== down || phase != Phase.Recording || hold != null) return@launch
+            hold = Hold.Send
+        }
+    }
+
+    /** The finger holding the microphone moved to where letting go does `zone`. Leaving the row holds at once. */
+    fun micMoved(zone: Hold) {
+        val down = micDown ?: return
+        if (down.stops || phase != Phase.Recording || (hold == null && zone == Hold.Send)) return
+        hold = zone
+    }
+
+    /** The microphone was let go: a tap goes on recording, a hold does what the finger's place says. */
+    fun micReleased() {
+        val down = micDown ?: return
+        micDown = null
+        val held = hold
+        hold = null
+        if (down.stops) return stop()
+        when (held) {
+            null -> Unit
+            Hold.Send -> stop(send = true)
+            Hold.Stop -> stop()
+            Hold.Cancel -> cancel()
+        }
     }
 
     /** Android answered whether the microphone is allowed, which it was asked for a start. */
@@ -513,6 +591,7 @@ class DictationModel {
         if (phase != Phase.Recording) return
         val scope = scope ?: return
         val session = session ?: return
+        hold = null
         recorder.stop()
         capping?.cancel()
         phase = Phase.Transcribing
@@ -623,6 +702,8 @@ class DictationModel {
 
     private fun finish() {
         run += 1
+        hold = null
+        micDown = null
         phase = null
         scope = null
         key = null
@@ -758,6 +839,8 @@ class DictationModel {
         const val LEVEL_COUNT = 240
         /** A recording stops by itself after this long, as Stop does. */
         const val LONGEST = 300_000L
+        /** Cancelling starts at least this far above where stopping does, so a short composer still has room to stop. */
+        const val FINGER_HEIGHT = 44f
         private const val READY_SHOWN = 4_000L
         private const val DOWNLOAD_STOPPED = "The download stopped."
         const val MICROPHONE_REFUSED = "Motile can’t use the microphone. Allow it in Settings, Apps, Motile, Permissions."
@@ -766,6 +849,12 @@ class DictationModel {
 
         /** `text` to follow `draft`, a space between them unless the draft ends in one. */
         fun joining(text: String, draft: String): String = if (draft.isEmpty() || draft.last().isWhitespace()) text else " $text"
+
+        /** What letting go does with the finger at `y` in the composer, whose top is 0: above the row it stops, above the composer it drops what it heard. */
+        fun holdZone(y: Float, rowTop: Float): Hold {
+            if (y < min(0f, rowTop - FINGER_HEIGHT)) return Hold.Cancel
+            return if (y < rowTop) Hold.Stop else Hold.Send
+        }
 
         /** How long it has recorded, as "0:07". */
         fun elapsed(millis: Long): String {

@@ -10,7 +10,8 @@ struct OfflineStrip: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: PickText.gap) {
-            StateRing(tint: .themeMutedForeground)
+            Image(.power, size: .sm)
+                .foregroundStyle(Color.themeMutedForeground)
                 .frame(height: Self.title.lineHeight)
             VStack(alignment: .leading, spacing: 0) {
                 Text(title)

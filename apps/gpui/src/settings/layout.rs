@@ -171,6 +171,13 @@ pub enum Cut {
     Middle,
 }
 
+/// How tall a label's title line is, which the marks before it stand on.
+pub const TITLE_LINE: f32 = 13. * crate::theme::LINE_HEIGHT;
+/// How far a mark on a title's line drops from the line's middle to the middle of its lowercase
+/// letters, where a title mostly of them looks centred: half the gap between the capital and the
+/// x-height, rounded to a whole point.
+pub const MARK_DROP: f32 = 1.;
+
 /// What a row is about: its name, and under it what it does.
 pub fn label(
     title: impl Into<SharedString>,
@@ -201,7 +208,7 @@ pub fn proxied_label(
         None => title,
         Some(warning) => {
             let chip = Chip::new(warning).tone(colors(cx).warning).compact(true).surface(Surface::Card);
-            let past_line = (Chip::COMPACT_HEIGHT - 13. * crate::theme::LINE_HEIGHT).max(0.) / 2.;
+            let past_line = (Chip::COMPACT_HEIGHT - TITLE_LINE).max(0.) / 2.;
             div()
                 .flex()
                 .items_center()
@@ -239,10 +246,20 @@ fn titled_label(
         .flex_1()
         .min_w_0()
         .flex()
-        .items_center()
+        .items_start()
         .gap(px(8.))
         .when_some(icon, |label, icon| {
-            label.child(div().flex_shrink_0().text_color(c.muted_foreground).child(icons::symbol(icon, IconSize::Md)))
+            label.child(
+                div()
+                    .flex_shrink_0()
+                    .h(px(TITLE_LINE))
+                    .relative()
+                    .top(px(MARK_DROP))
+                    .flex()
+                    .items_center()
+                    .text_color(c.muted_foreground)
+                    .child(icons::symbol(icon, IconSize::Md)),
+            )
         })
         .child(
             div()

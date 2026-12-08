@@ -11,19 +11,27 @@ use serde_json::json;
 
 use super::account_sheet::field;
 use super::agent_gateway::{large, outline};
-use super::layout::{Cut, GROUP_GAP, footed_label, group, label, more, note, row, switch_row};
+use super::layout::{
+    Cut, GROUP_GAP, INSET, MARK_DROP, ROW_HEIGHT, TITLE_LINE, footed_label, group, label, large_outset, more, note,
+    row, switch_row,
+};
+use super::mcp_gateway::TOOL_INDENT;
 use super::page::SettingsPage;
 use crate::composer::dictation::{Wave, wave};
 use crate::dictation::MICROPHONES;
 use crate::models::Project;
 use crate::store::Store;
 use crate::store::settings::SettingsSection;
-use crate::store::voice::{Compute, MicTest, Model, ModelStatus, ModelTest, ShortcutMode, Target, Word, provider_name};
-use crate::theme::{ControlSize, Surface, TextSize, colors};
-use crate::ui::menu::Menu;
+use crate::store::voice::{
+    Compute, MicTest, Model, ModelStatus, ModelTest, Provider, ShortcutMode, Target, Word, provider_name,
+    provider_symbol,
+};
+use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
+use crate::ui::menu::{Menu, MenuIcon};
 use crate::ui::modal::modal;
 use crate::ui::{
-    ActionButton, ActionMenu, Chip, InputField, Segmented, Switch, card_default, divider_on, tabular_numbers,
+    ActionButton, ActionMenu, Chip, Highlight, InputField, Segmented, Switch, card_default, divider_on, edges, icons,
+    tabular_numbers,
 };
 
 /// The languages the voice can be set to, by their BCP 47 tags, after Auto.
@@ -81,6 +89,41 @@ fn word_of(term: &str, aliases: &str) -> Option<Word> {
     Some(Word { term: term.to_string(), aliases })
 }
 
+const PROVIDERS_CAPTION: &str = "Your servers send recordings to these with their own keys, and ask them not to keep the audio where they allow it.";
+
+/// A cloud provider and the servers that offer it, with how each has it.
+struct Offer {
+    id: String,
+    servers: Vec<(String, Provider)>,
+}
+
+/// The servers of `order` that offer providers.
+fn offering<'a>(
+    order: &'a [String],
+    providers: &'a HashMap<String, Vec<Provider>>,
+) -> impl Iterator<Item = (&'a String, &'a Vec<Provider>)> {
+    order.iter().filter_map(|server| Some((server, providers.get(server).filter(|offered| !offered.is_empty())?)))
+}
+
+/// Each provider once, in the order the servers of `order` first offer it.
+fn offers(order: &[String], providers: &HashMap<String, Vec<Provider>>) -> Vec<Offer> {
+    let mut offers: Vec<Offer> = Vec::new();
+    for (server, offered) in offering(order, providers) {
+        for provider in offered {
+            let entry = (server.clone(), provider.clone());
+            match offers.iter_mut().find(|offer| offer.id == provider.id) {
+                Some(offer) => offer.servers.push(entry),
+                None => offers.push(Offer { id: provider.id.clone(), servers: vec![entry] }),
+            }
+        }
+    }
+    offers
+}
+
+fn named(prefix: &str, key: &str) -> ElementId {
+    ElementId::Name(format!("{prefix}-{key}").into())
+}
+
 const WORD_EXAMPLE: &str = "Dictation writes Motile wherever it hears motel or mo tile.";
 const FULL: &str = "Full: 100 words at most, yours and a project’s together.";
 
@@ -116,13 +159,19 @@ pub struct VoicePage {
     existing: Entity<InputState>,
     cue: Entity<InputState>,
     personal: WordFields,
-    /// The key fields of each server's providers.
-    keys: HashMap<(String, String), Entity<InputState>>,
+    page: WeakEntity<SettingsPage>,
+    /// The providers the user opened or closed. The others are open while one of their servers has a key.
+    folds: HashMap<String, bool>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl VoicePage {
-    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        store: Entity<Store>,
+        page: WeakEntity<SettingsPage>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         store.update(cx, |store, cx| store.read_microphones(cx));
         let existing = cx.new(|cx| InputState::new(window, cx).placeholder("Path to a ggml or gguf file"));
         let cue = store.read(cx).voice.settings.correction_cue.clone().unwrap_or_default();
@@ -151,7 +200,8 @@ impl VoicePage {
             existing,
             cue,
             personal: WordFields::new(window, cx),
-            keys: HashMap::new(),
+            page,
+            folds: HashMap::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -190,13 +240,17 @@ impl VoicePage {
             ),
             None => "Nothing is recorded until you choose.".to_string(),
         };
-        let names: Vec<(Target, String)> =
-            targets.iter().map(|target| (target.clone(), store.target_name(target))).collect();
+        let icon = chosen.as_ref().map(|target| store.target_symbol(target));
+        let names: Vec<(Target, String, &'static str)> = targets
+            .iter()
+            .map(|target| (target.clone(), store.target_name(target), store.target_symbol(target)))
+            .collect();
         let page = self.store.clone();
         let menu = ActionMenu::new("voice-target", title, move |_, _| {
-            names.iter().fold(Menu::new(), |menu, (target, name)| {
+            names.iter().fold(Menu::new(), |menu, (target, name, symbol)| {
                 let (store, target) = (page.clone(), target.clone());
-                menu.checked(chosen.as_ref() == Some(&target), name.clone(), move |_, cx| {
+                let icon = Some(MenuIcon::Symbol((*symbol).into()));
+                menu.choice(chosen.as_ref() == Some(&target), name.clone(), icon, None, move |_, cx| {
                     let target = target.clone();
                     store.update(cx, |store, cx| {
                         store.set_voice(|settings| settings.target = Some(target));
@@ -206,7 +260,7 @@ impl VoicePage {
             })
         })
         .button(outline);
-        let leading = label("Transcribe with", Some(description), None, Cut::Wraps, cx);
+        let leading = label("Transcribe with", Some(description), icon, Cut::Wraps, cx);
         group(
             "voice-target",
             "Dictation",
@@ -227,13 +281,16 @@ impl VoicePage {
         let mut rows = Vec::new();
         let page = cx.weak_entity();
         if machines.len() > 1 {
-            let names: Vec<(Option<String>, String)> =
-                machines.iter().map(|machine| (machine.clone(), store.machine_name(machine))).collect();
+            let names: Vec<(Option<String>, String, &'static str)> = machines
+                .iter()
+                .map(|machine| (machine.clone(), store.machine_name(machine), store.machine_symbol(machine)))
+                .collect();
             let chosen = machine.clone();
             let picker = ActionMenu::new("voice-machine", store.machine_name(&machine), move |_, _| {
-                names.iter().fold(Menu::new(), |menu, (machine, name)| {
+                names.iter().fold(Menu::new(), |menu, (machine, name, symbol)| {
                     let (page, machine) = (page.clone(), machine.clone());
-                    menu.checked(machine == chosen, name.clone(), move |_, cx| {
+                    let icon = Some(MenuIcon::Symbol((*symbol).into()));
+                    menu.choice(machine == chosen, name.clone(), icon, None, move |_, cx| {
                         let machine = machine.clone();
                         let _ = page.update(cx, |page, cx| {
                             page.machine = Some(machine);
@@ -243,7 +300,8 @@ impl VoicePage {
                 })
             })
             .button(outline);
-            let leading = label("Machine", Some("Where these models download and run".into()), None, Cut::Wraps, cx);
+            let icon = Some(store.machine_symbol(&machine));
+            let leading = label("Machine", Some("Where these models download and run".into()), icon, Cut::Wraps, cx);
             rows.push(row(vec![leading], vec![picker.into_any_element()]).into_any_element());
             rows.push(divider_on(Surface::Card, cx).into_any_element());
         }
@@ -452,54 +510,129 @@ impl VoicePage {
         group("voice-advanced", "Advanced", None, true, rows, cx)
     }
 
-    /// Each server's cloud providers and their keys.
-    fn providers(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut servers: Vec<(String, Vec<crate::store::voice::Provider>)> = self
-            .store
-            .read(cx)
-            .voice
-            .providers
-            .iter()
-            .map(|(server, providers)| (server.clone(), providers.clone()))
-            .collect();
-        servers.sort_by(|a, b| a.0.cmp(&b.0));
-        let several = servers.len() > 1;
-        let mut groups = Vec::new();
-        for (place, (server, providers)) in servers.into_iter().enumerate() {
-            let mut rows = Vec::new();
-            for (index, provider) in providers.iter().enumerate() {
-                if index > 0 {
-                    rows.push(divider_on(Surface::Card, cx).into_any_element());
-                }
-                rows.push(self.provider_row(place * 100 + index, &server, provider, window, cx));
-            }
-            let name = self.store.read(cx).server_name(&server);
-            let title = if several { format!("Providers on {name}") } else { "Providers".to_string() };
-            let caption = format!("Keys are kept on {name} and never sent back.");
-            // The search finds the first server's.
-            let id = if place == 0 { "voice-providers".to_string() } else { format!("voice-providers-{place}") };
-            groups.push(group(id, title, Some(&caption), true, rows, cx));
+    /// The cloud providers the servers offer, each once, with the servers that offer it.
+    fn providers(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let store = self.store.read(cx);
+        let order: Vec<String> = store.servers.iter().map(|server| server.id.clone()).collect();
+        let offers = offers(&order, &store.voice.providers);
+        if offers.is_empty() {
+            return None;
         }
-        groups
+        let several = offering(&order, &store.voice.providers).count() > 1;
+        let mut rows = Vec::new();
+        for offer in &offers {
+            if !several {
+                let (server, provider) = &offer.servers[0];
+                let title = provider_name(&offer.id).to_string();
+                rows.push(self.server_row(title, provider_symbol(&offer.id), server, provider, false, cx));
+                rows.push(divider_on(Surface::Card, cx).into_any_element());
+                continue;
+            }
+            let keyed = offer.servers.iter().any(|(_, provider)| provider.configured);
+            let open = self.folds.get(&offer.id).copied().unwrap_or(keyed);
+            rows.push(self.provider_fold(offer, open, cx));
+            rows.push(divider_on(Surface::Card, cx).into_any_element());
+            if !open {
+                continue;
+            }
+            for (server, provider) in &offer.servers {
+                let store = self.store.read(cx);
+                let (name, icon) = (store.server_name(server), store.server_symbol(server));
+                rows.push(self.server_row(name, icon, server, provider, true, cx));
+                rows.push(divider_on(Surface::Card, cx).into_any_element());
+            }
+        }
+        rows.pop();
+        Some(group("voice-providers", "Cloud providers", Some(PROVIDERS_CAPTION), true, rows, cx))
     }
 
-    fn provider_row(
-        &mut self,
-        index: usize,
+    /// A provider offered by several servers, which unfolds them; its button sets the key on every one.
+    fn provider_fold(&self, offer: &Offer, open: bool, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let store = self.store.read(cx);
+        let keyed: Vec<String> = offer
+            .servers
+            .iter()
+            .filter(|(_, provider)| provider.configured)
+            .map(|(server, _)| store.server_name(server))
+            .collect();
+        let every = keyed.len() == offer.servers.len();
+        let description = match (keyed.is_empty(), every) {
+            (true, _) => "No key".to_string(),
+            (false, true) => "Key on every server".to_string(),
+            (false, false) => format!("Key on {}", keyed.join(", ")),
+        };
+        let servers = offer.servers.iter().map(|(server, _)| server.clone()).collect();
+        let title = if every { "Change All Keys" } else { "Add Key to All" };
+        let button = self.key_button(named("voice-provider-key", &offer.id), title, &offer.id, servers);
+        let name = SharedString::from(format!("voice-provider-{}", offer.id));
+        let icon = Some(provider_symbol(&offer.id));
+        let leading = label(provider_name(&offer.id).to_string(), Some(description), icon, Cut::Wraps, cx);
+        let (page, id) = (cx.weak_entity(), offer.id.clone());
+        div()
+            .id(ElementId::Name(name.clone()))
+            .group(name.clone())
+            .relative()
+            .pl(px(INSET))
+            .pr(px(INSET - large_outset()))
+            .min_h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .cursor_default()
+            .child(
+                Highlight::new()
+                    .surface(Surface::Card)
+                    .radius(Radius::MD)
+                    .inset(edges(3., 4., 3., 4.))
+                    .render(name, cx),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .py(px(10.))
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .h(px(TITLE_LINE))
+                            .relative()
+                            .top(px(MARK_DROP))
+                            .flex()
+                            .items_center()
+                            .text_color(c.muted_foreground)
+                            .child(icons::symbol("chevron-right", IconSize::Md).rotate(if open { 90. } else { 0. })),
+                    )
+                    .child(leading),
+            )
+            .child(div().block_mouse_except_scroll().child(button))
+            .on_click(move |_, _, cx| {
+                let _ = page.update(cx, |page, cx| {
+                    page.folds.insert(id.clone(), !open);
+                    cx.notify();
+                });
+            })
+            .into_any_element()
+    }
+
+    /// A provider on one server: its key and the model it uses, under its provider's row when `indented`.
+    fn server_row(
+        &self,
+        title: String,
+        icon: &'static str,
         server: &str,
-        provider: &crate::store::voice::Provider,
-        window: &mut Window,
+        provider: &Provider,
+        indented: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let key = self
-            .keys
-            .entry((server.to_string(), provider.id.clone()))
-            .or_insert_with(|| cx.new(|cx| InputState::new(window, cx).placeholder("API key")))
-            .clone();
-        let description = match (&provider.configured, &provider.model) {
-            (true, Some(model)) => format!("Set up · {model}"),
-            (true, None) => "Set up".to_string(),
-            (false, _) => "Needs an API key".to_string(),
+        let key = format!("{server}-{}", provider.id);
+        let description = match (provider.configured, &provider.model) {
+            (true, Some(model)) => format!("Key set · {model}"),
+            (true, None) => "Key set".to_string(),
+            (false, _) => "No key".to_string(),
         };
         let mut trailing = Vec::new();
         if provider.configured && !provider.models.is_empty() {
@@ -508,7 +641,7 @@ impl VoicePage {
             let chosen = provider.model.clone();
             trailing.push(
                 ActionMenu::new(
-                    ("voice-provider-model", index),
+                    named("voice-provider-model", &key),
                     chosen.clone().unwrap_or("Model".into()),
                     move |_, _| {
                         models.iter().fold(Menu::new(), |menu, model| {
@@ -525,39 +658,21 @@ impl VoicePage {
                 .into_any_element(),
             );
         }
-        if provider.configured {
-            let (store, server_id, id) = (self.store.clone(), server.to_string(), provider.id.clone());
-            trailing.push(
-                more(("voice-provider-more", index), "More", move |_, _| {
-                    let (store, server, id) = (store.clone(), server_id.clone(), id.clone());
-                    Menu::new().danger_item("Remove Key", move |_, cx| {
-                        store.update(cx, |store, cx| {
-                            store.set_voice_provider(&server, &id, Some(String::new()), None);
-                            cx.notify();
-                        })
-                    })
-                })
-                .into_any_element(),
-            );
-        }
-        let (store, server_id, id, field) = (self.store.clone(), server.to_string(), provider.id.clone(), key.clone());
-        trailing.push(
-            large(("voice-provider-save", index), "Save")
-                .on_click(move |_, window, cx| {
-                    let typed = field.read(cx).value().trim().to_string();
-                    if typed.is_empty() {
-                        return;
-                    }
-                    field.update(cx, |field, cx| field.set_value("", window, cx));
-                    store.update(cx, |store, _| store.set_voice_provider(&server_id, &id, Some(typed), None));
-                })
-                .into_any_element(),
-        );
-        let field =
-            InputField::new(&key).secure(true).size(ControlSize::Large).surface(Surface::Card).into_any_element();
-        let leading =
-            footed_label(provider_name(&provider.id).to_string(), Some(description), None, Cut::Wraps, Some(field), cx);
-        row(vec![leading], trailing).into_any_element()
+        let action = if provider.configured { "Change Key" } else { "Add Key" };
+        let button =
+            self.key_button(named("voice-provider-server-key", &key), action, &provider.id, vec![server.to_string()]);
+        trailing.push(button.into_any_element());
+        let leading = label(title, Some(description), Some(icon), Cut::Wraps, cx);
+        row(vec![leading], trailing).when(indented, |row| row.pl(px(INSET + TOOL_INDENT))).into_any_element()
+    }
+
+    /// The button that opens the key sheet of `provider` for `servers`.
+    fn key_button(&self, id: ElementId, title: &'static str, provider: &str, servers: Vec<String>) -> ActionButton {
+        let (page, provider) = (self.page.clone(), provider.to_string());
+        large(id, title).on_click(move |_, window, cx| {
+            let (provider, servers) = (provider.clone(), servers.clone());
+            let _ = page.update(cx, |page, cx| page.open_voice_key_sheet(provider, servers, window, cx));
+        })
     }
 
     /// The language it listens for, and translating into English.
@@ -845,7 +960,7 @@ impl Render for VoicePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut groups = vec![self.target(cx)];
         groups.extend(self.models(cx));
-        groups.extend(self.providers(window, cx));
+        groups.extend(self.providers(cx));
         groups.push(self.recognition(cx));
         groups.push(self.dictionary(cx));
         groups.push(self.cleanup(cx));
@@ -989,5 +1104,38 @@ impl Render for ProjectWordsSheet {
         })
         .width(560.)
         .leaving(self.leaving)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::{Provider, offers};
+
+    fn provider(id: &str, configured: bool) -> Provider {
+        Provider { id: id.into(), configured, ..Default::default() }
+    }
+
+    #[test]
+    fn offers_each_provider_once_in_the_account_order_of_servers() {
+        let order = ["vibe", "ymacb", "studio"].map(String::from);
+        let providers = HashMap::from([
+            ("studio".to_string(), vec![provider("grok", false)]),
+            ("vibe".to_string(), vec![provider("openai", true), provider("elevenlabs", false)]),
+            ("ymacb".to_string(), vec![provider("elevenlabs", true), provider("openai", false)]),
+            ("gone".to_string(), vec![provider("openrouter", true)]),
+        ]);
+        let offers: Vec<(String, Vec<String>)> = offers(&order, &providers)
+            .into_iter()
+            .map(|offer| (offer.id, offer.servers.into_iter().map(|(server, _)| server).collect()))
+            .collect();
+        let expected =
+            [("openai", vec!["vibe", "ymacb"]), ("elevenlabs", vec!["vibe", "ymacb"]), ("grok", vec!["studio"])];
+        let expected: Vec<(String, Vec<String>)> = expected
+            .into_iter()
+            .map(|(id, servers)| (id.to_string(), servers.into_iter().map(String::from).collect()))
+            .collect();
+        assert_eq!(offers, expected);
     }
 }

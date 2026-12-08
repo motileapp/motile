@@ -127,6 +127,7 @@ pub const FEATURES: &[Feature] = &[
     feature("agent.git_status", "Git statuses read", Group::Agents),
     feature("agent.openui_guide", "OpenUI guide read", Group::Agents),
     feature("agent.check_ui", "Programs checked", Group::Agents),
+    feature("agent.send_to_user", "Messages sent mid-turn", Group::Agents),
 ];
 
 pub fn find(id: &str) -> Option<&'static Feature> {

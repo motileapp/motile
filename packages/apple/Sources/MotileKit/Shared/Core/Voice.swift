@@ -244,6 +244,16 @@ struct VoiceProvider: Identifiable, Equatable {
 
     var name: String { Self.name(id) }
 
+    static func symbol(_ id: String) -> Symbol {
+        switch id {
+        case "openai": .openAI
+        case "grok": .grok
+        case "openrouter": .openRouter
+        case "elevenlabs": .elevenLabs
+        default: .cloud
+        }
+    }
+
     static func name(_ id: String) -> String {
         switch id {
         case "openai": "OpenAI"

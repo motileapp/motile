@@ -5,10 +5,13 @@ private let micSymbolSize = IconSize.md
 
 /// The microphone beside the send button. Until dictation can record it says what it needs, and
 /// while what it needs downloads it shows how far it is. While it records, the same button is the
-/// way to stop and write it out: its microphone turns into a square.
+/// way to stop and write it out: its microphone turns into a square. Held, it records until it is
+/// let go, and the finger's height says whether that sends, stops or drops what it heard.
 struct ComposerMicButton: View {
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
+    @GestureState private var touching = false
+    @State private var rowTop: CGFloat = 0
 
     /// The width it takes in the row, its room before it included.
     static let room = ComposerView.sendGap + ControlSize.regular.height
@@ -24,8 +27,9 @@ struct ComposerMicButton: View {
                     help: "Downloading dictation", variant: .ghost, round: true, margin: margin
                 ) { dictation.pressed(in: scope) }
             } else {
+                let held = phase != nil && dictation.hold != nil
                 ActionButton(
-                    "", picture: AnyView(MicGlyph(stops: phase != nil)),
+                    "", picture: AnyView(MicGlyph(stops: phase != nil && !held)),
                     help: phase == nil ? store.shortcuts.help("Dictate", "dictation.toggle") : "Stop and write it out",
                     variant: phase == nil ? .ghost : .stop, pending: phase == nil && dictation.need() == .preparing,
                     round: true, tint: .themeForeground, margin: margin
@@ -33,6 +37,12 @@ struct ComposerMicButton: View {
                     phase == nil ? dictation.pressed(in: scope) : dictation.stop()
                 }
                 .disabled(phase != nil && phase != .recording)
+                .highPriorityGesture(holding)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ComposerView.space)).minY } action: { rowTop = $0 }
+                .onChange(of: touching) { touching ? dictation.micPressed(in: scope) : dictation.micReleased() }
+                #if os(iOS)
+                .sensoryFeedback(.selection, trigger: dictation.hold) { _, now in now != nil }
+                #endif
             }
         }
         .accessibilityLabel(phase == nil ? "Dictate" : "Stop dictation")
@@ -51,6 +61,15 @@ struct ComposerMicButton: View {
                     .sheetSurface()
             }
         #endif
+    }
+
+    /// The press that records, held or not, and the finger's height while it is held.
+    private var holding: some Gesture {
+        let dictation = store.dictation
+        let rowTop = rowTop
+        return DragGesture(minimumDistance: 0, coordinateSpace: .named(ComposerView.space))
+            .updating($touching) { _, touching, _ in touching = true }
+            .onChanged { drag in dictation.micMoved(to: DictationModel.holdZone(at: drag.location.y, rowTop: rowTop)) }
     }
 
     private var offered: Binding<Bool> {
@@ -293,6 +312,52 @@ private struct MicGlyph: View {
     }
 }
 
+/// The composer's first button while the microphone is held says what letting go does by its colour:
+/// grey sends, blue stops and red drops what it heard.
+extension DictationModel.Hold {
+    var variant: ButtonVariant {
+        switch self {
+        case .send: .stop
+        case .stop: .primary
+        case .cancel: .danger
+        }
+    }
+
+    var tint: Color? { self == .send ? .themeMutedForeground : nil }
+
+    var release: String {
+        switch self {
+        case .send: "Release to send"
+        case .stop: "Release to stop"
+        case .cancel: "Release to cancel"
+        }
+    }
+}
+
+/// The composer's first button while it dictates: the plus turned into the cross that drops it, or
+/// while the microphone is held, the square that stops it and the cross, on the colour of what
+/// letting go does.
+struct DictationFirstGlyph: View {
+    let turned: Bool
+    let hold: DictationModel.Hold?
+    let plusSize: IconSize
+
+    var body: some View {
+        if let hold {
+            ZStack {
+                RoundedRectangle(cornerRadius: 2.5)
+                    .frame(width: 11, height: 11)
+                    .opacity(hold == .cancel ? 0 : 1)
+                Image(.x, size: micSymbolSize)
+                    .opacity(hold == .cancel ? 1 : 0)
+            }
+            .animation(.easeOut(duration: DictationBar.turn), value: hold)
+        } else {
+            TurningPlus(turned: turned, size: plusSize)
+        }
+    }
+}
+
 /// The composer's plus, turned into the cross that drops a dictation while `turned`. Only the
 /// symbol turns, about its own middle, so the cross stands where the plus did.
 struct TurningPlus: View {
@@ -307,7 +372,7 @@ struct TurningPlus: View {
 }
 
 /// What the composer's row shows between the plus and the microphone while it records: the voice as
-/// it comes and how long it has gone. Once stopped, the wave stands still, dimmed, under "Transcribing".
+/// it comes and how long it has gone. Once stopped, the wave fades out under "Transcribing".
 struct DictationBar: View {
     /// How long the plus and the microphone take to turn into the cross and the square, and back.
     static let turn: TimeInterval = 0.2
@@ -322,9 +387,17 @@ struct DictationBar: View {
         let phase = dictation.phase(in: scope)
         let stopped = phase != .recording
         HStack(spacing: 8) {
+            if let hold = dictation.hold, !stopped {
+                Text(hold.release)
+                    .font(.ui(.xs))
+                    .foregroundStyle(Color.themeMutedForeground)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.leading, 6)
+            }
             DictationWave(levels: dictation.levels, lastAt: dictation.lastLevelAt, stoppedAt: dictation.stoppedAt)
                 .padding(.vertical, DictationWave.inset)
-                .opacity(.disabled, when: stopped)
+                .opacity(stopped ? 0 : 1)
                 .overlay {
                     if stopped {
                         Group {
@@ -337,7 +410,7 @@ struct DictationBar: View {
                                 ShimmerText(text: "Transcribing")
                             }
                         }
-                        .appearing()
+                        .appearing(.asymmetric(insertion: .opacity.animation(.easeOut(duration: DictationWave.fadeOut).delay(DictationWave.fadeOut)), removal: .opacity))
                     }
                 }
             TimelineView(.periodic(from: dictation.startedAt, by: 1)) { context in
@@ -349,7 +422,7 @@ struct DictationBar: View {
             }
             .opacity(.disabled, when: stopped)
         }
-        .frame(maxWidth: .infinity)
+        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity)
         .frame(height: ControlSize.regular.height)
         .padding(.leading, Self.afterCross)
         .padding(.trailing, 6)
@@ -551,9 +624,12 @@ final class DictationPending {
     struct Colors {
         let working: PlatformColor
         let settled: PlatformColor
+        let dropped: PlatformColor
     }
 
     private(set) var shown = ""
+    /// It is struck through and dimmer, as letting go of the microphone would drop it.
+    private(set) var struck = false
     /// Where the sweep is, how far it goes and how fast, in characters from the pending text's start.
     private var front = 0.0
     private var target = 0.0
@@ -574,7 +650,8 @@ final class DictationPending {
         let old = shown.utf16.count
         let base = max(0, storage.length - old)
         let new = pending.utf16.count
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: colors.settled, .paragraphStyle: paragraph]
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: struck ? colors.dropped : colors.settled, .paragraphStyle: paragraph]
+        if struck { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         storage.replaceCharacters(in: NSRange(location: base, length: old), with: NSAttributedString(string: pending, attributes: attributes))
         shown = pending
         self.colors = colors
@@ -600,6 +677,21 @@ final class DictationPending {
         self.timer = timer
     }
 
+    /// Strikes what it shows through and dims it, or no longer does.
+    func strike(_ struck: Bool, in storage: NSTextStorage) {
+        self.struck = struck
+        let length = shown.utf16.count
+        guard let colors, length > 0, length <= storage.length else { return }
+        let range = NSRange(location: storage.length - length, length: length)
+        guard struck else {
+            storage.removeAttribute(.strikethroughStyle, range: range)
+            storage.addAttribute(.foregroundColor, value: colors.settled, range: range)
+            step(storage)
+            return
+        }
+        storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: colors.dropped], range: range)
+    }
+
     /// `text` without the pending text at its end.
     func committed(_ text: String) -> String {
         guard !shown.isEmpty, text.hasSuffix(shown) else { return text }
@@ -613,6 +705,7 @@ final class DictationPending {
         front = 0
         target = 0
         shown = ""
+        struck = false
     }
 
     /// Colours the characters the sweep is over for now; false once all have settled.
@@ -624,11 +717,11 @@ final class DictationPending {
         front = min(target, front + speed * (now - stepped))
         stepped = now
         let base = storage.length - length
-        let from = max(0, Int(front - Self.edge) - 1)
+        let from = struck ? 0 : max(0, Int(front - Self.edge) - 1)
         storage.beginEditing()
         for index in from..<length {
             let settled = min(1, max(0, (front - Double(index)) / Self.edge))
-            let color = Self.mix(colors.working, colors.settled, settled)
+            let color = struck ? colors.dropped : Self.mix(colors.working, colors.settled, settled)
             storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: base + index, length: 1))
         }
         storage.endEditing()

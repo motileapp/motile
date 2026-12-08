@@ -999,7 +999,7 @@ struct SettingsActionLabel: View {
 }
 
 /// A row that names something, with what it is under it and its picture before it.
-private struct SettingsItem<Picture: View, Footer: View>: View {
+struct SettingsItem<Picture: View, Footer: View>: View {
     let title: String
     let description: String?
     /// Cuts the description on one line, or wraps it when `nil`.
@@ -1159,7 +1159,7 @@ private struct LinksSection: View {
 
     var body: some View {
         Section {
-            LinksCard(model: model, height: 360, expand: { store.linksFullScreen = true })
+            LinksCard(model: model, height: 400, expand: { store.linksFullScreen = true })
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)

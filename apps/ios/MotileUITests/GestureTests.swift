@@ -7,7 +7,7 @@ final class GestureTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
-        for key in ["MOTILE_AUTH_URL", "MOTILE_LOCAL", "MOTILE_SERVER_ADDR", "MOTILE_DEMO_SIGN_IN"] {
+        for key in ["MOTILE_AUTH_URL", "MOTILE_LOCAL", "MOTILE_SERVER_ADDR", "MOTILE_DEMO_SIGN_IN", "MOTILE_DICTATION_INPUT"] {
             app.launchEnvironment[key] = ProcessInfo.processInfo.environment[key]
         }
         app.launch()
@@ -863,6 +863,66 @@ final class GestureTests: XCTestCase {
             exit.tap()
             XCTAssertTrue(exit.waitForNonExistence(timeout: 3))
         }
+    }
+
+    /// The microphone held records until it is let go, which sends what it heard.
+    func testAMicrophoneHeldAndLetGoSendsWhatItHeard() {
+        let composer = openThreadToDictate()
+        microphone().press(forDuration: 4)
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value CONTAINS[c] 'upload'")).firstMatch.exists)
+        XCTAssertEqual(composer.value as? String ?? "", "")
+        XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 30))
+    }
+
+    /// Slid up out of the row before it is let go, it writes what it heard into the draft and sends nothing.
+    func testAMicrophoneSlidAboveTheRowWritesWhatItHeardIntoTheDraft() {
+        let composer = openThreadToDictate()
+        let microphone = microphone()
+        microphone.press(forDuration: 2.5, thenDragTo: microphone.withOffset(CGVector(dx: 0, dy: -45)), withVelocity: .slow, thenHoldForDuration: 1.5)
+        XCTAssertTrue(eventually(timeout: 15) { (composer.value as? String)?.localizedCaseInsensitiveContains("upload") == true })
+        XCTAssertFalse(app.buttons["Stop"].exists)
+        clear(composer)
+    }
+
+    /// Slid up above the composer before it is let go, it drops what it heard and leaves the draft as it was.
+    func testAMicrophoneSlidAboveTheComposerDropsWhatItHeard() {
+        let composer = openThreadToDictate()
+        composer.tap()
+        composer.typeText("Also the retry.")
+        let microphone = microphone()
+        microphone.press(forDuration: 2.5, thenDragTo: microphone.withOffset(CGVector(dx: 0, dy: -260)), withVelocity: .slow, thenHoldForDuration: 1.5)
+        sleep(3)
+        XCTAssertEqual(composer.value as? String, "Also the retry.")
+        clear(composer)
+    }
+
+    private func openThreadToDictate() -> XCUIElement {
+        guard ProcessInfo.processInfo.environment["MOTILE_DICTATION_INPUT"] != nil else {
+            XCTFail("MOTILE_DICTATION_INPUT names no recording to dictate; scripts/ui-test.sh makes one")
+            return app.textViews.firstMatch
+        }
+        openSidebar()
+        guard let thread = row("Add API Rate Limiting") else {
+            XCTFail("no row")
+            return app.textViews.firstMatch
+        }
+        thread.tap()
+        let composer = app.textViews.firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        return composer
+    }
+
+    private func microphone() -> XCUICoordinate {
+        let button = app.buttons["Dictate"]
+        XCTAssertTrue(shown(button))
+        return button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    }
+
+    private func clear(_ composer: XCUIElement) {
+        let text = composer.value as? String ?? ""
+        composer.tap()
+        composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count))
     }
 
     func testATapBesideTheComposersTextBringsTheKeyboard() {

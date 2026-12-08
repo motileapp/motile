@@ -56,6 +56,18 @@ enum VoiceText {
         return ["Key set", provider.model].compactMap { $0 }.joined(separator: " · ")
     }
 
+    /// Which of a provider's servers have its key.
+    static func keyed(_ cloud: VoiceCloud) -> String {
+        let keyed = cloud.keyed
+        guard !keyed.isEmpty else { return "No key" }
+        guard keyed.count < cloud.servers.count else { return "Key on every server" }
+        return "Key on " + keyed.map(\.name).joined(separator: ", ")
+    }
+
+    static func keptOn(_ servers: Int) -> String {
+        servers == 1 ? "Kept on this server, which sends your recordings with it." : "Kept on these servers, which send your recordings with it."
+    }
+
     static func word(_ word: VoiceWord) -> String? {
         word.aliases.isEmpty ? nil : "Heard as " + word.aliases.joined(separator: ", ")
     }
@@ -89,11 +101,37 @@ struct VoiceMachine: Identifiable {
     let name: String
 }
 
-struct VoiceKeyTarget: Identifiable {
-    let server: String
+/// The servers a key is for: one, or every server of its provider.
+struct VoiceKeyTarget: Identifiable, Hashable {
+    let servers: [String]
     let provider: String
     let configured: Bool
-    var id: String { "\(server)/\(provider)" }
+    var id: String { "\(servers.joined(separator: ","))/\(provider)" }
+
+    /// A key only one server holds can be removed.
+    var removable: Bool { configured && servers.count == 1 }
+
+    init(server: String, provider: VoiceProvider) {
+        servers = [server]
+        self.provider = provider.id
+        configured = provider.configured
+    }
+
+    init(every cloud: VoiceCloud) {
+        servers = cloud.servers.map(\.server.id)
+        provider = cloud.id
+        configured = cloud.keyed.count == cloud.servers.count
+    }
+}
+
+/// A cloud provider and the servers that forward to it, each with its key and model.
+struct VoiceCloud: Identifiable {
+    let id: String
+    let servers: [(server: Server, provider: VoiceProvider)]
+
+    var name: String { VoiceProvider.name(id) }
+    var symbol: Symbol { VoiceProvider.symbol(id) }
+    var keyed: [Server] { servers.filter(\.provider.configured).map(\.server) }
 }
 
 /// A word being added, or the one at `index`, in the user's dictionary or a project's.
@@ -121,9 +159,36 @@ extension DictationModel {
         return device + voiceServers.map { ($0.id, $0.name) }
     }
 
-    /// The servers that forward recordings to cloud providers.
-    var providerServers: [Server] {
-        store?.servers.filter { !(providers[$0.id] ?? []).isEmpty } ?? []
+    /// This device's icon, as its row and the targets show it.
+    static var deviceSymbol: Symbol {
+        #if os(macOS)
+        .monitor
+        #else
+        Platform.device == "iPad" ? .tablet : .smartphone
+        #endif
+    }
+
+    /// A machine's icon: this device's for nil, or the server's own.
+    func symbol(ofMachine machine: String?) -> Symbol {
+        guard let machine else { return Self.deviceSymbol }
+        return store?.servers.first { $0.id == machine }?.icon.symbol ?? .server
+    }
+
+    /// What a place dictation goes to is shown with: the machine's icon, or the provider's logo.
+    func symbol(of target: VoiceTarget) -> Symbol {
+        switch target {
+        case .device: Self.deviceSymbol
+        case .server(let server): symbol(ofMachine: server)
+        case .cloud(_, let provider): VoiceProvider.symbol(provider)
+        }
+    }
+
+    /// Each cloud provider once, with the servers that forward to it.
+    var clouds: [VoiceCloud] {
+        let offered = (store?.servers ?? []).flatMap { server in providers(of: server.id).map { (server: server, provider: $0) } }
+        var order: [String] = []
+        for entry in offered where !order.contains(entry.provider.id) { order.append(entry.provider.id) }
+        return order.map { id in VoiceCloud(id: id, servers: offered.filter { $0.provider.id == id }) }
     }
 
     func words(of project: Project) -> [VoiceWord] {

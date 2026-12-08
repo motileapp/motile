@@ -126,7 +126,7 @@ private fun SettingsGroups.general(
         row { SettingsPicker("Theme", Appearance.entries.map { it.label to it }, Appearance.chosen) { Appearance.choose(it) } }
     }
     group("messages", header = "Messages", footer = steersDescription(steers)) {
-        row { SettingsPicker("Sent while the agent works", listOf("Queue" to false, "Steer" to true), steers, setSteers) }
+        row { SettingsPicker("Sent while the agent works", listOf("Queue" to false, "Steer" to true), steers, onSelect = setSteers) }
     }
     group("working-shelf", header = "Sidebar") {
         row {

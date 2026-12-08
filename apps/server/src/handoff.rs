@@ -244,6 +244,9 @@ fn historical(item: &Item) -> Option<HistoricalItem> {
         }
         ItemKind::Notice { text, .. } => ("user_message", Role::User, "done".to_string(), text.clone()),
         ItemKind::Assistant { text } => ("assistant_message", Role::Assistant, "done".to_string(), text.clone()),
+        ItemKind::Tool { call } if let Some(message) = call.sent_to_user() => {
+            ("assistant_message", Role::Assistant, "done".to_string(), message)
+        }
         ItemKind::Tool { call } if call.name == "Bash" => {
             let status = tool_status(call.status).to_string();
             ("command", Role::Assistant, status.clone(), command_text(call, &status))

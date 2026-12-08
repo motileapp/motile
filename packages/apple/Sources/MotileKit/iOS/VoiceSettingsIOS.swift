@@ -6,7 +6,6 @@ import SwiftUI
 struct VoiceSettingsPage: View {
     @Environment(AppStore.self) private var store
     @State private var keyFor: VoiceKeyTarget?
-    @State private var key = ""
     @State private var cue = ""
 
     var body: some View {
@@ -18,7 +17,7 @@ struct VoiceSettingsPage: View {
                     Picker("Transcribe with", selection: Binding { dictation.target } set: { $0.map(store.setVoiceTarget) }) {
                         if dictation.target == nil { Text("Choose").tag(VoiceTarget?.none) }
                         ForEach(dictation.targets, id: \.self) { target in
-                            Text(dictation.name(of: target)).tag(VoiceTarget?.some(target))
+                            Label(dictation.name(of: target), symbol: dictation.symbol(of: target)).tag(VoiceTarget?.some(target))
                         }
                     }
                     if case .download = dictation.need() {
@@ -36,7 +35,9 @@ struct VoiceSettingsPage: View {
                             NavigationLink {
                                 VoiceModelsPage(machine: VoiceMachine(id: entry.machine, name: entry.name)).glassBackButton()
                             } label: {
-                                LabeledContent(entry.name, value: VoiceText.modelsLine(dictation.models(of: entry.machine)))
+                                SettingsItem(entry.name, description: VoiceText.modelsLine(dictation.models(of: entry.machine))) {
+                                    SettingsTile(symbol: dictation.symbol(ofMachine: entry.machine))
+                                }
                             }
                         }
                     } header: {
@@ -48,11 +49,20 @@ struct VoiceSettingsPage: View {
                     .id("voice-models")
                 }
 
-                if !dictation.providerServers.isEmpty {
+                let clouds = dictation.clouds
+                if !clouds.isEmpty {
                     Section {
-                        ForEach(dictation.providerServers) { server in
-                            ForEach(dictation.providers(of: server.id)) { provider in
-                                providerRows(provider, on: server)
+                        ForEach(clouds) { cloud in
+                            if cloud.servers.count == 1, let only = cloud.servers.first {
+                                VoiceProviderRows(title: cloud.name, symbol: cloud.symbol, provider: only.provider, server: only.server, keyFor: $keyFor)
+                            } else {
+                                NavigationLink {
+                                    VoiceCloudPage(id: cloud.id).glassBackButton()
+                                } label: {
+                                    SettingsItem(cloud.name, description: VoiceText.keyed(cloud)) {
+                                        SettingsTile(symbol: cloud.symbol)
+                                    }
+                                }
                             }
                         }
                     } header: {
@@ -125,50 +135,11 @@ struct VoiceSettingsPage: View {
             dictation.microphoneTest.stop()
             dictation.endModelTest()
         }
-        .alert("\(VoiceProvider.name(keyFor?.provider ?? "")) Key", isPresented: Binding { keyFor != nil } set: { if !$0 { keyFor = nil } }, presenting: keyFor) { target in
-            SecureField("API key", text: $key)
-            Button("Cancel", role: .cancel) { key = "" }
-            Button("Save") {
-                let trimmed = key.trimmingCharacters(in: .whitespaces)
-                key = ""
-                guard !trimmed.isEmpty else { return }
-                store.setVoiceProvider(target.provider, on: target.server, key: trimmed)
-            }
-            if target.configured {
-                Button("Remove Key", role: .destructive) {
-                    key = ""
-                    store.setVoiceProvider(target.provider, on: target.server, key: "")
-                }
-            }
-        } message: { target in
-            Text("Kept on \(dictation.serverName(target.server)), which sends your recordings with it.")
-        }
+        .voiceKeyPage($keyFor)
     }
 
     private func toggle(_ title: String, _ key: String, _ on: Bool) -> some View {
         Toggle(title, isOn: Binding { on } set: { store.setVoice([key: $0]) })
-    }
-
-    @ViewBuilder private func providerRows(_ provider: VoiceProvider, on server: Server) -> some View {
-        Button { keyFor = VoiceKeyTarget(server: server.id, provider: provider.id, configured: provider.configured) } label: {
-            LabeledContent {
-                Text(provider.configured ? "Change Key" : "Add Key")
-            } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(provider.name)
-                        .foregroundStyle(Color.themeForeground)
-                    Text("\(server.name) · \(VoiceText.provider(provider))")
-                        .font(.footnote)
-                        .foregroundStyle(Color.themeMutedForeground)
-                }
-            }
-        }
-        if provider.configured, !provider.models.isEmpty {
-            Picker("Model", selection: Binding { provider.model ?? "" } set: { store.setVoiceProvider(provider.id, on: server.id, model: $0) }) {
-                if provider.model == nil { Text("Choose").tag("") }
-                ForEach(provider.models, id: \.self) { Text($0).tag($0) }
-            }
-        }
     }
 
     @ViewBuilder private func dictationSection(_ dictation: DictationModel) -> some View {
@@ -454,6 +425,122 @@ struct VoiceWordsPage: View {
         store.dictation.change(words, at: nil, to: VoiceWord(term: trimmed, aliases: VoiceText.aliases(aliases)), in: project)
         term = ""
         aliases = ""
+    }
+}
+/// A cloud provider several servers forward to: its key on all of them, and each one's key and model.
+private struct VoiceCloudPage: View {
+    @Environment(AppStore.self) private var store
+    let id: String
+    @State private var keyFor: VoiceKeyTarget?
+
+    var body: some View {
+        let cloud = store.dictation.clouds.first { $0.id == id }
+        SettingsList {
+            if let cloud {
+                Section {
+                    Button { keyFor = VoiceKeyTarget(every: cloud) } label: {
+                        SettingsActionLabel(cloud.keyed.count == cloud.servers.count ? "Change Key on Every Server" : "Add Key to Every Server", symbol: .keyRound)
+                    }
+                } footer: {
+                    Text(VoiceText.keyed(cloud))
+                        .foregroundStyle(Color.themeMutedForeground)
+                }
+                ForEach(cloud.servers, id: \.server.id) { entry in
+                    Section {
+                        VoiceProviderRows(title: entry.server.name, symbol: entry.server.icon.symbol, provider: entry.provider, server: entry.server, keyFor: $keyFor)
+                    }
+                }
+            }
+        }
+        .navigationTitle(VoiceProvider.name(id))
+        .voiceKeyPage($keyFor)
+    }
+}
+
+/// A server's key for a provider, and its model once it has one.
+private struct VoiceProviderRows: View {
+    @Environment(AppStore.self) private var store
+    let title: String
+    let symbol: Symbol
+    let provider: VoiceProvider
+    let server: Server
+    @Binding var keyFor: VoiceKeyTarget?
+
+    var body: some View {
+        Button { keyFor = VoiceKeyTarget(server: server.id, provider: provider) } label: {
+            LabeledContent {
+                Text(provider.configured ? "Change Key" : "Add Key")
+            } label: {
+                SettingsItem(title, description: VoiceText.provider(provider)) {
+                    SettingsTile(symbol: symbol)
+                }
+            }
+        }
+        if provider.configured, !provider.models.isEmpty {
+            Picker("Model", selection: Binding { provider.model ?? "" } set: { store.setVoiceProvider(provider.id, on: server.id, model: $0) }) {
+                if provider.model == nil { Text("Choose").tag("") }
+                ForEach(provider.models, id: \.self) { Text($0).tag($0) }
+            }
+        }
+    }
+}
+
+/// A provider's key to keep on the servers it is for: which provider and servers, the key, and
+/// removing it from a server that has one.
+private struct VoiceKeyPage: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let target: VoiceKeyTarget
+    @State private var key = ""
+
+    private var trimmed: String { key.trimmingCharacters(in: .whitespaces) }
+
+    var body: some View {
+        let dictation = store.dictation
+        SettingsList {
+            Section {
+                SettingsItem(VoiceProvider.name(target.provider), description: VoiceText.keptOn(target.servers.count), truncates: nil) {
+                    SettingsTile(symbol: VoiceProvider.symbol(target.provider))
+                }
+                ForEach(target.servers, id: \.self) { server in
+                    SettingsItem(dictation.serverName(server), description: nil) {
+                        SettingsTile(symbol: dictation.symbol(ofMachine: server))
+                    }
+                }
+            }
+            Section {
+                SecureField("API key", text: $key)
+                    .onSubmit(save)
+            }
+            if target.removable, let server = target.servers.first {
+                Section {
+                    Button("Remove Key", role: .destructive) {
+                        store.setVoiceProvider(target.provider, on: server, key: "")
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .navigationTitle("\(VoiceProvider.name(target.provider)) Key")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("Save", action: save)
+                    .disabled(trimmed.isEmpty)
+            }
+        }
+    }
+
+    private func save() {
+        guard !trimmed.isEmpty else { return }
+        for server in target.servers { store.setVoiceProvider(target.provider, on: server, key: trimmed) }
+        dismiss()
+    }
+}
+
+private extension View {
+    func voiceKeyPage(_ target: Binding<VoiceKeyTarget?>) -> some View {
+        navigationDestination(item: target) { VoiceKeyPage(target: $0).glassBackButton() }
     }
 }
 #endif

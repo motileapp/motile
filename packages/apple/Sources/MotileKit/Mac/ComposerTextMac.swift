@@ -47,6 +47,8 @@ struct ComposerTextView: NSViewRepresentable {
     var scope = ComposerScope.main
     /// What dictation hears, shown after the text until it is written into it.
     var pending = ""
+    /// What dictation hears is struck through, as letting go of the microphone drops it.
+    var struck = false
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = ComposerScrollView()
@@ -125,14 +127,19 @@ struct ComposerTextView: NSViewRepresentable {
             context.coordinator.measure()
         }
         if pendingText.shown != pending, let storage = view.textStorage {
-            var colors = DictationPending.Colors(working: Theme.process, settled: Theme.mutedForeground)
+            var colors = DictationPending.Colors(working: Theme.process, settled: Theme.mutedForeground, dropped: Theme.mutedStrongerForeground)
             view.effectiveAppearance.performAsCurrentDrawingAppearance {
                 colors = DictationPending.Colors(
-                    working: Theme.process.usingColorSpace(.sRGB) ?? Theme.process, settled: Theme.mutedForeground.usingColorSpace(.sRGB) ?? Theme.mutedForeground)
+                    working: Theme.process.usingColorSpace(.sRGB) ?? Theme.process, settled: Theme.mutedForeground.usingColorSpace(.sRGB) ?? Theme.mutedForeground,
+                    dropped: Theme.mutedStrongerForeground.usingColorSpace(.sRGB) ?? Theme.mutedStrongerForeground)
             }
             pendingText.show(pending, in: storage, font: font, paragraph: Self.paragraphStyle, colors: colors) { [weak view] in view?.needsDisplay = true }
             if pending.isEmpty { view.typingAttributes = typing }
             context.coordinator.measure()
+        }
+        if pendingText.struck != struck, let storage = view.textStorage {
+            pendingText.strike(struck, in: storage)
+            view.needsDisplay = true
         }
         if view.isEditable != pending.isEmpty { view.isEditable = pending.isEmpty }
         if let pick = skills?.pick, pick.id != context.coordinator.picked {

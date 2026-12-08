@@ -652,6 +652,14 @@ struct SettingsPage: View {
 }
 
 let settingsInset: CGFloat = 14
+/// How tall a settings label's title line is, which the marks before it stand on.
+let settingsTitleLine = PlatformFont.ui(.sm, weight: .medium).textLineHeight
+/// How far a mark on a title's line drops from the line's middle to the middle of its lowercase
+/// letters, where a title mostly of them looks centred.
+let settingsMarkDrop: CGFloat = {
+    let font = PlatformFont.ui(.sm, weight: .medium)
+    return ((font.capHeight - font.xHeight) / 2).rounded(.toNearestOrEven)
+}()
 /// How tall a list that keeps growing, as a log, is before it scrolls.
 let settingsListHeight: CGFloat = 420
 let settingsRowHeight: CGFloat = scaled(52)
@@ -825,10 +833,12 @@ struct SettingsLabel<Footer: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             if let icon {
                 Image(icon, size: .md)
                     .foregroundStyle(Color.themeMutedForeground)
+                    .frame(height: settingsTitleLine)
+                    .offset(y: settingsMarkDrop)
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {

@@ -7,6 +7,8 @@ struct VoiceSettingsPage: View {
     @Environment(AppStore.self) private var store
     @State private var machine: VoiceMachine?
     @State private var keyFor: VoiceKeyTarget?
+    /// The providers the user opened or closed. The others are open when one of their servers has a key.
+    @State private var foldedClouds: [String: Bool] = [:]
     @State private var editedWord: EditedVoiceWord?
     @State private var cue = ""
 
@@ -16,14 +18,16 @@ struct VoiceSettingsPage: View {
         VStack(alignment: .leading, spacing: SettingsGroupTitle.groupGap) {
             SettingsGroup("voice-target", "Transcribe with", caption: VoiceText.targetCaption) {
                 SettingsRow {
-                    SettingsLabel(dictation.target.map(dictation.name) ?? "Not chosen", description: dictation.target.map { DictationOfferContent.place($0, dictation) })
+                    SettingsLabel(
+                        dictation.target.map(dictation.name) ?? "Not chosen", description: dictation.target.map { DictationOfferContent.place($0, dictation) },
+                        icon: dictation.target.map(dictation.symbol(of:)) ?? .mic)
                 } trailing: {
                     if case .download = dictation.need() {
                         ActionButton("Download", variant: .outline, size: .large) { dictation.download() }
                     }
                     ActionMenu(dictation.target.map(dictation.name) ?? "Choose", variant: .outline, size: .large) {
                         ForEach(dictation.targets, id: \.self) { target in
-                            Button(dictation.name(of: target)) { store.setVoiceTarget(target) }
+                            MenuItem(dictation.name(of: target), symbol: dictation.symbol(of: target)) { store.setVoiceTarget(target) }
                         }
                     }
                 }
@@ -34,7 +38,7 @@ struct VoiceSettingsPage: View {
                     ForEach(Array(dictation.modelMachines.enumerated()), id: \.offset) { index, entry in
                         if index > 0 { ThemeDivider() }
                         SettingsRow {
-                            SettingsLabel(entry.name, description: VoiceText.modelsLine(dictation.models(of: entry.machine)))
+                            SettingsLabel(entry.name, description: VoiceText.modelsLine(dictation.models(of: entry.machine)), icon: dictation.symbol(ofMachine: entry.machine))
                         } trailing: {
                             ActionButton("Models", variant: .outline, size: .large) { machine = VoiceMachine(id: entry.machine, name: entry.name) }
                         }
@@ -42,14 +46,16 @@ struct VoiceSettingsPage: View {
                 }
             }
 
-            if !dictation.providerServers.isEmpty {
+            let clouds = dictation.clouds
+            if !clouds.isEmpty {
                 SettingsGroup("voice-providers", "Cloud providers", caption: VoiceText.providersCaption) {
-                    ForEach(dictation.providerServers) { server in
-                        ForEach(dictation.providers(of: server.id)) { provider in
-                            if server.id != dictation.providerServers.first?.id || provider.id != dictation.providers(of: server.id).first?.id { ThemeDivider() }
-                            providerRow(provider, on: server)
+                    VStack(spacing: 0) {
+                        ForEach(clouds) { cloud in
+                            if cloud.id != clouds.first?.id { ThemeDivider() }
+                            cloudRows(cloud)
                         }
                     }
+                    .clipShape(RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 }
             }
 
@@ -116,9 +122,29 @@ struct VoiceSettingsPage: View {
         }
     }
 
-    private func providerRow(_ provider: VoiceProvider, on server: Server) -> some View {
+    @ViewBuilder private func cloudRows(_ cloud: VoiceCloud) -> some View {
+        if cloud.servers.count == 1, let only = cloud.servers.first {
+            providerRow(cloud.name, cloud.symbol, only.provider, on: only.server)
+        } else {
+            let open = foldedClouds[cloud.id] ?? !cloud.keyed.isEmpty
+            VoiceCloudRow(cloud: cloud, open: open) {
+                foldedClouds[cloud.id] = !open
+            } setKey: {
+                keyFor = VoiceKeyTarget(every: cloud)
+            }
+            if open {
+                ForEach(cloud.servers, id: \.server.id) { entry in
+                    ThemeDivider()
+                    providerRow(entry.server.name, entry.server.icon.symbol, entry.provider, on: entry.server)
+                        .padding(.leading, VoiceCloudRow.indent)
+                }
+            }
+        }
+    }
+
+    private func providerRow(_ title: String, _ icon: Symbol, _ provider: VoiceProvider, on server: Server) -> some View {
         SettingsRow {
-            SettingsLabel(provider.name, description: "\(server.name) · \(VoiceText.provider(provider))")
+            SettingsLabel(title, description: VoiceText.provider(provider), icon: icon)
         } trailing: {
             if provider.configured, !provider.models.isEmpty {
                 ActionMenu(provider.model ?? "Model", variant: .outline, size: .large) {
@@ -128,7 +154,7 @@ struct VoiceSettingsPage: View {
                 }
             }
             ActionButton(provider.configured ? "Change Key" : "Add Key", variant: .outline, size: .large) {
-                keyFor = VoiceKeyTarget(server: server.id, provider: provider.id, configured: provider.configured)
+                keyFor = VoiceKeyTarget(server: server.id, provider: provider)
             }
         }
     }
@@ -378,18 +404,26 @@ private struct VoiceKeySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(VoiceProvider.name(target.provider)) Key")
-                    .font(.ui(.lg, weight: .semibold))
-                Text("Kept on \(store.dictation.serverName(target.server)), which sends your recordings with it.")
+                HStack(spacing: 8) {
+                    Image(VoiceProvider.symbol(target.provider), size: .lg)
+                    Text("\(VoiceProvider.name(target.provider)) Key")
+                        .font(.ui(.lg, weight: .semibold))
+                }
+                Text(VoiceText.keptOn(target.servers.count))
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedForeground)
+            }
+            FlowRow {
+                ForEach(target.servers, id: \.self) { server in
+                    Chip(store.dictation.serverName(server), icon: store.dictation.symbol(ofMachine: server))
+                }
             }
             InputField("API key", text: $key, secure: true, focus: $focused)
                 .onReturn(save)
             HStack(spacing: 0) {
-                if target.configured {
+                if target.removable, let server = target.servers.first {
                     ActionButton("Remove Key", variant: .danger) {
-                        store.setVoiceProvider(target.provider, on: target.server, key: "")
+                        store.setVoiceProvider(target.provider, on: server, key: "")
                         close()
                     }
                 }
@@ -408,8 +442,46 @@ private struct VoiceKeySheet: View {
 
     private func save() {
         guard !trimmed.isEmpty else { return }
-        store.setVoiceProvider(target.provider, on: target.server, key: trimmed)
+        for server in target.servers { store.setVoiceProvider(target.provider, on: server, key: trimmed) }
         close()
+    }
+}
+
+/// A cloud provider that folds its servers away: which of them have its key, and setting it on all.
+private struct VoiceCloudRow: View {
+    let cloud: VoiceCloud
+    let open: Bool
+    let toggle: () -> Void
+    let setKey: () -> Void
+    @State private var hovered = false
+    /// The pointer is on its button, which the row's light would hide, so the row stays unlit.
+    @State private var onButton = false
+
+    /// How far its servers stand in, so their names line up with its own past the chevron.
+    static let indent = IconSize.sm.rawValue + gap
+    private static let gap: CGFloat = 8
+
+    var body: some View {
+        let everyKeyed = cloud.keyed.count == cloud.servers.count
+        SettingsRow {
+            HStack(alignment: .top, spacing: Self.gap) {
+                Chevron(open: open)
+                    .foregroundStyle(Color.themeMutedForeground)
+                    .frame(height: settingsTitleLine)
+                    .offset(y: settingsMarkDrop)
+                SettingsLabel(cloud.name, description: VoiceText.keyed(cloud), icon: cloud.symbol)
+            }
+            .allowsHitTesting(false)
+        } trailing: {
+            ActionButton(everyKeyed ? "Change All Keys" : "Add Key to All", help: "On every server", variant: .outline, size: .large, action: setKey)
+                .onHover { onButton = $0 }
+        }
+        .background {
+            Button(action: toggle) { Color.clear }
+                .buttonStyle(.highlight(radius: 0, hovered: hovered && !onButton))
+                .accessibilityLabel(cloud.name)
+        }
+        .onHover { hovered = $0 }
     }
 }
 

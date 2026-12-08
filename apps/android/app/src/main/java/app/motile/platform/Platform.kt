@@ -43,6 +43,9 @@ object Platform {
     val device: String
         get() = if (isTablet) "tablet" else "phone"
 
+    val deviceSymbol: Symbol
+        get() = if (isTablet) Symbol.Tablet else Symbol.Smartphone
+
     /** Which client this is and where it runs, as every server is told. */
     val client: Map<String, String>
         get() = mapOf("kind" to "android", "system" to "android", "form" to device)

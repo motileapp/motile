@@ -41,6 +41,10 @@ enum class Symbol(val character: String?) {
     Antigravity(null),
     AntigravityMark(null),
     GitHub(null),
+    /** The cloud providers dictation sends to: Simple Icons' (CC0) ElevenLabs, and Lobe Icons' (MIT, LICENSE-lobe-icons) Grok and OpenRouter. */
+    Grok(null),
+    OpenRouter(null),
+    ElevenLabs(null),
     Circle("\uE076"),
     CircleAlert("\uE077"),
     CircleArrowDown("\uE078"),
@@ -163,6 +167,7 @@ enum class Symbol(val character: String?) {
     Play("\uE13C"),
     Plug("\uE37F"),
     Plus("\uE13D"),
+    Power("\uE140"),
     RadioTower("\uE404"),
     Redo2("\uE2A0"),
     RefreshCw("\uE145"),

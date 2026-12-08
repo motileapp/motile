@@ -378,7 +378,7 @@ pub fn offline_strip(server: Option<&Server>, cx: &App) -> Div {
                     .flex()
                     .items_center()
                     .flex_shrink_0()
-                    .child(crate::sidebar::state_ring(c.muted_foreground, cx)),
+                    .child(icons::symbol("power", IconSize::Sm).text_color(c.muted_foreground)),
             )
             .child(
                 div()

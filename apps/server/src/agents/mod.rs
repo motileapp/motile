@@ -48,6 +48,7 @@ pub fn instructions(turn: &Turn) -> String {
     text += SHOWING_MEDIA;
     match turn.mcp {
         Some(mcp) => {
+            text += SENDING_MID_TURN;
             if let Some(driver) = &mcp.computer_use {
                 text += &crate::computer_use::instructions(driver);
             }
@@ -73,6 +74,13 @@ pub fn instructions(turn: &Turn) -> String {
     }
     text
 }
+
+/// Claude Code passes on what an agent writes before a tool call only as a summary, and every
+/// client folds it away once the turn ends.
+const SENDING_MID_TURN: &str = " Text you write before a tool call may reach the user only as a one-line summary, \
+     without its images, files or programs, and it folds away once your turn ends. When the user must see something \
+     before your turn ends, such as a screenshot, a draft, or what a question you are about to ask refers to, send it \
+     with the motile tool send_to_user. Put everything else in your final message.";
 
 const READING_THE_GUIDE: &str = "\n\nBefore you write a program, read the motile tool openui_guide: the language, \
      Motile's components and functions, and the tools a program's Query and Mutation call. Read all of its pages, once \

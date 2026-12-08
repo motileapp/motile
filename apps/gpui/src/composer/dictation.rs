@@ -9,12 +9,13 @@ use gpui_kit::*;
 
 use super::{context_ring, margin};
 use crate::models::THIS_DEVICE;
-use crate::store::dictation::{Phase, VOICE};
+use crate::store::dictation::{Hold, Phase, VOICE};
 use crate::store::settings::SettingsSection;
 use crate::store::voice::{Readiness, Target, provider_name};
 use crate::store::{ComposerScope, Store};
 use crate::theme::{self, ControlSize, IconSize, Surface, TextSize, colors};
 use crate::transcript::kit::Shimmer;
+use crate::ui::menu::Opened;
 use crate::ui::parts::{TriggerBounds, progress_bar};
 use crate::ui::{ActionButton, Variant, anchored_popover, icons, popover_panel, tabular_numbers};
 
@@ -33,7 +34,8 @@ const AFTER_CROSS: f32 = 1.;
 /// The least room between "Cleaning up" and Skip, and Skip's room from the wave's end.
 const SKIP_GAP: f32 = 12.;
 const SKIP_INSET: f32 = 4.;
-/// How long the wave takes to dim once stopped, as "Transcribing" comes in, and how far.
+/// How long the wave takes to fade out once stopped, before "Transcribing" fades in over as long,
+/// and how far the time dims.
 const DOTS_OUT: Duration = Duration::from_millis(250);
 const DIMMED: f32 = 0.35;
 /// How long the sweep that settles a batch of new words takes, and over how many characters its
@@ -42,7 +44,9 @@ const SWEEP: Duration = Duration::from_millis(900);
 const SWEEP_EDGE: f32 = 6.;
 
 /// The microphone, with what dictation needs over it when it is offered. While it records, the
-/// same button stops it: its microphone turns into a square, `turned` of the way.
+/// same button stops it: its microphone turns into a square, `turned` of the way. Held, it records
+/// until it is let go, and the pointer's height says whether that sends, stops or drops what it
+/// heard.
 #[allow(clippy::too_many_arguments)]
 pub fn mic_button(
     store: &Entity<Store>,
@@ -63,22 +67,32 @@ pub fn mic_button(
             .help("Downloading dictation")
             .variant(Variant::Ghost),
         _ => ActionButton::new("dictate", "")
-            .picture(mic_glyph(turned, c))
+            .picture(mic_glyph(if state.dictation.hold.is_some() { 0. } else { turned }, c))
             .help(if phase.is_some() { "Stop and write it out" } else { "Dictate" })
             .variant(if phase.is_some() { Variant::Stop } else { Variant::Ghost })
             .tint(Some(c.foreground))
             .disabled(phase.is_some_and(|phase| phase != Phase::Recording)),
     };
     let (pressed, pressed_scope) = (store.clone(), scope.clone());
-    let button = button.round(true).surface(Surface::Composer).margin(margin(4., 0.)).on_click(move |_, _, cx| {
-        pressed.update(cx, |store, cx| {
-            match phase {
-                Some(_) => store.stop_dictation(false, cx),
-                None => store.press_dictation(&pressed_scope, cx),
-            }
-            cx.notify();
-        })
-    });
+    let downloading = matches!(state.voice_readiness(), Readiness::Downloading(_, _)) && phase.is_none();
+    let button = button.round(true).surface(Surface::Composer).margin(margin(4., 0.));
+    let button = match downloading {
+        true => button.on_click(move |_, _, cx| {
+            pressed.update(cx, |store, cx| {
+                store.press_dictation(&pressed_scope, cx);
+                cx.notify();
+            })
+        }),
+        false => button.on_press(move |opened, _, cx| {
+            pressed.update(cx, |store, cx| {
+                store.press_mic(&pressed_scope, cx);
+                if opened == Opened::Keys {
+                    store.release_mic(cx);
+                }
+                cx.notify();
+            })
+        }),
+    };
     let popover = offered.then(|| {
         let closes = store.clone();
         let close = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
@@ -112,6 +126,37 @@ fn mic_glyph(stops: f32, c: &theme::Colors) -> Div {
                 .opacity(stops)
                 .child(div().size(px(11.)).rounded(px(2.5)).bg(c.foreground)),
         )
+}
+
+/// The composer's first button while the microphone is held says what letting go does by its
+/// colour: grey sends, blue stops and red drops what it heard.
+pub fn hold_variant(hold: Hold) -> Variant {
+    match hold {
+        Hold::Send => Variant::Stop,
+        Hold::Stop => Variant::Primary,
+        Hold::Cancel => Variant::Danger,
+    }
+}
+
+fn release_words(hold: Hold) -> &'static str {
+    match hold {
+        Hold::Send => "Release to send",
+        Hold::Stop => "Release to stop",
+        Hold::Cancel => "Release to cancel",
+    }
+}
+
+/// The square that stops what the held microphone records, `crossed` of the way to the cross that
+/// drops it, in `ink`.
+pub fn held_glyph(crossed: f32, ink: Hsla) -> Div {
+    let side = px(MIC_SYMBOL.side());
+    let centred = || div().absolute().inset_0().flex().items_center().justify_center();
+    div()
+        .relative()
+        .size(side)
+        .text_color(ink)
+        .child(centred().opacity(1. - crossed).child(div().size(px(11.)).rounded(px(2.5)).bg(ink)))
+        .child(centred().opacity(crossed).child(icons::symbol("x", MIC_SYMBOL)))
 }
 
 /// A press that does `run` to the store.
@@ -258,8 +303,9 @@ fn offer(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Vec<AnyEleme
     parts
 }
 
-/// What the composer's row shows between the plus and the microphone while it records: the voice
-/// as it comes and how long it has gone, then "Transcribing" over it once stopped.
+/// What the composer's row shows between the plus and the microphone while it records: what letting
+/// go of the held microphone does, the voice as it comes and how long it has gone, then
+/// "Transcribing" in its place once stopped.
 pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
     let c = colors(cx);
     let transcribing = store.read(cx).dictation_phase(scope) == Some(Phase::Transcribing);
@@ -271,6 +317,19 @@ pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
         None => (Wave::Recording(dictation.levels()), started.elapsed()),
         Some((levels, at)) => (Wave::Stopped(levels.clone(), *at), at.saturating_duration_since(started)),
     };
+    let release = dictation.hold.filter(|_| stopped.is_none()).map(|hold| {
+        div()
+            .flex_shrink_0()
+            .pl(px(6.))
+            .whitespace_nowrap()
+            .text_size(TextSize::Xs)
+            .text_color(c.muted_foreground)
+            .child(release_words(hold))
+    });
+    let words_in = stopped.as_ref().map_or(0., |(_, at)| {
+        let after = at.elapsed().saturating_sub(DOTS_OUT).as_secs_f32() / DOTS_OUT.as_secs_f32();
+        crate::ui::ease_out(after.min(1.))
+    });
     let mut wave_room = div().relative().flex_1().min_w_0().h_full().flex().child(wave(shown, c));
     if transcribing {
         let said = if dictation.cleaning { "Cleaning up" } else { "Transcribing" };
@@ -308,9 +367,7 @@ pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
             .children(
                 skip.map(|skip| div().flex_1().flex().justify_end().pl(px(SKIP_GAP)).pr(px(SKIP_INSET)).child(skip)),
             )
-            .with_animation(("dictation-transcribing-in", said.len()), Animation::new(DOTS_OUT), |over, delta| {
-                over.opacity(delta)
-            });
+            .opacity(words_in);
         wave_room = wave_room.child(over);
     }
     let timer = div()
@@ -320,7 +377,7 @@ pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
         .text_color(c.muted_stronger_foreground)
         .when(stopped.is_some(), |timer| timer.opacity(DIMMED))
         .child(elapsed(gone));
-    let middle = div().size_full().flex().items_center().gap(px(8.)).child(wave_room).child(timer);
+    let middle = div().size_full().flex().items_center().gap(px(8.)).children(release).child(wave_room).child(timer);
     div().h(px(ControlSize::Regular.height())).pl(px(AFTER_CROSS)).pr(px(6.)).flex().items_center().child(middle)
 }
 
@@ -338,7 +395,7 @@ pub enum Wave {
 
 /// The voice as it comes, like Claude's: a capsule for each loud stretch and a dot for each quiet
 /// one, entering on the right and scrolling left, where they are swallowed: shrinking to dots, then
-/// to nothing. Stopped, it stands still and dims behind "Transcribing".
+/// to nothing. Stopped, it stands still and fades out before "Transcribing" comes in.
 pub fn wave(shown: Wave, c: &theme::Colors) -> impl IntoElement {
     let (loud, quiet) = (c.foreground, c.muted_strongest_plus_foreground);
     canvas(
@@ -348,11 +405,11 @@ pub fn wave(shown: Wave, c: &theme::Colors) -> impl IntoElement {
             let (levels, shade) = match &shown {
                 Wave::Recording(levels) => (levels.as_slice(), 1.),
                 Wave::Stopped(levels, at) => {
-                    let dimming = (at.elapsed().as_secs_f32() / DOTS_OUT.as_secs_f32()).min(1.);
-                    if dimming < 1. {
+                    let fading = at.elapsed().as_secs_f32() / DOTS_OUT.as_secs_f32();
+                    if fading < 2. {
                         window.request_animation_frame();
                     }
-                    (levels.as_slice(), 1. - (1. - DIMMED) * dimming)
+                    (levels.as_slice(), 1. - fading.min(1.))
                 }
             };
             let tallest = height - WAVE_ROOM;
@@ -414,8 +471,9 @@ pub struct PendingSweep {
 }
 
 impl PendingSweep {
-    /// The draft with `pending` after it, and whether it still changes.
-    pub fn text(&mut self, draft: &str, pending: &str, c: &theme::Colors) -> (StyledText, bool) {
+    /// The draft with `pending` after it, and whether it still changes. `struck`, it is struck
+    /// through and dimmer, as letting go of the microphone would drop it.
+    pub fn text(&mut self, draft: &str, pending: &str, struck: bool, c: &theme::Colors) -> (StyledText, bool) {
         let now = Instant::now();
         if pending != self.shown {
             self.arrive(pending, now);
@@ -441,6 +499,15 @@ impl PendingSweep {
         if !changing {
             self.settled = self.count;
             self.moved = None;
+        }
+        if struck {
+            let dropped = c.muted_stronger_foreground;
+            let style = HighlightStyle {
+                color: Some(dropped),
+                strikethrough: Some(StrikethroughStyle { thickness: px(1.), color: Some(dropped) }),
+                ..Default::default()
+            };
+            highlights = vec![(start..start + pending.len(), style)];
         }
         (StyledText::new(format!("{draft}{pending}")).with_highlights(highlights), changing)
     }

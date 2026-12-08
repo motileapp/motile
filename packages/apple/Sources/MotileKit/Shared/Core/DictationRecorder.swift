@@ -125,6 +125,7 @@ final class DictationRecorder {
         self.engine = nil
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        try? AVAudioSession.sharedInstance().setCategory(.soloAmbient)
         #endif
     }
 

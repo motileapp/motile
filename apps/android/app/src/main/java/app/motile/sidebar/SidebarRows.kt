@@ -569,7 +569,7 @@ fun ThreadStatus(thread: ThreadInfo, readOnly: Boolean = false) {
         thread.deleting -> StatusLabel("Deleting", palette.destructive) { Spinner(statusSymbol) }
         readOnly -> StatusLabel("Read-only", palette.warning, Modifier.semantics { contentDescription = readOnlyHelp }) { Icon(Symbol.Unlink, statusSymbol) }
         thread.outOfReach && thread.unfinished ->
-            StatusLabel("Off", palette.mutedStrongerForeground, Modifier.semantics { contentDescription = OFFLINE_DETAIL }) { StateRing(palette.mutedForeground) }
+            StatusLabel("Off", palette.mutedStrongerForeground, Modifier.semantics { contentDescription = OFFLINE_DETAIL }) { Icon(Symbol.Power, statusSymbol) }
         asking != null -> {
             val help = thread.children?.waitingText?.takeIf { thread.asking == null }
             val described = if (help == null) Modifier else Modifier.semantics { contentDescription = help }

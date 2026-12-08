@@ -222,6 +222,17 @@ pub fn provider_name(id: &str) -> &str {
     PROVIDERS.iter().find(|(known, _)| *known == id).map_or(id, |(_, name)| name)
 }
 
+/// A cloud provider's logo, each a share of its square that looks as large as OpenAI's.
+pub fn provider_symbol(id: &str) -> &'static str {
+    match id {
+        "openai" => "icons/openai.svg",
+        "grok" => "icons/grok.svg",
+        "openrouter" => "icons/openrouter.svg",
+        "elevenlabs" => "icons/elevenlabs.svg",
+        _ => "cloud",
+    }
+}
+
 /// How dictation stands with where it writes out.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Readiness {
@@ -488,6 +499,27 @@ impl Store {
         match machine {
             None => THIS_DEVICE.to_string(),
             Some(server) => self.server_name(server),
+        }
+    }
+
+    /// A machine's icon: this device's monitor, or the server's own.
+    pub fn machine_symbol(&self, machine: &Option<String>) -> &'static str {
+        match machine {
+            None => "monitor",
+            Some(server) => self.server_symbol(server),
+        }
+    }
+
+    pub fn server_symbol(&self, server: &str) -> &'static str {
+        self.server(Some(server)).map_or("server", |server| server.icon)
+    }
+
+    /// Where the audio goes, as its icon: the machine that writes it out, or the provider's logo.
+    pub fn target_symbol(&self, target: &Target) -> &'static str {
+        match target {
+            Target::Device => self.machine_symbol(&None),
+            Target::Server { server } => self.server_symbol(server),
+            Target::Cloud { provider, .. } => provider_symbol(provider),
         }
     }
 

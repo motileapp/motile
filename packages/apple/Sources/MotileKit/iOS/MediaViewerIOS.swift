@@ -550,6 +550,7 @@ private struct MediaPage: View {
         (file, shownChecker) = (fetched, checker)
         picture = if case .image(let image, _) = loaded { image } else { nil }
         guard case .video(let player) = loaded else { return }
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         player.play()
     }
 

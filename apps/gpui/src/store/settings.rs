@@ -140,7 +140,7 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 42] = [
         SettingsSection::Voice,
         "whisper model download remove use existing file gpu cpu unload streaming",
     ),
-    ("voice-providers", "Providers", SettingsSection::Voice, "openai grok openrouter elevenlabs api key cloud"),
+    ("voice-providers", "Cloud providers", SettingsSection::Voice, "openai grok openrouter elevenlabs api key cloud"),
     ("voice-recognition", "Recognition", SettingsSection::Voice, "language auto translate english"),
     ("voice-dictionary", "Dictionary", SettingsSection::Voice, "personal project words terms misspellings aliases"),
     (

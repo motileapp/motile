@@ -83,7 +83,7 @@ fn searched(item: &Item) -> bool {
         | ItemKind::Handoff { .. }
         | ItemKind::Compaction { .. }
         | ItemKind::TurnEnd { .. } => true,
-        ItemKind::Tool { call } => call.name == PLAN_TOOL,
+        ItemKind::Tool { call } => call.name == PLAN_TOOL || call.sent_to_user().is_some(),
         _ => false,
     }
 }

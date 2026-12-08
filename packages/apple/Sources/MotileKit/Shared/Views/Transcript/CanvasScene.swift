@@ -440,6 +440,7 @@ private struct RawItem: Decodable {
             .font: font.font, NSAttributedString.Key(kCTForegroundColorFromContextAttributeName as String): true,
         ]
         let string = NSMutableAttributedString(string: text, attributes: attributes)
+        icons(in: string, font: font.font)
         if dots != nil {
             for found in text.ranges(of: " · ") { string.addAttribute(CanvasText.dot, value: true, range: NSRange(found, in: text)) }
         }
@@ -449,6 +450,21 @@ private struct RawItem: Decodable {
         let start = anchor == "middle" ? x - advance / 2 : anchor == "end" ? x - advance : x
         return CanvasText(
             origin: CGPoint(x: start, y: y ?? 0), line: line, color: color ?? .current, opacity: opacity ?? 1, dots: dots)
+    }
+
+    /// Sets the Private Use Area's characters, Lucide's icons, in Lucide's font at the text's size,
+    /// centred on its capitals.
+    private func icons(in string: NSMutableAttributedString, font: PlatformFont) {
+        let size = font.pointSize
+        guard let lucide = PlatformImage.lucideFont(size: size) else { return }
+        let lift = font.capHeight / 2 - size / 2
+        let text = string.string as NSString
+        for index in 0..<text.length {
+            guard let scalar = Unicode.Scalar(text.character(at: index)), (0xE000...0xF8FF).contains(scalar.value) else { continue }
+            let range = NSRange(location: index, length: 1)
+            string.addAttribute(.font, value: lucide, range: range)
+            string.addAttribute(NSAttributedString.Key(kCTBaselineOffsetAttributeName as String), value: lift, range: range)
+        }
     }
 
     /// The line cut short with a trailing "…" when it is wider than `maxWidth`.

@@ -17,7 +17,15 @@ struct ComposerTextView: UIViewRepresentable {
 
     /// How tall the view is with that many lines of the font in it.
     static func height(of lines: Int, in font: UIFont) -> CGFloat {
-        ceil(font.lineHeight) * CGFloat(max(1, lines)) + verticalInset * 2
+        SkillChip.height(beside: font) * CGFloat(max(1, lines)) + verticalInset * 2
+    }
+
+    /// Every line as tall as a chip, so that a line doesn't grow when a chip comes onto it.
+    static func paragraph(for font: UIFont) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = SkillChip.height(beside: font)
+        style.maximumLineHeight = style.minimumLineHeight
+        return style
     }
 
     @Binding var text: String
@@ -37,6 +45,8 @@ struct ComposerTextView: UIViewRepresentable {
     var pressed = 0
     /// What dictation hears, shown after the text until it is written into it.
     var pending = ""
+    /// What dictation hears is struck through, as letting go of the microphone drops it.
+    var struck = false
 
     /// Says whether the text has the keyboard.
     func reporting(focus: Binding<Bool>) -> ComposerTextView {
@@ -66,7 +76,8 @@ struct ComposerTextView: UIViewRepresentable {
         view.onFiles = onFiles
         view.skills = skills
         view.placeholder = placeholder
-        view.text = text
+        view.attributedText = NSAttributedString(string: text, attributes: typing)
+        view.typingAttributes = typing
         context.coordinator.textView = view
         context.coordinator.picked = skills?.pick?.id
         context.coordinator.chipify(atEnd: true)
@@ -95,12 +106,17 @@ struct ComposerTextView: UIViewRepresentable {
         }
         if pendingText.shown != pending {
             let colors = DictationPending.Colors(
-                working: Theme.process.resolvedColor(with: view.traitCollection), settled: Theme.mutedForeground.resolvedColor(with: view.traitCollection))
-            pendingText.show(pending, in: view.textStorage, font: font, paragraph: NSParagraphStyle.default, colors: colors) { [weak view] in view?.setNeedsDisplay() }
+                working: Theme.process.resolvedColor(with: view.traitCollection), settled: Theme.mutedForeground.resolvedColor(with: view.traitCollection),
+                dropped: Theme.mutedStrongerForeground.resolvedColor(with: view.traitCollection))
+            pendingText.show(pending, in: view.textStorage, font: font, paragraph: Self.paragraph(for: font), colors: colors) { [weak view] in view?.setNeedsDisplay() }
             if pending.isEmpty { view.typingAttributes = typing }
             view.showPlaceholder()
             context.coordinator.measure()
             if !pending.isEmpty { view.scrollToEnd() }
+        }
+        if pendingText.struck != struck {
+            pendingText.strike(struck, in: view.textStorage)
+            view.setNeedsDisplay()
         }
         let tint = pending.isEmpty ? Theme.primary : .clear
         if view.tintColor != tint { view.tintColor = tint }
@@ -119,7 +135,7 @@ struct ComposerTextView: UIViewRepresentable {
 
     /// What the draft is written in, whatever colour dictation's words had.
     private var typing: [NSAttributedString.Key: Any] {
-        [.font: font, .foregroundColor: Theme.foreground]
+        [.font: font, .foregroundColor: Theme.foreground, .paragraphStyle: Self.paragraph(for: font)]
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
