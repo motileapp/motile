@@ -394,6 +394,9 @@ private final class Demo {
         // pressed change what it shows.
         store.startNewThread()
         store.setAccess(.full)
+        // The window lays itself out again for the closed panel and the new thread on its next
+        // pass, which a runner takes a second over; that is not the program streaming.
+        await wait(1)
         let program = StallMonitor(sampling: output)
         send("Show the ui bill.")
         await expect("a program streams into the reply and is drawn", within: 60) {
@@ -806,8 +809,10 @@ final class StallMonitor: @unchecked Sendable {
                 }
                 if let after = Self.sampledAfter, ran.wait(timeout: .now() + after) == .timedOut {
                     self.sample(into: folder)
+                    ran.wait()
+                } else if Self.sampledAfter == nil {
+                    ran.wait()
                 }
-                ran.wait()
                 self.record(reached.timeIntervalSince(asked))
                 Thread.sleep(forTimeInterval: 0.01)
             }
