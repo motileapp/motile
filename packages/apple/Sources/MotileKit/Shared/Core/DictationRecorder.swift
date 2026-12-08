@@ -95,12 +95,22 @@ final class DictationRecorder {
             loudest = max(loudest, power.squareRoot())
             counted += chunk.count
             guard counted >= 960 else { return nil }
-            let shown = min(1, pow(loudest * 6, 0.7))
+            let shown = Self.level(loudest)
             loudest = 0
             counted = 0
             return shown
         }
     }
+
+    /// How tall the wave draws a stretch whose loudest is `rms`: by its decibels, from the room's
+    /// hum at nothing to a raised voice at full.
+    static func level(_ rms: Float) -> Float {
+        let decibels = 20 * log10(max(rms, 1e-6))
+        return min(1, max(0, (decibels - silence) / (raised - silence)))
+    }
+
+    private static let silence: Float = -50
+    private static let raised: Float = -18
 
     /// Hands over the file's samples as fast as they would be spoken, as the microphone would.
     private func play(_ file: URL, level: @escaping (Float) -> Void) throws {
@@ -250,7 +260,7 @@ enum VoiceMicrophones {
         if playback {
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
         } else {
-            try session.setCategory(.record, mode: .measurement, options: [.duckOthers, .allowBluetoothHFP])
+            try session.setCategory(.record, mode: .default, options: [.duckOthers, .allowBluetoothHFP])
         }
         try session.setActive(true)
         guard !ranked.isEmpty else { return }

@@ -21,11 +21,10 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.concurrent.thread
+import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.pow
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -109,12 +108,16 @@ class DictationRecorder {
         /** 60 milliseconds, a stretch of the wave. */
         const val CHUNK = 960
 
-        /** How loud a stretch was, from 0 to 1, as the wave draws it. */
+        /** How loud a stretch was, from 0 to 1, as the wave draws it: by its decibels, from the room's hum to a raised voice. */
         fun loudness(chunk: ShortArray): Float {
             if (chunk.isEmpty()) return 0f
             val power = chunk.fold(0.0) { sum, sample -> val value = sample / 32768.0; sum + value * value } / chunk.size
-            return min(1f, (sqrt(power).toFloat() * 6).pow(0.7f))
+            val decibels = 10 * log10(max(power, 1e-12)).toFloat()
+            return ((decibels - SILENCE) / (RAISED - SILENCE)).coerceIn(0f, 1f)
         }
+
+        private const val SILENCE = -50f
+        private const val RAISED = -18f
 
         fun sample(value: Float): Short = (value.coerceIn(-1f, 1f) * Short.MAX_VALUE).roundToInt().toShort()
 

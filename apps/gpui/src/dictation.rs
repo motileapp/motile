@@ -48,10 +48,19 @@ impl Heard {
         if self.levels.len() >= LEVEL_COUNT {
             self.levels.pop_front();
         }
-        self.levels.push_back((self.loudest * 6.).powf(0.7).min(1.));
+        self.levels.push_back(level(self.loudest));
         self.loudest = 0.;
         self.counted = 0;
     }
+}
+
+/// How tall the wave draws a stretch whose loudest is `rms`: by its decibels, from the room's hum
+/// at nothing to a raised voice at full.
+fn level(rms: f32) -> f32 {
+    const SILENCE: f32 = -50.;
+    const RAISED: f32 = -18.;
+    let decibels = 20. * rms.max(1e-6).log10();
+    ((decibels - SILENCE) / (RAISED - SILENCE)).clamp(0., 1.)
 }
 
 /// Takes the samples of one channel from one rate to another, a callback's worth at a time,

@@ -125,9 +125,9 @@ fn clicked(
     }
 }
 
-/// What dictation needs before it works, in a short card: the model's download where it runs,
-/// which goes on in the background while the composer is used, a place to be chosen, or the server
-/// to be back.
+/// What dictation needs before it works, in a short card: what writes out what is said and where
+/// the audio goes, the model's download, which goes on in the background while the composer is
+/// used, a place to be chosen, or the server to be back.
 fn offer(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Vec<AnyElement> {
     let c = colors(cx);
     let state = store.read(cx);
@@ -144,55 +144,80 @@ fn offer(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Vec<AnyEleme
             store.open_settings(SettingsSection::Voice, None);
         }))
     };
-    let runs_on = |machine: &Option<String>| format!("runs on {}", state.machine_name(machine));
-    let (title, line, buttons): (&str, Option<String>, Vec<ActionButton>) = match state.voice_readiness() {
-        Readiness::Unchosen | Readiness::Unavailable => {
-            let line = state.voice.target().map_or_else(
-                || "Choose where it runs".to_string(),
+    let runs: Vec<(&str, String)> = match state.voice.target() {
+        Some(Target::Server { server }) => {
+            let name = state.server_name(&server);
+            vec![
+                ("server", format!("Whisper on {name} writes out what you say.")),
+                ("lock", format!("Your audio goes to {name} and nowhere else.")),
+            ]
+        }
+        Some(Target::Cloud { server, provider }) => vec![
+            ("cloud", format!("{} writes out what you say.", provider_name(&provider))),
+            ("key-round", format!("With the key on {}.", state.server_name(&server))),
+        ],
+        _ => vec![
+            ("mic", "Whisper writes out what you say.".to_string()),
+            ("lock", format!("It runs on {THIS_DEVICE}, so your audio never leaves it.")),
+        ],
+    };
+    let (title, notes, buttons): (String, Vec<(&str, String)>, Vec<ActionButton>) = match state.voice_readiness() {
+        Readiness::Unchosen => (
+            "Choose where dictation goes".into(),
+            vec![
+                ("server", "One of your servers can write out what you say.".into()),
+                ("cloud", "Or a cloud provider, with your key.".into()),
+            ],
+            vec![not_now(), settings()],
+        ),
+        Readiness::Unavailable => {
+            let title = state.voice.target().map_or_else(
+                || "Set up dictation".into(),
                 |target| format!("{} isn’t set up", state.target_name(&target)),
             );
-            ("Set up dictation", Some(line), vec![not_now(), settings()])
+            (title, runs, vec![not_now(), settings()])
         }
-        Readiness::Offline(server) => {
-            ("Dictation is offline", Some(format!("{} isn’t connected", state.server_name(&server))), vec![not_now()])
-        }
+        Readiness::Offline(server) => (
+            format!("{} isn’t connected", state.server_name(&server)),
+            vec![("lock", "Dictation sends your audio there and nowhere else.".into())],
+            vec![not_now()],
+        ),
         Readiness::Missing(machine, model) => {
             let download =
                 button("dictation-download", "Download", Variant::Primary).on_click(clicked(store, |store, _| {
                     store.dictation.offered = None;
                     store.download_voice_model();
                 }));
-            let line = format!("{} · {}", crate::format::bytes(model.size), runs_on(&machine));
-            ("Download dictation", Some(line), vec![not_now(), download])
+            let size = crate::format::bytes(model.size);
+            let downloaded = match machine {
+                Some(_) => format!("{size}, downloaded once on {}.", state.machine_name(&machine)),
+                None => format!("{size}, downloaded once. Then it works offline."),
+            };
+            let mut notes = runs;
+            notes.push(("download", downloaded));
+            ("Download dictation".into(), notes, vec![not_now(), download])
         }
         Readiness::Downloading(_, _) => {
-            let cancel =
-                button("dictation-cancel-download", "Cancel", Variant::Ghost).on_click(clicked(store, |store, _| {
+            let cancel = button("dictation-cancel-download", "Cancel Download", Variant::Ghost).on_click(clicked(
+                store,
+                |store, _| {
                     store.dictation.offered = None;
                     store.cancel_voice_download();
-                }));
-            ("Downloading dictation", None, vec![cancel])
+                },
+            ));
+            ("Downloading dictation".into(), runs, vec![cancel])
         }
         Readiness::Failed(_, model) => {
             let retry = button("dictation-retry", "Try Again", Variant::Primary)
                 .on_click(clicked(store, |store, _| store.retry_voice_download()));
-            let line = model.error.unwrap_or_else(|| "The download stopped".into());
-            ("Dictation didn’t download", Some(line), vec![not_now(), retry])
+            let error = model.error.unwrap_or_else(|| "The download stopped.".into());
+            ("Dictation didn’t download".into(), vec![("triangle-alert", error)], vec![not_now(), retry])
         }
         Readiness::Ready => {
-            let line = match state.voice.target() {
-                Some(Target::Server { server }) => {
-                    format!("Runs on {} · your audio goes nowhere else", state.server_name(&server))
-                }
-                Some(Target::Cloud { server, provider }) => {
-                    format!("Sent to {} with the key on {}", provider_name(&provider), state.server_name(&server))
-                }
-                _ => format!("Runs on {THIS_DEVICE} · your audio never leaves it"),
-            };
             let scope = scope.clone();
-            let start = button("dictation-start", "Start", Variant::Primary)
+            let start = button("dictation-start", "Start Dictating", Variant::Primary)
                 .on_click(clicked(store, move |store, cx| store.start_offered_dictation(&scope, cx)));
-            ("Start dictation", Some(line), vec![not_now(), start])
+            ("Dictate".into(), runs, vec![not_now(), start])
         }
     };
     let progress = match state.voice_readiness() {
@@ -213,13 +238,18 @@ fn offer(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Vec<AnyEleme
         ),
         _ => None,
     };
-    let heading = div()
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(div().text_size(TextSize::Sm).font_weight(FontWeight::SEMIBOLD).text_color(c.foreground).child(title))
-        .children(line.map(|line| div().text_size(TextSize::Xs).text_color(c.muted_stronger_foreground).child(line)));
-    let mut parts = vec![heading.into_any_element()];
+    let heading = div().text_size(TextSize::Sm).font_weight(FontWeight::SEMIBOLD).text_color(c.foreground).child(title);
+    let notes = div().flex().flex_col().gap(px(8.)).children(notes.into_iter().map(|(symbol, text)| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .text_size(TextSize::Xs)
+            .text_color(c.muted_foreground)
+            .child(div().flex_shrink_0().pt(px(1.)).child(icons::symbol(symbol, IconSize::Sm)))
+            .child(div().flex_1().min_w_0().child(text))
+    }));
+    let mut parts = vec![heading.into_any_element(), notes.into_any_element()];
     parts.extend(progress.map(IntoElement::into_any_element));
     parts.push(div().flex().justify_end().gap(px(4.)).children(buttons).into_any_element());
     parts

@@ -55,14 +55,29 @@ final class SpeechEngine: VoiceEngine {
         await DictationTranscriber.supportedLocale(equivalentTo: language == "auto" ? Locale.current : Locale(identifier: language))
     }
 
+    /// How the model for `language` stands. The system counts a model it already has as installed
+    /// only for an app that reserved its locale, so this reserves it first.
     static func status(for language: String) async -> AssetInventory.Status {
         guard let locale = await locale(for: language) else { return .unsupported }
-        return await AssetInventory.status(forModules: [transcriber(locale)])
+        await reserve(locale)
+        let status = await AssetInventory.status(forModules: [transcriber(locale)])
+        guard status == .supported, await DictationTranscriber.installedLocales.contains(locale) else { return status }
+        return .installed
+    }
+
+    /// Reserves `locale` for this app, letting go of the oldest one when it holds as many as it may.
+    private static func reserve(_ locale: Locale) async {
+        let reserved = await AssetInventory.reservedLocales
+        if !reserved.contains(locale), reserved.count >= AssetInventory.maximumReservedLocales, let oldest = reserved.first {
+            await AssetInventory.release(reservedLocale: oldest)
+        }
+        _ = try? await AssetInventory.reserve(locale: locale)
     }
 
     /// Downloads what the recognizer needs for `language`, telling how far it is.
     static func install(_ language: String, progress: @escaping (Double) -> Void) async throws {
         guard let locale = await locale(for: language) else { return }
+        await reserve(locale)
         guard let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber(locale)]) else { return }
         let watching = request.progress.observe(\.fractionCompleted, options: [.initial, .new]) { observed, _ in
             let fraction = observed.fractionCompleted
