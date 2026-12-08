@@ -15,8 +15,11 @@ use crate::dictation::{self, Recorder};
 const STREAM_EVERY: Duration = Duration::from_millis(100);
 /// A recording stops by itself, and is written out, after this long.
 pub const LONGEST: Duration = Duration::from_secs(5 * 60);
-/// Held longer than this, the shortcut in Auto is push-to-talk rather than a tap.
+/// Held longer than this, the shortcut in Auto and the microphone are push-to-talk rather than a tap.
 const HOLD: Duration = Duration::from_millis(300);
+/// Cancelling starts at least this far above where stopping does, so a short composer still has
+/// room to stop.
+const FINGER_HEIGHT: f32 = 44.;
 /// The places the audio went to that the user was told of before, as their JSON.
 /// A level above this is speech, drawn as a bar; below it, a dot.
 pub const VOICE: f32 = 0.02;
@@ -25,6 +28,14 @@ pub const VOICE: f32 = 0.02;
 pub enum Phase {
     Recording,
     Transcribing,
+}
+
+/// What letting go of the held microphone does, by where the pointer is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hold {
+    Send,
+    Stop,
+    Cancel,
 }
 
 #[derive(Default)]
@@ -50,6 +61,12 @@ pub struct Dictation {
     stopped: Option<(Vec<f32>, bool)>,
     /// When the shortcut that started it was pressed, while it is held.
     held: Option<Instant>,
+    /// The held shortcut sends what it wrote out once it is let go.
+    shortcut_sends: bool,
+    /// The microphone is held past a tap, and what letting it go does.
+    pub hold: Option<Hold>,
+    /// When the microphone went down, and whether letting it go stops what was recording before.
+    pub mic_down: Option<(Instant, bool)>,
     /// Counts the recordings, so that what a dropped one answers is dropped too.
     serial: u64,
     _streaming: Option<Task<()>>,
@@ -72,6 +89,20 @@ pub fn joining(text: &str, draft: &str) -> String {
         true => text.to_string(),
         false => format!(" {text}"),
     }
+}
+
+/// The shortcut that dictates, or that dictates and sends.
+fn shortcut_command(sends: bool) -> &'static str {
+    if sends { "dictation.send" } else { "dictation.toggle" }
+}
+
+/// What letting go does with the pointer at `y` in the composer, whose top is 0: above the row
+/// it stops, above the composer it drops what it heard.
+pub fn hold_zone(y: f32, row_top: f32) -> Hold {
+    if y < 0f32.min(row_top - FINGER_HEIGHT) {
+        return Hold::Cancel;
+    }
+    if y < row_top { Hold::Stop } else { Hold::Send }
 }
 
 /// Whether every modifier of the shortcut is still held.
@@ -138,20 +169,21 @@ impl Store {
         self.dictation.cleaning = phase == "cleaning_up";
     }
 
-    /// The dictation shortcut: starts dictating in the composer last typed in, or stops and
-    /// writes out what is being recorded. Whether there was anything to do.
-    pub fn toggle_dictation(&mut self, cx: &mut Context<Self>) -> bool {
+    /// A dictation shortcut: starts dictating in the composer last typed in, or stops and writes
+    /// out what is being recorded, sending it with `sends`. Whether there was anything to do.
+    pub fn toggle_dictation(&mut self, sends: bool, cx: &mut Context<Self>) -> bool {
         if !self.voice.offered() {
             return false;
         }
         if self.dictation.busy() {
-            self.stop_dictation(false, cx);
+            self.stop_dictation(sends, cx);
             return true;
         }
         let scope = self.typing_in.clone();
         self.press_dictation(&scope, cx);
+        self.dictation.shortcut_sends = sends;
         let pushes = self.voice.settings.shortcut_mode != ShortcutMode::Toggle;
-        let modified = self.shortcuts.modifiers("dictation.toggle").is_some_and(|shortcut| shortcut.modified());
+        let modified = self.shortcuts.modifiers(shortcut_command(sends)).is_some_and(|shortcut| shortcut.modified());
         if self.dictation.busy() && pushes && modified {
             self.dictation.held = Some(Instant::now());
         }
@@ -162,13 +194,72 @@ impl Store {
     /// hold rather than a tap.
     pub fn release_dictation(&mut self, held: Modifiers, cx: &mut Context<Self>) {
         let Some(pressed) = self.dictation.held else { return };
-        let Some(shortcut) = self.shortcuts.modifiers("dictation.toggle") else { return };
+        let sends = self.dictation.shortcut_sends;
+        let Some(shortcut) = self.shortcuts.modifiers(shortcut_command(sends)) else { return };
         if holds(held, shortcut) {
             return;
         }
         self.dictation.held = None;
         if self.voice.settings.shortcut_mode == ShortcutMode::Hold || pressed.elapsed() >= HOLD {
-            self.stop_dictation(false, cx);
+            self.stop_dictation(sends, cx);
+        }
+    }
+
+    /// The microphone went down: it records at once, and held past a tap it records until it is
+    /// let go. While it records, the press is the tap that stops it.
+    pub fn press_mic(&mut self, scope: &ComposerScope, cx: &mut Context<Self>) {
+        if self.dictation_phase(scope).is_some() {
+            let recording = self.dictation.phase == Some(Phase::Recording);
+            self.dictation.mic_down = recording.then(|| (Instant::now(), true));
+            return;
+        }
+        if self.dictation.busy() {
+            return;
+        }
+        self.press_dictation(scope, cx);
+        if self.dictation.phase != Some(Phase::Recording) {
+            return;
+        }
+        let down = Instant::now();
+        self.dictation.mic_down = Some((down, false));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(HOLD).await;
+            let _ = this.update(cx, |store, cx| {
+                let dictation = &mut store.dictation;
+                let still = dictation.mic_down.is_some_and(|(at, _)| at == down);
+                if !still || dictation.phase != Some(Phase::Recording) || dictation.hold.is_some() {
+                    return;
+                }
+                dictation.hold = Some(Hold::Send);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The pointer holding the microphone moved to where letting go does `zone`. Leaving the row
+    /// holds at once.
+    pub fn move_mic(&mut self, zone: Hold) {
+        let dictation = &mut self.dictation;
+        let Some((_, stops)) = dictation.mic_down else { return };
+        if stops || dictation.phase != Some(Phase::Recording) || (dictation.hold.is_none() && zone == Hold::Send) {
+            return;
+        }
+        dictation.hold = Some(zone);
+    }
+
+    /// The microphone was let go: a tap goes on recording, a hold does what the pointer's place says.
+    pub fn release_mic(&mut self, cx: &mut Context<Self>) {
+        let Some((_, stops)) = self.dictation.mic_down.take() else { return };
+        let held = self.dictation.hold.take();
+        if stops {
+            return self.stop_dictation(false, cx);
+        }
+        match held {
+            None => {}
+            Some(Hold::Send) => self.stop_dictation(true, cx),
+            Some(Hold::Stop) => self.stop_dictation(false, cx),
+            Some(Hold::Cancel) => self.cancel_dictation(),
         }
     }
 
@@ -222,6 +313,7 @@ impl Store {
         let dictation = &mut self.dictation;
         dictation._streaming = None;
         dictation.held = None;
+        dictation.hold = None;
         dictation.phase = Some(Phase::Transcribing);
         match dictation.session.clone() {
             Some(session) => self.finish_session(session, rest, send, cx),
@@ -371,6 +463,8 @@ impl Store {
         dictation.session = None;
         dictation.stopped = None;
         dictation.held = None;
+        dictation.hold = None;
+        dictation.mic_down = None;
         dictation._streaming = None;
     }
 
@@ -392,13 +486,27 @@ impl Store {
 mod tests {
     use gpui_kit::Modifiers;
 
-    use super::{holds, joining};
+    use super::{Hold, hold_zone, holds, joining};
 
     #[test]
     fn dictated_text_follows_the_draft_after_a_space() {
         assert_eq!(joining("Hello there", ""), "Hello there");
         assert_eq!(joining("and more", "Some words"), " and more");
         assert_eq!(joining("and more", "Some words\n"), "and more");
+    }
+
+    #[test]
+    fn a_held_microphone_stops_above_the_row_and_cancels_above_the_composer() {
+        assert_eq!(hold_zone(130., 100.), Hold::Send);
+        assert_eq!(hold_zone(99., 100.), Hold::Stop);
+        assert_eq!(hold_zone(1., 100.), Hold::Stop);
+        assert_eq!(hold_zone(-1., 100.), Hold::Cancel);
+    }
+
+    #[test]
+    fn a_one_line_composer_still_has_room_to_stop() {
+        assert_eq!(hold_zone(-30., 0.), Hold::Stop);
+        assert_eq!(hold_zone(-45., 0.), Hold::Cancel);
     }
 
     #[test]

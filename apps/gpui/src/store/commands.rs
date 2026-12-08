@@ -145,7 +145,8 @@ impl Store {
             return true;
         }
         match command {
-            "dictation.toggle" => return self.toggle_dictation(cx),
+            "dictation.toggle" => return self.toggle_dictation(false, cx),
+            "dictation.send" => return self.toggle_dictation(true, cx),
             "dictation.cancel" if self.dictation_shown() => self.cancel_dictation(),
             "commandPalette.toggle" => return self.toggle_panel(PanelPage::Commands),
             "threadPicker.toggle" => return self.toggle_panel(PanelPage::Threads),

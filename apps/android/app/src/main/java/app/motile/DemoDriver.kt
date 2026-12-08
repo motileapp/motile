@@ -7,6 +7,7 @@ import app.motile.core.Access
 import app.motile.core.AgentAccount
 import app.motile.core.Agent
 import app.motile.core.ComposerScope
+import app.motile.core.DictationModel
 import app.motile.core.VoiceTarget
 import app.motile.core.CoreError
 import app.motile.core.AppStore
@@ -47,6 +48,8 @@ import java.util.concurrent.Executors
  *     send                              sends what is written
  *     dictation press|start|download|dismiss|stop|send|skip|cancel|remove  presses the microphone, or what dictation offers
  *     dictation server|device           sends what is dictated to the first server, or this device
+ *     dictation hold|release            holds the microphone down, or lets it go
+ *     dictation hold send|stop|cancel   moves the finger holding it to where letting go does that
  *     panel diff|files|agents|media|close   opens a tab of the panel, or closes the panel
  *     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
  *     agent <n>                         opens the nth agent of the agents tab, counting from 0
@@ -165,6 +168,11 @@ object DemoDriver {
             "skip" -> dictation.skipCleanup()
             "cancel" -> dictation.cancel()
             "remove" -> dictation.removeModel()
+            "hold" -> dictation.micPressed(ComposerScope.Main)
+            "hold send" -> dictation.micMoved(DictationModel.Hold.Send)
+            "hold stop" -> dictation.micMoved(DictationModel.Hold.Stop)
+            "hold cancel" -> dictation.micMoved(DictationModel.Hold.Cancel)
+            "release" -> dictation.micReleased()
             "server" -> store.servers.firstOrNull()?.let { dictation.setTarget(VoiceTarget.Server(it.id)) }
             "device" -> dictation.setTarget(VoiceTarget.Device)
         }

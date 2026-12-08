@@ -112,6 +112,7 @@ struct ComposerView: View {
         text.scope = scope
         #endif
         text.pending = store.dictation.pending(in: scope)
+        text.struck = store.dictation.phase(in: scope) != nil && store.dictation.hold == .cancel
         return VStack(alignment: .leading, spacing: 0) {
             #if os(macOS)
             VStack(alignment: .leading, spacing: 0) {
@@ -159,6 +160,7 @@ struct ComposerView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { pressed += 1 }
         }
+        .coordinateSpace(.named(Self.space))
         .composerSurface(in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous), shadow: .md)
         .anchorPreference(key: ComposerPlace.self, value: .bounds) { ComposerPlace.Value(box: $0) }
     }
@@ -200,6 +202,8 @@ struct ComposerView: View {
     }
 
     static let radius = Radius.xxl
+    /// The composer's own space, whose top is 0, for how far a finger holding the microphone went up.
+    static let space = "composer"
 
     private func monitoringLabel(now: Double) -> String {
         guard let thread = store.selectedThread else { return "Monitoring" }
@@ -370,10 +374,11 @@ struct ComposerView: View {
     /// is their margins, so each takes clicks up to the next one and to the composer's edges.
     private func controls(_ fit: ComposerSettingsFit) -> some View {
         let dictating = store.dictation.phase(in: scope) != nil
+        let hold = dictating ? store.dictation.hold : nil
         return HStack(spacing: 0) {
             ActionButton(
-                "", picture: AnyView(TurningPlus(turned: dictating, size: .lg)), help: dictating ? "Cancel dictation" : "Attach files",
-                variant: .ghost, round: true, tint: .themeForeground, margin: Self.margin(leading: Self.edge)
+                "", picture: AnyView(DictationFirstGlyph(turned: dictating, hold: hold, plusSize: .lg)), help: dictating ? "Cancel dictation" : "Attach files",
+                variant: hold?.variant ?? .ghost, round: true, tint: hold == nil ? .themeForeground : hold?.tint, margin: Self.margin(leading: Self.edge)
             ) {
                 dictating ? store.dictation.cancel() : chooseFiles()
             }
@@ -422,6 +427,7 @@ struct ComposerSendButtons: View {
         let connecting = state == .connecting || state == .disconnected
         let off = state == .off
         let dictating = store.dictation.phase(in: scope)
+        let held = dictating == nil ? nil : store.dictation.hold
         HStack(spacing: 0) {
             if running, dictating == nil {
                 let waits = connecting && !sends
@@ -444,7 +450,7 @@ struct ComposerSendButtons: View {
                     dictating == nil ? store.send(in: scope) : store.dictation.stop(send: true)
                 }
                 .menu(dictating == nil ? menu(running: running) : [])
-                .disabled(dictating.map { $0 != .recording } ?? !store.canSend(scope))
+                .disabled(dictating.map { $0 != .recording || (held ?? .send) != .send } ?? !store.canSend(scope))
                 .accessibilityLabel("Send")
             }
         }

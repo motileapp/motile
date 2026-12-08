@@ -14,6 +14,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,13 +51,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
+import app.motile.core.ComposerScope
 import app.motile.core.DeviceEngine
 import app.motile.core.DictationModel
 import app.motile.core.DictationNeed
@@ -78,8 +86,8 @@ import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.theme.value
 import app.motile.ui.ActionButton
-import app.motile.ui.Icon
 import app.motile.ui.ButtonVariant
+import app.motile.ui.Icon
 import app.motile.ui.LocalCloseModal
 import app.motile.ui.Modal
 import app.motile.ui.SheetBar
@@ -101,6 +109,8 @@ object ComposerMicButton {
 /**
  * The microphone beside the send button. Until dictation can record it says what it needs, while what
  * it needs downloads it shows how far it is, and the first time it records it asks for the microphone.
+ * Held, it records until it is let go, and the finger's height says whether that sends, stops or drops
+ * what it heard.
  */
 @Composable
 fun ComposerMicButton() {
@@ -121,8 +131,14 @@ fun ComposerMicButton() {
             help = "Downloading dictation", variant = ButtonVariant.Ghost, round = true, margin = margin, onClick = press,
         )
     } else {
+        val held = phase != null && dictation.hold != null
+        val haptics = LocalHapticFeedback.current
+        LaunchedEffect(dictation.hold) {
+            if (phase != null && dictation.hold != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+        }
         ActionButton(
-            "", picture = { MicGlyph(stops = phase != null) },
+            "", picture = { MicGlyph(stops = phase != null && !held) },
+            modifier = Modifier.holding(dictation, scope, LocalComposerPlace.current),
             help = if (phase == null) store.shortcuts.help("Dictate", "dictation.toggle") else "Stop and write it out",
             variant = if (phase == null) ButtonVariant.Ghost else ButtonVariant.Stop,
             pending = phase == null && need == DictationNeed.Preparing, round = true, tint = Theme.colors.foreground, margin = margin,
@@ -130,6 +146,36 @@ fun ComposerMicButton() {
         ) { if (phase == null) press() else dictation.stop() }
     }
     Modal(dictation.offered == scope, onDismiss = { dictation.offered = null }) { DictationOffer() }
+}
+
+/**
+ * The press that records, held or not, and the finger's height in the composer while it is held. It
+ * takes the touch ahead of the button's own click, which stays for what presses it otherwise.
+ */
+@Composable
+private fun Modifier.holding(dictation: DictationModel, scope: ComposerScope, composer: ComposerPlace): Modifier {
+    val mine = remember { ComposerPlace() }
+    return onGloballyPositioned { mine.coordinates = it }.pointerInput(dictation, scope, composer) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            down.consume()
+            dictation.micPressed(scope)
+            try {
+                while (true) {
+                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                    change.consume()
+                    if (!change.pressed) break
+                    val box = composer.coordinates?.takeIf { it.isAttached } ?: continue
+                    val button = mine.coordinates?.takeIf { it.isAttached } ?: continue
+                    val y = box.localPositionOf(button, change.position).y / density
+                    val rowTop = box.localPositionOf(button, Offset.Zero).y / density
+                    dictation.micMoved(DictationModel.holdZone(y, rowTop))
+                }
+            } finally {
+                dictation.micReleased()
+            }
+        }
+    }
 }
 
 /** The microphone, or the square that stops what it records, each shrinking into the other. */
@@ -283,11 +329,19 @@ private fun Offer(
 
 /**
  * The button at the start of the composer's row: the way to drop a recording while it records, the
- * way to attach otherwise. Its plus turns into the cross and back.
+ * way to attach otherwise. Its plus turns into the cross and back. While the microphone is held, it
+ * says what letting go does by its colour: grey sends, blue stops and red drops what it heard.
  */
 @Composable
 fun ComposerLeadingButton(dictating: Boolean) {
     val dictation = LocalStore.current.dictation
+    val hold = dictation.hold.takeIf { dictating }
+    if (hold != null) {
+        return ActionButton(
+            "", picture = { HoldGlyph(hold) }, help = "Cancel dictation", variant = hold.variant, round = true, tint = hold.tint,
+            margin = ComposerView.margin(leading = ComposerView.edge),
+        ) { dictation.cancel() }
+    }
     val turn by animateFloatAsState(if (dictating) 45f else 0f, tween(250), label = "turn")
     val turned = Modifier.graphicsLayer {
         rotationZ = turn
@@ -300,9 +354,37 @@ fun ComposerLeadingButton(dictating: Boolean) {
     ) { dictation.cancel() }
 }
 
+/** The square that stops, or the cross that drops, on the held microphone's first button. */
+@Composable
+private fun HoldGlyph(hold: DictationModel.Hold) {
+    val cancels by animateFloatAsState(if (hold == DictationModel.Hold.Cancel) 1f else 0f, tween(WAVE_FADE), label = "cancels")
+    Box(contentAlignment = Alignment.Center) {
+        Box(Modifier.alpha(1f - cancels)) { StopMark() }
+        Icon(Symbol.X, micSymbolSize, Modifier.alpha(cancels))
+    }
+}
+
+private val DictationModel.Hold.variant: ButtonVariant
+    get() = when (this) {
+        DictationModel.Hold.Send -> ButtonVariant.Stop
+        DictationModel.Hold.Stop -> ButtonVariant.Primary
+        DictationModel.Hold.Cancel -> ButtonVariant.Danger
+    }
+
+private val DictationModel.Hold.tint: Color?
+    @Composable get() = if (this == DictationModel.Hold.Send) Theme.colors.mutedForeground else null
+
+private val DictationModel.Hold.release: String
+    get() = when (this) {
+        DictationModel.Hold.Send -> "Release to send"
+        DictationModel.Hold.Stop -> "Release to stop"
+        DictationModel.Hold.Cancel -> "Release to cancel"
+    }
+
 /**
  * What the composer's row shows between the plus and the microphone while it records: the voice as it
- * comes and how long it has gone. Once stopped, the wave stands still, dimmed, under "Transcribing".
+ * comes and how long it has gone, and while the microphone is held what letting go does. Once stopped,
+ * the wave fades out under "Transcribing".
  */
 @Composable
 fun DictationBar() {
@@ -311,13 +393,17 @@ fun DictationBar() {
     val phase = dictation.phase(LocalComposerScope.current)
     val recording = phase == DictationModel.Phase.Recording
     val working = phase != null && !recording
-    val dimmed by animateFloatAsState(if (working) Opacity.Disabled.value(LocalDark.current) else 1f, tween(250), label = "dim")
+    val dimmed by animateFloatAsState(if (working) Opacity.Disabled.value(LocalDark.current) else 1f, tween(WAVE_FADE), label = "dim")
+    val waved by animateFloatAsState(if (working) 0f else 1f, tween(WAVE_FADE), label = "wave")
     Row(
         Modifier.fillMaxWidth().height(ControlSize.Regular.height).padding(start = AFTER_CROSS, end = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
+        dictation.hold?.takeIf { recording }?.let {
+            Text(it.release, Modifier.padding(start = 6.dp), size = TextSize.Xs, color = Theme.colors.mutedForeground, maxLines = 1)
+        }
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            DictationWave(dictation.levels, Modifier.fillMaxSize().alpha(dimmed).padding(vertical = 4.dp))
+            DictationWave(dictation.levels, Modifier.fillMaxSize().alpha(waved).padding(vertical = 4.dp))
             WorkUnderWay(working, cleaning = phase == DictationModel.Phase.Cleaning) { dictation.skipCleanup() }
         }
         Box(Modifier.alpha(dimmed)) { Elapsed(dictation.startedAt, running = recording) }
@@ -327,10 +413,13 @@ fun DictationBar() {
 /** The room between the cross's light and the wave, beside the cross's own margin. */
 private val AFTER_CROSS = 1.dp
 
-/** "Transcribing" over the dimmed wave, or "Cleaning up" with the way to skip it. */
+/** How long the wave takes to fade out once it stops, before what is under way shows in its place. */
+private const val WAVE_FADE = 250
+
+/** "Transcribing" where the wave was, or "Cleaning up" with the way to skip it. */
 @Composable
 private fun WorkUnderWay(shown: Boolean, cleaning: Boolean, skip: () -> Unit) {
-    AnimatedVisibility(shown, Modifier.fillMaxSize(), enter = fadeIn(tween(250)), exit = fadeOut(tween(150))) {
+    AnimatedVisibility(shown, Modifier.fillMaxSize(), enter = fadeIn(tween(WAVE_FADE, delayMillis = WAVE_FADE)), exit = fadeOut(tween(150))) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             if (!cleaning) return@Box ShimmerText("Transcribing")
             CenteredBesideEnd(

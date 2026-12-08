@@ -30,12 +30,19 @@ final class DictationModel {
         case cleaning
     }
 
+    /// What letting go of the held microphone does, by where the finger is.
+    enum Hold: Equatable {
+        case send, stop, cancel
+    }
+
     /// The levels the wave keeps, newest last.
     static let levelCount = 240
     /// A recording stops by itself after this long, as Stop does.
     static let longest: Duration = .seconds(300)
-    /// A shortcut held this long dictates until it is let go.
+    /// A shortcut or the microphone held this long dictates until it is let go.
     static let hold: TimeInterval = 0.3
+    /// Cancelling starts at least this far above where stopping does, so a short composer still has room to stop.
+    static let fingerHeight: CGFloat = 44
     /// A pause this long after new speech writes out the whole recording again, for the composer
     /// to show what was said as it is said.
     private static let pause = 11_200
@@ -85,6 +92,8 @@ final class DictationModel {
     private(set) var stoppedAt: Date?
     /// What it heard so far, before it is written into the draft.
     private(set) var heard = ""
+    /// The microphone is held past a tap, and what letting it go does.
+    private(set) var hold: Hold?
     let microphoneTest = MicrophoneTest()
     private(set) var modelTest: ModelTest?
 
@@ -109,6 +118,10 @@ final class DictationModel {
     /// What was written out, waiting for its cleanup, which Skip inserts as it is.
     @ObservationIgnored private var raw: (text: String, send: Bool)?
     @ObservationIgnored private var shortcutDown: Date?
+    /// The held shortcut sends what it wrote out once it is let go.
+    @ObservationIgnored private var shortcutSends = false
+    /// When the microphone went down, and whether letting it go stops what was recording before.
+    @ObservationIgnored private var micDown: (at: Date, stops: Bool)?
     /// A start waits for the microphone to be allowed.
     @ObservationIgnored private var startPending = false
     /// The held shortcut was let go while the start waited, which drops it.
@@ -355,13 +368,14 @@ final class DictationModel {
         Task { @MainActor in await start(in: scope, to: target) }
     }
 
-    /// The dictation shortcut went down: starts, or stops what it started.
-    func shortcutPressed(in scope: ComposerScope) {
+    /// A dictation shortcut went down: starts, or stops what it started, and sends it with `sends`.
+    func shortcutPressed(in scope: ComposerScope, sends: Bool = false) {
         guard !busy else {
-            if phase == .recording { stop() }
+            if phase == .recording { stop(send: sends) }
             return
         }
         shortcutDown = settings.shortcutMode == .toggle ? nil : Date()
+        shortcutSends = sends
         pressed(in: scope)
     }
 
@@ -371,12 +385,62 @@ final class DictationModel {
         shortcutDown = nil
         guard settings.shortcutMode == .hold || Date().timeIntervalSince(down) >= Self.hold else { return }
         if startPending { letGoEarly = true }
-        stop()
+        stop(send: shortcutSends)
+    }
+
+    // MARK: Holding the microphone
+
+    /// The microphone went down: it records at once, and held past a tap it records until it is let go.
+    /// While it records, the press is the tap that stops it.
+    func micPressed(in scope: ComposerScope) {
+        guard phase(in: scope) == nil else {
+            micDown = phase == .recording ? (Date(), true) : nil
+            return
+        }
+        guard !busy else { return }
+        pressed(in: scope)
+        guard startPending || phase == .recording else { return }
+        let down = Date()
+        micDown = (down, false)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.hold))
+            guard let self, self.micDown?.at == down, self.phase == .recording, self.hold == nil else { return }
+            self.hold = .send
+        }
+    }
+
+    /// The finger holding the microphone moved to where letting go does `zone`. Leaving the row holds at once.
+    func micMoved(to zone: Hold) {
+        guard let down = micDown, !down.stops, phase == .recording, hold != nil || zone != .send else { return }
+        hold = zone
+    }
+
+    /// The microphone was let go: a tap goes on recording, a hold does what the finger's place says.
+    func micReleased() {
+        guard let down = micDown else { return }
+        micDown = nil
+        let held = hold
+        hold = nil
+        if down.stops { return stop() }
+        switch held {
+        case nil: break
+        case .send: stop(send: true)
+        case .stop: stop()
+        case .cancel: cancel()
+        }
+    }
+
+    /// What letting go does with the finger at `y` in the composer, whose top is 0: above the row
+    /// it stops, above the composer it drops what it heard.
+    static func holdZone(at y: CGFloat, rowTop: CGFloat) -> Hold {
+        if y < min(0, rowTop - fingerHeight) { return .cancel }
+        return y < rowTop ? .stop : .send
     }
 
     /// Stops recording and writes out what was said into the draft, then sends it with `send`.
     func stop(send: Bool = false) {
         guard phase == .recording, let scope, let engine else { return }
+        hold = nil
         let recording = recorder.stop()
         capping?.cancel()
         stoppedAt = Date()
@@ -572,6 +636,8 @@ final class DictationModel {
 
     private func finish() {
         run += 1
+        hold = nil
+        micDown = nil
         capping?.cancel()
         starting = nil
         engine = nil
