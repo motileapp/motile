@@ -647,6 +647,8 @@ struct AgentContent {
     let at: Double?
     /// The thread it works in, which the row opens. Without one the row shows what it did.
     let thread: String?
+    /// It has a thread or something it did to open.
+    let opens: Bool
     /// The other server `thread` is on, by id, and its name.
     let serverID: String?
     let server: String?
@@ -667,6 +669,7 @@ struct AgentContent {
         durationMs = (json["duration_ms"] as? NSNumber)?.intValue
         at = json.optionalDouble("at")
         thread = json.optionalString("thread")
+        opens = json.bool("opens")
         serverID = json.optionalString("server_id")
         server = json.optionalString("server")
         card = json.optionalString("card").flatMap(Card.init(rawValue:))

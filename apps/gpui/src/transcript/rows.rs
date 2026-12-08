@@ -1582,7 +1582,16 @@ fn agent_time(agent: &AgentRow) -> String {
 }
 
 /// An agent's row and a group's: the avatar, two lines of text, then the time and the chevron.
-fn agent_line_box(avatar: impl IntoElement, title: Div, line: Div, time: String, open: bool, cx: &App) -> Div {
+/// `chevron` is the way it points, or none for a row that doesn't open, which keeps its room so that
+/// the times of a card's rows line up.
+fn agent_line_box(
+    avatar: impl IntoElement,
+    title: Div,
+    line: Div,
+    time: String,
+    chevron: Option<bool>,
+    cx: &App,
+) -> Div {
     let c = colors(cx);
     let time = (!time.is_empty()).then(|| {
         let runs = vec![run(time.len(), digits_font(FontWeight::NORMAL), c.muted_stronger_foreground)];
@@ -1606,9 +1615,11 @@ fn agent_line_box(avatar: impl IntoElement, title: Div, line: Div, time: String,
         )
         .child(div().ml(px(12.)).flex_none().children(time))
         .child(
-            div().ml(px(6.)).size(px(IconSize::Xs.side())).flex_none().flex().items_center().justify_center().child(
-                icons::symbol(if open { "chevron-down" } else { "chevron-right" }, IconSize::Xs)
-                    .text_color(c.muted_stronger_foreground),
+            div().ml(px(6.)).size(px(IconSize::Xs.side())).flex_none().flex().items_center().justify_center().children(
+                chevron.map(|open| {
+                    icons::symbol(if open { "chevron-down" } else { "chevron-right" }, IconSize::Xs)
+                        .text_color(c.muted_stronger_foreground)
+                }),
             ),
         )
 }
@@ -1692,22 +1703,24 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
         .px(px(inset))
         .when(place.is_some(), |row| row.overflow_hidden())
         .children(card)
-        .child(light.render(group, cx))
-        .child(agent_line_box(avatar, title, line, agent_time(agent), false, cx))
-        .on_click(move |_, _, cx| {
-            store.update(cx, |store, cx| {
-                match (&thread, &side_chat) {
-                    (Some(thread), _) => match &server_id {
-                        Some(server_id) => store.open_thread_on(server_id, thread, cx),
-                        None => store.open_started_thread(thread, cx),
-                    },
-                    (None, Some(side_chat)) => {
-                        store.open_side_chat_as_thread(side_chat, cx);
-                        store.show_agent(item.clone(), cx);
+        .when(agent.opens, |row| row.child(light.render(group, cx)))
+        .child(agent_line_box(avatar, title, line, agent_time(agent), agent.opens.then_some(false), cx))
+        .when(agent.opens, |row| {
+            row.on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| {
+                    match (&thread, &side_chat) {
+                        (Some(thread), _) => match &server_id {
+                            Some(server_id) => store.open_thread_on(server_id, thread, cx),
+                            None => store.open_started_thread(thread, cx),
+                        },
+                        (None, Some(side_chat)) => {
+                            store.open_side_chat_as_thread(side_chat, cx);
+                            store.show_agent(item.clone(), cx);
+                        }
+                        (None, None) => store.show_agent(item.clone(), cx),
                     }
-                    (None, None) => store.show_agent(item.clone(), cx),
-                }
-                cx.notify();
+                    cx.notify();
+                })
             })
         })
         .into_any_element()
@@ -1738,7 +1751,7 @@ fn agents_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
         .group(group.clone())
         .relative()
         .child(crate::ui::highlight(group, Radius::MD, edges(2., -AGENT_BLEED, 2., -AGENT_BLEED), false, cx))
-        .child(agent_line_box(avatars, title, line, time, *open, cx))
+        .child(agent_line_box(avatars, title, line, time, Some(*open), cx))
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |view, cx| view.toggle_in_core(&row_id, cx));
         })

@@ -598,6 +598,8 @@ data class AgentContent(
     val at: Double?,
     /** The thread it works in, which the row opens. Without one the row shows what it did. */
     val thread: String?,
+    /** It has a thread or something it did to open. */
+    val opens: Boolean,
     /** Where the row is in the card of an open group. */
     val card: Card?,
     /** The name of the other server its thread is on. */
@@ -620,6 +622,7 @@ data class AgentContent(
         durationMs = json.optionalInt("duration_ms"),
         at = json.optionalDouble("at"),
         thread = json.optionalString("thread"),
+        opens = json.bool("opens"),
         card = Card.entries.firstOrNull { it.name.lowercase() == json.optionalString("card") },
         server = json.optionalString("server"),
     )

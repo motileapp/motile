@@ -347,6 +347,9 @@ pub struct AgentRow {
     /// The thread it works in, which the row opens. Without one, the row opens what it did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// It has a thread or something it did to open. A call that failed before an agent started has
+    /// neither.
+    pub opens: bool,
     /// The other server `thread` is on, by id, and its name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_id: Option<String>,
@@ -374,6 +377,7 @@ impl AgentRow {
             started_at: view.started_at,
             duration_ms: view.duration_ms,
             at,
+            opens: view.thread_id.is_some(),
             thread: view.thread_id,
             server_id: view.server_id,
             server: view.server,
@@ -1850,7 +1854,11 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             render_markdown(item, input["plan"].as_str().unwrap_or_default(), streaming)
         }
         ItemKind::Tool { call } => match agents::starting(item, call, &started.threads) {
-            Some(view) => vec![row(0, RowKind::Agent { agent: AgentRow::new(view, None) })],
+            Some(view) => {
+                let mut agent = AgentRow::new(view, None);
+                agent.opens |= call.agent.is_some();
+                vec![row(0, RowKind::Agent { agent })]
+            }
             None => {
                 let images =
                     item.media.iter().filter(|media| !media.video && !media.file).map(ToolImage::new).collect();
@@ -3100,6 +3108,16 @@ mod tests {
             (Some(Agent::Codex), "6.1-Sol · work", Some("c"))
         );
         assert_eq!((row.gateway, row.pinned), (true, true));
+    }
+
+    #[test]
+    fn an_agent_that_never_started_opens_nothing() {
+        let failed = call("s", 0, "mcp__motile__start_agent", serde_json::json!({}), ToolStatus::Failed);
+        let mut transcript = Transcript::new("");
+        transcript.load(vec![failed, agent_call("t", 1, "Review", None, ToolStatus::Succeeded)]);
+        transcript.toggle("s/agents");
+        let opens = |index: usize| agent_row(&transcript, index).opens;
+        assert_eq!((opens(1), opens(2)), (false, true));
     }
 
     #[test]
