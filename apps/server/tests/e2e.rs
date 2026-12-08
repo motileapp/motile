@@ -2472,6 +2472,39 @@ async fn a_turn_ends_while_its_background_agent_works_and_the_agent_wakes_once_i
 }
 
 #[tokio::test]
+async fn an_agent_a_message_starts_again_in_a_new_process_goes_on_under_the_call_that_started_it() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let thread_id = send(&connection, None, new_thread, "Leave an agent working").await;
+    thread_where(&mut list, |thread| !thread.running && thread.agents == 1).await;
+    connection.request(&Request::Stop { thread_id: thread_id.clone() }).await.unwrap();
+    thread_where(&mut list, |thread| thread.agents == 0).await;
+
+    send(&connection, Some(thread_id.clone()), None, "Go on with the agent").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(harness.recorded_turns().len(), 2);
+    let call = |name: &str| {
+        transcript.items.iter().find_map(|item| match &item.kind {
+            ItemKind::Tool { call } if call.name == name && item.parent.is_none() => Some(call.clone()),
+            _ => None,
+        })
+    };
+    let started = call("Agent").expect("the call that started the agent");
+    let agent = started.agent.expect("the call's agent");
+    assert_eq!((agent.status, agent.stopped), (ToolStatus::Succeeded, false));
+    assert_eq!(agent.result.as_deref(), Some("`greet.py` defines `greet(name)`, which returns a greeting."));
+    assert_eq!(call("SendMessage").expect("the message to the agent").agent, None);
+    let reads = transcript.items.iter().filter(|item| {
+        item.parent.as_deref() == Some(started.id.as_str())
+            && matches!(&item.kind, ItemKind::Tool { call } if call.name == "Read")
+    });
+    assert_eq!(reads.count(), 2, "what it did in both processes is under its call");
+}
+
+#[tokio::test]
 async fn an_agent_that_monitors_takes_messages_and_wakes_by_itself() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;
