@@ -46,7 +46,7 @@ import java.util.concurrent.Executors
  *     type <text>                       writes in the composer
  *     send                              sends what is written
  *     dictation press|start|download|dismiss|stop|send|skip|cancel|remove  presses the microphone, or what dictation offers
- *     dictation server                  sends what is dictated to the first server
+ *     dictation server|device           sends what is dictated to the first server, or this device
  *     panel diff|files|agents|media|close   opens a tab of the panel, or closes the panel
  *     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
  *     agent <n>                         opens the nth agent of the agents tab, counting from 0
@@ -166,6 +166,7 @@ object DemoDriver {
             "cancel" -> dictation.cancel()
             "remove" -> dictation.removeModel()
             "server" -> store.servers.firstOrNull()?.let { dictation.setTarget(VoiceTarget.Server(it.id)) }
+            "device" -> dictation.setTarget(VoiceTarget.Device)
         }
     }
 

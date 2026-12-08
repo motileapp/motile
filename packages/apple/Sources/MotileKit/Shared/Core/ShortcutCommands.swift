@@ -18,7 +18,7 @@ extension AppStore {
         if modelPickerOpen { context.insert("modelPickerOpen") }
         if find.shown { context.insert("findOpen") }
         if undoTakesKeys { context.insert("undoOffered") }
-        if dictation.busy { context.insert("dictating") }
+        if dictation.shown { context.insert("dictating") }
         return context
     }
 
@@ -119,7 +119,7 @@ extension AppStore {
             guard settings == nil, !showsUsage, dictation.busy || dictation.available else { return false }
             dictation.shortcutPressed(in: dictation.busy ? dictation.scope ?? typingIn : typingIn)
         case "dictation.cancel":
-            guard dictation.busy else { return false }
+            guard dictation.shown else { return false }
             dictation.cancel()
         case "composer.sendAlternate":
             guard composerThread(typingIn) != nil, composerActivity(typingIn).running, canSend(typingIn) else { return false }

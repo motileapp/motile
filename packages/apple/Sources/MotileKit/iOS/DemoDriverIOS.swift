@@ -14,7 +14,7 @@ import UserNotifications
 ///     type <text>                       writes in the composer
 ///     send                              sends what is written
 ///     dictation press|start|download|dismiss|stop|send|cancel|remove  presses the microphone, or what dictation offers
-///     dictation server                  sends what is dictated to the first server
+///     dictation server|device           sends what is dictated to the first server, or this device
 ///     panel diff|files|agents|screen|terminal|close  opens a tab of the panel, or closes the panel
 ///     panel pip                         shows the server's screen in picture in picture
 ///     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
@@ -151,6 +151,7 @@ enum DemoDriver {
             case "server":
                 guard let server = store.servers.first else { return }
                 store.setVoiceTarget(.server(server.id))
+            case "device": store.setVoiceTarget(.device)
             default: break
             }
         case "agent":

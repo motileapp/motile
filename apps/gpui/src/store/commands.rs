@@ -53,7 +53,7 @@ impl Store {
         if self.undo_takes_keys() {
             context.push("undoOffered");
         }
-        if self.dictation.busy() {
+        if self.dictation_shown() {
             context.push("dictating");
         }
         context
@@ -146,7 +146,7 @@ impl Store {
         }
         match command {
             "dictation.toggle" => return self.toggle_dictation(cx),
-            "dictation.cancel" if self.dictation.busy() => self.cancel_dictation(),
+            "dictation.cancel" if self.dictation_shown() => self.cancel_dictation(),
             "commandPalette.toggle" => return self.toggle_panel(PanelPage::Commands),
             "threadPicker.toggle" => return self.toggle_panel(PanelPage::Threads),
             "search.focus" => {

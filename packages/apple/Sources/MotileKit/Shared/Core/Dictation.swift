@@ -73,6 +73,10 @@ final class DictationModel {
     /// The composer whose microphone shows what dictation needs first.
     var offered: ComposerScope?
     private(set) var scope: ComposerScope?
+    /// The draft it writes into: the thread's or side chat's it started in, wherever the composer goes since.
+    private(set) var key: String?
+    /// The project whose dictionary it uses, and whose server cleans it up.
+    @ObservationIgnored private var project: JSON?
     private(set) var phase: Phase?
     private(set) var levels: [Float] = []
     private(set) var startedAt = Date()
@@ -303,13 +307,23 @@ final class DictationModel {
 
     var busy: Bool { phase != nil }
 
+    /// It records or writes out in the composer it started in, which still shows its draft.
+    var shown: Bool { scope.map { phase(in: $0) != nil } ?? false }
+
     func phase(in scope: ComposerScope) -> Phase? {
-        self.scope == scope ? phase : nil
+        self.scope == scope && key == store?.composerKey(scope) ? phase : nil
+    }
+
+    /// The composer of `scope` goes to another draft: what it records stops and is written into
+    /// the draft it started in.
+    func left(_ scope: ComposerScope) {
+        guard self.scope == scope, phase == .recording else { return }
+        stop()
     }
 
     /// What it heard, as it follows the draft of `scope`.
     func pending(in scope: ComposerScope) -> String {
-        guard self.scope == scope, phase != nil, !heard.isEmpty, let store else { return "" }
+        guard phase(in: scope) != nil, !heard.isEmpty, let store else { return "" }
         return Self.joining(heard, after: store.draft(scope))
     }
 
@@ -375,7 +389,7 @@ final class DictationModel {
         phase = .transcribing
         let run = run
         let starting = starting
-        let draft = store?.draft(scope) ?? ""
+        let draft = written(in: scope)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(DictationWave.longestRunOut + 0.2))
             self?.waveRanOut(after: stoppedAt)
@@ -387,8 +401,8 @@ final class DictationModel {
                 guard self.run == run else { return }
                 if !engine.polishes, !text.isEmpty {
                     raw = (text, send)
-                    if settings.cleanup && cleanupServer(in: scope) { phase = .cleaning }
-                    text = (try? await polish(text, draft: draft, in: scope)) ?? text
+                    if settings.cleanup && cleanupServer(of: project) { phase = .cleaning }
+                    text = (try? await polish(text, draft: draft)) ?? text
                     guard self.run == run, raw != nil else { return }
                     raw = nil
                 }
@@ -427,10 +441,11 @@ final class DictationModel {
 
     private func done(_ text: String, in scope: ComposerScope, send: Bool) {
         guard ranOut else { return landing = (text, scope, send) }
+        let here = phase(in: scope) != nil
         heard = ""
         insert(text, in: scope)
         finish()
-        if send { store?.send(in: scope) }
+        if send, here { store?.send(in: scope) }
         unloadLater()
     }
 
@@ -456,6 +471,8 @@ final class DictationModel {
         let run = run
         self.engine = engine
         self.scope = scope
+        key = store.composerKey(scope)
+        project = self.project(in: scope)
         startedAt = Date()
         lastLevelAt = startedAt
         stoppedAt = nil
@@ -528,11 +545,14 @@ final class DictationModel {
     /// A connected server can clean up what is dictated in `scope`: the project's, else the one
     /// the audio goes to, else any that takes dictations.
     func cleanupServer(in scope: ComposerScope?) -> Bool {
+        cleanupServer(of: scope.flatMap { project(in: $0) })
+    }
+
+    private func cleanupServer(of project: JSON?) -> Bool {
         let takes = { (id: String) in
             self.serverModels[id] != nil && self.store?.servers.first { $0.id == id }?.state == .connected
         }
-        let project = scope.flatMap { store?.composerProject($0) }.flatMap { $0.noProject ? nil : $0 }
-        guard let named = project?.serverID ?? target?.server else { return serverModels.keys.contains(where: takes) }
+        guard let named = project?.optionalString("server") ?? target?.server else { return serverModels.keys.contains(where: takes) }
         return takes(named)
     }
 
@@ -545,10 +565,10 @@ final class DictationModel {
 
     /// The dictionary, the fillers and, if on, the cleanup, done by the core, which says when the
     /// cleanup didn't work.
-    @MainActor private func polish(_ text: String, draft: String, in scope: ComposerScope) async throws -> String {
+    @MainActor private func polish(_ text: String, draft: String) async throws -> String {
         guard let store else { return text }
         var fields: JSON = ["text": text, "draft": draft]
-        if let project = project(in: scope) { fields["project"] = project }
+        if let project { fields["project"] = project }
         let value = try await store.ask("voice_polish", fields)
         if let notice = value.optionalString("notice") { store.showNotice(notice) }
         return value.string("text")
@@ -578,13 +598,23 @@ final class DictationModel {
         landing = nil
         phase = nil
         scope = nil
+        key = nil
+        project = nil
         heard = ""
+    }
+
+    /// What is written in the draft it writes into.
+    private func written(in scope: ComposerScope) -> String {
+        guard let store, let key, key != store.composerKey(scope) else { return store?.draft(scope) ?? "" }
+        return store.drafts[key] ?? ""
     }
 
     private func insert(_ text: String, in scope: ComposerScope) {
         guard let store, !text.isEmpty else { return }
-        let draft = store.draft(scope)
-        store.setDraft(draft + Self.joining(text, after: draft), in: scope)
+        let draft = written(in: scope)
+        let joined = draft + Self.joining(text, after: draft)
+        guard let key, key != store.composerKey(scope) else { return store.setDraft(joined, in: scope) }
+        store.setText(joined, for: key)
     }
 
     // MARK: Testing

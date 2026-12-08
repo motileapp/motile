@@ -462,6 +462,7 @@ final class AppStore {
     /// Always a draft or a thread; `loadPreferences` opens the first draft.
     private(set) var selection: Selection = .draft("") {
         didSet {
+            if selection != oldValue { dictation.left(.main) }
             defaults.set(draftKey, forKey: "selection")
             showSelectedThread()
             pageChanged()
@@ -2829,7 +2830,7 @@ final class AppStore {
     /// the command panel, the viewer or the branches have it.
     var escapes: (() -> Void)? {
         guard panel == nil, viewing == nil, expandedPage == nil, !showsBranches else { return nil }
-        if dictation.busy { return { [self] in dictation.cancel() } }
+        if dictation.shown { return { [self] in dictation.cancel() } }
         if settings != nil || showsUsage { return { [self] in closeRoute() } }
         if find.active { return { [self] in closeFind() } }
         if rightPanel.isMaximized { return { [self] in rightPanel.toggleMaximized() } }

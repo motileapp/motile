@@ -53,7 +53,7 @@ pub fn mic_button(
     let c = colors(cx);
     let state = store.read(cx);
     let offered = state.dictation.offered.as_ref() == Some(scope);
-    let phase = state.dictation.phase_in(scope);
+    let phase = state.dictation_phase(scope);
     let button = match (phase, state.voice_readiness()) {
         (None, Readiness::Downloading(_, model)) => ActionButton::new("dictate", "")
             .picture(context_ring(model.fraction() * 100., c.foreground, MIC_SYMBOL, c))
@@ -259,8 +259,8 @@ fn offer(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Vec<AnyEleme
 /// as it comes and how long it has gone, then "Transcribing" once it has run out.
 pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
     let c = colors(cx);
+    let transcribing = store.read(cx).dictation_phase(scope) == Some(Phase::Transcribing);
     let dictation = &store.read(cx).dictation;
-    let transcribing = dictation.phase_in(scope) == Some(Phase::Transcribing);
     let on = |run: fn(&mut Store, &mut Context<Store>)| clicked(store, run);
     let stopped = dictation.stopped_wave.clone();
     let ran_out = stopped.as_ref().and_then(|(levels, at)| {

@@ -104,6 +104,7 @@ impl Store {
         }
         self.leave_side_chat(cx);
         self.close_find(cx);
+        self.leave_dictation(&ComposerScope::Main, cx);
         if let Some(open) = self.open_thread_id.take() {
             self.keep_place(open.clone(), None, cx);
             self.send(Command::CloseThread { thread_id: open });

@@ -38,6 +38,9 @@ pub struct Dictation {
     /// The composer whose microphone shows what dictation needs first.
     pub offered: Option<ComposerScope>,
     pub scope: Option<ComposerScope>,
+    /// The draft it writes into: the thread's or side chat's it started in, wherever the composer
+    /// goes since.
+    key: Option<String>,
     pub phase: Option<Phase>,
     pub started_at: Option<Instant>,
     /// What it heard so far, before it is written into the draft.
@@ -65,10 +68,6 @@ pub struct Dictation {
 impl Dictation {
     pub fn busy(&self) -> bool {
         self.phase.is_some()
-    }
-
-    pub fn phase_in(&self, scope: &ComposerScope) -> Option<Phase> {
-        self.phase.filter(|_| self.scope.as_ref() == Some(scope))
     }
 
     /// The voice as it comes, newest last.
@@ -111,10 +110,39 @@ fn holds(held: Modifiers, shortcut: Modifiers) -> bool {
 }
 
 impl Store {
+    /// What dictation does in the composer of `scope`, while it shows the draft it started in.
+    pub fn dictation_phase(&self, scope: &ComposerScope) -> Option<Phase> {
+        let dictation = &self.dictation;
+        let here = dictation.scope.as_ref() == Some(scope)
+            && dictation.key.as_deref() == Some(self.composer_key(scope).as_str());
+        dictation.phase.filter(|_| here)
+    }
+
+    /// Dictation records or writes out in the composer it started in, which still shows its draft.
+    pub fn dictation_shown(&self) -> bool {
+        self.dictation.scope.as_ref().is_some_and(|scope| self.dictation_phase(scope).is_some())
+    }
+
+    /// The composer of `scope` went to another draft: what it records stops and is written into
+    /// the draft it started in.
+    pub fn leave_dictation(&mut self, scope: &ComposerScope, cx: &mut Context<Self>) {
+        if self.dictation.scope.as_ref() == Some(scope) && self.dictation.phase == Some(Phase::Recording) {
+            self.stop_dictation(false, cx);
+        }
+    }
+
+    /// What is written in the draft dictation writes into.
+    fn dictated_draft(&self, scope: &ComposerScope) -> String {
+        match &self.dictation.key {
+            Some(key) if *key != self.composer_key(scope) => self.drafts.get(key).cloned().unwrap_or_default(),
+            _ => self.draft(scope),
+        }
+    }
+
     /// What dictation heard, as it follows the draft of `scope`.
     pub fn dictation_pending(&self, scope: &ComposerScope) -> String {
         let dictation = &self.dictation;
-        if dictation.phase_in(scope).is_none() || dictation.heard.is_empty() {
+        if self.dictation_phase(scope).is_none() || dictation.heard.is_empty() {
             return String::new();
         }
         joining(&dictation.heard, &self.draft(scope))
@@ -130,7 +158,7 @@ impl Store {
     }
 
     /// What the core does with the finishing session: the cleanup can be skipped once it starts.
-    pub(super) fn dictation_phase(&mut self, session: &Value, phase: &str) {
+    pub(super) fn heard_dictation_phase(&mut self, session: &Value, phase: &str) {
         if self.dictation.session.as_ref() != Some(session) || self.dictation.phase != Some(Phase::Transcribing) {
             return;
         }
@@ -234,6 +262,7 @@ impl Store {
             Ok(recorder) => recorder,
             Err(error) => return self.fail(error),
         };
+        let key = self.composer_key(scope);
         let dictation = &mut self.dictation;
         dictation.serial += 1;
         dictation.recorder = Some(recorder);
@@ -241,6 +270,7 @@ impl Store {
         dictation.stopped = None;
         dictation.heard.clear();
         dictation.scope = Some(scope.clone());
+        dictation.key = Some(key);
         dictation.started_at = Some(Instant::now());
         dictation.phase = Some(Phase::Recording);
         let serial = dictation.serial;
@@ -305,7 +335,7 @@ impl Store {
             self.voice_command(json!({ "type": "voice_audio", "session": session, "pcm": dictation::pcm(&rest) }));
         }
         let serial = self.dictation.serial;
-        let finish = json!({ "type": "voice_finish", "session": session, "draft": self.draft(&scope) });
+        let finish = json!({ "type": "voice_finish", "session": session, "draft": self.dictated_draft(&scope) });
         self.voice_ask(finish, move |store, reply, cx| {
             if store.dictation.serial != serial || store.dictation.phase != Some(Phase::Transcribing) {
                 return;
@@ -331,17 +361,24 @@ impl Store {
     /// Puts what was written out into the draft once the wave has run out, and sends it with `send`.
     /// Text that couldn't be cleaned up goes in as it was heard, with a quiet word of why.
     fn land_dictation(&mut self, reply: Reply, scope: &ComposerScope, send: bool, cx: &mut Context<Self>) {
+        let here = self.dictation_phase(scope).is_some();
+        let draft = self.dictated_draft(scope);
+        let key = self.dictation.key.clone();
         self.finish_dictation();
         cx.notify();
         let reply = match reply {
             Ok(reply) => reply,
             Err(error) => return self.fail(format!("Dictation didn’t work: {error}")),
         };
-        self.insert_dictated(reply["text"].as_str().unwrap_or_default().trim(), scope);
+        let text = reply["text"].as_str().unwrap_or_default().trim();
+        match key.filter(|_| !here) {
+            Some(key) if !text.is_empty() => self.set_text(draft.clone() + &joining(text, &draft), &key),
+            _ => self.insert_dictated(text, scope),
+        }
         if let Some(notice) = reply["notice"].as_str() {
             self.show_toast(Toast::new(notice.to_string(), None), cx);
         }
-        if send {
+        if send && here {
             self.send_message(scope, false, cx);
         }
     }
@@ -350,6 +387,7 @@ impl Store {
         let dictation = &mut self.dictation;
         dictation.phase = None;
         dictation.scope = None;
+        dictation.key = None;
         dictation.started_at = None;
         dictation.heard.clear();
         dictation.cleaning = false;
