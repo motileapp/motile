@@ -39,7 +39,8 @@ const IDLE_CHECK: Duration = Duration::from_secs(2);
 /// A long transcript is sent in pieces so the client can show the first ones while the rest travel.
 const ITEMS_PER_MESSAGE: usize = 200;
 /// What a request sent again is answered with once its reply is no longer kept.
-const EXPIRED: &str = "This was sent a while ago and its answer is no longer kept. Check the thread to see whether it was done.";
+const EXPIRED: &str =
+    "This was sent a while ago and its answer is no longer kept. Check the thread to see whether it was done.";
 /// How long a request sent again waits for the one that runs with its id.
 const ONCE_WAITS: Duration = Duration::from_secs(120);
 const ONCE_POLL: Duration = Duration::from_millis(100);
@@ -202,7 +203,7 @@ impl Server {
             Request::Once { id, acked, request } => match self.reserve(caller, &id, acked, &request).await {
                 Ok(()) => (*request, Some(id)),
                 Err(reply) => {
-                    write_frame(&mut send, &reply).await?;
+                    write_frame(&mut send, &*reply).await?;
                     send.finish()?;
                     return Ok(());
                 }
@@ -627,9 +628,16 @@ impl Server {
 
 impl Server {
     /// Takes the id of a request sent once, or answers with what became of it.
-    async fn reserve(&self, caller: &Caller, id: &str, mut acked: Vec<String>, request: &Request) -> Result<(), Message> {
+    async fn reserve(
+        &self,
+        caller: &Caller,
+        id: &str,
+        mut acked: Vec<String>,
+        request: &Request,
+    ) -> Result<(), Box<Message>> {
+        let refusal = |message: String| Box::new(Message::Error { message });
         if !answers_once(request) {
-            return Err(Message::Error { message: "This request can't be sent once.".to_string() });
+            return Err(refusal("This request can't be sent once.".to_string()));
         }
         let (store, device) = (self.hub.store_arc(), caller.device.clone());
         let id = id.to_string();
@@ -645,18 +653,16 @@ impl Server {
             .await;
             let reserved = match reserved {
                 Ok(Ok(reserved)) => reserved,
-                Ok(Err(error)) => return Err(Message::Error { message: format!("The request couldn't be kept: {error}") }),
-                Err(error) => return Err(Message::Error { message: error.to_string() }),
+                Ok(Err(error)) => return Err(refusal(format!("The request couldn't be kept: {error}"))),
+                Err(error) => return Err(refusal(error.to_string())),
             };
             match reserved {
                 Reserved::New => return Ok(()),
                 Reserved::Done(Some(reply)) => {
-                    return Err(serde_json::from_str(&reply).unwrap_or(Message::Ok));
+                    return Err(Box::new(serde_json::from_str(&reply).unwrap_or(Message::Ok)));
                 }
-                Reserved::Done(None) => return Err(Message::Error { message: EXPIRED.to_string() }),
-                Reserved::Running if waited >= ONCE_WAITS => {
-                    return Err(Message::Error { message: EXPIRED.to_string() });
-                }
+                Reserved::Done(None) => return Err(refusal(EXPIRED.to_string())),
+                Reserved::Running if waited >= ONCE_WAITS => return Err(refusal(EXPIRED.to_string())),
                 Reserved::Running => {
                     tokio::time::sleep(ONCE_POLL).await;
                     waited += ONCE_POLL;

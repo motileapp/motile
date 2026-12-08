@@ -12,6 +12,7 @@ use motile_protocol::wire::{Agent, AgentInfo};
 use tokio::process::Command;
 
 use super::executable_name;
+use crate::spawn::AsyncStart;
 
 /// Clones share what is installed, so a CLI installed while the server runs reaches them all.
 #[derive(Clone)]
@@ -255,7 +256,7 @@ fn passwd_field(field: impl FnOnce(&libc::passwd) -> *const libc::c_char) -> Opt
 /// Stdout of a short-lived process, or `None` if it failed or took too long.
 async fn run(mut command: Command, timeout: Duration) -> Option<String> {
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
-    let child = command.spawn().ok()?;
+    let child = command.start().ok()?;
     let output = tokio::time::timeout(timeout, child.wait_with_output()).await.ok()?.ok()?;
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }

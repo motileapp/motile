@@ -53,6 +53,7 @@ use crate::pricing::{self, Prices};
 use crate::ricrac::Ricrac;
 use crate::screen::Screen;
 use crate::sign_in::SignIns;
+use crate::spawn::AsyncStart;
 use crate::store::{Continuation, Purpose, Session, Store, StoredProject, StoredThread, StoredWorktree, TitleSource};
 use crate::terminal::{Session as TerminalSession, Terminals};
 use crate::ui_lookups::Lookups;
@@ -4266,7 +4267,7 @@ impl Hub {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let (succeeded, said) = match tokio::time::timeout(SETUP_TIMEOUT, command.output()).await {
+        let (succeeded, said) = match tokio::time::timeout(SETUP_TIMEOUT, command.run()).await {
             Ok(Ok(output)) => {
                 let said = [output.stdout, output.stderr].concat();
                 (output.status.success(), String::from_utf8_lossy(&said).into_owned())
@@ -4722,7 +4723,7 @@ impl Hub {
                 way.tunnel.pin(&thread, account.pin.as_deref());
             }
         }
-        command.spawn().with_context(|| format!("{name} couldn't be started."))
+        command.start().with_context(|| format!("{name} couldn't be started."))
     }
 
     async fn drive(

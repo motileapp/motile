@@ -16,6 +16,7 @@ use unicode_normalization::UnicodeNormalization;
 use crate::agents::ask;
 use crate::agents::environment::Environment;
 use crate::limits::CLAUDE_ARGUMENTS;
+use crate::spawn::AsyncStart;
 
 const CLAUDE_URL: &str = "https://api.anthropic.com";
 const CLAUDE_OAUTH_BETA: &str = "oauth-2025-04-20";
@@ -106,10 +107,9 @@ async fn keychain_token(environment: &Environment, folder: Option<&str>) -> Opti
         true => user,
         false => "claude-code-user",
     };
-    let found = tokio::process::Command::new("security")
-        .args(["find-generic-password", "-a", user, "-w", "-s", &keychain_service(folder)])
-        .output();
-    let found = tokio::time::timeout(Duration::from_secs(5), found).await.ok()?.ok()?;
+    let mut command = tokio::process::Command::new("security");
+    command.args(["find-generic-password", "-a", user, "-w", "-s", &keychain_service(folder)]);
+    let found = tokio::time::timeout(Duration::from_secs(5), command.run()).await.ok()?.ok()?;
     let text = String::from_utf8(found.stdout).ok().filter(|_| found.status.success())?;
     let text = text.trim();
     let kept = serde_json::from_str(text).ok().or_else(|| serde_json::from_slice(&hex::decode(text).ok()?).ok())?;

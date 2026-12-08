@@ -26,6 +26,7 @@ use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
 
+use crate::spawn::AsyncStart;
 use grid::{HISTORY_SLACK, History, Viewer};
 
 /// How often a client is sent the screen at most.
@@ -220,7 +221,7 @@ impl Session {
                 Ok(())
             });
         }
-        let mut child = command.spawn()?;
+        let mut child = command.start()?;
         let shell_id = child.id().unwrap_or_default() as i32;
 
         set_nonblocking(&controller)?;

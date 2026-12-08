@@ -13,6 +13,7 @@ use tokio::process::Command;
 
 use crate::agents::environment::Environment;
 use crate::agents::{ModelUsage, claude};
+use crate::spawn::AsyncStart;
 
 const TIMEOUT: Duration = Duration::from_secs(180);
 const CLAUDE_MODEL: &str = "claude-haiku-4-5";
@@ -138,7 +139,7 @@ async fn run(mut command: Command, environment: &Environment, cwd: &Path, prompt
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = command.spawn()?;
+    let mut child = command.start()?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(prompt.as_bytes()).await?;
     }

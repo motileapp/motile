@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::spawn::AsyncStart;
 use anyhow::{Context, bail};
 use motile_protocol::wire::{ComputerUse as ComputerUseInfo, ComputerUseState};
 use tokio::io::AsyncReadExt;
@@ -240,7 +241,7 @@ impl ComputerUse {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut driver = driver.spawn().context("The computer use driver couldn't be started.")?;
+        let mut driver = driver.start().context("The computer use driver couldn't be started.")?;
         if let Some(pid) = driver.id() {
             remember_driver(&self.folder, pid, &program);
         }
@@ -497,6 +498,7 @@ pub fn note(access: &DriverAccess) -> String {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
 

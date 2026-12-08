@@ -14,7 +14,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use crate::agents::ModelUsage;
 
 mod requests;
-pub use requests::Reserved;
+pub use requests::{RecordedRun, Reserved};
 
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),

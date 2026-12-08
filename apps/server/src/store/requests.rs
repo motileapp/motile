@@ -9,6 +9,15 @@ pub const REPLY_KEPT_SECS: f64 = 7.0 * 24.0 * 3600.0;
 /// How long an id is known at all. Longer than a sender sends one again.
 pub const ID_KEPT_SECS: f64 = 14.0 * 24.0 * 3600.0;
 
+/// A process the server started: the marker it carries, its thread, and its process group once it
+/// started.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecordedRun {
+    pub id: String,
+    pub thread_id: Option<String>,
+    pub process_group: Option<i32>,
+}
+
 /// What is known of a request by its id.
 #[derive(Debug, PartialEq)]
 pub enum Reserved {
@@ -58,7 +67,8 @@ impl Store {
     /// Drops the replies the sender has.
     pub fn acknowledge_requests(&self, sender: &str, ids: &[String]) -> rusqlite::Result<()> {
         let connection = self.connection();
-        let mut statement = connection.prepare_cached("UPDATE requests SET reply = NULL WHERE sender = ?1 AND id = ?2")?;
+        let mut statement =
+            connection.prepare_cached("UPDATE requests SET reply = NULL WHERE sender = ?1 AND id = ?2")?;
         for id in ids {
             statement.execute(params![sender, id])?;
         }
@@ -99,11 +109,13 @@ impl Store {
         Ok(())
     }
 
-    /// The processes started and not known to have ended: marker, thread and process group.
-    pub fn runs(&self) -> rusqlite::Result<Vec<(String, Option<String>, Option<i32>)>> {
+    /// The processes started and not known to have ended.
+    pub fn runs(&self) -> rusqlite::Result<Vec<RecordedRun>> {
         let connection = self.connection();
         let mut statement = connection.prepare("SELECT id, thread_id, process_group FROM runs")?;
-        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        let rows = statement.query_map([], |row| {
+            Ok(RecordedRun { id: row.get(0)?, thread_id: row.get(1)?, process_group: row.get(2)? })
+        })?;
         rows.collect()
     }
 
@@ -129,7 +141,10 @@ mod tests {
         assert_eq!(store.reserve_request("device", "a", 100.0).unwrap(), Reserved::New);
         assert_eq!(store.reserve_request("device", "a", 101.0).unwrap(), Reserved::Running);
         store.finish_request("device", "a", "{\"type\":\"ok\"}").unwrap();
-        assert_eq!(store.reserve_request("device", "a", 102.0).unwrap(), Reserved::Done(Some("{\"type\":\"ok\"}".into())));
+        assert_eq!(
+            store.reserve_request("device", "a", 102.0).unwrap(),
+            Reserved::Done(Some("{\"type\":\"ok\"}".into()))
+        );
         assert_eq!(store.reserve_request("other", "a", 102.0).unwrap(), Reserved::New, "ids are each sender's own");
     }
 

@@ -1,3 +1,4 @@
+#![allow(clippy::disallowed_methods)]
 //! The server and a client's connection talking over real iroh connections on this machine, with
 //! `scripts/fake-agent` standing in for Claude Code and Codex.
 

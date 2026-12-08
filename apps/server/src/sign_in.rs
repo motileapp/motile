@@ -14,6 +14,7 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::agents::environment::Environment;
+use crate::spawn::AsyncStart;
 
 const LINK_WITHIN: Duration = Duration::from_secs(30);
 const KEPT_WITHIN: Duration = Duration::from_secs(60);
@@ -76,7 +77,7 @@ impl SignIns {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
-            .spawn()?;
+            .start()?;
         let stdin = child.stdin.take().context("no stdin")?;
         let (lines, mut said) = mpsc::unbounded_channel();
         forward(child.stdout.take().context("no stdout")?, lines.clone());

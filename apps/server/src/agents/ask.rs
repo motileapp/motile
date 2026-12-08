@@ -13,6 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 
 use super::environment::Environment;
+use crate::spawn::AsyncStart;
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 
@@ -100,7 +101,7 @@ impl Acp {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true)
-            .spawn()?;
+            .start()?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no stdout"))?;
         let mut acp = Self { _child: child, stdin, lines: BufReader::new(stdout).lines(), asked: 0 };
@@ -151,7 +152,7 @@ async fn converse(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        .spawn()?;
+        .start()?;
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
     let stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no stdout"))?;
     let input: String = requests.iter().map(|request| format!("{request}\n")).collect();

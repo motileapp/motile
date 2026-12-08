@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use crate::spawn::AsyncStart;
 use anyhow::{Context, bail};
 use tokio::io::AsyncWriteExt;
 
@@ -82,7 +83,7 @@ pub async fn install_latest(
             .arg(&archive_path)
             .arg("-C")
             .arg(&folder)
-            .status()
+            .run_status()
             .await
             .context("tar isn't available on this machine.")?;
         if !unpacked.success() {
@@ -139,7 +140,7 @@ async fn replace(program: &Path, new_program: &Path) -> anyhow::Result<()> {
         .arg(new_program)
         .arg(program)
         .stderr(std::process::Stdio::null())
-        .status()
+        .run_status()
         .await;
     if !moved.is_ok_and(|status| status.success()) {
         bail!(
@@ -178,6 +179,7 @@ pub fn restart(program: &Path) -> ! {
 }
 
 #[cfg(test)]
+#[allow(clippy::disallowed_methods)]
 mod tests {
     use tokio::io::AsyncReadExt;
 

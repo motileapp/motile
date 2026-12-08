@@ -16,6 +16,7 @@ use tokio::process::{ChildStdout, Command};
 use tokio::sync::Mutex;
 
 use crate::agents::environment::Environment;
+use crate::spawn::AsyncStart;
 
 const QUICK: Duration = Duration::from_secs(30);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -716,7 +717,7 @@ pub async fn patch_of(
     let arguments: Vec<&str> = options.into_iter().chain(paths.iter().copied()).collect();
     let mut diff = command("git", folder, environment, &arguments);
     diff.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
-    let mut child = diff.spawn().context("Git isn't installed on your server.")?;
+    let mut child = diff.start().context("Git isn't installed on your server.")?;
     let mut stdout = child.stdout.take().context("Git's answer can't be read.")?;
     let mut patch = Vec::new();
     let mut start = (&mut stdout).take(MAX_PATCH_BYTES as u64 + 1);
@@ -747,7 +748,7 @@ pub async fn read_blob(folder: &str, environment: &Environment, blob: &str) -> a
     let size = size.and_then(|size| size.trim().parse().ok()).context("Git on your server doesn't have that file.")?;
     let mut read = command("git", folder, environment, &["cat-file", "blob", blob]);
     read.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let mut child = read.spawn().context("Git isn't installed on your server.")?;
+    let mut child = read.start().context("Git isn't installed on your server.")?;
     let bytes = child.stdout.take().context("Git's answer can't be read.")?;
     Ok((size, bytes))
 }
@@ -1244,7 +1245,7 @@ pub(crate) async fn run(mut command: Command, input: Option<&str>, timeout: Dura
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = command.spawn().with_context(|| match program.as_str() {
+    let mut child = command.start().with_context(|| match program.as_str() {
         "gh" => "GitHub's gh isn't installed on your server.".to_string(),
         _ => "Git isn't installed on your server.".to_string(),
     })?;
