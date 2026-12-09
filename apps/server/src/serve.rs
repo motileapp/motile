@@ -489,6 +489,7 @@ impl Server {
             }
             Request::SetAllServers { settings } => hub.set_all_servers(settings).map(|_| Message::Ok),
             Request::SetServerMap { map } => hub.set_server_map(map).map(|_| Message::Ok),
+            Request::SetPreferences { preferences } => hub.set_preferences(preferences).map(|_| Message::Ok),
             Request::QueueUpdate { server, version } => hub.queue_update(&server, &version).map(|_| Message::Ok),
             Request::CancelQueuedUpdate { server } => hub.cancel_queued_update(&server).map(|_| Message::Ok),
             Request::RefreshAccess => {

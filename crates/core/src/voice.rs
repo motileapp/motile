@@ -4,7 +4,7 @@
 
 pub mod polish;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -13,6 +13,7 @@ use motile_protocol::voice::{Provider, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{Message, Request};
 use motile_voice::{Models, Options, audio, catalog};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
 
@@ -128,7 +129,34 @@ impl Settings {
     pub fn language(&self) -> Option<String> {
         Some(self.language.clone()).filter(|language| language != "auto")
     }
+
+    /// The settings alike on every device, as preferences by name.
+    pub fn shared(&self) -> Vec<(String, Value)> {
+        let Ok(Value::Object(all)) = serde_json::to_value(self) else { return Vec::new() };
+        SHARED.iter().filter_map(|field| Some((format!("voice.{field}"), all.get(*field)?.clone()))).collect()
+    }
+
+    /// Takes the account's values of the settings alike on every device. Whether any changed.
+    pub fn take_shared(&mut self, account: &BTreeMap<String, Value>) -> bool {
+        let Ok(Value::Object(mut all)) = serde_json::to_value(&*self) else { return false };
+        for field in SHARED {
+            if let Some(value) = account.get(&format!("voice.{field}")) {
+                all.insert(field.to_string(), value.clone());
+            }
+        }
+        let Ok(taken) = serde_json::from_value::<Settings>(Value::Object(all)) else { return false };
+        if taken == *self {
+            return false;
+        }
+        *self = taken;
+        true
+    }
 }
+
+/// The settings alike on every device; who writes out what is said, how the shortcut records and
+/// the microphones are this device's.
+const SHARED: [&str; 7] =
+    ["language", "translate", "skip_silence", "remove_fillers", "cleanup", "correction_cue", "words"];
 
 /// The models of this device: Whisper for whisper.cpp, or on Apple's systems the WhisperKit model
 /// the client runs itself. Windows on ARM runs none.
@@ -357,6 +385,23 @@ pub async fn clean_up(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_takes_the_accounts_shared_settings_and_keeps_its_own() {
+        let mut settings = Settings { microphones: vec!["usb".into()], ..Settings::default() };
+        let account = BTreeMap::from([
+            ("voice.language".to_string(), serde_json::json!("tr")),
+            ("voice.microphones".to_string(), serde_json::json!(["other"])),
+            ("voice.words".to_string(), serde_json::json!([{"term": "Motile", "aliases": []}])),
+        ]);
+        assert!(settings.take_shared(&account));
+        assert_eq!(settings.language, "tr");
+        assert_eq!(settings.words.len(), 1);
+        assert_eq!(settings.microphones, ["usb"], "the microphones are this device's");
+        assert!(!settings.take_shared(&account));
+        let names: Vec<String> = settings.shared().into_iter().map(|(name, _)| name).collect();
+        assert!(names.contains(&"voice.words".to_string()) && !names.contains(&"voice.microphones".to_string()));
+    }
 
     #[test]
     fn a_change_keeps_what_it_leaves_out() {

@@ -1,6 +1,6 @@
 //! What a client says to the core and what the core tells it, as JSON.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use motile_protocol::alerts::Alert;
@@ -633,6 +633,19 @@ pub enum Command {
     SetServerLinks {
         links: Vec<ServerLink>,
     },
+    /// Lists the servers in this order, by id, on every device: the `servers.order` preference.
+    SetServerOrder {
+        servers: Vec<String>,
+    },
+    /// Sets preferences, by name, on every device. Kept here until a server takes them.
+    SetPreferences {
+        preferences: BTreeMap<String, Value>,
+    },
+    /// This device's values from before preferences were kept on the servers, which count only
+    /// while no device has set one since. Each name is taken once.
+    SeedPreferences {
+        preferences: BTreeMap<String, Value>,
+    },
     /// Keeps where the servers sit on the links canvas, on every server.
     SetServerMap {
         map: ServerMap,
@@ -834,10 +847,6 @@ pub enum Command {
         allow: bool,
     },
     /// Opens or closes a group of tool calls or a turn's fold.
-    /// Leaves out of every transcript the rows that say what each turn changed, or shows them again.
-    HideChanges {
-        hidden: bool,
-    },
     ToggleRow {
         thread_id: String,
         row_id: String,
@@ -1156,6 +1165,11 @@ pub enum Event {
     Restored,
     Servers {
         servers: Vec<ServerView>,
+    },
+    /// The account's preferences by name, the newest of each: before `Restored`, and whenever they
+    /// change.
+    Preferences {
+        preferences: BTreeMap<String, Value>,
     },
     /// The account's backup, which follows `Servers`.
     Backup {

@@ -17,7 +17,6 @@ import app.motile.core.LinksCanvas
 import app.motile.core.LinksFrame
 import app.motile.core.json
 import app.motile.core.PanelPage
-import app.motile.core.Preferences
 import app.motile.core.Selection
 import app.motile.core.SettingsEntry
 import app.motile.core.SettingsSection
@@ -470,7 +469,7 @@ object DemoDriver {
                 }
                 Pushes.later { Pushes.received(Platform.context, data) }
             }
-            "steers" -> Preferences.set(AppStore.STEERS_KEY, rest == "on")
+            "steers" -> store.changeSteers(rest == "on")
             "drop" -> store.dropTargeted = rest == "on"
         }
     }

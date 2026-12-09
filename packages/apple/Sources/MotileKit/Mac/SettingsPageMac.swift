@@ -6,8 +6,6 @@ struct SettingsPage: View {
     @Environment(AppStore.self) private var store
     let section: SettingsSection
     @AppStorage("appearance") private var appearance = Appearance.system
-    @AppStorage(AppStore.steersKey) private var steers = AppStore.steersByDefault
-    @AppStorage(AppStore.managesNewThreadsKey) private var managesNewThreads = false
     @State private var setupProject: Project?
     @State private var wordsProject: Project?
     @State private var editedAccount: EditedAccount?
@@ -116,11 +114,11 @@ struct SettingsPage: View {
             SettingsRow {
                 SettingsLabel(
                     "Sent while the agent works",
-                    description: AppStore.steersDescription(steers))
+                    description: AppStore.steersDescription(store.steers))
             } trailing: {
-                ActionMenu(steers ? "Steer" : "Queue", variant: .outline, size: .large) {
-                    Button("Queue") { steers = false }
-                    Button("Steer") { steers = true }
+                ActionMenu(store.steers ? "Steer" : "Queue", variant: .outline, size: .large) {
+                    Button("Queue") { store.steers = false }
+                    Button("Steer") { store.steers = true }
                 }
             }
         }
@@ -137,7 +135,7 @@ struct SettingsPage: View {
             SettingsRow(control: Switch.height) {
                 SettingsLabel("Manage new threads automatically", description: managesNewThreadsDescription)
             } trailing: {
-                Switch(isOn: $managesNewThreads)
+                Switch(isOn: Bindable(store).managesNewThreads)
             }
         }
 

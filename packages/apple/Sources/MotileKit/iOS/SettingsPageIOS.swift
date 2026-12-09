@@ -84,8 +84,6 @@ struct SettingsPage: View {
     @Environment(PushNotifications.self) private var push
     let section: SettingsSection
     @AppStorage("appearance") private var appearance = Appearance.system
-    @AppStorage(AppStore.steersKey) private var steers = AppStore.steersByDefault
-    @AppStorage(AppStore.managesNewThreadsKey) private var managesNewThreads = false
     @State private var editedAccount: EditedAccount?
     @State private var removal: Removal?
     @State private var projectQuery = ""
@@ -147,14 +145,14 @@ struct SettingsPage: View {
         .id("appearance")
 
         Section {
-            Picker("Sent while the agent works", selection: $steers) {
+            Picker("Sent while the agent works", selection: Bindable(store).steers) {
                 Text("Queue").tag(false)
                 Text("Steer").tag(true)
             }
         } header: {
             Text("Messages")
         } footer: {
-            Text(AppStore.steersDescription(steers))
+            Text(AppStore.steersDescription(store.steers))
                 .foregroundStyle(Color.themeMutedForeground)
         }
         .id("messages")
@@ -170,7 +168,7 @@ struct SettingsPage: View {
         .id("working-shelf")
 
         Section {
-            Toggle("Manage new threads automatically", isOn: $managesNewThreads)
+            Toggle("Manage new threads automatically", isOn: Bindable(store).managesNewThreads)
         } header: {
             Text("Provider Limits")
         } footer: {

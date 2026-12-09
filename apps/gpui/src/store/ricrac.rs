@@ -16,9 +16,9 @@ use serde_json::Value;
 use super::Store;
 use super::integrations::Integration;
 use super::linear::query_items;
+use super::preferences::{self, Preferences};
 use super::pull_requests::{Text, read_text};
 use crate::panel::state::{Loaded, PanelTab, PanelTarget};
-use crate::prefs::Prefs;
 
 /// The issues of one status, as the core groups them.
 #[derive(Deserialize, Clone, Debug)]
@@ -113,22 +113,19 @@ pub fn priority_symbol(priority: u8) -> &'static str {
 /// The workspace and team the Ricrac tab lists for a project.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 struct RicracPick {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<String>,
 }
 
 /// How the Ricrac tab lists issues, the same in every project.
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize)]
 pub struct RicracFilter {
-    #[serde(default = "yes")]
     pub mine: bool,
     /// The kinds of status listed, by name, or none for all of them.
-    #[serde(default = "default_states")]
     pub states: Vec<String>,
     /// The statuses folded up, by id.
-    #[serde(default)]
     pub folded: HashSet<String>,
 }
 
@@ -141,17 +138,19 @@ pub struct RicracChoice {
     pub states: Vec<String>,
 }
 
-fn yes() -> bool {
-    true
-}
-
 fn default_states() -> Vec<String> {
     vec!["unstarted".into(), "started".into()]
 }
 
-impl Default for RicracFilter {
-    fn default() -> Self {
-        Self { mine: true, states: default_states(), folded: HashSet::new() }
+impl RicracFilter {
+    /// The filter as the account keeps it, with each field it lacks as it is by default.
+    fn read(preferences: &Preferences) -> Self {
+        let name = preferences::RICRAC_FILTER;
+        Self {
+            mine: preferences.entry(name, "mine").unwrap_or(true),
+            states: preferences.entry(name, "states").unwrap_or_else(default_states),
+            folded: preferences.entry(name, "folded").unwrap_or_default(),
+        }
     }
 }
 
@@ -185,11 +184,6 @@ pub struct Ricrac {
     /// read as `read:` and their id, `issues` while the list is read and `create` while one is
     /// filed.
     pub working: HashSet<String>,
-    /// By project.
-    picks: HashMap<String, RicracPick>,
-    /// What was picked last, which a project that has none of its own starts from.
-    last_pick: Option<RicracPick>,
-    pub filter: RicracFilter,
     /// What the tab searches for, by project, while the app runs.
     pub searches: HashMap<String, String>,
     /// What the tab lists now.
@@ -198,15 +192,6 @@ pub struct Ricrac {
 }
 
 impl Ricrac {
-    pub fn kept(prefs: &Prefs) -> Self {
-        Self {
-            picks: prefs.get("ricrac.choices").unwrap_or_default(),
-            last_pick: prefs.get("ricrac.last"),
-            filter: prefs.get("ricrac.filter").unwrap_or_default(),
-            ..Self::default()
-        }
-    }
-
     pub fn connected(&self, server_id: &str) -> &[RicracConnection] {
         self.connections.get(server_id).map(Vec::as_slice).unwrap_or_default()
     }
@@ -253,15 +238,18 @@ impl Store {
 
     pub fn ricrac_choice(&self, target: &PanelTarget) -> RicracChoice {
         let pick = self.ricrac_picked(target);
-        let filter = &self.ricrac.filter;
-        RicracChoice { workspace: pick.workspace, team: pick.team, mine: filter.mine, states: filter.states.clone() }
+        let filter = self.ricrac_filter();
+        RicracChoice { workspace: pick.workspace, team: pick.team, mine: filter.mine, states: filter.states }
     }
 
     /// What was picked for the project last, or else for any project, in a workspace the server
     /// is still connected to.
     fn ricrac_picked(&self, target: &PanelTarget) -> RicracPick {
         let connected = self.ricrac.connected(&target.server_id);
-        let kept = [self.ricrac.picks.get(&target.project_id), self.ricrac.last_pick.as_ref()];
+        let kept: [Option<RicracPick>; 2] = [
+            self.preferences.entry(preferences::RICRAC_CHOICES, &target.project_id),
+            self.preferences.get(preferences::RICRAC_LAST),
+        ];
         let still = kept
             .into_iter()
             .flatten()
@@ -269,20 +257,26 @@ impl Store {
         let Some(pick) = still else {
             return RicracPick { workspace: connected.first().map(|connection| connection.id.clone()), team: None };
         };
-        pick.clone()
+        pick
     }
 
     pub fn ricrac_pick(&mut self, target: &PanelTarget, workspace: Option<String>, team: Option<String>) {
         let pick = RicracPick { workspace, team };
-        self.ricrac.picks.insert(target.project_id.clone(), pick.clone());
-        self.ricrac.last_pick = Some(pick.clone());
-        self.prefs.set("ricrac.choices", self.ricrac.picks.clone());
-        self.prefs.set("ricrac.last", pick);
+        let mut choices = self.preferences.object(preferences::RICRAC_CHOICES);
+        choices.insert(target.project_id.clone(), serde_json::json!(pick));
+        self.set_preference(preferences::RICRAC_CHOICES, choices);
+        self.set_preference(preferences::RICRAC_LAST, pick);
+    }
+
+    /// How the tab lists issues, the same in every project.
+    pub fn ricrac_filter(&self) -> RicracFilter {
+        RicracFilter::read(&self.preferences)
     }
 
     pub fn ricrac_change_filter(&mut self, change: impl FnOnce(&mut RicracFilter)) {
-        change(&mut self.ricrac.filter);
-        self.prefs.set("ricrac.filter", self.ricrac.filter.clone());
+        let mut filter = self.ricrac_filter();
+        change(&mut filter);
+        self.set_preference(preferences::RICRAC_FILTER, filter);
     }
 
     pub fn ricrac_fold(&mut self, state: &str) {

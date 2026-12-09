@@ -5,8 +5,8 @@ use motile_core::all_servers::AllServersView;
 use motile_core::api::Command;
 use motile_protocol::wire::{AgentAccount, Bucket, ContinueSettings, PullRequestSettings, Request};
 
-use super::Store;
 use super::shortcuts::Shortcuts;
+use super::{Store, preferences};
 use crate::models::{Server, agent_name};
 
 /// A page of the settings, listed in the settings' sidebar.
@@ -96,9 +96,6 @@ pub struct SettingsEntry {
 
 /// The title of the switches of the alerts the user wants.
 pub const ALERT_CHOICES: &str = "Alert me when an agent";
-
-const WORKING_SHELF: &str = "sidebar.workingShelf";
-const TURN_CHANGES: &str = "transcript.turnChanges";
 
 const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
@@ -317,33 +314,31 @@ impl Store {
     }
 
     /// Whether a new draft starts on the account of its agent that has used the least of its
-    /// limits, kept on this device.
+    /// limits.
     pub fn manages_new_threads(&self) -> bool {
-        self.prefs.bool("manageNewThreads")
+        self.preferences.bool_or(preferences::MANAGE_NEW_THREADS, false)
     }
 
     pub fn set_manages_new_threads(&mut self, on: bool) {
-        self.prefs.set("manageNewThreads", on);
+        self.set_preference(preferences::MANAGE_NEW_THREADS, on);
     }
 
     /// Whether working threads have a shelf of their own, or stay among the active ones.
     pub fn working_shelf(&self) -> bool {
-        self.prefs.get(WORKING_SHELF).unwrap_or(true)
+        self.preferences.bool_or(preferences::WORKING_SHELF, true)
     }
 
     pub fn set_working_shelf(&mut self, on: bool) {
-        self.prefs.set(WORKING_SHELF, on);
-        self.set_threads(self.threads.clone());
+        self.set_preference(preferences::WORKING_SHELF, on);
     }
 
-    /// Whether a finished turn ends with the files it changed.
+    /// Whether a finished turn ends with the files it changed, which the core sees to.
     pub fn shows_turn_changes(&self) -> bool {
-        self.prefs.get(TURN_CHANGES).unwrap_or(true)
+        self.preferences.bool_or(preferences::TURN_CHANGES, true)
     }
 
     pub fn set_shows_turn_changes(&mut self, on: bool) {
-        self.prefs.set(TURN_CHANGES, on);
-        self.send(Command::HideChanges { hidden: !on });
+        self.set_preference(preferences::TURN_CHANGES, on);
     }
 
     /// What the server does with pull requests by itself.

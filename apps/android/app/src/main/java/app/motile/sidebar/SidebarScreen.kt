@@ -49,8 +49,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
@@ -733,25 +735,44 @@ private fun ServerErrors(servers: List<Server>) {
     }
 }
 
-/** A line for each server, under the line of them all. A long list scrolls, and rests between two lines. */
+/** A line for each server, under the line of them all. A long list scrolls, and rests between two lines. A hold lifts a line to move it. */
 @Composable
 private fun ServerLines(store: AppStore) {
     val servers = store.servers
     val state = rememberLazyListState()
+    val reorder = rememberReorder(state)
+    val haptics = LocalHapticFeedback.current
+    ReorderScrolling(reorder, state)
+    val shown = reorder.arranged(servers) { it.id }
     LazyColumn(
         Modifier.fillMaxWidth().height(lineHeight * minOf(servers.size, MOST_SERVERS_SHOWN)).fadesHiddenEdges(state),
         state = state,
         flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start),
+        userScrollEnabled = reorder.key == null,
     ) {
-        items(servers, key = { it.id }) { server -> ServerStatsLine(store, server) }
+        items(shown, key = { it.id }) { server ->
+            Box(Modifier.placed(this, reorder, server.id, fades = false)) {
+                ServerStatsLine(
+                    store, server, reorder.lift(server.id),
+                    Modifier.reorders(
+                        servers.size > 1, server.id, reorder,
+                        keys = { shown.map { it.id } },
+                        movable = { servers.map { it.id }.toSet() },
+                        openMenu = {}, closeMenu = {},
+                        put = { index -> store.moveServer(server, index) },
+                        lift = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                    ),
+                )
+            }
+        }
     }
 }
 
-/** A server's line, which opens the sheet of what its machine does. */
+/** A server's line, which opens the sheet of what its machine does. `moves` lifts it to move it, inside the press. */
 @Composable
-private fun ServerStatsLine(store: AppStore, server: Server) {
-    HighlightButton(onClick = { store.statsServerID = server.id }, radius = 0.dp, lit = store.statsServerID == server.id) {
-        ServerLine(server, Modifier.fillMaxWidth().height(lineHeight).padding(start = sidebarEdge, end = sidebarEdge - serverButtonOutset))
+private fun ServerStatsLine(store: AppStore, server: Server, lift: Lift? = null, moves: Modifier = Modifier) {
+    HighlightButton(onClick = { store.statsServerID = server.id }, radius = 0.dp, lit = store.statsServerID == server.id, lift = lift) {
+        ServerLine(server, moves.fillMaxWidth().height(lineHeight).padding(start = sidebarEdge, end = sidebarEdge - serverButtonOutset))
     }
 }
 

@@ -26,11 +26,11 @@ use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, CONTINUE_PROMPT, Change,
     CheckStatus, ClientForm, ClientInfo, ClientKind, ComputerUse, ComputerUseState, CopiedThread, DialogKind,
     DiffScope, EngagedRecord, EventKind, FileKind, GitAction, GitHubState, GitStage, GitStatus, Interruption, Item,
-    ItemKind, LimitWindow, LineComment, MergeMethod, Mergeable, Message, NewThread, NewWorktree, Project,
-    PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind, Request,
-    RestartWhen, ReviewVerdict, RunFilter, RunState, ServerInfo, ServerReason, ServerUpdate, Side, Skill, SkillMention,
-    SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter,
-    TurnSummary, UsageBucket, Variable, WorkflowRunAction, WorktreeCleanup, WriterPurpose,
+    ItemKind, LimitWindow, LineComment, MergeMethod, Mergeable, Message, NewThread, NewWorktree, Preference,
+    Preferences, Project, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued,
+    ReactionKind, Request, RestartWhen, ReviewVerdict, RunFilter, RunState, ServerInfo, ServerReason, ServerUpdate,
+    Side, Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, TurnChanges,
+    TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable, WorkflowRunAction, WorktreeCleanup, WriterPurpose,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -6417,6 +6417,43 @@ async fn a_server_keeps_the_newest_copy_of_what_every_server_has_on() {
     drop(list);
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     assert_eq!(all_servers_kept(&mut list).await, all(9.0), "an older copy is ignored");
+}
+
+async fn preferences_kept(list: &mut Follow) -> Preferences {
+    loop {
+        if let Message::Server { server } | Message::Welcome { server, .. } = next(list).await {
+            return server.preferences.expect("every server keeps a copy");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_server_keeps_the_newest_of_each_preference() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let set = |name: &str, value: serde_json::Value, changed_at| {
+        Preferences::from([(name.to_string(), Preference { value, changed_at })])
+    };
+    assert_eq!(preferences_kept(&mut list).await, Preferences::new());
+
+    let steers = set("send.steers", json!(false), 9.0);
+    assert_eq!(
+        connection.request(&Request::SetPreferences { preferences: steers.clone() }).await.unwrap(),
+        Message::Ok
+    );
+    assert_eq!(preferences_kept(&mut list).await, steers);
+    let older = Preferences::from_iter(set("send.steers", json!(true), 5.0).into_iter().chain(set(
+        "sidebar.workingShelf",
+        json!(true),
+        3.0,
+    )));
+    assert_eq!(connection.request(&Request::SetPreferences { preferences: older }).await.unwrap(), Message::Ok);
+    drop(list);
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let kept = preferences_kept(&mut list).await;
+    assert_eq!(kept["send.steers"].value, json!(false), "an older copy of one is ignored");
+    assert_eq!(kept["sidebar.workingShelf"].value, json!(true), "one it didn't have is kept");
 }
 
 #[tokio::test]

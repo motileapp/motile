@@ -138,7 +138,11 @@ class LinearPage(json: JSON) {
 
 /** The workspace and team the Linear tab lists for a project. */
 data class LinearPick(val workspace: String? = null, val team: String? = null) {
-    val json: Map<String, Any?> get() = mapOf("workspace" to workspace, "team" to team)
+    val json: Map<String, String>
+        get() = buildMap {
+            workspace?.let { put("workspace", it) }
+            team?.let { put("team", it) }
+        }
 
     companion object {
         fun of(json: JSON) = LinearPick(json.optionalString("workspace"), json.optionalString("team"))
@@ -156,12 +160,25 @@ data class LinearFilter(
     val json: Map<String, Any?> get() = mapOf("mine" to mine, "states" to states, "folded" to folded.toList())
 
     companion object {
-        fun of(json: JSON) = LinearFilter(json.bool("mine"), json.strings("states"), json.strings("folded").toSet())
+        /** Each field the JSON lacks, or has of another type, as by default. */
+        fun of(json: JSON): LinearFilter {
+            val defaults = LinearFilter()
+            return LinearFilter(
+                mine = json.optionalBool("mine") ?: defaults.mine,
+                states = if (json["states"] is JsonArray) json.strings("states") else defaults.states,
+                folded = json.strings("folded").toSet(),
+            )
+        }
     }
 }
 
 /** What the Linear tab lists for a project. */
 data class LinearChoice(val workspace: String?, val team: String?, val mine: Boolean, val states: List<String>)
+
+// The account's preferences the tab keeps.
+private const val CHOICES = "linear.choices"
+private const val LAST = "linear.last"
+private const val FILTER = "linear.filter"
 
 /** The Linear workspaces the servers are connected to, and the issues the tab lists. */
 class Linear {
@@ -190,12 +207,9 @@ class Linear {
      */
     var working by mutableStateOf(setOf<String>())
         private set
-    /** By project. */
-    private var picks = keptPicks()
     /** What was picked last, which a project that has none of its own starts from. */
-    private var lastPick by mutableStateOf(Preferences.string("linear.last")?.let(::parseJSON)?.let(LinearPick::of))
-    var filter by mutableStateOf(Preferences.string("linear.filter")?.let(::parseJSON)?.let(LinearFilter::of) ?: LinearFilter())
-        private set
+    private val lastPick: LinearPick? get() = store?.preferences?.obj(LAST)?.let(LinearPick::of)
+    val filter: LinearFilter get() = store?.preferences?.obj(FILTER)?.let(LinearFilter::of) ?: LinearFilter()
     /** What the tab searches for, by project, while the client runs. */
     var searches by mutableStateOf(mapOf<String, String>())
 
@@ -220,11 +234,6 @@ class Linear {
             return lists[listed] ?: Loaded.Loading
         }
 
-    private fun keptPicks(): Map<String, LinearPick> {
-        val kept = Preferences.string("linear.choices")?.let(::parseJSON) ?: return emptyMap()
-        return kept.mapNotNull { (project, pick) -> (pick as? JsonObject)?.let { project to LinearPick.of(it) } }.toMap()
-    }
-
     /** The workspaces the server is connected to. */
     fun connected(serverID: String): List<LinearConnection> = connections[serverID] ?: emptyList()
 
@@ -236,21 +245,19 @@ class Linear {
     /** What was picked for the project last, or else for any project, in a workspace the server is still connected to. */
     private fun pick(target: PanelTarget): LinearPick {
         val connected = connected(target.serverID)
-        val kept = listOfNotNull(picks[target.projectID], lastPick)
+        val kept = listOfNotNull(store?.preferences?.obj(CHOICES)?.obj(target.projectID)?.let(LinearPick::of), lastPick)
         return kept.firstOrNull { pick -> connected.any { it.id == pick.workspace } } ?: LinearPick(connected.firstOrNull()?.id)
     }
 
     fun pick(workspace: String?, team: String? = null, target: PanelTarget) {
-        val pick = LinearPick(workspace, team)
-        picks = picks + (target.projectID to pick)
-        lastPick = pick
-        Preferences.set("linear.choices", jsonOf(picks.mapValues { it.value.json }).toString())
-        Preferences.set("linear.last", jsonOf(pick.json).toString())
+        val preferences = store?.preferences ?: return
+        val pick = jsonOf(LinearPick(workspace, team).json)
+        preferences.set(CHOICES, JsonObject((preferences.obj(CHOICES) ?: EmptyJSON) + (target.projectID to pick)))
+        preferences.set(LAST, pick)
     }
 
     fun changeFilter(change: (LinearFilter) -> LinearFilter) {
-        filter = change(filter)
-        Preferences.set("linear.filter", jsonOf(filter.json).toString())
+        store?.preferences?.set(FILTER, change(filter).json)
     }
 
     fun fold(state: String) = changeFilter { filter ->

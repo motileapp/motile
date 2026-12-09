@@ -6,6 +6,7 @@ use gpui_kit::*;
 use motile_core::link::State;
 use motile_protocol::wire::RestartWhen;
 
+use super::stop_press;
 use crate::models::{Server, ServerUpdate};
 use crate::store::Store;
 use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
@@ -210,6 +211,7 @@ impl RenderOnce for AppUpdateRow {
 /// What stands at the end of a server's line: the offer to update it, the update as it goes, or
 /// `otherwise`. While agents work there, the server restarts once they have finished, or at once
 /// with their threads going on after.
+/// Its buttons take their own presses, so that a line that moves isn't picked up by them.
 #[derive(IntoElement)]
 pub struct ServerUpdateStatus {
     store: Entity<Store>,
@@ -322,7 +324,7 @@ impl RenderOnce for ServerUpdateStatus {
                 .when(!self.button_only, |row| {
                     row.child(div().text_size(TextSize::Xs).text_color(c.muted_foreground).child("Waiting"))
                 })
-                .child(
+                .child(stop_press(
                     ActionButton::new(id("restart-now"), "Restart Now")
                         .help(format!(
                             "Stop the agents on {} and restart it. Their threads continue once it is back.",
@@ -333,7 +335,7 @@ impl RenderOnce for ServerUpdateStatus {
                         .surface(self.surface)
                         .margin(beside(0., margin.right))
                         .on_click(move |_, window, cx| restart(window, cx)),
-                )
+                ))
                 .tooltip(tooltip(format!("{} restarts once its agents have finished", server.short_name)))
                 .into_any_element();
         }
@@ -370,14 +372,15 @@ impl RenderOnce for ServerUpdateStatus {
         }
         if store.can_queue_update(server) {
             let queue = self.queued(Store::queue_update);
-            return ActionButton::new(id("queue-update"), "Update")
-                .help(format!("Update {} when it's back", server.short_name))
-                .variant(self.variant)
-                .size(self.size)
-                .surface(self.surface)
-                .margin(beside(margin.left, margin.right))
-                .on_click(move |_, window, cx| queue(window, cx))
-                .into_any_element();
+            return stop_press(
+                ActionButton::new(id("queue-update"), "Update")
+                    .help(format!("Update {} when it's back", server.short_name))
+                    .variant(self.variant)
+                    .size(self.size)
+                    .surface(self.surface)
+                    .margin(beside(margin.left, margin.right))
+                    .on_click(move |_, window, cx| queue(window, cx)),
+            );
         }
         if server.state == State::ClientOutdated {
             let store = self.store.clone();
@@ -385,13 +388,14 @@ impl RenderOnce for ServerUpdateStatus {
             if let Some(error) = server.error.clone() {
                 button = button.help(error);
             }
-            return button
-                .variant(self.variant)
-                .size(self.size)
-                .surface(self.surface)
-                .margin(beside(margin.left, margin.right))
-                .on_click(move |_, _, cx| store.update(cx, |store, cx| store.updater.update(cx)))
-                .into_any_element();
+            return stop_press(
+                button
+                    .variant(self.variant)
+                    .size(self.size)
+                    .surface(self.surface)
+                    .margin(beside(margin.left, margin.right))
+                    .on_click(move |_, _, cx| store.update(cx, |store, cx| store.updater.update(cx))),
+            );
         }
         if !store.is_outdated(server) {
             let otherwise = self.otherwise.unwrap_or_else(|| div().into_any_element());
@@ -430,13 +434,14 @@ impl RenderOnce for ServerUpdateStatus {
             format!("Install version {version} on {}. It restarts, and no agent may be working.", server.short_name)
         };
         let update = self.update(RestartWhen::Idle);
-        ActionButton::new(id("update"), "Update")
-            .help(help)
-            .variant(self.variant)
-            .size(self.size)
-            .surface(self.surface)
-            .margin(beside(margin.left, margin.right))
-            .on_click(move |_, window, cx| update(window, cx))
-            .into_any_element()
+        stop_press(
+            ActionButton::new(id("update"), "Update")
+                .help(help)
+                .variant(self.variant)
+                .size(self.size)
+                .surface(self.surface)
+                .margin(beside(margin.left, margin.right))
+                .on_click(move |_, window, cx| update(window, cx)),
+        )
     }
 }

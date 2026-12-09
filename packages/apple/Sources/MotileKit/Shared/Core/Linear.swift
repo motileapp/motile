@@ -166,21 +166,6 @@ struct LinearPage {
     }
 }
 
-/// The workspace and team the Linear tab lists for a project.
-struct LinearPick: Codable, Equatable {
-    var workspace: String?
-    var team: String?
-}
-
-/// How the Linear tab lists issues, the same in every project.
-struct LinearFilter: Codable, Equatable {
-    var mine = true
-    /// The kinds of status listed, or none for all of them.
-    var states = ["unstarted", "started"]
-    /// The statuses folded up, by id.
-    var folded: Set<String> = []
-}
-
 /// What the Linear tab lists for a project.
 struct LinearChoice: Equatable {
     var workspace: String?
@@ -211,10 +196,10 @@ final class Linear {
     /// filed.
     private(set) var working: Set<String> = []
     /// By project.
-    private var picks: [String: LinearPick]
+    private var picks: [String: TrackerPick] { store?.preferences.entries("linear.choices") ?? [:] }
     /// What was picked last, which a project that has none of its own starts from.
-    private var lastPick: LinearPick?
-    private(set) var filter: LinearFilter
+    private var lastPick: TrackerPick? { store?.preferences.decoded("linear.last") }
+    var filter: TrackerFilter { store?.preferences.decoded("linear.filter") ?? TrackerFilter() }
     /// What the tab searches for, by project, while the client runs.
     var searches: [String: String] = [:]
 
@@ -239,20 +224,6 @@ final class Linear {
         return lists[listed] ?? .loading
     }
 
-    init() {
-        picks = Self.kept([String: LinearPick].self, "linear.choices") ?? [:]
-        lastPick = Self.kept(LinearPick.self, "linear.last")
-        filter = Self.kept(LinearFilter.self, "linear.filter") ?? LinearFilter()
-    }
-
-    private static func kept<Value: Decodable>(_ type: Value.Type, _ key: String) -> Value? {
-        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
-    }
-
-    private func keep(_ value: some Encodable, _ key: String) {
-        defaults.set(try? JSONEncoder().encode(value), forKey: key)
-    }
-
     func connected(_ serverID: String) -> [LinearConnection] {
         connections[serverID] ?? []
     }
@@ -264,26 +235,27 @@ final class Linear {
 
     /// What was picked for the project last, or else for any project, in a workspace the server
     /// is still connected to.
-    private func pick(for target: PanelTarget) -> LinearPick {
+    private func pick(for target: PanelTarget) -> TrackerPick {
         let connected = connected(target.serverID)
         let kept = [picks[target.projectID], lastPick].compactMap { $0 }
         guard let pick = kept.first(where: { pick in connected.contains { $0.id == pick.workspace } }) else {
-            return LinearPick(workspace: connected.first?.id)
+            return TrackerPick(workspace: connected.first?.id)
         }
         return pick
     }
 
     func pick(_ workspace: String?, team: String? = nil, for target: PanelTarget) {
-        let pick = LinearPick(workspace: workspace, team: team)
+        let pick = TrackerPick(workspace: workspace, team: team)
+        var picks = picks
         picks[target.projectID] = pick
-        lastPick = pick
-        keep(picks, "linear.choices")
-        keep(pick, "linear.last")
+        store?.preferences.set("linear.choices", encoding: picks)
+        store?.preferences.set("linear.last", encoding: pick)
     }
 
-    func changeFilter(_ change: (inout LinearFilter) -> Void) {
+    func changeFilter(_ change: (inout TrackerFilter) -> Void) {
+        var filter = filter
         change(&filter)
-        keep(filter, "linear.filter")
+        store?.preferences.set("linear.filter", encoding: filter)
     }
 
     func fold(_ state: String) {

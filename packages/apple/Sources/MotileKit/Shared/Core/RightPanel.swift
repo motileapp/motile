@@ -363,9 +363,7 @@ final class RightPanel {
     @ObservationIgnored var coversThread = false
     private(set) var tabsByKey: [String: PanelTabs]
     /// The order of what a blank tab offers to open.
-    private(set) var launcher: [PanelTab] {
-        didSet { defaults.set(launcher.map(\.id), forKey: "panel.launcher") }
-    }
+    var launcher: [PanelTab] { PanelLauncherOrder.loaded(store?.preferences.strings("panel.launcher") ?? []) }
     /// Counts up when a blank tab should take the keyboard.
     private(set) var launcherFocus = 0
     @ObservationIgnored private var launcherFocusAsked = false
@@ -412,14 +410,15 @@ final class RightPanel {
     @ObservationIgnored private var fileRequests: [UInt64: PanelTab] = [:]
     @ObservationIgnored private var shownPullRequest: Int?
     /// How each project's pull requests were last merged, by project.
-    @ObservationIgnored private var mergeMethods: [String: String]
+    private var mergeMethods: [String: String] {
+        let methods: [String: String] = store?.preferences.entries("pullRequest.methods") ?? [:]
+        return methods.filter { ["merge", "squash", "rebase"].contains($0.value) }
+    }
 
     init() {
         isOpen = defaults.bool(forKey: "panel.open")
         let saved = defaults.data(forKey: "panel.tabs").flatMap { try? JSONDecoder().decode([String: PanelTabs].self, from: $0) }
         tabsByKey = saved ?? [:]
-        launcher = PanelLauncherOrder.loaded(defaults.stringArray(forKey: "panel.launcher") ?? [])
-        mergeMethods = defaults.dictionary(forKey: "pullRequest.methods") as? [String: String] ?? [:]
     }
 
     // MARK: Tabs
@@ -576,7 +575,7 @@ final class RightPanel {
 
     /// Moves a row of what a blank tab offers to `index` among the `shown` ones.
     func moveLauncherRow(_ tab: PanelTab, to index: Int, among shown: [PanelTab]) {
-        launcher = PanelLauncherOrder.moved(launcher, tab, to: index, among: shown)
+        store?.preferences.set("panel.launcher", PanelLauncherOrder.moved(launcher, tab, to: index, among: shown).map(\.id))
     }
 
     func closeOthers(_ tab: PanelTab) {
@@ -1113,8 +1112,9 @@ final class RightPanel {
     }
 
     private func remember(_ method: String, for projectID: String) {
-        mergeMethods[projectID] = method
-        defaults.set(mergeMethods, forKey: "pullRequest.methods")
+        var methods = mergeMethods
+        methods[projectID] = method
+        store?.preferences.set("pullRequest.methods", methods)
     }
 
     /// What worked goes away by itself; what failed stays until it is closed.

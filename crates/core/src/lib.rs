@@ -30,6 +30,7 @@ pub mod mcp_servers;
 pub mod media;
 pub mod model_search;
 pub mod outbox;
+pub mod preferences;
 pub mod pull_request;
 pub mod releases;
 pub mod render;

@@ -1389,6 +1389,10 @@ pub enum Request {
     SetServerMap {
         map: ServerMap,
     },
+    /// Keeps each of the preferences that is newer than its own. `Ok` answers.
+    SetPreferences {
+        preferences: Preferences,
+    },
     /// Asks the auth server again which devices and links the account has, as one just changed.
     /// `Ok` answers once it has.
     RefreshAccess,
@@ -3311,6 +3315,9 @@ pub struct ServerInfo {
     /// None from a server older than `LINKS_PROTOCOL`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_map: Option<ServerMap>,
+    /// None from a server that can't keep them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferences: Option<Preferences>,
     /// What this server's agents do now on each server it links to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub link_activity: Vec<LinkActivity>,
@@ -3383,6 +3390,38 @@ pub struct Machine {
 pub struct ServerMap {
     pub positions: BTreeMap<String, [f64; 2]>,
     pub changed_at: f64,
+}
+
+/// The settings the user has alike on every device, by name. Every server keeps a copy, and the
+/// account's is the newest of each.
+pub type Preferences = BTreeMap<String, Preference>;
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Preference {
+    pub value: Value,
+    pub changed_at: f64,
+}
+
+impl Preference {
+    /// Set later, or at once with a greater value, so that of two set at once, as two devices'
+    /// first values are, the same one wins everywhere.
+    pub fn newer_than(&self, other: &Preference) -> bool {
+        self.changed_at > other.changed_at
+            || self.changed_at == other.changed_at && self.value.to_string().cmp(&other.value.to_string()).is_gt()
+    }
+}
+
+/// Takes each preference of `newer` that is newer than its copy in `kept`. Whether any was.
+pub fn keep_newer(kept: &mut Preferences, newer: &Preferences) -> bool {
+    let mut changed = false;
+    for (name, preference) in newer {
+        if kept.get(name).is_some_and(|own| !preference.newer_than(own)) {
+            continue;
+        }
+        kept.insert(name.clone(), preference.clone());
+        changed = true;
+    }
+    changed
 }
 
 /// What a server's agents do on another server, over their link.

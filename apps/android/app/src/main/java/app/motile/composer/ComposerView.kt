@@ -42,7 +42,6 @@ import app.motile.core.AppStore
 import app.motile.core.ComposerScope
 import app.motile.core.DictationModel
 import app.motile.core.LocalComposerScope
-import app.motile.core.Preferences
 import app.motile.core.Server
 import app.motile.core.ThreadChildren
 import app.motile.core.ThreadInfo
@@ -412,7 +411,7 @@ fun ComposerSendButtons() {
 
 /** Sends what is written once the other way: queued when the settings steer, steering when they queue. */
 private fun MenuBuilder.sendsOtherWay(store: AppStore, scope: ComposerScope) {
-    val steers = Preferences.optionalBool(AppStore.STEERS_KEY) ?: AppStore.STEERS_BY_DEFAULT
+    val steers = store.steers
     item(if (steers) "Queue" else "Steer", if (steers) Symbol.Clock else Symbol.Zap) { store.send(scope, alternate = true) }
 }
 

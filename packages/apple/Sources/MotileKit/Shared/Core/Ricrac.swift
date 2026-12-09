@@ -166,21 +166,6 @@ struct RicracPage {
     }
 }
 
-/// The workspace and team the Ricrac tab lists for a project.
-struct RicracPick: Codable, Equatable {
-    var workspace: String?
-    var team: String?
-}
-
-/// How the Ricrac tab lists issues, the same in every project.
-struct RicracFilter: Codable, Equatable {
-    var mine = true
-    /// The kinds of status listed, or none for all of them.
-    var states = ["unstarted", "started"]
-    /// The statuses folded up, by id.
-    var folded: Set<String> = []
-}
-
 /// What the Ricrac tab lists for a project.
 struct RicracChoice: Equatable {
     var workspace: String?
@@ -211,10 +196,10 @@ final class Ricrac {
     /// filed.
     private(set) var working: Set<String> = []
     /// By project.
-    private var picks: [String: RicracPick]
+    private var picks: [String: TrackerPick] { store?.preferences.entries("ricrac.choices") ?? [:] }
     /// What was picked last, which a project that has none of its own starts from.
-    private var lastPick: RicracPick?
-    private(set) var filter: RicracFilter
+    private var lastPick: TrackerPick? { store?.preferences.decoded("ricrac.last") }
+    var filter: TrackerFilter { store?.preferences.decoded("ricrac.filter") ?? TrackerFilter() }
     /// What the tab searches for, by project, while the client runs.
     var searches: [String: String] = [:]
 
@@ -239,20 +224,6 @@ final class Ricrac {
         return lists[listed] ?? .loading
     }
 
-    init() {
-        picks = Self.kept([String: RicracPick].self, "ricrac.choices") ?? [:]
-        lastPick = Self.kept(RicracPick.self, "ricrac.last")
-        filter = Self.kept(RicracFilter.self, "ricrac.filter") ?? RicracFilter()
-    }
-
-    private static func kept<Value: Decodable>(_ type: Value.Type, _ key: String) -> Value? {
-        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
-    }
-
-    private func keep(_ value: some Encodable, _ key: String) {
-        defaults.set(try? JSONEncoder().encode(value), forKey: key)
-    }
-
     func connected(_ serverID: String) -> [RicracConnection] {
         connections[serverID] ?? []
     }
@@ -264,26 +235,27 @@ final class Ricrac {
 
     /// What was picked for the project last, or else for any project, in a workspace the server
     /// is still connected to.
-    private func pick(for target: PanelTarget) -> RicracPick {
+    private func pick(for target: PanelTarget) -> TrackerPick {
         let connected = connected(target.serverID)
         let kept = [picks[target.projectID], lastPick].compactMap { $0 }
         guard let pick = kept.first(where: { pick in connected.contains { $0.id == pick.workspace } }) else {
-            return RicracPick(workspace: connected.first?.id)
+            return TrackerPick(workspace: connected.first?.id)
         }
         return pick
     }
 
     func pick(_ workspace: String?, team: String? = nil, for target: PanelTarget) {
-        let pick = RicracPick(workspace: workspace, team: team)
+        let pick = TrackerPick(workspace: workspace, team: team)
+        var picks = picks
         picks[target.projectID] = pick
-        lastPick = pick
-        keep(picks, "ricrac.choices")
-        keep(pick, "ricrac.last")
+        store?.preferences.set("ricrac.choices", encoding: picks)
+        store?.preferences.set("ricrac.last", encoding: pick)
     }
 
-    func changeFilter(_ change: (inout RicracFilter) -> Void) {
+    func changeFilter(_ change: (inout TrackerFilter) -> Void) {
+        var filter = filter
         change(&filter)
-        keep(filter, "ricrac.filter")
+        store?.preferences.set("ricrac.filter", encoding: filter)
     }
 
     func fold(_ state: String) {

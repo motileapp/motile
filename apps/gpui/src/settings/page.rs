@@ -325,7 +325,7 @@ impl SettingsPage {
                 let store = store.clone();
                 move |_: &mut Window, cx: &mut App| {
                     store.update(cx, |store, cx| {
-                        store.prefs.set(Store::STEERS_KEY, steers);
+                        store.set_steers(steers);
                         cx.notify();
                     })
                 }

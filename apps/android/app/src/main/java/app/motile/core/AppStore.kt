@@ -28,6 +28,7 @@ import java.util.UUID
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
+import kotlinx.serialization.json.JsonElement
 
 sealed interface Selection {
     val id: String
@@ -568,9 +569,8 @@ class AppStore(private val context: Context) {
     val linear = Linear()
     val ricrac = Ricrac()
     val gateway = Gateway()
-    var integrations by mutableStateOf(Integration.kept())
-        private set
     val core = CoreBridge()
+    val preferences = AccountPreferences(core) { alert(it) }
     val transcript = TranscriptModel()
     val find = FindState()
     /** Asks the sidebar's search field to take the keys with what it has selected. */
@@ -651,14 +651,15 @@ class AppStore(private val context: Context) {
             // A phone has less room for the images and videos it keeps than a Mac.
             put("media_limit", 500_000_000)
         }
-        if (!core.start(context, jsonOf(config) as JSON)) {
+        if (core.start(context, jsonOf(config) as JSON)) {
+            preferences.seed()
+        } else {
             errorMessage = "Motile couldn't start. Its data folder may not be writable."
         }
         Pushes.keepDataDir(dataDir)
         asksForNotifications = environment["MOTILE_DEMO_SIGN_IN"] == null
         AlertNotifications.createChannels(context)
         registerForPushes()
-        if (!showsTurnChanges) core.send("hide_changes", json("hidden" to true))
         environment["MOTILE_RELEASES_URL"]?.let { updater.releases = it }
         dictation.standIn(environment["MOTILE_DICTATION_INPUT"])
         dictation.readGoogleStatus()
@@ -722,6 +723,10 @@ class AppStore(private val context: Context) {
             "servers" -> {
                 val servers = event.objects("servers").map { Server(it) }
                 return { apply(servers) }
+            }
+            "preferences" -> {
+                val values = event.obj("preferences") ?: EmptyJSON
+                return { applyPreferences(values) }
             }
             "backup" -> {
                 val backup = Backup(event.obj("backup") ?: EmptyJSON)
@@ -1161,23 +1166,32 @@ class AppStore(private val context: Context) {
     // Lookups
 
     /** Whether working threads have a shelf of their own, or stay among the active ones. */
-    var workingShelf by mutableStateOf(Preferences.workingShelf)
-        private set
+    val workingShelf: Boolean get() = preferences.bool(AccountPreferences.WORKING_SHELF, true)
 
     fun changeWorkingShelf(on: Boolean) {
-        Preferences.workingShelf = on
-        workingShelf = on
+        preferences.set(AccountPreferences.WORKING_SHELF, on)
         replaceThreads(everyThread)
     }
 
-    /** Whether a finished turn ends with the files it changed. */
-    var showsTurnChanges by mutableStateOf(Preferences.showsTurnChanges)
-        private set
+    /** Whether a finished turn ends with the files it changed, which the core follows. */
+    val showsTurnChanges: Boolean get() = preferences.bool(AccountPreferences.TURN_CHANGES, true)
 
-    fun changeShowsTurnChanges(on: Boolean) {
-        Preferences.showsTurnChanges = on
-        showsTurnChanges = on
-        core.send("hide_changes", json("hidden" to !on))
+    fun changeShowsTurnChanges(on: Boolean) = preferences.set(AccountPreferences.TURN_CHANGES, on)
+
+    /** Whether a message sent while the agent works steers the turn that runs instead of waiting for it. */
+    val steers: Boolean get() = preferences.bool(AccountPreferences.STEERS, true)
+
+    fun changeSteers(on: Boolean) = preferences.set(AccountPreferences.STEERS, on)
+
+    /** Whether a new thread starts on the account of its agent that has used the least of its limits, rather than the one last chosen. */
+    val managesNewThreads: Boolean get() = preferences.bool(AccountPreferences.MANAGES_NEW_THREADS, false)
+
+    fun changeManagesNewThreads(on: Boolean) = preferences.set(AccountPreferences.MANAGES_NEW_THREADS, on)
+
+    private fun applyPreferences(values: Map<String, JsonElement>) {
+        val shelf = workingShelf
+        preferences.received(values)
+        if (workingShelf != shelf) replaceThreads(everyThread)
     }
 
     /** The thread in the part of the sidebar it is listed in here: a working one among the active ones while working threads have no shelf. */
@@ -1330,7 +1344,7 @@ class AppStore(private val context: Context) {
     fun preferredCopy(key: String): Project? {
         val copies = copies(key)
         composerProject?.let { here -> copies.firstOrNull { it.id == here.id }?.let { return it } }
-        val picked = Preferences.string("new.server-$key")
+        val picked = preferences.string(AccountPreferences.newServer(key))
         val connected = copies.filter { server(it.serverID)?.state == Server.State.Connected }
         return connected.firstOrNull { it.serverID == picked } ?: connected.firstOrNull() ?: copies.firstOrNull { it.serverID == picked } ?: copies.firstOrNull()
     }
@@ -1775,7 +1789,7 @@ class AppStore(private val context: Context) {
 
     /** A draft that starts with what the last one was set to. */
     private fun addDraft(): ThreadDraft {
-        val draft = applyLastSettings(ThreadDraft(projectID = Preferences.string("new.project")))
+        val draft = applyLastSettings(ThreadDraft(projectID = preferences.string(AccountPreferences.NEW_PROJECT)))
         threadDrafts = threadDrafts + draft
         saveThreadDrafts()
         return draft
@@ -1783,7 +1797,11 @@ class AppStore(private val context: Context) {
 
     /** The model, account and effort are the server's, so each server keeps what was last chosen on it. A draft whose server isn't known yet keeps what it had. */
     private fun applyLastSettings(draft: ThreadDraft): ThreadDraft {
-        val reset = draft.copy(access = Access.of(Preferences.string("new.access")) ?: Access.Full, worktree = Preferences.bool("new.worktree"), base = null)
+        val reset = draft.copy(
+            access = Access.of(preferences.string(AccountPreferences.NEW_ACCESS)) ?: Access.Full,
+            worktree = preferences.bool(AccountPreferences.NEW_WORKTREE, false),
+            base = null,
+        )
         val server = serverOf(reset)
         if (server == null) {
             draftAwaitingServer = reset.id
@@ -1791,16 +1809,16 @@ class AppStore(private val context: Context) {
         }
         if (draftAwaitingServer == reset.id) draftAwaitingServer = null
         val last = reset.copy(
-            model = Preferences.string("new.model-${server.id}"),
-            agentAccount = Preferences.string("new.agentAccount-${server.id}"),
-            effort = Preferences.string("new.effort-${server.id}"),
+            model = preferences.string(AccountPreferences.newModel(server.id)),
+            agentAccount = preferences.string(AccountPreferences.newAgentAccount(server.id)),
+            effort = preferences.string(AccountPreferences.newEffort(server.id)),
         )
         return movedToRoomierAccount(last, server)
     }
 
     /** The draft on the account of its agent that has used the least of its limits and runs its model, where the settings say so. */
     private fun movedToRoomierAccount(draft: ThreadDraft, server: Server): ThreadDraft {
-        if (!Preferences.managesNewThreads) return draft
+        if (!managesNewThreads) return draft
         val (account, model) = server.roomier(than = draft.agentAccount, model = draft.model) ?: return draft
         val keepsContext = server.models.firstOrNull { it.id == model }?.named(draft.model) ?: false
         return draft.copy(agentAccount = account, model = if (keepsContext) draft.model else model)
@@ -1810,15 +1828,15 @@ class AppStore(private val context: Context) {
     private fun rememberChoices(draft: ThreadDraft, before: ThreadDraft) {
         val project = project(draft.projectID)
         if (draft.projectID != before.projectID && project != null) {
-            Preferences.set("new.project", project.id)
-            Preferences.set("new.server-${project.key}", project.serverID)
+            preferences.set(AccountPreferences.NEW_PROJECT, project.id)
+            preferences.set(AccountPreferences.newServer(project.key), project.serverID)
         }
-        if (draft.worktree != before.worktree) Preferences.set("new.worktree", draft.worktree == true)
-        if (draft.access != before.access) Preferences.set("new.access", draft.access.raw)
+        if (draft.worktree != before.worktree) preferences.set(AccountPreferences.NEW_WORKTREE, draft.worktree == true)
+        if (draft.access != before.access) preferences.set(AccountPreferences.NEW_ACCESS, draft.access.raw)
         val server = serverOf(draft) ?: return
-        if (draft.model != before.model) Preferences.set("new.model-${server.id}", draft.model)
-        if (draft.agentAccount != before.agentAccount) Preferences.set("new.agentAccount-${server.id}", draft.agentAccount)
-        if (draft.effort != before.effort) Preferences.set("new.effort-${server.id}", draft.effort)
+        if (draft.model != before.model) preferences.set(AccountPreferences.newModel(server.id), draft.model)
+        if (draft.agentAccount != before.agentAccount) preferences.set(AccountPreferences.newAgentAccount(server.id), draft.agentAccount)
+        if (draft.effort != before.effort) preferences.set(AccountPreferences.newEffort(server.id), draft.effort)
     }
 
     /** A draft with nothing in it: the one that is already there, or a new one. */
@@ -1898,11 +1916,11 @@ class AppStore(private val context: Context) {
     private fun keptChoices(draft: ThreadDraft, old: Server?): ThreadDraft? {
         if (old == null || draftAwaitingServer == draft.id) return null
         val server = serverOf(draft) ?: return null
-        val remembered = Preferences.string("new.agentAccount-${server.id}")
+        val remembered = preferences.string(AccountPreferences.newAgentAccount(server.id))
         val (model, account) = server.keeps(draft.model, draft.agentAccount, old, remembered) ?: return null
-        Preferences.set("new.model-${server.id}", model)
-        Preferences.set("new.agentAccount-${server.id}", account)
-        Preferences.set("new.effort-${server.id}", draft.effort)
+        preferences.set(AccountPreferences.newModel(server.id), model)
+        preferences.set(AccountPreferences.newAgentAccount(server.id), account)
+        preferences.set(AccountPreferences.newEffort(server.id), draft.effort)
         return movedToRoomierAccount(draft.copy(model = model, agentAccount = account), server)
     }
 
@@ -2213,6 +2231,13 @@ class AppStore(private val context: Context) {
         core.send("set_relay", mapOf("url" to url)) { done(it.coreError?.message) }
     }
 
+    /** Puts the server at `index` among the others: shown at once, then kept by the core. */
+    fun moveServer(server: Server, index: Int) {
+        val moved = servers.moving(index) { it.id == server.id } ?: return
+        servers = moved
+        core.send("set_server_order", mapOf("servers" to moved.map { it.id })) { alert(it) }
+    }
+
     fun removeServer(server: Server) {
         core.send("remove_server", json("server_id" to server.id)) { alert(it) }
     }
@@ -2306,12 +2331,9 @@ class AppStore(private val context: Context) {
         Preferences.set("github-$serverID", state.raw)
     }
 
-    fun isOn(integration: Integration): Boolean = integration in integrations
+    fun isOn(integration: Integration): Boolean = preferences.bool(integration.preferencesKey, integration.onByDefault)
 
-    fun setIntegration(integration: Integration, on: Boolean) {
-        integrations = if (on) integrations + integration else integrations - integration
-        Preferences.set(integration.preferencesKey, on)
-    }
+    fun setIntegration(integration: Integration, on: Boolean) = preferences.set(integration.preferencesKey, on)
 
     /** Why Linear can't be shown here, when it can't. */
     val linearUnavailable: String?
@@ -3138,7 +3160,7 @@ class AppStore(private val context: Context) {
         val text = draft(scope).trim()
         val attached = attachments(scope)
         val starts = anyThread(key) == null
-        val steers = !starts && (Preferences.optionalBool(STEERS_KEY) ?: STEERS_BY_DEFAULT) != alternate
+        val steers = !starts && this.steers != alternate
         val command = buildMap<String, Any?> {
             put("server_id", settings.serverID)
             put("thread_id", key)
@@ -3176,7 +3198,7 @@ class AppStore(private val context: Context) {
         val existing = selectedThread
         if (existing != null && canHaveSideChats(existing) && SideChats.asks(text)) return startSideChat(text, attached, existing)
         val command = mutableMapOf<String, Any?>("text" to text, "attachments" to attached.mapNotNull { it.path })
-        val steers = existing != null && (Preferences.optionalBool(STEERS_KEY) ?: STEERS_BY_DEFAULT) != alternate
+        val steers = existing != null && this.steers != alternate
         if (existing != null) {
             command["server_id"] = existing.serverID
             command["thread_id"] = existing.id
@@ -3988,13 +4010,9 @@ class AppStore(private val context: Context) {
     }
 
     companion object {
-        /** Whether a message sent while the agent works steers the turn that runs instead of waiting for it. */
-        const val STEERS_KEY = "send.steers"
         private const val PUSH_REGISTERED_KEY = "push.registered"
         /** How long the offer to undo lasts, in milliseconds. */
         private const val UNDO_FOR = 10_000L
-        /** It steers until the setting says otherwise. */
-        const val STEERS_BY_DEFAULT = true
         const val NO_FOLDER_YET = "A thread without a project gets its folder once you send its first message."
 
         fun preview(text: String, attachments: Int): String? {
@@ -4004,4 +4022,14 @@ class AppStore(private val context: Context) {
             return if (attachments == 1) "1 attachment" else "$attachments attachments"
         }
     }
+}
+
+/** The list with the item `matches` picks put at `index` among the others, kept within the list; null when none matches. */
+internal fun <T> List<T>.moving(index: Int, matches: (T) -> Boolean): List<T>? {
+    val from = indexOfFirst(matches)
+    if (from < 0) return null
+    val moved = toMutableList()
+    val item = moved.removeAt(from)
+    moved.add(index.coerceIn(0, moved.size), item)
+    return moved
 }

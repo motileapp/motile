@@ -1,5 +1,4 @@
-//! The issue trackers whose tabs the right panel offers once the settings turn them on, kept on
-//! this device.
+//! The issue trackers whose tabs the right panel offers once the settings turn them on.
 
 use super::Store;
 use crate::panel::state::PanelTab;
@@ -61,10 +60,10 @@ impl PanelTab {
 
 impl Store {
     pub fn is_on(&self, integration: Integration) -> bool {
-        self.prefs.get(&integration.key()).unwrap_or(integration.on_by_default())
+        self.preferences.bool_or(&integration.key(), integration.on_by_default())
     }
 
     pub fn set_integration(&mut self, integration: Integration, on: bool) {
-        self.prefs.set(&integration.key(), on);
+        self.set_preference(&integration.key(), on);
     }
 }
