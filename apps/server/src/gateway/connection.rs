@@ -582,7 +582,10 @@ impl Connection {
         keep_alive: bool,
     ) -> anyhow::Result<Next> {
         let (send, mut recv, _, stream) = open(way, asked).await?;
-        let reply = read_head(&mut recv).await?;
+        let Some(reply) = self.unless_hung_up(read_head(&mut recv)).await else {
+            return Ok(self.abandon(stream, Next::Close));
+        };
+        let reply = reply?;
         let headers = match reply {
             GatewayReply::WebSocketOpen { headers, account } => {
                 way.tunnel.answered(&thread, account);
