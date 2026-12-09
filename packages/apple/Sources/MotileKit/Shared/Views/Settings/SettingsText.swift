@@ -73,8 +73,56 @@ extension Server {
         return nil
     }
 
-    var textModelName: String {
-        models.first { $0.id == textModel }?.name ?? "Automatic"
+    func writer(_ purpose: WriterPurpose) -> WriterPick {
+        purpose == .text ? textWriter : dictationWriter
+    }
+
+    func writerModel(_ purpose: WriterPurpose) -> ModelInfo? {
+        models.first { $0.id == writer(purpose).model }
+    }
+
+    func writerModelName(_ purpose: WriterPurpose) -> String {
+        writerModel(purpose)?.name ?? "Automatic"
+    }
+
+    /// The efforts the picked model writes at, "" for automatic first. Only automatic without a
+    /// picked model, as the server's pick decides what it runs at.
+    func writerEfforts(_ purpose: WriterPurpose) -> [String] {
+        [""] + (writerModel(purpose)?.writerEfforts ?? [])
+    }
+
+    func writerEffort(_ purpose: WriterPurpose) -> String {
+        writer(purpose).effort ?? ""
+    }
+
+    /// "Claude Opus 5.5 · High", or "Automatic".
+    func writerSummary(_ purpose: WriterPurpose) -> String {
+        let effort = writerEffort(purpose)
+        return effort.isEmpty ? writerModelName(purpose) : "\(writerModelName(purpose)) · \(Server.writerEffortLabel(effort))"
+    }
+
+    static func writerEffortLabel(_ effort: String) -> String {
+        effort.isEmpty ? "Automatic" : ComposerView.effortLabel(effort)
+    }
+
+    static func writerEffortSymbol(_ effort: String) -> Symbol {
+        effort.isEmpty ? .gauge : ComposerView.effortSymbol(effort)
+    }
+}
+
+extension WriterPurpose {
+    var title: String {
+        switch self {
+        case .text: "Model"
+        case .dictation: "Dictation cleanup"
+        }
+    }
+
+    var caption: String {
+        switch self {
+        case .text: "The model that writes thread titles, branch names, commit messages and pull requests"
+        case .dictation: "The model that cleans up what you dictate"
+        }
     }
 }
 

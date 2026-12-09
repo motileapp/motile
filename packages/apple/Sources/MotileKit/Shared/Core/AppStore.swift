@@ -2763,12 +2763,14 @@ final class AppStore {
         core.send("limits", command, read: LimitsReport.init, reply: reply)
     }
 
-    /// Picks the model that writes titles, commit messages and pull requests on the server.
-    /// Without one, the lightest model of the thread's agent writes.
-    func setTextModel(_ model: String?, on server: Server) {
-        var command: JSON = ["server_id": server.id]
+    /// Picks the model and effort a writer of the server runs; without either, the server picks.
+    /// An effort the new model doesn't take goes back to automatic.
+    func setWriter(_ purpose: WriterPurpose, model: String?, effort: String?, on server: Server) {
+        var command: JSON = ["server_id": server.id, "purpose": purpose.rawValue]
         if let model { command["model"] = model }
-        core.send("set_text_model", command) { [weak self] result in
+        let takes = server.models.first { $0.id == model }?.writerEfforts.contains { $0 == effort } ?? false
+        if let effort, takes { command["effort"] = effort }
+        core.send("set_writer", command) { [weak self] result in
             if case .failure(let error) = result { self?.alert(error) }
         }
     }

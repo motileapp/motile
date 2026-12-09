@@ -379,7 +379,7 @@ private fun WorksIn() {
 
 /** A setting's options on a page of their own, drawn like the sheet's list. Picking one goes back. */
 @Composable
-private fun <T> ChoiceList(options: List<T>, chosen: T, label: (T) -> String, symbol: (T) -> Symbol, choose: (T) -> Unit) {
+internal fun <T> ChoiceList(options: List<T>, chosen: T, label: (T) -> String, symbol: (T) -> Symbol, choose: (T) -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = rowPadding)) {
         Group(options.map { option ->
             {

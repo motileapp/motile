@@ -38,6 +38,7 @@ import app.motile.core.Preferences
 import app.motile.core.Server
 import app.motile.core.ServerIcon
 import app.motile.core.SettingsSection
+import app.motile.core.WriterPurpose
 import app.motile.core.logDescription
 import app.motile.core.matching
 import app.motile.layout.KeyboardFocus
@@ -49,6 +50,8 @@ import app.motile.onboarding.ConnectServerView
 import app.motile.platform.Platform
 import app.motile.platform.scaled
 import app.motile.theme.TextSize
+import app.motile.thread.ChoiceList
+import app.motile.thread.effortSymbol
 import app.motile.transcript.MediaFiles
 import app.motile.sidebar.ServerUpdateStatus
 import app.motile.theme.iconSize
@@ -379,15 +382,8 @@ private fun SettingsGroups.textGeneration(store: AppStore, navigator: SettingsNa
     if (servers.isEmpty()) {
         return note("The model that writes thread titles, branch names, commit messages and pull requests is set on each of your servers, once one is connected.")
     }
-    group(
-        "text-model", header = if (servers.size > 1) "Model" else null,
-        footer = "The model that writes thread titles, branch names, commit messages and pull requests.",
-    ) {
-        for (server in servers) row {
-            val options = listOf<Pair<String, String?>>("Automatic" to null) + server.distinctModels.map { it.name to it.id }
-            SettingsPicker(if (servers.size > 1) server.name else "Model", options, server.textModel) { store.setTextModel(it, server) }
-        }
-    }
+    writers("text-model", WriterPurpose.Text, servers, store, navigator)
+    writers("dictation-model", WriterPurpose.Dictation, servers.filter { it.picksWriters }, store, navigator)
     val naming = servers.filter { it.protocolVersion >= 6 }
     if (naming.isEmpty()) return
     group(
@@ -401,6 +397,47 @@ private fun SettingsGroups.textGeneration(store: AppStore, navigator: SettingsNa
                 RowText(if (custom) "Custom" else "Default", color = LocalPalette.current.mutedForeground)
             }
         }
+    }
+}
+
+/** A writer's model and reasoning: in place with one server, a page for each with more. */
+private fun SettingsGroups.writers(id: String, purpose: WriterPurpose, servers: List<Server>, store: AppStore, navigator: SettingsNavigator) {
+    if (servers.isEmpty()) return
+    group(id, header = purpose.title, footer = "${purpose.caption}.") {
+        val only = servers.singleOrNull()
+        if (only != null) return@group writerRows(only, purpose, store, navigator)
+        for (server in servers) row {
+            SettingsLink({ navigator.push(SettingsRoute.Writer(server.id, purpose)) }) {
+                RowText(server.name, Modifier.weight(1f), maxLines = 1)
+                RowText(server.writerSummary(purpose), color = LocalPalette.current.mutedForeground, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** The writer's model, and its reasoning once a model is picked. */
+private fun SettingsRows.writerRows(server: Server, purpose: WriterPurpose, store: AppStore, navigator: SettingsNavigator) {
+    val pick = server.writer(purpose)
+    row {
+        val options = listOf<Pair<String, String?>>("Automatic" to null) + server.writerModels.map { it.name to it.id }
+        SettingsPicker("Model", options, pick.model) { store.setWriter(purpose, it, pick.effort, server) }
+    }
+    if (!server.picksWriters) return
+    row {
+        SettingsLink({ navigator.push(SettingsRoute.WriterEffort(server.id, purpose)) }, enabled = pick.model != null) {
+            RowText("Reasoning", Modifier.weight(1f), maxLines = 1)
+            EffortValue(server.writerEffort(purpose))
+        }
+    }
+}
+
+/** An effort's symbol and words, as a row's value. */
+@Composable
+private fun EffortValue(effort: String) {
+    val color = LocalPalette.current.mutedForeground
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(effortSymbol(effort), iconSize(text = ROW_TEXT), color = color)
+        RowText(writerEffortLabel(effort), color = color, maxLines = 1)
     }
 }
 
@@ -668,6 +705,35 @@ internal fun WorktreeSetupPage(projectID: String) {
             ) {
                 row { SettingsTextEditor("cp \"\$MOTILE_PROJECT/.env\" . && pnpm install", script, { script = it }, monospaced = true) }
             }
+        }
+    }
+}
+
+/** A server's writer, with more than one server to pick for. */
+@Composable
+internal fun WriterPage(serverID: String, purpose: WriterPurpose) {
+    val store = LocalStore.current
+    val navigator = LocalSettingsNavigator.current
+    val server = store.server(serverID)
+    SettingsScreen(server?.name ?: purpose.title) {
+        SettingsList {
+            if (server == null) return@SettingsList
+            group(footer = "${purpose.caption} on ${server.name}.") { writerRows(server, purpose, store, navigator) }
+        }
+    }
+}
+
+/** The efforts the writer's model runs at, which go back once one is picked. */
+@Composable
+internal fun WriterEffortPage(serverID: String, purpose: WriterPurpose) {
+    val store = LocalStore.current
+    val navigator = LocalSettingsNavigator.current
+    SettingsScreen("Reasoning") {
+        val server = store.server(serverID) ?: return@SettingsScreen
+        val model = server.writer(purpose).model
+        ChoiceList(server.writerEfforts(purpose), server.writerEffort(purpose), ::writerEffortLabel, ::effortSymbol) {
+            store.setWriter(purpose, model, it.ifEmpty { null }, server)
+            navigator.pop()
         }
     }
 }

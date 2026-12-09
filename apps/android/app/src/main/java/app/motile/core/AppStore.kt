@@ -2734,9 +2734,16 @@ class AppStore(private val context: Context) {
         core.send("limits", command, read = { LimitsReport(it) }, reply = reply)
     }
 
-    /** Picks the model that writes titles, commit messages and pull requests on the server. Without one, the lightest model of the thread's agent writes. */
-    fun setTextModel(model: String?, server: Server) {
-        core.send("set_text_model", buildMap { put("server_id", server.id); model?.let { put("model", it) } }) { alert(it) }
+    /** Picks the model and effort a writer of the server runs; without either, the server picks. An effort the new model doesn't take goes back to automatic. */
+    fun setWriter(purpose: WriterPurpose, model: String?, effort: String?, server: Server) {
+        val takes = server.models.firstOrNull { it.id == model }?.writerEfforts?.contains(effort) ?: false
+        val command = buildMap<String, Any?> {
+            put("server_id", server.id)
+            put("purpose", purpose.raw)
+            model?.let { put("model", it) }
+            if (effort != null && takes) put("effort", effort)
+        }
+        core.send("set_writer", command) { alert(it) }
     }
 
     /** Says how the server's writer names branches. Without instructions the server goes back to its own. */

@@ -551,24 +551,13 @@ struct SettingsPage: View {
         if servers.isEmpty {
             SettingsNote("The model that writes thread titles, branch names, commit messages and pull requests is set on each of your servers, once one is connected.")
         } else {
-            Section {
-                ForEach(servers) { server in
-                    Picker(selection: Binding { server.textModel } set: { store.setTextModel($0, on: server) }) {
-                        Text("Automatic").tag(String?.none)
-                        ForEach(server.distinctModels) { model in
-                            Text(model.name).tag(String?.some(model.id))
-                        }
-                    } label: {
-                        Text(servers.count > 1 ? server.name : "Model")
-                    }
-                }
-            } header: {
-                if servers.count > 1 { Text("Model") }
-            } footer: {
-                Text("The model that writes thread titles, branch names, commit messages and pull requests.")
-                    .foregroundStyle(Color.themeMutedForeground)
+            writers(.text, on: servers)
+                .id("text-model")
+            let dictating = servers.filter(\.picksWriters)
+            if !dictating.isEmpty {
+                writers(.dictation, on: dictating)
+                    .id("dictation-model")
             }
-            .id("text-model")
             let naming = servers.filter { $0.protocolVersion >= 6 }
             if !naming.isEmpty {
                 Section {
@@ -589,6 +578,28 @@ struct SettingsPage: View {
                 }
                 .id("branch-names")
             }
+        }
+    }
+
+    /// A writer's model and reasoning: in place with one server, a page for each with more.
+    private func writers(_ purpose: WriterPurpose, on servers: [Server]) -> some View {
+        Section {
+            if servers.count == 1, let server = servers.first {
+                WriterRows(server: server, purpose: purpose)
+            } else {
+                ForEach(servers) { server in
+                    NavigationLink {
+                        WriterPage(serverID: server.id, purpose: purpose).glassBackButton()
+                    } label: {
+                        LabeledContent(server.name, value: server.writerSummary(purpose))
+                    }
+                }
+            }
+        } header: {
+            Text(purpose.title)
+        } footer: {
+            Text(purpose.caption + ".")
+                .foregroundStyle(Color.themeMutedForeground)
         }
     }
 
@@ -876,6 +887,57 @@ private struct WorktreeSetupPage: View {
 }
 
 /// How a server's writer is told to name the branches it makes, to change and to put back.
+private struct WriterPage: View {
+    @Environment(AppStore.self) private var store
+    let serverID: String
+    let purpose: WriterPurpose
+
+    var body: some View {
+        SettingsList {
+            if let server = store.server(serverID) {
+                Section {
+                    WriterRows(server: server, purpose: purpose)
+                } footer: {
+                    Text("\(purpose.caption) on \(server.name).")
+                        .foregroundStyle(Color.themeMutedForeground)
+                }
+            }
+        }
+        .navigationTitle(store.server(serverID)?.name ?? purpose.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The writer's model, and its reasoning once a model is picked.
+private struct WriterRows: View {
+    @Environment(AppStore.self) private var store
+    let server: Server
+    let purpose: WriterPurpose
+
+    var body: some View {
+        let pick = server.writer(purpose)
+        Picker("Model", selection: Binding { pick.model } set: { store.setWriter(purpose, model: $0, effort: pick.effort, on: server) }) {
+            Text("Automatic").tag(String?.none)
+            ForEach(server.writerModels) { model in
+                Text(model.name).tag(String?.some(model.id))
+            }
+        }
+        if server.picksWriters {
+            let effort = server.writerEffort(purpose)
+            NavigationLink {
+                ChoiceList(
+                    title: "Reasoning", options: server.writerEfforts(purpose), chosen: effort, label: Server.writerEffortLabel,
+                    symbol: Server.writerEffortSymbol
+                ) { store.setWriter(purpose, model: pick.model, effort: $0.isEmpty ? nil : $0, on: server) }
+                .glassBackButton()
+            } label: {
+                LabeledContent("Reasoning") { SymbolValue(Server.writerEffortLabel(effort), symbol: Server.writerEffortSymbol(effort)) }
+            }
+            .disabled(pick.model == nil)
+        }
+    }
+}
+
 private struct BranchNamesPage: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss

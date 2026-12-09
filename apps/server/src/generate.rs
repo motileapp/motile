@@ -1,5 +1,5 @@
 //! Asks an agent's CLI for a short piece of text as JSON: a thread's title, a commit message.
-//! The lightest model answers, without tools and outside any checkout.
+//! The model the user picked answers, or a light one, without tools and outside any checkout.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -16,14 +16,20 @@ use crate::agents::{ModelUsage, claude};
 
 const TIMEOUT: Duration = Duration::from_secs(180);
 const CLAUDE_MODEL: &str = "claude-haiku-4-5";
+/// What Claude Code runs as its newest Sonnet, whichever that is.
+const CLAUDE_SONNET: &str = "sonnet";
+/// The effort Codex writes at unless one is picked.
+const CODEX_EFFORT: &str = "low";
 
-/// Who writes: an agent's CLI under one of its accounts, with the model the user picked or its
-/// lightest one.
+/// Who writes: an agent's CLI under one of its accounts, with the model and effort the user
+/// picked or the ones picked for them.
 #[derive(Clone)]
 pub struct Writer {
     pub agent: Agent,
     pub agent_account: String,
     pub model: Option<String>,
+    /// `None` runs Claude Code's model at its own effort, Codex's at `CODEX_EFFORT`.
+    pub effort: Option<String>,
     /// The account's environment.
     environment: Environment,
     /// What its answers took, until whoever asked takes it to keep.
@@ -31,8 +37,14 @@ pub struct Writer {
 }
 
 impl Writer {
-    pub fn new(account: &AgentAccount, model: Option<String>, environment: Environment) -> Self {
-        Self { agent: account.agent, agent_account: account.id.clone(), model, environment, spent: Arc::default() }
+    pub fn new(
+        account: &AgentAccount,
+        model: Option<String>,
+        effort: Option<String>,
+        environment: Environment,
+    ) -> Self {
+        let agent_account = account.id.clone();
+        Self { agent: account.agent, agent_account, model, effort, environment, spent: Arc::default() }
     }
 
     pub fn take_spent(&self) -> Vec<ModelUsage> {
@@ -76,6 +88,9 @@ async fn ask_claude(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Re
         "--permission-mode",
         "dontAsk",
     ]);
+    if let Some(effort) = &writer.effort {
+        command.args(["--effort", effort]);
+    }
     let output = run(command, environment, folder.path(), prompt).await?;
     let answer: Value = serde_json::from_str(output.trim())?;
     writer.spend(claude::model_usage(&answer["modelUsage"]));
@@ -96,7 +111,8 @@ async fn ask_codex(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Res
 
     let mut command = Command::new(executable);
     command.args(["exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "--json"]);
-    command.args(["--config", "model_reasoning_effort=\"low\""]);
+    let effort = writer.effort.as_deref().unwrap_or(CODEX_EFFORT);
+    command.args(["--config", &format!("model_reasoning_effort=\"{effort}\"")]);
     if let Some(model) = &writer.model {
         command.args(["--model", model]);
     }
@@ -128,6 +144,26 @@ pub fn small_codex_model(models: &[ModelInfo], account: &AgentAccount) -> Option
     let listed = models.iter().filter(|model| model.agent == Agent::Codex && model.account == account.id);
     let small = listed.filter(|model| ["luna", "mini", "nano"].iter().any(|hint| model.id.contains(hint)));
     small.map(|model| model.id.clone()).next()
+}
+
+/// What cleans up a dictation unless the user picks: the account's newest Sonnet at medium effort
+/// under Claude Code, its newest Sol at low under Codex. Without one listed, Claude Code's own
+/// newest Sonnet at its own effort, or Codex's lightest model.
+pub fn dictation_model(models: &[ModelInfo], account: &AgentAccount) -> (Option<String>, Option<String>) {
+    let (family, effort) = match account.agent {
+        Agent::Codex => ("sol", "low"),
+        _ => ("sonnet", "medium"),
+    };
+    let mut listed = models.iter().filter(|model| model.agent == account.agent && model.account == account.id);
+    let found = listed.find(|model| model.id.to_lowercase().contains(family));
+    match found {
+        Some(model) => {
+            let takes = model.efforts.iter().any(|offered| offered == effort);
+            (Some(model.id.clone()), takes.then(|| effort.to_string()))
+        }
+        None if account.agent == Agent::Codex => (small_codex_model(models, account), None),
+        None => (Some(CLAUDE_SONNET.to_string()), None),
+    }
 }
 
 async fn run(mut command: Command, environment: &Environment, cwd: &Path, prompt: &str) -> anyhow::Result<String> {
@@ -190,6 +226,45 @@ impl Drop for TempFolder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dictation_is_cleaned_up_by_a_mid_sized_model_unless_one_is_picked() {
+        let model = |id: &str, agent, efforts: &[&str]| ModelInfo {
+            id: id.into(),
+            name: id.into(),
+            agent,
+            account: format!("{agent:?}"),
+            efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
+            default_effort: None,
+            contexts: Vec::new(),
+        };
+        let account = |agent: Agent| -> AgentAccount {
+            serde_json::from_value(
+                serde_json::json!({"id": format!("{agent:?}"), "agent": agent, "name": "", "folder": ""}),
+            )
+            .unwrap()
+        };
+        let (claude, codex) = (account(Agent::Claude), account(Agent::Codex));
+        let pick =
+            |picked: (Option<String>, Option<String>)| (picked.0.unwrap_or_default(), picked.1.unwrap_or_default());
+        let listed = [
+            model("claude-opus-5-5", Agent::Claude, &["low", "medium", "high"]),
+            model("claude-sonnet-5-5", Agent::Claude, &["low", "medium", "high"]),
+            model("gpt-6-luna", Agent::Codex, &["medium"]),
+            model("gpt-6.2-sol", Agent::Codex, &["low", "high"]),
+        ];
+        assert_eq!(pick(dictation_model(&listed, &claude)), ("claude-sonnet-5-5".into(), "medium".into()));
+        assert_eq!(pick(dictation_model(&listed, &codex)), ("gpt-6.2-sol".into(), "low".into()));
+
+        let older = [model("claude-sonnet-4-5", Agent::Claude, &[]), model("gpt-6-luna", Agent::Codex, &["medium"])];
+        assert_eq!(
+            pick(dictation_model(&older, &claude)),
+            ("claude-sonnet-4-5".into(), String::new()),
+            "no effort to take"
+        );
+        assert_eq!(pick(dictation_model(&older, &codex)), ("gpt-6-luna".into(), String::new()), "no Sol listed");
+        assert_eq!(pick(dictation_model(&[], &claude)), ("sonnet".into(), String::new()), "nothing listed");
+    }
 
     #[test]
     fn what_codex_says_a_turn_took_is_read_without_the_cache_counted_twice() {

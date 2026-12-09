@@ -61,6 +61,27 @@ enum Agent: String, CaseIterable {
     }
 }
 
+/// What a server's writer writes.
+enum WriterPurpose: String {
+    case text, dictation
+}
+
+/// The model and effort a server's writer runs, each automatic when nil.
+struct WriterPick: Equatable {
+    let model: String?
+    let effort: String?
+
+    init(model: String?, effort: String?) {
+        self.model = model
+        self.effort = effort
+    }
+
+    init(json: JSON) {
+        model = json.optionalString("model")
+        effort = json.optionalString("effort")
+    }
+}
+
 struct ModelInfo: Equatable, Identifiable {
     let id: String
     let name: String
@@ -95,6 +116,11 @@ struct ModelInfo: Equatable, Identifiable {
     /// The context window `id` asks for, or the one it runs with by default.
     func context(_ id: String?) -> ModelContext? {
         contexts.first { $0.model == id } ?? contexts.first(where: \.isDefault)
+    }
+
+    /// What a writer can run it at: its efforts but ultracode, which plans with agents.
+    var writerEfforts: [String] {
+        efforts.filter { $0 != "ultracode" }
     }
 
     /// What the effort menu offers: the efforts, with the agent's own default as "" ahead of them
@@ -380,8 +406,11 @@ struct Server: Equatable, Identifiable {
     let version: String
     let protocolVersion: Int
     let models: [ModelInfo]
-    /// The model picked to write titles, commit messages and pull requests there.
-    let textModel: String?
+    /// What its writers run: titles, commit messages and pull requests, and dictations' cleanup.
+    let textWriter: WriterPick
+    let dictationWriter: WriterPick
+    /// It takes an effort for its writers and a writer for dictations.
+    let picksWriters: Bool
     /// What the server does with pull requests by itself.
     let doneOnMerge: Bool
     let cleanMergedWorktrees: WorktreeCleanup
@@ -461,7 +490,10 @@ struct Server: Equatable, Identifiable {
         terminals = info?.bool("terminals") ?? false
         protocolVersion = (info?["protocol"] as? NSNumber)?.intValue ?? 0
         models = (info?.objects("models") ?? []).map { ModelInfo(json: $0, shortNames: json.object("short_model_names")) }
-        textModel = info?.optionalString("text_model")
+        let writers = info?.object("writers")
+        picksWriters = writers != nil
+        textWriter = writers?.object("text").map(WriterPick.init(json:)) ?? WriterPick(model: info?.optionalString("text_model"), effort: nil)
+        dictationWriter = writers?.object("dictation").map(WriterPick.init(json:)) ?? WriterPick(model: nil, effort: nil)
         let settings = info?.object("pull_request_settings")
         doneOnMerge = settings?.bool("done_on_merge") ?? false
         cleanMergedWorktrees = WorktreeCleanup(rawValue: settings?.string("clean_merged_worktrees") ?? "") ?? .off
@@ -536,6 +568,11 @@ struct Server: Equatable, Identifiable {
     var distinctModels: [ModelInfo] {
         var seen = Set<String>()
         return models.filter { seen.insert($0.id).inserted }
+    }
+
+    /// The models its writer runs: Antigravity only runs the user's own turns.
+    var writerModels: [ModelInfo] {
+        distinctModels.filter { $0.agent != .antigravity }
     }
 
     /// The account with that id, or the agent's default one.

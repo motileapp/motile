@@ -1309,6 +1309,13 @@ pub enum Request {
     SetTextModel {
         model: Option<String>,
     },
+    /// Picks the model and effort a writer of this server runs, each `None` for the server to
+    /// pick. The effort is one the model offers.
+    SetWriter {
+        purpose: WriterPurpose,
+        model: Option<String>,
+        effort: Option<String>,
+    },
     /// How this server's writer is told to name the branches it makes. `None` goes back to the
     /// server's own instructions.
     SetBranchInstructions {
@@ -3272,6 +3279,9 @@ pub struct ServerInfo {
     /// The model that writes titles, commit messages and pull requests, when one was picked.
     #[serde(default)]
     pub text_model: Option<String>,
+    /// What its writers run. None from a server older than `SetWriter`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writers: Option<Writers>,
     #[serde(default)]
     pub branch_instructions: BranchInstructions,
     #[serde(default)]
@@ -3317,6 +3327,32 @@ pub struct ServerInfo {
     /// It takes dictations: `WatchVoice` says what it has for them.
     #[serde(default)]
     pub voice: bool,
+}
+
+/// What a server's writer writes.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum WriterPurpose {
+    /// Thread titles, branch names, commit messages and pull requests.
+    Text,
+    /// The cleanup of a dictation.
+    Dictation,
+}
+
+/// The model and effort a writer runs, each `None` for the server to pick.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+pub struct WriterPick {
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+/// What a server's writers run.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+pub struct Writers {
+    pub text: WriterPick,
+    pub dictation: WriterPick,
 }
 
 /// An update kept for a server until it is back.

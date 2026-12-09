@@ -296,7 +296,7 @@ struct SymbolValue: View {
 }
 
 /// A setting's options on a page of their own, drawn like the sheet's list. Picking one goes back.
-private struct ChoiceList<Option: Hashable>: View {
+struct ChoiceList<Option: Hashable>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.surface) private var surface
     let title: String

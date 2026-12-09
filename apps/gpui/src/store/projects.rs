@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Command;
-use motile_protocol::wire::{GitHubState, Repo, Request};
+use motile_protocol::wire::{GitHubState, Repo, Request, WriterPurpose};
 
 use super::{AddingProject, PanelPage, Selection, Store, Toast};
 use crate::bridge::CoreError;
-use crate::models::{FolderListing, Project, ProjectImage, Server};
+use crate::models::{FolderListing, Project, ProjectImage, Server, writer_efforts};
 
 /// Which servers are listing their GitHub repositories now, and when each last did.
 #[derive(Default)]
@@ -295,10 +295,23 @@ impl Store {
         arrived(self, project, cx);
     }
 
-    /// Picks the model that writes titles, commit messages and pull requests on the server.
-    /// Without one, the lightest model of the thread's agent writes.
-    pub fn set_text_model(&mut self, model: Option<String>, server_id: &str) {
-        self.ask(Command::SetTextModel { server_id: server_id.to_string(), model }, |store, result, _| {
+    /// Picks the model and effort a writer of the server runs; without either, the server picks.
+    /// An effort the new model doesn't take goes back to automatic.
+    pub fn set_writer(
+        &mut self,
+        purpose: WriterPurpose,
+        model: Option<String>,
+        effort: Option<String>,
+        server_id: &str,
+    ) {
+        let takes = |effort: &String| {
+            let server = self.server(Some(server_id));
+            let model = server.and_then(|server| server.models.iter().find(|info| Some(&info.id) == model.as_ref()));
+            model.is_some_and(|model| writer_efforts(model).contains(effort))
+        };
+        let effort = effort.filter(takes);
+        let command = Command::SetWriter { server_id: server_id.to_string(), purpose, model, effort };
+        self.ask(command, |store, result, _| {
             if let Err(error) = result {
                 store.fail(error);
             }

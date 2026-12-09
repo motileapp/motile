@@ -30,7 +30,7 @@ use motile_protocol::wire::{
     PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind, Request,
     RestartWhen, ReviewVerdict, RunFilter, RunState, ServerInfo, ServerReason, ServerUpdate, Side, Skill, SkillMention,
     SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter,
-    TurnSummary, UsageBucket, Variable, WorkflowRunAction, WorktreeCleanup,
+    TurnSummary, UsageBucket, Variable, WorkflowRunAction, WorktreeCleanup, WriterPurpose,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -3536,12 +3536,28 @@ async fn changes_are_committed_pushed_and_opened_as_a_pull_request() {
     assert!(matches!(connection.request(&unknown).await.unwrap(), Message::Error { .. }));
     let pick = Request::SetTextModel { model: Some(model.clone()) };
     assert_eq!(connection.request(&pick).await.unwrap(), Message::Ok);
+    let writer = |purpose, model: Option<&str>, effort: &str| Request::SetWriter {
+        purpose,
+        model: model.map(String::from),
+        effort: Some(effort.to_string()),
+    };
+    let refused = [
+        writer(WriterPurpose::Text, Some(&model), "ultracode"),
+        writer(WriterPurpose::Text, Some(&model), "no-such-effort"),
+        writer(WriterPurpose::Dictation, None, "low"),
+    ];
+    for request in refused {
+        assert!(matches!(connection.request(&request).await.unwrap(), Message::Error { .. }), "{request:?}");
+    }
+    let low = writer(WriterPurpose::Text, Some(&model), "low");
+    assert_eq!(connection.request(&low).await.unwrap(), Message::Ok);
     std::fs::write(repository.join("notes.txt"), "sooner\n").unwrap();
     let (stages, end) = git_run(&connection, &project.id, run(GitAction::Commit)).await;
     assert_eq!((stages, done(end).1.as_str()), (vec![Written, Commit], "Greet with an f-string"));
     let recorded = std::fs::read_to_string(root.join("arguments.txt")).unwrap();
     let written_by: Vec<String> = recorded.lines().last().map(|line| serde_json::from_str(line).unwrap()).unwrap();
     assert!(written_by.windows(2).any(|pair| pair[0] == "--model" && pair[1] == model), "{written_by:?}");
+    assert!(written_by.windows(2).any(|pair| pair[0] == "--effort" && pair[1] == "low"), "{written_by:?}");
 
     // A merged pull request stays the branch's until the branch has a commit it doesn't.
     let head = git_says(&repository, &["rev-parse", "HEAD"]);

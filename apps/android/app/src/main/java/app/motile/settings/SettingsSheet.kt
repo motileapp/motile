@@ -40,6 +40,7 @@ import app.motile.core.AppStore
 import app.motile.core.PanelPage
 import app.motile.core.SettingsEntry
 import app.motile.core.SettingsSection
+import app.motile.core.WriterPurpose
 import app.motile.layout.KeyboardFocus
 import app.motile.layout.SIDEBAR_WIDTH
 import app.motile.platform.Symbol
@@ -64,6 +65,8 @@ sealed interface SettingsRoute {
     data class ProjectPage(val projectID: String) : SettingsRoute
     data class WorktreeSetup(val projectID: String) : SettingsRoute
     data class BranchNames(val serverID: String) : SettingsRoute
+    data class Writer(val serverID: String, val purpose: WriterPurpose) : SettingsRoute
+    data class WriterEffort(val serverID: String, val purpose: WriterPurpose) : SettingsRoute
     data object AddProject : SettingsRoute
     data class ProjectIcon(val projectID: String) : SettingsRoute
     data object GatewayLog : SettingsRoute
@@ -201,6 +204,8 @@ private fun RoutePage(route: SettingsRoute) {
         is SettingsRoute.ProjectPage -> ProjectSettingsPage(route.projectID)
         is SettingsRoute.WorktreeSetup -> WorktreeSetupPage(route.projectID)
         is SettingsRoute.BranchNames -> BranchNamesPage(route.serverID)
+        is SettingsRoute.Writer -> WriterPage(route.serverID, route.purpose)
+        is SettingsRoute.WriterEffort -> WriterEffortPage(route.serverID, route.purpose)
         SettingsRoute.AddProject -> CommandPanel(LocalStore.current.addProjectPage, inStack = true, onLeave = LocalSettingsNavigator.current.pop)
         is SettingsRoute.ProjectIcon -> CommandPanel(PanelPage.Icon(route.projectID), inStack = true, onLeave = LocalSettingsNavigator.current.pop)
         SettingsRoute.GatewayLog -> GatewayLogPage()

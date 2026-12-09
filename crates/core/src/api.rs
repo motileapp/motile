@@ -11,7 +11,7 @@ use motile_protocol::wire::{
     Activity, Agent, Bucket, ClientForm, ClientInfo, ClientKind, ContinueSettings, DiffScope, GitAction, GitStage,
     LinearStateKind, MergeMethod, NewThread, Project, PullRequestAction, PullRequestEdit, PullRequestSettings,
     PullRequestState, Request, RestartWhen, RicracStateKind, RunFilter, ServerInfo, ServerMap, Thread,
-    WorkflowRunAction,
+    WorkflowRunAction, WriterPurpose,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -562,12 +562,15 @@ pub enum Command {
         #[serde(default)]
         blob: Option<String>,
     },
-    /// Picks the model that writes titles, commit messages and pull requests on the server.
-    /// Without `model` the lightest model of the thread's agent writes.
-    SetTextModel {
+    /// Picks the model and effort a writer of the server runs, each automatic without. A server
+    /// without `writers` in its info takes only the text model.
+    SetWriter {
         server_id: String,
+        purpose: WriterPurpose,
         #[serde(default)]
         model: Option<String>,
+        #[serde(default)]
+        effort: Option<String>,
     },
     /// What the server does with pull requests by itself: archiving threads and removing
     /// worktrees once their pull requests merge.

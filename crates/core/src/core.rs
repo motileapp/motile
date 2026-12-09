@@ -26,7 +26,7 @@ use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bucket, ComputerUse, ComputerUseState,
     ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Project,
     PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadMatch, ToolStatus, Worktree,
-    WorktreeCleanup,
+    WorktreeCleanup, WriterPick, WriterPurpose,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -215,10 +215,11 @@ enum Input {
     ServerDeleteFailed {
         server_id: String,
     },
-    /// The server took the model that writes its titles and commit messages.
-    TextModelSet {
+    /// The server took what a writer of it runs.
+    WriterSet {
         server_id: String,
-        model: Option<String>,
+        purpose: WriterPurpose,
+        pick: WriterPick,
     },
     /// The server took what it is to do with pull requests by itself.
     PullRequestSettingsSet {
@@ -1068,10 +1069,18 @@ impl Core {
                     self.emit_agent_rows(&thread_id, false, splice);
                 }
             }
-            Input::TextModelSet { server_id, model } => {
+            Input::WriterSet { server_id, purpose, pick } => {
                 let Some(server) = self.server_mut(&server_id) else { return };
                 let Some(info) = &mut server.info else { return };
-                info.text_model = model;
+                if purpose == WriterPurpose::Text {
+                    info.text_model = pick.model.clone();
+                }
+                if let Some(writers) = &mut info.writers {
+                    match purpose {
+                        WriterPurpose::Text => writers.text = pick,
+                        WriterPurpose::Dictation => writers.dictation = pick,
+                    }
+                }
                 let info = info.clone();
                 self.cache.set_server_info(&server_id, &info);
                 self.emit_servers();
@@ -5209,16 +5218,25 @@ impl Core {
                     );
                 });
             }
-            Command::SetTextModel { server_id, model } => {
+            Command::SetWriter { server_id, purpose, model, effort } => {
                 let link = match self.link(&server_id) {
                     Ok(link) => link,
                     Err(error) => return self.reply(id, Err(error)),
                 };
+                let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+                let picks_writers =
+                    server.and_then(|server| server.info.as_ref()).is_some_and(|info| info.writers.is_some());
+                let request = match picks_writers {
+                    true => Request::SetWriter { purpose, model: model.clone(), effort: effort.clone() },
+                    false if purpose == WriterPurpose::Text => Request::SetTextModel { model: model.clone() },
+                    false => return self.reply(id, Err("Update the server to pick what cleans up dictations.".into())),
+                };
                 let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
                 tokio::spawn(async move {
-                    let set = link.request(&Request::SetTextModel { model: model.clone() }).await;
+                    let set = link.request(&request).await;
                     if set.is_ok() {
-                        let _ = inputs.send(Input::TextModelSet { server_id, model });
+                        let pick = WriterPick { model, effort: effort.filter(|_| picks_writers) };
+                        let _ = inputs.send(Input::WriterSet { server_id, purpose, pick });
                     }
                     reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
                 });

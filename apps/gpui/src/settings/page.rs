@@ -10,7 +10,9 @@ use motile_core::alerts::{Mode, Settings as NotificationSettings};
 use motile_core::all_servers::AllServersView;
 use motile_core::api::{SyncState, SyncView};
 use motile_core::link::State;
-use motile_protocol::wire::{Agent, AgentAccount, ContinueSettings, PullRequestSettings, WorktreeCleanup};
+use motile_protocol::wire::{
+    Agent, AgentAccount, ContinueSettings, PullRequestSettings, WorktreeCleanup, WriterPurpose,
+};
 
 use super::account_sheet::AccountSheet;
 use super::agent_gateway::AgentGatewayPage;
@@ -26,6 +28,7 @@ use super::relay_sheet::RelaySheet;
 use super::server_icon_sheet::ServerIconSheet;
 use super::voice::{ProjectWordsSheet, VoicePage};
 use super::voice_key_sheet::VoiceKeySheet;
+use crate::composer::{effort_label, effort_symbol};
 use crate::format;
 use crate::models::{self, AGENTS, AgentAccountExt, Project, Server, agent_name, new_account};
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
@@ -1075,8 +1078,8 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// The model that writes thread titles, branch names, commit messages and pull requests, and
-    /// how it names branches, by server.
+    /// The models that write thread titles, branch names, commit messages and pull requests and
+    /// clean up dictations, with their efforts, and how branches are named, by server.
     fn text_generation(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let servers: Vec<Server> =
             self.store.read(cx).servers.iter().filter(|server| writes_text(server)).cloned().collect();
@@ -1084,36 +1087,12 @@ impl SettingsPage {
             let text = "The model that writes thread titles, branch names, commit messages and pull requests is set on each of your servers, once one is connected.";
             return vec![note(text, cx)];
         }
-        let mut rows = Vec::new();
-        for (index, server) in servers.iter().enumerate() {
-            let chosen = server
-                .text_model
-                .as_ref()
-                .and_then(|id| server.models.iter().find(|model| &model.id == id).map(|model| model.name.clone()))
-                .unwrap_or("Automatic".into());
-            let (store, menu_server) = (self.store.clone(), server.clone());
-            let menu = ActionMenu::new(("text-model", index), chosen, move |_, _| {
-                let server = menu_server.clone();
-                let automatic = {
-                    let (store, id) = (store.clone(), server.id.clone());
-                    move |_: &mut Window, cx: &mut App| store.update(cx, |store, _| store.set_text_model(None, &id))
-                };
-                server.distinct_models().into_iter().fold(Menu::new().item("Automatic", automatic), |menu, model| {
-                    let (store, id, model_id) = (store.clone(), server.id.clone(), model.id.clone());
-                    menu.item(model.name.clone(), move |_, cx| {
-                        let model = model_id.clone();
-                        store.update(cx, |store, _| store.set_text_model(Some(model), &id))
-                    })
-                })
-            })
-            .button(outline);
-            rows.push(row(vec![server_label(server, cx)], vec![menu.into_any_element()]).into_any_element());
-            if index + 1 < servers.len() {
-                rows.push(divider_on(Surface::Card, cx).into_any_element());
-            }
+        let all: Vec<&Server> = servers.iter().collect();
+        let mut groups = vec![self.writer_group(WriterPurpose::Text, &all, cx)];
+        let dictating: Vec<&Server> = servers.iter().filter(|server| server.picks_writers).collect();
+        if !dictating.is_empty() {
+            groups.push(self.writer_group(WriterPurpose::Dictation, &dictating, cx));
         }
-        let caption = "The model that writes thread titles, branch names, commit messages and pull requests";
-        let mut groups = vec![group("text-model", "Model", Some(caption), true, rows, cx)];
         let naming: Vec<&Server> = servers.iter().filter(|server| names_branches(server)).collect();
         if naming.is_empty() {
             return groups;
@@ -1132,6 +1111,28 @@ impl SettingsPage {
         let caption = "How the writer is told to name the branches it makes";
         groups.push(group("branch-names", "Branch names", Some(caption), true, rows, cx));
         groups
+    }
+
+    fn writer_group(&self, purpose: WriterPurpose, servers: &[&Server], cx: &mut Context<Self>) -> AnyElement {
+        let mut rows = Vec::new();
+        for (index, server) in servers.iter().enumerate() {
+            let menus = writer_menus(&self.store, purpose, server, index);
+            rows.push(row(vec![server_label(server, cx)], menus).into_any_element());
+            if index + 1 < servers.len() {
+                rows.push(divider_on(Surface::Card, cx).into_any_element());
+            }
+        }
+        let (id, title, caption) = match purpose {
+            WriterPurpose::Text => (
+                "text-model",
+                "Model",
+                "The model that writes thread titles, branch names, commit messages and pull requests",
+            ),
+            WriterPurpose::Dictation => {
+                ("dictation-model", "Dictation cleanup", "The model that cleans up what you dictate")
+            }
+        };
+        group(id, title, Some(caption), true, rows, cx)
     }
 
     /// What each server does with pull requests by itself.
@@ -1485,6 +1486,67 @@ fn availability(store: &Entity<Store>, index: usize, server: &Server) -> ActionM
         Menu::new().item("Always On", choose(false)).item("Sometimes On", choose(true))
     })
     .button(|button| outline(button).help(Server::AVAILABILITY_CAPTION))
+}
+
+/// The writer's model, then its effort, which waits for a model to be picked.
+fn writer_menus(store: &Entity<Store>, purpose: WriterPurpose, server: &Server, index: usize) -> Vec<AnyElement> {
+    let (model_id, effort_id) = match purpose {
+        WriterPurpose::Text => ("text-model", "text-effort"),
+        WriterPurpose::Dictation => ("dictation-model", "dictation-effort"),
+    };
+    let pick = server.writer(purpose).clone();
+    let set = {
+        let (store, id) = (store.clone(), server.id.clone());
+        move |model: Option<String>, effort: Option<String>, cx: &mut App| {
+            store.update(cx, |store, _| store.set_writer(purpose, model, effort, &id))
+        }
+    };
+    let models: Vec<(String, String)> =
+        server.writer_models().into_iter().map(|model| (model.id.clone(), model.name.clone())).collect();
+    let (menu_set, menu_effort) = (set.clone(), pick.effort.clone());
+    let model_menu = ActionMenu::new((model_id, index), server.writer_model_name(purpose), move |_, _| {
+        let automatic = {
+            let set = menu_set.clone();
+            move |_: &mut Window, cx: &mut App| set(None, None, cx)
+        };
+        models.iter().fold(Menu::new().item("Automatic", automatic), |menu, (id, name)| {
+            let (set, model, effort) = (menu_set.clone(), id.clone(), menu_effort.clone());
+            menu.item(name.clone(), move |_, cx| set(Some(model.clone()), effort.clone(), cx))
+        })
+    })
+    .button(outline);
+    let mut menus = vec![model_menu.into_any_element()];
+    if !server.picks_writers {
+        return menus;
+    }
+    let effort = server.writer_effort(purpose).to_string();
+    let efforts = server.writer_efforts(purpose);
+    let automatic = pick.model.is_none();
+    let effort_menu = ActionMenu::new((effort_id, index), writer_effort_label(&effort), move |_, _| {
+        efforts.iter().fold(Menu::new(), |menu, option| {
+            let (set, model) = (set.clone(), pick.model.clone());
+            let chosen = (!option.is_empty()).then(|| option.clone());
+            menu.symbol_item(writer_effort_label(option), effort_symbol(option), move |_, cx| {
+                set(model.clone(), chosen.clone(), cx)
+            })
+        })
+    })
+    .button(|button| {
+        let button = outline(button).disabled(automatic);
+        match effort.is_empty() {
+            true => button,
+            false => button.symbol(effort_symbol(&effort)),
+        }
+    });
+    menus.push(effort_menu.into_any_element());
+    menus
+}
+
+fn writer_effort_label(effort: &str) -> String {
+    match effort {
+        "" => "Automatic".into(),
+        effort => effort_label(effort),
+    }
 }
 
 fn outline(button: ActionButton) -> ActionButton {
