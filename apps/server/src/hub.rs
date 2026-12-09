@@ -1518,7 +1518,7 @@ impl Hub {
                 if hub.auto_updates() {
                     let installed = async {
                         let latest = crate::update::latest_version().await?;
-                        crate::serve::update_to(hub.clone(), &latest).await
+                        crate::serve::update_to(hub.clone(), &latest, true).await
                     };
                     let failed = installed
                         .await
