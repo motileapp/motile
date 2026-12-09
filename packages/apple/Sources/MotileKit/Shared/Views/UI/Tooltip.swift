@@ -4,7 +4,8 @@ extension View {
     /// What the view does, shown when the pointer rests on it. On the Mac it is AppKit's own
     /// tooltip: SwiftUI's `help` waits again on every move of the pointer, so a hand that isn't
     /// still never sees it. It is only there while the view is hovered, as AppKit's tooltip
-    /// ignores what is drawn over the view.
+    /// ignores what is drawn over the view, and as every AppKit view in a list has SwiftUI draw
+    /// the list in thousands of views of its own, which makes scrolling it crawl.
     func tooltip(_ text: String?) -> some View {
         modifier(Tooltip(text: text?.isEmpty == false ? text : nil))
     }
@@ -17,7 +18,11 @@ private struct Tooltip: ViewModifier {
     func body(content: Content) -> some View {
         #if os(macOS)
         content
-            .background(TooltipCarrier(text: hovering ? text : nil))
+            .background {
+                if hovering, let text {
+                    TooltipCarrier(text: text)
+                }
+            }
             .onHover { hovering = $0 }
             .accessibilityHint(text ?? "")
         #else
@@ -28,7 +33,7 @@ private struct Tooltip: ViewModifier {
 
 #if os(macOS)
 private struct TooltipCarrier: NSViewRepresentable {
-    let text: String?
+    let text: String
 
     func makeNSView(context: Context) -> TooltipView { TooltipView() }
 

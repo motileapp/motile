@@ -14,40 +14,12 @@ struct SettingsPage: View {
     @State private var projectQuery = ""
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: SettingsGroupTitle.groupGap) {
-                    switch section {
-                    case .general: general
-                    case .notifications: notifications
-                    case .voice: VoiceSettingsPage()
-                    case .servers: servers
-                    case .agentGateway: AgentGatewaySettings()
-                    case .mcpGateway: McpGatewaySettings()
-                    case .accounts: agentAccounts
-                    case .projects: projects
-                    case .textGeneration: textGeneration
-                    case .pullRequests: pullRequests
-                    case .keyboard: ShortcutSettings()
-                    case .integrations: IntegrationSettings()
-                    }
-                }
-                .frame(maxWidth: Theme.contentWidth)
-                .padding(.horizontal, 20)
-                .padding(.top, 20)
-                .padding(.bottom, 80)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollDismissesKeyboard(.immediately)
-            .onChange(of: store.settingsTarget, initial: true) {
-                guard let target = store.settingsTarget else { return }
-                // A lazy list guesses the rows it hasn't built yet, so the scroll is set right once they are.
-                withAnimation {
-                    proxy.scrollTo(target, anchor: .center)
-                } completion: {
-                    withAnimation { proxy.scrollTo(target, anchor: .center) }
-                }
-                store.settingsTarget = nil
+        Group {
+            // Its list is a table of its own, which only has the rows on screen.
+            if section == .keyboard {
+                ShortcutSettings()
+            } else {
+                scrolling
             }
         }
         .onAppear { store.refreshMediaStorage() }
@@ -69,6 +41,43 @@ struct SettingsPage: View {
         }
         .modal(item: section == .servers ? Bindable(store).editedRelay : .constant(nil)) { edited in
             RelaySheet(url: edited.url)
+        }
+    }
+
+    private var scrolling: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: SettingsGroupTitle.groupGap) {
+                    switch section {
+                    case .general: general
+                    case .notifications: notifications
+                    case .voice: VoiceSettingsPage()
+                    case .servers: servers
+                    case .agentGateway: AgentGatewaySettings()
+                    case .mcpGateway: McpGatewaySettings()
+                    case .accounts: agentAccounts
+                    case .projects: projects
+                    case .textGeneration: textGeneration
+                    case .pullRequests: pullRequests
+                    case .keyboard: EmptyView()
+                    case .integrations: IntegrationSettings()
+                    }
+                }
+                .settingsColumn()
+                .padding(.top, settingsPageTop)
+                .padding(.bottom, settingsPageBottom)
+            }
+            .scrollDismissesKeyboard(.immediately)
+            .onChange(of: store.settingsTarget, initial: true) {
+                guard let target = store.settingsTarget else { return }
+                // A lazy list guesses the rows it hasn't built yet, so the scroll is set right once they are.
+                withAnimation {
+                    proxy.scrollTo(target, anchor: .center)
+                } completion: {
+                    withAnimation { proxy.scrollTo(target, anchor: .center) }
+                }
+                store.settingsTarget = nil
+            }
         }
     }
 
@@ -717,6 +726,19 @@ struct SettingsPage: View {
 }
 
 let settingsInset: CGFloat = 14
+/// The room above a settings page's first group and below its last.
+let settingsPageTop: CGFloat = 20
+let settingsPageBottom: CGFloat = 80
+
+extension View {
+    /// A settings page's column: as wide as the content, in the middle of the page.
+    func settingsColumn() -> some View {
+        frame(maxWidth: Theme.contentWidth)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity)
+    }
+}
+
 /// How tall a settings label's title line is, which the marks before it stand on.
 let settingsTitleLine = PlatformFont.ui(.sm, weight: .medium).textLineHeight
 /// How far a mark on a title's line drops from the line's middle to the middle of its lowercase
@@ -728,6 +750,8 @@ let settingsMarkDrop: CGFloat = {
 /// How tall a list that keeps growing, as a log, is before it scrolls.
 let settingsListHeight: CGFloat = 420
 let settingsRowHeight: CGFloat = scaled(52)
+/// The room above and below what a row is about.
+let settingsLabelPadding: CGFloat = scaled(10)
 private let settingsRowSpacing: CGFloat = 10
 /// The room between the buttons of a row.
 let settingsButtonGap: CGFloat = 8
@@ -969,7 +993,7 @@ struct SettingsRow<Leading: View, Trailing: View>: View {
     var body: some View {
         HStack(spacing: settingsRowSpacing) {
             leading
-                .padding(.vertical, scaled(10))
+                .padding(.vertical, settingsLabelPadding)
             Spacer(minLength: 12)
             HStack(spacing: settingsButtonGap) { controls(settingsButtonGap / 2) }
                 .fixedSize()
