@@ -164,6 +164,7 @@ impl Client {
             | Event::Reveal { .. }
             | Event::Gateway { .. }
             | Event::AllServers { .. }
+            | Event::Preferences { .. }
             | Event::ServerStats { .. }
             | Event::Screen { .. }
             | Event::Terminal { .. }

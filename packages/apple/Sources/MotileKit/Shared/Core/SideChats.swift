@@ -108,7 +108,7 @@ extension AppStore {
         let text = draft(scope).trimmingCharacters(in: .whitespacesAndNewlines)
         let (key, attached) = (sideChat.threadID, attachments(scope))
         let starts = !sideChat.opened
-        let steers = !starts && (UserDefaults.standard.object(forKey: AppStore.steersKey) as? Bool ?? AppStore.steersByDefault) != alternate
+        let steers = !starts && self.steers != alternate
         var command: JSON = [
             "server_id": sideChat.serverID, "thread_id": key, "text": text, "now": steers,
             "attachments": attached.compactMap(\.path), "shown": OutgoingMessage.shown(attached.map(\.attached)),

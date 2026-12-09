@@ -23,11 +23,12 @@ use crate::transcript::model::RowModel;
 impl Store {
     /// Whether a message sent while the agent works steers the turn that runs instead of
     /// waiting for it.
-    pub const STEERS_KEY: &str = "send.steers";
-
-    /// It steers until the setting says otherwise.
     pub fn steers(&self) -> bool {
-        self.prefs.get(Self::STEERS_KEY).unwrap_or(true)
+        self.preferences.bool_or(super::preferences::STEERS, true)
+    }
+
+    pub fn set_steers(&mut self, steers: bool) {
+        self.set_preference(super::preferences::STEERS, steers);
     }
 
     pub(super) fn apply_threads(&mut self, new: Vec<ThreadInfo>, server_id: &str, cx: &mut Context<Self>) {

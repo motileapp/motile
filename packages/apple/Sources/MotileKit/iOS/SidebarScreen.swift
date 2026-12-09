@@ -413,25 +413,40 @@ private struct ServerLines: View {
 
     @Environment(AppStore.self) private var store
     let servers: [Server]
+    @State private var reorder = Reorder(.vertical)
 
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                ForEach(servers) { server in
-                    ServerLine(server: server)
-                        .padding(.leading, sidebarEdge)
-                        .padding(.trailing, sidebarEdge - serverButtonOutset)
-                        .frame(height: Self.lineHeight)
+                ForEach(reorder.arranged(servers, by: \.id)) { server in
+                    line(server)
                         .button(.highlight(radius: 0, lit: store.statsServerID == server.id)) { store.statsServerID = server.id }
+                        .reorderable(server.id, in: reorder)
+                }
+            }
+            .reorderSpace(reorder, ids: servers.map(\.id)) { id, index in
+                guard let server = servers.first(where: { $0.id == id }) else { return }
+                store.moveServer(server, to: index)
+            } copy: { id in
+                if let server = servers.first(where: { $0.id == id }) {
+                    line(server)
                 }
             }
             .scrollTargetLayout()
             .background(ImmediateTouches())
         }
+        .scrollDisabled(reorder.dragged != nil)
         .scrollTargetBehavior(.viewAligned)
         .scrollBounceBehavior(.basedOnSize)
         .fadesHiddenEdges()
         .frame(height: CGFloat(min(servers.count, Self.mostShown)) * Self.lineHeight)
+    }
+
+    private func line(_ server: Server) -> some View {
+        ServerLine(server: server)
+            .padding(.leading, sidebarEdge)
+            .padding(.trailing, sidebarEdge - serverButtonOutset)
+            .frame(height: Self.lineHeight)
     }
 }
 

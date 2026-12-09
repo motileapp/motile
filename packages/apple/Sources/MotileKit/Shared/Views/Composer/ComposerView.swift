@@ -418,7 +418,6 @@ struct ComposerView: View {
 struct ComposerSendButtons: View {
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
-    @AppStorage(AppStore.steersKey) private var steers = AppStore.steersByDefault
 
     var body: some View {
         let running = store.composerActivity(scope).running && store.composerThread(scope) != nil
@@ -466,7 +465,7 @@ struct ComposerSendButtons: View {
 
     /// Sends this once the other way, as the keys in `whileRunning` do.
     private var alternate: MenuItem {
-        MenuItem(steers ? "Queue" : "Steer", symbol: steers ? .clock : .zap) { store.send(alternate: true, in: scope) }
+        MenuItem(store.steers ? "Queue" : "Steer", symbol: store.steers ? .clock : .zap) { store.send(alternate: true, in: scope) }
     }
 
     /// What sending does while the agent works, and the keys that do the other.
@@ -475,6 +474,7 @@ struct ComposerSendButtons: View {
     }
 
     private var whileRunning: String {
+        let steers = store.steers
         let what = steers ? "Steer" : "Queue"
         #if os(macOS)
         let context: Set<String> = ["composerFocus", "threadOpen", "turnRunning"]

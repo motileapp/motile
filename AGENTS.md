@@ -203,6 +203,9 @@ for tests. `api.rs` is the JSON the client and the core exchange.
 - `server_links.rs`: the links between the account's servers and where the canvas places them.
   `server_map/` is the canvas the links are drawn and changed on: a client passes the pointer in
   and paints the scene that comes back, as with `markup.rs`.
+- `preferences.rs`: the settings alike on every device, the newest of each, which every server
+  keeps a copy of. The clients say what they mean; the core follows the servers' order, voice and
+  the turns' changes itself.
 - `terminal.rs`: a thread's terminal a view shows, as `terminal` events with what changed of it.
 - `screen.rs`: a watched server's screen: its state as `screen` events, its frames to the client's
   decoder by a way of their own (`motile_screen_frames`), not as JSON.

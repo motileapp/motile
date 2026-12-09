@@ -6,9 +6,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.motile.core.AccountPreferences
 import app.motile.core.EmptyJSON
 import app.motile.core.Loaded
-import app.motile.core.Preferences
 import app.motile.core.coreError
 import app.motile.core.obj
 import app.motile.core.objects
@@ -16,6 +16,8 @@ import app.motile.core.optionalString
 import app.motile.core.shownPullRequestLink
 import app.motile.core.string
 import java.util.UUID
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** The action on a pull request that runs: `key` names the button that started it, which is pending meanwhile. */
 data class PullRequestWork(val key: String)
@@ -64,8 +66,9 @@ class PullRequestState(val panel: RightPanel) {
     /** The folder all of the above is of. */
     private var shown: PanelTarget? = null
     private var shownNumber: Int? = null
-    /** How each project's pull requests were last merged, by project. */
-    private var mergeMethods = Preferences.strings("pullRequest.methods")
+    /** How each project's pull requests were last merged, by project, on every device. */
+    private val mergeMethods: Map<String, String>
+        get() = store?.preferences?.stringMap(AccountPreferences.MERGE_METHODS) ?: emptyMap()
     private val main = Handler(Looper.getMainLooper())
 
     private val store get() = panel.store
@@ -263,8 +266,9 @@ class PullRequestState(val panel: RightPanel) {
     }
 
     private fun remember(method: String, projectID: String) {
-        mergeMethods = mergeMethods + (projectID to method)
-        Preferences.set("pullRequest.methods", mergeMethods)
+        val preferences = store?.preferences ?: return
+        val kept = preferences.obj(AccountPreferences.MERGE_METHODS) ?: EmptyJSON
+        preferences.set(AccountPreferences.MERGE_METHODS, JsonObject(kept + (projectID to JsonPrimitive(method))))
     }
 
     /** What worked goes away by itself; what failed stays until it is closed. */

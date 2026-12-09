@@ -15,9 +15,9 @@ use serde_json::Value;
 
 use super::Store;
 use super::integrations::Integration;
+use super::preferences::{self, Preferences};
 use super::pull_requests::{Text, read_text};
 use crate::panel::state::{Loaded, PanelTab, PanelTarget};
-use crate::prefs::Prefs;
 
 /// The issues of one status, as the core groups them.
 #[derive(Deserialize, Clone, Debug)]
@@ -112,22 +112,19 @@ pub fn priority_symbol(priority: u8) -> &'static str {
 /// The workspace and team the Linear tab lists for a project.
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 struct LinearPick {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     team: Option<String>,
 }
 
 /// How the Linear tab lists issues, the same in every project.
-#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize)]
 pub struct LinearFilter {
-    #[serde(default = "yes")]
     pub mine: bool,
     /// The kinds of status listed, by name, or none for all of them.
-    #[serde(default = "default_states")]
     pub states: Vec<String>,
     /// The statuses folded up, by id.
-    #[serde(default)]
     pub folded: HashSet<String>,
 }
 
@@ -140,17 +137,19 @@ pub struct LinearChoice {
     pub states: Vec<String>,
 }
 
-fn yes() -> bool {
-    true
-}
-
 fn default_states() -> Vec<String> {
     vec!["unstarted".into(), "started".into()]
 }
 
-impl Default for LinearFilter {
-    fn default() -> Self {
-        Self { mine: true, states: default_states(), folded: HashSet::new() }
+impl LinearFilter {
+    /// The filter as the account keeps it, with each field it lacks as it is by default.
+    fn read(preferences: &Preferences) -> Self {
+        let name = preferences::LINEAR_FILTER;
+        Self {
+            mine: preferences.entry(name, "mine").unwrap_or(true),
+            states: preferences.entry(name, "states").unwrap_or_else(default_states),
+            folded: preferences.entry(name, "folded").unwrap_or_default(),
+        }
     }
 }
 
@@ -184,11 +183,6 @@ pub struct Linear {
     /// read as `read:` and their id, `issues` while the list is read and `create` while one is
     /// filed.
     pub working: HashSet<String>,
-    /// By project.
-    picks: HashMap<String, LinearPick>,
-    /// What was picked last, which a project that has none of its own starts from.
-    last_pick: Option<LinearPick>,
-    pub filter: LinearFilter,
     /// What the tab searches for, by project, while the app runs.
     pub searches: HashMap<String, String>,
     /// What the tab lists now.
@@ -197,15 +191,6 @@ pub struct Linear {
 }
 
 impl Linear {
-    pub fn kept(prefs: &Prefs) -> Self {
-        Self {
-            picks: prefs.get("linear.choices").unwrap_or_default(),
-            last_pick: prefs.get("linear.last"),
-            filter: prefs.get("linear.filter").unwrap_or_default(),
-            ..Self::default()
-        }
-    }
-
     pub fn connected(&self, server_id: &str) -> &[LinearConnection] {
         self.connections.get(server_id).map(Vec::as_slice).unwrap_or_default()
     }
@@ -252,15 +237,18 @@ impl Store {
 
     pub fn linear_choice(&self, target: &PanelTarget) -> LinearChoice {
         let pick = self.linear_picked(target);
-        let filter = &self.linear.filter;
-        LinearChoice { workspace: pick.workspace, team: pick.team, mine: filter.mine, states: filter.states.clone() }
+        let filter = self.linear_filter();
+        LinearChoice { workspace: pick.workspace, team: pick.team, mine: filter.mine, states: filter.states }
     }
 
     /// What was picked for the project last, or else for any project, in a workspace the server
     /// is still connected to.
     fn linear_picked(&self, target: &PanelTarget) -> LinearPick {
         let connected = self.linear.connected(&target.server_id);
-        let kept = [self.linear.picks.get(&target.project_id), self.linear.last_pick.as_ref()];
+        let kept: [Option<LinearPick>; 2] = [
+            self.preferences.entry(preferences::LINEAR_CHOICES, &target.project_id),
+            self.preferences.get(preferences::LINEAR_LAST),
+        ];
         let still = kept
             .into_iter()
             .flatten()
@@ -268,20 +256,26 @@ impl Store {
         let Some(pick) = still else {
             return LinearPick { workspace: connected.first().map(|connection| connection.id.clone()), team: None };
         };
-        pick.clone()
+        pick
     }
 
     pub fn linear_pick(&mut self, target: &PanelTarget, workspace: Option<String>, team: Option<String>) {
         let pick = LinearPick { workspace, team };
-        self.linear.picks.insert(target.project_id.clone(), pick.clone());
-        self.linear.last_pick = Some(pick.clone());
-        self.prefs.set("linear.choices", self.linear.picks.clone());
-        self.prefs.set("linear.last", pick);
+        let mut choices = self.preferences.object(preferences::LINEAR_CHOICES);
+        choices.insert(target.project_id.clone(), serde_json::json!(pick));
+        self.set_preference(preferences::LINEAR_CHOICES, choices);
+        self.set_preference(preferences::LINEAR_LAST, pick);
+    }
+
+    /// How the tab lists issues, the same in every project.
+    pub fn linear_filter(&self) -> LinearFilter {
+        LinearFilter::read(&self.preferences)
     }
 
     pub fn linear_change_filter(&mut self, change: impl FnOnce(&mut LinearFilter)) {
-        change(&mut self.linear.filter);
-        self.prefs.set("linear.filter", self.linear.filter.clone());
+        let mut filter = self.linear_filter();
+        change(&mut filter);
+        self.set_preference(preferences::LINEAR_FILTER, filter);
     }
 
     pub fn linear_fold(&mut self, state: &str) {
@@ -707,7 +701,28 @@ fn decode(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::query_items;
+    use std::collections::{BTreeMap, HashSet};
+
+    use serde_json::json;
+
+    use super::{LinearFilter, query_items};
+    use crate::store::preferences::Preferences;
+
+    #[test]
+    fn a_filter_takes_each_field_it_can_read_and_the_default_of_the_others() {
+        let read = |filter: serde_json::Value| {
+            LinearFilter::read(&Preferences::new(BTreeMap::from([("linear.filter".to_string(), filter)])))
+        };
+        let filter = read(json!({ "mine": false, "states": 3, "folded": ["s1"] }));
+        let expected = LinearFilter {
+            mine: false,
+            states: vec!["unstarted".into(), "started".into()],
+            folded: HashSet::from(["s1".to_string()]),
+        };
+        assert_eq!(filter, expected);
+        assert_eq!(read(json!({ "states": [] })).states, Vec::<String>::new(), "no states lists them all");
+        assert!(read(json!("all")).mine);
+    }
 
     #[test]
     fn the_query_of_a_callback_is_read() {

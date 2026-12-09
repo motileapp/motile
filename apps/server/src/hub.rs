@@ -25,9 +25,9 @@ use motile_protocol::wire::{
     Approval, BackupState, BranchInstructions, CONTINUE_PROMPT, ChangedFile, ContextUsed, ContinueSettings,
     CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage, GitStatus, HandoffEnd, Interruption, Item,
     ItemKind, Media, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL,
-    PageAt, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, Request, RunsOn, ServerInfo, ServerReason,
-    ServerUpdate, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges,
-    TurnOutcome, TurnStarter, TurnSummary, Worktree,
+    PageAt, Preferences, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, Request, RunsOn, ServerInfo,
+    ServerReason, ServerUpdate, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus,
+    TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, keep_newer,
 };
 use motile_protocol::{error_text, now};
 use serde_json::Value;
@@ -107,6 +107,7 @@ const CONTINUE_AFTER_LIMITS: &str = "continue_after_limits";
 const CONTINUE_AFTER_RESTARTS: &str = "continue_after_restarts";
 const COMPUTER_USE: &str = "computer_use";
 const ALL_SERVERS: &str = "all_servers";
+const PREFERENCES: &str = "preferences";
 const AUTO_UPDATE: &str = "auto_update";
 /// How often a server that updates itself looks for a new release when no client tells it of one.
 const AUTO_UPDATE_EVERY: Duration = Duration::from_secs(30 * 60);
@@ -940,6 +941,7 @@ impl Hub {
             terminals: true,
             all_servers: Some(self.all_servers()),
             server_map: Some(self.server_map()),
+            preferences: Some(self.preferences()),
             link_activity: self.link_activity(),
             machine: Some(crate::stats::machine()),
             queued_updates: self.store.queued_updates().unwrap_or_default(),
@@ -1432,6 +1434,23 @@ impl Hub {
             return Ok(());
         }
         self.store.set_setting(ALL_SERVERS, Some(&serde_json::to_string(&settings)?))?;
+        self.announce_server();
+        Ok(())
+    }
+
+    fn preferences(&self) -> Preferences {
+        self.store.setting(PREFERENCES).and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default()
+    }
+
+    /// Keeps each of the user's preferences that is newer than its own.
+    pub fn set_preferences(&self, newer: Preferences) -> anyhow::Result<()> {
+        static KEEPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _keeping = KEEPING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut kept = self.preferences();
+        if !keep_newer(&mut kept, &newer) {
+            return Ok(());
+        }
+        self.store.set_setting(PREFERENCES, Some(&serde_json::to_string(&kept)?))?;
         self.announce_server();
         Ok(())
     }

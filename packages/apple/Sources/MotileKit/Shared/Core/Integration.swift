@@ -30,13 +30,41 @@ enum Integration: String, CaseIterable, Identifiable {
     /// The shortcut's command that shows its tab.
     var command: String { "rightPanel.\(rawValue)" }
 
-    var defaultsKey: String { "integration.\(rawValue)" }
+    var preference: String { "integration.\(rawValue)" }
 
     var onByDefault: Bool { self == .linear }
+}
 
-    /// The integrations the settings have on.
-    static func kept(in defaults: UserDefaults) -> Set<Integration> {
-        Set(allCases.filter { defaults.object(forKey: $0.defaultsKey) as? Bool ?? $0.onByDefault })
+/// The workspace and team a tracker's tab lists for a project.
+struct TrackerPick: Codable, Equatable {
+    var workspace: String?
+    var team: String?
+}
+
+extension TrackerPick {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(workspace: try? fields.decode(String.self, forKey: .workspace), team: try? fields.decode(String.self, forKey: .team))
+    }
+}
+
+/// How a tracker's tab lists issues, the same in every project.
+struct TrackerFilter: Codable, Equatable {
+    var mine = true
+    /// The kinds of status listed, or none for all of them.
+    var states = ["unstarted", "started"]
+    /// The statuses folded up, by id.
+    var folded: Set<String> = []
+}
+
+extension TrackerFilter {
+    /// A field that is missing or of another type keeps its default.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        if let mine = try? fields.decode(Bool.self, forKey: .mine) { self.mine = mine }
+        if let states = try? fields.decode([String].self, forKey: .states) { self.states = states }
+        if let folded = try? fields.decode(Set<String>.self, forKey: .folded) { self.folded = folded }
     }
 }
 
