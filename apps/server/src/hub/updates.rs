@@ -26,6 +26,7 @@ impl Hub {
     /// Keeps an update to `version` for `server` until it is back.
     pub fn queue_update(&self, server: &str, version: &str) -> anyhow::Result<()> {
         self.store.queue_update(server, version)?;
+        self.refresh_queued_updates();
         self.announce_server();
         self.updates_due.notify_one();
         Ok(())
@@ -33,6 +34,7 @@ impl Hub {
 
     pub fn cancel_queued_update(&self, server: &str) -> anyhow::Result<()> {
         self.store.forget_queued_update(server, None)?;
+        self.refresh_queued_updates();
         self.announce_server();
         Ok(())
     }
@@ -41,15 +43,13 @@ impl Hub {
     /// `RETRY` while one can't be reached or its update failed.
     pub(super) async fn deliver_queued_updates(self: Arc<Self>, links: Arc<Links>) {
         loop {
-            let kept = self.store.queued_updates().unwrap_or_else(|error| {
-                tracing::warn!("couldn't read the queued updates: {error:#}");
-                Vec::new()
-            });
+            let kept = self.queued_updates();
             for update in &kept {
                 let request = LinkRequest::Update { version: update.version.clone() };
                 match links.request(&update.server, &request).await {
                     Ok(LinkReply::Ok) => {
                         if self.store.forget_queued_update(&update.server, Some(&update.version)).unwrap_or(false) {
+                            self.refresh_queued_updates();
                             self.announce_server();
                         }
                     }
@@ -60,7 +60,7 @@ impl Hub {
                     Err(error) => tracing::debug!(server = update.server, "a queued update waits: {error:#}"),
                 }
             }
-            if self.store.queued_updates().is_ok_and(|kept| kept.is_empty()) {
+            if self.queued_updates().is_empty() {
                 self.updates_due.notified().await;
                 continue;
             }

@@ -163,6 +163,10 @@ pub struct Sender {
 
 /// Keeps the features a client used. A use outside a thread names the thread given, if any.
 pub async fn keep_uses(hub: &Hub, sender: &Sender, uses: Vec<Use>, thread_id: Option<&str>) {
+    if uses.is_empty() {
+        return;
+    }
+    let mut actions = Vec::with_capacity(uses.len());
     for used in uses {
         let thread_id = used.thread_id.or_else(|| thread_id.map(str::to_string)).unwrap_or_default();
         let project_id = match used.project_id {
@@ -170,7 +174,7 @@ pub async fn keep_uses(hub: &Hub, sender: &Sender, uses: Vec<Use>, thread_id: Op
             None if thread_id.is_empty() => String::new(),
             None => hub.thread(&thread_id).await.map(|thread| thread.project_id).unwrap_or_default(),
         };
-        let action = ActionRecord {
+        actions.push(ActionRecord {
             at: motile_protocol::now(),
             actor: ActorKind::User,
             device: Some(sender.device.clone()),
@@ -180,11 +184,17 @@ pub async fn keep_uses(hub: &Hub, sender: &Sender, uses: Vec<Use>, thread_id: Op
             project_id,
             path: sender.path,
             rtt_ms: sender.rtt_ms,
-        };
-        if let Err(error) = hub.store().save_action(&action) {
-            tracing::warn!(feature = action.feature, "couldn't keep a feature's use: {error:#}");
-        }
+        });
     }
+    let store = hub.store_arc();
+    let _ = tokio::task::spawn_blocking(move || {
+        for action in &actions {
+            if let Err(error) = store.save_action(action) {
+                tracing::warn!(feature = action.feature, "couldn't keep a feature's use: {error:#}");
+            }
+        }
+    })
+    .await;
 }
 
 /// Keeps the features a client used with a message to `thread_id`, in `project_id`.

@@ -210,12 +210,14 @@ fn items_media(table: &str) -> String {
 impl Store {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let connection = Connection::open(path)?;
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
         migrate(&connection)?;
         let reader =
             Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+        reader.busy_timeout(std::time::Duration::from_secs(5))?;
         Ok(Self { connection: Mutex::new(connection), reader: Mutex::new(reader) })
     }
 
@@ -646,7 +648,7 @@ impl Store {
             Some(_) => "copied_usage",
             None => "(SELECT *, '' AS origin FROM usage)",
         };
-        let connection = self.connection();
+        let connection = self.reader();
         let mut statement = connection.prepare(&format!(
             "SELECT CAST((at + ?3) / ?4 AS INTEGER) AS bucket, agent, model, project_id,
                     SUM(input), SUM(cache_read), SUM(cache_write), SUM(output), SUM(cost_usd),

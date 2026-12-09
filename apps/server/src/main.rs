@@ -112,6 +112,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
         tracing::warn!("the machine's motile.service wasn't stopped, so this server stays on it");
     }
+    service::refresh_agent_plist(data_dir.path());
     let key = data_dir.device_key()?;
     let account = match data_dir.account() {
         Some(account) => Some(AccountSource {

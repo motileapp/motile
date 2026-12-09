@@ -26,7 +26,7 @@ use crate::mcp::{
 use crate::store::Store;
 
 const LINK_USE: &str = "link_use";
-const SERVER_MAP: &str = "server_map";
+pub(super) const SERVER_MAP: &str = "server_map";
 const NO_LINKS: &str = "This server can't reach the account's other servers.";
 /// How long a notice that didn't arrive waits before it is sent again, at first and at most.
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -671,7 +671,7 @@ impl Hub {
     }
 
     pub(super) fn server_map(&self) -> ServerMap {
-        self.store.setting(SERVER_MAP).and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default()
+        self.server_map.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
     /// Keeps where the servers sit on the links canvas, unless the server already has a newer copy.
@@ -680,6 +680,7 @@ impl Hub {
             return Ok(());
         }
         self.store.set_setting(SERVER_MAP, Some(&serde_json::to_string(&map)?))?;
+        *self.server_map.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = map;
         self.announce_server();
         Ok(())
     }

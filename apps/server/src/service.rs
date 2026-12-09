@@ -15,8 +15,20 @@ const LINUX_BINARY: &str = "/usr/local/bin/motile";
 const LINGER_FOLDER: &str = "/var/lib/systemd/linger";
 
 const AGENT_LABEL: &str = "app.motile.server";
+/// Nice value for child agents and git commands so they yield to the server under contention.
+const CHILD_NICE: libc::c_int = 5;
 /// Claude Code refuses full access as root unless it is told the machine is a sandbox.
 pub const SANDBOX_VARIABLE: &str = "IS_SANDBOX";
+
+/// Runs child work slightly below the server so builds and agents yield to keepalives under load.
+pub fn lower_child_priority(command: &mut tokio::process::Command) {
+    unsafe {
+        command.pre_exec(|| {
+            libc::setpriority(libc::PRIO_PROCESS, 0, CHILD_NICE);
+            Ok(())
+        });
+    }
+}
 
 pub fn is_mac() -> bool {
     cfg!(target_os = "macos")
@@ -368,6 +380,8 @@ pub fn agent_plist(binary: &Path, data_dir: &Path, log: &Path) -> String {
          \t<true/>\n\
          \t<key>KeepAlive</key>\n\
          \t<true/>\n\
+         \t<key>ProcessType</key>\n\
+         \t<string>Interactive</string>\n\
          \t<key>StandardOutPath</key>\n\
          \t<string>{log}</string>\n\
          \t<key>StandardErrorPath</key>\n\
@@ -382,6 +396,36 @@ pub fn agent_plist(binary: &Path, data_dir: &Path, log: &Path) -> String {
 
 fn xml_text(path: &Path) -> String {
     path.display().to_string().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Adds `ProcessType = Interactive` to an older Mac launch agent plist for `data_dir` so macOS
+/// stops scheduling the server as a low-priority background daemon.
+pub fn refresh_agent_plist(data_dir: &Path) {
+    if !is_mac() {
+        return;
+    }
+    let Ok(path) = agent_plist_path() else { return };
+    let Ok(contents) = std::fs::read_to_string(&path) else { return };
+    let Some(updated) = with_interactive_process_type(&contents, data_dir) else { return };
+    if let Err(error) = std::fs::write(&path, updated) {
+        tracing::warn!(path = %path.display(), "couldn't update the launch agent plist: {error}");
+    }
+}
+
+fn with_interactive_process_type(plist: &str, data_dir: &Path) -> Option<String> {
+    if plist.contains("<key>ProcessType</key>") {
+        return None;
+    }
+    let data = format!("<string>{}</string>", xml_text(data_dir));
+    if !plist.contains(&data) {
+        return None;
+    }
+    let end = plist.rfind("</dict>")?;
+    let mut updated = String::with_capacity(plist.len() + 64);
+    updated.push_str(&plist[..end]);
+    updated.push_str("\t<key>ProcessType</key>\n\t<string>Interactive</string>\n");
+    updated.push_str(&plist[end..]);
+    Some(updated)
 }
 
 fn install_agent(data_dir: &Path) -> anyhow::Result<bool> {
@@ -513,5 +557,16 @@ mod tests {
     fn paths_are_escaped_for_xml() {
         let plist = agent_plist(Path::new("/Users/a&b/motile"), Path::new("/data"), Path::new("/log"));
         assert!(plist.contains("<string>/Users/a&amp;b/motile</string>"));
+        assert!(plist.contains("<key>ProcessType</key>\n\t<string>Interactive</string>"));
+    }
+
+    #[test]
+    fn old_agent_plist_gains_interactive_process_type_once() {
+        let old = "<dict>\n\t<string>/data</string>\n\t<string>--port</string>\n</dict>\n";
+        let updated = with_interactive_process_type(old, Path::new("/data")).unwrap();
+        assert!(updated.contains("<key>ProcessType</key>\n\t<string>Interactive</string>\n</dict>"));
+        assert!(updated.contains("<string>--port</string>"));
+        assert_eq!(with_interactive_process_type(&updated, Path::new("/data")), None);
+        assert_eq!(with_interactive_process_type(old, Path::new("/other")), None);
     }
 }

@@ -92,6 +92,7 @@ impl Acp {
         let mut command = Command::new(executable);
         command.arg("acp");
         super::antigravity::prepare(&mut command, environment);
+        crate::service::lower_child_priority(&mut command);
         let mut child = command
             .current_dir(std::env::temp_dir())
             .env_clear()
@@ -142,7 +143,8 @@ async fn converse(
     answer: impl Fn(&Value) -> Option<(String, Result<Value, String>)>,
 ) -> anyhow::Result<Answers> {
     let executable = environment.executable(agent).ok_or_else(|| anyhow::anyhow!("It isn't installed."))?;
-    let mut child = Command::new(executable)
+    let mut command = Command::new(executable);
+    command
         .args(arguments)
         .current_dir(folder)
         .env_clear()
@@ -150,8 +152,9 @@ async fn converse(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()?;
+        .kill_on_drop(true);
+    crate::service::lower_child_priority(&mut command);
+    let mut child = command.spawn()?;
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
     let stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no stdout"))?;
     let input: String = requests.iter().map(|request| format!("{request}\n")).collect();

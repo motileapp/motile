@@ -175,6 +175,7 @@ async fn run(mut command: Command, environment: &Environment, cwd: &Path, prompt
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    crate::service::lower_child_priority(&mut command);
     let mut child = command.spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(prompt.as_bytes()).await?;
