@@ -113,7 +113,14 @@ final class ScreenPictureView: NSView {
         point(event)
     }
 
-    override func mouseMoved(with event: NSEvent) { point(event) }
+    /// The tracking area reports moves even while the picture is covered, by the full screen, a
+    /// viewer or another window, which would send the server's pointer to the covered picture's place.
+    override func mouseMoved(with event: NSEvent) {
+        guard let window, NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber,
+            isUnderPointer(event)
+        else { return }
+        point(event)
+    }
     override func mouseDragged(with event: NSEvent) { point(event) }
     override func rightMouseDragged(with event: NSEvent) { point(event) }
     override func otherMouseDragged(with event: NSEvent) { point(event) }
