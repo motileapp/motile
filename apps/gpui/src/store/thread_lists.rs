@@ -1,0 +1,144 @@
+//! The threads of each part of the sidebar, each in the order it lists them. They leave out the
+//! threads agents started, on this server or another, which their parents show.
+
+use motile_core::api::Section;
+
+use crate::models::ThreadInfo;
+
+#[derive(Default)]
+pub(super) struct ThreadLists {
+    pub active: Vec<ThreadInfo>,
+    pub working: Vec<ThreadInfo>,
+    pub snoozed: Vec<ThreadInfo>,
+    pub archived: Vec<ThreadInfo>,
+}
+
+impl ThreadLists {
+    pub fn of<'a>(threads: impl Iterator<Item = &'a ThreadInfo>) -> Self {
+        let mut listed: Vec<ThreadInfo> = threads.filter(|thread| thread.in_sidebar()).cloned().collect();
+        listed.sort_by(ThreadInfo::listed_order);
+        let of = |section: Section| listed.iter().filter(|thread| thread.section == section).cloned().collect();
+        Self {
+            active: of(Section::Active),
+            working: of(Section::Working),
+            snoozed: of(Section::Snoozed),
+            archived: of(Section::Archived),
+        }
+    }
+
+    /// Moves a thread in its list only when its place there changed. A thread that gains a parent
+    /// leaves the lists.
+    pub fn change(&mut self, before: Option<&ThreadInfo>, thread: Option<&ThreadInfo>) {
+        let before = before.filter(|before| before.in_sidebar());
+        let thread = thread.filter(|thread| thread.in_sidebar());
+        if let (Some(before), Some(thread)) = (before, thread)
+            && before.section == thread.section
+            && before.listed_at() == thread.listed_at()
+        {
+            let list = self.list_mut(thread.section);
+            if let Some(index) = index_of(list, before) {
+                list[index] = thread.clone();
+            }
+            return;
+        }
+        if let Some(before) = before {
+            let list = self.list_mut(before.section);
+            if let Some(index) = index_of(list, before) {
+                list.remove(index);
+            }
+        }
+        if let Some(thread) = thread {
+            let list = self.list_mut(thread.section);
+            let place = place_of(list, thread);
+            list.insert(place, thread.clone());
+        }
+    }
+
+    fn list_mut(&mut self, section: Section) -> &mut Vec<ThreadInfo> {
+        match section {
+            Section::Active => &mut self.active,
+            Section::Working => &mut self.working,
+            Section::Snoozed => &mut self.snoozed,
+            Section::Archived => &mut self.archived,
+        }
+    }
+}
+
+/// Where the thread is, or would go, in a list in the sidebar's order.
+fn place_of(list: &[ThreadInfo], thread: &ThreadInfo) -> usize {
+    list.partition_point(|listed| ThreadInfo::listed_order(listed, thread).is_lt())
+}
+
+fn index_of(list: &[ThreadInfo], thread: &ThreadInfo) -> Option<usize> {
+    let place = place_of(list, thread);
+    (list.get(place)?.id == thread.id).then_some(place)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use motile_protocol::wire::ThreadParent;
+
+    fn thread(id: &str, position: f64) -> ThreadInfo {
+        let value = serde_json::json!({
+            "id": id, "title": "", "project_id": "", "cwd": "", "agent": "claude", "model": null,
+            "effort": null, "access": "full", "created_at": 1.0, "updated_at": 1.0, "done_at": null,
+            "position": position, "running": false, "needs_approval": false, "turn_ended_at": null, "rev": 0,
+        });
+        ThreadInfo {
+            thread: serde_json::from_value(value).unwrap(),
+            server_id: "ymini".into(),
+            unread: false,
+            woke: false,
+            section: Section::Active,
+            deleting: false,
+            children: None,
+            moved: None,
+            read_only: false,
+            out_of_reach: false,
+        }
+    }
+
+    fn started_by(mut thread: ThreadInfo, server: Option<&str>) -> ThreadInfo {
+        let parent =
+            ThreadParent { thread_id: "parent".into(), server: server.map(str::to_string), tool_id: None, side: false };
+        thread.thread.parent = Some(parent);
+        thread
+    }
+
+    fn ids(list: &[ThreadInfo]) -> Vec<&str> {
+        list.iter().map(|thread| thread.id.as_str()).collect()
+    }
+
+    #[test]
+    fn threads_agents_started_are_left_out_wherever_their_parent_is() {
+        let threads =
+            [thread("mine", 3.), started_by(thread("here", 2.), None), started_by(thread("there", 1.), Some("ymini2"))];
+        let lists = ThreadLists::of(threads.iter());
+        assert_eq!(ids(&lists.active), ["mine"]);
+    }
+
+    #[test]
+    fn a_listed_thread_that_gains_a_parent_leaves_the_list() {
+        let (first, second) = (thread("first", 2.), thread("second", 1.));
+        let mut lists = ThreadLists::of([&first, &second].into_iter());
+        let started = started_by(second.clone(), Some("ymini2"));
+        lists.change(Some(&second), Some(&started));
+        assert_eq!(ids(&lists.active), ["first"]);
+
+        let moved = ThreadInfo { thread: started.thread.clone(), section: Section::Archived, ..started.clone() };
+        lists.change(Some(&started), Some(&moved));
+        assert_eq!(ids(&lists.active), ["first"]);
+        assert!(lists.archived.is_empty());
+    }
+
+    #[test]
+    fn a_thread_that_arrives_with_a_parent_on_another_server_is_never_listed() {
+        let mut lists = ThreadLists::default();
+        let started = started_by(thread("there", 1.), Some("ymini2"));
+        lists.change(None, Some(&started));
+        assert!(lists.active.is_empty());
+        lists.change(Some(&started), None);
+        assert!(lists.active.is_empty());
+    }
+}

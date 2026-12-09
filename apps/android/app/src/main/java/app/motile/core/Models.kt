@@ -1057,6 +1057,9 @@ data class ThreadInfo(
     /** The thread it is a side chat of. */
     val sideChatOf: String? get() = parentID.takeIf { side }
 
+    /** The sidebar lists it: no agent started it, on this server or another, and it isn't a side chat. */
+    val inSidebar: Boolean get() = parentID == null
+
     /** The section it is listed in once it is neither archived nor snoozed. A side chat that works keeps it working. */
     val awakeSection: ThreadSection
         get() = if ((busy || waitsOnAgents || children?.sideChatsWork == true) && waitsFor == null && !outOfReach) ThreadSection.Working else ThreadSection.Active
@@ -1150,6 +1153,18 @@ fun List<ThreadInfo>.place(of: ThreadInfo): Int {
 fun List<ThreadInfo>.indexOfListed(thread: ThreadInfo): Int? {
     val place = place(thread)
     return if (place < size && this[place].id == thread.id) place else null
+}
+
+/** Moves a thread in the sidebar's lists only when its place there changed. One that isn't `inSidebar`, as a thread that gains a parent, leaves them. */
+fun relist(before: ThreadInfo?, after: ThreadInfo?, changeList: (ThreadSection, (MutableList<ThreadInfo>) -> Unit) -> Unit) {
+    val before = before?.takeIf { it.inSidebar }
+    val thread = after?.takeIf { it.inSidebar }
+    if (before != null && thread != null && before.section == thread.section && before.listedAt == thread.listedAt) {
+        changeList(thread.section) { list -> list.indexOfListed(before)?.let { list[it] = thread } }
+        return
+    }
+    if (before != null) changeList(before.section) { list -> list.indexOfListed(before)?.let { list.removeAt(it) } }
+    if (thread != null) changeList(thread.section) { list -> list.add(list.place(thread), thread) }
 }
 
 /** The part of the sidebar a thread is listed in. */

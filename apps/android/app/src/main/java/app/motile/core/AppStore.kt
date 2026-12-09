@@ -1203,8 +1203,8 @@ class AppStore(private val context: Context) {
     /** The lists leave out the threads agents started, which their parents show. */
     private fun replaceThreads(all: Map<String, ThreadInfo>) {
         val new = all.mapValues { shelved(it.value) }
-        threads = new.filterValues { it.parentID == null }
-        startedThreads = new.filterValues { it.parentID != null }
+        threads = new.filterValues { it.inSidebar }
+        startedThreads = new.filterValues { !it.inSidebar }
         val listed = threads.values.sortedWith(ThreadInfo.order)
         activeThreads = listed.filter { it.section == ThreadSection.Active }
         workingThreads = listed.filter { it.section == ThreadSection.Working }
@@ -1217,19 +1217,16 @@ class AppStore(private val context: Context) {
     private fun setThread(given: ThreadInfo?, id: String) {
         if (id in deletions) return keepDeleted(id, given)
         val thread = given?.let(::shelved)
-        val before = anyThread(id)
-        if ((thread ?: before)?.parentID != null) {
-            startedThreads = if (thread == null) startedThreads - id else startedThreads + (id to thread)
-            return showSelectedThread()
+        val before = threads[id]
+        if (thread != null && !thread.inSidebar) {
+            startedThreads = startedThreads + (id to thread)
+            if (before != null) threads = threads - id
+        } else {
+            threads = if (thread == null) threads - id else threads + (id to thread)
+            if (id in startedThreads) startedThreads = startedThreads - id
         }
-        threads = if (thread == null) threads - id else threads + (id to thread)
         showSelectedThread()
-        if (before != null && thread != null && before.section == thread.section && before.listedAt == thread.listedAt) {
-            changeList(thread.section) { list -> list.indexOfListed(before)?.let { list[it] = thread } }
-            return
-        }
-        if (before != null) changeList(before.section) { list -> list.indexOfListed(before)?.let { list.removeAt(it) } }
-        if (thread != null) changeList(thread.section) { list -> list.add(list.place(thread), thread) }
+        relist(before, thread, ::changeList)
     }
 
     private fun changeList(section: ThreadSection, change: (MutableList<ThreadInfo>) -> Unit) {

@@ -1184,32 +1184,19 @@ final class AppStore {
             return
         }
         let thread = thread.map(shelved)
-        let before = anyThread(id)
+        let before = threads[id]
         defer {
             showSelectedThread()
             if sideChat?.threadID == id { openSideChatThread() }
         }
-        guard (thread ?? before)?.inSidebar ?? true else {
+        if thread?.inSidebar ?? true {
+            threads[id] = thread
+            if startedThreads[id] != nil { startedThreads[id] = nil }
+        } else {
             startedThreads[id] = thread
-            return
+            if before != nil { threads[id] = nil }
         }
-        threads[id] = thread
-        if let before, let thread, before.section == thread.section, before.listedAt == thread.listedAt {
-            changeList(thread.section) { list in
-                guard let index = list.index(of: before) else { return }
-                list[index] = thread
-            }
-            return
-        }
-        if let before {
-            changeList(before.section) { list in
-                guard let index = list.index(of: before) else { return }
-                list.remove(at: index)
-            }
-        }
-        if let thread {
-            changeList(thread.section) { $0.insert(thread, at: $0.place(of: thread)) }
-        }
+        ThreadInfo.relist(from: before, to: thread, in: changeList)
     }
 
     /// The thread in the part of the sidebar it is listed in here: a working one among the active

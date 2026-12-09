@@ -31,6 +31,7 @@ pub mod side_chats;
 mod sidebar;
 pub mod skills;
 pub mod terminals;
+mod thread_lists;
 mod threads;
 pub mod usage;
 pub mod voice;
@@ -67,6 +68,7 @@ use crate::panel::state::{NO_FOLDER_YET, PanelTabs, PanelTarget, RightPanel};
 use crate::prefs::Prefs;
 use crate::transcript::model::{Prepared, Transcript};
 use crate::updater::Updater;
+use thread_lists::ThreadLists;
 
 /// How long the core's events are applied in one update before the window gets to draw.
 const APPLIED_FOR: std::time::Duration = std::time::Duration::from_millis(8);
@@ -376,11 +378,7 @@ pub struct Store {
     /// The project of each server that threads start in without one, in the servers' order.
     pub no_projects: Vec<Project>,
     pub threads: HashMap<String, ThreadInfo>,
-    /// The threads of each part of the sidebar, each in the order it lists them.
-    active: Vec<ThreadInfo>,
-    working: Vec<ThreadInfo>,
-    snoozed: Vec<ThreadInfo>,
-    archived: Vec<ThreadInfo>,
+    lists: ThreadLists,
     /// The threads the custom snooze modal is open for.
     pub custom_snooze: Option<CustomSnooze>,
     /// The account the sign-in sheet signs in again, for the thread whose error asked.
@@ -587,10 +585,7 @@ impl Store {
             projects: Vec::new(),
             no_projects: Vec::new(),
             threads: HashMap::new(),
-            active: Vec::new(),
-            working: Vec::new(),
-            snoozed: Vec::new(),
-            archived: Vec::new(),
+            lists: ThreadLists::default(),
             custom_snooze: None,
             signing_in_thread: None,
             updating_by_hand: None,
@@ -1080,44 +1075,35 @@ impl Store {
     // Lookups
 
     pub fn active_threads(&self) -> &[ThreadInfo] {
-        &self.active
+        &self.lists.active
     }
 
     pub fn working_threads(&self) -> &[ThreadInfo] {
-        &self.working
+        &self.lists.working
     }
 
     pub fn snoozed_threads(&self) -> &[ThreadInfo] {
-        &self.snoozed
+        &self.lists.snoozed
     }
 
     pub fn archived_threads(&self) -> &[ThreadInfo] {
-        &self.archived
+        &self.lists.archived
     }
 
     /// The threads the sidebar lists that are neither snoozed nor archived, in its order.
     pub fn listed_threads(&self) -> impl Iterator<Item = &ThreadInfo> {
-        self.active.iter().chain(&self.working)
+        self.lists.active.iter().chain(&self.lists.working)
     }
 
     pub fn all_threads(&self) -> impl Iterator<Item = &ThreadInfo> {
-        self.listed_threads().chain(&self.snoozed).chain(&self.archived)
+        self.listed_threads().chain(&self.lists.snoozed).chain(&self.lists.archived)
     }
 
-    /// The lists leave out the threads agents started, which their parents show.
     fn set_threads(&mut self, threads: HashMap<String, ThreadInfo>) {
         self.threads = threads.into_iter().map(|(id, thread)| (id, self.shelved(thread))).collect();
-        let mut listed: Vec<ThreadInfo> =
-            self.threads.values().filter(|thread| thread.parent_id().is_none()).cloned().collect();
-        listed.sort_by(ThreadInfo::listed_order);
-        let of = |section: Section| listed.iter().filter(|thread| thread.section == section).cloned().collect();
-        self.active = of(Section::Active);
-        self.working = of(Section::Working);
-        self.snoozed = of(Section::Snoozed);
-        self.archived = of(Section::Archived);
+        self.lists = ThreadLists::of(self.threads.values());
     }
 
-    /// Changes one thread, and moves it in its list only when its place there changed.
     fn set_thread(&mut self, thread: Option<ThreadInfo>, id: &str) {
         if self.deletions.contains_key(id) {
             let Some(thread) = thread else {
@@ -1132,30 +1118,7 @@ impl Store {
             Some(thread) => self.threads.insert(id.to_string(), thread.clone()),
             None => self.threads.remove(id),
         };
-        if thread.as_ref().or(before.as_ref()).is_some_and(|thread| thread.parent_id().is_some()) {
-            return;
-        }
-        if let (Some(before), Some(thread)) = (&before, &thread)
-            && before.section == thread.section
-            && before.listed_at() == thread.listed_at()
-        {
-            let list = self.list_mut(thread.section);
-            if let Some(index) = index_of(list, before) {
-                list[index] = thread.clone();
-            }
-            return;
-        }
-        if let Some(before) = before {
-            let list = self.list_mut(before.section);
-            if let Some(index) = index_of(list, &before) {
-                list.remove(index);
-            }
-        }
-        if let Some(thread) = thread {
-            let list = self.list_mut(thread.section);
-            let place = place_of(list, &thread);
-            list.insert(place, thread);
-        }
+        self.lists.change(before.as_ref(), thread.as_ref());
     }
 
     /// The thread in the part of the sidebar it is listed in here: a working one among the active
@@ -1165,15 +1128,6 @@ impl Store {
             thread.section = if self.working_shelf() { thread.awake_section() } else { Section::Active };
         }
         thread
-    }
-
-    fn list_mut(&mut self, section: Section) -> &mut Vec<ThreadInfo> {
-        match section {
-            Section::Active => &mut self.active,
-            Section::Working => &mut self.working,
-            Section::Snoozed => &mut self.snoozed,
-            Section::Archived => &mut self.archived,
-        }
     }
 
     pub fn selected_thread(&self) -> Option<&ThreadInfo> {
@@ -1799,16 +1753,6 @@ impl Store {
     pub fn account_name(&self) -> Option<&str> {
         self.account.user.as_ref()?.name.as_deref()
     }
-}
-
-/// Where the thread is, or would go, in a list in the sidebar's order.
-fn place_of(list: &[ThreadInfo], thread: &ThreadInfo) -> usize {
-    list.partition_point(|listed| ThreadInfo::listed_order(listed, thread).is_lt())
-}
-
-fn index_of(list: &[ThreadInfo], thread: &ThreadInfo) -> Option<usize> {
-    let place = place_of(list, thread);
-    (list.get(place)?.id == thread.id).then_some(place)
 }
 
 pub fn data_dir() -> PathBuf {

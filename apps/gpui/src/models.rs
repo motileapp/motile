@@ -853,6 +853,11 @@ impl ThreadInfo {
         self.parent.as_ref().map(|parent| parent.thread_id.as_str())
     }
 
+    /// No agent started it, on this server or another, and it isn't a side chat.
+    pub fn in_sidebar(&self) -> bool {
+        self.parent.is_none()
+    }
+
     /// It works, or an agent it started does.
     pub fn working(&self) -> bool {
         self.running || self.children.as_ref().is_some_and(|children| children.running > 0)
