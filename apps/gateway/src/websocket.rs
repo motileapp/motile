@@ -128,6 +128,7 @@ pub async fn serve(
             () = socket.unwanted() => break,
         }
     }
+    socket.close(1011, "The gateway's WebSocket ended.");
     if let Some(turn) = turn.take() {
         turn.finish(&gateway, &key, &account, 0, "The connection closed before the response finished.");
     }

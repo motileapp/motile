@@ -203,6 +203,7 @@ impl GatewayListener {
     /// some couldn't be carried by `deadline`.
     pub async fn carry(&self, deadline: tokio::time::Instant) -> bool {
         self.stage.send_replace(Stage::Pausing);
+        let mut paused: Vec<(String, oneshot::Sender<Option<Carried>>)> = Vec::new();
         loop {
             if self.connections().is_empty() {
                 return true;
@@ -210,33 +211,27 @@ impl GatewayListener {
             if tokio::time::Instant::now() >= deadline {
                 return false;
             }
-            let paused: Vec<(String, oneshot::Sender<Option<Carried>>)> = {
-                let connections = self.connections();
-                let mut paused = Vec::new();
-                for status in connections.values() {
-                    if let Status::Paused { stream, decide } = &mut *lock(status)
-                        && let Some(decide) = decide.take()
-                    {
-                        paused.push((stream.clone(), decide));
-                    }
+            for status in self.connections().values() {
+                if let Status::Paused { stream, decide } = &mut *lock(status)
+                    && let Some(decide) = decide.take()
+                {
+                    paused.push((stream.clone(), decide));
                 }
-                paused
-            };
+            }
             if paused.is_empty() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
                 continue;
             }
             let names = paused.iter().map(|(stream, _)| stream.clone()).collect();
-            let carried = match self.way.tunnel.carry(names).await {
-                Ok(carried) => carried,
-                Err(error) => {
-                    tracing::warn!("the gateway couldn't carry the agents' requests: {error:#}");
-                    Vec::new()
+            // Carrying again what the gateway may have carried already answers the same.
+            match self.way.tunnel.carry(names).await {
+                Ok(carried) => {
+                    for (stream, decide) in paused.drain(..) {
+                        let kept = carried.iter().find(|carried| carried.stream == stream && carried.kept);
+                        let _ = decide.send(kept.map(|kept| Carried { received: kept.received }));
+                    }
                 }
-            };
-            for (stream, decide) in paused {
-                let kept = carried.iter().find(|carried| carried.stream == stream && carried.kept);
-                let _ = decide.send(kept.map(|kept| Carried { received: kept.received }));
+                Err(error) => tracing::warn!("the gateway couldn't carry the agents' requests: {error:#}"),
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }

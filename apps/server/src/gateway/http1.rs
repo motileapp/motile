@@ -42,12 +42,12 @@ pub fn take_request(read: &[u8], max_body: usize) -> anyhow::Result<Option<(Requ
         .map(|header| (header.name.to_ascii_lowercase(), String::from_utf8_lossy(header.value).into_owned()))
         .collect();
     let find = |name: &str| headers.iter().find(|(header, _)| header == name).map(|(_, value)| value.as_str());
-    let connection = find("connection").unwrap_or_default().to_ascii_lowercase();
-    let keep_alive = match parsed.version {
-        Some(1) => !connection.contains("close"),
-        _ => connection.contains("keep-alive"),
+    let says = |name: &str, token: &str| {
+        headers.iter().any(|(header, value)| header == name && value.to_ascii_lowercase().contains(token))
     };
-    let chunked = find("transfer-encoding").is_some_and(|coding| coding.to_ascii_lowercase().contains("chunked"));
+    // An HTTP/1.0 client is answered with a body that goes until the connection closes.
+    let keep_alive = parsed.version == Some(1) && !says("connection", "close");
+    let chunked = says("transfer-encoding", "chunked");
     let rest = &read[head..];
     let body = if chunked {
         dechunk(rest, max_body)?.map(|(body, used)| (body, head + used))
@@ -70,9 +70,24 @@ pub fn take_request(read: &[u8], max_body: usize) -> anyhow::Result<Option<(Requ
     Ok(Some((request, used)))
 }
 
-/// A chunked body, once it has all come, and how many bytes it took.
+/// Whether the agent waits for `100 Continue` before it sends the body of the request in `read`.
+pub fn expects_continue(read: &[u8]) -> bool {
+    let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
+    let mut parsed = httparse::Request::new(&mut headers);
+    if !matches!(parsed.parse(read), Ok(httparse::Status::Complete(_))) {
+        return false;
+    }
+    parsed
+        .headers
+        .iter()
+        .any(|header| header.name.eq_ignore_ascii_case("expect") && header.value.eq_ignore_ascii_case(b"100-continue"))
+}
+
+/// A chunked body, once it has all come, and how many bytes it took. Its chunks are only copied
+/// once it has.
 fn dechunk(read: &[u8], max_body: usize) -> anyhow::Result<Option<(Vec<u8>, usize)>> {
-    let mut body = Vec::new();
+    let mut chunks = Vec::new();
+    let mut length = 0;
     let mut at = 0;
     loop {
         let Some(line_end) = find_line(&read[at..]) else { return Ok(None) };
@@ -86,17 +101,19 @@ fn dechunk(read: &[u8], max_body: usize) -> anyhow::Result<Option<(Vec<u8>, usiz
                 let Some(line_end) = find_line(&read[at..]) else { return Ok(None) };
                 at += line_end + 2;
                 if line_end == 0 {
-                    return Ok(Some((body, at)));
+                    let body = chunks.into_iter().flat_map(|(start, size)| &read[start..start + size]).copied();
+                    return Ok(Some((body.collect(), at)));
                 }
             }
         }
-        if body.len() + size > max_body {
+        if size > max_body - length {
             bail!("The request is too large.");
         }
         if read.len() < at + size + 2 {
             return Ok(None);
         }
-        body.extend_from_slice(&read[at..at + size]);
+        chunks.push((at, size));
+        length += size;
         at += size + 2;
     }
 }
@@ -116,8 +133,10 @@ pub enum Framing {
 }
 
 impl Framing {
-    pub fn of(status: u16, keep_alive: bool) -> Self {
+    /// How the body of a response with `status` goes, to a request for its head only when `bodiless`.
+    pub fn of(status: u16, keep_alive: bool, bodiless: bool) -> Self {
         match status {
+            _ if bodiless => Framing::Empty,
             100..=199 | 204 | 304 => Framing::Empty,
             _ if keep_alive => Framing::Chunked,
             _ => Framing::UntilClose,
@@ -207,19 +226,34 @@ mod tests {
         let (request, used) = take_request(chunked, 100).unwrap().unwrap();
         assert_eq!((request.body.as_slice(), used, request.keep_alive), (&b"hello"[..], chunked.len(), false));
         assert!(take_request(chunked, 4).is_err());
+        let huge = b"POST /mcp/x HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\n3\r\nhel\r\nffffffffffffffff\r\n";
+        assert!(take_request(huge, 100).is_err());
+    }
+
+    #[test]
+    fn an_old_client_gets_its_connection_closed_and_one_that_asks_to_continue_is_told_to() {
+        let old = b"GET /claude/x HTTP/1.0\r\nconnection: keep-alive\r\n\r\n";
+        assert!(!take_request(old, 100).unwrap().unwrap().0.keep_alive);
+        let twice = b"GET /claude/x HTTP/1.1\r\nconnection: keep-alive\r\nconnection: close\r\n\r\n";
+        assert!(!take_request(twice, 100).unwrap().unwrap().0.keep_alive);
+        let waits = b"POST /claude/x HTTP/1.1\r\nexpect: 100-continue\r\ncontent-length: 5\r\n\r\n";
+        assert!(take_request(waits, 100).unwrap().is_none());
+        assert!(expects_continue(waits));
+        assert!(!expects_continue(&waits[..20]));
     }
 
     #[test]
     fn a_body_goes_in_chunks_on_a_kept_connection_and_as_it_is_on_one_that_closes() {
         let mut out = Vec::new();
-        Framing::of(200, true).encode(b"hello", &mut out);
-        Framing::of(200, true).encode(b"", &mut out);
-        Framing::of(200, true).end(&mut out);
+        Framing::of(200, true, false).encode(b"hello", &mut out);
+        Framing::of(200, true, false).encode(b"", &mut out);
+        Framing::of(200, true, false).end(&mut out);
         assert_eq!(out, b"5\r\nhello\r\n0\r\n\r\n");
         let mut out = Vec::new();
-        Framing::of(200, false).encode(b"hello", &mut out);
-        Framing::of(200, false).end(&mut out);
+        Framing::of(200, false, false).encode(b"hello", &mut out);
+        Framing::of(200, false, false).end(&mut out);
         assert_eq!(out, b"hello");
-        assert_eq!(Framing::of(204, true), Framing::Empty);
+        assert_eq!(Framing::of(204, true, false), Framing::Empty);
+        assert_eq!(Framing::of(200, true, true), Framing::Empty);
     }
 }

@@ -26,6 +26,8 @@ const MAX_UNDELIVERED: usize = 64 * 1024 * 1024;
 const WRITE_AT_MOST: usize = 64 * 1024;
 /// How often the requests that ended and the carried ones nobody took up are forgotten.
 const SWEEP_EVERY: Duration = Duration::from_secs(10);
+/// Ends a server's stream that another took over, so that it isn't taken for the answer's end.
+const TAKEN_OVER: u32 = 1;
 
 type Key = (String, String);
 
@@ -102,6 +104,11 @@ impl Kept {
             Some(Stream::Socket(socket)) => Some(socket.clone()),
             _ => None,
         }
+    }
+
+    /// The servers and names of the requests kept.
+    pub fn names(&self) -> Vec<(String, String)> {
+        self.streams().keys().cloned().collect()
     }
 
     /// Lets go of the server's streams of `names` and keeps each request going on its own.
@@ -285,7 +292,9 @@ impl Response {
                 state.body.drain(..written);
                 state.base = state.written;
             }
-            state.owner.wanted()
+            // Carried, it can no longer be taken up.
+            let lost = state.too_long && state.owner.current.is_none();
+            state.owner.wanted() && !lost
         };
         self.notify();
         wanted
@@ -347,7 +356,10 @@ impl Response {
         let wrote_it_all = self.write_out(&mut send, owner, from).await;
         match wrote_it_all {
             true => self.state().owner.release(owner),
-            false => self.state().owner.leave(owner),
+            false => {
+                self.state().owner.leave(owner);
+                let _ = send.reset(TAKEN_OVER.into());
+            }
         }
         self.notify();
     }
@@ -480,8 +492,11 @@ impl Socket {
         wanted
     }
 
-    /// Closes the server's side once what was sent is written out.
+    /// Closes the server's side once what was sent is written out, unless it was closed already.
     pub fn close(&self, code: u16, reason: &str) {
+        if self.state().owner.is_done() {
+            return;
+        }
         self.send(WsMessage::Close { code, reason: reason.to_string() });
         self.state().owner.done();
         self.notify();
@@ -553,12 +568,23 @@ impl Socket {
 
     fn run(self: &Arc<Self>, mut send: SendStream, recv: RecvStream, owner: u64, from: u64) {
         let taking = tokio::spawn(self.clone().take_messages(recv, owner));
-        self.state().taking = Some(taking.abort_handle());
+        {
+            let mut state = self.state();
+            if !state.owner.owns(owner) {
+                taking.abort();
+                let _ = send.reset(TAKEN_OVER.into());
+                return;
+            }
+            state.taking = Some(taking.abort_handle());
+        }
         let socket = self.clone();
         tokio::spawn(async move {
             match socket.write_out(&mut send, owner, from).await {
                 true => socket.state().owner.release(owner),
-                false => socket.state().owner.leave(owner),
+                false => {
+                    socket.state().owner.leave(owner);
+                    let _ = send.reset(TAKEN_OVER.into());
+                }
             }
             socket.notify();
         });
@@ -579,7 +605,8 @@ impl Socket {
                 continue;
             }
             let closing = matches!(message, WsMessage::Close { .. });
-            let Ok(permit) = self.to_backend.reserve().await else { break };
+            // The backend's socket is gone, and the server's side closes with it.
+            let Ok(permit) = self.to_backend.reserve().await else { return };
             {
                 let mut state = self.state();
                 if !state.owner.owns(owner) {

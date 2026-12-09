@@ -5,6 +5,7 @@
 //! answer went.
 
 use std::collections::VecDeque;
+use std::future::Future;
 use std::os::fd::{OwnedFd, RawFd};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{oneshot, watch};
+use tokio::time::Instant;
 
 use super::http1::{self, Framing, Request};
 use super::listener::{Carried, GatewayListener, Stage, Status, lock};
@@ -38,6 +40,15 @@ const MAX_FRAME: usize = 64 * 1024 * 1024;
 /// How long a last answer before the connection closes has to be written.
 const FINISHES_WITHIN: Duration = Duration::from_secs(5);
 const HEAD_WITHIN: Duration = Duration::from_secs(120);
+/// What the agent sends while it waits for an answer is kept up to this much, to be read next.
+const READ_AHEAD_AT_MOST: usize = 64 * 1024;
+/// A stream the gateway couldn't keep is asked to be kept again this much later, going on meanwhile.
+const CARRY_AGAIN_AFTER: Duration = Duration::from_millis(100);
+/// How long the gateway is asked to take a stream up again, short of how long it keeps one.
+const RESUME_WITHIN: Duration = Duration::from_secs(100);
+const RESUME_AGAIN_AFTER: [Duration; 2] = [Duration::from_millis(250), Duration::from_secs(8)];
+/// How many times in a row a stream that broke off is taken up again.
+const BREAKS_AT_MOST: u32 = 3;
 
 /// A connection the listener hands over, or takes up again.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -70,6 +81,9 @@ pub enum Midway {
         /// How the body goes, once its head was written to the agent.
         framing: Option<Framing>,
         keep_alive: bool,
+        /// It answers a `HEAD` request, so it has no body.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        bodiless: bool,
         /// The MCP call it answers, until the gateway says whether it needs the user's approval.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         call: Option<McpCall>,
@@ -131,6 +145,7 @@ struct Answer {
     thread: String,
     recv: RecvStream,
     keep_alive: bool,
+    bodiless: bool,
     /// The gateway's frames before the body: its head.
     frames: Vec<u8>,
     head_read: bool,
@@ -158,6 +173,12 @@ struct Socket {
 }
 
 impl Socket {
+    fn midway(self) -> Midway {
+        let Socket { stream, thread, inbound, taken, acked, unacked, .. } = self;
+        let stream = stream.unwrap_or_default();
+        Midway::Socket { stream, thread, inbound, taken, acked, unacked: unacked.into() }
+    }
+
     /// Sends the agent's message on, keeping it until the gateway says it took it.
     async fn forward(&mut self, message: WsMessage) -> anyhow::Result<()> {
         write_frame(&mut self.send, &message).await?;
@@ -181,6 +202,10 @@ pub(super) struct Connection {
     stream: TcpStream,
     read: Vec<u8>,
     unwritten: Vec<u8>,
+    /// The gateway's streams that broke off in a row, each taken up again.
+    breaks: u32,
+    /// `100 Continue` was written for the request being read.
+    continued: bool,
 }
 
 impl Connection {
@@ -191,7 +216,8 @@ impl Connection {
         parked: &Parked,
     ) -> Self {
         let stage = listener.stage.subscribe();
-        Self { listener, status, stage, stream, read: parked.replay.clone(), unwritten: parked.unwritten.clone() }
+        let (read, unwritten) = (parked.replay.clone(), parked.unwritten.clone());
+        Self { listener, status, stage, stream, read, unwritten, breaks: 0, continued: false }
     }
 
     fn set_status(&self, status: Status) {
@@ -251,9 +277,15 @@ impl Connection {
             match http1::take_request(&self.read, MAX_HTTP_REQUEST) {
                 Ok(Some((request, used))) => {
                     self.read.drain(..used);
+                    self.continued = false;
                     return Next::Handle(request);
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    if !self.continued && http1::expects_continue(&self.read) {
+                        self.unwritten.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
+                        self.continued = true;
+                    }
+                }
                 Err(error) => {
                     self.unwritten.extend(refusal(400, &format!("{error:#}"), false));
                     return Next::Finish;
@@ -307,11 +339,13 @@ impl Connection {
                     }
                     false => {
                         let method = request.method.clone();
+                        let bodiless = method == "HEAD";
                         let asked = GatewayRequest::Http { thread: thread.clone(), agent, method, path, headers, pin };
-                        match ask(&way, asked, request.body, true).await {
-                            Ok((stream, recv)) => Ok(Next::Answer(Answer::new(stream, thread, recv, keep_alive))),
-                            Err(error) => Err(error),
-                        }
+                        ask(&way, asked, request.body, true).await.map(|(stream, recv)| {
+                            let mut answer = Answer::new(stream, thread, recv, keep_alive);
+                            answer.bodiless = bodiless;
+                            Next::Answer(answer)
+                        })
                     }
                 }
             }
@@ -343,7 +377,9 @@ impl Connection {
         let arguments = &message["params"]["arguments"];
         let input = if arguments.is_object() { arguments.to_string() } else { "{}".to_string() };
         let name = format!("mcp__{}__{tool}", call.mcp_server);
-        if !hub.ask_for_mcp_call(&thread, name, input).await {
+        let asked = hub.ask_for_mcp_call(&thread, name, input);
+        let Some(approved) = self.unless_hung_up(asked).await else { return Next::Close };
+        if !approved {
             self.unwritten.extend(refused_call(&message, keep_alive));
             return if keep_alive { Next::Read } else { Next::Finish };
         }
@@ -353,6 +389,21 @@ impl Connection {
             Err(error) => {
                 self.unwritten.extend(refusal(502, &motile_protocol::error_text(&error), keep_alive));
                 if keep_alive { Next::Read } else { Next::Finish }
+            }
+        }
+    }
+
+    /// Waits for `until`, reading what the agent sends meanwhile. `None` when the agent hung up.
+    async fn unless_hung_up<T>(&mut self, until: impl Future<Output = T>) -> Option<T> {
+        tokio::pin!(until);
+        loop {
+            let listening = self.read.len() < READ_AHEAD_AT_MOST;
+            tokio::select! {
+                done = &mut until => return Some(done),
+                read = self.stream.read_buf(&mut self.read), if listening => match read {
+                    Ok(0) | Err(_) => return None,
+                    Ok(_) => {}
+                },
             }
         }
     }
@@ -368,6 +419,7 @@ impl Connection {
     /// carried once the listener pauses.
     async fn answer(&mut self, mut answer: Answer) -> Next {
         self.set_status(if answer.stream.is_some() { Status::Carriable } else { Status::Busy });
+        let mut carry_again: Option<Instant> = None;
         loop {
             // What is left is written as the next request is read, or before the connection closes.
             if answer.asks {
@@ -379,41 +431,66 @@ impl Connection {
                 let reusable = answer.keep_alive && answer.framing != Some(Framing::UntilClose);
                 return if reusable { Next::Read } else { Next::Finish };
             }
-            if answer.stream.is_some() && self.stage() == Stage::Pausing {
-                match self.pause(answer.stream.clone().unwrap_or_default()).await {
-                    Some(_) => {
-                        let Answer { stream, thread, from, framing, keep_alive, call, .. } = answer;
-                        let stream = stream.unwrap_or_default();
-                        let midway = Midway::Response { stream, thread, from, framing, keep_alive, call };
-                        return Next::Park(Some(midway));
-                    }
+            if let Some(stream) = answer.stream.clone()
+                && carry_again.is_none()
+                && self.stage() == Stage::Pausing
+            {
+                match self.pause(stream).await {
+                    Some(_) => return Next::Park(Some(answer.midway())),
                     None => {
                         self.set_status(Status::Carriable);
+                        carry_again = Some(Instant::now() + CARRY_AGAIN_AFTER);
                         continue;
                     }
                 }
             }
             let room = !answer.ended && self.unwritten.len() < UNWRITTEN_AT_MOST;
-            let (_, mut writer) = self.stream.split();
+            let listening = self.read.len() < READ_AHEAD_AT_MOST;
+            let (mut reader, mut writer) = self.stream.split();
             tokio::select! {
                 written = writer.write(&self.unwritten), if !self.unwritten.is_empty() => match written {
                     Ok(0) | Err(_) => return Next::Close,
                     Ok(written) => drop(self.unwritten.drain(..written)),
                 },
+                // The agent hung up, which stops the request upstream.
+                read = reader.read_buf(&mut self.read), if listening => match read {
+                    Ok(0) | Err(_) => return Next::Close,
+                    Ok(_) => {}
+                },
                 chunk = answer.recv.read_chunk(CHUNK), if room => {
                     let taken = match chunk {
-                        Ok(Some(bytes)) => answer.take(&self.listener.way, &bytes, &mut self.unwritten),
+                        Ok(Some(bytes)) => {
+                            self.breaks = 0;
+                            answer.take(&self.listener.way, &bytes, &mut self.unwritten)
+                        }
                         Ok(None) => answer.end(&mut self.unwritten),
-                        Err(error) => Err(error.into()),
+                        Err(error) => return self.answer_broke_off(answer, error.into()),
                     };
                     if let Err(error) = taken {
                         tracing::debug!("an answer from the gateway broke off: {error:#}");
                         return Next::Finish;
                     }
                 },
+                () = tokio::time::sleep_until(carry_again.unwrap_or_else(Instant::now)), if carry_again.is_some() => {
+                    carry_again = None;
+                }
                 _ = self.stage.changed() => {}
             }
         }
+    }
+
+    /// The gateway's stream broke off: a resumable answer is taken up where it was, as the gateway
+    /// may have kept it going. Otherwise the agent sees it end before its end.
+    fn answer_broke_off(&mut self, answer: Answer, error: anyhow::Error) -> Next {
+        tracing::debug!("an answer from the gateway broke off: {error:#}");
+        if answer.stream.is_some() && self.breaks < BREAKS_AT_MOST {
+            self.breaks += 1;
+            return Next::Resume(answer.midway());
+        }
+        if answer.framing.is_none() {
+            self.unwritten.extend(refusal(502, &motile_protocol::error_text(&error), false));
+        }
+        Next::Finish
     }
 
     /// Waits for the gateway to keep the stream going without this connection. `None` when it
@@ -422,6 +499,8 @@ impl Connection {
         let (decide, decided) = oneshot::channel();
         self.set_status(Status::Paused { stream, decide: Some(decide) });
         tokio::select! {
+            // Once carried, the gateway no longer writes to this stream, even if the update was given up.
+            biased;
             decided = decided => decided.ok().flatten(),
             _ = self.stage.wait_for(|stage| *stage != Stage::Pausing) => None,
         }
@@ -478,28 +557,25 @@ impl Connection {
     /// two of them to be carried once the listener pauses.
     async fn socket(&mut self, mut socket: Socket) -> Next {
         self.set_status(if socket.stream.is_some() { Status::Carriable } else { Status::Busy });
+        let mut carry_again: Option<Instant> = None;
         loop {
             if let Err(error) = self.take_agents(&mut socket).await {
-                tracing::debug!("an agent's WebSocket to the gateway broke off: {error:#}");
-                return Next::Close;
+                return self.socket_broke_off(socket, error);
             }
-            if socket.closing && self.unwritten.is_empty() {
-                return Next::Close;
+            if socket.closing {
+                return Next::Finish;
             }
-            if let Some(stream) = socket.stream.clone()
-                && self.stage() == Stage::Pausing
-            {
-                match self.pause(stream.clone()).await {
+            if socket.stream.is_some() && carry_again.is_none() && self.stage() == Stage::Pausing {
+                match self.pause(socket.stream.clone().unwrap_or_default()).await {
                     Some(carried) => {
                         if let Some(received) = carried.received {
                             socket.acknowledged(received);
                         }
-                        let Socket { thread, inbound, taken, acked, unacked, .. } = socket;
-                        let unacked = unacked.into();
-                        return Next::Park(Some(Midway::Socket { stream, thread, inbound, taken, acked, unacked }));
+                        return Next::Park(Some(socket.midway()));
                     }
                     None => {
                         self.set_status(Status::Carriable);
+                        carry_again = Some(Instant::now() + CARRY_AGAIN_AFTER);
                         continue;
                     }
                 }
@@ -511,13 +587,14 @@ impl Connection {
                     Ok(0) | Err(_) => return Next::Close,
                     Ok(written) => drop(self.unwritten.drain(..written)),
                 },
-                read = reader.read_buf(&mut self.read), if !socket.closing => match read {
+                read = reader.read_buf(&mut self.read) => match read {
                     Ok(0) | Err(_) => return Next::Close,
                     Ok(_) => {}
                 },
-                chunk = socket.recv.read_chunk(CHUNK), if room && !socket.closing => {
+                chunk = socket.recv.read_chunk(CHUNK), if room => {
                     let taken = match chunk {
                         Ok(Some(bytes)) => {
+                            self.breaks = 0;
                             socket.frames.extend_from_slice(&bytes);
                             self.take_gateways(&mut socket).await
                         }
@@ -529,19 +606,42 @@ impl Connection {
                         Err(error) => Err(error.into()),
                     };
                     if let Err(error) = taken {
-                        tracing::debug!("the gateway's side of a WebSocket broke off: {error:#}");
-                        return Next::Close;
+                        return self.socket_broke_off(socket, error);
                     }
                 },
+                () = tokio::time::sleep_until(carry_again.unwrap_or_else(Instant::now)), if carry_again.is_some() => {
+                    carry_again = None;
+                }
                 _ = self.stage.changed() => {}
             }
         }
     }
 
+    /// The gateway's side broke off: a resumable WebSocket is taken up where it was, as the gateway
+    /// may have kept it open. Otherwise it closes.
+    fn socket_broke_off(&mut self, socket: Socket, error: anyhow::Error) -> Next {
+        tracing::debug!("a WebSocket to the gateway broke off: {error:#}");
+        if socket.stream.is_some() && self.breaks < BREAKS_AT_MOST {
+            self.breaks += 1;
+            return Next::Resume(socket.midway());
+        }
+        websocket::close(1011, "The gateway lost the WebSocket.", &mut self.unwritten);
+        Next::Finish
+    }
+
     /// Answers the agent's pings and passes its messages on.
     async fn take_agents(&mut self, socket: &mut Socket) -> anyhow::Result<()> {
         while !socket.closing {
-            let Some(event) = socket.inbound.next(&mut self.read)? else { return Ok(()) };
+            let event = match socket.inbound.next(&mut self.read) {
+                Ok(Some(event)) => event,
+                Ok(None) => return Ok(()),
+                Err(error) => {
+                    tracing::debug!("an agent sent what isn't a WebSocket frame: {error:#}");
+                    websocket::close(1002, "", &mut self.unwritten);
+                    socket.closing = true;
+                    return Ok(());
+                }
+            };
             match event {
                 Event::Ping(payload) => websocket::pong(&payload, &mut self.unwritten),
                 Event::Text(text) => socket.forward(WsMessage::Text { text }).await?,
@@ -592,17 +692,18 @@ impl Connection {
         self.set_status(Status::Busy);
         let way = self.listener.way.clone();
         match midway {
-            Midway::Response { stream, thread, from, framing, keep_alive, call } => {
-                let resumed = async {
-                    let asked = GatewayRequest::Resume { stream: stream.clone(), from };
+            Midway::Response { stream, thread, from, framing, keep_alive, bodiless, call } => {
+                let asked = GatewayRequest::Resume { stream: stream.clone(), from };
+                let resumed = retrying(|| async {
                     let (mut send, recv) = way.tunnel.open(&asked).await?;
                     send.finish()?;
                     anyhow::Ok(recv)
-                };
+                });
                 match resumed.await {
                     Ok(recv) => {
                         let mut answer = Answer::new(Some(stream), thread, recv, keep_alive);
                         answer.framing = framing;
+                        answer.bodiless = bodiless;
                         answer.from = from;
                         answer.call = call;
                         Next::Answer(answer)
@@ -618,14 +719,17 @@ impl Connection {
                 }
             }
             Midway::Socket { stream, thread, inbound, taken, acked, unacked } => {
-                let resumed = async {
-                    let asked = GatewayRequest::ResumeSocket { stream: stream.clone(), from: taken };
+                let asked = GatewayRequest::ResumeSocket { stream: stream.clone(), from: taken };
+                let reopened = retrying(|| async {
                     let (send, mut recv) = way.tunnel.open(&asked).await?;
-                    let received = match read_head(&mut recv).await? {
-                        GatewayReply::SocketResumed { received } => received,
-                        GatewayReply::Error { message } => bail!(message),
-                        other => bail!("Your gateway answered {other:?}."),
-                    };
+                    match read_head(&mut recv).await? {
+                        GatewayReply::SocketResumed { received } => Ok((send, recv, received)),
+                        GatewayReply::Error { message } => Err(Refused(message).into()),
+                        other => Err(Refused(format!("Your gateway answered {other:?}.")).into()),
+                    }
+                });
+                let resumed = async {
+                    let (send, recv, received) = reopened.await?;
                     let mut socket = Socket {
                         stream: Some(stream),
                         thread,
@@ -659,12 +763,19 @@ impl Connection {
 }
 
 impl Answer {
+    fn midway(self) -> Midway {
+        let Answer { stream, thread, from, framing, keep_alive, bodiless, call, .. } = self;
+        let stream = stream.unwrap_or_default();
+        Midway::Response { stream, thread, from, framing, keep_alive, bodiless, call }
+    }
+
     fn new(stream: Option<String>, thread: String, recv: RecvStream, keep_alive: bool) -> Self {
         Self {
             stream,
             thread,
             recv,
             keep_alive,
+            bodiless: false,
             frames: Vec::new(),
             head_read: false,
             framing: None,
@@ -712,7 +823,7 @@ impl Answer {
             GatewayReply::HttpHead { status, headers, account } => {
                 way.tunnel.answered(&self.thread, account);
                 way.tunnel.note_limit(&self.thread, status, &headers);
-                let framing = Framing::of(status, self.keep_alive);
+                let framing = Framing::of(status, self.keep_alive, self.bodiless);
                 http1::head(status, &passed_back(headers), framing, self.keep_alive, out);
                 self.framing = Some(framing);
             }
@@ -767,6 +878,37 @@ async fn ask(
     send.write_all(&body).await?;
     send.finish()?;
     Ok((stream, recv))
+}
+
+/// The gateway refused to take a stream up again, which trying again won't change.
+#[derive(Debug)]
+struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Tries `attempt` until it works, the gateway refuses, or the gateway no longer keeps the stream.
+async fn retrying<T, F, Tried>(mut attempt: F) -> anyhow::Result<T>
+where
+    F: FnMut() -> Tried,
+    Tried: Future<Output = anyhow::Result<T>>,
+{
+    let until = Instant::now() + RESUME_WITHIN;
+    let [mut wait, longest] = RESUME_AGAIN_AFTER;
+    loop {
+        match attempt().await {
+            Ok(done) => return Ok(done),
+            Err(error) if error.is::<Refused>() || Instant::now() + wait >= until => return Err(error),
+            Err(error) => tracing::debug!("couldn't reach the gateway to take a stream up again: {error:#}"),
+        }
+        tokio::time::sleep(wait).await;
+        wait = (wait * 2).min(longest);
+    }
 }
 
 async fn read_head(recv: &mut RecvStream) -> anyhow::Result<GatewayReply> {

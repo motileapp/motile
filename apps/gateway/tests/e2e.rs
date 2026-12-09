@@ -1532,6 +1532,33 @@ fn handed_on(handed: &motile_server::gateway::HandedWay) -> motile_server::gatew
 }
 
 #[tokio::test]
+async fn an_answer_carried_without_its_server_hearing_of_it_goes_on_where_it_was() {
+    let harness = Harness::start().await;
+    harness.sign_in_claude("alpha").await;
+    let tokens = Arc::new(motile_server::mcp::Tokens::default());
+    let token = tokens.mint("t1");
+    let (_endpoint, way) = harness.server_way(tokens, None).await;
+    harness.fake.hold.store(true, Ordering::SeqCst);
+    let url = format!("http://127.0.0.1:{}/claude/v1/messages", way.port());
+    let body = json!({"model": "claude-opus-4-5", "stream": true}).to_string();
+    let mut answer = reqwest::Client::new().post(&url).bearer_auth(&token).body(body).send().await.unwrap();
+    let first = tokio::time::timeout(TIMEOUT, answer.chunk()).await.unwrap().unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).starts_with("event: message_start"));
+
+    // The server's carry reached the gateway, but its reply didn't reach the server.
+    let [(server, name)] = harness.gateway.kept.names().try_into().unwrap();
+    assert!(harness.gateway.kept.carry(&server, vec![name])[0].kept);
+    harness.fake.release.notify_one();
+    let mut rest = Vec::new();
+    while let Some(chunk) = tokio::time::timeout(TIMEOUT, answer.chunk()).await.unwrap().unwrap() {
+        rest.extend_from_slice(&chunk);
+    }
+    let rest = String::from_utf8_lossy(&rest);
+    assert!(rest.starts_with("event: message_delta"), "{rest}");
+    assert_eq!(harness.fake.seen("/v1/messages").len(), 1, "nothing was asked again");
+}
+
+#[tokio::test]
 async fn a_server_that_updates_in_place_carries_its_agents_answers_and_websockets_midway() {
     let harness = Harness::start().await;
     harness.sign_in_claude("alpha").await;
@@ -1578,13 +1605,12 @@ async fn a_server_that_updates_in_place_carries_its_agents_answers_and_websocket
     assert_eq!(handed.detached.len(), 2);
     let handed = handed_on(&serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap());
     old_endpoint.close().await;
-    harness.fake.release.notify_one();
-    harness.fake.socket_release.notify_one();
-    tokio::time::sleep(Duration::from_millis(200)).await;
 
-    // The new program takes both up from where they stopped.
+    // The new program takes both up from where they stopped, while they still stream.
     let (_new_endpoint, new) = harness.server_way(tokens, Some(handed)).await;
     assert_eq!(new.port(), port);
+    harness.fake.release.notify_one();
+    harness.fake.socket_release.notify_one();
     let mut rest = Vec::new();
     while let Some(chunk) = tokio::time::timeout(TIMEOUT, answer.chunk()).await.unwrap().unwrap() {
         rest.extend_from_slice(&chunk);

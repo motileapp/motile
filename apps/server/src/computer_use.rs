@@ -12,7 +12,7 @@ mod release;
 pub use linux::OWN_SCREEN;
 
 use std::collections::HashMap;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -137,10 +137,12 @@ pub struct ComputerUse {
     state: watch::Sender<ComputerUseState>,
     access: Mutex<Option<DriverAccess>>,
     runs: AtomicU64,
-    /// The driver that runs, as an update in place would carry it.
-    running: Mutex<Option<CarriedDriver>>,
+    /// The driver that runs, as an update in place would carry it, with its input and error output.
+    running: Mutex<Option<(CarriedDriver, [OwnedFd; 2])>>,
     /// The driver the previous program carried, until it is taken up.
     adopted: Mutex<Option<CarriedDriver>>,
+    /// What the last carry handed over, kept open until the program is replaced.
+    handed: Mutex<Vec<OwnedFd>>,
 }
 
 impl ComputerUse {
@@ -157,18 +159,32 @@ impl ComputerUse {
             runs: AtomicU64::new((motile_protocol::now() * 1000.0) as u64),
             running: Mutex::new(None),
             adopted: Mutex::new(None),
+            handed: Mutex::new(Vec::new()),
         })
     }
 
     /// The driver that runs, for the new program to go on with. Not the server's own screen, which
     /// stops with the threads that started it.
     pub fn carry(&self) -> Option<CarriedDriver> {
-        let running = lock(&self.running).clone()?;
-        running.access.own_display.is_none().then_some(running)
+        let running = lock(&self.running).as_ref().map(|(carried, _)| carried.clone());
+        let mut driver = running.or_else(|| lock(&self.adopted).clone())?;
+        if driver.access.own_display.is_some() {
+            return None;
+        }
+        // Its own copies, so that the driver stopping meanwhile can't close what the new program takes.
+        let copy = |fd| unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned().ok();
+        let (input, errors) = (copy(driver.input)?, copy(driver.errors)?);
+        (driver.input, driver.errors) = (input.as_raw_fd(), errors.as_raw_fd());
+        *lock(&self.handed) = vec![input, errors];
+        Some(driver)
     }
 
-    /// Goes on with the driver the previous program carried, once `keep_running` starts.
+    /// Goes on with the driver the previous program carried, once `keep_running` starts. The agents
+    /// started meanwhile are given it already.
     pub fn adopt(&self, carried: Option<CarriedDriver>) {
+        if let Some(carried) = &carried {
+            self.set_access(Some(carried.access.clone()));
+        }
         *lock(&self.adopted) = carried;
     }
 
@@ -206,6 +222,10 @@ impl ComputerUse {
             let mut enabled = this.enabled.subscribe();
             loop {
                 if !*enabled.borrow_and_update() {
+                    if let Some(adopted) = lock(&this.adopted).take() {
+                        drop(Adopted::take(&adopted));
+                        this.set_access(None);
+                    }
                     this.state.send_replace(ComputerUseState::Off);
                     if enabled.changed().await.is_err() {
                         return;
@@ -289,7 +309,7 @@ impl ComputerUse {
         }
         // Held apart, since waiting for the driver would close it.
         let input = driver.stdin.take();
-        let errors = driver.stderr.as_ref().map(AsRawFd::as_raw_fd);
+        let errors = driver.stderr.as_ref().and_then(|errors| errors.as_fd().try_clone_to_owned().ok());
         let stderr = keep_stderr(&mut driver);
         if let Err(error) = wait_for_socket(&socket, &mut driver).await {
             let said = stderr.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
@@ -307,12 +327,9 @@ impl ComputerUse {
             screen: screen_variables,
             own_display: own_display.clone(),
         };
-        let _running = match (driver.id(), &input, errors) {
-            (Some(pid), Some(input), Some(errors)) => {
-                let carried =
-                    CarriedDriver { pid: pid as i32, input: input.as_raw_fd(), errors, access: access.clone() };
-                Some(Running::new(self, carried))
-            }
+        let input_copy = input.as_ref().and_then(|input| input.as_fd().try_clone_to_owned().ok());
+        let _running = match (driver.id(), input_copy, errors) {
+            (Some(pid), Some(input), Some(errors)) => Some(Running::new(self, pid as i32, [input, errors], &access)),
             _ => None,
         };
         self.set_access(Some(access));
@@ -330,7 +347,7 @@ impl ComputerUse {
     /// Goes on with the driver the previous program ran, as `run` does with one it starts.
     async fn run_adopted(&self, carried: CarriedDriver, stand_in: bool) -> anyhow::Result<()> {
         let _kept = Runtime(runtime_folder(&self.folder)?);
-        let driver = Adopted::take(&carried);
+        let mut driver = Adopted::take(&carried);
         let stderr = match driver.errors.try_clone().map(tokio::net::unix::pipe::Receiver::from_owned_fd) {
             Ok(Ok(errors)) => keep_errors(errors),
             _ => Arc::default(),
@@ -338,10 +355,14 @@ impl ComputerUse {
         let pid = carried.pid;
         let own_display = carried.access.own_display.is_some();
         self.set_access(Some(carried.access.clone()));
-        let _running = Running::new(self, carried);
+        let _running = match (driver.input.try_clone(), driver.errors.try_clone()) {
+            (Ok(input), Ok(errors)) => Some(Running::new(self, pid, [input, errors], &carried.access)),
+            _ => None,
+        };
         self.state.send_replace(ComputerUseState::Ready { virtual_screen: own_display });
         tokio::select! {
             exited = crate::cutover::reaper::exit_of(pid) => {
+                driver.exited = true;
                 let said = stderr.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
                 bail!("The computer use driver stopped ({exited:?}). {}", said.trim())
             }
@@ -522,8 +543,10 @@ async fn permissions_taken_away(stand_in: bool) {
 struct Running<'a>(&'a ComputerUse);
 
 impl<'a> Running<'a> {
-    fn new(computer_use: &'a ComputerUse, carried: CarriedDriver) -> Self {
-        *lock(&computer_use.running) = Some(carried);
+    fn new(computer_use: &'a ComputerUse, pid: i32, fds: [OwnedFd; 2], access: &DriverAccess) -> Self {
+        let [input, errors] = fds.each_ref().map(AsRawFd::as_raw_fd);
+        let carried = CarriedDriver { pid, input, errors, access: access.clone() };
+        *lock(&computer_use.running) = Some((carried, fds));
         Self(computer_use)
     }
 }
@@ -538,20 +561,24 @@ impl Drop for Running<'_> {
 /// starts is.
 struct Adopted {
     pid: i32,
-    _input: OwnedFd,
+    input: OwnedFd,
     errors: OwnedFd,
+    /// It exited and was reaped: its pid may be another process's now.
+    exited: bool,
 }
 
 impl Adopted {
     fn take(carried: &CarriedDriver) -> Self {
         let owned = |fd| unsafe { OwnedFd::from_raw_fd(fd) };
-        Self { pid: carried.pid, _input: owned(carried.input), errors: owned(carried.errors) }
+        Self { pid: carried.pid, input: owned(carried.input), errors: owned(carried.errors), exited: false }
     }
 }
 
 impl Drop for Adopted {
     fn drop(&mut self) {
-        unsafe { libc::kill(self.pid, libc::SIGKILL) };
+        if !self.exited {
+            unsafe { libc::kill(self.pid, libc::SIGKILL) };
+        }
     }
 }
 
