@@ -759,23 +759,6 @@ fn installed() -> Option<Installed> {
     INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
-/// Whether the update that is installed takes over in place; None while none is.
-pub(crate) fn installed_takes_over() -> Option<bool> {
-    installed().map(|installed| installed.takes_over)
-}
-
-/// What the clients are told of an installed update while it isn't starting: one that takes over
-/// in place is still updating, one that restarts waits for the agents.
-fn set_installed_takes_over(takes_over: bool) {
-    if let Some(installed) = INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_mut() {
-        installed.takes_over = takes_over;
-    }
-}
-
-fn resting(takes_over: bool) -> ServerUpdate {
-    if takes_over { ServerUpdate::Installing { percent: None } } else { ServerUpdate::Waiting }
-}
-
 /// Whether `version` is to be installed over the server at `current`, with what is installed
 /// already: only a newer one, and never over the latest of an update asked for by hand.
 fn installs(current: &str, installed: Option<Option<&str>>, version: &str) -> bool {
@@ -787,8 +770,6 @@ fn installs(current: &str, installed: Option<Option<&str>>, version: &str) -> bo
 }
 /// The installed update is to restart the server at once.
 static RESTART_NOW: Notify = Notify::const_new();
-/// A newer release took the installed one's place, which the update looks at again.
-static REPLACED: Notify = Notify::const_new();
 /// Becomes true just before the server restarts.
 static RESTARTING: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(false));
 
@@ -814,22 +795,20 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
             Ok(program) => install(Some(&mut send), &hub, None, program).await,
             Err(error) => Err(error.into()),
         };
+        hub.updating.store(false, Ordering::SeqCst);
         let program = match installed {
             Ok(program) => program,
             Err(error) => {
                 hub.set_update(None);
-                hub.updating.store(false, Ordering::SeqCst);
                 write_frame(&mut send, &Message::Error { message: error_text(&error) }).await?;
                 send.finish()?;
                 return Ok(());
             }
         };
-        // Held until it is known whether the program takes over, which the update then follows.
         let takes_over = takes_over(&hub, &program).await;
         *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
             Some(Installed { program: program.clone(), version: None, takes_over });
-        hub.updating.store(false, Ordering::SeqCst);
-        tokio::spawn(restart_when_idle(hub.clone(), program));
+        tokio::spawn(restart_when_idle(hub.clone(), program, takes_over));
     }
     if when == Some(RestartWhen::Now) {
         RESTART_NOW.notify_one();
@@ -845,10 +824,10 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
     Ok(())
 }
 
-/// Updates the server to `version`, as it does by itself or as a client asked while it was off: in
-/// place at once, or else once no agent works. A newer release than one installed and waiting takes
-/// its place, so the server starts once, into the newest. Nothing to do when it is there already or
-/// an update is under way.
+/// Updates the server to `version`, as it does by itself or as a client asked while it was off, and
+/// restarts it once no agent works. A newer release than one installed and waiting takes its place,
+/// so the server restarts once, into the newest. Nothing to do when it is there already or an update
+/// is under way.
 pub(crate) async fn update_to(hub: Arc<Hub>, version: &str) -> anyhow::Result<()> {
     let waiting = installed();
     let waiting_version = waiting.as_ref().map(|installed| installed.version.as_deref());
@@ -868,24 +847,17 @@ pub(crate) async fn update_to(hub: Arc<Hub>, version: &str) -> anyhow::Result<()
         Ok(program) => install(None, &hub, Some(version), program).await,
         Err(error) => Err(error),
     };
-    // An update already installed goes on as it was, in place or once the agents finish.
-    let still = waiting.as_ref().map(|waiting| resting(waiting.takes_over));
-    let program = installed.inspect_err(|_| {
-        hub.set_update(still);
-        hub.updating.store(false, Ordering::SeqCst);
-    })?;
-    // Held until it is known whether the program takes over, which the update under way follows.
+    hub.updating.store(false, Ordering::SeqCst);
+    let still_waiting = || if waiting.is_some() { Some(ServerUpdate::Waiting) } else { None };
+    let program = installed.inspect_err(|_| hub.set_update(still_waiting()))?;
     let takes_over = takes_over(&hub, &program).await;
     *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
         Some(Installed { program: program.clone(), version: Some(version.to_string()), takes_over });
-    // The update under way goes on with this release, in place or not as it can.
-    if waiting.is_some() {
-        hub.set_update(Some(resting(takes_over)));
-    }
-    hub.updating.store(false, Ordering::SeqCst);
     match waiting {
-        Some(_) => REPLACED.notify_one(),
-        None => drop(tokio::spawn(restart_when_idle(hub, program))),
+        Some(_) => hub.set_update(Some(ServerUpdate::Waiting)),
+        None => {
+            tokio::spawn(restart_when_idle(hub, program, takes_over));
+        }
     }
     Ok(())
 }
@@ -933,8 +905,12 @@ async fn install(
 /// can't be carried, and runs for as long as computer use is on.
 async fn takes_over(hub: &Hub, program: &Path) -> bool {
     let Some(data) = cutover::data() else { return false };
-    if !hub.updates_in_place() {
-        tracing::info!("the server's own screen or port can't be carried, so the update waits for the agents");
+    if hub.has_own_screen() {
+        tracing::info!("the server's own screen can't be carried, so the update waits for the agents");
+        return false;
+    }
+    if !cutover::found_again() {
+        tracing::info!("the clients wouldn't find the server at its new port, so the update waits for the agents");
         return false;
     }
     let version = match cutover::freeze::takes_over(program, data).await {
@@ -952,15 +928,16 @@ async fn takes_over(hub: &Hub, program: &Path) -> bool {
 }
 
 /// Hands the server over to the installed program, with everything that runs, trying again a few
-/// times while it is busy with what can't be carried. `false` when it couldn't, with the update
-/// held; `now` once the client asked to restart at once meanwhile.
+/// times while it is busy with what can't be carried. `false` when it couldn't; `now` once the
+/// client asked to restart at once meanwhile.
 async fn hand_over(hub: &Arc<Hub>, program: &Path, now: &mut bool) -> bool {
+    let Some(data) = cutover::data() else { return false };
     let waits = HANDS_OVER_AGAIN_AFTER.iter().copied().map(Some).chain([None]);
     for wait in waits {
         // Held until the handover, so that no other release replaces the program it checked.
-        hold_update(hub).await;
-        // A newer release that took its place may not take over.
-        let Some(data) = cutover::data().filter(|_| installed_takes_over() == Some(true)) else { return false };
+        while hub.updating.swap(true, Ordering::SeqCst) {
+            tokio::time::sleep(IDLE_CHECK).await;
+        }
         match cutover::freeze::prepare(hub, program, data, &RESTART_NOW).await {
             Ok(prepared) => {
                 RESTARTING.send_replace(true);
@@ -972,77 +949,48 @@ async fn hand_over(hub: &Arc<Hub>, program: &Path, now: &mut bool) -> bool {
                 return true;
             }
             Err(error) if error.is::<cutover::freeze::RestartNow>() => {
+                hub.updating.store(false, Ordering::SeqCst);
                 *now = true;
                 return false;
             }
-            // Back from the freeze, the clients use the server again and see it as still updating:
-            // nothing is to be stopped while it tries again.
             Err(error) => {
+                hub.updating.store(false, Ordering::SeqCst);
                 tracing::warn!("couldn't hand the server over to the update yet: {error:#}");
-                hub.set_update(Some(resting(true)));
+                hub.set_update(Some(ServerUpdate::Waiting));
             }
         }
-        let Some(wait) = wait else { return false };
-        hub.updating.store(false, Ordering::SeqCst);
+        let Some(wait) = wait else { break };
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
-            _ = REPLACED.notified() => {}
-            _ = RESTART_NOW.notified() => *now = true,
-        }
-        if *now {
-            hold_update(hub).await;
-            return false;
+            _ = RESTART_NOW.notified() => {
+                *now = true;
+                break;
+            }
         }
     }
     false
-}
-
-async fn hold_update(hub: &Hub) {
-    while hub.updating.swap(true, Ordering::SeqCst) {
-        tokio::time::sleep(IDLE_CHECK).await;
-    }
 }
 
 /// Starts the installed program in this one's place: with everything that runs when it can take
 /// over, or else once no agent works, or at once when asked: the agents are then stopped, and
 /// their threads continue after the restart. A newer release that is being put in place meanwhile
 /// is waited for.
-async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf) {
+async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf, takes_over: bool) {
     let mut now = false;
-    'installed: loop {
-        if installed_takes_over() == Some(true) {
-            if hand_over(&hub, &program, &mut now).await {
-                return;
-            }
-            // From here the release whose handover failed restarts the server, as the clients are to show.
-            set_installed_takes_over(false);
-        } else {
-            hold_update(&hub).await;
-            if installed_takes_over() == Some(true) {
-                hub.updating.store(false, Ordering::SeqCst);
-                continue;
-            }
+    if takes_over && hand_over(&hub, &program, &mut now).await {
+        return;
+    }
+    if hub.any_running().await {
+        hub.set_update(Some(ServerUpdate::Waiting));
+    }
+    while !now && hub.any_running().await {
+        tokio::select! {
+            _ = tokio::time::sleep(IDLE_CHECK) => {}
+            _ = RESTART_NOW.notified() => now = true,
         }
-        // Shown while the update is held, so that it never hides a newer release that takes over in place.
-        if hub.any_running().await {
-            hub.set_update(Some(ServerUpdate::Waiting));
-        }
-        hub.updating.store(false, Ordering::SeqCst);
-        while !now && hub.any_running().await {
-            tokio::select! {
-                _ = tokio::time::sleep(IDLE_CHECK) => {}
-                _ = RESTART_NOW.notified() => now = true,
-                // A newer release that takes over in place needn't wait for the agents.
-                _ = REPLACED.notified() => if installed_takes_over() == Some(true) { continue 'installed },
-            }
-        }
-        hold_update(&hub).await;
-        // A newer release that takes over in place may have come meanwhile, or agents started again.
-        if installed_takes_over() == Some(true) || !now && hub.any_running().await {
-            hub.updating.store(false, Ordering::SeqCst);
-            continue;
-        }
-        break;
+    }
+    while hub.updating.swap(true, Ordering::SeqCst) {
+        tokio::time::sleep(IDLE_CHECK).await;
     }
     hub.set_update(Some(ServerUpdate::Restarting));
     hub.close(now).await;

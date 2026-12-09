@@ -208,9 +208,8 @@ impl RenderOnce for AppUpdateRow {
 }
 
 /// What stands at the end of a server's line: the offer to update it, the update as it goes, or
-/// `otherwise`. A server whose update stops nothing just updates; one whose update restarts it,
-/// while agents work there, restarts once they have finished, or at once with their threads going
-/// on after.
+/// `otherwise`. While agents work there, the server restarts once they have finished, or at once
+/// with their threads going on after.
 #[derive(IntoElement)]
 pub struct ServerUpdateStatus {
     store: Entity<Store>,
@@ -287,16 +286,16 @@ impl ServerUpdateStatus {
 }
 
 /// How a server's update goes, under its uptime in its dropdown, and whether a spinner goes with it.
-pub fn update_note(server: &Server, update: &ServerUpdate) -> (String, bool) {
+pub fn update_note(update: &ServerUpdate) -> (String, bool) {
     if update.waiting && !update.restarting {
         return ("Update installed, restarts once agents finish.".into(), false);
     }
-    (progress(server, update), true)
+    (progress(update), true)
 }
 
-fn progress(server: &Server, update: &ServerUpdate) -> String {
+fn progress(update: &ServerUpdate) -> String {
     if update.restarting {
-        return if server.updates_in_place { "Updating" } else { "Restarting" }.into();
+        return "Restarting".into();
     }
     match update.fraction {
         Some(fraction) => format!("Updating {}%", (fraction * 100.) as u32),
@@ -349,7 +348,7 @@ impl RenderOnce for ServerUpdateStatus {
                 .pl(px(margin.left))
                 .pr(px(margin.right))
                 .text_color(c.muted_foreground)
-                .child(div().text_size(TextSize::Xs).font_features(tabular_numbers()).child(progress(server, &update)))
+                .child(div().text_size(TextSize::Xs).font_features(tabular_numbers()).child(progress(&update)))
                 .child(Spinner::new(self.size.symbol()).render(cx))
                 .into_any_element();
         }
@@ -394,7 +393,7 @@ impl RenderOnce for ServerUpdateStatus {
                 .on_click(move |_, _, cx| store.update(cx, |store, cx| store.updater.update(cx)))
                 .into_any_element();
         }
-        if !store.offers_update(server) {
+        if !store.is_outdated(server) {
             let otherwise = self.otherwise.unwrap_or_else(|| div().into_any_element());
             if margin == Edges::default() {
                 return otherwise;
@@ -402,7 +401,7 @@ impl RenderOnce for ServerUpdateStatus {
             return div().flex().pl(px(margin.left)).pr(px(margin.right)).child(otherwise).into_any_element();
         }
         let version = store.updater.latest.clone().unwrap_or_default();
-        if store.asks_when_to_update(server) {
+        if store.is_busy(server) && server.can_choose_restart() {
             let (later, now) = (self.update(RestartWhen::Idle), self.update(RestartWhen::Now));
             let later = std::rc::Rc::new(later);
             let now = std::rc::Rc::new(now);
@@ -425,9 +424,7 @@ impl RenderOnce for ServerUpdateStatus {
             })
             .into_any_element();
         }
-        let help = if server.updates_in_place {
-            format!("Install version {version} on {}. Its agents keep working.", server.short_name)
-        } else if server.can_choose_restart() {
+        let help = if server.can_choose_restart() {
             format!("Install version {version} on {}. It restarts once no agent works there.", server.short_name)
         } else {
             format!("Install version {version} on {}. It restarts, and no agent may be working.", server.short_name)

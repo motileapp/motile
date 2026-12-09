@@ -139,7 +139,7 @@ fn header(store: &Entity<Store>, server: &Server, cx: &App) -> Div {
     let c = colors(cx);
     let state = store.read(cx);
     let uptime = state.server_stats.of(&server.id).view().uptime.clone();
-    let note = state.server_update(server).map(|update| update_note(server, update)).map(|(text, spins)| {
+    let note = state.server_update(server).map(update_note).map(|(text, spins)| {
         div()
             .flex()
             .items_center()

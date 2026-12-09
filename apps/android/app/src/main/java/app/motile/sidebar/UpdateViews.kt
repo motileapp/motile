@@ -43,9 +43,8 @@ import app.motile.ui.Text
 
 /**
  * What stands at the end of a server's line: the offer to update it, the update as it goes, or
- * `otherwise`. A server whose update stops nothing just updates; one whose update restarts it,
- * while agents work there, restarts once they have finished, or at once with their threads going
- * on after.
+ * `otherwise`. While agents work there, the server restarts once they have finished, or at once
+ * with their threads going on after.
  */
 @Composable
 fun ServerUpdateStatus(
@@ -72,7 +71,7 @@ fun ServerUpdateStatus(
             }
         }
         update != null -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(progress(server, update), style = Theme.uiDigits(TextSize.Xs), color = muted)
+            Text(progress(update), style = Theme.uiDigits(TextSize.Xs), color = muted)
             Spinner(size.symbol, color = muted)
         }
         store.hasQueuedUpdate(server) -> ActionMenu("Queued", help = "${server.shortName} updates when it's back", variant = variant, size = size) {
@@ -81,15 +80,13 @@ fun ServerUpdateStatus(
         store.canQueueUpdate(server) -> ActionButton("Update", help = "Update ${server.shortName} when it's back", variant = variant, size = size) {
             store.queueUpdate(server)
         }
-        store.offersUpdate(server) && store.asksWhenToUpdate(server) -> ActionMenu("Update", variant = variant, size = size) {
+        store.isOutdated(server) && store.isBusy(server) && store.canChooseRestart(server) -> ActionMenu("Update", variant = variant, size = size) {
             item("Update when agents finish") { store.update(server, RestartWhen.Idle) }
             item("Update now and auto-resume agents") { store.update(server, RestartWhen.Now) }
         }
-        store.offersUpdate(server) -> {
+        store.isOutdated(server) -> {
             val version = store.updater.latest ?: ""
-            val help = if (server.updatesInPlace) {
-                "Install version $version on ${server.shortName}. Its agents keep working."
-            } else if (store.canChooseRestart(server)) {
+            val help = if (store.canChooseRestart(server)) {
                 "Install version $version on ${server.shortName}. It restarts once no agent works there."
             } else {
                 "Install version $version on ${server.shortName}. It restarts, and no agent may be working."
@@ -103,8 +100,8 @@ fun ServerUpdateStatus(
     }
 }
 
-internal fun progress(server: Server, update: ServerUpdate): String {
-    if (update.restarting) return if (server.updatesInPlace) "Updating" else "Restarting"
+internal fun progress(update: ServerUpdate): String {
+    if (update.restarting) return "Restarting"
     val fraction = update.fraction ?: return "Updating"
     return "Updating ${(fraction * 100).toInt()}%"
 }

@@ -77,10 +77,6 @@ pub struct Server {
     pub continue_settings: ContinueSettings,
     /// It installs each new release by itself; None for a server too old to.
     pub auto_update: Option<bool>,
-    /// Its update stops nothing, so there is nothing to wait for or to stop.
-    pub updates_in_place: bool,
-    /// Its last update by itself failed, so it is offered by hand again.
-    pub auto_update_failed: bool,
     /// The agents installed on the server, with their versions.
     pub agents: HashMap<Agent, String>,
     /// The agents' accounts, the default ones first.
@@ -163,8 +159,6 @@ impl From<ServerView> for Server {
             pull_request_settings: info.as_ref().map(|info| info.pull_request_settings).unwrap_or_default(),
             continue_settings: info.as_ref().map(|info| info.continue_settings).unwrap_or_default(),
             auto_update: info.as_ref().and_then(|info| info.auto_update),
-            updates_in_place: info.as_ref().is_some_and(|info| info.updates_in_place),
-            auto_update_failed: info.as_ref().is_some_and(|info| info.auto_update_failed),
             agents: info
                 .map(|info| info.agents.into_iter().filter_map(|agent| Some((agent.agent, agent.version?))).collect())
                 .unwrap_or_default(),

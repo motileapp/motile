@@ -377,7 +377,7 @@ impl Store {
     /// whenever the user looked for one.
     pub fn show_server_updates(&mut self, asked: bool) {
         let Some(latest) = self.updater.latest.clone() else { return };
-        if !self.servers.iter().any(|server| self.offers_update(server)) {
+        if !self.servers.iter().any(|server| self.is_outdated(server)) {
             return;
         }
         if !asked && self.prefs.string("sidebar.serversOpenedFor").as_deref() == Some(latest.as_str()) {
