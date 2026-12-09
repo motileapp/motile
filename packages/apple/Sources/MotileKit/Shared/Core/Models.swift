@@ -252,14 +252,40 @@ struct ComputerUseStatus: Equatable {
     let enabled: Bool
     /// What it needs before the agents can use it.
     let problem: String?
+    /// The button that opens the page the problem names, on the server.
+    let opens: OpenSettings?
 
     init(json: JSON) {
         enabled = json.bool("enabled")
         problem = json.optionalString("problem")
+        opens = json.object("opens").map(OpenSettings.init(json:))
     }
 }
 
-/// What the Screen tab of a server without a desktop shows, until computer use gives it a screen.
+/// A button that has a Mac server open a page of System Settings, for whoever is at it.
+struct OpenSettings: Equatable {
+    let pane: String
+    let label: String
+
+    init(json: JSON) {
+        pane = json.string("pane")
+        label = json.string("label")
+    }
+}
+
+/// What a Mac server says while its program lacks Full Disk Access.
+struct FullDiskAccessNotice: Equatable {
+    let message: String
+    let opens: OpenSettings
+
+    init?(json: JSON) {
+        guard let opens = json.object("opens") else { return nil }
+        message = json.string("message")
+        self.opens = OpenSettings(json: opens)
+    }
+}
+
+/// What the Screen tab shows in place of the picture: what the server's screen still needs.
 struct ScreenSetup: Equatable {
     let message: String
     /// What to run on the server, to copy.
@@ -268,12 +294,15 @@ struct ScreenSetup: Equatable {
     let turnsOn: Bool
     /// Its screen is on its way.
     let starting: Bool
+    /// The button that opens the page the message names, on the server.
+    let opens: OpenSettings?
 
     init(json: JSON) {
         message = json.string("message")
         command = json.optionalString("command")
         turnsOn = json.bool("turns_on")
         starting = json.bool("starting")
+        opens = json.object("opens").map(OpenSettings.init(json:))
     }
 }
 
@@ -281,8 +310,8 @@ struct ScreenSetup: Equatable {
 enum ScreenAvailability: Equatable {
     /// `lockScreen` when a Mac's lock screen can be shown and unlocked too.
     case ready(lockScreen: Bool)
-    /// The macOS permissions its program still needs.
-    case needsPermissions(accessibility: Bool, screenRecording: Bool)
+    /// The macOS permissions its program still needs, which its `ScreenSetup` names.
+    case needsPermissions
     case unavailable(String)
 
     init(json: JSON) {
@@ -291,7 +320,7 @@ enum ScreenAvailability: Equatable {
         case "ready":
             self = .ready(lockScreen: state.bool("lock_screen"))
         case "needs_permissions":
-            self = .needsPermissions(accessibility: state.bool("accessibility"), screenRecording: state.bool("screen_recording"))
+            self = .needsPermissions
         case "unavailable":
             self = .unavailable(state.string("message"))
         default:
@@ -415,8 +444,10 @@ struct Server: Equatable, Identifiable {
     let computerUse: ComputerUseStatus?
     /// Nil for a server that can't show its screen.
     let screen: ScreenAvailability?
-    /// What its Screen tab shows while it has no desktop and computer use gives it no screen yet.
+    /// What its Screen tab shows in place of the picture: what its screen still needs.
     let screenSetup: ScreenSetup?
+    /// Nil unless it is a Mac whose program lacks Full Disk Access.
+    let fullDiskAccess: FullDiskAccessNotice?
     /// It keeps terminals for its threads.
     let terminals: Bool
     /// Since when the client has lost its connection to it, in seconds since 1970.
@@ -444,6 +475,7 @@ struct Server: Equatable, Identifiable {
         sync = json.object("sync").map(ServerSync.init(json:))
         computerUse = json.object("computer_use").map(ComputerUseStatus.init(json:))
         screenSetup = json.object("screen_setup").map(ScreenSetup.init(json:))
+        fullDiskAccess = json.object("full_disk_access").flatMap(FullDiskAccessNotice.init(json:))
         offlineSince = json.optionalDouble("offline_since")
         let info = json.object("info")
         known = info != nil

@@ -892,6 +892,7 @@ impl Hub {
             update: *self.update.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
             backup: self.backup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
             computer_use: Some(self.computer_use.info()),
+            full_disk_access: self.computer_use.full_disk_access(),
             auto_update: Some(self.auto_updates()),
             screen: self.screen.info(),
             terminals: true,
@@ -1283,12 +1284,20 @@ impl Hub {
     pub fn keep_computer_use_running(self: &Arc<Self>) {
         self.computer_use.keep_running();
         let mut changes = self.computer_use.changes();
+        let mut full_disk_access = self.computer_use.full_disk_access_changes();
         let hub = Arc::downgrade(self);
         tokio::spawn(async move {
             while changes.changed().await.is_ok() {
                 let Some(hub) = hub.upgrade() else { return };
                 hub.announce_server();
                 hub.send_mcp_setups().await;
+            }
+        });
+        let hub = Arc::downgrade(self);
+        tokio::spawn(async move {
+            while full_disk_access.changed().await.is_ok() {
+                let Some(hub) = hub.upgrade() else { return };
+                hub.announce_server();
             }
         });
     }

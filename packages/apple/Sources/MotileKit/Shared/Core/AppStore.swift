@@ -2125,6 +2125,13 @@ final class AppStore {
         }
     }
 
+    /// Has the server open the page of System Settings that `opens` names, for whoever is at it.
+    func openPrivacySettings(_ opens: OpenSettings, on server: Server) {
+        core.send("open_privacy_settings", ["server_id": server.id, "pane": opens.pane]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
     func setAllServers(_ settings: AllServers) {
         let json: JSON = [
             "continue_after_limits": settings.continueAfterLimits,

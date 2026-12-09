@@ -64,9 +64,14 @@ enum CliCommand {
     Logs,
     /// Stops and removes the service.
     Uninstall,
-    /// Prints the macOS permissions computer use needs, which are the server's when it runs this.
+    /// Prints the macOS permissions the server's program has, which are the server's when it runs
+    /// this.
     #[command(hide = true)]
-    ComputerUsePermissions,
+    ComputerUsePermissions {
+        /// Has macOS prompt for this permission first, when it lacks it.
+        #[arg(long)]
+        ask: Option<String>,
+    },
 }
 
 #[tokio::main]
@@ -94,9 +99,12 @@ async fn main() -> anyhow::Result<()> {
         CliCommand::Status => status(&DataDir::new(cli.data_dir)?).await,
         CliCommand::Logs => service::logs(),
         CliCommand::Uninstall => service::uninstall(),
-        CliCommand::ComputerUsePermissions => {
+        CliCommand::ComputerUsePermissions { ask } => {
             #[cfg(target_os = "macos")]
-            motile_server::computer_use::macos::print();
+            motile_server::computer_use::macos::print(
+                ask.as_deref().and_then(motile_protocol::wire::PrivacyPane::named),
+            );
+            let _ = ask;
             Ok(())
         }
     }

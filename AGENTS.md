@@ -464,7 +464,9 @@ Ricrac (`MOTILE_DEV_LINEAR=real` or `MOTILE_DEV_RICRAC=real` after a `--stop` us
 the fake agent for Antigravity (`MOTILE_DEV_ANTIGRAVITY=real` the real `agy`, signed in to `~/.gemini`),
 a moving picture for the server's screen in `build/dev/screen`, which locks while a `locked` file is
 there, is the agents' empty screen while an `empty` file is, and writes the input it gets to
-`input.jsonl` (`MOTILE_DEV_SCREEN=real` shows the Mac's own),
+`input.jsonl` (`MOTILE_DEV_SCREEN=real` shows the Mac's own), the macOS permissions in
+`build/dev/permissions.json`, as `{"accessibility": false, "screen_recording": true,
+"full_disk_access": false}`, all granted without it,
 and `scripts/fake-upstream` for Anthropic, OpenAI and two MCP servers behind the dev gateway. Each
 refuses a code or key with "wrong" in it.
 

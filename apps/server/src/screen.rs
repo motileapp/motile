@@ -219,7 +219,11 @@ impl Screen {
 
     /// Checks now and then whether the screen can be shown.
     pub fn keep_checking(self: &Arc<Self>) {
-        if self.stand_in.is_some() {
+        #[cfg(target_os = "macos")]
+        let permissions_stand_in = crate::computer_use::macos::stands_in();
+        #[cfg(not(target_os = "macos"))]
+        let permissions_stand_in = false;
+        if self.stand_in.is_some() && !permissions_stand_in {
             return;
         }
         let screen = Arc::downgrade(self);

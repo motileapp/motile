@@ -594,6 +594,11 @@ pub enum Command {
         server_id: String,
         enabled: bool,
     },
+    /// Has a Mac server open a page of System Settings → Privacy & Security, for whoever is at it.
+    OpenPrivacySettings {
+        server_id: String,
+        pane: motile_protocol::wire::PrivacyPane,
+    },
     /// Has the server install each new release by itself, once no agent works there.
     SetAutoUpdate {
         server_id: String,
@@ -1291,8 +1296,10 @@ pub struct ServerView {
     pub sync: Option<SyncView>,
     /// None for a server that can't give its agents its screen.
     pub computer_use: Option<crate::computer_use::ComputerUseView>,
-    /// What the Screen tab shows of a server without a desktop, until computer use gives it one.
+    /// What the Screen tab shows in place of the picture: what the server's screen still needs.
     pub screen_setup: Option<crate::computer_use::ScreenSetupView>,
+    /// What a Mac server says while its program lacks Full Disk Access.
+    pub full_disk_access: Option<crate::computer_use::FullDiskAccessView>,
 }
 
 /// The account's S3 bucket, which every server backs up to and syncs through.

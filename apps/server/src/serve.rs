@@ -432,6 +432,9 @@ impl Server {
                 hub.set_continue_settings(after_limits, after_restarts).map(|_| Message::Ok)
             }
             Request::SetComputerUse { enabled } => hub.set_computer_use(enabled).map(|_| Message::Ok),
+            Request::OpenPrivacySettings { pane } => {
+                crate::computer_use::open_privacy_settings(pane).await.map(|_| Message::Ok)
+            }
             Request::SetAutoUpdate { enabled } => hub.set_auto_update(enabled).map(|_| Message::Ok),
             Request::ReleaseFound => {
                 hub.release_found();

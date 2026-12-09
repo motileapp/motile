@@ -366,6 +366,11 @@ struct SettingsPage: View {
                         }
                     }
                     .disabled(all)
+                    if let opens = server.computerUse?.opens {
+                        Button { store.openPrivacySettings(opens, on: server) } label: {
+                            SettingsActionLabel(opens.label, symbol: .settings)
+                        }
+                    }
                 }
             } header: {
                 Text("Computer use")
@@ -374,6 +379,25 @@ struct SettingsPage: View {
                     .foregroundStyle(Color.themeMutedForeground)
             }
             .id("computer-use")
+        }
+        let lackingFullDiskAccess = store.servers.filter { $0.state == .connected && $0.fullDiskAccess != nil }
+        if !lackingFullDiskAccess.isEmpty {
+            Section("Full Disk Access") {
+                ForEach(lackingFullDiskAccess) { server in
+                    if let notice = server.fullDiskAccess {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(server.name)
+                            Text(notice.message)
+                                .font(.footnote)
+                                .foregroundStyle(Color.themeMutedForeground)
+                        }
+                        Button { store.openPrivacySettings(notice.opens, on: server) } label: {
+                            SettingsActionLabel(notice.opens.label, symbol: .settings)
+                        }
+                    }
+                }
+            }
+            .id("full-disk-access")
         }
         if !store.removedServers.isEmpty {
             Section("Unlinked") {

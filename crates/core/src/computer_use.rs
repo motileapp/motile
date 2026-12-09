@@ -1,8 +1,8 @@
-//! What the settings say of a server's computer use, and what the Screen tab of a Linux server
-//! without a desktop says it takes to give it a screen.
+//! What the settings say of a server's computer use and of the macOS permissions its program
+//! lacks, and what the Screen tab of a server says it takes to show its screen.
 
 use motile_protocol::screen::{ScreenInfo, ScreenState};
-use motile_protocol::wire::{ComputerUse, ComputerUseState};
+use motile_protocol::wire::{ComputerUse, ComputerUseState, FullDiskAccess, PrivacyPane};
 use serde::Serialize;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -10,19 +10,32 @@ pub struct ComputerUseView {
     pub enabled: bool,
     /// What it needs before the agents can use it, to show under the server's name.
     pub problem: Option<String>,
+    /// The button that opens the page the problem names, on the server.
+    pub opens: Option<OpenSettings>,
+}
+
+/// A button that has a Mac server open a page of System Settings, for whoever is at it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct OpenSettings {
+    pub pane: PrivacyPane,
+    pub label: String,
+}
+
+impl OpenSettings {
+    fn new(pane: PrivacyPane, server_name: &str) -> Self {
+        Self { pane, label: format!("Open on {server_name}") }
+    }
 }
 
 /// None for a server that can't give its agents its screen.
 pub fn view(computer_use: Option<&ComputerUse>, server_name: &str) -> Option<ComputerUseView> {
     let computer_use = computer_use?;
+    let mut opens = None;
     let problem = match &computer_use.state {
-        ComputerUseState::NeedsPermissions { accessibility, screen_recording } => {
-            let needed = match (accessibility, screen_recording) {
-                (true, true) => "Accessibility and Screen Recording",
-                (true, false) => "Accessibility",
-                _ => "Screen Recording",
-            };
-            Some(format!("Allow motile under {needed} in System Settings → Privacy & Security on {server_name}"))
+        &ComputerUseState::NeedsPermissions { accessibility, screen_recording, macos } => {
+            opens = first_pane(accessibility, screen_recording, macos).map(|pane| OpenSettings::new(pane, server_name));
+            let needed = needed(accessibility, screen_recording, macos);
+            Some(format!("Allow motile in {needed}"))
         }
         ComputerUseState::NeedsPackages { packages, command } => Some(match command {
             Some(command) => format!("{server_name} needs {} for a screen of its own: {command}", listed(packages)),
@@ -31,10 +44,50 @@ pub fn view(computer_use: Option<&ComputerUse>, server_name: &str) -> Option<Com
         ComputerUseState::Failed { message } => Some(message.clone()),
         _ => None,
     };
-    Some(ComputerUseView { enabled: computer_use.enabled, problem })
+    Some(ComputerUseView { enabled: computer_use.enabled, problem, opens })
 }
 
-/// What the Screen tab of a server without a desktop shows in place of the picture.
+/// What a Mac server says while its program lacks Full Disk Access, which macOS can't prompt for.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct FullDiskAccessView {
+    pub message: String,
+    pub opens: OpenSettings,
+}
+
+/// None unless the server is a Mac whose program lacks it.
+pub fn full_disk_access(access: Option<&FullDiskAccess>, server_name: &str) -> Option<FullDiskAccessView> {
+    let access = access.filter(|access| !access.granted)?;
+    let program = &access.program;
+    Some(FullDiskAccessView {
+        message: format!("For Mail and other apps' data. Click +, press ⌘⇧G and add {program}."),
+        opens: OpenSettings::new(PrivacyPane::FullDiskAccess, server_name),
+    })
+}
+
+/// The pages a Mac lacks, as its macOS names them: Accessibility became Device Control and Data
+/// Access in macOS 27.
+fn needed(accessibility: bool, screen_recording: bool, macos: u32) -> String {
+    let control = if macos >= 27 { "Device Control and Data Access" } else { "Accessibility" };
+    match (accessibility, screen_recording) {
+        (true, true) => format!("{control} and Screen Recording"),
+        (true, false) => control.to_string(),
+        _ => "Screen Recording".to_string(),
+    }
+}
+
+/// The page to open first, on a server that can open it.
+fn first_pane(accessibility: bool, screen_recording: bool, macos: u32) -> Option<PrivacyPane> {
+    if macos == 0 {
+        return None;
+    }
+    match (accessibility, screen_recording) {
+        (true, _) => Some(PrivacyPane::Accessibility),
+        (false, true) => Some(PrivacyPane::ScreenRecording),
+        (false, false) => None,
+    }
+}
+
+/// What the Screen tab shows in place of the picture.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct ScreenSetupView {
     pub message: String,
@@ -44,18 +97,32 @@ pub struct ScreenSetupView {
     pub turns_on: bool,
     /// Its screen is on its way: a spinner shows.
     pub starting: bool,
+    /// The button that opens the page the message names, on the server.
+    pub opens: Option<OpenSettings>,
 }
 
-/// None unless the server has no desktop, so its screen is the one computer use gives its agents.
+/// None unless the server lacks the macOS permissions its screen needs, or has no desktop, so its
+/// screen is the one computer use gives its agents.
 pub fn screen_setup(
     screen: Option<&ScreenInfo>,
     computer_use: Option<&ComputerUse>,
     name: &str,
 ) -> Option<ScreenSetupView> {
-    let Some(ScreenState::Unavailable { message, no_desktop: true }) = screen.map(|screen| &screen.state) else {
-        return None;
+    let shown =
+        |message: String| ScreenSetupView { message, command: None, turns_on: false, starting: false, opens: None };
+    let message = match screen.map(|screen| &screen.state) {
+        Some(&ScreenState::NeedsPermissions { accessibility, screen_recording, macos }) => {
+            return Some(ScreenSetupView {
+                opens: first_pane(accessibility, screen_recording, macos).map(|pane| OpenSettings::new(pane, name)),
+                ..shown(format!(
+                    "Allow motile in {} to see {name}'s screen.",
+                    needed(accessibility, screen_recording, macos)
+                ))
+            });
+        }
+        Some(ScreenState::Unavailable { message, no_desktop: true }) => message,
+        _ => return None,
     };
-    let shown = |message: String| ScreenSetupView { message, command: None, turns_on: false, starting: false };
     let Some(computer_use) = computer_use.filter(|computer_use| computer_use.enabled) else {
         return Some(ScreenSetupView {
             turns_on: true,
@@ -101,15 +168,46 @@ mod tests {
         view(Some(&ComputerUse { enabled: true, state }), "ymini").unwrap().problem
     }
 
+    fn lacking(accessibility: bool, screen_recording: bool, macos: u32) -> ComputerUseView {
+        let state = ComputerUseState::NeedsPermissions { accessibility, screen_recording, macos };
+        view(Some(&ComputerUse { enabled: true, state }), "ymini").unwrap()
+    }
+
     #[test]
-    fn a_server_that_lacks_permissions_says_which_to_grant_where() {
-        let both = ComputerUseState::NeedsPermissions { accessibility: true, screen_recording: true };
-        assert_eq!(
-            problem(both).unwrap(),
-            "Allow motile under Accessibility and Screen Recording in System Settings → Privacy & Security on ymini"
-        );
-        let one = ComputerUseState::NeedsPermissions { accessibility: false, screen_recording: true };
-        assert!(problem(one).unwrap().starts_with("Allow motile under Screen Recording in"));
+    fn a_server_that_lacks_permissions_says_which_to_grant_where_its_macos_puts_them() {
+        let both = lacking(true, true, 27);
+        assert_eq!(both.problem.unwrap(), "Allow motile in Device Control and Data Access and Screen Recording");
+        assert_eq!(both.opens, Some(OpenSettings { pane: PrivacyPane::Accessibility, label: "Open on ymini".into() }));
+        let before = lacking(true, false, 26);
+        assert_eq!(before.problem.unwrap(), "Allow motile in Accessibility");
+        let one = lacking(false, true, 27);
+        assert_eq!(one.problem.unwrap(), "Allow motile in Screen Recording");
+        assert_eq!(one.opens.unwrap().pane, PrivacyPane::ScreenRecording);
+        let old_server = lacking(true, true, 0);
+        assert_eq!(old_server.problem.unwrap(), "Allow motile in Accessibility and Screen Recording");
+        assert_eq!(old_server.opens, None, "it can't open the page");
+    }
+
+    #[test]
+    fn a_server_without_full_disk_access_says_what_to_add() {
+        let lacking = FullDiskAccess { granted: false, program: "~/.local/bin/motile".into() };
+        let view = full_disk_access(Some(&lacking), "ymini").unwrap();
+        assert_eq!(view.message, "For Mail and other apps' data. Click +, press ⌘⇧G and add ~/.local/bin/motile.");
+        assert_eq!(view.opens.pane, PrivacyPane::FullDiskAccess);
+        let granted = FullDiskAccess { granted: true, ..lacking };
+        assert_eq!(full_disk_access(Some(&granted), "ymini"), None);
+        assert_eq!(full_disk_access(None, "vibe"), None);
+    }
+
+    #[test]
+    fn a_screen_that_lacks_permissions_says_which_and_opens_the_page() {
+        let screen = ScreenInfo {
+            state: ScreenState::NeedsPermissions { accessibility: false, screen_recording: true, macos: 27 },
+        };
+        let setup = screen_setup(Some(&screen), None, "ymini").unwrap();
+        assert_eq!(setup.message, "Allow motile in Screen Recording to see ymini's screen.");
+        assert_eq!(setup.opens.unwrap().pane, PrivacyPane::ScreenRecording);
+        assert!(!setup.turns_on && !setup.starting);
     }
 
     fn no_desktop() -> ScreenInfo {
