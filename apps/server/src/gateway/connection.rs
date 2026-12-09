@@ -52,6 +52,10 @@ const BREAKS_AT_MOST: u32 = 3;
 /// How long a request that started coming may stop coming once the listener fences, before it is
 /// handed over as far as it came.
 const PARTIAL_PARKS_AFTER: Duration = Duration::from_secs(2);
+/// How long a WebSocket that closed gives its Close to reach the gateway before it is abandoned.
+const ABANDONS_CLOSED_AFTER: Duration = Duration::from_secs(5);
+/// How long one try to abandon a stream waits for the gateway.
+const ABANDON_TRIED_WITHIN: Duration = Duration::from_secs(10);
 
 /// A connection the listener hands over, or takes up again.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -283,12 +287,15 @@ impl Connection {
     /// Reads the next request, writing what is left of the last answer meanwhile.
     async fn read_request(&mut self) -> Next {
         let mut came = Instant::now();
+        let mut fenced_at: Option<Instant> = None;
         loop {
-            // Between two requests, or once a request stopped coming: one that comes goes on, so
-            // that what is handed over stays small.
+            // Between two requests, or once a request stopped coming or took too long: one that
+            // comes goes on, so that what is handed over stays small.
             let fenced = self.stage() != Stage::Open;
+            fenced_at = if fenced { Some(fenced_at.unwrap_or_else(Instant::now)) } else { None };
+            let parks_at = came.min(fenced_at.unwrap_or(came)) + PARTIAL_PARKS_AFTER;
             let partial = !self.read.is_empty();
-            if fenced && (!partial || came.elapsed() >= PARTIAL_PARKS_AFTER) {
+            if fenced && (!partial || Instant::now() >= parks_at) {
                 return Next::Park(None);
             }
             self.set_status(if partial { Status::Settling } else { Status::Reading });
@@ -323,7 +330,7 @@ impl Connection {
                     Ok(0) | Err(_) => return Next::Close,
                     Ok(written) => drop(self.unwritten.drain(..written)),
                 },
-                () = tokio::time::sleep_until(came + PARTIAL_PARKS_AFTER), if fenced && partial => {}
+                () = tokio::time::sleep_until(parks_at), if fenced && partial => {}
                 _ = self.stage.changed() => {}
             }
         }
@@ -528,14 +535,22 @@ impl Connection {
     /// Tells the gateway the server gave up on `stream`, so that its request stops even while
     /// carried or just taken up, then goes on with `next`.
     fn abandon(&self, stream: Option<String>, next: Next) -> Next {
+        self.abandon_after(Duration::ZERO, stream, next)
+    }
+
+    fn abandon_after(&self, wait: Duration, stream: Option<String>, next: Next) -> Next {
         let Some(stream) = stream else { return next };
         let way = self.listener.way.clone();
         tokio::spawn(async move {
+            tokio::time::sleep(wait).await;
             let asked = GatewayRequest::Abandon { stream };
             let told = retrying(|| async {
-                let (mut send, mut recv) = way.tunnel.open(&asked).await?;
-                send.finish()?;
-                match read_head(&mut recv).await? {
+                let tried = tokio::time::timeout(ABANDON_TRIED_WITHIN, async {
+                    let (mut send, mut recv) = way.tunnel.open(&asked).await?;
+                    send.finish()?;
+                    read_head(&mut recv).await
+                });
+                match tried.await.context("Your gateway didn't answer in time.")?? {
                     GatewayReply::Ok => Ok(()),
                     GatewayReply::Error { message } => Err(Refused(message).into()),
                     other => Err(Refused(format!("Your gateway answered {other:?}.")).into()),
@@ -618,7 +633,7 @@ impl Connection {
                 return self.socket_broke_off(socket, error);
             }
             if socket.closing {
-                return self.abandon(socket.stream, Next::Finish);
+                return self.abandon_after(ABANDONS_CLOSED_AFTER, socket.stream, Next::Finish);
             }
             if socket.stream.is_some() && carry_again.is_none() && self.stage() == Stage::Pausing {
                 match self.pause(socket.stream.clone().unwrap_or_default()).await {

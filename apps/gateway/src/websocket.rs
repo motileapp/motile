@@ -70,6 +70,8 @@ pub async fn serve(
     let mut turn: Option<Turn> = None;
     loop {
         tokio::select! {
+            biased;
+            () = socket.unwanted() => break,
             message = from_codex.recv() => {
                 let Some(message) = message else { break };
                 let message = match message {
@@ -126,7 +128,6 @@ pub async fn serve(
                     break;
                 }
             }
-            () = socket.unwanted() => break,
         }
     }
     socket.close(1011, "The gateway's WebSocket ended.");
