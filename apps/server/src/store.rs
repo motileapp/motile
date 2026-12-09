@@ -55,6 +55,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     // Its tables went with updating in place; kept so that the servers that made them count the same.
     include_str!("../migrations/0039_requests_and_runs.sql"),
     include_str!("../migrations/0040_agent_calls.sql"),
+    include_str!("../migrations/0041_remote_agents_root.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -1280,6 +1281,50 @@ mod tests {
                 ("grandchild".into(), by("child")),
                 ("made".into(), by("agent")),
                 ("users".into(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_thread_an_agent_of_another_server_started_becomes_a_root_thread() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("motile.db");
+        {
+            let connection = Connection::open(&path).unwrap();
+            for (index, migration) in MIGRATIONS.iter().take(39).enumerate() {
+                connection.execute_batch(&format!("{migration} PRAGMA user_version = {};", index + 1)).unwrap();
+            }
+            let thread = |id: &str, parent: Option<&str>, server: Option<&str>| {
+                connection
+                    .execute(
+                        "INSERT INTO threads (id, title, title_source, project_id, cwd, agent, access, created_at,
+                                              updated_at, agent_account, parent_thread, parent_server, started_by,
+                                              started_on)
+                         VALUES (?1, 'Title', 'user', 'p', '/tmp', 'claude', 'full', 0, 0, 'claude', ?2, ?3, ?2, ?3)",
+                        params![id, parent, server],
+                    )
+                    .unwrap();
+            };
+            thread("remote", Some("lead"), Some("studio"));
+            thread("local", Some("remote"), None);
+        }
+        let store = Store::open(&path).unwrap();
+        let mut threads: Vec<_> = store
+            .load_threads()
+            .unwrap()
+            .into_iter()
+            .map(|stored| {
+                let parent = stored.thread.parent.map(|parent| parent.thread_id);
+                (stored.thread.id, parent, stored.started_by, stored.started_on)
+            })
+            .collect();
+        threads.sort();
+        let some = |text: &str| Some(text.to_string());
+        assert_eq!(
+            threads,
+            [
+                ("local".into(), some("remote"), some("remote"), None),
+                ("remote".into(), None, some("lead"), some("studio")),
             ]
         );
     }

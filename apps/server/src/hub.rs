@@ -311,6 +311,16 @@ impl Slot {
         Self { live: Arc::new(Mutex::new(live)), parent, started_by, started_on, announced }
     }
 
+    /// The thread whose agent hears of this one: its parent, or the thread of another server whose
+    /// agent started it, which is a root thread here.
+    fn reports_to(&self) -> Option<ThreadParent> {
+        if let Some(parent) = &self.parent {
+            return Some(parent.clone());
+        }
+        let server = self.started_on.clone()?;
+        Some(ThreadParent { thread_id: self.started_by.clone()?, server: Some(server), tool_id: None, side: false })
+    }
+
     fn announced(&self) -> std::sync::MutexGuard<'_, Thread> {
         self.announced.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -4642,11 +4652,12 @@ impl Hub {
     }
 
     fn announce(&self, thread: &Thread) {
-        if let Some(slot) = self.slot(&thread.id) {
+        let slot = self.slot(&thread.id);
+        if let Some(slot) = &slot {
             *slot.announced() = thread.clone();
         }
         self.send_list(Message::ThreadUpsert { thread: thread.clone() });
-        if thread.started_from().is_some() {
+        if thread.started_from().is_some() || slot.is_some_and(|slot| slot.started_on.is_some()) {
             let _ = self.children_changed.send(thread.id.clone());
         }
     }

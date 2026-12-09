@@ -1102,8 +1102,6 @@ struct ThreadInfo: Equatable, Identifiable {
     let children: ThreadChildren?
     /// The terminals its server keeps for it, in the order they were opened.
     let terminals: [String]
-    /// The server its parent is on, when its agent was started there over a link.
-    let parentServerID: String?
     /// Where it went on on another server, or else came from.
     let moved: MovedThread?
     /// It went on on another server and is kept here to read: it has no composer.
@@ -1152,7 +1150,6 @@ struct ThreadInfo: Equatable, Identifiable {
         isSideChat = json.object("parent")?.bool("side") ?? false
         children = json.object("children").map(ThreadChildren.init(json:))
         terminals = json.strings("terminals")
-        parentServerID = json.object("parent")?.optionalString("server")
         moved = json.object("moved").map(MovedThread.init(json:))
         readOnly = json.bool("read_only")
         outOfReach = json.bool("out_of_reach")
@@ -1161,9 +1158,8 @@ struct ThreadInfo: Equatable, Identifiable {
 
     var isArchived: Bool { archivedAt != nil }
 
-    /// The sidebar lists it: no agent of this server started it, and it isn't a side chat. One an
-    /// agent of another server started is listed on its own server.
-    var inSidebar: Bool { parentID == nil || (parentServerID != nil && !isSideChat) }
+    /// The sidebar lists it: no agent started it, on this server or another, and it isn't a side chat.
+    var inSidebar: Bool { parentID == nil }
 
     /// The agent's process is still there, working or monitoring.
     var busy: Bool { running || monitoring }
@@ -1198,6 +1194,33 @@ struct ThreadInfo: Equatable, Identifiable {
 
     static func listed(_ one: ThreadInfo, before other: ThreadInfo) -> Bool {
         (one.listedAt, one.id) > (other.listedAt, other.id)
+    }
+
+    /// Moves a thread in the sidebar's lists only when its place there changed. One that isn't
+    /// `inSidebar`, as a thread that gains a parent, leaves them.
+    static func relist(
+        from before: ThreadInfo?,
+        to thread: ThreadInfo?,
+        in change: (ThreadSection, (inout [ThreadInfo]) -> Void) -> Void
+    ) {
+        let before = before.flatMap { $0.inSidebar ? $0 : nil }
+        let thread = thread.flatMap { $0.inSidebar ? $0 : nil }
+        if let before, let thread, before.section == thread.section, before.listedAt == thread.listedAt {
+            change(thread.section) { list in
+                guard let index = list.index(of: before) else { return }
+                list[index] = thread
+            }
+            return
+        }
+        if let before {
+            change(before.section) { list in
+                guard let index = list.index(of: before) else { return }
+                list.remove(at: index)
+            }
+        }
+        if let thread {
+            change(thread.section) { $0.insert(thread, at: $0.place(of: thread)) }
+        }
     }
 }
 

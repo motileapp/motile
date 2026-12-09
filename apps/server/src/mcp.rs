@@ -308,7 +308,8 @@ impl Tools {
     /// Without `wait` this returns at once, and you are told when the agent finishes or asks
     /// something: end your turn then instead of checking on it. With `wait` it returns when the
     /// agent finishes, asks a question, or `timeout_seconds` pass, which never stops the agent.
-    /// With `server` it starts there, in `project` or the project with your repository.
+    /// With `server` it starts there, in `project` or the project with your repository, as a thread
+    /// of its own that the user's sidebar lists, not one under yours; you are still told how it does.
     #[tool(name = "start_agent", annotations(title = "Start an agent"))]
     async fn start_agent(
         &self,

@@ -7342,8 +7342,7 @@ async fn a_server_calls_another_only_along_a_link_and_with_no_more_access_than_i
     assert_eq!(result["status"], "finished", "{result}");
     let child = workshop.hub.thread(result["id"].as_str().unwrap()).await.unwrap();
     assert_eq!(child.access, AgentAccess::AcceptEdits, "it has the caller's access");
-    let parent = child.parent.as_ref().unwrap();
-    assert_eq!((parent.thread_id.as_str(), parent.server.as_deref()), ("lead", Some(studio.key().as_str())));
+    assert!(child.parent.is_none(), "an agent of another server starts a root thread");
     let senders = finished_transcript(&workshop.connect().await, &child.id).await;
     let lead = Actor::Agent {
         thread_id: "lead".into(),

@@ -253,6 +253,39 @@ class ModelsTest {
         assertEquals("p", child.parentID)
     }
 
+    private fun startedThere(id: String, position: Double) = ThreadInfo(
+        json(
+            "id" to id, "server_id" to "s", "agent" to "claude", "created_at" to 1.0, "position" to position, "section" to "active",
+            "parent" to mapOf("thread_id" to "p", "server" to "ymini2"),
+        ),
+    )
+
+    private fun relisted(lists: MutableMap<ThreadSection, MutableList<ThreadInfo>>, before: ThreadInfo?, after: ThreadInfo?) =
+        relist(before, after) { section, change -> change(lists.getOrPut(section) { mutableListOf() }) }
+
+    @Test
+    fun aThreadAnAgentOfAnotherServerStartedIsNotInTheSidebar() {
+        assertTrue(thread("mine", 1.0).inSidebar)
+        assertFalse(startedThere("there", 1.0).inSidebar)
+    }
+
+    @Test
+    fun aListedThreadThatGainsAParentLeavesTheList() {
+        val (first, second) = thread("first", 2.0) to thread("second", 1.0)
+        val lists = mutableMapOf(ThreadSection.Active to mutableListOf(first, second))
+        relisted(lists, second, startedThere("second", 1.0))
+        assertEquals(listOf("first"), lists[ThreadSection.Active]?.map { it.id })
+    }
+
+    @Test
+    fun aThreadThatArrivesWithAParentIsNeverListed() {
+        val lists = mutableMapOf<ThreadSection, MutableList<ThreadInfo>>()
+        val started = startedThere("there", 1.0)
+        relisted(lists, null, started)
+        relisted(lists, started, null)
+        assertTrue(lists[ThreadSection.Active].orEmpty().isEmpty())
+    }
+
     @Test
     fun aSideChatIsItsParentsAndKeepsItWorkingWithoutBeingOneOfItsAgents() {
         val sideChat = ThreadInfo(json("id" to "s", "server_id" to "s", "agent" to "claude", "parent" to mapOf("thread_id" to "p", "side" to true)))
