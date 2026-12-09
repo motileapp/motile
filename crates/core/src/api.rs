@@ -301,8 +301,8 @@ pub enum Command {
     CancelUpload {
         key: String,
     },
-    /// Has the server install the latest release and restart: `when` its agents work, once they
-    /// have finished or at once. `server_update` events say how far the download is, and that the
+    /// Has the server install the latest release and start it: in place, or, where that would stop
+    /// the agents, `when` they work, once they have finished or at once. `server_update` events say how far the download is, and that the
     /// server waits for its agents; the answer comes when the server is about to restart. A server
     /// that can't update itself fails with `install`, the `command` and `spans` that update it on
     /// its machine, and says so at once once it has.
@@ -608,7 +608,7 @@ pub enum Command {
         server_id: String,
         enabled: bool,
     },
-    /// Has the server install each new release by itself, once no agent works there.
+    /// Has the server install each new release by itself: in place, or else once no agent works there.
     SetAutoUpdate {
         server_id: String,
         enabled: bool,

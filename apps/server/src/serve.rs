@@ -835,10 +835,10 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
     Ok(())
 }
 
-/// Updates the server to `version`, as it does by itself or as a client asked while it was off, and
-/// restarts it once no agent works. A newer release than one installed and waiting takes its place,
-/// so the server restarts once, into the newest. Nothing to do when it is there already or an update
-/// is under way.
+/// Updates the server to `version`, as it does by itself or as a client asked while it was off: in
+/// place at once, or else once no agent works. A newer release than one installed and waiting takes
+/// its place, so the server starts once, into the newest. Nothing to do when it is there already or
+/// an update is under way.
 pub(crate) async fn update_to(hub: Arc<Hub>, version: &str) -> anyhow::Result<()> {
     let waiting = installed();
     let waiting_version = waiting.as_ref().map(|installed| installed.version.as_deref());

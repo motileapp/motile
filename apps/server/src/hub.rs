@@ -1509,8 +1509,8 @@ impl Hub {
     }
 
     /// Looks for a new release when the server starts, every `AUTO_UPDATE_EVERY`, when the setting
-    /// is turned on and when a client found one, and installs it while the setting is on: the server
-    /// restarts once no agent works there.
+    /// is turned on and when a client found one, and installs it while the setting is on: in place
+    /// at once, or else once no agent works there.
     pub fn keep_auto_updated(self: &Arc<Self>) {
         let hub = self.clone();
         tokio::spawn(async move {
