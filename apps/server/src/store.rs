@@ -52,6 +52,8 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0036_usage_per_process.sql"),
     include_str!("../migrations/0037_voice_words.sql"),
     include_str!("../migrations/0038_copy_deletions.sql"),
+    // Its tables went with updating in place; kept so that the servers that made them count the same.
+    include_str!("../migrations/0039_requests_and_runs.sql"),
 ];
 
 pub struct Store {
