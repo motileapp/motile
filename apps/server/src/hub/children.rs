@@ -7,7 +7,6 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -154,7 +153,7 @@ impl Drop for Waiting {
         }
         drop(waiting);
         for id in &self.ids {
-            self.hub.child_changed(id.clone());
+            let _ = self.hub.children_changed.send(id.clone());
         }
     }
 }
@@ -435,63 +434,32 @@ impl Hub {
             side_chat_of: None,
         };
         let folder = (!start.worktree).then(|| own.cwd.clone());
-        let once = request.as_ref().map(|(key, id)| (format!("agent:{key}"), id.clone()));
-        if let Some((sender, id)) = &once
-            && let Some(child) = self.take_once(sender, id, LONGEST_WAIT).await?
-        {
-            return Ok(self.child_states(caller, &[child], wait).await?.remove(0));
-        }
-        let mut stored = match self.new_thread(new_thread, &prompt, &[], folder).await {
-            Ok(stored) => stored,
-            Err(error) => {
-                if let Some((sender, id)) = &once {
-                    self.let_go_once(sender, id);
-                }
-                return Err(error);
-            }
-        };
+        let mut stored = self.new_thread(new_thread, &prompt, &[], folder).await?;
         let child_id = stored.thread.id.clone();
+        let model = stored.thread.model.clone().map(|model| self.model_name(account.agent, &model).unwrap_or(model));
+        let runs_on = RunsOn { model, thread_id: Some(child_id.clone()), ..self.shown_account(&child_id, &account) };
+        let tool_id = self.show_started(caller, &text, role, runs_on).await?;
+        let server = caller.server().map(str::to_string);
+        stored.thread.parent =
+            Some(ThreadParent { thread_id: caller.thread_id.clone(), server: server.clone(), tool_id, side: false });
+        stored.started_by = Some(caller.thread_id.clone());
+        stored.started_on = server;
+        stored.reports = true;
         let title = start.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty());
-        let started = async {
-            let model =
-                stored.thread.model.clone().map(|model| self.model_name(account.agent, &model).unwrap_or(model));
-            let runs_on =
-                RunsOn { model, thread_id: Some(child_id.clone()), ..self.shown_account(&child_id, &account) };
-            let tool_id = self.show_started(caller, &text, role, runs_on).await?;
-            let server = caller.server().map(str::to_string);
-            stored.thread.parent = Some(ThreadParent {
-                thread_id: caller.thread_id.clone(),
-                server: server.clone(),
-                tool_id,
-                side: false,
-            });
-            stored.started_by = Some(caller.thread_id.clone());
-            stored.started_on = server;
-            stored.reports = true;
-            if let Some(title) = &title {
-                stored.thread.title = title.clone();
-                stored.title_source = TitleSource::Generated;
-            }
-            self.store.save_thread(&stored)?;
-            if let Some((thread_id, worktree)) = thread_worktree(&stored) {
-                self.lock_worktrees().insert(thread_id, worktree);
-            }
-            self.add_thread(Live::new(stored, self.media.clone()));
-            let by = self.agent_actor(caller).await;
-            let mut live = self.live_or(&child_id, "The agent's thread is gone.").await?;
-            live.append_queued(&self.store, plain_message(prompt.clone(), by))?;
-            self.start_turn(&mut live, prompt)
-        };
-        // The id is kept once the agent is there, so that the call sent again waits for it until then.
-        if let Err(error) = started.await {
-            if let Some((sender, id)) = &once {
-                self.let_go_once(sender, id);
-            }
-            return Err(error);
+        if let Some(title) = &title {
+            stored.thread.title = title.clone();
+            stored.title_source = TitleSource::Generated;
         }
-        if let Some((sender, id)) = &once {
-            self.keep_once(sender, id, &child_id);
+        self.store.save_thread(&stored)?;
+        if let Some((thread_id, worktree)) = thread_worktree(&stored) {
+            self.lock_worktrees().insert(thread_id, worktree);
         }
+        self.add_thread(Live::new(stored, self.media.clone()));
+        let by = self.agent_actor(caller).await;
+        let mut live = self.live_or(&child_id, "The agent's thread is gone.").await?;
+        live.append_queued(&self.store, plain_message(prompt.clone(), by))?;
+        self.start_turn(&mut live, prompt)?;
+        drop(live);
         if let Some(request) = request {
             self.lock_started().insert(request, child_id.clone());
         }
@@ -643,7 +611,6 @@ impl Hub {
         let _waiting = Waiting::new(self, &own);
         let mut told = self.children_told.subscribe();
         let mut listed = self.list_updates.subscribe();
-        let mut closed_out = false;
         loop {
             let timed_out = deadline.is_some_and(|deadline| Instant::now() >= deadline);
             let mut seen = Vec::new();
@@ -657,13 +624,11 @@ impl Hub {
             // An agent that reached its usage limit is worth hearing of once, not waited for.
             let limited =
                 seen.iter().any(|(state, _, told_limit)| state.status == Status::WaitingForUsageLimit && !told_limit);
-            if deadline.is_none() || timed_out || closed_out || settled || asking || limited {
+            if deadline.is_none() || timed_out || settled || asking || limited {
                 let mut states = Vec::new();
                 for (mut state, asked, _) in seen {
-                    state.wait_timed_out = (timed_out || closed_out) && !settled && !asking && !limited;
-                    // Answered early for an update, it is told again what it wasn't told here.
+                    state.wait_timed_out = timed_out && !settled && !asking && !limited;
                     if own.contains(&state.id)
-                        && !closed_out
                         && let Some(mut live) = self.live(&state.id).await
                     {
                         self.taken(&mut live, state.status, asked)?;
@@ -677,7 +642,6 @@ impl Hub {
                 _ = told_of(&mut told, &own) => {}
                 _ = listed_of(&mut listed, &others) => {}
                 _ = tokio::time::sleep_until(deadline.into()) => {}
-                _ = crate::cutover::closing_out() => closed_out = true,
             }
         }
     }
@@ -851,9 +815,7 @@ impl Hub {
         tokio::spawn(async move {
             while let Some(first) = changes.recv().await {
                 let mut changed = vec![first];
-                let mut told = 1;
                 while let Ok(more) = changes.try_recv() {
-                    told += 1;
                     if !changed.contains(&more) {
                         changed.push(more);
                     }
@@ -864,7 +826,6 @@ impl Hub {
                     }
                     let _ = hub.children_told.send(child);
                 }
-                hub.children_pending.fetch_sub(told, Ordering::SeqCst);
             }
         });
     }
@@ -1121,7 +1082,7 @@ impl Hub {
             programs: Vec::new(),
             side_chats: Vec::new(),
         };
-        let waits = live.preparing.is_some() || live.deferred.is_some() || live.limited();
+        let waits = live.preparing.is_some() || live.limited();
         let Some(run) = live.run.as_ref().filter(|run| run.resting.is_none()).filter(|_| !waits) else {
             if waits {
                 live.queued.push(queued);

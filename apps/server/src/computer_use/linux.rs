@@ -11,8 +11,6 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use tokio::process::{Child, Command};
 
-use crate::spawn::AsyncStart;
-
 /// Set on whatever runs on the server's own screen, so it is never taken for a desktop.
 pub const OWN_SCREEN: &str = "MOTILE_VIRTUAL_SCREEN";
 /// What a desktop's processes say that the driver and the agents' apps need.
@@ -137,7 +135,7 @@ async fn own_screen(runtime: &Path, path: &str) -> anyhow::Result<Screen> {
         tracing::warn!("The screen's wallpaper wasn't set: {error:#}");
     }
     let accessible = ["set", "org.gnome.desktop.interface", "toolkit-accessibility", "true"];
-    let set = Command::new("gsettings").args(accessible).envs(variables.clone()).env("PATH", path).run_status().await;
+    let set = Command::new("gsettings").args(accessible).envs(variables.clone()).env("PATH", path).status().await;
     if !set.is_ok_and(|status| status.success()) {
         // GTK apps then need to be told by their environment.
         variables.push(("GTK_MODULES".to_string(), "gail:atk-bridge".to_string()));
@@ -229,7 +227,7 @@ fn start<'a>(
             Ok(())
         });
     }
-    command.start().with_context(|| format!("{program} couldn't be started."))
+    command.spawn().with_context(|| format!("{program} couldn't be started."))
 }
 
 async fn wait_for(socket: &Path, process: &mut Child) -> anyhow::Result<()> {

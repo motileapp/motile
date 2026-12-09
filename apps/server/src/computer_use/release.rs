@@ -6,7 +6,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::spawn::AsyncStart;
 use anyhow::{Context, bail};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
@@ -78,7 +77,7 @@ async fn install_from(url: &str, archive: Archive, folder: &Path) -> anyhow::Res
             .arg("-C")
             .arg(&unfinished)
             .args(PROGRAMS)
-            .run_status()
+            .status()
             .await
             .context("tar isn't available on this machine.")?;
         if !unpacked.success() {
@@ -142,7 +141,6 @@ fn remove_others(folder: &Path, installed: &Path) {
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_methods)]
 mod tests {
     use super::*;
 

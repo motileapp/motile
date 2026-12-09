@@ -13,7 +13,6 @@ use motile_protocol::{now, resets};
 
 use crate::accounts::{Account, Tokens};
 use crate::config::Upstreams;
-use crate::kept::Kept;
 use crate::limits::{self, Reading};
 use crate::mcp::McpServers;
 use crate::oauth::{self, RenewError, SignIns, Signed};
@@ -69,8 +68,6 @@ pub struct Gateway {
     pub mcp_servers: McpServers,
     /// The version of Claude Code whose requests came last, which Claude is told the gateway's own are.
     claude_code: Mutex<Option<String>>,
-    /// The requests servers carry over their updates.
-    pub kept: Arc<Kept>,
 }
 
 impl Gateway {
@@ -110,7 +107,6 @@ impl Gateway {
             data_dir,
             mcp_servers,
             claude_code: Mutex::default(),
-            kept: Kept::new(),
         };
         gateway.pick_threads_up(now());
         Ok(Arc::new(gateway))

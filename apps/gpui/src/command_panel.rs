@@ -872,9 +872,8 @@ impl CommandPanel {
         items
     }
 
-    /// The servers that run an older version than the newest release and don't install it by
-    /// themselves. One whose update would stop its agents is updated once they finish, or now, with
-    /// their threads going on after.
+    /// The servers that run an older version than the newest release. One whose agents work is
+    /// updated once they finish, or now, with their threads going on after.
     fn server_updates(&self, cx: &App) -> Vec<Item> {
         let store = self.store.read(cx);
         let latest = store.updater.latest.clone().unwrap_or_default();
@@ -886,11 +885,11 @@ impl CommandPanel {
         };
         store
             .live_servers()
-            .filter(|server| store.offers_update(server) && store.server_update(server).is_none())
+            .filter(|server| store.is_outdated(server) && store.server_update(server).is_none())
             .flat_map(|server| {
                 let detail = format!("From version {} to {latest}", server.version);
                 let (id, name) = (format!("update-{}", server.id), &server.short_name);
-                if !store.asks_when_to_update(server) {
+                if !store.is_busy(server) || !server.can_choose_restart() {
                     return vec![update(id, format!("Update {name}"), detail, server, RestartWhen::Idle)];
                 }
                 vec![

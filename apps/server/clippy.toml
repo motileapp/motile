@@ -1,8 +1,0 @@
-disallowed-methods = [
-    { path = "std::process::Command::spawn", reason = "start processes with crate::spawn::Start, which an update in place waits for" },
-    { path = "std::process::Command::output", reason = "start processes with crate::spawn::Start, which an update in place waits for" },
-    { path = "std::process::Command::status", reason = "start processes with crate::spawn::Start, which an update in place waits for" },
-    { path = "tokio::process::Command::spawn", reason = "start processes with crate::spawn::AsyncStart, which an update in place waits for" },
-    { path = "tokio::process::Command::output", reason = "start processes with crate::spawn::AsyncStart, which an update in place waits for" },
-    { path = "tokio::process::Command::status", reason = "start processes with crate::spawn::AsyncStart, which an update in place waits for" },
-]

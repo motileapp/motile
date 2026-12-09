@@ -250,10 +250,6 @@ data class Server(
     val continueAfterLimits: Boolean,
     /** It installs each new release by itself; null for a server too old to. */
     val autoUpdate: Boolean? = null,
-    /** Its update stops nothing, so there is nothing to wait for or to stop. */
-    val updatesInPlace: Boolean = false,
-    /** Its last update by itself failed, so it is offered by hand again. */
-    val autoUpdateFailed: Boolean = false,
     val continueAfterRestarts: Boolean,
     /** How the writer there is told to name branches, and what that is until it is changed. */
     val branchInstructions: String,
@@ -447,8 +443,6 @@ data class Server(
                 pullDefaultBranch = settings?.bool("pull_default_branch") ?: false,
                 continueAfterLimits = continues?.bool("after_limits") ?: false,
                 autoUpdate = info?.optionalBool("auto_update"),
-                updatesInPlace = info?.optionalBool("updates_in_place") ?: false,
-                autoUpdateFailed = info?.optionalBool("auto_update_failed") ?: false,
                 continueAfterRestarts = continues?.bool("after_restarts") ?: false,
                 branchInstructions = naming?.string("text") ?: "",
                 defaultBranchInstructions = naming?.string("default") ?: "",

@@ -72,11 +72,7 @@ private fun UpdateButton(server: Server, step: ServerUpdateStep) {
     val store = LocalStore.current
     when (step) {
         ServerUpdateStep.Offered(busy = false) -> ActionButton(
-            "Update", help = if (server.updatesInPlace) {
-                "Install the latest version on ${server.shortName}. Its agents keep working."
-            } else {
-                "Install the latest version on ${server.shortName}. It restarts once no agent works there."
-            },
+            "Update", help = "Install the latest version on ${server.shortName}. It restarts once no agent works there.",
             variant = ButtonVariant.Secondary, size = ControlSize.Regular, round = true,
         ) { store.update(server) }
         ServerUpdateStep.Offered(busy = true) -> ActionMenu(
@@ -127,12 +123,12 @@ sealed interface ServerUpdateStep {
 
 fun AppStore.updateStep(server: Server): ServerUpdateStep {
     serverUpdate(server)?.let { update ->
-        if (update.restarting) return if (server.updatesInPlace) ServerUpdateStep.Downloading("Updating") else ServerUpdateStep.Restarting
+        if (update.restarting) return ServerUpdateStep.Restarting
         if (update.waiting) return ServerUpdateStep.Waiting
-        return ServerUpdateStep.Downloading(progress(server, update))
+        return ServerUpdateStep.Downloading(progress(update))
     }
-    if (!offersUpdate(server)) return ServerUpdateStep.Current
-    return ServerUpdateStep.Offered(busy = asksWhenToUpdate(server))
+    if (!isOutdated(server)) return ServerUpdateStep.Current
+    return ServerUpdateStep.Offered(busy = isBusy(server) && canChooseRestart(server))
 }
 
 private val symbolGap = 5.dp

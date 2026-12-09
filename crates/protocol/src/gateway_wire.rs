@@ -63,23 +63,6 @@ pub enum GatewayRequest {
     UseReset { agent: Agent, account: Option<String>, reset: String },
     /// A client manages the gateway.
     Manage { command: Manage },
-    /// `request`, an `Http`, `Mcp` or `WebSocket` the server may carry over an update in place.
-    /// `stream` is the server's name for it. Only on `GATEWAY_ALPN_RESUME`.
-    Resumable { stream: String, request: Box<GatewayRequest> },
-    /// The server is about to update in place with the resumable `streams` it stopped reading: the
-    /// gateway lets go of their streams and keeps each going on its own for a while, for its new
-    /// program to take up. Answered `Carried`.
-    Carry { streams: Vec<String> },
-    /// Takes up a carried response: answered with its head (or `Error`), then its body from byte
-    /// `from` on, as it comes. `Error` once it is no longer kept.
-    Resume { stream: String, from: u64 },
-    /// Takes up a carried WebSocket, of which the server passed on `from` of the gateway's messages:
-    /// answered `SocketResumed` (or `Error`), then the messages from there on, both ways, as for
-    /// `WebSocket`.
-    ResumeSocket { stream: String, from: u64 },
-    /// The server gave up on the resumable `stream`, as its agent hung up: the request stops, even
-    /// while it is carried or was just taken up. Answered `Ok`.
-    Abandon { stream: String },
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -96,14 +79,6 @@ pub enum GatewayReply {
         headers: Vec<(String, String)>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         account: Option<String>,
-    },
-    /// The gateway took `received` of the server's messages on the WebSocket; the server sends the
-    /// rest again.
-    SocketResumed {
-        received: u64,
-    },
-    Carried {
-        streams: Vec<CarriedStream>,
     },
     Pool {
         limits: Option<AgentLimits>,
@@ -147,19 +122,6 @@ pub enum GatewayReply {
     },
 }
 
-/// What became of one stream the server carries.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
-pub struct CarriedStream {
-    pub stream: String,
-    /// The gateway keeps it going for the new program. Not when it never had the whole request or
-    /// no longer knows the stream.
-    pub kept: bool,
-    /// For a WebSocket, how many of the server's messages the gateway took: the server sends the
-    /// rest again.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub received: Option<u64>,
-}
-
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum WsMessage {
@@ -173,11 +135,6 @@ pub enum WsMessage {
     Close {
         code: u16,
         reason: String,
-    },
-    /// On a resumable WebSocket, how many of the other side's messages one side took, which the other
-    /// no longer keeps to send again. Never goes on to the backend or the agent.
-    Delivered {
-        count: u64,
     },
 }
 

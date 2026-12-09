@@ -727,7 +727,7 @@ private struct ServerSettingsPage: View {
                 } footer: {
                     Text(Server.availabilityCaption)
                 }
-                if store.offersUpdate(server) || server.state == .clientOutdated || store.serverUpdate(of: server) != nil
+                if store.isOutdated(server) || server.state == .clientOutdated || store.serverUpdate(of: server) != nil
                     || store.canQueueUpdate(server) || store.hasQueuedUpdate(server) {
                     Section {
                         LabeledContent(updateLabel(server)) {

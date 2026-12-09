@@ -8,7 +8,8 @@ use std::time::Instant;
 
 use anyhow::Context;
 use futures_util::StreamExt;
-use iroh::endpoint::RecvStream;
+use iroh::endpoint::{RecvStream, SendStream};
+use motile_protocol::frame::write_frame;
 use motile_protocol::gateway_wire::{AccountStatus, GatewayReply, LogEntry};
 use motile_protocol::now;
 use motile_protocol::wire::Agent;
@@ -16,7 +17,6 @@ use serde_json::{Value, json};
 
 use crate::accounts::Tokens;
 use crate::gateway::{Asked, CLAUDE_CACHE, CLAUDE_LONG_CACHE, CODEX_CACHE, Gateway, NOT_PROXIED, agent_title};
-use crate::kept::Response;
 use crate::limits::{self, header};
 use crate::oauth::CLAUDE_OAUTH_BETA;
 use crate::router::ThreadKey;
@@ -92,13 +92,12 @@ enum Outcome {
 pub async fn serve(
     gateway: Arc<Gateway>,
     incoming: Incoming,
-    out: &Response,
+    mut send: SendStream,
     mut recv: RecvStream,
 ) -> anyhow::Result<()> {
     let started = Instant::now();
     let at = now();
     let body = recv.read_to_end(MAX_REQUEST).await.context("The request's body didn't arrive whole.")?;
-    out.read_whole();
     let body = match incoming.compressed {
         true => decompressed(&body)?,
         false => body,
@@ -144,12 +143,9 @@ pub async fn serve(
         let request = upstream_headers(incoming.agent, &incoming.headers, &tokens)
             .into_iter()
             .fold(request, |request, (name, value)| request.header(name, value));
-        let response = tokio::select! {
-            sent = request.send() => match sent {
-                Ok(response) => response,
-                Err(error) => break Outcome::Failed(error.into()),
-            },
-            () = out.unwanted() => break Outcome::Failed(anyhow::anyhow!("The server stopped waiting for it.")),
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(error) => break Outcome::Failed(error.into()),
         };
         let headers = header_pairs(response.headers());
         let status = response.status().as_u16();
@@ -210,7 +206,7 @@ pub async fn serve(
                 account: Some(account.clone()),
             };
             entry.account = Some(account);
-            out.head(head);
+            write_frame(&mut send, &head).await?;
             let streams = header(&headers, "content-type").is_some_and(|kind| kind.contains("event-stream"));
             let keep = if captured {
                 CAPTURE_KEPT
@@ -223,15 +219,7 @@ pub async fn serve(
             };
             let mut scanner = EventScanner::default();
             let mut stream = response.bytes_stream();
-            loop {
-                let chunk = tokio::select! {
-                    chunk = stream.next() => chunk,
-                    () = out.unwanted() => {
-                        entry.error.get_or_insert_with(|| "The server stopped reading the response.".to_string());
-                        break;
-                    }
-                };
-                let Some(chunk) = chunk else { break };
+            while let Some(chunk) = stream.next().await {
                 let chunk = match chunk {
                     Ok(chunk) => chunk,
                     Err(error) => {
@@ -247,7 +235,7 @@ pub async fn serve(
                 }
                 let room = keep.saturating_sub(kept_response.len());
                 kept_response.extend_from_slice(&chunk[..room.min(chunk.len())]);
-                if !out.write(&chunk) {
+                if send.write_all(&chunk).await.is_err() {
                     entry.error.get_or_insert_with(|| "The server stopped reading the response.".to_string());
                     break;
                 }
@@ -260,15 +248,21 @@ pub async fn serve(
                 entry.error =
                     Some(String::from_utf8_lossy(&kept_response[..kept_response.len().min(ERROR_KEPT)]).into_owned());
             }
+            let _ = send.finish();
         }
         Outcome::Limited(status, headers, error) => {
             entry.status = status;
             entry.error = Some(String::from_utf8_lossy(&error[..error.len().min(ERROR_KEPT)]).into_owned());
             response_headers = passed_back(&headers);
-            out.head(GatewayReply::HttpHead { status, headers: response_headers.clone(), account: None });
-            out.write(&error);
+            write_frame(
+                &mut send,
+                &GatewayReply::HttpHead { status, headers: response_headers.clone(), account: None },
+            )
+            .await?;
+            send.write_all(&error).await?;
             entry.response_bytes = error.len() as u64;
             kept_response = error;
+            let _ = send.finish();
         }
         Outcome::NoAccount => {
             let message = no_account(&gateway, incoming.agent, incoming.pin.as_deref());
@@ -276,19 +270,25 @@ pub async fn serve(
             match limit_reply(&gateway, incoming.agent, incoming.pin.as_deref()) {
                 Some(made) => {
                     entry.status = 429;
-                    out.head(GatewayReply::HttpHead { status: 429, headers: made.headers.clone(), account: None });
-                    out.write(&made.body);
+                    write_frame(
+                        &mut send,
+                        &GatewayReply::HttpHead { status: 429, headers: made.headers.clone(), account: None },
+                    )
+                    .await?;
+                    send.write_all(&made.body).await?;
                     response_headers = made.headers;
                     kept_response = made.body;
                 }
-                None => out.head(GatewayReply::Error { message }),
+                None => write_frame(&mut send, &GatewayReply::Error { message }).await?,
             }
+            let _ = send.finish();
         }
         Outcome::Failed(error) => {
             let message = format!("{} couldn't be reached: {error}", upstream_name(incoming.agent));
             entry.status = 502;
             entry.error = Some(message.clone());
-            out.head(GatewayReply::Error { message });
+            write_frame(&mut send, &GatewayReply::Error { message }).await?;
+            let _ = send.finish();
         }
     }
     entry.input_tokens = spent.input;

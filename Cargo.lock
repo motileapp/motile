@@ -65,6 +65,8 @@ dependencies = [
 [[package]]
 name = "alacritty_terminal"
 version = "0.26.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bda177466b9524d59f1b12f0dd30b68696788e9992a7e959021c4a0ed96fcf59"
 dependencies = [
  "base64 0.22.1",
  "bitflags",
@@ -78,7 +80,6 @@ dependencies = [
  "regex-automata",
  "rustix",
  "rustix-openpty",
- "serde",
  "signal-hook",
  "unicode-width",
  "vte",
@@ -2874,9 +2875,7 @@ dependencies = [
  "hex",
  "hkdf 0.12.4",
  "iroh",
- "libc",
  "motile-protocol",
- "motile-server",
  "reqwest",
  "rusqlite",
  "serde",
@@ -2942,10 +2941,6 @@ dependencies = [
  "futures-lite",
  "futures-util",
  "hex",
- "http-body",
- "httparse",
- "hyper",
- "hyper-util",
  "image",
  "imagesize",
  "iroh",
@@ -2967,7 +2962,6 @@ dependencies = [
  "objc2-vision",
  "object_store",
  "openh264",
- "postcard",
  "pulldown-cmark",
  "rand 0.10.3",
  "reqwest",
@@ -2977,7 +2971,6 @@ dependencies = [
  "rustix-openpty",
  "serde",
  "serde_json",
- "sha1 0.10.7",
  "sha2 0.10.9",
  "sysinfo",
  "tar",
@@ -6241,13 +6234,14 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vte"
 version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5924018406ce0063cd67f8e008104968b74b563ee1b85dde3ed1f7cb87d3dbd"
 dependencies = [
  "arrayvec",
  "bitflags",
  "cursor-icon",
  "log",
  "memchr",
- "serde",
 ]
 
 [[package]]

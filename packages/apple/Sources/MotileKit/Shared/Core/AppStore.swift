@@ -2030,7 +2030,7 @@ final class AppStore {
     /// Opens the sidebar's servers on an update one of them needs: once for each release, or
     /// whenever the user looked for one.
     private func showServerUpdates(asked: Bool = false) {
-        guard let latest = updater.latest, servers.contains(where: offersUpdate) else { return }
+        guard let latest = updater.latest, servers.contains(where: isOutdated) else { return }
         guard asked || defaults.string(forKey: "sidebar.serversOpenedFor") != latest else { return }
         defaults.set(latest, forKey: "sidebar.serversOpenedFor")
         defaults.set(true, forKey: "sidebar.serversExpanded")
@@ -2046,23 +2046,6 @@ final class AppStore {
     /// them after.
     func canChooseRestart(_ server: Server) -> Bool {
         server.protocolVersion >= 14
-    }
-
-    /// Whether the server installs each release by itself in place, which needs nothing from the
-    /// user until it fails to, or until this client can't talk to it.
-    func updatesItself(_ server: Server) -> Bool {
-        server.state != .serverOutdated && server.updatesInPlace && server.autoUpdate == true && !server.autoUpdateFailed
-    }
-
-    /// Whether the user is to be offered the server's update.
-    func offersUpdate(_ server: Server) -> Bool {
-        isOutdated(server) && !updatesItself(server)
-    }
-
-    /// Whether updating the server asks if it waits for its agents or stops them: only when its
-    /// update would stop them.
-    func asksWhenToUpdate(_ server: Server) -> Bool {
-        !server.updatesInPlace && isBusy(server) && canChooseRestart(server)
     }
 
     /// What the server's dropdown shows: its machine, or the rows with nothing in them while it
@@ -2092,7 +2075,7 @@ final class AppStore {
     /// Whether the server is out of reach on an older version, which another server of the account
     /// can keep an update for until it is back.
     func canQueueUpdate(_ server: Server) -> Bool {
-        guard server.state == .off || server.state == .disconnected, !server.removed, server.known, !updatesItself(server) else { return false }
+        guard server.state == .off || server.state == .disconnected, !server.removed, server.known else { return false }
         guard server.protocolVersion >= Server.queuedUpdatesProtocol, Version.isOlder(server.version, than: updater.latest) else { return false }
         return servers.contains { $0.id != server.id && $0.state == .connected && $0.protocolVersion >= Server.queuedUpdatesProtocol }
     }

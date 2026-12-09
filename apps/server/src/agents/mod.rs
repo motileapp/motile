@@ -258,7 +258,7 @@ fn latest_reset(resets: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
     resets?.into_iter().reduce(f64::max)
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ModelUsage {
     pub model: String,
     pub tokens: Tokens,
@@ -267,7 +267,7 @@ pub struct ModelUsage {
 }
 
 /// The work that outlives a turn. Claude Code's process stays until all of it has ended.
-#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Background {
     /// Commands it watches: monitors and shells left running.
     pub watches: usize,
@@ -393,7 +393,6 @@ pub fn stop(agent: Agent, session_id: Option<&str>, turn_id: Option<&str>) -> Op
     }
 }
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum Parser {
     Claude(Box<claude::Parser>),
     Codex(Box<codex::Parser>),

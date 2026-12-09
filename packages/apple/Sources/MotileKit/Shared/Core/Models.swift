@@ -420,10 +420,6 @@ struct Server: Equatable, Identifiable {
     let continueAfterLimits: Bool
     /// It installs each new release by itself; nil for a server too old to.
     let autoUpdate: Bool?
-    /// Its update stops nothing, so there is nothing to wait for or to stop.
-    let updatesInPlace: Bool
-    /// Its last update by itself failed, so it is offered by hand again.
-    let autoUpdateFailed: Bool
     let continueAfterRestarts: Bool
     /// How the writer there is told to name branches, and what that is until it is changed.
     let branchInstructions: String
@@ -505,8 +501,6 @@ struct Server: Equatable, Identifiable {
         let continues = info?.object("continue_settings")
         continueAfterLimits = continues?.bool("after_limits") ?? false
         autoUpdate = info?["auto_update"] as? Bool
-        updatesInPlace = info?.bool("updates_in_place") ?? false
-        autoUpdateFailed = info?.bool("auto_update_failed") ?? false
         continueAfterRestarts = continues?.bool("after_restarts") ?? false
         let naming = info?.object("branch_instructions")
         branchInstructions = naming?.string("text") ?? ""

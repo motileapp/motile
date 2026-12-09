@@ -484,15 +484,12 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         }
     }
 
-    /**
-     * The servers that run an older version than the newest release and don't install it by themselves. One whose update would stop
-     * its agents is updated once they finish, or now, with their threads going on after.
-     */
+    /** The servers that run an older version than the newest release. One whose agents work is updated once they finish, or now, with their threads going on after. */
     private val serverUpdates: List<PanelItem>
-        get() = store.servers.filter { store.offersUpdate(it) && store.serverUpdate(it) == null }.flatMap { server ->
+        get() = store.servers.filter { store.isOutdated(it) && store.serverUpdate(it) == null }.flatMap { server ->
             val detail = "From version ${server.version} to ${store.updater.latest ?: ""}"
             val symbol = PanelIcon.Glyph(Symbol.CircleArrowDown)
-            if (!store.asksWhenToUpdate(server)) {
+            if (!store.isBusy(server) || !store.canChooseRestart(server)) {
                 return@flatMap listOf(PanelItem("update-${server.id}", "Update ${server.shortName}", detail, symbol) { store.update(server) })
             }
             listOf(

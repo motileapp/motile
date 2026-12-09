@@ -1,4 +1,3 @@
-#![allow(clippy::disallowed_methods)]
 //! The server and a client's connection talking over real iroh connections on this machine, with
 //! `scripts/fake-agent` standing in for Claude Code and Codex.
 
@@ -155,10 +154,7 @@ impl Harness {
     /// in `gateway`.
     async fn serve_gateway(&self) {
         let endpoint = self.endpoint.clone().unwrap();
-        self.hub
-            .serve_gateway(endpoint, self.access.watch_gateway(), self.dir.path().join("gateway"), None)
-            .await
-            .unwrap();
+        self.hub.serve_gateway(endpoint, self.access.watch_gateway(), self.dir.path().join("gateway")).await.unwrap();
     }
 
     async fn connect_as(&self, key: &DeviceKey) -> Connection {
@@ -267,7 +263,7 @@ async fn serve(
         environment,
     )
     .unwrap();
-    hub.serve_mcp(None).await.unwrap();
+    hub.serve_mcp().await.unwrap();
     hub.refresh_models().await;
     hub.keep_pull_requests_current(Duration::from_millis(200));
     hub.clean_up_merged_worktrees();
@@ -296,7 +292,7 @@ async fn serve(
 
     let access = Access::new(vec![app_key.public()], None);
     let backup = Backup::new(hub.clone(), access.clone(), server_key.public(), dir.path().join("media"));
-    let alerts = Alerts::start(hub.clone(), access.clone(), server_key.public(), Vec::new()).await;
+    let alerts = Alerts::start(hub.clone(), access.clone(), server_key.public()).await;
     let attachments = dir.path().join("attachments");
     if let Some(account) = account {
         join_account(&hub, &access, server_key, &endpoint, account).await;
@@ -1397,7 +1393,7 @@ async fn a_client_watching_alerts_hears_each_approval_and_the_end_of_the_turn() 
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     let connection = harness.connect().await;
     let new_thread = harness.new_thread(&connection, Agent::Claude).await;
-    let mut alerts = connection.follow(&Request::WatchAlerts { after: None }).await.unwrap();
+    let mut alerts = connection.follow(&Request::WatchAlerts).await.unwrap();
     let thread_id = send(&connection, None, new_thread, "Use an f-string and run greet.py").await;
     let answer = |approval_id: String, allow| {
         let request = Request::Answer { thread_id: thread_id.clone(), approval_id, allow, answers: HashMap::new() };
@@ -1405,7 +1401,7 @@ async fn a_client_watching_alerts_hears_each_approval_and_the_end_of_the_turn() 
         async move { connection.request(&request).await }
     };
     let mut next_alert = async || match next(&mut alerts).await {
-        Message::Alert { alert, .. } => alert,
+        Message::Alert { alert } => alert,
         other => panic!("expected an alert, got {other:?}"),
     };
 
@@ -1441,10 +1437,10 @@ async fn a_dialog_that_holds_up_a_command_shows_on_its_thread_alerts_is_told_to_
     harness.hub.keep_dialogs_watched(Some(screen.path().to_path_buf()));
     let connection = harness.connect().await;
     let new_thread = harness.new_thread(&connection, Agent::Claude).await;
-    let mut alerts = connection.follow(&Request::WatchAlerts { after: None }).await.unwrap();
+    let mut alerts = connection.follow(&Request::WatchAlerts).await.unwrap();
     let thread_id = send(&connection, None, new_thread, "Resolve the package").await;
 
-    let Message::Alert { alert, .. } = next(&mut alerts).await else { panic!("expected an alert") };
+    let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
     assert_eq!((alert.thread_id.as_str(), alert.kind), (thread_id.as_str(), AlertKind::Dialog));
     assert!(alert.body.starts_with("Waits on a dialog on the screen · swift-package wants to use"), "{}", alert.body);
     let dialogs = thread_now(&connection, &thread_id).await.dialogs;
@@ -1613,7 +1609,6 @@ async fn a_terminal_runs_a_shell_in_the_thread_folder_until_it_is_closed() {
         rows: 10,
         create,
         project_id: None,
-        stream: None,
     };
     let (mut send, mut recv) = connection.open(&open(true)).await.unwrap();
     let mut rows: Vec<Line> = Vec::new();
@@ -1701,7 +1696,6 @@ async fn a_terminal_opened_before_its_thread_starts_runs_in_the_project_and_is_t
         rows: 10,
         create: true,
         project_id: Some(new_thread.project_id.clone()),
-        stream: None,
     };
     let (mut send_input, mut recv) = connection.open(&open).await.unwrap();
     write_frame(&mut send_input, &TerminalInput::Text { text: "pwd\n".into() }).await.unwrap();
@@ -6707,11 +6701,6 @@ async fn answer_as_gateway(
             send.finish().unwrap();
         }
         GatewayRequest::Manage { .. } => panic!("a server never manages the gateway"),
-        GatewayRequest::Resumable { .. }
-        | GatewayRequest::Carry { .. }
-        | GatewayRequest::Resume { .. }
-        | GatewayRequest::ResumeSocket { .. }
-        | GatewayRequest::Abandon { .. } => panic!("this gateway doesn't resume"),
     }
 }
 
@@ -6732,9 +6721,7 @@ async fn an_agents_request_reaches_the_gateway_as_its_threads_and_streams_back()
     let tunnel = gateway::Tunnel::new(endpoint, key);
     let tokens = Arc::new(mcp::Tokens::default());
     let token = tokens.mint("thread-1");
-    let listener =
-        gateway::serve(tunnel.clone(), tokens, "own".to_string(), std::sync::Weak::new(), None).await.unwrap();
-    let port = listener.port();
+    let port = gateway::serve(tunnel.clone(), tokens, "own".to_string(), std::sync::Weak::new()).await.unwrap();
 
     motile_protocol::tls::install();
     let client = reqwest::Client::new();
@@ -6773,15 +6760,6 @@ async fn an_agents_request_reaches_the_gateway_as_its_threads_and_streams_back()
     let (request, _) = asked.recv().await.unwrap();
     let GatewayRequest::WebSocket { thread, agent, path, .. } = request else { panic!("{request:?}") };
     assert_eq!((thread.as_str(), agent, path.as_str()), ("thread-1", Agent::Codex, "/responses"));
-
-    let listed = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
-    let mcp = client.post(format!("http://127.0.0.1:{port}/mcp/tracker")).bearer_auth(&token).body(listed);
-    let mcp = tokio::time::timeout(TIMEOUT, mcp.send()).await.unwrap().unwrap();
-    assert_eq!(mcp.status(), 200);
-    assert_eq!(mcp.text().await.unwrap(), r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#);
-    let (request, body) = asked.recv().await.unwrap();
-    let GatewayRequest::Mcp { thread, mcp_server, .. } = request else { panic!("{request:?}") };
-    assert_eq!((thread.as_str(), mcp_server.as_str(), body.as_slice()), ("thread-1", "tracker", listed.as_bytes()));
 
     let pool = tunnel.pool(Agent::Codex).await.unwrap().unwrap();
     assert_eq!(pool.account.as_deref(), Some("work@example.com"));
@@ -7174,7 +7152,7 @@ fn remote_caller(access: AgentAccess, origin: Option<String>) -> RemoteCaller {
 }
 
 fn tool_call(caller: RemoteCaller, tool: &str, arguments: serde_json::Value) -> LinkRequest {
-    LinkRequest::Tool { caller, tool: tool.to_string(), arguments, request_id: None }
+    LinkRequest::Tool { caller, tool: tool.to_string(), arguments }
 }
 
 #[tokio::test]
@@ -7501,120 +7479,6 @@ async fn a_move_the_other_server_refuses_changes_nothing() {
     assert_eq!(workshop.hub.store().load_threads().unwrap().len(), threads);
     assert_eq!(git_output(&theirs, &["rev-parse", "feature"]), head);
     assert!(!workshop.dir.path().join("worktrees").exists());
-}
-
-#[tokio::test]
-async fn a_call_sent_again_over_a_link_or_with_the_agents_own_id_starts_its_agent_once() {
-    let (studio, workshop, _connection, project) = linked_servers(&[(0, 1)]).await;
-    let links = studio.hub.links().unwrap();
-    assert!(links.keeps_ids(&workshop.key()).await, "a server of this release keeps the ids of the calls it ran");
-    let before = workshop.hub.store().load_threads().unwrap().len();
-    let caller = remote_caller(AgentAccess::Full, project.origin.clone());
-    let start = |request_id: Option<&str>, arguments| LinkRequest::Tool {
-        caller: caller.clone(),
-        tool: "start_agent".into(),
-        arguments,
-        request_id: request_id.map(String::from),
-    };
-    let started = |reply: LinkReply| match reply {
-        LinkReply::Tool { result } => result["id"].as_str().unwrap().to_string(),
-        other => panic!("the agent starts: {other:?}"),
-    };
-
-    let call = start(Some("call"), json!({"prompt": "Say hello."}));
-    let to = workshop.key();
-    let (first, again) = tokio::join!(links.request(&to, &call), links.request(&to, &call));
-    let child = started(first.unwrap());
-    assert_eq!(started(again.unwrap()), child, "a call sent again while it runs gets its answer");
-    assert_eq!(started(links.request(&workshop.key(), &call).await.unwrap()), child);
-
-    let own = start(None, json!({"prompt": "Say hello.", "request_id": "mine"}));
-    let (first, again) = tokio::join!(links.request(&to, &own), links.request(&to, &own));
-    let other = started(first.unwrap());
-    assert_eq!(started(again.unwrap()), other, "two calls with the agent's own id start one agent");
-    assert_ne!(other, child);
-    assert_eq!(workshop.hub.store().load_threads().unwrap().len(), before + 2);
-}
-
-/// A move of the thread to `to` with `transfer_id`, of no project and no work, as a server sends one.
-async fn send_move(links: &Links, to: &str, thread: &Thread, transfer_id: Option<&str>) -> LinkReply {
-    let work = tar::Builder::new(Vec::new()).into_inner().unwrap();
-    let moved = motile_protocol::link::MovedThread {
-        thread: thread.clone(),
-        items: Vec::new(),
-        origin: None,
-        project_name: "No project".into(),
-        branch: None,
-        head: None,
-        work_bytes: work.len() as u64,
-        no_project: true,
-        by: Actor::Server { reason: ServerReason::Unknown },
-        transfer_id: transfer_id.map(String::from),
-    };
-    let (mut send, recv) = links.open(to, &LinkRequest::Move { moved: Box::new(moved) }).await.unwrap();
-    tokio::io::AsyncWriteExt::write_all(&mut send, &work).await.unwrap();
-    send.finish().unwrap();
-    links.answer(recv).await.unwrap()
-}
-
-#[tokio::test]
-async fn a_move_sent_again_with_its_id_makes_no_second_thread() {
-    let (studio, workshop, connection, _) = linked_servers(&[(0, 1)]).await;
-    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
-    let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
-    let no_project = projects.into_iter().find(|project| project.no_project).expect("every server has No project");
-    let thread_id = send(&connection, None, new_thread_in(&no_project, AgentAccess::Auto), "Say hello").await;
-    finished_transcript(&connection, &thread_id).await;
-    let thread = studio.hub.thread(&thread_id).await.unwrap();
-    let links = studio.hub.links().unwrap();
-    let before = workshop.hub.store().load_threads().unwrap().len();
-
-    let LinkReply::Moved { thread_id: moved } = send_move(&links, &workshop.key(), &thread, Some("move")).await else {
-        panic!("the thread moves")
-    };
-    let again = send_move(&links, &workshop.key(), &thread, Some("move")).await;
-
-    assert_eq!(again, LinkReply::Moved { thread_id: moved.clone() }, "the same move answers with the same thread");
-    assert_eq!(workshop.hub.store().load_threads().unwrap().len(), before + 1);
-    let LinkReply::Moved { thread_id: another } = send_move(&links, &workshop.key(), &thread, None).await else {
-        panic!("a move without an id moves as before")
-    };
-    assert_ne!(another, moved);
-}
-
-#[tokio::test]
-async fn a_move_under_way_when_its_server_stopped_finishes_once_it_is_back() {
-    let (mut studio, workshop, connection, _) = linked_servers(&[(0, 1)]).await;
-    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
-    let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
-    let no_project = projects.into_iter().find(|project| project.no_project).expect("every server has No project");
-    let thread_id = send(&connection, None, new_thread_in(&no_project, AgentAccess::Auto), "Say hello").await;
-    finished_transcript(&connection, &thread_id).await;
-    let thread = studio.hub.thread(&thread_id).await.unwrap();
-    // The other server took the move, and this one stopped before it heard so.
-    let links = studio.hub.links().unwrap();
-    let LinkReply::Moved { thread_id: moved } = send_move(&links, &workshop.key(), &thread, Some("cut")).await else {
-        panic!("the thread moves")
-    };
-    let by = serde_json::to_value(Actor::Server { reason: ServerReason::Unknown }).unwrap();
-    let under_way = json!({thread_id.clone(): {"to": workshop.key(), "transfer_id": "cut", "by": by}});
-    studio.hub.store().set_setting("moves_under_way", Some(&under_way.to_string())).unwrap();
-    let threads = workshop.hub.store().load_threads().unwrap().len();
-    drop(links);
-
-    studio.endpoint.take().unwrap().close().await;
-    studio.address.direct.as_mut().unwrap().set_port(0);
-    studio.restart().await;
-
-    let waited = tokio::time::Instant::now();
-    while studio.hub.thread(&thread_id).await.unwrap().moved_to.is_none() {
-        assert!(waited.elapsed() < Duration::from_secs(30), "the move finished");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    let to = motile_protocol::wire::ThreadAt { server: workshop.key(), thread_id: moved };
-    assert_eq!(studio.hub.thread(&thread_id).await.unwrap().moved_to, Some(to));
-    assert_eq!(workshop.hub.store().load_threads().unwrap().len(), threads, "no second thread there");
-    assert_eq!(studio.hub.store().setting("moves_under_way"), None);
 }
 
 #[tokio::test]

@@ -95,17 +95,6 @@ impl Ricrac {
         Self { client_id, url, pending: std::sync::Mutex::default(), changing: Default::default() }
     }
 
-    /// The connection that waits for the user to approve it, as an update in place carries it.
-    pub fn carried(&self) -> Option<(String, String)> {
-        let pending = self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        pending.as_ref().map(|pending| (pending.state.clone(), pending.verifier.clone()))
-    }
-
-    pub fn adopt(&self, carried: Option<(String, String)>) {
-        let Some((state, verifier)) = carried else { return };
-        *self.pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Pending { state, verifier });
-    }
-
     pub fn connections(&self, store: &Store) -> Vec<RicracConnection> {
         grants(store).into_iter().map(|grant| grant.connection).collect()
     }

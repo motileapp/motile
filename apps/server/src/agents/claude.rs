@@ -238,12 +238,11 @@ pub fn mcp_ready(line: &str, waited: Duration) -> Option<bool> {
     Some(listed || waited >= CONNECTORS_LISTED_WITHIN)
 }
 
-#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Default)]
 pub struct Parser {
     message_id: String,
     open_block: Option<(u64, String)>,
     /// The tool calls that started streaming and aren't written out yet.
-    #[serde(default)]
     unwritten_tools: Vec<String>,
     anonymous_blocks: u64,
     /// The turn has ended; the next one starts in the same process.

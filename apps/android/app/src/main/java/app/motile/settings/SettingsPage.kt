@@ -203,7 +203,7 @@ private fun SettingsGroups.autoUpdating(store: AppStore) {
     if (servers.isEmpty()) return
     toggles(
         "auto-update", "Update automatically", servers,
-        caption = "A server installs each new release as it comes out. Its agents keep working; one that has to restart waits for them.",
+        caption = "A server installs each new release as it comes out, and restarts once no agent works there.",
         all = allServers(store, AllServers::autoUpdate) { copy(autoUpdate = it) },
         isOn = { it.autoUpdate == true },
     ) { server, on -> store.setAutoUpdate(on, server) }
@@ -559,7 +559,7 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
             group(footer = AVAILABILITY_CAPTION) {
                 row { SettingsPicker("Availability", listOf("Always On" to false, "Sometimes On" to true), server.sometimesOff) { store.setSometimesOff(it, server) } }
             }
-            if (store.offersUpdate(server) || server.state == Server.State.ClientOutdated || store.serverUpdate(server) != null ||
+            if (store.isOutdated(server) || server.state == Server.State.ClientOutdated || store.serverUpdate(server) != null ||
                 store.canQueueUpdate(server) || store.hasQueuedUpdate(server)
             ) {
                 group(footer = server.error?.takeIf { server.isIncompatible }) {
