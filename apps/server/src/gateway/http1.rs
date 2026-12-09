@@ -46,7 +46,15 @@ pub fn take_request(read: &[u8], max_body: usize) -> anyhow::Result<Option<(Requ
     };
     // An HTTP/1.0 client is answered with a body that goes until the connection closes.
     let keep_alive = parsed.version == Some(1) && !says("connection", "close");
-    let chunked = says("transfer-encoding", "chunked");
+    let codings = headers.iter().filter(|(header, _)| header == "transfer-encoding");
+    let chunked = match codings.map(|(_, value)| value.trim().to_ascii_lowercase()).collect::<Vec<_>>()[..] {
+        [] => false,
+        [ref coding] if coding == "chunked" => true,
+        _ => bail!("The request's transfer coding isn't one this takes."),
+    };
+    if chunked && headers.iter().any(|(header, _)| header == "content-length") {
+        bail!("The request has a length and chunks.");
+    }
     let rest = &read[head..];
     let body = if chunked {
         dechunk(rest, max_body)?.map(|(body, used)| (body, head + used))
@@ -235,6 +243,14 @@ mod tests {
         assert!(take_request(chunked, 4).is_err());
         let huge = b"POST /mcp/x HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\n3\r\nhel\r\nffffffffffffffff\r\n";
         assert!(take_request(huge, 100).is_err());
+        let both = b"POST /mcp/x HTTP/1.1\r\ntransfer-encoding: chunked\r\ncontent-length: 5\r\n\r\n";
+        assert!(take_request(both, 100).is_err());
+        let zipped = b"POST /mcp/x HTTP/1.1\r\ntransfer-encoding: gzip, chunked\r\n\r\n";
+        assert!(take_request(zipped, 100).is_err());
+        let two = b"POST /mcp/x HTTP/1.1\r\ncontent-length: 5\r\ncontent-length: 6\r\n\r\nhello!";
+        assert!(take_request(two, 100).is_err());
+        let off = b"POST /mcp/x HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\n3\r\nhelXX0\r\n\r\n";
+        assert!(take_request(off, 100).is_err());
     }
 
     #[test]

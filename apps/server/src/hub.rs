@@ -2440,9 +2440,20 @@ impl Hub {
     }
 
     /// Asks the user whether the thread's agent may make `call` of a tool of the gateway's MCP servers.
+    /// Answers with the question's id and its answer to come.
+    pub async fn ask_for_mcp_call(
+        &self,
+        thread_id: &str,
+        tool_name: String,
+        input: String,
+    ) -> Option<(String, oneshot::Receiver<UserAnswer>)> {
+        self.ask(thread_id, tool_name, input).await
+    }
+
+    /// Has the thread wait on an approval the server asks for itself, of `tool_name` with `input`.
     /// Answers with the question's id and its answer to come, which is dropped when the thread's turn
     /// ends first. `None` when the thread is gone.
-    pub async fn ask_for_mcp_call(
+    async fn ask(
         &self,
         thread_id: &str,
         tool_name: String,
@@ -2475,10 +2486,9 @@ impl Hub {
         }
     }
 
-    /// Has the thread wait on an approval the server asks for itself, of `tool_name` with `input`,
-    /// and answers with what the user chose once allowed, or `None` once refused.
+    /// Asks as `ask` does, and answers with what the user chose once allowed, or `None` once refused.
     async fn ask_user(&self, thread_id: &str, tool_name: String, input: String) -> Option<HashMap<String, String>> {
-        let (_, answered) = self.ask_for_mcp_call(thread_id, tool_name, input).await?;
+        let (_, answered) = self.ask(thread_id, tool_name, input).await?;
         let (allowed, answers) = answered.await.ok()?;
         allowed.then_some(answers)
     }

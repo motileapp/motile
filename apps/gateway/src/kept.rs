@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use iroh::endpoint::{RecvStream, SendStream};
 use motile_protocol::frame::{read_frame, write_frame};
-use motile_protocol::gateway_wire::{CarriedStream, GatewayReply, WsMessage};
+use motile_protocol::gateway_wire::{AGENT_GONE, CarriedStream, GatewayReply, WsMessage};
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
@@ -26,8 +26,6 @@ const MAX_UNDELIVERED: usize = 64 * 1024 * 1024;
 const WRITE_AT_MOST: usize = 64 * 1024;
 /// How often the requests that ended and the carried ones nobody took up are forgotten.
 const SWEEP_EVERY: Duration = Duration::from_secs(10);
-/// How soon after a server took a carried request up its stream breaking off keeps it held.
-const TAKING_UP_SETTLES: Duration = Duration::from_secs(5);
 /// Ends a server's stream that another took over, so that it isn't taken for the answer's end.
 const TAKEN_OVER: u32 = 1;
 
@@ -141,8 +139,8 @@ struct Owner {
     taken: u64,
     /// Carried: nobody owns it, and it goes on until then.
     held_until: Option<Instant>,
-    /// When the owner took it up from being carried, and until when it was held.
-    taken_up: Option<(Instant, Instant)>,
+    /// Until when it was held, when the owner took it up from being carried.
+    taken_up: Option<Instant>,
     /// Its stream ended without being carried: the request stops.
     cancelled: bool,
     /// When the upstream request ended. What its server hasn't read yet may still be carried.
@@ -153,7 +151,7 @@ impl Owner {
     fn take(&mut self) -> u64 {
         self.taken += 1;
         self.current = Some(self.taken);
-        self.taken_up = self.held_until.filter(|_| self.held()).map(|until| (Instant::now(), until));
+        self.taken_up = self.held_until.filter(|_| self.held());
         self.held_until = None;
         self.taken
     }
@@ -169,16 +167,16 @@ impl Owner {
         }
     }
 
-    /// The owner `number` let go before the end, without the stream being carried.
-    /// One that took it up from being carried and lost it at once, as the server's new connection
-    /// broke, leaves it held for the server to take up again.
-    fn leave(&mut self, number: u64) {
+    /// The owner `number` let go before the end, without the stream being carried. One that took
+    /// it up after an update leaves it held for as long as it was, for the server to take up again
+    /// should its connection have broken, unless its agent is `gone`.
+    fn leave(&mut self, number: u64, gone: bool) {
         if !self.owns(number) {
             return;
         }
         self.current = None;
-        match self.taken_up.take().filter(|(at, _)| at.elapsed() < TAKING_UP_SETTLES) {
-            Some((_, until)) => self.held_until = Some(until),
+        match self.taken_up.take().filter(|_| !gone) {
+            Some(until) => self.held_until = Some(until),
             None => self.cancelled = true,
         }
     }
@@ -367,7 +365,7 @@ impl Response {
         match wrote_it_all {
             true => self.state().owner.release(owner),
             false => {
-                self.state().owner.leave(owner);
+                self.state().owner.leave(owner, agent_gone(&send));
                 let _ = send.reset(TAKEN_OVER.into());
             }
         }
@@ -475,9 +473,11 @@ impl SocketState {
 
 impl Socket {
     /// The socket, and the server's messages to pass on to the backend.
+    /// Owned from the start by the stream that opened it, so that it is never taken for finished.
     pub fn new(resumable: bool) -> (Arc<Self>, mpsc::Receiver<WsMessage>) {
         let (to_backend, from_server) = mpsc::channel(16);
         let socket = Arc::new(Self { resumable, state: Mutex::default(), changed: watch::Sender::new(()), to_backend });
+        socket.state().owner.take();
         (socket, from_server)
     }
 
@@ -523,7 +523,7 @@ impl Socket {
 
     /// Takes the server's messages from `recv` and writes the backend's out to `send`.
     pub fn start(self: &Arc<Self>, send: SendStream, recv: RecvStream) {
-        let owner = self.state().owner.take();
+        let owner = self.state().owner.current.unwrap_or_default();
         self.run(send, recv, owner, 0);
     }
 
@@ -569,7 +569,7 @@ impl Socket {
         };
         self.notify();
         if write_frame(&mut send, &GatewayReply::SocketResumed { received }).await.is_err() {
-            self.state().owner.leave(owner);
+            self.state().owner.leave(owner, false);
             self.notify();
             return;
         }
@@ -592,7 +592,7 @@ impl Socket {
             match socket.write_out(&mut send, owner, from).await {
                 true => socket.state().owner.release(owner),
                 false => {
-                    socket.state().owner.leave(owner);
+                    socket.state().owner.leave(owner, false);
                     let _ = send.reset(TAKEN_OVER.into());
                 }
             }
@@ -630,7 +630,7 @@ impl Socket {
                 return;
             }
         }
-        self.state().owner.leave(owner);
+        self.state().owner.leave(owner, false);
         self.notify();
     }
 
@@ -683,6 +683,13 @@ impl Socket {
     }
 }
 
+/// Whether the server stopped the stream as its agent hung up.
+fn agent_gone(send: &SendStream) -> bool {
+    use futures_util::FutureExt;
+    let stopped = send.stopped().now_or_never();
+    stopped.is_some_and(|stopped| stopped.is_ok_and(|code| code == Some(AGENT_GONE.into())))
+}
+
 fn size_of(message: &WsMessage) -> usize {
     let content = match message {
         WsMessage::Text { text } => text.len(),
@@ -691,4 +698,30 @@ fn size_of(message: &WsMessage) -> usize {
         WsMessage::Delivered { .. } => 0,
     };
     content + 32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_request_taken_up_after_an_update_stays_held_when_its_stream_breaks_unless_its_agent_left() {
+        let mut owner = Owner::default();
+        let first = owner.take();
+        owner.carry();
+        let until = owner.held_until;
+        let resumed = owner.take();
+        owner.leave(first, true);
+        assert!(owner.owns(resumed), "an old owner can't let go");
+        owner.leave(resumed, false);
+        assert_eq!((owner.held_until, owner.cancelled), (until, false));
+        let again = owner.take();
+        owner.leave(again, true);
+        assert!(owner.cancelled && !owner.wanted());
+
+        let mut never_carried = Owner::default();
+        let only = never_carried.take();
+        never_carried.leave(only, false);
+        assert!(never_carried.cancelled);
+    }
 }
