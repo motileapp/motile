@@ -8,9 +8,51 @@ struct ShortcutSettings: View {
     @State private var query = ""
     /// The shortcut being added, with the command it is for once one is chosen.
     @State private var adding: String??
+    /// The row the settings' search picked, which the list scrolls to.
+    @State private var target: String?
 
     var body: some View {
         let shortcuts = store.shortcuts
+        let items = Self.items(of: found(in: shortcuts.groups))
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: SettingsGroupTitle.groupGap) {
+                header
+                if !shortcuts.issues.isEmpty {
+                    issues(shortcuts.issues)
+                }
+                if let adding {
+                    SettingsGroup("new-shortcut", "New shortcut") {
+                        NewShortcutRow(command: adding) { self.adding = nil }
+                            .id(adding ?? "")
+                    }
+                }
+                if items.isEmpty {
+                    SettingsNote("No shortcuts found")
+                }
+            }
+            .settingsColumn()
+            .padding(.top, settingsPageTop)
+            if items.isEmpty {
+                Spacer(minLength: 0)
+            } else {
+                RecycledList(
+                    items: items, height: \.height, topInset: SettingsGroupTitle.groupGap, bottomInset: settingsPageBottom,
+                    scrollTarget: target, scrollsTargetToTop: true
+                ) { item in
+                    row(item)
+                        .settingsColumn()
+                        .id(item.id)
+                }
+            }
+        }
+        .onChange(of: store.settingsTarget, initial: true) {
+            guard let picked = store.settingsTarget else { return }
+            target = picked
+            store.settingsTarget = nil
+        }
+    }
+
+    private var header: some View {
         SettingsGroup(
             "shortcuts", "Keybindings",
             caption: "Click a shortcut to record new keys. Where two take the same keys, the one added last wins.", carded: false
@@ -26,36 +68,21 @@ struct ShortcutSettings: View {
                 }
             }
         }
-        if !shortcuts.issues.isEmpty {
-            issues(shortcuts.issues)
-        }
-        if let adding {
-            SettingsGroup("new-shortcut", "New shortcut") {
-                NewShortcutRow(command: adding) { self.adding = nil }
-                    .id(adding ?? "")
+    }
+
+    @ViewBuilder private func row(_ item: ShortcutItem) -> some View {
+        switch item.kind {
+        case .title(let title, _):
+            SettingsGroupTitle(title)
+                .padding(.bottom, SettingsGroupTitle.gap)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        case .row(let row, let first, let last):
+            VStack(spacing: 0) {
+                ShortcutRowView(row: row) { adding = .some($0) }
+                    .frame(maxHeight: .infinity)
+                if !last { ThemeDivider() }
             }
-        }
-        let items = Self.items(of: found(in: shortcuts.groups))
-        if items.isEmpty {
-            SettingsNote("No shortcuts found")
-        } else {
-            // Lazy, so that a search that brings every row back only builds the ones on screen.
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(items) { item in
-                    switch item.kind {
-                    case .title(let title, let first):
-                        SettingsGroupTitle(title)
-                            .padding(.top, first ? 0 : SettingsGroupTitle.groupGap)
-                            .padding(.bottom, SettingsGroupTitle.gap)
-                    case .row(let row, let first, let last):
-                        VStack(spacing: 0) {
-                            ShortcutRowView(row: row) { adding = .some($0) }
-                            if !last { ThemeDivider() }
-                        }
-                        .cardSlice(top: first, bottom: last)
-                    }
-                }
-            }
+            .cardSlice(top: first, bottom: last)
         }
     }
 
@@ -122,6 +149,16 @@ private struct ShortcutItem: Identifiable {
 
     let id: String
     let kind: Kind
+
+    /// As tall as it is laid out, which the list needs before it builds the row.
+    var height: CGFloat {
+        switch kind {
+        case .title(_, let first):
+            (first ? 0 : SettingsGroupTitle.groupGap) + PlatformFont.ui(.sm).textLineHeight + SettingsGroupTitle.gap
+        case .row(let row, _, let last):
+            ShortcutRowView.height(of: row) + (last ? 0 : 1)
+        }
+    }
 }
 
 /// A command and one of its keys, or a command that has none yet.
@@ -132,9 +169,18 @@ private struct ShortcutRowView: View {
     let addAnother: (String) -> Void
     @State private var editingCondition = false
 
+    /// Its name's line, and the condition's button under it when it has one.
+    static func height(of row: ShortcutRow) -> CGFloat {
+        let name = row.custom ? max(settingsTitleLine, Chip.height) : settingsTitleLine
+        let condition = row.when.isEmpty ? 0 : labelGap + ControlSize.small.height
+        return max(settingsRowHeight, 2 * settingsLabelPadding + name + condition)
+    }
+
+    private static let labelGap: CGFloat = 2
+
     var body: some View {
         SettingsRow {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Self.labelGap) {
                 HStack(spacing: 6) {
                     Text(row.label)
                         .font(.ui(.sm, weight: .medium))
