@@ -1472,6 +1472,34 @@ async fn an_answer_whose_server_lets_go_without_carrying_it_stops() {
 }
 
 #[tokio::test]
+async fn a_carried_answer_its_server_gives_up_on_stops() {
+    let harness = Harness::start().await;
+    harness.sign_in_claude("alpha").await;
+    let server = harness.connect_on(&harness.server_key, GATEWAY_ALPN_RESUME).await.unwrap();
+    harness.fake.hold.store(true, Ordering::SeqCst);
+    let request = GatewayRequest::Http {
+        thread: "t1".into(),
+        agent: Agent::Claude,
+        method: "POST".into(),
+        path: "/v1/messages".into(),
+        headers: vec![],
+        pin: None,
+    };
+    let body = zstd::bulk::compress(br#"{"model":"claude-opus-4-5","stream":true}"#, 3).unwrap();
+    let (mut send, mut recv) = send_resumable(&server, "answer-1", request, &body).await;
+    send.finish().unwrap();
+    let _: GatewayReply = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
+    let carried = ask(&server, &GatewayRequest::Carry { streams: vec!["answer-1".into()] }).await;
+    assert!(matches!(carried, GatewayReply::Carried { ref streams } if streams[0].kept), "{carried:?}");
+    let abandoned = ask(&server, &GatewayRequest::Abandon { stream: "answer-1".into() }).await;
+    assert!(matches!(abandoned, GatewayReply::Ok), "{abandoned:?}");
+    let reply = ask(&server, &GatewayRequest::Resume { stream: "answer-1".into(), from: 0 }).await;
+    assert!(matches!(reply, GatewayReply::Error { .. }), "an abandoned answer isn't kept: {reply:?}");
+    let entries = eventually_log(&harness, 1).await;
+    assert!(entries[0].error.is_some(), "it stopped upstream though carried: {:?}", entries[0]);
+}
+
+#[tokio::test]
 async fn a_carried_websocket_takes_up_both_sides_where_they_were() {
     let harness = Harness::start().await;
     harness.sign_in_codex().await;

@@ -15,9 +15,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use iroh::endpoint::{RecvStream, SendStream};
 use motile_protocol::frame::{read_frame, write_frame};
-use motile_protocol::gateway_wire::{
-    AGENT_GONE, GatewayReply, GatewayRequest, MCP_APPROVED, MCP_NEEDS_APPROVAL, WsMessage,
-};
+use motile_protocol::gateway_wire::{GatewayReply, GatewayRequest, MCP_APPROVED, MCP_NEEDS_APPROVAL, WsMessage};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -100,6 +98,14 @@ pub enum Midway {
         acked: u64,
         unacked: Vec<WsMessage>,
     },
+}
+
+impl Midway {
+    fn stream(&self) -> &str {
+        match self {
+            Midway::Response { stream, .. } | Midway::Socket { stream, .. } => stream,
+        }
+    }
 }
 
 /// An agent's call of a gateway's MCP server, which may need the user's approval.
@@ -273,10 +279,16 @@ impl Connection {
 
     /// Reads the next request, writing what is left of the last answer meanwhile.
     async fn read_request(&mut self) -> Next {
-        self.set_status(Status::Reading);
         loop {
-            if self.stage() != Stage::Open {
-                return Next::Park(None);
+            // Only between two requests: one that started coming goes on, so that what is handed
+            // over stays small.
+            if self.read.is_empty() {
+                self.set_status(Status::Reading);
+                if self.stage() != Stage::Open {
+                    return Next::Park(None);
+                }
+            } else {
+                self.set_status(Status::Settling);
             }
             match http1::take_request(&self.read, MAX_HTTP_REQUEST) {
                 Ok(Some((request, used))) => {
@@ -467,11 +479,11 @@ impl Connection {
             let (mut reader, mut writer) = self.stream.split();
             tokio::select! {
                 written = writer.write(&self.unwritten), if !self.unwritten.is_empty() => match written {
-                    Ok(0) | Err(_) => return answer.agent_gone(),
+                    Ok(0) | Err(_) => return self.abandon(answer.stream, Next::Close),
                     Ok(written) => drop(self.unwritten.drain(..written)),
                 },
                 read = reader.read_buf(&mut self.read), if listening => match read {
-                    Ok(0) | Err(_) => return answer.agent_gone(),
+                    Ok(0) | Err(_) => return self.abandon(answer.stream, Next::Close),
                     Ok(_) => {}
                 },
                 chunk = answer.recv.read_chunk(CHUNK), if room => {
@@ -485,7 +497,7 @@ impl Connection {
                     };
                     if let Err(error) = taken {
                         tracing::debug!("an answer from the gateway broke off: {error:#}");
-                        return Next::Finish;
+                        return self.abandon(answer.stream, Next::Finish);
                     }
                 },
                 () = tokio::time::sleep_until(carry_again.unwrap_or_else(Instant::now)), if carry_again.is_some() => {
@@ -507,7 +519,25 @@ impl Connection {
         if answer.framing.is_none() {
             self.unwritten.extend(refusal(502, &motile_protocol::error_text(&error), false));
         }
-        Next::Finish
+        self.abandon(answer.stream, Next::Finish)
+    }
+
+    /// Tells the gateway the server gave up on `stream`, so that its request stops even while
+    /// carried or just taken up, then goes on with `next`.
+    fn abandon(&self, stream: Option<String>, next: Next) -> Next {
+        let Some(stream) = stream else { return next };
+        let way = self.listener.way.clone();
+        tokio::spawn(async move {
+            let told = async {
+                let (mut send, mut recv) = way.tunnel.open(&GatewayRequest::Abandon { stream }).await?;
+                send.finish()?;
+                read_head(&mut recv).await
+            };
+            if let Err(error) = told.await {
+                tracing::debug!("couldn't tell the gateway an answer is no longer wanted: {error:#}");
+            }
+        });
+        next
     }
 
     /// Waits for the gateway to keep the stream going without this connection. `None` when it
@@ -601,11 +631,11 @@ impl Connection {
             let (mut reader, mut writer) = self.stream.split();
             tokio::select! {
                 written = writer.write(&self.unwritten), if !self.unwritten.is_empty() => match written {
-                    Ok(0) | Err(_) => return Next::Close,
+                    Ok(0) | Err(_) => return self.abandon(socket.stream, Next::Close),
                     Ok(written) => drop(self.unwritten.drain(..written)),
                 },
                 read = reader.read_buf(&mut self.read) => match read {
-                    Ok(0) | Err(_) => return Next::Close,
+                    Ok(0) | Err(_) => return self.abandon(socket.stream, Next::Close),
                     Ok(_) => {}
                 },
                 chunk = socket.recv.read_chunk(CHUNK), if room => {
@@ -643,9 +673,8 @@ impl Connection {
             return Next::Resume(socket.midway());
         }
         websocket::close(1011, "The gateway lost the WebSocket.", &mut self.unwritten);
-        Next::Finish
+        self.abandon(socket.stream, Next::Finish)
     }
-
     /// Answers the agent's pings and passes its messages on.
     async fn take_agents(&mut self, socket: &mut Socket) -> anyhow::Result<()> {
         while !socket.closing {
@@ -708,10 +737,11 @@ impl Connection {
     async fn resume(&mut self, midway: Midway) -> Next {
         self.set_status(Status::Settling);
         let way = self.listener.way.clone();
+        let name = Some(midway.stream().to_string());
         if self.breaks > 0 {
             let wait = RESUME_AGAIN_AFTER[0] * 2u32.pow(self.breaks - 1);
             if self.unless_hung_up(tokio::time::sleep(wait)).await.is_none() {
-                return Next::Close;
+                return self.abandon(name, Next::Close);
             }
         }
         match midway {
@@ -722,7 +752,7 @@ impl Connection {
                     send.finish()?;
                     anyhow::Ok(recv)
                 });
-                let Some(resumed) = self.unless_hung_up(resumed).await else { return Next::Close };
+                let Some(resumed) = self.unless_hung_up(resumed).await else { return self.abandon(name, Next::Close) };
                 match resumed {
                     Ok(recv) => {
                         let mut answer = Answer::new(Some(stream), thread, recv, keep_alive);
@@ -735,10 +765,10 @@ impl Connection {
                     Err(error) => {
                         tracing::warn!("couldn't take up an answer from the gateway: {error:#}");
                         if framing.is_some() {
-                            return Next::Close;
+                            return self.abandon(name, Next::Close);
                         }
                         self.unwritten.extend(refusal(502, &motile_protocol::error_text(&error), false));
-                        Next::Finish
+                        self.abandon(name, Next::Finish)
                     }
                 }
             }
@@ -757,7 +787,9 @@ impl Connection {
                     }
                     Ok((send, recv, received))
                 });
-                let Some(reopened) = self.unless_hung_up(reopened).await else { return Next::Close };
+                let Some(reopened) = self.unless_hung_up(reopened).await else {
+                    return self.abandon(name, Next::Close);
+                };
                 match reopened {
                     Ok((send, recv, received)) => {
                         let mut socket = Socket {
@@ -779,7 +811,7 @@ impl Connection {
                     Err(error) => {
                         tracing::warn!("couldn't take up a WebSocket from the gateway: {error:#}");
                         websocket::close(1011, "The gateway lost the WebSocket.", &mut self.unwritten);
-                        Next::Finish
+                        self.abandon(name, Next::Finish)
                     }
                 }
             }
@@ -788,12 +820,6 @@ impl Connection {
 }
 
 impl Answer {
-    /// The agent hung up, which stops the request upstream.
-    fn agent_gone(mut self) -> Next {
-        let _ = self.recv.stop(AGENT_GONE.into());
-        Next::Close
-    }
-
     fn midway(self) -> Midway {
         let Answer { stream, thread, from, framing, keep_alive, bodiless, call, .. } = self;
         let stream = stream.unwrap_or_default();

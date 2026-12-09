@@ -6694,7 +6694,8 @@ async fn answer_as_gateway(
         GatewayRequest::Resumable { .. }
         | GatewayRequest::Carry { .. }
         | GatewayRequest::Resume { .. }
-        | GatewayRequest::ResumeSocket { .. } => panic!("this gateway doesn't resume"),
+        | GatewayRequest::ResumeSocket { .. }
+        | GatewayRequest::Abandon { .. } => panic!("this gateway doesn't resume"),
     }
 }
 

@@ -157,6 +157,10 @@ async fn handle_stream(
         (GatewayRequest::Carry { streams }, Role::Server) if resumes => {
             GatewayReply::Carried { streams: gateway.kept.carry(&device, streams) }
         }
+        (GatewayRequest::Abandon { stream }, Role::Server) if resumes => {
+            gateway.kept.abandon(&device, &stream);
+            GatewayReply::Ok
+        }
         (GatewayRequest::Resume { stream, from }, Role::Server) if resumes => {
             let resumed = gateway.kept.response(&device, &stream).and_then(|response| {
                 let owner = response.resume(from)?;

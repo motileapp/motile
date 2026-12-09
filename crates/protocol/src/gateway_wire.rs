@@ -11,9 +11,6 @@ use crate::wire::{Agent, AgentLimits, LimitReset, LimitWindow};
 pub const MCP_NEEDS_APPROVAL: &str = "motile-needs-approval";
 /// The header of a call the user approved, which only the server sets.
 pub const MCP_APPROVED: &str = "motile-approved";
-/// The code a server stops the stream of an answer with when its agent hung up: the request stops,
-/// even one the server just took up after an update.
-pub const AGENT_GONE: u32 = 2;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -80,6 +77,9 @@ pub enum GatewayRequest {
     /// answered `SocketResumed` (or `Error`), then the messages from there on, both ways, as for
     /// `WebSocket`.
     ResumeSocket { stream: String, from: u64 },
+    /// The server gave up on the resumable `stream`, as its agent hung up: the request stops, even
+    /// while it is carried or was just taken up. Answered `Ok`.
+    Abandon { stream: String },
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

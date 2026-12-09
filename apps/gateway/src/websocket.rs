@@ -56,7 +56,7 @@ pub async fn serve(
     let key = incoming.key();
     let Some((account, upstream)) = open(&gateway, &incoming, &key, &mut send).await? else { return Ok(()) };
 
-    let (socket, mut from_codex) = Socket::new(kept_as.is_some());
+    let (socket, mut from_codex, owner) = Socket::new(kept_as.is_some());
     if let Some(name) = &kept_as
         && !gateway.kept.keep_socket(&incoming.server, name, socket.clone())
     {
@@ -65,7 +65,7 @@ pub async fn serve(
         let _ = send.finish();
         return Ok(());
     }
-    socket.start(send, recv);
+    socket.start(send, recv, owner);
     let (mut to_openai, mut from_openai) = upstream.split();
     let mut turn: Option<Turn> = None;
     loop {
