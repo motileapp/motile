@@ -22,6 +22,10 @@ final class DictationRecorder {
     private let queue = DispatchQueue(label: "app.motile.dictation.microphone", qos: .userInitiated)
     /// The microphone, on `queue` only.
     private var engine: AVAudioEngine?
+    /// Hears the engine's input move to another route, on `queue` only.
+    private var changes: NSObjectProtocol?
+    /// Hears a call or another app take the microphone away, on `queue` only.
+    private var interruptions: NSObjectProtocol?
     private var playing: Timer?
     private let lock = NSLock()
     /// Counts the recordings, under the lock: what an earlier one hears is dropped.
@@ -34,8 +38,11 @@ final class DictationRecorder {
     private var feeding: (([Float]) -> Void)?
 
     /// Records from now on. The microphone opens on a queue of its own, so what records shows at
-    /// once; `opened` says on the main thread whether it did.
-    func start(microphones: [String] = [], level: @escaping (Float) -> Void, opened: @escaping (Error?) -> Void = { _ in }) {
+    /// once; `opened` says on the main thread whether it did, and `lost` if it stops hearing later.
+    func start(
+        microphones: [String] = [], level: @escaping (Float) -> Void, opened: @escaping (Error?) -> Void = { _ in },
+        lost: @escaping (Error) -> Void = { _ in }
+    ) {
         let mine = lock.withLock {
             samples = []
             samples.reserveCapacity(Int(Self.sampleRate) * 60)
@@ -59,7 +66,9 @@ final class DictationRecorder {
             var failure: Error?
             if lock.withLock({ generation == mine }) {
                 do {
-                    try listen(microphones, generation: mine, level: level)
+                    try listen(microphones, generation: mine, level: level, lost: lost)
+                } catch is CancellationError {
+                    close()
                 } catch {
                     close()
                     failure = error
@@ -72,31 +81,97 @@ final class DictationRecorder {
     /// Starts recording and waits until the microphone is open.
     @MainActor func open(microphones: [String], level: @escaping (Float) -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            start(microphones: microphones, level: level) { error in
+            start(microphones: microphones, level: level, opened: { error in
                 guard let error else { return continuation.resume() }
                 continuation.resume(throwing: error)
-            }
+            })
         }
     }
 
-    private func listen(_ microphones: [String], generation mine: Int, level: @escaping (Float) -> Void) throws {
+    private func listen(_ microphones: [String], generation mine: Int, level: @escaping (Float) -> Void, lost: @escaping (Error) -> Void) throws {
+        let recording = { [self] in lock.withLock { generation == mine } }
         #if os(iOS)
-        try VoiceMicrophones.activate(microphones, playback: false)
+        try VoiceMicrophones.activate(microphones, while: recording)
+        do {
+            try open(microphones, generation: mine, level: level, lost: lost)
+        } catch {
+            guard recording(), VoiceMicrophones.preferBuiltIn() else { throw error }
+            shut()
+            try open(microphones, generation: mine, level: level, lost: lost)
+        }
+        #else
+        try open(microphones, generation: mine, level: level, lost: lost)
         #endif
+    }
+
+    /// Opens an engine on the chosen microphone and records from it, on from a new route when the
+    /// route changes.
+    private func open(_ microphones: [String], generation mine: Int, level: @escaping (Float) -> Void, lost: @escaping (Error) -> Void) throws {
+        try current(mine)
         let engine = AVAudioEngine()
         self.engine = engine
-        let input = engine.inputNode
         #if os(macOS)
-        try VoiceMicrophones.choose(microphones, for: input)
+        try VoiceMicrophones.choose(microphones, for: engine.inputNode)
         #endif
-        let heard = input.outputFormat(forBus: 0)
-        guard heard.sampleRate > 0, heard.channelCount > 0, let converter = AVAudioConverter(from: heard, to: Self.format) else {
-            throw NSError(domain: "Dictation", code: 1, userInfo: [NSLocalizedDescriptionKey: "There is no microphone."])
+        changes = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+            self?.queue.async { self?.resume(engine, microphones: microphones, generation: mine, level: level, lost: lost) }
         }
+        #if os(iOS)
+        interruptions = NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] note in
+            guard (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init) == .began else { return }
+            self?.queue.async { self?.interrupted(engine, generation: mine, lost: lost) }
+        }
+        #endif
+        try tap(engine, generation: mine, level: level)
+    }
+
+    /// A call or another app took the microphone, which stops the engine until it gives it back.
+    private func interrupted(_ engine: AVAudioEngine, generation mine: Int, lost: @escaping (Error) -> Void) {
+        guard self.engine === engine, lock.withLock({ generation == mine }) else { return }
+        close()
+        let error = NSError(domain: "Dictation", code: 2, userInfo: [NSLocalizedDescriptionKey: "Another app took the microphone."])
+        DispatchQueue.main.async { lost(error) }
+    }
+
+    /// The microphone went to another route, as a headset connecting does, which stops the engine:
+    /// it records on from the new one, or says it lost the microphone.
+    private func resume(_ engine: AVAudioEngine, microphones: [String], generation mine: Int, level: @escaping (Float) -> Void, lost: @escaping (Error) -> Void) {
+        guard self.engine === engine, lock.withLock({ generation == mine }) else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        do {
+            #if os(macOS)
+            try VoiceMicrophones.choose(microphones, for: engine.inputNode)
+            #endif
+            try tap(engine, generation: mine, level: level)
+        } catch {
+            close()
+            guard !(error is CancellationError) else { return }
+            DispatchQueue.main.async { lost(error) }
+        }
+    }
+
+    /// Records what the engine's input hears from now on, once its route is up: a microphone that
+    /// has just connected says what it hears only after a moment. The tap takes the format each
+    /// buffer comes in, as the route can change before it starts.
+    private func tap(_ engine: AVAudioEngine, generation mine: Int, level: @escaping (Float) -> Void) throws {
+        let input = engine.inputNode
+        let deadline = Date().addingTimeInterval(Self.settling)
+        while !Self.hears(input) {
+            try current(mine)
+            guard Date() < deadline else {
+                throw NSError(domain: "Dictation", code: 1, userInfo: [NSLocalizedDescriptionKey: "No microphone answered. Check that one is connected and try again."])
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        try current(mine)
         let format = Self.format
-        input.installTap(onBus: 0, bufferSize: 1024, format: heard) { [weak self] buffer, _ in
-            let frames = AVAudioFrameCount(Double(buffer.frameLength) * format.sampleRate / heard.sampleRate) + 1
-            guard let self, let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
+        var converter: AVAudioConverter?
+        input.installTap(onBus: 0, bufferSize: 1024, format: nil) { [weak self] buffer, _ in
+            guard buffer.format.sampleRate > 0 else { return }
+            if converter?.inputFormat != buffer.format { converter = AVAudioConverter(from: buffer.format, to: format) }
+            let frames = AVAudioFrameCount(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate) + 1
+            guard let self, let converter, let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
             var given = false
             converter.convert(to: out, error: nil) { _, status in
                 guard !given else {
@@ -117,12 +192,34 @@ final class DictationRecorder {
         try engine.start()
     }
 
-    /// Lets the microphone go, on `queue`.
-    private func close() {
+    /// Throws once the recording `mine` was stopped, which a microphone that is slow to open outlasts.
+    private func current(_ mine: Int) throws {
+        guard lock.withLock({ generation == mine }) else { throw CancellationError() }
+    }
+
+    private static func hears(_ input: AVAudioInputNode) -> Bool {
+        let heard = input.outputFormat(forBus: 0)
+        return heard.sampleRate > 0 && heard.channelCount > 0
+    }
+
+    /// How long a route that is still coming up is waited for.
+    static let settling: TimeInterval = 1.5
+
+    /// Lets the engine go, on `queue`.
+    private func shut() {
+        if let changes { NotificationCenter.default.removeObserver(changes) }
+        if let interruptions { NotificationCenter.default.removeObserver(interruptions) }
+        changes = nil
+        interruptions = nil
         guard let engine else { return }
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         self.engine = nil
+    }
+
+    /// Lets the microphone go, on `queue`.
+    private func close() {
+        shut()
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         try? AVAudioSession.sharedInstance().setCategory(.soloAmbient)
@@ -329,22 +426,31 @@ enum VoiceMicrophones {
     }
     #else
     /// Sets the session up to record, with the first connected microphone of the ranked kinds as
-    /// its input; the system's choice when none are ranked or connected.
-    static func activate(_ ranked: [String], playback: Bool) throws {
+    /// its input; the system's choice when none are ranked or connected. It waits for the route to
+    /// come up on that input, as a headset that just connected takes a moment to.
+    static func activate(_ ranked: [String], while recording: () -> Bool) throws {
         let session = AVAudioSession.sharedInstance()
-        if playback {
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
-        } else {
-            try session.setCategory(.record, mode: .default, options: [.duckOthers, .allowBluetoothHFP])
-        }
+        try session.setCategory(.record, mode: .default, options: [.duckOthers, .allowBluetoothHFP])
         try session.setActive(true)
-        guard !ranked.isEmpty else { return }
         let inputs = session.availableInputs ?? []
-        for kind in ranked.compactMap(VoiceMicrophone.init) {
-            guard let port = inputs.first(where: { Self.kind(of: $0.portType) == kind }) else { continue }
-            try session.setPreferredInput(port)
-            return
+        let port = ranked.compactMap(VoiceMicrophone.init).lazy.compactMap { kind in inputs.first { Self.kind(of: $0.portType) == kind } }.first
+        try? session.setPreferredInput(port)
+        let deadline = Date().addingTimeInterval(DictationRecorder.settling)
+        while Date() < deadline, recording() {
+            if let port, session.preferredInput?.uid != port.uid { return }
+            let current = session.currentRoute.inputs
+            if let port, current.contains(where: { $0.uid == port.uid }) { return }
+            if port == nil, !current.isEmpty { return }
+            Thread.sleep(forTimeInterval: 0.05)
         }
+    }
+
+    /// Records from the built-in microphone, unless it already does or there is none.
+    static func preferBuiltIn() -> Bool {
+        let session = AVAudioSession.sharedInstance()
+        guard session.preferredInput?.portType != .builtInMic,
+              let port = session.availableInputs?.first(where: { $0.portType == .builtInMic }) else { return false }
+        return (try? session.setPreferredInput(port)) != nil
     }
 
     /// The kinds of microphone connected now.

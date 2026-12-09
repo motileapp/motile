@@ -78,6 +78,13 @@ private const val KEYBOARD_SETTLES = 600L
  * Runs the core's keybindings from a keyboard with keys, ahead of the focused view, as an iPad's
  * menus do. A plain key goes to what is focused unless no field has the keys.
  */
+/** The window lost the keys while the dictation shortcut was held, which hides its letting go: it stops without sending. */
+fun AppStore.dropHeldShortcut() {
+    if (dictationKey == null) return
+    dictationKey = null
+    dictation.shortcutReleased(focusLost = true)
+}
+
 fun AppStore.handleShortcut(event: KeyEvent): Boolean {
     if (event.type == KeyEventType.KeyUp && event.key == dictationKey) {
         dictationKey = null
@@ -85,6 +92,10 @@ fun AppStore.handleShortcut(event: KeyEvent): Boolean {
         return true
     }
     if (event.type != KeyEventType.KeyDown) return false
+    if (event.key == Key.Escape && dictationKey != null && dictation.shortcutCancelled()) {
+        dictationKey = null
+        return true
+    }
     if (event.key == Key.Escape && find.active) {
         closeFind()
         return true

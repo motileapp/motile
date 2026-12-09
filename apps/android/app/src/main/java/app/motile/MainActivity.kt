@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.Lifecycle
 import app.motile.core.SignInSession
 import app.motile.core.ThreadLink
+import app.motile.layout.dropHeldShortcut
 import app.motile.notifications.AlertNotifications
 import app.motile.panel.PanelTab
 import app.motile.platform.Platform
@@ -66,6 +67,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         engagement.activityFocused(hasFocus)
+        if (!hasFocus) (application as MotileApplication).store.dropHeldShortcut()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {

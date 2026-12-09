@@ -168,10 +168,11 @@ class DictationModel {
     private var run = 0
     /** What was written out, waiting for its cleanup, which Skip inserts as it is, and whether it is then sent. */
     private var raw: Pair<String, Boolean>? = null
-    private var shortcutDown: Long? = null
+    /** When the shortcut that started it went down, while it is held. */
+    private var shortcutDown by mutableStateOf<Long?>(null)
     /** The held shortcut sends what it wrote out once it is let go. */
     private var shortcutSends = false
-    private var micDown: MicDown? = null
+    private var micDown by mutableStateOf<MicDown?>(null)
     /** The held shortcut was let go while Android asked for the microphone, which drops the start. */
     private var letGoEarly = false
     /** The models downloaded from the offer, by machine, to use once they are ready. */
@@ -519,15 +520,39 @@ class DictationModel {
         shortcutDown = if (settings.shortcut == DictationShortcut.Toggle) null else SystemClock.elapsedRealtime()
         shortcutSends = sends
         pressed(scope)
+        if (phase != Phase.Recording) shortcutDown = null
+    }
+
+    /** The shortcut is held past a tap, and records until it is let go. */
+    val keysHeld get() = shortcutDown != null && hold != null && micDown == null
+
+    /** Esc while the shortcut that started dictating is held drops what it heard, and letting go then does nothing. Whether it did. */
+    fun shortcutCancelled(): Boolean {
+        if (shortcutDown == null || !busy) return false
+        shortcutDown = null
+        cancel()
+        return true
+    }
+
+    /** The shortcut that started the recording, once held past a tap, says what letting it go does. */
+    private fun armShortcut() {
+        val down = shortcutDown ?: return
+        val wait = if (settings.shortcut == DictationShortcut.Hold) 0L else (DictationShortcut.HOLD - (SystemClock.elapsedRealtime() - down)).coerceAtLeast(0)
+        val sends = shortcutSends
+        work.launch {
+            delay(wait)
+            if (shortcutDown != down || phase != Phase.Recording || hold != null || micDown != null) return@launch
+            hold = if (sends) Hold.Send else Hold.Stop
+        }
     }
 
     /** The dictation shortcut was let go: a hold stops the recording it started. */
-    fun shortcutReleased() {
+    fun shortcutReleased(focusLost: Boolean = false) {
         val down = shortcutDown ?: return
         shortcutDown = null
-        if (!settings.shortcut.stopsOnRelease(SystemClock.elapsedRealtime() - down)) return
+        if (hold == null && !settings.shortcut.stopsOnRelease(SystemClock.elapsedRealtime() - down)) return
         if (asking != null) letGoEarly = true
-        stop(send = shortcutSends)
+        stop(send = shortcutSends && !focusLost)
     }
 
     // Holding the microphone
@@ -557,8 +582,11 @@ class DictationModel {
         hold = zone
     }
 
-    /** The microphone was let go: a tap goes on recording, a hold does what the finger's place says. */
-    fun micReleased() {
+    /** The microphone or the shortcut is down on a press that started recording, which a release leaves recording or a hold ends. */
+    val pressing get() = micDown?.stops == false || shortcutDown != null
+
+    /** The microphone was let go: a tap goes on recording, a hold does what the finger's place says. A touch the system took away never sends: it only stops. */
+    fun micReleased(cancelled: Boolean = false) {
         val down = micDown ?: return
         micDown = null
         val held = hold
@@ -566,7 +594,7 @@ class DictationModel {
         if (down.stops) return stop()
         when (held) {
             null -> Unit
-            Hold.Send -> stop(send = true)
+            Hold.Send -> stop(send = !cancelled)
             Hold.Stop -> stop()
             Hold.Cancel -> cancel()
         }
@@ -662,6 +690,7 @@ class DictationModel {
         project = projectFields(scope)
         startedAt = SystemClock.elapsedRealtime()
         phase = Phase.Recording
+        armShortcut()
         recorder.start(settings.microphones, session::take, level = { heard(it, run) }) { error ->
             if (this.run != run) return@start
             cancel()
@@ -697,13 +726,14 @@ class DictationModel {
         heard = ""
         insert(text, scope)
         finish()
-        if (send && here) store?.send(scope)
+        if (send && here && text.isNotEmpty()) store?.send(scope)
     }
 
     private fun finish() {
         run += 1
         hold = null
         micDown = null
+        shortcutDown = null
         phase = null
         scope = null
         key = null

@@ -766,6 +766,7 @@ impl Store {
         if !active {
             self.jump_hint_task = None;
             self.shows_jump_hints = false;
+            self.drop_held_shortcut(cx);
         }
         if active {
             // What waits to dial again dials now.

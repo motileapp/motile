@@ -2,16 +2,20 @@
 import GameController
 
 /// Tells dictation when the shortcut of `command` is let go on a hardware keyboard, for a hold to stop
-/// dictating: the menu that runs the shortcut only hears it go down.
+/// dictating, or Esc goes down while it is held, which drops it: the menu that runs the shortcut only
+/// hears it go down.
 enum DictationKeyRelease {
     private static var watching: Task<Void, Never>?
 
     static func watch(_ store: AppStore, command: String) {
         watching?.cancel()
         guard let keys = store.shortcuts.effective(command).first?.keys, let code = code(keys.key),
-              let keyboard = GCKeyboard.coalesced?.keyboardInput else { return }
+              let keyboard = GCKeyboard.coalesced?.keyboardInput, keyboard.button(forKeyCode: code)?.isPressed == true else { return }
+        store.dictation.shortcutHeld()
         watching = Task { @MainActor in
-            while !Task.isCancelled, keyboard.button(forKeyCode: code)?.isPressed == true {
+            while !Task.isCancelled {
+                if keyboard.button(forKeyCode: .escape)?.isPressed == true, store.dictation.shortcutCancelled() { return }
+                guard keyboard.button(forKeyCode: code)?.isPressed == true else { break }
                 try? await Task.sleep(for: .milliseconds(30))
             }
             guard !Task.isCancelled else { return }

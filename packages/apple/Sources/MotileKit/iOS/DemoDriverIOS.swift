@@ -149,7 +149,9 @@ enum DemoDriver {
             case "send": store.dictation.stop(send: true)
             case "cancel": store.dictation.cancel()
             case "remove": store.dictation.removeModel()
-            case "hold": store.dictation.micPressed(in: .main)
+            case "hold":
+                store.dictation.micPressed(in: .main)
+                store.dictation.micDrawnHeld()
             case "hold send": store.dictation.micMoved(to: .send)
             case "hold stop": store.dictation.micMoved(to: .stop)
             case "hold cancel": store.dictation.micMoved(to: .cancel)

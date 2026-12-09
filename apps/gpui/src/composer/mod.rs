@@ -581,7 +581,9 @@ impl Composer {
     /// margins, so each takes clicks up to the next one and to the composer's edges.
     fn controls(&self, fit: SettingsFit, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
-        let dictating = self.store.read(cx).dictation_phase(&self.scope).is_some();
+        let phase = self.store.read(cx).dictation_phase(&self.scope);
+        let dictating = phase.is_some();
+        let recording = phase == Some(Phase::Recording);
         let dictates = dictating || self.store.read(cx).voice.offered();
         let turning =
             self.turned.map(|at| at.elapsed().as_secs_f32() / DICTATION_TURN.as_secs_f32()).filter(|t| *t < 1.);
@@ -591,7 +593,15 @@ impl Composer {
         let shown = turning.map_or(1., crate::ui::ease_out);
         let turned = if dictating { shown } else { 1. - shown };
         let hold = self.store.read(cx).dictation.hold.filter(|_| dictating);
+        let pressing = self.store.read(cx).dictation.pressing();
         let scope_index = usize::from(self.scope != ComposerScope::Main);
+        let stops = crate::ui::motion::eased(
+            ("dictation-mic-stops", scope_index),
+            if recording && hold.is_none() && !pressing { 1. } else { 0. },
+            DICTATION_TURN,
+            window,
+            cx,
+        );
         let crossed = crate::ui::motion::eased(
             ("dictation-held-cross", scope_index),
             if hold == Some(Hold::Cancel) { 1. } else { 0. },
@@ -683,7 +693,7 @@ impl Composer {
                         buttons.child(dictation::mic_button(
                             &self.store,
                             &self.scope,
-                            turned,
+                            stops,
                             &self.mic_bounds,
                             &self.offer_focus,
                             window,
@@ -1019,8 +1029,8 @@ impl Composer {
     fn follow_held_mic(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let dictation = &self.store.read(cx).dictation;
         let held = dictation.mic_down.is_some() && dictation.scope.as_ref() == Some(&self.scope);
-        let (measured, top) = (self.box_top.clone(), self.box_top.clone());
-        let (store, mic) = (self.store.clone(), self.mic_bounds.clone());
+        let (measured, top, top_up) = (self.box_top.clone(), self.box_top.clone(), self.box_top.clone());
+        let (store, mic, mic_up) = (self.store.clone(), self.mic_bounds.clone(), self.mic_bounds.clone());
         canvas(
             move |bounds, _, _| measured.set(f32::from(bounds.top())),
             move |_, _, window, _| {
@@ -1051,7 +1061,13 @@ impl Composer {
                     if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                         return;
                     }
+                    let zone = (*mic_up.read(cx)).map(|button| {
+                        hold_zone(f32::from(event.position.y) - top_up.get(), f32::from(button.top()) - top_up.get())
+                    });
                     released.update(cx, |store, cx| {
+                        if let Some(zone) = zone {
+                            store.move_mic(zone);
+                        }
                         store.release_mic(cx);
                         cx.notify();
                     });
