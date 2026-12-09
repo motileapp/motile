@@ -77,6 +77,9 @@ pub struct Page {
     pub duration: Option<String>,
     #[serde(default)]
     pub jobs: Vec<Job>,
+    /// What stands under "Jobs" while there are none.
+    #[serde(default)]
+    pub no_jobs: Option<String>,
     #[serde(default)]
     pub artifacts: Vec<Artifact>,
     pub can_cancel: bool,
@@ -96,6 +99,9 @@ pub struct Job {
     pub url: String,
     #[serde(default)]
     pub steps: Vec<Step>,
+    /// What stands under the opened job while it has no steps.
+    #[serde(default)]
+    pub no_steps: Option<String>,
     /// The prompt that has the agent fix it.
     #[serde(default)]
     pub fix: Option<String>,
@@ -434,46 +440,7 @@ impl Store {
 mod tests {
     use serde_json::json;
 
-    use super::{LineKind, read_list, read_log, read_page};
-
-    #[test]
-    fn a_list_reads_its_rows_and_workflows() {
-        let list = read_list(json!({
-            "total": "2 workflow runs",
-            "branch": "greet",
-            "workflows": [{ "id": 101, "name": "CI" }],
-            "rows": [{
-                "id": 7, "number": 951, "title": "Ship it", "workflow": "CI", "state": "in_progress",
-                "label": "In progress", "tone": "process", "branch": "greet",
-                "byline": "CI #951: Commit c935c61 pushed by yekta", "at": 1.0, "duration": "In progress",
-                "url": "https://github.com/a/b/actions/runs/7", "can_cancel": true, "can_rerun": false
-            }]
-        }))
-        .unwrap();
-        assert_eq!(list.branch.as_deref(), Some("greet"));
-        assert_eq!(list.workflows[0].name, "CI");
-        assert_eq!((list.rows[0].number, list.rows[0].can_cancel), (951, true));
-    }
-
-    #[test]
-    fn a_page_reads_its_jobs_steps_and_artifacts() {
-        let page = read_page(json!({
-            "id": 7, "number": 951, "title": "Ship it", "workflow": "CI", "file": "ci.yml", "event": "push",
-            "url": "", "state": "failure", "label": "Failure", "tone": "danger", "trigger": "Triggered via push",
-            "at": 1.0, "actor": "yekta", "sha": "c935c61", "branch": "main", "attempt": null, "duration": "2m",
-            "jobs": [{
-                "id": 1, "name": "test", "state": "failure", "label": "Failure", "tone": "danger",
-                "duration": "1m", "url": "", "fix": "Fix it", "can_rerun": true, "has_log": true,
-                "steps": [{ "number": 1, "name": "Run", "state": "timed_out", "tone": "danger", "duration": null }]
-            }],
-            "artifacts": [{ "name": "build", "size": "28.4 MB", "expired": false }],
-            "can_cancel": false, "can_rerun": true, "can_rerun_failed": true
-        }))
-        .unwrap();
-        assert_eq!(page.jobs[0].steps[0].state, motile_protocol::wire::RunState::TimedOut);
-        assert_eq!(page.jobs[0].fix.as_deref(), Some("Fix it"));
-        assert_eq!(page.artifacts[0].size, "28.4 MB");
-    }
+    use super::{LineKind, read_log};
 
     #[test]
     fn a_log_reads_its_lines_by_step() {

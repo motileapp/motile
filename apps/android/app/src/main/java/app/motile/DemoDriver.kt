@@ -7,6 +7,8 @@ import app.motile.core.Access
 import app.motile.core.AgentAccount
 import app.motile.core.Agent
 import app.motile.core.ComposerScope
+import app.motile.core.DictationModel
+import app.motile.core.VoiceTarget
 import app.motile.core.CoreError
 import app.motile.core.AppStore
 import app.motile.core.Appearance
@@ -15,7 +17,6 @@ import app.motile.core.LinksCanvas
 import app.motile.core.LinksFrame
 import app.motile.core.json
 import app.motile.core.PanelPage
-import app.motile.core.Preferences
 import app.motile.core.Selection
 import app.motile.core.SettingsEntry
 import app.motile.core.SettingsSection
@@ -44,12 +45,20 @@ import java.util.concurrent.Executors
  *     continue                          goes on from the open thread of an unlinked server
  *     type <text>                       writes in the composer
  *     send                              sends what is written
+ *     dictation press|start|download|dismiss|stop|send|skip|cancel|remove  presses the microphone, or what dictation offers
+ *     dictation server|device           sends what is dictated to the first server, or this device
+ *     dictation hold|release            holds the microphone down, or lets it go
+ *     dictation hold send|stop|cancel   moves the finger holding it to where letting go does that
  *     panel diff|files|agents|media|close   opens a tab of the panel, or closes the panel
  *     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
  *     agent <n>                         opens the nth agent of the agents tab, counting from 0
  *     child                             opens the first agent's thread that waits for the user
  *     parent                            goes back from an agent to the thread that started it
  *     group                             opens or closes the first row of agents started together
+ *     dialog                            opens the server's screen on the open thread's dialog
+ *     dismiss                           dismisses the dialogs open on the open thread's server's screen
+ *     click <x> <y>                     clicks the server's screen there, in parts of its width and height
+ *     note                              opens or closes the last line of the server's in the transcript
  *     file <path>                       opens a file in the panel
  *     stats <server>                    opens the sheet of what the server with that short name does
  *     update by hand                    fails the first server's update as one that can't install it itself
@@ -145,6 +154,29 @@ object DemoDriver {
         touch(android.view.MotionEvent.ACTION_UP, steps + 1)
     }
 
+    /** What is done with dictation: see `dictation` above. */
+    private fun dictationStep(step: String, store: AppStore) {
+        val dictation = store.dictation
+        when (step) {
+            "press" -> dictation.pressed(ComposerScope.Main)
+            "start" -> dictation.target?.let { dictation.choose(it, ComposerScope.Main) }
+            "download" -> dictation.download()
+            "dismiss" -> dictation.offered = null
+            "stop" -> dictation.stop()
+            "send" -> dictation.stop(send = true)
+            "skip" -> dictation.skipCleanup()
+            "cancel" -> dictation.cancel()
+            "remove" -> dictation.removeModel()
+            "hold" -> dictation.micPressed(ComposerScope.Main)
+            "hold send" -> dictation.micMoved(DictationModel.Hold.Send)
+            "hold stop" -> dictation.micMoved(DictationModel.Hold.Stop)
+            "hold cancel" -> dictation.micMoved(DictationModel.Hold.Cancel)
+            "release" -> dictation.micReleased()
+            "server" -> store.servers.firstOrNull()?.let { dictation.setTarget(VoiceTarget.Server(it.id)) }
+            "device" -> dictation.setTarget(VoiceTarget.Device)
+        }
+    }
+
     /** What is done in the side chat the panel shows: `type <text>`, `send`, `add` to the thread's
      *  next message, or `open <title>` of one of the thread's side chats. */
     private fun sideChatStep(step: String, store: AppStore) {
@@ -217,6 +249,7 @@ object DemoDriver {
             "attach" -> store.attach(rest.split(' ').map { File(it) })
             "send" -> store.send()
             "stop" -> store.stop()
+            "dictation" -> dictationStep(rest, store)
             "agent" -> {
                 val agent = rest.toIntOrNull()?.let { store.agents.getOrNull(it) } ?: return
                 val thread = agent.threadID
@@ -253,6 +286,26 @@ object DemoDriver {
                 "max" -> store.rightPanel.toggleMaximized()
                 "open" -> store.rightPanel.isOpen = true
                 else -> store.rightPanel.isOpen = false
+            }
+            "dialog" -> {
+                val thread = store.selectedThread ?: return
+                val dialog = thread.dialogs.firstOrNull() ?: return
+                store.openScreen(dialog, thread)
+            }
+            "dismiss" -> store.selectedThread?.let(store::dismissDialogs)
+            "click" -> {
+                // A click on the screen at parts of its width and height: "click 0.6 0.56".
+                val place = rest.split(" ").mapNotNull { it.toDoubleOrNull() }
+                val serverID = store.panelTarget?.serverID ?: return
+                if (place.size != 2) return
+                for (buttons in listOf(1, 0)) {
+                    store.screen.input(serverID, mapOf("type" to "pointer", "x" to place[0], "y" to place[1], "buttons" to buttons))
+                }
+            }
+            "note" -> {
+                val threadID = store.transcript.threadID ?: return
+                val row = store.transcript.rows.lastOrNull { it.kind is RowModel.Kind.ServerNote } ?: return
+                store.core.send("toggle_row", mapOf("thread_id" to threadID, "row_id" to row.id))
             }
             "file" -> store.rightPanel.open(PanelTab.File(rest))
             "stats" -> store.statsServerID = store.servers.firstOrNull { it.shortName == rest }?.id
@@ -416,7 +469,7 @@ object DemoDriver {
                 }
                 Pushes.later { Pushes.received(Platform.context, data) }
             }
-            "steers" -> Preferences.set(AppStore.STEERS_KEY, rest == "on")
+            "steers" -> store.changeSteers(rest == "on")
             "drop" -> store.dropTargeted = rest == "on"
         }
     }

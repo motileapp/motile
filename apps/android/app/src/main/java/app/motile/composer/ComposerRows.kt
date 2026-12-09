@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import app.motile.LocalStore
@@ -52,13 +54,13 @@ private val collapsedTextStart = floatingHeight - ComposerView.edge + attachGap 
  * The row is told how far it is collapsed, for its settings to slide between the two.
  */
 @Composable
-fun ComposerRows(collapsed: Boolean, text: @Composable () -> Unit, controls: @Composable (compactness: Float) -> Unit) {
+fun ComposerRows(collapsed: Boolean, micRoom: Dp = 0.dp, text: @Composable () -> Unit, controls: @Composable (compactness: Float) -> Unit) {
     val expanded by animateFloatAsState(if (collapsed) 0f else 1f, tween(220, easing = FastOutSlowInEasing), label = "rows")
     Layout(contents = listOf(text, { controls(1 - expanded) }, { SettingsRoom() })) { (texts, rows, rooms), constraints ->
         val width = constraints.maxWidth
         val room = rooms.first().measure(Constraints())
         val leading = lerp(collapsedTextStart.toPx(), sideInset.toPx(), expanded)
-        val trailing = lerp(ComposerView.sendRoom.toPx() + room.width, sideInset.toPx(), expanded)
+        val trailing = lerp(ComposerView.sendRoom.toPx() + micRoom.toPx() + room.width, sideInset.toPx(), expanded)
         val textWidth = max(0, (width - leading - trailing).roundToInt())
         val textPlaced = texts.first().measure(Constraints(minWidth = textWidth, maxWidth = textWidth))
         val row = rows.first().measure(Constraints(minWidth = width, maxWidth = width))
@@ -74,14 +76,21 @@ fun ComposerRows(collapsed: Boolean, text: @Composable () -> Unit, controls: @Co
 }
 
 /**
- * The row of the composer's buttons: the one that attaches, the thread's settings and the ones that stop and send.
- * Collapsed, the text is in the middle of the row and the settings are compact.
+ * The row of the composer's buttons: the one that attaches, the thread's settings, the microphone and the ones that stop
+ * and send. While it records, the settings give way to the voice, the plus turns into the cross and the microphone into the
+ * way to stop. Collapsed, the text is in the middle of the row and the settings are compact.
  */
 @Composable
 fun ComposerTouchControls(compactness: Float) {
+    val dictation = LocalStore.current.dictation
+    val dictating = dictation.phase(LocalComposerScope.current) != null
     Row(verticalAlignment = Alignment.CenterVertically) {
-        AttachMenu()
-        Box(Modifier.weight(1f).padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) { Settings(compactness) }
+        ComposerLeadingButton(dictating)
+        Box(Modifier.weight(1f)) {
+            if (dictating) DictationBar()
+            else Box(Modifier.fillMaxWidth().padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) { Settings(compactness) }
+        }
+        if (dictation.available) ComposerMicButton()
         ComposerSendButtons()
     }
 }
@@ -141,7 +150,7 @@ private fun SettingsButton(title: String, effortShown: Boolean, server: Boolean,
  * arc a step quieter than the dots beside it, apart from it by [RingSplit] at both ends.
  */
 @Composable
-private fun ContextRing(usedPercent: Double, color: Color, size: IconSize) {
+fun ContextRing(usedPercent: Double, color: Color, size: IconSize) {
     val track = LocalPalette.current.mutedStrongestPlusForeground
     val used = (usedPercent / 100).toFloat().coerceIn(0f, 1f)
     Canvas(Modifier.size(symbolSide(size))) {

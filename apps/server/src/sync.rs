@@ -2,11 +2,13 @@
 //! carry between servers. A batch of a log holds every row written after one change and up to
 //! another; a copy keeps each row with the change its origin gave it, so a copy can be passed on.
 
+use std::collections::HashSet;
+
 use anyhow::{Context, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use motile_protocol::wire::{
-    Agent, ChangeBatch, ChangeSet, Item, Logged, LoggedItem, OriginWatermark, Project, Thread, Tombstone,
+    Agent, ChangeBatch, ChangeSet, CopyDeletion, Item, Logged, LoggedItem, OriginWatermark, Project, Thread, Tombstone,
     TombstoneKind, UsageRecord, Watermark,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
@@ -84,6 +86,7 @@ fn copied_project(id: String, path: String, created_at: f64, setup: Option<Strin
         setup,
         no_project: false,
         created_at,
+        voice_words: Vec::new(),
     }
 }
 
@@ -171,6 +174,7 @@ fn drop_copies(transaction: &Transaction, origin: &str) -> rusqlite::Result<()> 
         "copied_actions",
         "copied_engaged",
         "copied_tombstones",
+        "copied_copy_deletions",
         "origins",
     ];
     for table in tables {
@@ -178,6 +182,26 @@ fn drop_copies(transaction: &Transaction, origin: &str) -> rusqlite::Result<()> 
         transaction.execute(&format!("DELETE FROM {table} WHERE {column} = ?1"), [origin])?;
     }
     Ok(())
+}
+
+fn drop_copied_thread(transaction: &Transaction, origin: &str, thread_id: &str) -> rusqlite::Result<()> {
+    transaction.execute("DELETE FROM copied_threads WHERE origin = ?1 AND id = ?2", [origin, thread_id])?;
+    transaction.execute("DELETE FROM copied_items WHERE origin = ?1 AND thread_id = ?2", [origin, thread_id])?;
+    Ok(())
+}
+
+/// The threads of `origin` the user deleted from the copies, here or on another server.
+fn deleted_copies(transaction: &Transaction, origin: &str) -> rusqlite::Result<HashSet<String>> {
+    let mut statement = transaction.prepare(
+        "SELECT thread_id FROM copy_deletions WHERE server = ?1
+         UNION SELECT thread_id FROM copied_copy_deletions WHERE server = ?1",
+    )?;
+    let ids = statement.query_map([origin], |row| row.get(0))?;
+    ids.collect()
+}
+
+fn copy_deletion(row: &rusqlite::Row) -> rusqlite::Result<Option<(CopyDeletion, usize)>> {
+    Ok(Some((CopyDeletion { origin: row.get(1)?, thread_id: row.get(2)? }, 100)))
 }
 
 impl Store {
@@ -258,6 +282,12 @@ impl Store {
         let engaged = read_rows(&connection, &own_rows("engaged", ENGAGED_COLUMNS), params![at, limit], |row| {
             Ok(Some((engaged_record(row, 1)?, 120)))
         })?;
+        let copy_deletions = read_rows(
+            &connection,
+            &own_rows("copy_deletions", "server, thread_id"),
+            params![at, limit],
+            copy_deletion,
+        )?;
         let lasts = [
             projects.last(),
             threads.last(),
@@ -268,6 +298,7 @@ impl Store {
             turns.last(),
             actions.last(),
             engaged.last(),
+            copy_deletions.last(),
         ];
         let (up_to, more) = cut(own.change, &lasts);
         let set = ChangeSet {
@@ -288,6 +319,7 @@ impl Store {
             turns: logged(turns.up_to(up_to)),
             actions: logged(actions.up_to(up_to)),
             engaged: logged(engaged.up_to(up_to)),
+            copy_deletions: logged(copy_deletions.up_to(up_to)),
         };
         Ok(LogPart { log_id: own.log_id, after, up_to, more, set })
     }
@@ -359,6 +391,12 @@ impl Store {
             params![origin, at, limit],
             |row| Ok(Some((engaged_record(row, 1)?, 120))),
         )?;
+        let copy_deletions = read_rows(
+            &connection,
+            &copied_rows("copied_copy_deletions", "server, thread_id"),
+            params![origin, at, limit],
+            copy_deletion,
+        )?;
         let lasts = [
             projects.last(),
             threads.last(),
@@ -369,6 +407,7 @@ impl Store {
             turns.last(),
             actions.last(),
             engaged.last(),
+            copy_deletions.last(),
         ];
         let (up_to, more) = cut(copy.change, &lasts);
         let set = ChangeSet {
@@ -389,6 +428,7 @@ impl Store {
             turns: logged(turns.up_to(up_to)),
             actions: logged(actions.up_to(up_to)),
             engaged: logged(engaged.up_to(up_to)),
+            copy_deletions: logged(copy_deletions.up_to(up_to)),
         };
         Ok(LogPart { log_id: copy.log_id, after, up_to, more, set })
     }
@@ -436,6 +476,17 @@ impl Store {
             bail!("The batch starts after what the copy has.");
         }
         let fresh = |change: u64| change > have;
+        for logged in set.copy_deletions.iter().filter(|logged| fresh(logged.change)) {
+            let deletion = &logged.value;
+            transaction.execute(
+                "INSERT OR REPLACE INTO copied_copy_deletions (origin, server, thread_id, change)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![origin, deletion.origin, deletion.thread_id, logged.change as i64],
+            )?;
+            drop_copied_thread(&transaction, &deletion.origin, &deletion.thread_id)?;
+        }
+        let deleted = deleted_copies(&transaction, origin)?;
+        let kept = |thread_id: &str| !deleted.contains(thread_id);
         for project in set.projects.iter().filter(|logged| fresh(logged.change)) {
             transaction.execute(
                 "INSERT INTO copied_projects (origin, id, change, payload) VALUES (?1, ?2, ?3, ?4)
@@ -444,7 +495,7 @@ impl Store {
                 params![origin, project.value.id, project.change as i64, serde_json::to_string(&project.value)?],
             )?;
         }
-        for thread in set.threads.iter().filter(|logged| fresh(logged.change)) {
+        for thread in set.threads.iter().filter(|logged| fresh(logged.change) && kept(&logged.value.id)) {
             transaction.execute(
                 "INSERT INTO copied_threads (origin, id, change, payload) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (origin, id) DO UPDATE SET change = excluded.change, payload = excluded.payload
@@ -452,7 +503,7 @@ impl Store {
                 params![origin, thread.value.id, thread.change as i64, serde_json::to_string(&thread.value)?],
             )?;
         }
-        for logged in set.items.iter().filter(|logged| fresh(logged.change)) {
+        for logged in set.items.iter().filter(|logged| fresh(logged.change) && kept(&logged.thread_id)) {
             transaction.execute(
                 "INSERT INTO copied_items (origin, thread_id, id, seq, change, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (origin, thread_id, id) DO UPDATE SET
@@ -555,16 +606,7 @@ impl Store {
                         [origin, tombstone.id.as_str()],
                     )?;
                 }
-                TombstoneKind::Thread => {
-                    transaction.execute(
-                        "DELETE FROM copied_threads WHERE origin = ?1 AND id = ?2",
-                        [origin, tombstone.id.as_str()],
-                    )?;
-                    transaction.execute(
-                        "DELETE FROM copied_items WHERE origin = ?1 AND thread_id = ?2",
-                        [origin, tombstone.id.as_str()],
-                    )?;
-                }
+                TombstoneKind::Thread => drop_copied_thread(&transaction, origin, &tombstone.id)?,
             }
             transaction.execute(
                 "INSERT OR REPLACE INTO copied_tombstones (origin, kind, id, change) VALUES (?1, ?2, ?3, ?4)",
@@ -580,6 +622,42 @@ impl Store {
         )?;
         transaction.commit()?;
         Ok(())
+    }
+
+    /// Deletes a thread of `origin` and the agents it started from this server's copy, and logs the
+    /// deletion of each so that no copy keeps them or brings them back. Answers with their ids.
+    pub fn delete_copy(&self, origin: &str, thread_id: &str) -> anyhow::Result<Vec<String>> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        if origin_watermark(&transaction, origin)?.is_none() {
+            bail!("This server has no copy of that server's threads.");
+        }
+        let mut statement = transaction.prepare("SELECT payload FROM copied_threads WHERE origin = ?1")?;
+        let payloads = statement.query_map([origin], |row| row.get::<_, String>(0))?;
+        let threads: Vec<Thread> = payloads.filter_map(|payload| serde_json::from_str(&payload.ok()?).ok()).collect();
+        drop(statement);
+        let mut ids = vec![thread_id.to_string()];
+        let mut next = 0;
+        while let Some(parent) = ids.get(next).cloned() {
+            next += 1;
+            let children = threads.iter().filter(|thread| {
+                thread.parent.as_ref().is_some_and(|of| of.thread_id == parent && of.server.is_none())
+            });
+            for child in children {
+                if !ids.contains(&child.id) {
+                    ids.push(child.id.clone());
+                }
+            }
+        }
+        for id in &ids {
+            transaction.execute(
+                "INSERT OR IGNORE INTO copy_deletions (server, thread_id) VALUES (?1, ?2)",
+                [origin, id.as_str()],
+            )?;
+            drop_copied_thread(&transaction, origin, id)?;
+        }
+        transaction.commit()?;
+        Ok(ids)
     }
 
     /// Drops every copy of these servers' threads.
@@ -959,6 +1037,49 @@ mod tests {
             assert_eq!(copied.engaged[0].device, "ipad");
             assert_eq!(copied.engaged[0].spans, [[20, 50]]);
         }
+    }
+
+    fn copied_ids(store: &Store, origin: &str) -> Vec<String> {
+        let mut ids: Vec<String> = store.copies(origin).unwrap().1.into_iter().map(|thread| thread.id).collect();
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn a_deleted_copy_goes_from_every_copy_and_never_comes_back() {
+        let (_r, removed) = store();
+        let (_a, a) = store();
+        let (_b, b) = store();
+        let (_c, c) = store();
+        add_thread(&removed, "kept", 1);
+        add_thread(&removed, "gone", 2);
+        add_thread(&removed, "agent", 1);
+        removed.connection().execute("UPDATE threads SET parent_thread = 'gone' WHERE id = 'agent'", []).unwrap();
+        for store in [&a, &b] {
+            carry(&removed, "r", true, store);
+        }
+
+        assert!(a.delete_copy("nobody", "gone").is_err(), "a has no copy of that server");
+        assert_eq!(a.delete_copy("r", "gone").unwrap(), ["gone", "agent"]);
+        assert_eq!(copied_ids(&a, "r"), ["kept"]);
+        assert!(a.copied_items("r", "gone").unwrap().is_empty());
+        assert!(a.search_threads_with("reply 1", 10, &["r".to_string()]).unwrap().is_empty());
+
+        carry(&a, "a", true, &b);
+        assert_eq!(copied_ids(&b, "r"), ["kept"]);
+        assert!(b.copied_items("r", "gone").unwrap().is_empty());
+
+        let rebuilt = removed.changes(0).unwrap().encode().unwrap();
+        b.apply("r", "box", "linux", &rebuilt, true).unwrap();
+        a.apply("r", "box", "linux", &rebuilt, true).unwrap();
+        assert_eq!(copied_ids(&b, "r"), ["kept"], "a copy made again leaves the deleted thread out");
+        assert_eq!(copied_ids(&a, "r"), ["kept"]);
+
+        carry(&removed, "r", true, &c);
+        assert_eq!(copied_ids(&c, "r"), ["agent", "gone", "kept"]);
+        carry(&b, "a", false, &c);
+        assert_eq!(copied_ids(&c, "r"), ["kept"], "the deletion is passed on with a copy of a's log");
+        assert!(c.copied_items("r", "agent").unwrap().is_empty());
     }
 
     #[test]

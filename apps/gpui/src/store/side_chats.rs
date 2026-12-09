@@ -6,7 +6,8 @@ use gpui_kit::prelude::*;
 use motile_core::api::Command;
 use motile_core::limits::ContextFill;
 use motile_core::outbox::Outgoing;
-use motile_protocol::wire::{NewThread, Request, SideChatMention, Thread, ThreadParent};
+use motile_protocol::thread_links;
+use motile_protocol::wire::{NewThread, Request, Thread, ThreadParent};
 use serde_json::Value;
 
 use super::{ComposerScope, SendingDraft, Store};
@@ -109,6 +110,15 @@ impl Store {
             return self.open_side_chat(thread_id.to_string(), cx);
         }
         self.open_started_thread(thread_id, cx);
+    }
+
+    /// Opens the thread a message's chip links to, as `open_child` does.
+    pub fn open_thread_link(&mut self, url: &str, cx: &mut Context<Self>) {
+        let known = thread_links::parse(url).map(|(_, id)| id).filter(|id| self.threads.contains_key(*id));
+        let Some(thread_id) = known else {
+            return self.fail("That thread isn't on any of your servers.");
+        };
+        self.open_child(thread_id, cx);
     }
 
     /// The side chat the panel shows: its active tab's, of the open thread.
@@ -263,7 +273,6 @@ impl Store {
             shown: serde_json::to_value(attached.iter().map(Attachment::attached).collect::<Vec<_>>())
                 .unwrap_or_default(),
             side_chat_of: starts.then(|| side_chat.parent_id.clone()),
-            side_chats: Vec::new(),
         };
         side_chat.version += 1;
         let queued = side_chat.activity.running && !steers && !starts;
@@ -347,45 +356,21 @@ impl Store {
         self.take_back_side_chat_message(&message.thread_id, cx);
     }
 
-    /// Points the parent composer's next message at the side chat.
+    /// Links the side chat at the end of its parent's draft, and has the parent's composer take
+    /// the keys.
     pub fn add_to_chat(&mut self, thread_id: &str) {
         let Some(thread) = self.threads.get(thread_id) else { return };
         let Some(parent) = thread.side_chat_of().map(str::to_string) else { return };
-        let mention = SideChatMention { thread_id: thread.id.clone(), title: thread.title.clone() };
-        self.add_mention(parent, mention);
+        let link = thread_links::link(Some(&thread.server_id), &thread.id, &thread.title);
+        let draft = with_link(self.drafts.get(&parent).map_or("", String::as_str), &link);
+        self.set_text(draft, &parent);
+        if parent == self.draft_key() {
+            self.draft_version += 1;
+        }
         if self.panel_maximized() {
             self.toggle_panel_maximized();
         }
         self.composer_focus += 1;
-    }
-
-    /// Points the composer's message at the side chat that `@` found.
-    pub fn mention_side_chat(&mut self, thread_id: &str) {
-        let Some(thread) = self.threads.get(thread_id) else { return };
-        let mention = SideChatMention { thread_id: thread.id.clone(), title: thread.title.clone() };
-        let key = self.draft_key();
-        self.add_mention(key, mention);
-    }
-
-    fn add_mention(&mut self, key: String, mention: SideChatMention) {
-        let mentions = self.side_chat_mentions.entry(key).or_default();
-        if !mentions.iter().any(|kept| kept.thread_id == mention.thread_id) {
-            mentions.push(mention);
-        }
-    }
-
-    pub fn drop_mention(&mut self, thread_id: &str) {
-        let key = self.draft_key();
-        let Some(mentions) = self.side_chat_mentions.get_mut(&key) else { return };
-        mentions.retain(|mention| mention.thread_id != thread_id);
-        if mentions.is_empty() {
-            self.side_chat_mentions.remove(&key);
-        }
-    }
-
-    /// The side chats the composer's message points at.
-    pub fn composer_mentions(&self) -> Vec<SideChatMention> {
-        self.side_chat_mentions.get(&self.draft_key()).cloned().unwrap_or_default()
     }
 
     /// Deletes the side chat, or drops the draft of one, and closes its tab.
@@ -498,5 +483,24 @@ fn settings_of(parent: &ThreadInfo, thread_id: &str) -> ThreadInfo {
         moved: None,
         read_only: false,
         ..parent.clone()
+    }
+}
+
+/// A draft with a link after what it says, a space between them.
+fn with_link(draft: &str, link: &str) -> String {
+    match draft.is_empty() || draft.ends_with(char::is_whitespace) {
+        true => format!("{draft}{link} "),
+        false => format!("{draft} {link} "),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_side_chat_added_to_the_chat_is_linked_after_the_draft() {
+        let link = "[Why clamp](motile://thread/s1/t1)";
+        assert_eq!(super::with_link("", link), "[Why clamp](motile://thread/s1/t1) ");
+        assert_eq!(super::with_link("Go on", link), "Go on [Why clamp](motile://thread/s1/t1) ");
+        assert_eq!(super::with_link("Go on\n", link), "Go on\n[Why clamp](motile://thread/s1/t1) ");
     }
 }

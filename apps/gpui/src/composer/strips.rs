@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Children;
 use motile_core::render::rows::{AskCard, Waiting};
+use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 use motile_protocol::link::BOTH_WAYS;
 use motile_protocol::wire::{Branch, Interruption};
 
@@ -55,6 +56,19 @@ pub fn margin() -> Edges<f32> {
 /// The same for a control between two others.
 fn middle_margin() -> Edges<f32> {
     edges(INSET, GAP / 2., INSET, GAP / 2.)
+}
+
+/// Ghost buttons side by side stand nearer: they only show where they are under the pointer.
+const GHOST_GAP: f32 = 4.;
+
+/// The room around a ghost button that ends the strip.
+fn ghost_margin() -> Edges<f32> {
+    edges(INSET, GHOST_GAP / 2., INSET, INSET)
+}
+
+/// The same for a ghost button between two others.
+fn ghost_middle_margin() -> Edges<f32> {
+    edges(INSET, GHOST_GAP / 2., INSET, GHOST_GAP / 2.)
 }
 
 /// A strip of `height`, or as tall as what is in it with none. Its outline is inside it, so it is
@@ -218,7 +232,7 @@ pub fn interruption_strip(store: &Entity<Store>, interruption: Interruption, cx:
     let detail = interruption_detail(interruption, at);
     let symbol = interruption_label(interruption).1;
     let resets = limit_resets(store, interruption, cx);
-    let action_margin = if resets.is_some() { middle_margin() } else { margin() };
+    let action_margin = if resets.is_some() { ghost_middle_margin() } else { ghost_margin() };
     let button = |id: &'static str, title: &'static str, help: &'static str, run: fn(&mut Store)| {
         let store = store.clone();
         ActionButton::new(id, title).help(help).ghost().surface(Surface::Composer).margin(action_margin).on_click(
@@ -249,7 +263,7 @@ pub fn interruption_strip(store: &Entity<Store>, interruption: Interruption, cx:
     };
     let reset = resets.map(|(thread_id, resets)| {
         let menu = crate::usage::limits::reset_menu(0, &resets, store, Variant::Ghost, Some(thread_id), |_| {}, cx);
-        menu.button(|button| button.surface(Surface::Composer)).margin(margin()).up()
+        menu.button(|button| button.surface(Surface::Composer)).margin(ghost_margin()).up()
     });
     let help = format!("{title}. {detail}.");
     strip(true, Some(HEIGHT), cx)
@@ -273,11 +287,75 @@ pub fn interruption_strip(store: &Entity<Store>, interruption: Interruption, cx:
         .children(reset)
 }
 
+/// A system dialog open on the thread's server's screen, until it closes or the user says it isn't
+/// the thread's: it may hold up a command of the agent's, and only someone at the screen can answer it.
+pub fn dialog_strip(store: &Entity<Store>, thread: &ThreadInfo, cx: &App) -> Option<Div> {
+    let c = colors(cx);
+    let dialog = thread.dialogs.first()?;
+    let words = match thread.dialogs.len() {
+        1 => "A dialog is open".to_string(),
+        count => format!("{count} dialogs are open"),
+    };
+    let text = dialog.text.clone().unwrap_or_default();
+    let dismiss = {
+        let (store, thread_id) = (store.clone(), thread.id.clone());
+        ActionButton::new("dialog-dismiss", "Ignore")
+            .help("It isn't this thread's")
+            .ghost()
+            .surface(Surface::Composer)
+            .margin(ghost_middle_margin())
+            .on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.dismiss_dialogs(&thread_id);
+                    cx.notify();
+                })
+            })
+    };
+    let store = store.clone();
+    let show = ActionButton::new("dialog-show", "Show")
+        .help("Show it on the server's screen")
+        .ghost()
+        .tint(Some(c.warning))
+        .surface(Surface::Composer)
+        .margin(ghost_margin())
+        .on_click(move |_, _, cx| {
+            store.update(cx, |store, cx| {
+                store.open_tab(PanelTab::Screen);
+                cx.notify();
+            })
+        });
+    let strip = strip(true, Some(HEIGHT), cx)
+        .child(
+            div()
+                .ml(px(14.))
+                .mr(px(7.))
+                .flex_shrink_0()
+                .child(icons::symbol("app-window", IconSize::Sm).text_color(c.warning)),
+        )
+        .child(
+            div()
+                .id("dialog")
+                .min_w_0()
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_size(TextSize::Xs)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c.warning)
+                .when(!text.is_empty(), |words| words.tooltip(crate::ui::tooltip(text.clone())))
+                .child(words),
+        )
+        .child(div().flex_1().min_w(px(8.)))
+        .child(dismiss)
+        .child(show);
+    Some(strip)
+}
+
 /// Above the composer of a thread whose agent was at work when its server went out of reach: what
 /// the transcript shows is how the thread last was, not what it does now.
 pub fn offline_strip(server: Option<&Server>, cx: &App) -> Div {
     let c = colors(cx);
-    let title = format!("{} is offline", server.map_or("Its server", |server| server.short_name.as_str()));
+    let title = format!("{} is off", server.map_or("Its server", |server| server.short_name.as_str()));
     let detail = match server.and_then(|server| server.offline_since) {
         Some(since) => format!("This is the last known state, as of {}.", crate::format::stamp(since)),
         None => crate::models::OFFLINE_DETAIL.to_string(),
@@ -300,7 +378,7 @@ pub fn offline_strip(server: Option<&Server>, cx: &App) -> Div {
                     .flex()
                     .items_center()
                     .flex_shrink_0()
-                    .child(crate::sidebar::state_ring(c.muted_foreground, cx)),
+                    .child(icons::symbol("power", IconSize::Sm).text_color(c.muted_foreground)),
             )
             .child(
                 div()
@@ -824,6 +902,7 @@ pub fn context_strip(
                 id: copy.id.clone(),
                 name: server.map(|server| server.short_name.clone()).unwrap_or_default(),
                 tint: server.and_then(|server| server.down_tint(&c)),
+                icon: server.map_or(DEFAULT_SERVER_ICON, |server| server.icon),
                 current: copy.id == project.id,
             }
         })
@@ -835,6 +914,7 @@ pub fn context_strip(
         id: String,
         name: String,
         tint: Option<Hsla>,
+        icon: &'static str,
         current: bool,
     }
     /// Where the thread works, which is told and can't be changed here.
@@ -907,12 +987,13 @@ pub fn context_strip(
     let server_menu = |server: &Server, title: String| {
         let help = server_help.clone();
         let tint = server.down_tint(&c);
-        let symbol = icons::symbol("server", mark).when_some(tint, |symbol, tint| symbol.text_color(tint));
+        let symbol = icons::symbol(server.icon, mark).when_some(tint, |symbol, tint| symbol.text_color(tint));
         let choices = copies
             .iter()
             .map(|copy| {
                 let (choose, id) = (store.clone(), copy.id.clone());
-                let symbol = icons::symbol("server", mark).when_some(copy.tint, |symbol, tint| symbol.text_color(tint));
+                let symbol =
+                    icons::symbol(copy.icon, mark).when_some(copy.tint, |symbol, tint| symbol.text_color(tint));
                 DropdownChoice::new(copy.name.clone(), copy.current, move |_, cx| {
                     choose.update(cx, |store, cx| {
                         store.set_new_thread_project(Some(id.clone()), cx);
@@ -1026,7 +1107,7 @@ pub fn context_strip(
             .flex_shrink_0()
             .pl(px(14.))
             .tooltip(crate::ui::tooltip(format!("On {}", server.short_name)))
-            .child(part(title, icons::symbol("server", mark).text_color(tint).into_any_element(), cx))
+            .child(part(title, icons::symbol(server.icon, mark).text_color(tint).into_any_element(), cx))
             .into_any_element()
     });
     let project_part = div()

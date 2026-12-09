@@ -18,7 +18,7 @@ use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::panel::state::{Loaded, PanelTab, PanelTarget};
-use crate::store::{ComposerScope, Store};
+use crate::store::{ComposerScope, Store, preferences};
 use crate::theme::Colors;
 use crate::transcript::prose::{self, PreparedProse};
 
@@ -485,6 +485,7 @@ impl RawText {
                         .into_iter()
                         .map(|para| markdown::Para { start: para.start, len: para.len, kind: para.kind.into_core() })
                         .collect(),
+                    chips: Vec::new(),
                 };
                 Text::Prose(prose::prepare(&prose))
             }
@@ -573,8 +574,6 @@ pub struct PullRequests {
     pub commenting: Option<CommentedLine>,
     shown: Option<PanelTarget>,
     shown_number: Option<u64>,
-    /// How each project's pull requests merge, by project.
-    methods: Option<HashMap<String, MergeMethod>>,
     next_id: u64,
     notice_task: Option<Task<()>>,
 }
@@ -592,7 +591,6 @@ impl Default for PullRequests {
             commenting: None,
             shown: None,
             shown_number: None,
-            methods: None,
             next_id: 0,
             notice_task: None,
         }
@@ -662,19 +660,15 @@ impl Store {
         state.reads += 1;
     }
 
-    fn merge_method(&mut self, project_id: &str) -> Option<MergeMethod> {
-        if self.pull_requests.methods.is_none() {
-            self.pull_requests.methods = Some(self.prefs.get("pullRequest.methods").unwrap_or_default());
-        }
-        self.pull_requests.methods.as_ref()?.get(project_id).copied()
+    /// How the project's pull requests merge, as last chosen.
+    fn merge_method(&self, project_id: &str) -> Option<MergeMethod> {
+        self.preferences.entry(preferences::PULL_REQUEST_METHODS, project_id)
     }
 
     fn remember_merge_method(&mut self, method: MergeMethod, project_id: &str) {
-        self.merge_method(project_id);
-        let Some(methods) = self.pull_requests.methods.as_mut() else { return };
-        methods.insert(project_id.to_string(), method);
-        let saved = methods.clone();
-        self.prefs.set("pullRequest.methods", saved);
+        let mut methods = self.preferences.object(preferences::PULL_REQUEST_METHODS);
+        methods.insert(project_id.to_string(), serde_json::json!(method));
+        self.set_preference(preferences::PULL_REQUEST_METHODS, methods);
     }
 
     /// Asks the server for the pull request. What is shown of it stays until the answer is

@@ -54,6 +54,10 @@ object ComposerStrip {
     val margin = PaddingValues(start = gap / 2, top = inset, end = inset, bottom = inset)
     /** The same for a control between two others. */
     val middleMargin = PaddingValues(start = gap / 2, top = inset, end = gap / 2, bottom = inset)
+    /** Ghost buttons side by side stand nearer: they only show where they are under a finger. */
+    val ghostGap = 4.dp
+    val ghostMargin = PaddingValues(start = ghostGap / 2, top = inset, end = inset, bottom = inset)
+    val ghostMiddleMargin = PaddingValues(start = ghostGap / 2, top = inset, end = ghostGap / 2, bottom = inset)
     /** How far the strip's open edge goes under the composer, which covers its outline there. */
     val overlap = 1.dp
 }

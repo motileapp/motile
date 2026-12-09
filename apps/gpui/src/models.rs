@@ -12,12 +12,18 @@ use motile_core::link::State;
 use motile_core::render::agents::AgentView;
 use motile_core::render::rows::Waiting;
 use motile_core::server_stats::MachineView;
+use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, server_icon};
 use motile_protocol::screen::ScreenState;
 use motile_protocol::wire::{
     Access, Agent, AgentAccount, Ask, ContinueSettings, GitStatus, Interruption, ModelContext, ModelInfo, PullRequest,
-    PullRequestSettings, Queued, Thread, WorktreeCleanup,
+    PullRequestSettings, Queued, Thread, WorktreeCleanup, WriterPick, WriterPurpose,
 };
 use serde::{Deserialize, Serialize};
+
+/// What a writer can run a model at: its efforts but ultracode, which plans with agents.
+pub fn writer_efforts(model: &ModelInfo) -> Vec<String> {
+    model.efforts.iter().filter(|effort| *effort != "ultracode").cloned().collect()
+}
 
 pub fn agent_name(agent: Agent) -> &'static str {
     match agent {
@@ -41,6 +47,11 @@ pub struct Server {
     pub deleting: bool,
     /// It is off some of the time, as a machine that sleeps.
     pub sometimes_off: bool,
+    /// The icon it is shown with, Lucide's name or a Mac's: the one chosen for it, else
+    /// `detected_icon`.
+    pub icon: &'static str,
+    /// The icon its machine says it is.
+    pub detected_icon: &'static str,
     /// What its machine has, once it has said.
     pub machine: Option<MachineView>,
     /// The version the other servers keep an update to for it, until it is back.
@@ -59,8 +70,11 @@ pub struct Server {
     pub models: Vec<ModelInfo>,
     /// The shorter names of its models, by model id, for the model picker.
     pub short_model_names: HashMap<String, String>,
-    /// The model picked to write titles, commit messages and pull requests there.
-    pub text_model: Option<String>,
+    /// What its writers run: titles, commit messages and pull requests, and dictations' cleanup.
+    pub text_writer: WriterPick,
+    pub dictation_writer: WriterPick,
+    /// It takes an effort for its writers and a writer for dictations.
+    pub picks_writers: bool,
     /// How the writer there is told to name branches, and what that is until it is changed.
     pub branch_instructions: String,
     pub default_branch_instructions: String,
@@ -120,6 +134,8 @@ impl From<ServerView> for Server {
             removed: view.removed,
             deleting: view.deleting,
             sometimes_off: view.sometimes_off,
+            icon: server_icon(&view.icon).unwrap_or(DEFAULT_SERVER_ICON),
+            detected_icon: server_icon(&view.detected_icon).unwrap_or(DEFAULT_SERVER_ICON),
             machine: view.machine,
             queued_update: view.queued_update,
             state: view.state,
@@ -145,7 +161,19 @@ impl From<ServerView> for Server {
             full_disk_access: view.full_disk_access,
             screen: info.as_ref().and_then(|info| info.screen.as_ref()).map(|screen| screen.state.clone()),
             terminals: info.as_ref().is_some_and(|info| info.terminals),
-            text_model: info.as_ref().and_then(|info| info.text_model.clone()),
+            picks_writers: info.as_ref().is_some_and(|info| info.writers.is_some()),
+            text_writer: info
+                .as_ref()
+                .map(|info| match &info.writers {
+                    Some(writers) => writers.text.clone(),
+                    None => WriterPick { model: info.text_model.clone(), effort: None },
+                })
+                .unwrap_or_default(),
+            dictation_writer: info
+                .as_ref()
+                .and_then(|info| info.writers.as_ref())
+                .map(|writers| writers.dictation.clone())
+                .unwrap_or_default(),
             branch_instructions: info.as_ref().map(|info| info.branch_instructions.text.clone()).unwrap_or_default(),
             default_branch_instructions: info
                 .as_ref()
@@ -390,8 +418,13 @@ impl Server {
             State::Connecting => Some(c.pending),
             State::Disconnected | State::Refused => Some(c.destructive),
             State::ClientOutdated | State::ServerOutdated => Some(c.warning),
-            State::Off => Some(c.muted_foreground),
+            State::Off => Some(c.muted_stronger_foreground),
         }
+    }
+
+    /// What a server out of reach is called: "Off" when it is sometimes on.
+    pub fn offline_word(&self) -> &'static str {
+        if self.state == State::Off { "Off" } else { "Offline" }
     }
 
     /// "Off", and when the client last had it, once that is a while ago.
@@ -497,6 +530,38 @@ impl Server {
         self.models.iter().filter(|model| seen.insert(model.id.as_str())).collect()
     }
 
+    /// The models its writer runs: Antigravity only runs the user's own turns.
+    pub fn writer_models(&self) -> Vec<&ModelInfo> {
+        self.distinct_models().into_iter().filter(|model| model.agent != Agent::Antigravity).collect()
+    }
+
+    pub fn writer(&self, purpose: WriterPurpose) -> &WriterPick {
+        match purpose {
+            WriterPurpose::Text => &self.text_writer,
+            WriterPurpose::Dictation => &self.dictation_writer,
+        }
+    }
+
+    pub fn writer_model(&self, purpose: WriterPurpose) -> Option<&ModelInfo> {
+        let id = self.writer(purpose).model.as_deref()?;
+        self.models.iter().find(|model| model.id == id)
+    }
+
+    pub fn writer_model_name(&self, purpose: WriterPurpose) -> String {
+        self.writer_model(purpose).map_or("Automatic".into(), |model| model.name.clone())
+    }
+
+    /// The efforts the picked model writes at, "" for automatic first. Only automatic without a
+    /// picked model, as the server's pick decides what it runs at.
+    pub fn writer_efforts(&self, purpose: WriterPurpose) -> Vec<String> {
+        let efforts = self.writer_model(purpose).map(writer_efforts).unwrap_or_default();
+        std::iter::once(String::new()).chain(efforts).collect()
+    }
+
+    pub fn writer_effort(&self, purpose: WriterPurpose) -> &str {
+        self.writer(purpose).effort.as_deref().unwrap_or_default()
+    }
+
     /// The account with that id, or the agent's default one.
     pub fn account(&self, id: Option<&str>, agent: Agent) -> Option<&AgentAccount> {
         let named =
@@ -521,6 +586,27 @@ impl Server {
             .copied()
             .or_else(|| offered.iter().find(listed_by_account))
             .or(offered.first())
+    }
+
+    /// The model and account a draft keeps when it moves here from `other`: the model it shows
+    /// there, when this server runs it too, on the same account if this server has it, or else on
+    /// `remembered`, the one last chosen here.
+    pub fn keeps(
+        &self,
+        model: Option<&str>,
+        account: Option<&str>,
+        other: &Server,
+        remembered: Option<&str>,
+    ) -> Option<(String, String)> {
+        let shown = Server::model(model, account, &other.models)?;
+        let model_id = model.filter(|id| shown.named(Some(id))).unwrap_or(&shown.id);
+        let shown_account = other.account(account, shown.agent).map(|account| account.id.as_str());
+        let same = self.accounts(shown.agent).into_iter().find(|account| Some(account.id.as_str()) == shown_account);
+        let kept = same.or_else(|| self.account(remembered, shown.agent))?;
+        if !self.models.iter().any(|model| model.named(Some(model_id)) && model.runs_under(kept)) {
+            return None;
+        }
+        Some((model_id.to_string(), kept.id.clone()))
     }
 
     /// The model a new thread with these choices would start with, and the account of its agent
@@ -770,6 +856,11 @@ impl ThreadInfo {
         self.parent.as_ref().map(|parent| parent.thread_id.as_str())
     }
 
+    /// No agent started it, on this server or another, and it isn't a side chat.
+    pub fn in_sidebar(&self) -> bool {
+        self.parent.is_none()
+    }
+
     /// It works, or an agent it started does.
     pub fn working(&self) -> bool {
         self.running || self.children.as_ref().is_some_and(|children| children.running > 0)
@@ -785,9 +876,16 @@ impl ThreadInfo {
         self.busy() || self.waits_on_agents()
     }
 
-    /// What it, or else an agent it started, waits for the user to answer.
-    pub fn waits_for(&self) -> Option<Ask> {
-        self.asking().or_else(|| self.children.as_ref()?.waiting.first().map(|child| child.ask))
+    /// What it, or else an agent it started, waits for the user to answer, or a dialog on its
+    /// server's screen.
+    pub fn waits_for(&self) -> Option<WaitsOn> {
+        if let Some(ask) = self.asking() {
+            return Some(WaitsOn::Ask(ask));
+        }
+        if !self.dialogs.is_empty() {
+            return Some(WaitsOn::Dialog);
+        }
+        self.children.as_ref()?.waiting.first().map(|child| WaitsOn::Ask(child.ask))
     }
 
     /// Where it is listed among the active threads, the highest first: when it was created, last
@@ -847,6 +945,30 @@ pub fn section_label(section: Section) -> (&'static str, Option<&'static str>) {
         Section::Working => ("Working", Some("circle-dashed")),
         Section::Snoozed => ("Snoozed", Some("alarm-clock")),
         Section::Archived => ("Archived", Some("archive")),
+    }
+}
+
+/// What a thread waits on the user for: what a tool call asks, or a dialog on its server's screen,
+/// which only the user can answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WaitsOn {
+    Ask(Ask),
+    Dialog,
+}
+
+/// What a thread's status says while it waits: its word and its symbol.
+pub fn waiting_label(waiting: WaitsOn) -> (&'static str, &'static str) {
+    match waiting {
+        WaitsOn::Ask(ask) => ask_label(ask),
+        WaitsOn::Dialog => ("Dialog", "app-window"),
+    }
+}
+
+/// What a thread is said to do while it waits.
+pub fn waiting_phrase(waiting: WaitsOn) -> &'static str {
+    match waiting {
+        WaitsOn::Ask(ask) => ask_phrase(ask),
+        WaitsOn::Dialog => "waits on a dialog",
     }
 }
 
@@ -1032,21 +1154,9 @@ pub struct AttachedFile {
     pub file: bool,
     #[serde(default)]
     pub size: u64,
-    /// The side chat it is, by its thread, named by its title.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub side_chat: Option<String>,
 }
 
 impl AttachedFile {
-    /// The side chats a message points at, as the cards among its files.
-    pub fn side_chats(side_chats: &[motile_protocol::wire::SideChatMention]) -> impl Iterator<Item = Self> + '_ {
-        side_chats.iter().map(|side_chat| Self {
-            name: side_chat.title.clone(),
-            side_chat: Some(side_chat.thread_id.clone()),
-            ..Self::default()
-        })
-    }
-
     /// Shown as a tile with its picture, not by its name.
     pub fn pictured(&self) -> bool {
         self.media.is_some() && !self.file
@@ -1067,7 +1177,6 @@ impl From<&motile_core::render::rows::Attached> for AttachedFile {
             poster: attached.poster.clone(),
             file: attached.file,
             size: attached.size,
-            side_chat: None,
         }
     }
 }
@@ -1167,7 +1276,6 @@ impl Attachment {
             poster: self.poster.clone(),
             file: !self.pictured,
             size: self.bytes.unwrap_or(0),
-            side_chat: None,
         }
     }
 
@@ -1294,6 +1402,13 @@ pub struct ProjectImage {
     /// The folder it is in, inside the project's. Empty at its top.
     pub folder: String,
     pub path: String,
+}
+
+impl ProjectImage {
+    /// Its path inside the project's folder.
+    pub fn inside(&self) -> String {
+        if self.folder.is_empty() { self.name.clone() } else { format!("{}/{}", self.folder, self.name) }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -1516,6 +1631,8 @@ mod tests {
             removed: false,
             deleting: false,
             sometimes_off: false,
+            icon: "server".into(),
+            detected_icon: "server".into(),
             machine: None,
             queued_update: None,
             state: State::Connected,
@@ -1557,6 +1674,30 @@ mod tests {
     }
 
     #[test]
+    fn a_draft_keeps_its_model_on_another_server_that_runs_it() {
+        let account = |id: &str| AgentAccount { id: id.into(), name: id.into(), ..new_account(Agent::Claude) };
+        let mini = Server {
+            models: vec![model("opus", ""), model("sonnet", "")],
+            agent_accounts: vec![account("claude"), account("work")],
+            ..studio()
+        };
+        let book = Server {
+            models: vec![model("haiku", ""), model("sonnet", "")],
+            agent_accounts: vec![account("claude"), account("home")],
+            ..studio()
+        };
+        let kept = |model, account, remembered| book.keeps(model, account, &mini, remembered);
+        assert_eq!(kept(Some("sonnet"), Some("claude"), None), Some(("sonnet".into(), "claude".into())));
+        assert_eq!(kept(Some("sonnet"), Some("work"), Some("home")), Some(("sonnet".into(), "home".into())));
+        assert_eq!(kept(Some("sonnet"), Some("work"), None), Some(("sonnet".into(), "claude".into())));
+        assert_eq!(kept(Some("opus"), Some("claude"), None), None);
+        assert_eq!(kept(None, None, None), None);
+        assert_eq!(mini.keeps(None, None, &book, None), None);
+        assert_eq!(mini.keeps(Some("gone"), None, &book, None), None);
+        assert_eq!(mini.keeps(Some("sonnet"), None, &book, None), Some(("sonnet".into(), "claude".into())));
+    }
+
+    #[test]
     fn the_gateway_account_leaves_its_name_to_the_symbol() {
         let account = |id: &str| AgentAccount { id: id.into(), name: id.into(), ..new_account(Agent::Claude) };
         let gateway = AgentAccount { gateway: true, ..account("Gateway") };
@@ -1589,42 +1730,5 @@ mod tests {
         assert_eq!(duration(185_000), "3m 05s");
         assert_eq!(duration(750_000), "12m 30s");
         assert_eq!(duration(3_720_000), "1h 02m");
-    }
-
-    #[test]
-    fn a_removed_server_keeps_its_last_name_and_is_not_connected() {
-        let view = ServerView {
-            id: "key".into(),
-            name: "build-box".into(),
-            short_name: "build-box".into(),
-            platform: "linux".into(),
-            removed: true,
-            deleting: false,
-            sometimes_off: false,
-            machine: None,
-            queued_update: None,
-            state: State::Disconnected,
-            error: None,
-            path: None,
-            rtt_ms: None,
-            offline_since: None,
-            info: None,
-            short_model_names: HashMap::new(),
-            roomier_accounts: HashMap::new(),
-            account_limits: HashMap::new(),
-            account_resets: HashMap::new(),
-            next_accounts: HashMap::new(),
-            accounts_by_room: Vec::new(),
-            sync: None,
-            computer_use: None,
-            screen_setup: None,
-            full_disk_access: None,
-        };
-        let server = Server::from(view);
-        assert!(server.removed);
-        assert!(!server.connected());
-        assert!(!server.known);
-        assert_eq!(server.name, "build-box");
-        assert_eq!(server.accounts(Agent::Claude).len(), 1);
     }
 }

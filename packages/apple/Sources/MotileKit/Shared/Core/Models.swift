@@ -61,6 +61,27 @@ enum Agent: String, CaseIterable {
     }
 }
 
+/// What a server's writer writes.
+enum WriterPurpose: String {
+    case text, dictation
+}
+
+/// The model and effort a server's writer runs, each automatic when nil.
+struct WriterPick: Equatable {
+    let model: String?
+    let effort: String?
+
+    init(model: String?, effort: String?) {
+        self.model = model
+        self.effort = effort
+    }
+
+    init(json: JSON) {
+        model = json.optionalString("model")
+        effort = json.optionalString("effort")
+    }
+}
+
 struct ModelInfo: Equatable, Identifiable {
     let id: String
     let name: String
@@ -95,6 +116,11 @@ struct ModelInfo: Equatable, Identifiable {
     /// The context window `id` asks for, or the one it runs with by default.
     func context(_ id: String?) -> ModelContext? {
         contexts.first { $0.model == id } ?? contexts.first(where: \.isDefault)
+    }
+
+    /// What a writer can run it at: its efforts but ultracode, which plans with agents.
+    var writerEfforts: [String] {
+        efforts.filter { $0 != "ultracode" }
     }
 
     /// What the effort menu offers: the efforts, with the agent's own default as "" ahead of them
@@ -391,6 +417,10 @@ struct Server: Equatable, Identifiable {
     let deleting: Bool
     /// It is off some of the time, as a machine that sleeps.
     let sometimesOff: Bool
+    /// The icon it is shown with: the one chosen for it, else `detectedIcon`.
+    let icon: ServerIcon
+    /// The icon its machine says it is.
+    let detectedIcon: ServerIcon
     /// What its machine has, once it has said.
     let machine: Machine?
     /// The version the other servers keep an update to for it, until it is back.
@@ -405,8 +435,11 @@ struct Server: Equatable, Identifiable {
     let version: String
     let protocolVersion: Int
     let models: [ModelInfo]
-    /// The model picked to write titles, commit messages and pull requests there.
-    let textModel: String?
+    /// What its writers run: titles, commit messages and pull requests, and dictations' cleanup.
+    let textWriter: WriterPick
+    let dictationWriter: WriterPick
+    /// It takes an effort for its writers and a writer for dictations.
+    let picksWriters: Bool
     /// What the server does with pull requests by itself.
     let doneOnMerge: Bool
     let cleanMergedWorktrees: WorktreeCleanup
@@ -461,6 +494,8 @@ struct Server: Equatable, Identifiable {
         removed = json.bool("removed")
         deleting = json.bool("deleting")
         sometimesOff = json.bool("sometimes_off")
+        icon = ServerIcon(name: json.string("icon"))
+        detectedIcon = ServerIcon(name: json.string("detected_icon"))
         machine = json.object("machine").map(Machine.init(json:))
         queuedUpdate = json.optionalString("queued_update")
         state = State(rawValue: json.string("state")) ?? .connecting
@@ -487,7 +522,10 @@ struct Server: Equatable, Identifiable {
         terminals = info?.bool("terminals") ?? false
         protocolVersion = (info?["protocol"] as? NSNumber)?.intValue ?? 0
         models = (info?.objects("models") ?? []).map { ModelInfo(json: $0, shortNames: json.object("short_model_names")) }
-        textModel = info?.optionalString("text_model")
+        let writers = info?.object("writers")
+        picksWriters = writers != nil
+        textWriter = writers?.object("text").map(WriterPick.init(json:)) ?? WriterPick(model: info?.optionalString("text_model"), effort: nil)
+        dictationWriter = writers?.object("dictation").map(WriterPick.init(json:)) ?? WriterPick(model: nil, effort: nil)
         let settings = info?.object("pull_request_settings")
         doneOnMerge = settings?.bool("done_on_merge") ?? false
         cleanMergedWorktrees = WorktreeCleanup(rawValue: settings?.string("clean_merged_worktrees") ?? "") ?? .off
@@ -564,6 +602,11 @@ struct Server: Equatable, Identifiable {
         return models.filter { seen.insert($0.id).inserted }
     }
 
+    /// The models its writer runs: Antigravity only runs the user's own turns.
+    var writerModels: [ModelInfo] {
+        distinctModels.filter { $0.agent != .antigravity }
+    }
+
     /// The account with that id, or the agent's default one.
     func account(_ id: String?, of agent: Agent) -> AgentAccount? {
         agentAccounts.first { $0.agent == agent && $0.id == id } ?? accounts(of: agent).first
@@ -579,6 +622,19 @@ struct Server: Equatable, Identifiable {
         let named = offered.filter { $0.named(id) }
         let listedByAccount = { (model: ModelInfo) in model.account.isEmpty || model.account == account }
         return named.first(where: listedByAccount) ?? named.first ?? offered.first(where: listedByAccount) ?? offered.first
+    }
+
+    /// The model and account a draft keeps when it moves here from `other`: the model it shows
+    /// there, when this server runs it too, on the same account if this server has it, or else on
+    /// `remembered`, the one last chosen here.
+    func keeps(model id: String?, account: String?, from other: Server, remembered: String?) -> (model: String, account: String)? {
+        guard let shown = Server.model(id, account: account, among: other.models) else { return nil }
+        let modelID = id.flatMap { shown.named($0) ? $0 : nil } ?? shown.id
+        let shownAccount = other.account(account, of: shown.agent)
+        let same = accounts(of: shown.agent).first { $0.id == shownAccount?.id }
+        guard let kept = same ?? self.account(remembered, of: shown.agent),
+              models.contains(where: { $0.named(modelID) && $0.runs(under: kept) }) else { return nil }
+        return (modelID, kept.id)
     }
 
     /// The account and model a new thread starts on, when another account of its agent runs the
@@ -1078,14 +1134,14 @@ struct ThreadInfo: Equatable, Identifiable {
     let children: ThreadChildren?
     /// The terminals its server keeps for it, in the order they were opened.
     let terminals: [String]
-    /// The server its parent is on, when its agent was started there over a link.
-    let parentServerID: String?
     /// Where it went on on another server, or else came from.
     let moved: MovedThread?
     /// It went on on another server and is kept here to read: it has no composer.
     let readOnly: Bool
     /// Its server is out of reach: this is how it was when the client last reached it.
     let outOfReach: Bool
+    /// The system dialogs open on its server's screen that may hold up its agent's commands.
+    var dialogs: [ScreenDialog]
 
     init(json: JSON) {
         id = json.string("id")
@@ -1126,17 +1182,16 @@ struct ThreadInfo: Equatable, Identifiable {
         isSideChat = json.object("parent")?.bool("side") ?? false
         children = json.object("children").map(ThreadChildren.init(json:))
         terminals = json.strings("terminals")
-        parentServerID = json.object("parent")?.optionalString("server")
         moved = json.object("moved").map(MovedThread.init(json:))
         readOnly = json.bool("read_only")
         outOfReach = json.bool("out_of_reach")
+        dialogs = json.objects("dialogs").map(ScreenDialog.init(json:))
     }
 
     var isArchived: Bool { archivedAt != nil }
 
-    /// The sidebar lists it: no agent of this server started it, and it isn't a side chat. One an
-    /// agent of another server started is listed on its own server.
-    var inSidebar: Bool { parentID == nil || (parentServerID != nil && !isSideChat) }
+    /// The sidebar lists it: no agent started it, on this server or another, and it isn't a side chat.
+    var inSidebar: Bool { parentID == nil }
 
     /// The agent's process is still there, working or monitoring.
     var busy: Bool { running || monitoring }
@@ -1151,7 +1206,7 @@ struct ThreadInfo: Equatable, Identifiable {
     var unfinished: Bool { busy || waitsOnAgents }
 
     /// What it, or else an agent it started, waits for the user to answer.
-    var waitsFor: Ask? { asking ?? children?.waiting.first?.ask }
+    var waitsFor: Ask? { asking ?? (dialogs.isEmpty ? nil : .dialog) ?? children?.waiting.first?.ask }
 
     var monitoringSince: Double { turnEndedAt ?? updatedAt }
 
@@ -1171,6 +1226,33 @@ struct ThreadInfo: Equatable, Identifiable {
 
     static func listed(_ one: ThreadInfo, before other: ThreadInfo) -> Bool {
         (one.listedAt, one.id) > (other.listedAt, other.id)
+    }
+
+    /// Moves a thread in the sidebar's lists only when its place there changed. One that isn't
+    /// `inSidebar`, as a thread that gains a parent, leaves them.
+    static func relist(
+        from before: ThreadInfo?,
+        to thread: ThreadInfo?,
+        in change: (ThreadSection, (inout [ThreadInfo]) -> Void) -> Void
+    ) {
+        let before = before.flatMap { $0.inSidebar ? $0 : nil }
+        let thread = thread.flatMap { $0.inSidebar ? $0 : nil }
+        if let before, let thread, before.section == thread.section, before.listedAt == thread.listedAt {
+            change(thread.section) { list in
+                guard let index = list.index(of: before) else { return }
+                list[index] = thread
+            }
+            return
+        }
+        if let before {
+            change(before.section) { list in
+                guard let index = list.index(of: before) else { return }
+                list.remove(at: index)
+            }
+        }
+        if let thread {
+            change(thread.section) { $0.insert(thread, at: $0.place(of: thread)) }
+        }
     }
 }
 
@@ -1242,12 +1324,15 @@ enum Ask: String {
     case approval
     case question
     case plan
+    /// A dialog on the server's screen, which only the client's user can answer.
+    case dialog
 
     var word: String {
         switch self {
         case .approval: "Approval"
         case .question: "Question"
         case .plan: "Plan"
+        case .dialog: "Dialog"
         }
     }
 
@@ -1257,6 +1342,7 @@ enum Ask: String {
         case .approval: "needs approval"
         case .question: "has a question"
         case .plan: "has a plan"
+        case .dialog: "waits on a dialog"
         }
     }
 
@@ -1265,6 +1351,7 @@ enum Ask: String {
         case .approval: .shield
         case .question: .messageCircleQuestionMark
         case .plan: .clipboardList
+        case .dialog: .appWindow
         }
     }
 
@@ -1274,7 +1361,24 @@ enum Ask: String {
         case .approval: "Waiting for your approval"
         case .question: "Waiting for your answer"
         case .plan: "Waiting for you to review the plan"
+        case .dialog: "Waiting on a dialog on the screen"
         }
+    }
+}
+
+/// A system dialog on a server's screen, such as the keychain asking for a password.
+struct ScreenDialog: Equatable, Identifiable {
+    let id: String
+    /// What it says, when the server could read it.
+    let text: String?
+    /// Where it is, in parts of the screen's width and height from its top left corner.
+    let area: CGRect
+
+    init(json: JSON) {
+        id = json.string("id")
+        text = json.optionalString("text")
+        let area = json.object("area") ?? [:]
+        self.area = CGRect(x: area.double("x"), y: area.double("y"), width: area.double("width"), height: area.double("height"))
     }
 }
 
@@ -1570,8 +1674,6 @@ struct AttachedFile: Equatable, Codable {
     let poster: String?
     var file = false
     var size: Int64 = 0
-    /// The side chat the message points at, by its thread, shown as a card that opens it.
-    var sideChat: String?
 
     /// Shown as a tile with its picture, not by its name.
     var pictured: Bool { media != nil && !file }
@@ -1587,13 +1689,6 @@ struct AttachedFile: Equatable, Codable {
 }
 
 extension AttachedFile {
-    /// The side chats a row's message points at, as the cards under it.
-    static func sideChats(of json: JSON) -> [AttachedFile] {
-        json.objects("side_chats").map {
-            AttachedFile(name: $0.string("title"), media: nil, video: false, poster: nil, sideChat: $0.string("thread_id"))
-        }
-    }
-
     init(json: JSON) {
         self.init(
             name: json.string("name"), media: json.optionalString("media"), video: json.bool("video"), poster: json.optionalString("poster"),
@@ -1786,7 +1881,7 @@ struct LinkAsk: Equatable {
         let direction: String
         /// "studio ⇄ workshop".
         let label: String
-        /// "Each commands the other".
+        /// "Each controls the other".
         let detail: String
 
         var id: String { direction }
@@ -1968,6 +2063,8 @@ struct ProjectImage {
     /// The folder it is in, inside the project's. Empty at its top.
     let folder: String
     let path: String
+    /// Its path inside the project's folder.
+    var inside: String { folder.isEmpty ? name : "\(folder)/\(name)" }
 
     init(json: JSON) {
         name = json.string("name")

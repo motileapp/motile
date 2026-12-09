@@ -27,6 +27,8 @@ enum ButtonVariant {
     /// Nothing until the pointer is over it, then lit as an overlay button is: the buttons inside a
     /// `ButtonPill`.
     case overlayGhost
+    /// What stops a dictation, a step above the composer and lit a step further.
+    case stop
 }
 
 /// What a button shows before its words: a symbol, a picture of its own like a logo, or
@@ -59,7 +61,7 @@ struct ControlLook {
     var foreground: Color {
         if let tint, takesTint { return tint }
         switch variant {
-        case .secondary, .outline: return .themeForeground
+        case .secondary, .outline, .stop: return .themeForeground
         case .primary: return .themePrimaryForeground
         case .danger: return .themeDestructiveForeground
         case .success: return .themeSuccessForeground
@@ -81,11 +83,12 @@ struct ControlLook {
         case .success: filled(.themeSuccess)
         case .warning: filled(.themeWarning)
         case .waiting: filled(.themePending)
-        case .ghost: AnyShapeStyle(selected ? surface.color(.controlLit) : lit ? ghostLit : .clear)
+        case .ghost: AnyShapeStyle(selected || lit ? ghostLit : .clear)
         case .link: lit ? AnyShapeStyle(Color.themePrimary.wash()) : AnyShapeStyle(Color.clear)
         case .accent: AnyShapeStyle(Color.themePrimary.wash(lit: lit))
         case .overlay: AnyShapeStyle(lit ? Color.themeOverlayButtonAccent : Color.themeOverlayButton)
         case .overlayGhost: AnyShapeStyle(lit ? Color.themeOverlayButtonAccent : Color.clear)
+        case .stop: AnyShapeStyle(selected || lit ? Color.themeBorderComposerStrongest : Color.themeBorderComposerStronger)
         }
     }
 
@@ -164,7 +167,7 @@ extension ControlLook {
     var fillsAtRest: Bool { !(variant == .ghost && !selected) && variant != .link && variant != .overlayGhost }
 
     /// Whether a tint colours its words and symbol.
-    var takesTint: Bool { variant == .ghost || variant == .secondary || variant == .outline }
+    var takesTint: Bool { variant == .ghost || variant == .secondary || variant == .outline || variant == .stop }
 
     /// Its chevron's colour: its words' on a fill of a colour of its own or when it stands alone,
     /// a step quieter otherwise, and quieter still on a menu.
@@ -179,7 +182,7 @@ extension ControlLook {
     /// The colour of its words and symbol without a tint, for the views the transcript draws itself.
     var platformForeground: PlatformColor {
         switch variant {
-        case .secondary, .outline: return Theme.foreground
+        case .secondary, .outline, .stop: return Theme.foreground
         case .primary: return Theme.primaryForeground
         case .danger: return Theme.destructiveForeground
         case .success: return Theme.successForeground
@@ -201,11 +204,12 @@ extension ControlLook {
         case .success: return filled(Theme.success)
         case .warning: return filled(Theme.warning)
         case .waiting: return filled(Theme.pending)
-        case .ghost: return selected ? surface.platform(.controlLit) : lit ? platformGhostLit : .clear
+        case .ghost: return selected || lit ? platformGhostLit : .clear
         case .link: return lit ? Theme.primaryTint : .clear
         case .accent: return lit ? Theme.primaryTintStronger : Theme.primaryTint
         case .overlay: return lit ? Theme.overlayButtonAccent : Theme.overlayButton
         case .overlayGhost: return lit ? Theme.overlayButtonAccent : .clear
+        case .stop: return selected || lit ? Theme.borderComposerStrongest : Theme.borderComposerStronger
         }
     }
 
@@ -553,6 +557,7 @@ private struct ControlBody<Label: View>: View {
         surfaced(look, dimmed: dimmed)
             .contentShape(Rectangle())
             .animation(.easeOut(duration: ControlLook.recolor), value: look.variant)
+            .geometryGroup()
             .onHover { hovering = $0 }
             .onChange(of: look.variant, initial: true) { old, new in reveal(new, over: old) }
             .onChange(of: signals, initial: true) { _, signals in signal(signals, look: look) }
@@ -575,12 +580,13 @@ private struct ControlBody<Label: View>: View {
     }
 
     #if os(iOS)
-    /// On glass its new colour is the glass's own tint, which glass blends into from the old one.
+    /// On glass its new colour is the glass's own tint, which glass blends into from the old one. A
+    /// ghost has no glass, and grows it when it turns into another variant.
     @available(iOS 26.0, *)
     private func glassed(_ look: ControlLook, dimmed: Bool) -> some View {
         label
             .foregroundStyle(look.foreground)
-            .glassEffect(.regular.tint(look.glassTint).interactive(), in: GlassShape(shape: look.shape, insets: margin))
+            .glassEffect(look.variant == .ghost ? .identity : .regular.tint(look.glassTint).interactive(), in: GlassShape(shape: look.shape, insets: margin))
             .opacity(.disabled, when: dimmed)
     }
     #endif

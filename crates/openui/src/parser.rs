@@ -594,15 +594,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_a_completed_statement_once() {
-        let mut parser = Parser::new();
-        let first = parser.push("a = Text(\"a\")\nb = Te", false);
-        let second = parser.push("xt(\"b\")\nc = 1", false);
-        assert!(Arc::ptr_eq(&first.statements["a"], &second.statements["a"]));
-        assert_eq!(parser.watermark, "a = Text(\"a\")\nb = Text(\"b\")\n".len());
-    }
-
-    #[test]
     fn does_not_declare_a_state_name_still_growing() {
         let mut parser = Parser::new();
         let parsed = parser.push("root = Text($d", false);

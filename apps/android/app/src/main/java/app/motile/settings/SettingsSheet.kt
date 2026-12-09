@@ -40,6 +40,7 @@ import app.motile.core.AppStore
 import app.motile.core.PanelPage
 import app.motile.core.SettingsEntry
 import app.motile.core.SettingsSection
+import app.motile.core.WriterPurpose
 import app.motile.layout.KeyboardFocus
 import app.motile.layout.SIDEBAR_WIDTH
 import app.motile.platform.Symbol
@@ -57,17 +58,28 @@ sealed interface SettingsRoute {
     data class Section(val section: SettingsSection) : SettingsRoute
     /** A server's page; a `removed` one's only deletes its copies. */
     data class ServerPage(val serverID: String, val removed: Boolean = false) : SettingsRoute
+    data class ServerIcon(val serverID: String) : SettingsRoute
     data object AddServer : SettingsRoute
     data object Relay : SettingsRoute
     data object Backup : SettingsRoute
     data class ProjectPage(val projectID: String) : SettingsRoute
     data class WorktreeSetup(val projectID: String) : SettingsRoute
     data class BranchNames(val serverID: String) : SettingsRoute
+    data class Writer(val serverID: String, val purpose: WriterPurpose) : SettingsRoute
+    data class WriterEffort(val serverID: String, val purpose: WriterPurpose) : SettingsRoute
     data object AddProject : SettingsRoute
     data class ProjectIcon(val projectID: String) : SettingsRoute
     data object GatewayLog : SettingsRoute
     data class GatewayRequest(val entry: Long) : SettingsRoute
     data object McpServerActivity : SettingsRoute
+    /** The Whisper models of a machine: null for this device. */
+    data class VoiceModels(val machine: String?) : SettingsRoute
+    /** A cloud provider's key on a server: null for every server that offers it. */
+    data class VoiceProvider(val server: String?, val provider: String) : SettingsRoute
+    /** A cloud provider's servers, when several offer it. */
+    data class VoiceProviderServers(val provider: String) : SettingsRoute
+    /** The personal dictionary, or a project's. */
+    data class VoiceWords(val projectID: String?) : SettingsRoute
 }
 
 /** The pages pushed over the settings' list, kept while the command panel covers the settings so that they come back as they were. */
@@ -185,17 +197,24 @@ private fun RoutePage(route: SettingsRoute) {
     when (route) {
         is SettingsRoute.Section -> SettingsScreen(route.section.title) { SettingsPage(route.section) }
         is SettingsRoute.ServerPage -> ServerSettingsPage(route.serverID, route.removed)
+        is SettingsRoute.ServerIcon -> ServerIconPage(route.serverID)
         SettingsRoute.AddServer -> AddServerPage()
         SettingsRoute.Relay -> RelayPage()
         SettingsRoute.Backup -> BackupPage()
         is SettingsRoute.ProjectPage -> ProjectSettingsPage(route.projectID)
         is SettingsRoute.WorktreeSetup -> WorktreeSetupPage(route.projectID)
         is SettingsRoute.BranchNames -> BranchNamesPage(route.serverID)
+        is SettingsRoute.Writer -> WriterPage(route.serverID, route.purpose)
+        is SettingsRoute.WriterEffort -> WriterEffortPage(route.serverID, route.purpose)
         SettingsRoute.AddProject -> CommandPanel(LocalStore.current.addProjectPage, inStack = true, onLeave = LocalSettingsNavigator.current.pop)
         is SettingsRoute.ProjectIcon -> CommandPanel(PanelPage.Icon(route.projectID), inStack = true, onLeave = LocalSettingsNavigator.current.pop)
         SettingsRoute.GatewayLog -> GatewayLogPage()
         is SettingsRoute.GatewayRequest -> GatewayRequestPage(route.entry)
         SettingsRoute.McpServerActivity -> McpServerActivityPage()
+        is SettingsRoute.VoiceModels -> VoiceModelsPage(route.machine)
+        is SettingsRoute.VoiceProvider -> VoiceProviderPage(route.server, route.provider)
+        is SettingsRoute.VoiceProviderServers -> VoiceProviderServersPage(route.provider)
+        is SettingsRoute.VoiceWords -> VoiceWordsPage(route.projectID)
     }
 }
 
@@ -215,7 +234,7 @@ fun SettingsBar(title: String, trailing: (@Composable () -> Unit)? = null, subti
 }
 
 private val sectionGroups = listOf(
-    listOf(SettingsSection.General, SettingsSection.Notifications),
+    listOf(SettingsSection.General, SettingsSection.Notifications, SettingsSection.Voice),
     listOf(SettingsSection.Accounts, SettingsSection.Servers, SettingsSection.AgentGateway, SettingsSection.McpGateway, SettingsSection.Projects),
     listOf(SettingsSection.PullRequests, SettingsSection.TextGeneration),
     listOf(SettingsSection.Integrations),

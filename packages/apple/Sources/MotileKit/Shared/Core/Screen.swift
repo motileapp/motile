@@ -46,6 +46,12 @@ enum ScreenPlace: Equatable {
     case tab, float, window, fullScreen
 }
 
+/// A part of a screen to zoom in on, as parts of it. Asked again, the same part is a new focus.
+struct ScreenFocus: Equatable {
+    let area: CGRect
+    let id = UUID()
+}
+
 /// The servers' screens the views show: what the core says of each, which views watch them and
 /// at what size, the threads with the screen floating over them, and what goes to the servers.
 @Observable
@@ -63,6 +69,8 @@ final class ScreenModel {
     }
     /// The server whose screen covers the window, or the whole screen on iOS.
     var fullScreen: String?
+    /// Where on each server's screen its picture zooms in next: a dialog to answer.
+    var focus: [String: ScreenFocus] = [:]
     /// Where the floating box was left, the same for every thread on this client.
     private(set) var floatSpot: ScreenFloatSpot? {
         didSet { defaults.set(try? JSONEncoder().encode(floatSpot), forKey: "screen.floatSpot") }

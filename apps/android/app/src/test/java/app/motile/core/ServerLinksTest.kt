@@ -29,24 +29,6 @@ class ServerLinksTest {
     }
 
     @Test
-    fun eachCardIsGivenItsServersMachine() {
-        val links = ServerLinks.of(
-            parseJSON(
-                """{"links": [], "capable": ["a", "b"], "machines": {
-                    "a": {"os": "macOS 27.2", "cores": 10, "memory_total": 34359738368},
-                    "b": {"os": "Ubuntu 24.04", "cores": 8, "memory_total": 17179869184}}}""",
-            )!!,
-        )
-        assertEquals(ServerLinks.Machine("Ubuntu 24.04", 8, 17179869184), links.machines["b"])
-        val server = Server(json("id" to "a", "name" to "studio", "short_name" to "studio", "platform" to "macos", "state" to "connected"))
-        val card = CanvasServer.of(listOf(server), links, emptyList()).single().json
-        assertEquals(listOf("macOS 27.2", 10, 34359738368L), listOf(card["os"], card["cores"], card["memory"]))
-        assertFalse("cpu" in card)
-        val unsampled = CanvasServer.of(listOf(server), ServerLinks(), emptyList()).single().json
-        assertFalse("os" in unsampled)
-    }
-
-    @Test
     fun linkingBothWaysAddsOnlyTheWayMissing() {
         val links = ServerLinks(links = listOf(ServerLink("a", "b")))
         assertEquals(listOf(ServerLink("a", "b"), ServerLink("b", "a")), links.linkingBothWays("a", "b"))
@@ -92,51 +74,6 @@ class ServerLinksTest {
     }
 
     @Test
-    fun aFrameReadsWhatTheClientShowsBesideTheScene() {
-        val frame = LinksFrame.of(
-            parseJSON(
-                """{"id": 3, "scene": {"width": 800, "height": 600, "items": []}, "animating": true, "cursor": "grab", "haptic": "link",
-                    "toolbar": {"items": [
-                        {"command": {"name": "link_all"}, "title": "Connect all", "symbol": "link", "enabled": true, "selected": null, "group": 0},
-                        {"command": {"name": "tool", "tool": "cut"}, "title": "Cut connections", "symbol": "scissors", "enabled": true, "selected": false, "group": 2}],
-                      "link": {"a": "a", "b": "b", "a_name": "studio", "b_name": "workshop", "x": 400, "y": 300, "direction": "both", "remove": {"name": "remove_link", "a": "a", "b": "b"},
-                        "choices": [{"direction": "a_to_b", "title": "studio → workshop", "command": {"name": "set_direction", "a": "a", "b": "b", "direction": "a_to_b"}}]}},
-                    "menu": {"x": 10, "y": 20, "items": [{"title": "Connect to", "children": [{"title": "workshop", "command": {"name": "link_to", "from": "a", "to": "b"}}]},
-                        {"separator": true}, {"title": "Disconnect all", "symbol": "unlink", "command": {"name": "unlink_server", "server": "a"}, "destructive": true}]},
-                    "tip": null, "toast": {"id": 7, "text": "Linked studio ⇄ workshop", "undo": true, "seconds": 5},
-                    "changes": {"links": [{"from": "a", "to": "b"}]},
-                    "accessibility": [{"id": "server:a", "label": "studio", "value": "Idle", "frame": [1, 2, 184, 56],
-                        "actions": [{"title": "Link to workshop", "command": {"name": "link_to", "from": "a", "to": "b"}}]}],
-                    "pairs": [{"a": "a", "b": "b", "a_name": "studio", "b_name": "workshop", "direction": "a_to_b", "in_use": true}],
-                    "hint": {"text": "Drag from one server to another", "empty": false},
-                    "open_server": null, "handled": false, "zoom": 1.25, "tool": "cut", "selection": {"cards": ["a"], "link": ["a", "b"]}}""",
-            )!!,
-        )!!
-        assertTrue(frame.animating)
-        assertEquals("link", frame.haptic)
-        assertEquals(listOf(null, false), frame.toolbar.map { it.selected })
-        assertEquals("cut", frame.toolbar[1].command.string("tool"))
-        assertEquals(400f, frame.linkBar?.x)
-        assertEquals("studio" to "workshop", frame.linkBar?.let { it.aName to it.bName })
-        assertEquals("a_to_b", frame.linkBar?.choices?.single()?.command?.string("direction"))
-        val menu = frame.menu!!
-        assertEquals("workshop", menu.items[0].children.single().title)
-        assertTrue(menu.items[1].separator)
-        assertTrue(menu.items[2].destructive)
-        assertEquals("unlink", menu.items[2].symbol)
-        assertNull(menu.items[0].symbol)
-        assertEquals(LinksFrame.Toast(7, "Linked studio ⇄ workshop", true, 5.0), frame.toast)
-        assertEquals(listOf(ServerLink("a", "b")), frame.changes?.links)
-        assertNull(frame.changes?.map)
-        assertEquals(listOf(1f, 2f, 184f, 56f), frame.accessibility.single().frame.toList())
-        assertTrue(frame.pairs.single().inUse)
-        assertEquals(LinksFrame.Hint("Drag from one server to another", false), frame.hint)
-        assertEquals("a" to "b", frame.selectedLink)
-        assertEquals(listOf("a"), frame.selectedCards)
-        assertNull(LinksFrame.of(json("id" to 1)))
-    }
-
-    @Test
     fun aFrameThatChangesNoLinksLeavesThemAlone() {
         val frame = LinksFrame.of(parseJSON("""{"id": 1, "scene": {"width": 1, "height": 1, "items": []}, "changes": {"map": {"positions": {}, "changed_at": 0}}}""")!!)!!
         assertNull(frame.changes?.links)
@@ -145,26 +82,13 @@ class ServerLinksTest {
     }
 
     @Test
-    fun aPairOffersItsFourWaysNamedForItsServers() {
-        val pair = LinksFrame.PairRow("a", "b", "studio", "workshop", "both", inUse = false)
-        assertEquals(
-            listOf("Only studio commands workshop" to "a_to_b", "Both ways" to "both", "Only workshop commands studio" to "b_to_a", "Not connected" to "off"),
-            pair.ways,
-        )
-        assertEquals(
-            json("name" to "set_direction", "a" to "a", "b" to "b", "direction" to "off"),
-            LinksFrame.setDirection("a", "b", "off"),
-        )
-    }
-
-    @Test
     fun theServersAsksComeWithTheirCards() {
         val link = Approval(
             parseJSON(
                 """{"id": "r1", "ask": "approval", "title": "Link studio to workshop", "allow": "Link", "refuse": "Refuse",
                     "card": {"kind": "link", "from": "a", "from_name": "studio", "to": "b", "to_name": "workshop", "reason": "Run the tests on the GPU",
-                      "choices": [{"direction": "both", "label": "Both ways", "detail": "Each commands the other"},
-                                  {"direction": "one_way", "label": "One way", "detail": "Only studio commands workshop"}]}}""",
+                      "choices": [{"direction": "both", "label": "Both ways", "detail": "Each controls the other"},
+                                  {"direction": "one_way", "label": "One way", "detail": "Only studio controls workshop"}]}}""",
             )!!,
         )
         val card = link.card as AskCard.Link

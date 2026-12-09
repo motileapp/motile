@@ -2,7 +2,10 @@ export type Agent = "claude" | "codex" | "antigravity"
 
 export type Project = { name: string; color: string }
 
-export type Server = { name: string; path: string; ms: number }
+/** A server's icon: Lucide's laptop or cloud, or the Mac Studio the apps draw. */
+export type ServerKind = "laptop" | "cloud" | "mac-studio"
+
+export type Server = { name: string; path: string; ms: number; icon: ServerKind }
 
 export function shortName(server: Server) {
   return server.name.slice(0, 8).trimEnd()
@@ -90,11 +93,12 @@ const web: Project = { name: "web", color: "var(--chart-2)" }
 const mobile: Project = { name: "mobile", color: "var(--chart-3)" }
 
 export const servers: Server[] = [
-  { name: "studio", path: "Direct", ms: 41 },
-  { name: "build-box", path: "Direct", ms: 63 },
+  { name: "studio", path: "Direct", ms: 41, icon: "mac-studio" },
+  { name: "macbook", path: "Direct", ms: 18, icon: "laptop" },
+  { name: "linux", path: "Direct", ms: 63, icon: "cloud" },
 ]
 
-const [studio, buildBox] = servers
+const [studio, macbook, linux] = servers
 
 const paymentsReview: StartedAgent = {
   agent: "codex",
@@ -290,7 +294,7 @@ src/middleware.ts
     branch: "fix-checkout-flake",
     agent: "codex",
     model: "6.1-Sol",
-    server: buildBox,
+    server: linux,
     status: { kind: "working", since: 42 },
     worktree: true,
     items: [
@@ -433,7 +437,7 @@ src/middleware.ts
     branch: "savings",
     agent: "codex",
     model: "6.1-Sol",
-    server: studio,
+    server: macbook,
     status: { kind: "idle", ago: "18m" },
     items: [
       {
@@ -466,7 +470,7 @@ src/middleware.ts
     branch: "settings-sqlite",
     agent: "antigravity",
     model: "4 Neon",
-    server: studio,
+    server: linux,
     status: { kind: "approval" },
     items: [
       {
@@ -555,7 +559,7 @@ export const snoozedThreads: ShelvedThread[] = [
     branch: "billing-webhooks",
     agent: "codex",
     model: "6.1-Sol",
-    server: buildBox,
+    server: linux,
     ago: "2h",
   },
 ]
@@ -567,7 +571,7 @@ export const archivedThreads: ShelvedThread[] = [
     branch: "settings-dark-mode",
     agent: "claude",
     model: "Opus 5.5 · Work",
-    server: studio,
+    server: macbook,
     ago: "1h",
     pullRequest: { number: 124, title: "Add dark mode to the settings page" },
   },
@@ -577,7 +581,7 @@ export const archivedThreads: ShelvedThread[] = [
     branch: "bump-iroh",
     agent: "codex",
     model: "6.1-Sol",
-    server: buildBox,
+    server: linux,
     ago: "3h",
     pullRequest: { number: 125, title: "Bump iroh to 0.95" },
   },
@@ -596,7 +600,7 @@ export const archivedThreads: ShelvedThread[] = [
     branch: "main",
     agent: "claude",
     model: "Sonnet 5.5 · Personal",
-    server: studio,
+    server: macbook,
     ago: "1d",
   },
   {
@@ -605,7 +609,7 @@ export const archivedThreads: ShelvedThread[] = [
     branch: "avatar-cache",
     agent: "codex",
     model: "6.1-Sol",
-    server: buildBox,
+    server: linux,
     ago: "2d",
     pullRequest: {
       number: 119,

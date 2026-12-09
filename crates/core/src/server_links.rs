@@ -114,7 +114,7 @@ mod tests {
     }
 
     fn machine() -> Machine {
-        Machine { os: "Ubuntu 24.04".into(), cores: 8, memory_total: 16_000_000_000 }
+        Machine { os: "Ubuntu 24.04".into(), cores: 8, memory_total: 16_000_000_000, icon: None }
     }
 
     fn map(changed_at: f64) -> ServerMap {

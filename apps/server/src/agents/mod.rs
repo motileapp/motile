@@ -48,6 +48,7 @@ pub fn instructions(turn: &Turn) -> String {
     text += SHOWING_MEDIA;
     match turn.mcp {
         Some(mcp) => {
+            text += SENDING_MID_TURN;
             if let Some(driver) = &mcp.computer_use {
                 text += &crate::computer_use::instructions(driver);
             }
@@ -74,6 +75,13 @@ pub fn instructions(turn: &Turn) -> String {
     text
 }
 
+/// Claude Code passes on what an agent writes before a tool call only as a summary, and every
+/// client folds it away once the turn ends.
+const SENDING_MID_TURN: &str = " Text you write before a tool call may reach the user only as a one-line summary, \
+     without its images, files or programs, and it folds away once your turn ends. When the user must see something \
+     before your turn ends, such as a screenshot, a draft, or what a question you are about to ask refers to, send it \
+     with the motile tool send_to_user. Put everything else in your final message.";
+
 const READING_THE_GUIDE: &str = "\n\nBefore you write a program, read the motile tool openui_guide: the language, \
      Motile's components and functions, and the tools a program's Query and Mutation call. Read all of its pages, once \
      in a thread and again when they are no longer in your context. Check a program you aren't sure of with the motile \
@@ -90,8 +98,10 @@ const STARTING_AGENTS: &str = "\n\nYou can start agents on the other accounts of
      create_thread, list_threads, update_thread, thread_queue, list_projects, add_project, read_pull_request, \
      link_pull_request and git_status start, find and change threads, projects and pull requests when the user asks. \
      Given `server`, they do it on another of the user's servers, which list_servers lists, and move_thread moves your \
-     thread to one with your work. A motile tool that isn't listed may load only when first used: look \
-     it up with your tool search, or call it by name, before you decide it's missing.";
+     thread to one with your work. To point the user at a thread, write the `link` these tools give it, a Markdown \
+     link to motile://thread/…, which the user's clients show as a chip that opens the thread. A motile tool that \
+     isn't listed may load only when first used: look it up with your tool search, or call it by name, before you \
+     decide it's missing.";
 
 pub use motile_protocol::wire::PLAN_TOOL;
 
@@ -178,11 +188,9 @@ pub enum AgentEvent {
         /// The turn was stopped for a message the agent was given, which it answers next.
         preempted: bool,
     },
-    /// What the agent spent, by model. Claude Code counts from the start of its session
-    /// (`total`), Codex since it last said.
+    /// What the agent spent, by model, since it last said.
     Usage {
         spent: Vec<ModelUsage>,
-        total: bool,
         /// How large the model's context is, and how much of it the session's last request took.
         context_window: Option<u64>,
         context_used: Option<u64>,
@@ -392,10 +400,19 @@ pub enum Parser {
 }
 
 impl Parser {
-    /// Reads the output of the process started for `turn` with this prompt.
-    pub fn new(turn: &Turn, cwd: &str, prompt: &str, prompt_id: &str) -> Self {
+    /// Reads the output of the process started for `turn` with this prompt. Claude Code counts what
+    /// it spends on from `spent_before`, what the session it resumes had spent, and brings the
+    /// agents it had `started` back on their calls.
+    pub fn new(
+        turn: &Turn,
+        cwd: &str,
+        prompt: &str,
+        prompt_id: &str,
+        spent_before: Vec<ModelUsage>,
+        started: Vec<claude::StartedAgent>,
+    ) -> Self {
         match turn.agent {
-            Agent::Claude => Self::Claude(Box::default()),
+            Agent::Claude => Self::Claude(Box::new(claude::Parser::resuming(spent_before, started))),
             Agent::Codex => Self::Codex(Box::new(codex::Parser::new(turn, cwd, prompt, prompt_id))),
             Agent::Antigravity => Self::Antigravity(Box::new(antigravity::Parser::new(turn, cwd, prompt))),
         }

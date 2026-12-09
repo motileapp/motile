@@ -1,3 +1,4 @@
+import MotileShared
 import Foundation
 import SwiftUI
 import QuartzCore
@@ -35,14 +36,18 @@ protocol RowOwner: AnyObject {
     func openDiff(turn itemID: String, path: String?)
     /// Signs the agent's account `accountID` in again.
     func signIn(accountID: String)
+    /// Opens the thread's server's screen.
+    func openScreen()
     /// Shows what the agent did that the item's tool call started.
     func openAgent(itemID: String)
     /// Opens the thread an agent the thread's agent started works in.
     func openThread(id: String)
     /// Opens a thread on another server, which the client may not have yet.
     func openThread(id: String, on serverID: String)
-    /// Opens a side chat of the thread beside it.
-    func openSideChat(id: String)
+    /// Opens the thread a chip in a message links to.
+    func openThreadLink(_ link: ThreadLink)
+    /// What a thread's chip says of it on hover.
+    func summary(of link: ThreadLink) -> String?
     /// What the avatar beside a message the user didn't write opens.
     func senderCard(avatar: MessageAvatar, sender: MessageSender) -> AnyView?
     /// Whether a file that couldn't be fetched can be asked for again: not from a removed server.
@@ -108,7 +113,7 @@ class RowView: FlippedView {
             return TextMeasure.height(of: text, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .ui(let content):
             return ProgramRowView.height(content, width: width)
-        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .moved, .queued, .gap, .unknown:
+        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .serverNote, .showScreen, .moved, .queued, .gap, .unknown:
             return estimatedHeight(row, width: width)
         }
     }
@@ -146,8 +151,12 @@ class RowView: FlippedView {
             return HandoffRowView.height
         case .compaction:
             return CompactionRowView.height
-        case .moved:
-            return MovedRowView.height
+        case .serverNote(let note):
+            return ServerNoteRowView.height(label: note.label, width: width)
+        case .showScreen:
+            return ShowScreenRowView.height
+        case .moved(let moved):
+            return NoteLineRowView.height(label: moved.label, width: width)
         case .gap:
             return GapRowView.height
         case .queued(let content):
@@ -179,6 +188,8 @@ class RowView: FlippedView {
         case .turnEnd: return TurnEndRowView()
         case .handoff: return HandoffRowView()
         case .compaction: return CompactionRowView()
+        case .serverNote: return ServerNoteRowView()
+        case .showScreen: return ShowScreenRowView()
         case .moved: return MovedRowView()
         case .gap: return GapRowView()
         case .queued: return QueuedRowView()
@@ -202,6 +213,8 @@ class RowView: FlippedView {
         case .turnEnd: return "turnEnd"
         case .handoff: return "handoff"
         case .compaction: return "compaction"
+        case .serverNote: return "serverNote"
+        case .showScreen: return "showScreen"
         case .moved: return "moved"
         case .gap: return "gap"
         case .queued: return "queued"
@@ -291,6 +304,7 @@ final class UserRowView: RowView {
             guard let self else { return }
             self.owner?.rowWillSelect(self)
         }
+        text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -300,6 +314,7 @@ final class UserRowView: RowView {
         guard case .user(let content, let files, let at, let collapsible, let avatar, let sender) = row.kind else { return }
         meta.show(Time.stamp(at))
         found.show(content, in: text)
+        text.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
         self.files = files
         self.collapsible = collapsible
         self.avatar = avatar
@@ -532,6 +547,7 @@ final class QueuedRowView: RowView {
             guard let self else { return }
             self.owner?.rowWillSelect(self)
         }
+        text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -541,6 +557,7 @@ final class QueuedRowView: RowView {
         guard case .queued(let content) = row.kind else { return }
         messageID = row.itemID
         text.content = content.text
+        text.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
         hasText = content.text.length > 0
         text.isHidden = !hasText
         attached = content.attachments
@@ -603,6 +620,7 @@ final class ProseRowView: RowView {
             guard let self else { return }
             self.owner?.rowWillSelect(self)
         }
+        text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -611,6 +629,7 @@ final class ProseRowView: RowView {
         super.configure(row)
         guard case .prose(let content, _) = row.kind else { return }
         found.show(content, in: text)
+        text.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
         above = row.above
     }
 
@@ -690,6 +709,20 @@ final class CodeHeader: FlippedView {
         copyButton.frame = CGRect(x: frame.width - IconButton.side - Self.buttonInset, y: Self.buttonInset, width: IconButton.side, height: IconButton.side)
     }
 
+    /// Only the copy button takes the pointer; the rest lets it through to the code under it,
+    /// so a code row scrolls sideways from anywhere in its box.
+    #if os(macOS)
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point), hit.isDescendant(of: copyButton) else { return nil }
+        return hit
+    }
+    #else
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event), hit.isDescendant(of: copyButton) else { return nil }
+        return hit
+    }
+    #endif
+
     private func copy() {
         Platform.copy(code)
         copyButton.set(symbol: .check)
@@ -705,6 +738,8 @@ final class CodeRowView: RowView {
     private let surface = SurfaceView()
     private let header = CodeHeader()
     private let scroll = SidewaysScrollView()
+    /// What scrolls: the code, under room for the header, which stays put over it.
+    private let content = FlippedView()
     private let text = RowTextView.make(wraps: false)
     private var found = FoundText()
     private var marks: FoundMarks?
@@ -725,9 +760,9 @@ final class CodeRowView: RowView {
         surface.stroke = Theme.border
         surface.radius = Radius.lg
         addSubview(surface)
-        surface.addSubview(header)
-
         surface.addSubview(scroll)
+        surface.addSubview(header)
+        content.addSubview(text)
         text.onSelect = { [weak self] in
             guard let self else { return }
             self.owner?.rowWillSelect(self)
@@ -789,11 +824,12 @@ final class CodeRowView: RowView {
         let height = CodeHeader.height + bodyHeight + Self.bottomPadding
         surface.frame = CGRect(x: 0, y: 4, width: width, height: height)
         header.place(CGRect(x: 0, y: 0, width: width, height: CodeHeader.height))
-        scroll.frame = CGRect(x: 0, y: CodeHeader.height, width: width, height: bodyHeight + Self.bottomPadding)
+        scroll.frame = CGRect(x: 0, y: 0, width: width, height: height)
         let advance = Theme.codeFont.letterWidth
         let textWidth = max(width - 28, CGFloat(widestLine) * advance + 8)
         text.sideInset = 14
-        scroll.setContent(text, size: CGSize(width: textWidth + 28, height: bodyHeight))
+        text.frame = CGRect(x: 0, y: CodeHeader.height, width: textWidth + 28, height: bodyHeight)
+        scroll.setContent(content, size: CGSize(width: textWidth + 28, height: CodeHeader.height + bodyHeight))
         return height + 14
     }
 
@@ -1458,13 +1494,13 @@ final class AgentRowView: RowView {
         cardClip.clipsToBounds = true
         #endif
         onHover = { [weak self] point in
-            guard let self else { return }
+            guard let self, self.content?.opens == true else { return }
             // A row of a card lights in the card's own accent, inside the card's border.
             let light = self.content?.card == nil ? Theme.backgroundAccentLarger : Theme.cardAccent
             self.highlight.fill = point != nil ? light : .clear
         }
         onPress = { [weak self] _ in
-            guard let self, let content = self.content else { return }
+            guard let self, let content = self.content, content.opens else { return }
             if let thread = content.thread, let server = content.serverID { return self.owner?.openThread(id: thread, on: server) ?? () }
             if let thread = content.thread { return self.owner?.openThread(id: thread) ?? () }
             self.owner?.openAgent(itemID: self.itemID)
@@ -1491,6 +1527,7 @@ final class AgentRowView: RowView {
         label.isHidden = !content.flagged
         line.attributed = content.line(font: .ui(.xs), color: content.state == .failed ? Theme.destructive : Theme.mutedForeground)
         chevron.show(.chevronRight, size: .xs)
+        chevron.isHidden = !content.opens
         keepTime()
     }
 
@@ -1816,7 +1853,7 @@ final class ContextFromView: FlippedView {
 /// Where the thread went on with another agent or account: a line across, broken by the model it
 /// left and the one it went on with.
 final class HandoffRowView: RowView {
-    static let height = ControlSize.large.height
+    static let height = CompactionRowView.height
 
     /// The agents' logos, and the gateway's symbol after the model of an account that runs through it.
     private static let logoSize = ControlSize.regular.symbol
@@ -1962,7 +1999,8 @@ final class GapRowView: RowView {
 }
 
 final class CompactionRowView: RowView {
-    static let height = ControlSize.large.height
+    /// The height of every line across the transcript, with room above and below to set it apart.
+    static let height = ControlSize.large.height + scaled(8)
 
     private static let lineGap = ControlSize.regular.padding
     private static let symbolSize = ControlSize.regular.symbol
@@ -2010,41 +2048,70 @@ final class CompactionRowView: RowView {
     }
 }
 
-/// Where the thread went on on another server, or came from: a line across, broken by the place,
-/// which opens the thread there.
-final class MovedRowView: RowView {
-    static let height = ControlSize.large.height
-
+/// A line across, broken by a symbol, a label and a chevron, which light together as a tool call's
+/// line does and take the pointer. A link's stand in a box of its colour, as a thread's chip does,
+/// with an arrow for the chevron. Its label wraps rather than push the line off either side.
+class NoteLineRowView: RowView {
     private static let lineGap = ControlSize.regular.padding
     private static let symbolSize = ControlSize.regular.symbol
+    private static let symbolSide = PlatformImage.symbolSide(symbolSize)
     private static let symbolGap = ControlSize.regular.gap
+    /// As tall as a tool call's light, reaching as far past the symbols as above them.
+    private static let lightHeight = ToolRowView.rowHeight - 2
+    private static let bleed = ((lightHeight - symbolSide) / 2).rounded()
+    /// The shortest the line gets on each side before the label wraps.
+    private static let shortestLine = scaled(24)
+    private static let lineHeight = ceil(label("A", color: Theme.foreground).size().height)
 
-    private var moved: MovedThread?
+    static func height(label: String, width: CGFloat) -> CGFloat {
+        let text = size(of: Self.label(label, color: Theme.foreground), width: width).height
+        return CompactionRowView.height + max(0, text - lineHeight)
+    }
+
+    private static func label(_ label: String, color: PlatformColor) -> NSMutableAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.lineBreakMode = .byWordWrapping
+        return NSMutableAttributedString(string: label, attributes: [.font: Theme.smallFont, .foregroundColor: color, .paragraphStyle: paragraph])
+    }
+
+    private static func size(of text: NSAttributedString, width: CGFloat) -> CGSize {
+        let room = max(0, width - (shortestLine + lineGap + symbolSide + symbolGap) * 2)
+        let box = text.boundingRect(with: CGSize(width: room, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
+        return CGSize(width: min(ceil(box.width), room), height: ceil(box.height))
+    }
+
+    /// From its symbol to its chevron, which takes the pointer.
+    private let header = FlippedView()
     private var marks: FoundMarks?
     private var lit = false
 
+    var label: String { "" }
+    var symbol: Symbol { .server }
+    var chevron: Symbol { .chevronRight }
+    var color: PlatformColor { Theme.mutedStrongerForeground }
+    var link: Bool { false }
+    func press() {}
+
     override init(frame: CGRect) {
         super.init(frame: frame)
-        pointer = .hand
-        onHover = { [weak self] point in
+        addSubview(header)
+        header.onHover = { [weak self] point in
             guard let self, self.lit != (point != nil) else { return }
             self.lit = point != nil
             self.redraw()
         }
-        onPress = { [weak self] _ in
-            guard let self, let moved = self.moved else { return }
-            self.owner?.openThread(id: moved.threadID, on: moved.serverID)
-        }
+        header.onPress = { [weak self] _ in self?.press() }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func configure(_ row: RowModel) {
-        super.configure(row)
-        guard case .moved(let moved) = row.kind else { return }
-        self.moved = moved
-        describe("\(moved.label). Open it there", button: true)
-        redraw()
+    func describeHeader(_ words: String) {
+        header.describe(words, button: true)
+    }
+
+    override func recycled() {
+        lit = false
     }
 
     override func mark(_ marks: FoundMarks?) {
@@ -2053,33 +2120,151 @@ final class MovedRowView: RowView {
         redraw()
     }
 
-    override func layout(width: CGFloat) -> CGFloat { Self.height }
+    override func layout(width: CGFloat) -> CGFloat {
+        let height = Self.height(label: label, width: width)
+        header.frame = light(width: width, height: height)
+        return height
+    }
+
+    private var text: NSMutableAttributedString {
+        let text = Self.label(label, color: color)
+        for (range, current) in marks?.split([text.length]).first ?? [] where NSMaxRange(range) <= text.length {
+            text.addAttribute(.backgroundColor, value: current ? Theme.findCurrent : Theme.findMatch, range: range)
+            if current { text.addAttribute(.foregroundColor, value: Theme.findCurrentForeground, range: range) }
+        }
+        return text
+    }
+
+    /// Where the label starts and how large it is, in a row of the width.
+    private func labelFrame(width: CGFloat) -> (x: CGFloat, size: CGSize) {
+        let size = Self.size(of: Self.label(label, color: Theme.foreground), width: width)
+        let fixed = (Self.symbolSide + Self.symbolGap) * 2
+        return (((width - fixed - size.width) / 2).rounded(), size)
+    }
+
+    private func light(width: CGFloat, height: CGFloat) -> CGRect {
+        let (x, size) = labelFrame(width: width)
+        let lightHeight = Self.lightHeight + max(0, size.height - Self.lineHeight)
+        let fixed = (Self.symbolSide + Self.symbolGap) * 2
+        return CGRect(x: x - Self.bleed, y: ((height - lightHeight) / 2).rounded(), width: fixed + size.width + Self.bleed * 2, height: lightHeight)
+    }
 
     override func draw(_ dirtyRect: CGRect) {
-        guard let moved else { return }
-        let color = lit ? Theme.primary : Theme.mutedForeground
-        let text = NSAttributedString(string: moved.label, attributes: [.font: Theme.smallFont, .foregroundColor: color])
-        let symbolSide = PlatformImage.symbolSide(Self.symbolSize)
-        let fixed = (symbolSide + Self.symbolGap) * 2
-        let room = max(0, bounds.width - Self.lineGap * 4 - fixed)
-        let size = text.size()
-        let width = min(ceil(size.width), room)
-        let height = ceil(size.height)
-        let x = ((bounds.width - fixed - width) / 2).rounded()
+        guard !label.isEmpty else { return }
+        let color = color
+        let text = text
+        let (x, size) = labelFrame(width: bounds.width)
+        let fixed = (Self.symbolSide + Self.symbolGap) * 2
 
         Theme.border.setFill()
         let lineY = (bounds.height / 2).rounded()
         CGRect(x: 0, y: lineY, width: max(0, x - Self.lineGap), height: 1).fillCurrent()
-        let rightLine = x + fixed + width + Self.lineGap
+        let rightLine = x + fixed + size.width + Self.lineGap
         CGRect(x: rightLine, y: lineY, width: max(0, bounds.width - rightLine), height: 1).fillCurrent()
 
-        let symbol = CGRect(x: x, y: 0, width: symbolSide, height: bounds.height)
-        TintedSymbol.draw(.arrowRightLeft, size: Self.symbolSize, color: color, in: symbol)
-        let textX = x + symbolSide + Self.symbolGap
-        let found = marks?.split([text.length]).first ?? []
-        FoundLabel.draw(text, found: found, in: CGRect(x: textX, y: ((bounds.height - height) / 2).rounded(), width: width, height: height))
-        let chevron = CGRect(x: textX + width + Self.symbolGap, y: 0, width: symbolSide, height: bounds.height)
-        TintedSymbol.draw(.chevronRight, size: Self.symbolSize, color: color, in: chevron)
+        let box = light(width: bounds.width, height: bounds.height)
+        if link {
+            Theme.thinned(color, lit ? .colorTintChart : .colorTint).setFill()
+            RoundedBox.fill(box, radius: 6)
+            Theme.thinned(color, .colorTintChart).setStroke()
+            RoundedBox.stroke(box.insetBy(dx: 0.5, dy: 0.5), radius: 5.5)
+        } else if lit {
+            Theme.backgroundAccentLarger.setFill()
+            RoundedBox.fill(box, radius: 6)
+        }
+        TintedSymbol.draw(symbol, size: Self.symbolSize, color: color, in: CGRect(x: x, y: 0, width: Self.symbolSide, height: bounds.height))
+        let textX = x + Self.symbolSide + Self.symbolGap
+        let textRect = CGRect(x: textX, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+        text.draw(with: textRect, options: [.usesLineFragmentOrigin], context: nil)
+        let chevronRect = CGRect(x: textX + size.width + Self.symbolGap, y: 0, width: Self.symbolSide, height: bounds.height)
+        TintedSymbol.draw(chevron, size: Self.symbolSize, color: color, in: chevronRect)
+    }
+}
+
+/// A message the server sent the agent by itself, which opens onto what the agent read.
+final class ServerNoteRowView: NoteLineRowView {
+    private var note: ServerNote?
+
+    override var label: String { note?.label ?? "" }
+    override var symbol: Symbol { note?.symbol ?? .server }
+    override var chevron: Symbol { note?.open == true ? .chevronDown : .chevronRight }
+    override var color: PlatformColor {
+        switch note?.tone {
+        case .success: Theme.success
+        case .warning: Theme.warning
+        default: Theme.foreground
+        }
+    }
+
+    override func press() {
+        owner?.toggleRow(id: rowID)
+    }
+
+    override func configure(_ row: RowModel) {
+        super.configure(row)
+        guard case .serverNote(let note) = row.kind else { return }
+        self.note = note
+        describeHeader("\(note.label). \(note.open ? "Hide" : "Show") what the agent read")
+        redraw()
+    }
+}
+
+/// The button at the top of an open note of the server's screen, which shows the screen.
+final class ShowScreenRowView: RowView {
+    static let height = RowButton.metrics.height + 8
+
+    private var button: RowButton!
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        button = RowButton(
+            title: "Show",
+            tooltip: "Show it on the server's screen",
+            radius: RowButton.metrics.radius,
+            solid: true,
+            fill: Theme.warning,
+            onFill: Theme.warningForeground,
+            insets: PlatformEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+        ) { [weak self] in
+            self?.owner?.openScreen()
+        }
+        addSubview(button)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func configure(_ row: RowModel) {
+        super.configure(row)
+        button.dim()
+    }
+
+    override func layout(width: CGFloat) -> CGFloat {
+        button.frame = CGRect(x: 0, y: 4, width: button.width, height: RowButton.metrics.height)
+        return Self.height
+    }
+}
+
+/// Where the thread went on on another server, or came from, which opens the thread there.
+final class MovedRowView: NoteLineRowView {
+    private var moved: MovedThread?
+
+    override var label: String { moved?.label ?? "" }
+    override var symbol: Symbol { .arrowRightLeft }
+    override var chevron: Symbol { .arrowUpRight }
+    override var color: PlatformColor { Theme.process }
+    override var link: Bool { true }
+
+    override func press() {
+        guard let moved else { return }
+        owner?.openThread(id: moved.threadID, on: moved.serverID)
+    }
+
+    override func configure(_ row: RowModel) {
+        super.configure(row)
+        guard case .moved(let moved) = row.kind else { return }
+        self.moved = moved
+        describeHeader("\(moved.label). Open it there")
+        redraw()
     }
 }
 

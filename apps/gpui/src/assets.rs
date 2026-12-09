@@ -7,6 +7,9 @@ use gpui_kit::*;
 const OWN: &[(&str, &[u8])] = &[
     ("icons/claude.svg", include_bytes!("../assets/icons/claude.svg")),
     ("icons/openai.svg", include_bytes!("../assets/icons/openai.svg")),
+    // Lobe Icons' (MIT, `LICENSE-lobe-icons` beside it).
+    ("icons/grok.svg", include_bytes!("../assets/icons/grok.svg")),
+    ("icons/openrouter.svg", include_bytes!("../assets/icons/openrouter.svg")),
     ("icons/antigravity.svg", include_bytes!("../assets/icons/antigravity.svg")),
     ("icons/github-mark.svg", include_bytes!("../assets/icons/github-mark.svg")),
     ("icons/motile-mark.svg", include_bytes!("../assets/icons/motile-mark.svg")),
@@ -19,6 +22,7 @@ const OWN: &[(&str, &[u8])] = &[
     ("icons/linear.svg", include_bytes!("../assets/icons/linear.svg")),
     ("icons/ricrac.svg", include_bytes!("../assets/icons/ricrac.svg")),
     // Simple Icons' marks (CC0).
+    ("icons/elevenlabs.svg", include_bytes!("../assets/icons/elevenlabs.svg")),
     ("icons/macos.svg", include_bytes!("../assets/icons/macos.svg")),
     ("icons/linux.svg", include_bytes!("../assets/icons/linux.svg")),
     ("icons/ubuntu.svg", include_bytes!("../assets/icons/ubuntu.svg")),
@@ -32,6 +36,8 @@ const OWN: &[(&str, &[u8])] = &[
     ("icons/opensuse.svg", include_bytes!("../assets/icons/opensuse.svg")),
     ("icons/alpine.svg", include_bytes!("../assets/icons/alpine.svg")),
     ("icons/nixos.svg", include_bytes!("../assets/icons/nixos.svg")),
+    ("icons/mac-mini.svg", include_bytes!("../assets/icons/mac-mini.svg")),
+    ("icons/mac-studio.svg", include_bytes!("../assets/icons/mac-studio.svg")),
     ("icons/effort-low.svg", include_bytes!("../assets/icons/effort-low.svg")),
     ("icons/effort-medium.svg", include_bytes!("../assets/icons/effort-medium.svg")),
     ("icons/effort-high.svg", include_bytes!("../assets/icons/effort-high.svg")),

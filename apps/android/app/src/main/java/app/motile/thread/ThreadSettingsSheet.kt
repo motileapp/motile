@@ -244,12 +244,18 @@ private fun Options(open: (SettingsPage) -> Unit) {
             val context = store.composerContext(scope)
             if (model != null && model.contexts.size > 1 && context != null) add { ContextPicker(model, context) }
             add { Labeled("Access", { open(SettingsPage.Access) }) { SymbolValue(access.label, access.symbol) } }
+            store.composerProject(scope)?.let { project ->
+                when {
+                    store.draftProjectCopies.isNotEmpty() -> add { ServerPicker(project) }
+                    else -> store.server(project.serverID)?.let { server -> add { Labeled("Server", server.shortName) } }
+                }
+            }
         })
     }
 }
 
 /**
- * Where the thread works: the server, the folder or a worktree of its own, and the branch checked
+ * Where the thread works: the folder or a worktree of its own, and the branch checked
  * out there. A thread that starts in a new worktree picks the branch it starts from.
  */
 @Composable
@@ -261,10 +267,6 @@ private fun Workspace(project: Project) {
     val footer = if (draft && branch != null && project.git?.hasCommit == false) "A worktree can start once $branch has a commit." else null
     Section("Workspace", footer) {
         Group(buildList {
-            when {
-                store.draftProjectCopies.isNotEmpty() -> add { ServerPicker(project) }
-                else -> store.server(project.serverID)?.let { server -> add { Labeled("Server", server.shortName) } }
-            }
             add { Labeled("Project", project.name) }
             when {
                 project.worktree != null -> add { Labeled("Works in", "Worktree") }
@@ -377,7 +379,7 @@ private fun WorksIn() {
 
 /** A setting's options on a page of their own, drawn like the sheet's list. Picking one goes back. */
 @Composable
-private fun <T> ChoiceList(options: List<T>, chosen: T, label: (T) -> String, symbol: (T) -> Symbol, choose: (T) -> Unit) {
+internal fun <T> ChoiceList(options: List<T>, chosen: T, label: (T) -> String, symbol: (T) -> Symbol, choose: (T) -> Unit) {
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = rowPadding)) {
         Group(options.map { option ->
             {

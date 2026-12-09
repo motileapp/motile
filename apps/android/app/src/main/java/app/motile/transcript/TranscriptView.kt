@@ -176,6 +176,12 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
         store.signInAgain(accountID, threadID)
     }
 
+    /** Opens the thread's server's screen. */
+    fun openScreen() {
+        val threadID = model.threadID ?: return
+        store.openScreen(threadID)
+    }
+
     /** Shows what the agent did that the item's tool call started. A side chat's agent shows in its place, with the side chat opened as a thread first. */
     fun openAgent(itemID: String) {
         if (model === store.sideChats.transcript) model.threadID?.let(store::openSideChatAsThread)
@@ -187,8 +193,6 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
 
     /** Opens a thread on another server: where the thread moved, or where it came from. */
     fun openThread(serverID: String, threadID: String) = store.openThreadOn(serverID, threadID)
-
-    fun openSideChat(id: String) = store.openSideChat(id)
 
     /** Gives the agent the queued message now, in the turn that runs. */
     fun sendNow(itemID: String) {
@@ -578,7 +582,8 @@ fun TranscriptView(
                 ) { index ->
                     val entry = entries[index]
                     val row = entry as? RowModel
-                    val fades = animates && row?.isSentMessage != true
+                    val opening = follower.hold?.let { model.version <= it } == true
+                    val fades = animates && !opening && row?.isSentMessage != true
                     val placed = Modifier.fillMaxWidth().animateItem(fadeInSpec = if (fades) tween(350) else null, placementSpec = null, fadeOutSpec = null)
                     Box(placed) {
                         when {

@@ -5,6 +5,7 @@
 
 pub mod attachments;
 pub mod children;
+pub mod dictation;
 mod picker;
 mod questions;
 mod skills;
@@ -14,7 +15,7 @@ mod unlinked;
 use std::cell::Cell;
 use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::Sizable;
 use gpui_kit::component::input::{Enter, InputEvent, Textarea, TextareaState};
@@ -22,7 +23,6 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use lyon::tessellation::LineCap;
 use motile_core::api::Section;
-use motile_core::limits::Tone;
 use motile_core::link::State;
 use motile_protocol::wire::{Access, Interruption};
 
@@ -31,10 +31,12 @@ use self::strips::{
     BranchPicker, StripRoom, agents_strip, context_strip, interruption_strip, monitoring_strip, waiting_strip,
 };
 use crate::models::{ComposerPickerPart, ThreadInfo, access_label, section_label};
+use crate::store::dictation::{Hold, Phase, hold_zone};
 use crate::store::{ComposerScope, Store};
 use crate::theme::{self, ControlSize, IconSize, Surface, TextSize, colors};
 use crate::ui::control::Look;
 use crate::ui::menu::{Anchor, Menu};
+use crate::ui::parts::TriggerBounds;
 use crate::ui::{ActionButton, GatewayMark, Variant, edges, icons, logos, text_width};
 
 pub const RADIUS: f32 = theme::Radius::XXL;
@@ -50,8 +52,13 @@ const MIN_TEXT_HEIGHT: f32 = LINE_HEIGHT * 2. + TEXT_TOP + TEXT_BOTTOM;
 const MAX_TEXT_HEIGHT: f32 = 220.;
 /// The room from the composer's sides to the text, less the text's own.
 const TEXT_SIDE: f32 = 12.;
+/// The room the text field keeps on its sides, which the text dictation shows in its place keeps
+/// too.
+const TEXTAREA_INSET: f32 = 4.;
 /// The room between the model's or the access's symbol and its words.
 const MENU_GAP: f32 = 5.;
+/// How long the plus takes to turn into the cross and back.
+const DICTATION_TURN: Duration = Duration::from_millis(250);
 /// The least room between the attach button and the settings.
 const SPACER: f32 = 10.;
 /// How far the archived or snoozed banner's round button stands from the composer's top and side.
@@ -146,11 +153,26 @@ pub struct Composer {
     /// the worktree would start at.
     worktree_key: Option<String>,
     project_git: Option<motile_protocol::wire::GitStatus>,
-    /// The project whose skills were last listed ahead of the menu.
-    skills_key: Option<(String, String)>,
+    /// The project and the composer's thread whose skills were last listed ahead of the menu.
+    skills_key: Option<((String, String), String)>,
     /// How wide the composer is, as the thread lays it out.
     pub width: f32,
     skills: skills::SkillTyping,
+    /// The microphone, which what dictation needs opens over, and that popover's keys.
+    mic_bounds: TriggerBounds,
+    /// The box's top in the window, which a held microphone's pointer is measured from.
+    box_top: Rc<Cell<f32>>,
+    offer_focus: FocusHandle,
+    offer_open: bool,
+    /// What dictation heard after the draft, as it comes in, and where it scrolls to.
+    pending: dictation::PendingSweep,
+    pending_scroll: ScrollHandle,
+    /// Redraws the wave and the time while dictation records.
+    recording: Option<Task<()>>,
+    /// Dictation was on in this composer when last seen, and when it last started or ended, which
+    /// the controls turn from.
+    dictating: bool,
+    turned: Option<Instant>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -200,6 +222,15 @@ impl Composer {
             skills_key: None,
             width: theme::CONTENT_WIDTH,
             skills: skills::SkillTyping::after(picked),
+            mic_bounds: cx.new(|_| None),
+            box_top: Rc::default(),
+            offer_focus: cx.focus_handle(),
+            offer_open: false,
+            pending: dictation::PendingSweep::default(),
+            pending_scroll: ScrollHandle::new(),
+            recording: None,
+            dictating: false,
+            turned: None,
             _subscriptions: subscriptions,
         };
         composer.follow_store(window, cx);
@@ -231,7 +262,10 @@ impl Composer {
         cx.stop_propagation();
         let scope = self.scope.clone();
         self.store.update(cx, |store, cx| {
-            store.send_message(&scope, false, cx);
+            match store.dictation_phase(&scope) {
+                Some(_) => store.stop_dictation(true, cx),
+                None => store.send_message(&scope, false, cx),
+            }
             cx.notify();
         });
     }
@@ -273,6 +307,10 @@ impl Composer {
         let wants_picker = main && store.shows_branches;
         let wants_settings = store.composer_picker.is_some() && store.composer_picker_scope == *scope;
         let tick = self.tick_period(cx);
+        let left_dictation = key.0 != self.loaded.0 && store.dictation.scope.as_ref() == Some(scope);
+        let offered = store.dictation.offered.as_ref() == Some(scope);
+        let recording = store.dictation_phase(scope) == Some(Phase::Recording);
+        let dictating = store.dictation_phase(scope).is_some();
         if self.loaded != key {
             let draft = store.draft(scope);
             let (focus, blur) = (key.0 != self.loaded.0 || key.2 != self.loaded.2, key.3 != self.loaded.3);
@@ -319,14 +357,61 @@ impl Composer {
         let picker = if main { "composer-picker" } else { "side-chat-composer-picker" };
         crate::ui::popover_shown(picker, wants_settings, cx);
         self.tick(tick, cx);
+        if self.dictating != dictating && !left_dictation {
+            self.turned = Some(Instant::now());
+        }
+        self.dictating = dictating;
+        self.follow_dictation(left_dictation, offered, recording, window, cx);
         self.follow_worktree_start(cx);
         self.follow_skills_key(cx);
         cx.notify();
     }
 
-    /// Has the skills of the composer's project listed once it has one, before its menu opens.
+    /// Drops the dictation of a draft or thread the composer no longer shows, gives the keys to
+    /// what dictation needs once it opens, and redraws the wave while it records.
+    fn follow_dictation(
+        &mut self,
+        left: bool,
+        offered: bool,
+        recording: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if left {
+            let scope = self.scope.clone();
+            self.store.update(cx, |store, cx| {
+                store.leave_dictation(&scope, cx);
+                cx.notify();
+            });
+        }
+        if offered && !self.offer_open {
+            window.focus(&self.offer_focus, cx);
+        }
+        self.offer_open = offered;
+        let name = if self.scope == ComposerScope::Main { "dictation-offer" } else { "side-chat-dictation-offer" };
+        crate::ui::popover_shown(name, offered, cx);
+        if !recording {
+            self.recording = None;
+            return;
+        }
+        if self.recording.is_some() {
+            return;
+        }
+        self.recording = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(60)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// Has the skills of the composer's project listed once it has one, before its menu opens, and
+    /// again for each thread it writes in.
     fn follow_skills_key(&mut self, cx: &mut Context<Self>) {
-        let key = self.store.read(cx).composer_skills_key(&self.scope);
+        let store = self.store.read(cx);
+        let key = store.composer_skills_key(&self.scope).map(|key| (key, store.composer_key(&self.scope)));
         if key == self.skills_key {
             return;
         }
@@ -494,19 +579,63 @@ impl Composer {
     /// other. When it is too narrow for all of it, the settings give up their words one part at a
     /// time. The space between its controls and around them is their
     /// margins, so each takes clicks up to the next one and to the composer's edges.
-    fn controls(&self, fit: SettingsFit, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn controls(&self, fit: SettingsFit, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
+        let phase = self.store.read(cx).dictation_phase(&self.scope);
+        let dictating = phase.is_some();
+        let recording = phase == Some(Phase::Recording);
+        let dictates = dictating || self.store.read(cx).voice.offered();
+        let turning =
+            self.turned.map(|at| at.elapsed().as_secs_f32() / DICTATION_TURN.as_secs_f32()).filter(|t| *t < 1.);
+        if turning.is_some() {
+            window.request_animation_frame();
+        }
+        let shown = turning.map_or(1., crate::ui::ease_out);
+        let turned = if dictating { shown } else { 1. - shown };
+        let hold = self.store.read(cx).dictation.hold.filter(|_| dictating);
+        let pressing = self.store.read(cx).dictation.pressing();
+        let scope_index = usize::from(self.scope != ComposerScope::Main);
+        let stops = crate::ui::motion::eased(
+            ("dictation-mic-stops", scope_index),
+            if recording && hold.is_none() && !pressing { 1. } else { 0. },
+            DICTATION_TURN,
+            window,
+            cx,
+        );
+        let mut grows = |key: &'static str, shown: bool| {
+            crate::ui::motion::eased((key, scope_index), if shown { 1. } else { 0. }, DICTATION_TURN, window, cx)
+        };
+        let shown = [
+            grows("dictation-first-plus", hold.is_none()),
+            grows("dictation-first-square", matches!(hold, Some(Hold::Send | Hold::Stop))),
+            grows("dictation-first-cross", hold == Some(Hold::Cancel)),
+        ];
         let attach = {
             let store = self.store.clone();
-            ActionButton::icon("attach", "plus", "Attach files")
-                .symbol_size(IconSize::Lg)
+            let scope = self.scope.clone();
+            let variant = hold.map_or(Variant::Ghost, dictation::hold_variant);
+            let tint = match hold {
+                None => Some(c.foreground),
+                Some(Hold::Send) => Some(c.muted_foreground),
+                Some(_) => None,
+            };
+            let mut look = Look::new(variant, ControlSize::Regular);
+            look.tint = tint;
+            let picture = dictation::first_glyph(turned, shown, look.foreground(false, c));
+            ActionButton::new("attach", "")
+                .picture(picture)
+                .help(if dictating { "Cancel dictation" } else { "Attach files" })
+                .variant(variant)
                 .round(true)
-                .tint(Some(c.foreground))
+                .tint(tint)
                 .surface(Surface::Composer)
                 .margin(margin(8., 1.))
-                .on_click({
-                    let scope = self.scope.clone();
-                    move |_, _, cx| choose_files(store.clone(), scope.clone(), cx)
+                .on_click(move |_, _, cx| match dictating {
+                    true => store.update(cx, |store, cx| {
+                        store.cancel_dictation();
+                        cx.notify();
+                    }),
+                    false => choose_files(store.clone(), scope.clone(), cx),
                 })
         };
         let measured = |part: fn(&mut RowWidths) -> &mut f32, row: Rc<Cell<RowWidths>>, fit: Option<SettingsFit>| {
@@ -540,15 +669,17 @@ impl Composer {
                     .child(measured(|row| &mut row.attach, self.row.clone(), None))
                     .child(attach),
             )
-            .child(self.typing_area("controls-room", cx).flex_1().min_w(px(SPACER)).self_stretch())
-            .child(
-                div()
-                    .relative()
-                    .flex_shrink_0()
-                    .flex()
-                    .child(measured(|row| &mut row.menus, self.row.clone(), Some(fit)))
-                    .child(self.settings_button(fit, window, cx)),
-            )
+            .when(dictating, |row| row.child(dictation::strip(&self.store, &self.scope, cx).flex_1().min_w_0()))
+            .when(!dictating, |row| {
+                row.child(self.typing_area("controls-room", cx).flex_1().min_w(px(SPACER)).self_stretch()).child(
+                    div()
+                        .relative()
+                        .flex_shrink_0()
+                        .flex()
+                        .child(measured(|row| &mut row.menus, self.row.clone(), Some(fit)))
+                        .child(self.settings_button(fit, window, cx)),
+                )
+            })
             .child(
                 div()
                     .relative()
@@ -556,8 +687,20 @@ impl Composer {
                     .flex()
                     .items_center()
                     .child(measured(|row| &mut row.buttons, self.row.clone(), None))
+                    .when(dictates, |buttons| {
+                        buttons.child(dictation::mic_button(
+                            &self.store,
+                            &self.scope,
+                            stops,
+                            &self.mic_bounds,
+                            &self.offer_focus,
+                            window,
+                            cx,
+                        ))
+                    })
                     .child(self.send_buttons(cx)),
             )
+            .into_any_element()
     }
 
     /// The model with its account, the effort with the context window, how full the context is,
@@ -639,12 +782,12 @@ impl Composer {
                         face.child(divider())
                             .child(settings_part(mark, effort_title, GatewayMark::Hidden, c))
                             .when_some(fill.used_percent, |face, percent| {
-                                face.child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .ml(px(RING_GAP))
-                                        .child(context_ring(percent, fill.tone, symbol, c)),
-                                )
+                                face.child(div().flex_shrink_0().ml(px(RING_GAP)).child(context_ring(
+                                    percent,
+                                    crate::ui::tone_color(fill.tone, c),
+                                    symbol,
+                                    c,
+                                )))
                             })
                     })
                     .child(divider())
@@ -680,14 +823,24 @@ impl Composer {
     fn send_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let store = self.store.read(cx);
-        let running = store.composer_runs(&self.scope);
-        let can_send = store.can_send(&self.scope);
+        let dictation = store.dictation_phase(&self.scope);
+        let running = store.composer_runs(&self.scope) && dictation.is_none();
+        let can_send = match dictation {
+            Some(phase) => phase == Phase::Recording && store.dictation.hold.is_none_or(|hold| hold == Hold::Send),
+            None => store.can_send(&self.scope),
+        };
         let sends = !running || store.has_message(&self.scope);
         let server = store.composer_server(&self.scope);
         let state = server.map(|server| server.state);
         let connecting = matches!(state, Some(State::Connecting | State::Disconnected));
         let off = state == Some(State::Off);
         let stop_waits = connecting && !sends;
+        let send_variant =
+            match (connecting || off, store.dictation.hold.filter(|_| dictation == Some(Phase::Recording))) {
+                (true, _) => Variant::Waiting,
+                (false, Some(Hold::Send)) => Variant::Stop,
+                (false, _) => Variant::Primary,
+            };
         let steers = store.steers();
         let side_chats = self.scope == ComposerScope::Main && store.starts_side_chats();
         let stop_help = store.shortcuts.help("Stop", "thread.stop");
@@ -727,7 +880,7 @@ impl Composer {
             })
             .when(sends, |buttons| {
                 buttons.child(
-                    send_button(help, connecting || off, connecting)
+                    send_button(help, send_variant, connecting)
                         .margin(margin(4., 8.))
                         .disabled(!can_send)
                         .context_menu(move |_| {
@@ -753,7 +906,10 @@ impl Composer {
                         })
                         .on_click(move |_, _, cx| {
                             send.update(cx, |store, cx| {
-                                store.send_message(&send_scope, false, cx);
+                                match dictation {
+                                    Some(_) => store.stop_dictation(true, cx),
+                                    None => store.send_message(&send_scope, false, cx),
+                                }
                                 cx.notify();
                             })
                         }),
@@ -763,18 +919,18 @@ impl Composer {
 
     /// The box: the done banner, the attachments, the text and the controls under it.
     fn box_(
-        &self,
+        &mut self,
         thread: Option<&ThreadInfo>,
         fit: SettingsFit,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let pending = self.pending_text(window, cx);
         let c = colors(cx);
         let store = self.store.read(cx);
         let main = self.scope == ComposerScope::Main;
         let continues = main && store.selected_draft().is_some_and(|draft| draft.from.is_some());
-        let mentions = main && !store.composer_mentions().is_empty();
-        let has_attachments = continues || mentions || !store.attachments(&self.scope).is_empty();
+        let has_attachments = continues || !store.attachments(&self.scope).is_empty();
         let (store_handle, scope) = (self.store.clone(), self.scope.clone());
         let pasted = self.skills.pasted.clone();
         let text = Textarea::new(&self.text)
@@ -787,12 +943,18 @@ impl Composer {
             .pb(px(TEXT_BOTTOM))
             .max_h(px(MAX_TEXT_HEIGHT))
             .token(|token, _, cx| {
-                let command = skills::is_command(token.token());
+                let kind = skills::kind_of(token.token());
+                let lead = skills::thread_url(token.token()).map(|url| {
+                    let color = kind.color(colors(cx));
+                    crate::transcript::thread_links::icon(&url, crate::ui::skill_chip::SYMBOL_SIZE, color, cx)
+                });
                 crate::ui::skill_chip::chip(
                     token.token().label().clone(),
-                    command,
+                    kind,
+                    lead,
                     token.is_selected(),
                     token.line_height(),
+                    TEXT_SIZE,
                     cx,
                 )
             })
@@ -840,6 +1002,7 @@ impl Composer {
             .border_color(c.border_composer)
             .shadow(c.shadow(theme::ShadowSize::Md, theme::Opacity::Shadow))
             .on_click(move |_, window, cx| focus.update(cx, |text, cx| text.focus(window, cx)))
+            .child(self.follow_held_mic(cx))
             .child(
                 self.typing_area("typing-area", cx)
                     .flex()
@@ -856,10 +1019,99 @@ impl Composer {
                             .max_h(px(MAX_TEXT_HEIGHT + 12.))
                             .text_size(TEXT_SIZE)
                             .line_height(px(LINE_HEIGHT))
-                            .child(text),
+                            .child(match pending {
+                                Some(pending) => pending.into_any_element(),
+                                None => text.into_any_element(),
+                            }),
                     ),
             )
             .child(self.controls(fit, window, cx))
+    }
+
+    /// Measures the box, and while its microphone is held, has the window's every move and release
+    /// go to dictation, wherever the pointer is: only its height says what letting go does.
+    fn follow_held_mic(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let dictation = &self.store.read(cx).dictation;
+        let held = dictation.mic_down.is_some() && dictation.scope.as_ref() == Some(&self.scope);
+        let (measured, top, top_up) = (self.box_top.clone(), self.box_top.clone(), self.box_top.clone());
+        let (store, mic, mic_up) = (self.store.clone(), self.mic_bounds.clone(), self.mic_bounds.clone());
+        canvas(
+            move |bounds, _, _| measured.set(f32::from(bounds.top())),
+            move |_, _, window, _| {
+                if !held {
+                    return;
+                }
+                let (moved, released) = (store.clone(), store.clone());
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Bubble {
+                        return;
+                    }
+                    let Some(button) = *mic.read(cx) else { return };
+                    let row_top = f32::from(button.top()) - top.get();
+                    let zone = hold_zone(f32::from(event.position.y) - top.get(), row_top);
+                    moved.update(cx, |store, cx| {
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            store.release_mic(cx);
+                            return cx.notify();
+                        }
+                        let before = store.dictation.hold;
+                        store.move_mic(zone);
+                        if store.dictation.hold != before {
+                            cx.notify();
+                        }
+                    });
+                });
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                        return;
+                    }
+                    let zone = (*mic_up.read(cx)).map(|button| {
+                        hold_zone(f32::from(event.position.y) - top_up.get(), f32::from(button.top()) - top_up.get())
+                    });
+                    released.update(cx, |store, cx| {
+                        if let Some(zone) = zone {
+                            store.move_mic(zone);
+                        }
+                        store.release_mic(cx);
+                        cx.notify();
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
+    /// While dictation has heard something, the draft with it after, in place of the text, which
+    /// can't be changed meanwhile.
+    fn pending_text(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let store = self.store.read(cx);
+        let pending = store.dictation_pending(&self.scope);
+        if pending.is_empty() {
+            self.pending.clear();
+            return None;
+        }
+        let draft = store.draft(&self.scope);
+        let c = colors(cx);
+        let struck = store.dictation.hold == Some(Hold::Cancel);
+        let (text, coming) = self.pending.text(&draft, &pending, struck, c);
+        if coming {
+            window.request_animation_frame();
+        }
+        self.pending_scroll.scroll_to_bottom();
+        Some(
+            div()
+                .id("dictation-pending")
+                .px(px(TEXTAREA_INSET))
+                .pt(px(TEXT_TOP))
+                .pb(px(TEXT_BOTTOM))
+                .min_h(px(MIN_TEXT_HEIGHT))
+                .max_h(px(MAX_TEXT_HEIGHT))
+                .overflow_y_scroll()
+                .track_scroll(&self.pending_scroll)
+                .text_color(c.foreground)
+                .child(text),
+        )
     }
 }
 
@@ -877,9 +1129,9 @@ pub fn stop_button(waits: bool, c: &theme::Colors) -> ActionButton {
 
 /// The round button that sends what is written, which waits while the server isn't reached, and
 /// signals while it is being reached.
-pub fn send_button(help: impl Into<SharedString>, waits: bool, signals: bool) -> ActionButton {
+pub fn send_button(help: impl Into<SharedString>, variant: Variant, signals: bool) -> ActionButton {
     ActionButton::icon("send", "arrow-up", help)
-        .variant(if waits { Variant::Waiting } else { Variant::Primary })
+        .variant(variant)
         .signals(signals)
         .symbol_size(IconSize::Md)
         .round(true)
@@ -946,18 +1198,12 @@ const RING_GAP: f32 = 5.;
 /// Between the context ring's two arcs, from one round end to the other.
 const RING_SPLIT: f32 = 1.;
 
-/// How full the context window is: a ring drawn as a Lucide circle, 22 wide with its stroke in a
-/// square of 24. An arc in the tone's colour runs from the top round clockwise, and the rest of the
-/// ring is an arc a step quieter than the dots beside it, apart from it by `RING_SPLIT` at both ends.
-fn context_ring(used_percent: f64, tone: Tone, size: IconSize, c: &theme::Colors) -> Div {
-    let (track, fill) = (
-        c.muted_strongest_plus_foreground,
-        match tone {
-            Tone::Success => c.success,
-            Tone::Pending => c.pending,
-            Tone::Warning => c.warning,
-        },
-    );
+/// How full the context window is, or how far a download has come: a ring drawn as a Lucide
+/// circle, 22 wide with its stroke in a square of 24. An arc in `fill` runs from the top round
+/// clockwise, and the rest of the ring is an arc a step quieter than the dots beside it, apart
+/// from it by `RING_SPLIT` at both ends.
+fn context_ring(used_percent: f64, fill: Hsla, size: IconSize, c: &theme::Colors) -> Div {
+    let track = c.muted_strongest_plus_foreground;
     let used = (used_percent / 100.).clamp(0., 1.) as f32;
     let side = size.side();
     let line = side / 12.;
@@ -1121,6 +1367,8 @@ impl Render for Composer {
                 drawn: self.strip_scroll.clone(),
             };
             Some(waiting_strip(&self.store, approval, count, room, cx))
+        } else if let Some(strip) = parent.and_then(|thread| strips::dialog_strip(&self.store, thread, cx)) {
+            Some(strip)
         } else if let Some(side_chat) = &side_chat_waits {
             Some(children::side_chat_strip(&self.store, side_chat, cx))
         } else if let Some((text, first, count)) = waiting_children {

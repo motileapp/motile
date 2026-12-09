@@ -12,7 +12,7 @@ use gpui_kit::*;
 use motile_protocol::wire::{GitHubState, Repo, RestartWhen};
 
 use crate::models::{
-    FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, ask_phrase, interruption_label, last_component,
+    FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, interruption_label, last_component, waiting_phrase,
 };
 use crate::store::settings::SettingsSection;
 use crate::store::{AddingProject, ComposerScope, PanelPage, Store};
@@ -43,14 +43,16 @@ enum ItemIcon {
     /// A logo, drawn in the colour of the symbols.
     GitHub,
     Project(Box<Option<Project>>),
+    /// The image itself, as the project's icon would show it.
+    Image(Box<(ProjectImage, Project)>),
 }
 
 struct Item {
     id: String,
     title: String,
     detail: String,
-    /// Shown instead of `detail`, each part after its symbol.
-    detail_parts: Vec<(&'static str, String)>,
+    /// Shown instead of `detail`, between dots.
+    detail_parts: Vec<String>,
     /// The detail follows the title on its line.
     one_line: bool,
     icon: ItemIcon,
@@ -284,7 +286,7 @@ impl CommandPanel {
         let mut narrows = true;
         let section = |title: &str, items: Vec<Item>| Section { title: title.to_string(), items };
         let sections = match self.page() {
-            PanelPage::Projects => {
+            PanelPage::Projects | PanelPage::DraftProject => {
                 let mut items = self.project_items(cx);
                 items.push(self.add_project());
                 vec![section("Without a Project", self.no_project_items(cx)), section("Projects", items)]
@@ -386,34 +388,39 @@ impl CommandPanel {
     }
 
     fn project_items(&self, cx: &App) -> Vec<Item> {
-        let on_projects = self.page() == PanelPage::Projects;
+        let on_projects = matches!(self.page(), PanelPage::Projects | PanelPage::DraftProject);
+        let pick = self.pick_project();
         self.projects(cx)
             .into_iter()
             .enumerate()
             .map(|(position, project)| {
                 let servers = self.server_names(&project, cx);
                 let location = project.path.clone();
-                let parts = if servers.is_empty() {
-                    vec![("folder", location.clone())]
-                } else {
-                    vec![("server", servers.clone()), ("folder", location.clone())]
-                };
+                let parts =
+                    if servers.is_empty() { vec![location.clone()] } else { vec![servers.clone(), location.clone()] };
                 let id = project.id.clone();
                 let mut item = Item::new(
                     format!("project-{}", project.key),
                     project.name.clone(),
                     format!("{servers} {location}"),
                     ItemIcon::Project(Box::new(Some(project))),
-                    move |this, _, cx| {
-                        let id = Some(id.clone());
-                        this.store.update(cx, |store, cx| store.start_new_thread(id, cx));
-                    },
+                    move |this, _, cx| pick(this, id.clone(), cx),
                 );
                 item.detail_parts = parts;
                 item.shortcut = (position < 9 && on_projects).then_some(position + 1);
                 item
             })
             .collect()
+    }
+
+    /// What picking a project does: the draft page moves the open draft to it, the others start a
+    /// thread in it.
+    fn pick_project(&self) -> fn(&mut Self, String, &mut Context<Self>) {
+        if self.page() == PanelPage::DraftProject {
+            |this, id, cx| this.store.update(cx, |store, cx| store.set_new_thread_project(Some(id), cx))
+        } else {
+            |this, id, cx| this.store.update(cx, |store, cx| store.start_new_thread(Some(id), cx))
+        }
     }
 
     /// "No project", once for every server.
@@ -423,18 +430,16 @@ impl CommandPanel {
         };
         let servers = self.server_names(&project, cx);
         let id = project.id.clone();
+        let pick = self.pick_project();
         let mut item = Item::new(
             format!("project-{}", project.key),
             "New thread",
             servers.clone(),
             ItemIcon::Project(Box::new(Some(project))),
-            move |this, _, cx| {
-                let id = Some(id.clone());
-                this.store.update(cx, |store, cx| store.start_new_thread(id, cx));
-            },
+            move |this, _, cx| pick(this, id.clone(), cx),
         );
         if !servers.is_empty() {
-            item.detail_parts = vec![("server", servers)];
+            item.detail_parts = vec![servers];
         }
         item.one_line = true;
         vec![item]
@@ -474,7 +479,7 @@ impl CommandPanel {
             .map(|(_, server)| {
                 let projects = store.projects.iter().filter(|project| project.server_id == server.id).count();
                 let detail = match (server.connected(), projects) {
-                    (false, _) => "Offline".to_string(),
+                    (false, _) => server.offline_word().to_string(),
                     (true, 1) => "1 project".to_string(),
                     (true, count) => format!("{count} projects"),
                 };
@@ -483,7 +488,7 @@ impl CommandPanel {
                     format!("server-{}", server.id),
                     server.short_name.clone(),
                     detail,
-                    ItemIcon::Symbol("server"),
+                    ItemIcon::Symbol(server.icon),
                     move |this, window, cx| this.open(PanelPage::Sources(id.clone()), window, cx),
                 )
                 .keeps_open();
@@ -729,7 +734,7 @@ impl CommandPanel {
                 image.path.clone(),
                 image.name.clone(),
                 folder,
-                ItemIcon::Symbol("image"),
+                ItemIcon::Image(Box::new((image.clone(), project.clone()))),
                 set_icon(Some(image.path.clone())),
             ));
         }
@@ -758,9 +763,9 @@ impl CommandPanel {
                 } else if thread.section == motile_core::api::Section::Snoozed {
                     "snoozed".to_string()
                 } else if thread.out_of_reach && thread.unfinished() {
-                    "offline".to_string()
-                } else if let Some(ask) = thread.waits_for() {
-                    ask_phrase(ask).into()
+                    "off".to_string()
+                } else if let Some(waits) = thread.waits_for() {
+                    waiting_phrase(waits).into()
                 } else if thread.working() {
                     "working".into()
                 } else if thread.monitoring {
@@ -844,7 +849,7 @@ impl CommandPanel {
             let mut item = Item::new(
                 format!("move-to-{}", server.id),
                 format!("Move to {}", server.short_name),
-                if online { thread.title.clone() } else { "Offline".to_string() },
+                if online { thread.title.clone() } else { server.offline_word().to_string() },
                 ItemIcon::Symbol("arrow-right-left"),
                 move |this, _, cx| {
                     this.store.update(cx, |store, cx| {
@@ -1200,6 +1205,7 @@ impl CommandPanel {
         match self.page() {
             PanelPage::Commands => "Search threads, projects and commands".into(),
             PanelPage::Projects => "Start a thread in".into(),
+            PanelPage::DraftProject => "Search projects".into(),
             PanelPage::Threads => "Go to thread".into(),
             PanelPage::Servers => "Add a project on".into(),
             PanelPage::Sources(_) => "Add a project".into(),
@@ -1376,6 +1382,13 @@ impl CommandPanel {
             ItemIcon::Symbol(name) => icons::symbol(name, ROW_ICON).text_color(c.muted_foreground).into_any_element(),
             ItemIcon::GitHub => logos::github_mark(ROW_ICON, cx).text_color(c.muted_foreground).into_any_element(),
             ItemIcon::Project(project) => logos::project_icon(project.as_ref().as_ref(), ROW_ICON, cx),
+            ItemIcon::Image(image) => {
+                let (image, project) = image.as_ref();
+                match self.store.update(cx, |store, _| store.project_image_file(project, image)) {
+                    Some(file) => logos::icon_file(file, ROW_ICON, "image", cx),
+                    None => icons::symbol("image", ROW_ICON).text_color(c.muted_foreground).into_any_element(),
+                }
+            }
         };
         let text = if placeholder { placeholder_lines(item, placeholder_fill) } else { lines(item, c) };
         let trailing: Option<AnyElement> = if item.busy {
@@ -1494,7 +1507,7 @@ impl CommandPanel {
     }
 }
 
-/// The title and the detail, or the detail's parts each after its symbol.
+/// The title and the detail, or the detail's parts between dots.
 fn lines(item: &Item, c: &Colors) -> Div {
     let title = div()
         .h(px(TITLE_HEIGHT))
@@ -1529,7 +1542,7 @@ fn lines(item: &Item, c: &Colors) -> Div {
         })
 }
 
-fn detail_parts(parts: &[(&'static str, String)], c: &Colors) -> Div {
+fn detail_parts(parts: &[String], c: &Colors) -> Div {
     let mut row = div()
         .h(px(DETAIL_HEIGHT))
         .flex()
@@ -1538,19 +1551,12 @@ fn detail_parts(parts: &[(&'static str, String)], c: &Colors) -> Div {
         .text_size(TextSize::Xs)
         .line_height(px(DETAIL_HEIGHT))
         .text_color(c.muted_foreground);
-    for (position, (symbol, text)) in parts.iter().enumerate() {
+    for (position, text) in parts.iter().enumerate() {
         if position > 0 {
             row = row.child(div().text_color(c.muted_stronger_foreground).child("·"));
         }
         row = row.child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(3.))
-                .min_w_0()
-                .when(position == 0, |part| part.flex_shrink_0())
-                .child(icons::symbol(symbol, IconSize::Sm))
-                .child(crate::ui::middle_truncated(text.clone())),
+            crate::ui::middle_truncated(text.clone()).min_w_0().when(position == 0, |part| part.flex_shrink_0()),
         );
     }
     row

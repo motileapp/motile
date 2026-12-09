@@ -442,7 +442,7 @@ struct CommandPanel: View {
                 icon: .project(project),
                 shortcut: shortcuts && position < 9 ? position + 1 : nil
             ) { pick(project) }
-            item.detailParts = servers.isEmpty ? [(.folder, project.path)] : [(.server, servers), (.folder, project.path)]
+            item.detailParts = servers.isEmpty ? [project.path] : [servers, project.path]
             return item
         }
     }
@@ -452,7 +452,7 @@ struct CommandPanel: View {
         guard let project = store.preferredCopy(of: Project.noProjectKey) else { return [] }
         let servers = serverNames(project)
         var item = PanelItem(id: "project-\(project.key)", title: "New thread", detail: servers, icon: .project(project)) { pick(project) }
-        item.detailParts = servers.isEmpty ? [] : [(.server, servers)]
+        item.detailParts = servers.isEmpty ? [] : [servers]
         item.oneLine = true
         return [item]
     }
@@ -475,8 +475,8 @@ struct CommandPanel: View {
         let servers = store.servers.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
         return servers.map(\.element).map { server in
             let projects = store.projects.filter { $0.serverID == server.id }.count
-            let detail = server.state != .connected ? "Offline" : projects == 1 ? "1 project" : "\(projects) projects"
-            var item = PanelItem(id: "server-\(server.id)", title: server.shortName, detail: detail, icon: .symbol(.server), keepsOpen: true) {
+            let detail = server.state != .connected ? server.offlineWord : projects == 1 ? "1 project" : "\(projects) projects"
+            var item = PanelItem(id: "server-\(server.id)", title: server.shortName, detail: detail, icon: .symbol(server.icon.symbol), keepsOpen: true) {
                 open(.sources(server.id))
             }
             item.off = server.state != .connected
@@ -606,7 +606,7 @@ struct CommandPanel: View {
         }
         items += images.map { image in
             let folder = image.folder.isEmpty ? project.name : "\(project.name)/\(image.folder)"
-            return PanelItem(id: image.path, title: image.name, detail: folder, icon: .symbol(.image)) {
+            return PanelItem(id: image.path, title: image.name, detail: folder, icon: .image(image, of: project)) {
                 store.setIcon(of: project, to: image.path)
             }
         }
@@ -621,7 +621,7 @@ struct CommandPanel: View {
             let project = store.project(thread.projectID)
             let name = project?.name ?? URL(fileURLWithPath: thread.cwd).lastPathComponent
             let from = thread.parentID.flatMap { store.anyThread($0)?.title }.map { " · from \($0)" } ?? ""
-            let state = thread.isArchived ? "archived" : thread.section == .snoozed ? "snoozed" : thread.outOfReach && thread.unfinished ? "offline" : thread.waitsFor?.phrase ?? (thread.working ? "working" : thread.monitoring ? "monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt))
+            let state = thread.isArchived ? "archived" : thread.section == .snoozed ? "snoozed" : thread.outOfReach && thread.unfinished ? "off" : thread.waitsFor?.phrase ?? (thread.working ? "working" : thread.monitoring ? "monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt))
             return PanelItem(id: "thread-\(thread.id)", title: thread.title, detail: "\(name)\(from) · \(state)", icon: .project(project)) {
                 store.reveal(thread.id)
             }
@@ -903,13 +903,15 @@ private struct PanelItem: Identifiable {
     enum Icon {
         case symbol(Symbol)
         case project(Project?)
+        /// The image itself, as the project's icon would show it.
+        case image(ProjectImage, of: Project)
     }
 
     let id: String
     let title: String
     let detail: String
-    /// Shown instead of `detail`, each part after its symbol.
-    var detailParts: [(symbol: Symbol, text: String)] = []
+    /// Shown instead of `detail`, between dots.
+    var detailParts: [String] = []
     /// The detail follows the title on its line.
     var oneLine = false
     let icon: Icon
@@ -1031,13 +1033,10 @@ private struct PanelRow: View {
                     Text("·")
                         .foregroundStyle(Color.themeMutedStrongerForeground)
                 }
-                HStack(spacing: 3) {
-                    Image(part.symbol, size: .sm)
-                    Text(part.text)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .layoutPriority(position == 0 ? 1 : 0)
+                Text(part)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(position == 0 ? 1 : 0)
             }
         }
         .font(.ui(.xs))
@@ -1093,6 +1092,8 @@ private struct PanelRow: View {
                 .foregroundStyle(Color.themeMutedForeground)
         case .project(let project):
             ProjectIcon(project: project, size: Self.iconSize)
+        case .image(let image, let project):
+            ProjectImageIcon(image: image, project: project, size: Self.iconSize)
         }
     }
 }

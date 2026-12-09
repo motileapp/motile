@@ -5,6 +5,7 @@
 //! was found.
 
 mod card;
+mod dictation;
 mod drag;
 mod footer;
 mod list;
@@ -29,7 +30,6 @@ pub use self::footer::SidebarFooter;
 use self::list::{Layout, RecycledList, place};
 use self::rows::{EMPTY_LINE_HEIGHT, LIST_DIVIDER, THREAD_ROW_HEIGHT, list_divider};
 use self::search::RESULT_ROW_HEIGHT;
-pub use self::shelves::state_ring;
 pub use self::stats::{mark_symbol, show_stats};
 pub use self::update_by_hand::UpdateByHandSheet;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};
@@ -97,10 +97,17 @@ fn snooze_menu(store: &Entity<Store>, thread_id: &str) -> Menu {
 }
 
 /// What a thread's menu offers: archiving it or bringing it back, snoozing or waking it and
-/// renaming it, then deleting it. A removed server's thread has none, nor one being deleted.
+/// renaming it, then deleting it. A removed server's thread can only be deleted, and one being
+/// deleted has none.
 pub fn thread_menu(store: &Entity<Store>, prompts: &Entity<ThreadPrompts>, thread_id: &str, cx: &App) -> Option<Menu> {
     let state = store.read(cx);
-    let thread = state.threads.get(thread_id).filter(|thread| !state.on_removed_server(thread) && !thread.deleting)?;
+    let thread = state.threads.get(thread_id).filter(|thread| !thread.deleting)?;
+    if state.on_removed_server(thread) {
+        let (delete, id) = (prompts.downgrade(), thread_id.to_string());
+        return Some(Menu::new().danger_item("Delete", move |_, cx| {
+            let _ = delete.update(cx, |prompts, cx| prompts.delete(id.clone(), cx));
+        }));
+    }
     let (archived, unfinished, snoozed) =
         (thread.is_archived(), thread.unfinished(), thread.section == Section::Snoozed);
     let snoozes = state.snoozes(thread);
@@ -163,7 +170,7 @@ fn move_menu(store: &Entity<Store>, thread_id: &str, targets: &[Server], idle: b
         };
         menu = match server.connected() {
             true => menu.item_if(idle, server.short_name.clone(), ask),
-            false => menu.detailed_item(false, server.short_name.clone(), "Offline", ask),
+            false => menu.detailed_item(false, server.short_name.clone(), server.offline_word(), ask),
         };
     }
     menu
@@ -256,6 +263,8 @@ pub struct Sidebar {
     stale: bool,
     /// The active thread being moved.
     reorder: Reorder<drag::Moving>,
+    /// The server being moved in the servers' shelf, by its id.
+    server_order: Reorder<String>,
     /// The shelf whose line is being pulled, from where to where.
     pulling: Option<(Shelf, f32, f32)>,
     /// How many rows each shelf has and the most room it may take, as last drawn.
@@ -357,6 +366,7 @@ impl Sidebar {
             plan: None,
             stale: true,
             reorder: Reorder::new(Axis::Vertical).free(),
+            server_order: Reorder::new(Axis::Vertical),
             pulling: None,
             shelf_room: HashMap::new(),
             peek: card::Peek::default(),
@@ -832,6 +842,13 @@ impl Render for Sidebar {
         let header = self.header(cx);
         let threads = self.threads(&plan, window, cx);
         let undo = self.undo(cx);
+        let dictation = self.store.read(cx).voice.shows_row().then(|| {
+            div().flex_shrink_0().child(dictation::DictationRow::new(&self.store)).with_animation(
+                "dictation-row",
+                Animation::new(shelves::UNDO_FADE).with_easing(crate::ui::ease_out),
+                |row, delta| row.opacity(delta),
+            )
+        });
         let servers = has_servers.then(|| self.servers_shelf(room * 0.25, window, cx));
         let pulling = self.pulling.is_some();
         div()
@@ -845,14 +862,17 @@ impl Render for Sidebar {
             .child(header)
             .child(threads)
             .children(undo)
+            .children(dictation)
             .children(servers)
             .when(has_servers, |sidebar| sidebar.child(divider(cx)))
             .child(self.footer.clone())
             .children(self.follow_pulling(cx))
             .children(self.reorder.follow_pointer(cx.entity().downgrade(), drag::THREAD_ORDER))
+            .children(self.server_order.follow_pointer(cx.entity().downgrade(), drag::SERVER_ORDER))
             .children(self.card_layer(cx))
             .children(self.stats_dropdown(window, cx))
             .children(self.lift_layer(window, cx))
+            .children(self.server_lift_layer(window, cx))
     }
 }
 

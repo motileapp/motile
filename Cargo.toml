@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/auth", "apps/server", "apps/gateway", "crates/protocol", "crates/core", "crates/openui", "apps/android/core"]
+members = ["apps/auth", "apps/server", "apps/gateway", "crates/protocol", "crates/core", "crates/openui", "crates/voice", "apps/android/core"]
 
 [workspace.package]
 version = "0.1.267"
@@ -13,6 +13,7 @@ motile-protocol = { path = "crates/protocol" }
 motile-core = { path = "crates/core" }
 motile-server = { path = "apps/server" }
 motile-openui = { path = "crates/openui" }
+motile-voice = { path = "crates/voice" }
 anyhow = "1"
 base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }

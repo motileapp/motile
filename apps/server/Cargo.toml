@@ -12,7 +12,8 @@ path = "src/main.rs"
 alacritty_terminal = { version = "0.26", default-features = false }
 motile-protocol = { workspace = true, features = ["auth-client", "relay"] }
 motile-openui.workspace = true
-reqwest.workspace = true
+motile-voice = { workspace = true, features = ["whisper"] }
+reqwest = { workspace = true, features = ["multipart"] }
 anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "json", "ws"] }
 base64.workspace = true
@@ -53,15 +54,17 @@ openh264 = "0.9"
 x11rb = { version = "0.14", features = ["shm", "xfixes", "xtest"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+motile-voice = { workspace = true, features = ["metal"] }
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "CFArray"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGSession", "CGError"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGSession", "CGError", "CGWindow", "CGGeometry"] }
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime", "CMSampleBuffer", "CMFormatDescription", "CMBlockBuffer", "CMSync", "objc2-core-video"] }
 objc2-core-video = { version = "0.3", default-features = false, features = ["std", "CVBase", "CVPixelBuffer", "CVBuffer", "CVImageBuffer", "CVReturn"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSEnumerator", "NSError", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSError", "NSString", "NSURL"] }
 objc2-screen-capture-kit = { version = "0.3", default-features = false, features = ["std", "block2", "dispatch2", "objc2-core-media", "objc2-core-graphics", "objc2-core-foundation", "SCStream", "SCShareableContent", "SCScreenshotManager", "SCError"] }
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "VNRequest", "VNRequestHandler", "VNRecognizeTextRequest", "VNObservation", "VNTypes"] }
 objc2-video-toolbox = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-media", "objc2-core-video", "VTCompressionSession", "VTCompressionProperties", "VTSession", "VTErrors", "VTBase"] }
 
 [dev-dependencies]

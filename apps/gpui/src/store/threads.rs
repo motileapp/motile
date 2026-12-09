@@ -23,11 +23,12 @@ use crate::transcript::model::RowModel;
 impl Store {
     /// Whether a message sent while the agent works steers the turn that runs instead of
     /// waiting for it.
-    pub const STEERS_KEY: &str = "send.steers";
-
-    /// It steers until the setting says otherwise.
     pub fn steers(&self) -> bool {
-        self.prefs.get(Self::STEERS_KEY).unwrap_or(true)
+        self.preferences.bool_or(super::preferences::STEERS, true)
+    }
+
+    pub fn set_steers(&mut self, steers: bool) {
+        self.set_preference(super::preferences::STEERS, steers);
     }
 
     pub(super) fn apply_threads(&mut self, new: Vec<ThreadInfo>, server_id: &str, cx: &mut Context<Self>) {
@@ -104,6 +105,7 @@ impl Store {
         }
         self.leave_side_chat(cx);
         self.close_find(cx);
+        self.leave_dictation(&ComposerScope::Main, cx);
         if let Some(open) = self.open_thread_id.take() {
             self.keep_place(open.clone(), None, cx);
             self.send(Command::CloseThread { thread_id: open });
@@ -320,10 +322,6 @@ impl Store {
         let steers = existing.is_some() && self.steers() != alternate;
         let asks_on_the_side = self.asks_on_the_side(&text);
         let command = if let Some(thread) = &existing {
-            let side_chats = match asks_on_the_side {
-                true => Vec::new(),
-                false => self.side_chat_mentions.remove(&key).unwrap_or_default(),
-            };
             Command::Send {
                 server_id: thread.server_id.clone(),
                 thread_id: Some(thread.id.clone()),
@@ -333,7 +331,6 @@ impl Store {
                 now: steers,
                 shown: shown_value(&attached),
                 side_chat_of: None,
-                side_chats: side_chats.into_iter().map(|mention| mention.thread_id).collect(),
             }
         } else {
             let draft = self.selected_draft().cloned();
@@ -374,7 +371,6 @@ impl Store {
                 now: false,
                 shown: shown_value(&attached),
                 side_chat_of: None,
-                side_chats: Vec::new(),
             };
             let sending = SendingDraft {
                 text: text.clone(),
@@ -463,7 +459,6 @@ impl Store {
             now: false,
             shown: shown_value(&attached),
             side_chat_of: Some(thread.id.clone()),
-            side_chats: Vec::new(),
         };
         self.set_draft(&main, String::new());
         self.draft_version += 1;
@@ -774,9 +769,7 @@ impl Store {
 
     /// Hides the thread at once, and deletes it on its server once the offer to undo it goes.
     pub fn delete(&mut self, thread_id: &str, cx: &mut Context<Self>) {
-        let Some(thread) = self.threads.get(thread_id).filter(|thread| !self.on_removed_server(thread)).cloned() else {
-            return;
-        };
+        let Some(thread) = self.threads.get(thread_id).cloned() else { return };
         if self.deletions.contains_key(thread_id) {
             return;
         }
@@ -800,9 +793,7 @@ impl Store {
             .deletions
             .iter()
             .filter(|(id, server_id)| {
-                !offered.contains(id)
-                    && !self.sending_deletions.contains(*id)
-                    && self.server(Some(server_id.as_str())).is_some_and(Server::connected)
+                !offered.contains(id) && !self.sending_deletions.contains(*id) && self.deletes_now(server_id)
             })
             .map(|(id, server_id)| (id.clone(), server_id.clone()))
             .collect();
@@ -816,6 +807,15 @@ impl Store {
                 }
             });
         }
+    }
+
+    /// Whether a deletion on the server can go now: it is connected, or for a removed server's
+    /// thread, one that keeps a copy of it may be.
+    fn deletes_now(&self, server_id: &str) -> bool {
+        if self.is_removed(server_id) {
+            return self.live_servers().any(Server::connected);
+        }
+        self.server(Some(server_id)).is_some_and(Server::connected)
     }
 
     fn offered_deletions(&self) -> Vec<String> {
@@ -935,6 +935,17 @@ impl Store {
         self.update_thread(&thread, change, |thread| {
             thread.thread.interruption = Some(Interruption::Limit { resets_at, continues: on })
         });
+    }
+
+    /// The dialogs open on the screen aren't the thread's: it stops showing and waiting on them.
+    pub fn dismiss_dialogs(&mut self, thread_id: &str) {
+        let Some(thread) = self.threads.get(thread_id) else { return };
+        let ids: Vec<String> = thread.dialogs.iter().map(|dialog| dialog.id.clone()).collect();
+        for id in ids {
+            let Some(thread) = self.threads.get(thread_id).cloned() else { return };
+            let change = ThreadChange { dismissed_dialog: Some(id.clone()), ..Default::default() };
+            self.update_thread(&thread, change, |thread| thread.thread.dialogs.retain(|dialog| dialog.id != id));
+        }
     }
 
     /// Archives threads or brings them back. A thread that is working or monitoring can't be

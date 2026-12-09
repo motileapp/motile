@@ -71,6 +71,8 @@ pub struct Page {
     /// How long it took, or how long it has run.
     pub duration: Option<String>,
     pub jobs: Vec<JobRow>,
+    /// What stands under "Jobs" while there are none.
+    pub no_jobs: Option<&'static str>,
     pub artifacts: Vec<ArtifactRow>,
     pub can_cancel: bool,
     pub can_rerun: bool,
@@ -87,6 +89,8 @@ pub struct JobRow {
     pub duration: Option<String>,
     pub url: String,
     pub steps: Vec<StepRow>,
+    /// What stands under the opened job while it has no steps.
+    pub no_steps: Option<&'static str>,
     /// The prompt that has the agent fix it, when it failed.
     pub fix: Option<String>,
     pub can_rerun: bool,
@@ -213,6 +217,11 @@ pub fn page(detail: &WorkflowRunDetail, now: f64) -> Page {
         attempt: (run.attempt > 1).then(|| format!("Attempt {}", run.attempt)),
         duration: run.started_at.map(|started| length((if finished { run.updated_at } else { now }) - started)),
         jobs: detail.jobs.iter().map(|job| job_row(run, job, now)).collect(),
+        no_jobs: detail.jobs.is_empty().then_some(match run.state {
+            RunState::Waiting => "No job has started yet. The run waits for another run to finish or for an approval.",
+            RunState::Queued | RunState::Running => "No job has started yet.",
+            _ => "This run had no jobs.",
+        }),
         artifacts: detail.artifacts.iter().map(artifact_row).collect(),
         can_cancel: !finished,
         can_rerun: finished,
@@ -241,6 +250,11 @@ fn job_row(run: &WorkflowRun, job: &WorkflowJob, now: f64) -> JobRow {
                 duration: took(step.started_at, step.completed_at, step.state, now),
             })
             .collect(),
+        no_steps: job.steps.is_empty().then_some(match job.state {
+            RunState::Skipped => "This job was skipped.",
+            RunState::Queued | RunState::Waiting | RunState::Running => "No step has started yet.",
+            _ => "This job ran no steps.",
+        }),
         fix: job.state.failed().then(|| fix_prompt(run, job)),
         can_rerun: run.state.finished(),
         has_log: job.state.finished() && job.state != RunState::Skipped,
@@ -547,10 +561,20 @@ mod tests {
     }
 
     #[test]
-    fn counts_and_sizes_read_as_github_writes_them() {
-        assert_eq!(list(5101, None, &[], &[]).total, "5,101 workflow runs");
-        assert_eq!(list(1, None, &[], &[]).total, "1 workflow run");
-        assert_eq!(size(28_421_954), "28.4 MB");
-        assert_eq!(length(4000.0), "1h 6m");
+    fn a_run_or_job_with_nothing_under_it_says_why() {
+        let waiting = WorkflowRunDetail { run: run(RunState::Waiting), jobs: vec![], artifacts: vec![] };
+        assert!(page(&waiting, 5000.0).no_jobs.unwrap().starts_with("No job has started yet."));
+        let queued = WorkflowJob {
+            id: 8,
+            name: "linux".into(),
+            state: RunState::Queued,
+            started_at: None,
+            completed_at: None,
+            url: String::new(),
+            steps: vec![],
+        };
+        let running = WorkflowRunDetail { run: run(RunState::Running), jobs: vec![queued], artifacts: vec![] };
+        let shown = page(&running, 5000.0);
+        assert_eq!((shown.no_jobs, shown.jobs[0].no_steps), (None, Some("No step has started yet.")));
     }
 }

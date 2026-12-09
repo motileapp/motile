@@ -3,10 +3,11 @@
 //! `codex app-server` answers `skills/list`, beside which Codex's `compact` is offered. A message starts one by its `$name`; Codex reads
 //! that itself, and Claude Code only runs a command that starts the last part of the message.
 
-use std::path::Path;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
 
 use motile_protocol::skills::mentions;
-use motile_protocol::wire::{Skill, SkillMention, SkillSource};
+use motile_protocol::wire::{Agent, Skill, SkillMention, SkillSource};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -125,6 +126,53 @@ fn codex_skill(skill: CodexSkill) -> Skill {
     }
 }
 
+/// What changes when a skill is added, removed or edited where the agents find them: those
+/// folders, what is in them and each one's `SKILL.md`, by path and time.
+pub fn folders_stamp(agents: &[(Agent, Environment)], project: &Path) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for folder in agents.iter().flat_map(|(agent, environment)| skill_folders(*agent, environment, project)) {
+        stamp(&folder, &mut hasher);
+        let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+        let mut entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        entries.sort();
+        for entry in entries {
+            stamp(&entry, &mut hasher);
+            stamp(&entry.join("SKILL.md"), &mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+fn stamp(path: &Path, hasher: &mut DefaultHasher) {
+    path.hash(hasher);
+    std::fs::metadata(path).and_then(|metadata| metadata.modified()).ok().hash(hasher);
+}
+
+/// Where `agent` finds its skills and commands in `project`, its own and the project's, and what
+/// turns its plugins on.
+fn skill_folders(agent: Agent, environment: &Environment, project: &Path) -> Vec<PathBuf> {
+    let home = PathBuf::from(environment.variables.get("HOME").cloned().unwrap_or_default());
+    let folder = |variable: &str, usual: &str| {
+        let set = environment.variables.get(variable).filter(|folder| !folder.is_empty());
+        set.map(PathBuf::from).unwrap_or_else(|| home.join(usual))
+    };
+    let (own, in_project) = match agent {
+        Agent::Claude => {
+            let config = folder("CLAUDE_CONFIG_DIR", ".claude");
+            let own = ["skills", "commands", "plugins", "settings.json"].map(|name| config.join(name));
+            (own.to_vec(), [".claude/skills", ".claude/commands"])
+        }
+        Agent::Codex => {
+            let config = folder("CODEX_HOME", ".codex");
+            let own = [config.join("skills"), config.join("config.toml"), home.join(".agents/skills")];
+            (own.to_vec(), [".agents/skills", ".codex/skills"])
+        }
+        Agent::Antigravity => return Vec::new(),
+    };
+    let around = project.ancestors().flat_map(|folder| in_project.map(|inside| folder.join(inside)));
+    own.into_iter().chain(around).collect()
+}
+
 /// The skills of `skills` that `text` starts, in the order it names them, each once.
 pub fn mentioned(text: &str, skills: &[Skill]) -> Vec<SkillMention> {
     let mut found: Vec<SkillMention> = Vec::new();
@@ -167,6 +215,28 @@ mod tests {
     }
 
     #[test]
+    fn the_stamp_changes_when_a_skill_is_added_or_edited_and_only_then() {
+        let home = tempfile::tempdir().unwrap();
+        let project = home.path().join("project");
+        std::fs::create_dir_all(project.join(".claude/skills/review")).unwrap();
+        std::fs::write(project.join(".claude/skills/review/SKILL.md"), "Review").unwrap();
+        let variables = [("HOME".to_string(), home.path().display().to_string())].into();
+        let agents = [(Agent::Claude, Environment::fixed(variables, Default::default()))];
+        let first = folders_stamp(&agents, &project);
+        assert_eq!(folders_stamp(&agents, &project), first);
+
+        let skill = home.path().join(".claude/skills/ship-it");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "Ship").unwrap();
+        let added = folders_stamp(&agents, &project);
+        assert_ne!(added, first, "a skill of the account");
+
+        let edited = std::fs::File::options().write(true).open(project.join(".claude/skills/review/SKILL.md")).unwrap();
+        edited.set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+        assert_ne!(folders_stamp(&agents, &project), added, "a skill of the project");
+    }
+
+    #[test]
     fn a_message_starts_the_skills_it_names_that_the_agent_has() {
         let skills = [skill("ship-it"), skill("review")];
         let found = mentioned("$review then $ship-it, not $HOME, and $review again", &skills);
@@ -182,6 +252,11 @@ mod tests {
         );
         assert_eq!(claude_content("$ship-it", &skills), json!([{"type": "text", "text": "/ship-it"}]));
         assert_eq!(claude_content("costs $HOME", &skills), json!("costs $HOME"));
+        let printing = [mention("3dprint")];
+        assert_eq!(
+            claude_content("$3dprint a mount", &printing),
+            json!([{"type": "text", "text": "/3dprint a mount"}])
+        );
     }
 
     #[test]

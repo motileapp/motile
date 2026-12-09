@@ -24,10 +24,9 @@ enum TranscriptColumn {
     }
 }
 
-/// What stands beside a message the user didn't write: the logo of the agent that sent it, or
-/// the server's.
+/// What stands beside a message the user didn't write: the logo of the agent that sent it.
 enum MessageAvatar: String {
-    case none, claude, codex, antigravity, server
+    case none, claude, codex, antigravity
 
     var symbol: Symbol? {
         switch self {
@@ -35,13 +34,12 @@ enum MessageAvatar: String {
         case .claude: Agent.claude.symbol
         case .codex: Agent.codex.symbol
         case .antigravity: Agent.antigravity.symbol
-        case .server: .server
         }
     }
 
     var platformColor: PlatformColor {
         switch self {
-        case .none, .server: Theme.foreground
+        case .none: Theme.foreground
         case .claude: Agent.claude.platformColor
         case .codex: Agent.codex.platformColor
         case .antigravity: Agent.antigravity.platformColor
@@ -53,21 +51,19 @@ enum MessageAvatar: String {
         case .claude: .claude
         case .codex: .codex
         case .antigravity: .antigravity
-        case .none, .server: nil
+        case .none: nil
         }
     }
 }
 
 /// What the card an avatar opens says of who sent the message: the thread whose agent sent it
-/// and the account it ran on then, empty for the server, and what it did.
+/// and the account it ran on then, and what it did.
 struct MessageSender {
     let threadID: String
     let account: String
     /// Nil for the agent's default.
     let model: String?
     let note: String
-    /// The message tells the agent that the thread's pull request changed.
-    let pullRequest: Bool
     /// The server the sending thread is on, when it is another one, by id, and its name.
     let serverID: String?
     let server: String?
@@ -77,9 +73,39 @@ struct MessageSender {
         account = json.string("account")
         model = json.optionalString("model")
         note = json.string("note")
-        pullRequest = json.bool("pull_request")
         serverID = json.optionalString("server_id")
         server = json.optionalString("server")
+    }
+}
+
+/// A line for a message the server sent the agent: "The server restarted · Told the agent to continue".
+struct ServerNote {
+    /// Work the server set going again, a dialog that may hold the agent up, or news.
+    enum Tone: String {
+        case success, warning, muted
+    }
+
+    let label: String
+    let icon: String
+    let tone: Tone
+    let open: Bool
+
+    init(json: JSON) {
+        label = json.string("label")
+        icon = json.string("icon")
+        tone = Tone(rawValue: json.string("tone")) ?? .muted
+        open = json.bool("open")
+    }
+
+    var symbol: Symbol {
+        switch icon {
+        case "restart": .refreshCw
+        case "limit": .gauge
+        case "pull_request": .gitPullRequest
+        case "dialog": .appWindow
+        case "continue": .play
+        default: .server
+        }
     }
 }
 
@@ -107,6 +133,10 @@ final class RowModel {
         case handoff(HandoffContent)
         /// The agent summarized its conversation; the core's label says how far the context shrank.
         case compaction(String)
+        /// A message the server sent the agent by itself, which opens onto what the agent read.
+        case serverNote(ServerNote)
+        /// The button at the top of an open note of the server's screen.
+        case showScreen
         /// The thread went on on another server, or came from one; the row opens it there.
         case moved(MovedThread)
         /// An agent the thread's agent started, or what it was told of one.
@@ -156,7 +186,7 @@ final class RowModel {
         above = Typesetter.spaceAbove(json)
         switch json.string("kind") {
         case "user":
-            let attachments = json.objects("attachments").map(AttachedFile.init(json:)) + AttachedFile.sideChats(of: json)
+            let attachments = json.objects("attachments").map(AttachedFile.init(json:))
             let avatar = MessageAvatar(rawValue: json.string("avatar")) ?? .none
             let sender = MessageSender(json: json.object("sender") ?? [:])
             kind = .user(text: Typesetter.message(json), attachments: attachments, at: json.double("at"), collapsible: json.bool("collapsible"), avatar: avatar, sender: sender)
@@ -189,6 +219,10 @@ final class RowModel {
             kind = .handoff(HandoffContent(json: json))
         case "compaction":
             kind = .compaction(json.string("label"))
+        case "server_note":
+            kind = .serverNote(ServerNote(json: json))
+        case "show_screen":
+            kind = .showScreen
         case "moved":
             kind = .moved(MovedThread(json: json))
         case "agent":
@@ -543,7 +577,7 @@ struct QueuedContent {
 
     init(json: JSON) {
         text = Typesetter.message(json, color: Theme.mutedForeground)
-        attachments = json.objects("attachments").map(AttachedFile.init(json:)) + AttachedFile.sideChats(of: json)
+        attachments = json.objects("attachments").map(AttachedFile.init(json:))
         status = json.string("status")
     }
 }
@@ -613,6 +647,8 @@ struct AgentContent {
     let at: Double?
     /// The thread it works in, which the row opens. Without one the row shows what it did.
     let thread: String?
+    /// It has a thread or something it did to open.
+    let opens: Bool
     /// The other server `thread` is on, by id, and its name.
     let serverID: String?
     let server: String?
@@ -633,6 +669,7 @@ struct AgentContent {
         durationMs = (json["duration_ms"] as? NSNumber)?.intValue
         at = json.optionalDouble("at")
         thread = json.optionalString("thread")
+        opens = json.bool("opens")
         serverID = json.optionalString("server_id")
         server = json.optionalString("server")
         card = json.optionalString("card").flatMap(Card.init(rawValue:))
@@ -1005,6 +1042,7 @@ enum Typesetter {
             }
         }
 
+        SkillChip.mark(json.objects("chips").map(SkillSpan.init(json:)), in: result)
         link(result, json)
         return tables.finished(result, paras: paras)
     }

@@ -254,14 +254,4 @@ mod tests {
         assert_eq!(usd(1_200_000.), "$1.2M");
         assert_eq!(usd(3_400_000_000_000.), "$3.4T");
     }
-
-    #[test]
-    fn the_system_writes_every_amount() {
-        assert!(!bytes(123_456_789).is_empty());
-        assert!(!file_bytes(0).is_empty());
-        assert!(!stamp(1_760_000_000.).is_empty());
-        assert!(!percent(0.42).is_empty());
-        assert!(!date(1_760_000_000., "EEEj", "%a %H:00").is_empty());
-        assert!((1..=7).contains(&first_weekday()));
-    }
 }

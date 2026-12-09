@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.Lifecycle
 import app.motile.core.SignInSession
 import app.motile.core.ThreadLink
+import app.motile.layout.dropHeldShortcut
 import app.motile.notifications.AlertNotifications
 import app.motile.panel.PanelTab
 import app.motile.platform.Platform
@@ -16,7 +17,7 @@ import app.motile.platform.Platform
 /**
  * The one activity. The dev scripts start a development build with the variables the Apple
  * clients read from their environment, as extras: `MOTILE_AUTH_URL`, `MOTILE_LOCAL`,
- * `MOTILE_SERVER_ADDR`, `MOTILE_SERVER_ADDRS`, `MOTILE_DEMO_SIGN_IN`, `MOTILE_DEMO_SCRIPT` and `MOTILE_RELEASES_URL`.
+ * `MOTILE_SERVER_ADDR`, `MOTILE_SERVER_ADDRS`, `MOTILE_DEMO_SIGN_IN`, `MOTILE_DEMO_SCRIPT`, `MOTILE_RELEASES_URL` and `MOTILE_DICTATION_INPUT`.
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -33,7 +34,10 @@ class MainActivity : ComponentActivity() {
             application.store.start(environment)
             DemoDriver.startIfRequested(application.store, environment)
         }
-        intent?.let(::opened)
+        // A restored activity, or one opened again from the recent apps, comes back with the address it was first
+        // opened with, which was followed then: following it again would leave the thread the user went to since.
+        val fresh = savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+        if (fresh) opened(intent)
         if (BuildConfig.DEBUG) DemoHooks.touch = { window.decorView.dispatchTouchEvent(it) }
         setContent { Root(application.store) }
     }
@@ -63,6 +67,7 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         engagement.activityFocused(hasFocus)
+        if (!hasFocus) (application as MotileApplication).store.dropHeldShortcut()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -96,7 +101,7 @@ class MainActivity : ComponentActivity() {
         private var started = false
         private val ENVIRONMENT = listOf(
             "MOTILE_AUTH_URL", "MOTILE_LOCAL", "MOTILE_SERVER_ADDR", "MOTILE_SERVER_ADDRS", "MOTILE_DATA_DIR", "MOTILE_DEMO",
-            "MOTILE_DEMO_SIGN_IN", "MOTILE_DEMO_SCRIPT", "MOTILE_RELEASES_URL",
+            "MOTILE_DEMO_SIGN_IN", "MOTILE_DEMO_SCRIPT", "MOTILE_RELEASES_URL", "MOTILE_DICTATION_INPUT",
         )
     }
 }

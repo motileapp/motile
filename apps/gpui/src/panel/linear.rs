@@ -470,10 +470,10 @@ impl LinearView {
     fn entries(&mut self, workspace: &str, groups: &Rc<Vec<Group>>, cx: &App) -> Rc<Vec<Entry>> {
         let store = self.store.read(cx);
         let teams = store.linear.teams.contains_key(workspace);
-        let folded = &store.linear.filter.folded;
+        let folded = store.linear_filter().folded;
         if let Some(lines) = &self.entries
             && Rc::ptr_eq(&lines.made_of, groups)
-            && lines.folded == *folded
+            && lines.folded == folded
             && lines.teams == teams
         {
             return lines.entries.clone();
@@ -492,7 +492,7 @@ impl LinearView {
         }
         let entries = Rc::new(entries);
         let made_of = groups.clone();
-        self.entries = Some(Lines { made_of, folded: folded.clone(), teams, entries: entries.clone() });
+        self.entries = Some(Lines { made_of, folded, teams, entries: entries.clone() });
         entries
     }
 

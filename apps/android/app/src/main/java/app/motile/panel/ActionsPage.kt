@@ -86,6 +86,8 @@ class WorkflowRunPage(json: JSON) {
         val duration = json.optionalString("duration")
         val url = json.string("url")
         val steps = json.objects("steps").map(::Step)
+        /** What stands under the opened job while it has no steps. */
+        val noSteps = json.optionalString("no_steps")
         /** The prompt that has the agent fix it. */
         val fix = json.optionalString("fix")
         val canRerun = json.bool("can_rerun")
@@ -115,6 +117,8 @@ class WorkflowRunPage(json: JSON) {
     val attempt = json.optionalString("attempt")
     val duration = json.optionalString("duration")
     val jobs = json.objects("jobs").map(::Job)
+    /** What stands under "Jobs" while there are none. */
+    val noJobs = json.optionalString("no_jobs")
     val artifacts = json.objects("artifacts").map { Artifact(it.string("name"), it.string("size"), it.bool("expired")) }
     val canCancel = json.bool("can_cancel")
     val canRerun = json.bool("can_rerun")

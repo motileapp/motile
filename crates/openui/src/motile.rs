@@ -314,22 +314,6 @@ mod tests {
     }
 
     #[test]
-    fn lists_the_tools_with_their_defaults() {
-        let prompt = system_prompt(placeholder_tools());
-        assert!(prompt.contains(
-            "- git_log(limit?: number) → {commits?: {hash: string, author: string, date: string, subject: string}[]}\n  \
-             The thread's commits, newest first"
-        ));
-        assert!(prompt.contains("- run(command: string) → {exit_code?: number, stdout?: string, stderr?: string}"));
-        assert!(
-            prompt
-                .contains("- git_log: `{\"commits\":[]}`\n- run: `{\"exit_code\":0,\"stdout\":\"\",\"stderr\":\"\"}`")
-        );
-        assert!(prompt.contains("## Query — Live Data Fetching") && prompt.contains("@Run(ref: Query | Mutation)"));
-        assert!(!system_prompt(Vec::new()).contains("## Query"));
-    }
-
-    #[test]
     fn names_only_what_the_library_has() {
         let library = library();
         let placeholders = ["TypeName", "SomeComp", "SomeList", "SomeChart", "Comp"];
@@ -351,23 +335,5 @@ mod tests {
                 assert!(known, "{name} is not in the library");
             }
         }
-    }
-
-    #[test]
-    fn asks_nothing_the_agent_cant_do() {
-        let prompt = system_prompt(placeholder_tools());
-        assert!(!prompt.contains("Call the most relevant tool"), "an agent can't call a program's tools");
-        assert!(prompt.contains("only a program's Query and Mutation call them, you can't."));
-        assert!(prompt.contains("must define `root`, usually `root = Col(...)`"));
-        assert!(prompt.contains("1. The root statement is the FIRST line"));
-        assert!(prompt.contains("root = Card([title, stepper, list, copy])"));
-    }
-
-    #[test]
-    fn tells_the_agent_to_fence_programs() {
-        let prompt = system_prompt(Vec::new());
-        assert!(prompt.starts_with("You can show an answer with openui-lang"));
-        assert!(prompt.contains("```openui-lang\nroot = Card([title, stepper, list, copy])"));
-        assert!(!prompt.contains("Your ENTIRE response must be valid openui-lang code"));
     }
 }

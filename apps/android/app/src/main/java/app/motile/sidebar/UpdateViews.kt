@@ -128,9 +128,7 @@ fun AppUpdateRow(updater: AppUpdater, modifier: Modifier = Modifier, variant: Bu
                 Text("${(state.fraction * 100).toInt()}%", style = Theme.uiDigits(TextSize.Xs), color = colors.mutedStrongerForeground)
                 ActionButton(icon = Symbol.X, help = "Cancel the download", size = size) { updater.cancelDownload() }
             }
-            Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(Radius.xs)).background(Surface.Background.color(Surface.Layer.Control))) {
-                Box(Modifier.fillMaxWidth(state.fraction.toFloat().coerceIn(0f, 1f)).fillMaxHeight().background(colors.mutedForeground))
-            }
+            UpdateProgress(state.fraction)
         }
         is AppUpdater.State.Installing -> UpdateLine("Installing v${state.version}", Symbol.CircleArrowDown, modifier, tint = colors.foreground) {
             Spinner(ControlSize.Small.symbol, color = colors.mutedForeground)
@@ -144,8 +142,16 @@ fun AppUpdateRow(updater: AppUpdater, modifier: Modifier = Modifier, variant: Bu
     }
 }
 
+/** How far a download is, as a bar across the shelf. */
 @Composable
-private fun UpdateLine(
+fun UpdateProgress(fraction: Double) {
+    Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(Radius.xs)).background(Surface.Background.color(Surface.Layer.Control))) {
+        Box(Modifier.fillMaxWidth(fraction.toFloat().coerceIn(0f, 1f)).fillMaxHeight().background(Theme.colors.mutedForeground))
+    }
+}
+
+@Composable
+fun UpdateLine(
     text: String,
     symbol: Symbol,
     modifier: Modifier = Modifier,

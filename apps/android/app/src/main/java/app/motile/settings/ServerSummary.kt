@@ -41,7 +41,7 @@ private val lineGap = 5.dp
 fun RowScope.ServerSummary(server: Server) {
     val palette = LocalPalette.current
     Row(Modifier.weight(1f).padding(vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.height(Chip.compactHeight).wrapContentHeight(unbounded = true)) { SettingsTile(Symbol.Server) }
+        Box(Modifier.height(Chip.compactHeight).wrapContentHeight(unbounded = true)) { SettingsTile(server.icon.symbol) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(lineGap)) {
             Row(Modifier.heightIn(min = Chip.compactHeight), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(server.name, Modifier.weight(1f, fill = false), size = ROW_TEXT, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
@@ -76,13 +76,13 @@ fun RowScope.ServerSummary(server: Server) {
 
 /** A line of a server's facts, which wraps between them. */
 @Composable
-private fun Facts(content: @Composable () -> Unit) {
+internal fun Facts(content: @Composable () -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(factGap), verticalArrangement = Arrangement.spacedBy(lineGap)) { content() }
 }
 
 /** One fact of a server, its mark before it. */
 @Composable
-private fun Fact(text: String, help: String? = null, mark: @Composable () -> Unit) {
+internal fun Fact(text: String, help: String? = null, mark: @Composable () -> Unit) {
     val modifier = help?.let { Modifier.semantics { contentDescription = it } } ?: Modifier
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         mark()
@@ -91,6 +91,6 @@ private fun Fact(text: String, help: String? = null, mark: @Composable () -> Uni
 }
 
 @Composable
-private fun MutedMark(symbol: Symbol) {
+internal fun MutedMark(symbol: Symbol) {
     Icon(symbol, markSize, color = LocalPalette.current.mutedForeground)
 }

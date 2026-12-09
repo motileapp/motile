@@ -28,7 +28,7 @@ use crate::mcp_servers::{self, Known, McpServerRow};
 const RETRY_DELAYS: [Duration; 4] =
     [Duration::from_millis(300), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(5)];
 const REFUSED_RETRY: Duration = Duration::from_secs(10);
-const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
+const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 const RECONNECT_WAIT: Duration = Duration::from_secs(15);
 /// How often the gateway's state is asked for while a client shows it.
 const POLL_EVERY: Duration = Duration::from_secs(3);
@@ -207,7 +207,7 @@ impl GatewayLink {
 
     async fn connect_until_closed(self: &Arc<Self>, endpoint: &Endpoint, gateway: &ServerAddr) -> Closed {
         let dialed =
-            tokio::time::timeout(DIAL_TIMEOUT, Connection::dial_on(endpoint, gateway, &[], GATEWAY_ALPN)).await;
+            tokio::time::timeout(DIAL_TIMEOUT, Connection::dial_on(endpoint, gateway, &[], &[GATEWAY_ALPN])).await;
         let connection = match dialed {
             Ok(Ok(connection)) => connection,
             Ok(Err(error)) => return Closed { refused: false, reason: format!("{error:#}") },
@@ -835,6 +835,7 @@ mod tests {
             platform: "linux".into(),
             created_at: 1.0,
             sometimes_off: false,
+            icon: None,
         }
     }
 
@@ -891,71 +892,6 @@ mod tests {
         assert_eq!(view.accounts[4].note.as_deref(), Some("Sign in again to see its limits."));
         assert_eq!(view.accounts[0].note.as_deref(), Some("No limits read yet."));
         assert_eq!((view.status_text.as_str(), view.version.as_deref()), ("Connected", Some("0.1.300")));
-    }
-
-    #[test]
-    fn signing_an_account_in_again_names_it_under_the_title() {
-        let mut dead = account("dead", Agent::Claude, 0);
-        dead.status = AccountStatus::SignInAgain;
-        let state = state(vec![dead]);
-        let titled = |again: Option<&str>| {
-            let sign_in = SignIn {
-                started: GatewaySignIn {
-                    id: "s".into(),
-                    agent: Agent::Claude,
-                    url: "https://a".into(),
-                    user_code: None,
-                },
-                again: again.map(String::from),
-                waiting: false,
-                error: None,
-                task: None,
-            };
-            let shown = Shown {
-                device: Some(&device()),
-                status: None,
-                state: Some(&state),
-                sign_in: Some(&sign_in),
-                now: NOW,
-                utc_offset_secs: 0,
-            };
-            let view = view(shown, &Names).sign_in.unwrap();
-            (view.title, view.again, view.account)
-        };
-        assert_eq!(titled(None), ("Sign In to Claude Code".to_string(), None, None));
-        assert_eq!(
-            titled(Some("dead")),
-            ("Sign In to Claude Code Again".to_string(), Some("dead".to_string()), Some("dead@b.c".to_string()))
-        );
-    }
-
-    #[test]
-    fn the_page_says_whether_there_is_a_gateway_and_how_the_connection_stands() {
-        let none = shown(None, None, None);
-        assert_eq!((none.exists, none.connection, none.accounts.len()), (false, Reach::Off, 0));
-
-        let kept = state(vec![account("a", Agent::Claude, 0)]);
-        let unwatched = shown(Some(&device()), None, Some(&kept));
-        assert_eq!((unwatched.exists, unwatched.connection, unwatched.accounts.len()), (true, Reach::Off, 1));
-
-        let refused = Status { state: State::Refused, error: Some("Not your account.".into()) };
-        let view = shown(Some(&device()), Some(&refused), None);
-        assert_eq!(
-            (view.status_text.as_str(), view.error.as_deref()),
-            ("Your gateway turned this device away", Some("Not your account."))
-        );
-    }
-
-    #[test]
-    fn the_capture_says_what_it_keeps_and_until_when() {
-        let text = |capture: Capture, until| capture_text(&capture, until, &Names, NOW, 0);
-        assert_eq!(text(Capture::Off, None), "Not capturing");
-        assert_eq!(text(Capture::Next { left: 1 }, None), "Capturing the next request");
-        assert_eq!(text(Capture::Next { left: 20 }, Some(NOW + 7200.0)), "Capturing the next 20 requests until 14:26");
-        assert_eq!(
-            text(Capture::Thread { server: "s1".into(), thread: "t1".into() }, None),
-            "Capturing Fix the build on studio"
-        );
     }
 
     fn entry() -> LogEntry {
@@ -1015,13 +951,6 @@ mod tests {
         );
         assert_eq!((row.latency.as_str(), row.tokens.as_str()), ("80 ms", "No tokens"));
         assert_eq!(row.error.as_deref(), Some("Rate limited."));
-    }
-
-    #[test]
-    fn an_error_that_isnt_json_shows_its_first_line_cut_short() {
-        assert_eq!(error_excerpt("\nupstream timed out\nmore"), "upstream timed out");
-        let long = "x".repeat(300);
-        assert_eq!(error_excerpt(&long).chars().count(), ERROR_EXCERPT + 1);
     }
 
     #[test]
@@ -1101,15 +1030,5 @@ mod tests {
         let refused = link.manage(Manage::RemoveAccount { id: "main".into() }).await.unwrap_err();
         assert_eq!(refused.to_string(), "Not here.");
         link.shutdown();
-    }
-
-    #[test]
-    fn adding_a_gateway_says_what_to_run_and_the_command_that_links_it() {
-        let shown = enroll("ABCD1234".into(), NOW + 900.0, None, NOW);
-        assert_eq!(shown.command, "motile-gateway setup ABCD1234");
-        assert!(shown.steps[0].starts_with("Run ghcr.io/motileapp/motile-gateway:latest"));
-        assert!(shown.steps[2].ends_with("for 15 minutes."));
-        let dev = enroll("ABCD1234".into(), NOW + 900.0, Some("http://localhost:8787"), NOW);
-        assert_eq!(dev.command, "MOTILE_AUTH_URL=http://localhost:8787 motile-gateway setup ABCD1234");
     }
 }

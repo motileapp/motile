@@ -47,6 +47,8 @@ pub enum Variant {
     /// The surface's colour, a little see-through, edged and lifted by a shadow: a control that
     /// floats over a map or a picture in either appearance.
     Glass,
+    /// What stops a dictation, a step above the composer and lit a step further.
+    Stop,
 }
 
 /// What a button shows before its words: a symbol, a picture of its own like a logo, or
@@ -106,12 +108,12 @@ impl Look {
 
     pub fn foreground(&self, lit: bool, c: &Colors) -> Hsla {
         if let Some(tint) = self.tint
-            && matches!(self.variant, Variant::Ghost | Variant::Secondary | Variant::Outline)
+            && matches!(self.variant, Variant::Ghost | Variant::Secondary | Variant::Outline | Variant::Stop)
         {
             return tint;
         }
         match self.variant {
-            Variant::Secondary | Variant::Outline => c.foreground,
+            Variant::Secondary | Variant::Outline | Variant::Stop => c.foreground,
             Variant::Primary => c.primary_foreground,
             Variant::Danger => c.destructive_foreground,
             Variant::Success => c.success_foreground,
@@ -139,6 +141,13 @@ impl Look {
         match self.variant {
             Variant::Primary => filled(c.primary),
             Variant::Secondary => self.surface.layer(if on { Layer::ControlLit } else { Layer::Control }, c),
+            Variant::Stop => {
+                if on {
+                    c.border_composer_strongest
+                } else {
+                    c.border_composer_stronger
+                }
+            }
             Variant::Outline => {
                 if on {
                     self.surface.layer(Layer::Control, c)
@@ -151,9 +160,7 @@ impl Look {
             Variant::Warning => filled(c.warning),
             Variant::Waiting => filled(c.pending),
             Variant::Ghost => {
-                if self.selected {
-                    self.surface.layer(Layer::ControlLit, c)
-                } else if lit {
+                if self.selected || lit {
                     self.ghost_lit(c)
                 } else {
                     transparent_black()
@@ -1001,6 +1008,12 @@ impl ActionButton {
     pub fn on_open(mut self, handler: impl Fn(Opened, &mut Window, &mut App) + 'static) -> Self {
         self.on_open = Some(Rc::new(handler));
         self
+    }
+
+    /// Acts on the pointer's press rather than its release, as a button held down does; the keys
+    /// still click it.
+    pub fn on_press(self, handler: impl Fn(Opened, &mut Window, &mut App) + 'static) -> Self {
+        self.on_open(handler)
     }
 
     pub fn on_click(mut self, handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {

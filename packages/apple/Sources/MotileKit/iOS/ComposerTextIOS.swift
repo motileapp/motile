@@ -1,4 +1,5 @@
 #if os(iOS)
+import MotileShared
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -16,7 +17,15 @@ struct ComposerTextView: UIViewRepresentable {
 
     /// How tall the view is with that many lines of the font in it.
     static func height(of lines: Int, in font: UIFont) -> CGFloat {
-        ceil(font.lineHeight) * CGFloat(max(1, lines)) + verticalInset * 2
+        SkillChip.height(beside: font) * CGFloat(max(1, lines)) + verticalInset * 2
+    }
+
+    /// Every line as tall as a chip, so that a line doesn't grow when a chip comes onto it.
+    static func paragraph(for font: UIFont) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.minimumLineHeight = SkillChip.height(beside: font)
+        style.maximumLineHeight = style.minimumLineHeight
+        return style
     }
 
     @Binding var text: String
@@ -34,6 +43,10 @@ struct ComposerTextView: UIViewRepresentable {
     var heights = Self.minimumHeight...Self.maximumHeight
     var focused: Binding<Bool>?
     var pressed = 0
+    /// What dictation hears, shown after the text until it is written into it.
+    var pending = ""
+    /// What dictation hears is struck through, as letting go of the microphone drops it.
+    var struck = false
 
     /// Says whether the text has the keyboard.
     func reporting(focus: Binding<Bool>) -> ComposerTextView {
@@ -63,7 +76,8 @@ struct ComposerTextView: UIViewRepresentable {
         view.onFiles = onFiles
         view.skills = skills
         view.placeholder = placeholder
-        view.text = text
+        view.attributedText = NSAttributedString(string: text, attributes: typing)
+        view.typingAttributes = typing
         context.coordinator.textView = view
         context.coordinator.picked = skills?.pick?.id
         context.coordinator.chipify(atEnd: true)
@@ -81,12 +95,31 @@ struct ComposerTextView: UIViewRepresentable {
             context.coordinator.pressed = pressed
             DispatchQueue.main.async { view.becomeFirstResponder() }
         }
-        if view.written != text {
-            view.text = text
+        let pendingText = context.coordinator.pending
+        if pendingText.committed(view.written) != text {
+            pendingText.clear()
+            view.attributedText = NSAttributedString(string: text, attributes: typing)
+            view.typingAttributes = typing
             context.coordinator.chipify(atEnd: true)
             view.showPlaceholder()
             context.coordinator.measure()
         }
+        if pendingText.shown != pending {
+            let colors = DictationPending.Colors(
+                working: Theme.process.resolvedColor(with: view.traitCollection), settled: Theme.mutedForeground.resolvedColor(with: view.traitCollection),
+                dropped: Theme.mutedStrongerForeground.resolvedColor(with: view.traitCollection))
+            pendingText.show(pending, in: view.textStorage, font: font, paragraph: Self.paragraph(for: font), colors: colors) { [weak view] in view?.setNeedsDisplay() }
+            if pending.isEmpty { view.typingAttributes = typing }
+            view.showPlaceholder()
+            context.coordinator.measure()
+            if !pending.isEmpty { view.scrollToEnd() }
+        }
+        if pendingText.struck != struck {
+            pendingText.strike(struck, in: view.textStorage)
+            view.setNeedsDisplay()
+        }
+        let tint = pending.isEmpty ? Theme.primary : .clear
+        if view.tintColor != tint { view.tintColor = tint }
         if let pick = skills?.pick, pick.id != context.coordinator.picked {
             context.coordinator.picked = pick.id
             // Out of the view update, so that the text and the height it writes are taken.
@@ -100,6 +133,11 @@ struct ComposerTextView: UIViewRepresentable {
         return CGSize(width: width, height: proposal.height ?? height)
     }
 
+    /// What the draft is written in, whatever colour dictation's words had.
+    private var typing: [NSAttributedString.Key: Any] {
+        [.font: font, .foregroundColor: Theme.foreground, .paragraphStyle: Self.paragraph(for: font)]
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     final class Coordinator: NSObject, UITextViewDelegate {
@@ -108,6 +146,7 @@ struct ComposerTextView: UIViewRepresentable {
         var pressed: Int
         /// The last skill picked from the menu that the text has put in.
         var picked: Int?
+        let pending = DictationPending()
 
         init(_ parent: ComposerTextView) {
             self.parent = parent
@@ -130,14 +169,17 @@ struct ComposerTextView: UIViewRepresentable {
             measure(deferred: false)
             let cursor = view.selectedRange.location
             let before = cursor > 0 ? (view.text as NSString).character(at: cursor - 1) : 0
-            if let before = UnicodeScalar(before), CharacterSet.whitespacesAndNewlines.contains(before) {
+            let ended = UnicodeScalar(before).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
+            if ended || ThreadLink.mayBeIn(view.text ?? "") {
                 chipify(atEnd: false)
             }
         }
 
-        /// The on-screen keyboard's Return picks from the skills' menu while it is open or on its
-        /// way, and starts a new line when there is no skill to pick.
+        /// Nothing is typed while dictation writes in, which keeps the keyboard up. The on-screen
+        /// keyboard's Return picks from the skills' menu while it is open or on its way, and starts
+        /// a new line when there is no skill to pick.
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard pending.shown.isEmpty else { return false }
             guard text == "\n", textView.markedTextRange == nil, let skills = parent.skills, skills.takesKeys() else { return true }
             skills.key(.pick(orElse: { [weak textView] in textView?.insertText("\n") }))
             return false
@@ -150,8 +192,9 @@ struct ComposerTextView: UIViewRepresentable {
             skills.typing(typing ? (textView.text as NSString).substring(to: selection.location) : "")
         }
 
-        /// Makes the text's `$name`s of skills chips, and the side chat command it starts with:
-        /// those a space or a line follows, and with `atEnd` the one that ends the text too.
+        /// Makes the text's `$name`s of skills chips, the side chat command it starts with and its
+        /// threads' links: a skill or a command once a space or a line follows it, or with `atEnd`
+        /// when it ends the text, and a link as soon as it is whole.
         func chipify(atEnd: Bool) {
             guard let view = textView, let skills = parent.skills, SkillSpan.mayBeIn(view.text ?? "") else { return }
             let asked = view.text ?? ""
@@ -160,11 +203,11 @@ struct ComposerTextView: UIViewRepresentable {
                 let text = asked as NSString
                 let ended = spans.filter { span in
                     let end = NSMaxRange(span.range)
-                    guard end < text.length else { return atEnd }
+                    guard span.kind != .thread, end < text.length else { return atEnd || span.kind == .thread }
                     return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
                 }
                 for span in ended.reversed() {
-                    self.replace(span.range, with: SkillChipAttachment(name: span.name, label: span.label, kind: span.kind, beside: self.parent.font), space: false)
+                    self.replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, beside: self.parent.font), space: false)
                 }
             }
         }
@@ -173,18 +216,7 @@ struct ComposerTextView: UIViewRepresentable {
         func put(_ pick: SkillPick) {
             guard let view = textView else { return }
             guard let typed = (view.text as NSString).skillWord(endingAt: view.selectedRange.location) else { return }
-            switch pick.kind {
-            case .skill: replace(typed, with: SkillChipAttachment(name: pick.name, label: pick.label, kind: .skill, beside: parent.font), space: true)
-            case .command: replace(typed, with: SkillChipAttachment(name: pick.name, label: pick.label, kind: .command, beside: parent.font), space: true)
-            case .sideChat: replace(typed, with: "")
-            }
-        }
-
-        private func replace(_ range: NSRange, with text: String) {
-            guard let view = textView else { return }
-            view.textStorage.replaceCharacters(in: range, with: NSAttributedString(string: text, attributes: view.typingAttributes))
-            view.selectedRange = NSRange(location: range.location + (text as NSString).length, length: 0)
-            textViewDidChange(view)
+            replace(typed, with: SkillChipAttachment(label: pick.label, kind: pick.kind, written: pick.written, beside: parent.font), space: true)
         }
 
         private func replace(_ range: NSRange, with chip: SkillChipAttachment, space: Bool) {
@@ -223,7 +255,7 @@ final class ComposerUITextView: UITextView {
     var onFiles: (([URL]) -> Void)?
     var skills: SkillTyping?
 
-    /// What is written, with each skill's chip as its `$name`.
+    /// What is written, with each chip as it stands in the text.
     var written: String { attributedText.withSkillNames }
     var placeholder = "" {
         didSet { placeholderLabel.text = placeholder }
@@ -249,6 +281,11 @@ final class ComposerUITextView: UITextView {
 
     func showPlaceholder() {
         placeholderLabel.isHidden = !text.isEmpty
+    }
+
+    /// Keeps the last line in sight as dictation writes.
+    func scrollToEnd() {
+        scrollRangeToVisible(NSRange(location: textStorage.length, length: 0))
     }
 
     override func layoutSubviews() {

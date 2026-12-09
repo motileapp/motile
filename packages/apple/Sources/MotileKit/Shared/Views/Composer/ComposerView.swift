@@ -62,7 +62,7 @@ struct ComposerView: View {
         .composerOutlineShadow()
         .frame(maxWidth: Theme.composerWidth)
         .task(id: store.draftWorktreeKey) { if scope == .main { store.readWorktreeStart(fetch: true) } }
-        .task(id: store.composerSkillsKey) { store.prefetchSkills() }
+        .task(id: store.composerSkillsKey(scope)) { store.prefetchSkills() }
         .onChange(of: store.composerKey(scope)) { store.closeSkillMenu() }
         .onChange(of: store.composerProject?.git) { if scope == .main { store.readWorktreeStart(fetch: false) } }
     }
@@ -75,6 +75,8 @@ struct ComposerView: View {
             WaitingStrip(approval: approval, count: activity.approvals.count)
         } else if scope != .main {
             EmptyView()
+        } else if let thread = store.selectedThread, !thread.dialogs.isEmpty {
+            DialogStrip(thread: thread)
         } else if let children = store.selectedThread?.children, let first = children.waiting.first,
                   let text = children.waitingText {
             ChildrenStrip(text: text, first: first, count: children.waiting.count)
@@ -109,6 +111,8 @@ struct ComposerView: View {
         #if os(macOS)
         text.scope = scope
         #endif
+        text.pending = store.dictation.pending(in: scope)
+        text.struck = store.dictation.phase(in: scope) != nil && store.dictation.hold == .cancel
         return VStack(alignment: .leading, spacing: 0) {
             #if os(macOS)
             VStack(alignment: .leading, spacing: 0) {
@@ -129,12 +133,16 @@ struct ComposerView: View {
             }
             #else
             aboveText
+            let pending = store.dictation.pending(in: scope)
             let collapsed = !(ownsKeyboard && keyboardShown || keyless) && store.draft(scope).isEmpty && store.attachments(scope).isEmpty
-            ComposerRows(collapsed: collapsed) {
+                && pending.isEmpty
+            let listening = collapsed && store.dictation.phase(in: scope) != nil
+            ComposerRows(collapsed: collapsed, micRoom: store.dictation.available ? ComposerMicButton.room : 0) {
                 text
                     .reporting(focus: $focused)
                     .focusing(on: pressed + store.composerPress)
                     .frame(height: textHeight)
+                    .opacity(listening ? 0 : 1)
                 ComposerTouchControls(collapsed: collapsed)
                 ComposerSettingsRoom()
             }
@@ -152,6 +160,7 @@ struct ComposerView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { pressed += 1 }
         }
+        .coordinateSpace(.named(Self.space))
         .composerSurface(in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous), shadow: .md)
         .anchorPreference(key: ComposerPlace.self, value: .bounds) { ComposerPlace.Value(box: $0) }
     }
@@ -185,15 +194,6 @@ struct ComposerView: View {
         if scope == .main, !store.attachments.isEmpty {
             attachments
         }
-        if scope == .main, !store.composerMentions.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(store.composerMentions) { SideChatMentionChip(mention: $0) }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-            }
-        }
     }
 
     /// Empty room in the composer: a click there starts typing.
@@ -202,6 +202,8 @@ struct ComposerView: View {
     }
 
     static let radius = Radius.xxl
+    /// The composer's own space, whose top is 0, for how far a finger holding the microphone went up.
+    static let space = "composer"
 
     private func monitoringLabel(now: Double) -> String {
         guard let thread = store.selectedThread else { return "Monitoring" }
@@ -371,11 +373,29 @@ struct ComposerView: View {
     /// icons, then the model too. The space between its controls and around them
     /// is their margins, so each takes clicks up to the next one and to the composer's edges.
     private func controls(_ fit: ComposerSettingsFit) -> some View {
-        HStack(spacing: 0) {
-            ActionButton(icon: .plus, help: "Attach files", symbolSize: .lg, round: true, tint: .themeForeground, margin: Self.margin(leading: Self.edge)) { chooseFiles() }
-            typingArea
-                .frame(minWidth: 10, maxWidth: .infinity, maxHeight: .infinity)
-            ComposerSettings(fit: fit)
+        let dictating = store.dictation.phase(in: scope) != nil
+        let hold = dictating ? store.dictation.hold : nil
+        return HStack(spacing: 0) {
+            ActionButton(
+                "", picture: AnyView(DictationFirstGlyph(turned: dictating, hold: hold, plusSize: .lg)), help: dictating ? "Cancel dictation" : "Attach files",
+                variant: hold?.variant ?? .ghost, round: true, tint: hold == nil ? .themeForeground : hold?.tint, margin: Self.margin(leading: Self.edge)
+            ) {
+                dictating ? store.dictation.cancel() : chooseFiles()
+            }
+            .accessibilityLabel(dictating ? "Cancel dictation" : "Attach files")
+            ZStack {
+                HStack(spacing: 0) {
+                    typingArea
+                        .frame(minWidth: 10, maxWidth: .infinity, maxHeight: .infinity)
+                    ComposerSettings(fit: fit)
+                }
+                .opacity(dictating ? 0 : 1)
+                .allowsHitTesting(!dictating)
+                if dictating {
+                    DictationBar()
+                }
+            }
+            if store.dictation.available { ComposerMicButton() }
             ComposerSendButtons()
         }
         .fixedSize(horizontal: false, vertical: true)
@@ -398,7 +418,6 @@ struct ComposerView: View {
 struct ComposerSendButtons: View {
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
-    @AppStorage(AppStore.steersKey) private var steers = AppStore.steersByDefault
 
     var body: some View {
         let running = store.composerActivity(scope).running && store.composerThread(scope) != nil
@@ -406,8 +425,10 @@ struct ComposerSendButtons: View {
         let state = store.composerServer(scope)?.state
         let connecting = state == .connecting || state == .disconnected
         let off = state == .off
+        let dictating = store.dictation.phase(in: scope)
+        let held = dictating == nil ? nil : store.dictation.hold
         HStack(spacing: 0) {
-            if running {
+            if running, dictating == nil {
                 let waits = connecting && !sends
                 ActionButton(
                     "", picture: AnyView(RoundedRectangle(cornerRadius: 2.5).frame(width: 11, height: 11)),
@@ -419,16 +440,16 @@ struct ComposerSendButtons: View {
                 .disabled(state != .connected)
                 .accessibilityLabel("Stop")
             }
-            if sends {
+            if sends || dictating != nil {
                 ActionButton(
                     icon: .arrowUp, help: store.attachmentsHold(scope) ?? (off ? offHelp : running ? whileRunning : "Send"),
-                    variant: connecting || off ? .waiting : .primary,
+                    variant: connecting || off ? .waiting : held == .send ? .stop : .primary,
                     symbolSize: .md, round: true, signals: connecting, glass: true, margin: ComposerView.margin(leading: ComposerView.sendGap, trailing: ComposerView.edge)
                 ) {
-                    store.send(in: scope)
+                    dictating == nil ? store.send(in: scope) : store.dictation.stop(send: true)
                 }
-                .menu(menu(running: running))
-                .disabled(!store.canSend(scope))
+                .menu(dictating == nil ? menu(running: running) : [])
+                .disabled(dictating.map { $0 != .recording || (held ?? .send) != .send } ?? !store.canSend(scope))
                 .accessibilityLabel("Send")
             }
         }
@@ -444,7 +465,7 @@ struct ComposerSendButtons: View {
 
     /// Sends this once the other way, as the keys in `whileRunning` do.
     private var alternate: MenuItem {
-        MenuItem(steers ? "Queue" : "Steer", symbol: steers ? .clock : .zap) { store.send(alternate: true, in: scope) }
+        MenuItem(store.steers ? "Queue" : "Steer", symbol: store.steers ? .clock : .zap) { store.send(alternate: true, in: scope) }
     }
 
     /// What sending does while the agent works, and the keys that do the other.
@@ -453,6 +474,7 @@ struct ComposerSendButtons: View {
     }
 
     private var whileRunning: String {
+        let steers = store.steers
         let what = steers ? "Steer" : "Queue"
         #if os(macOS)
         let context: Set<String> = ["composerFocus", "threadOpen", "turnRunning"]

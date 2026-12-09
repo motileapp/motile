@@ -1,4 +1,5 @@
 #if os(iOS)
+import MotileShared
 import QuartzCore
 import QuickLook
 import UIKit
@@ -538,6 +539,8 @@ final class IconButton: UIButton {
 final class RowTextView: UITextView, UITextViewDelegate {
     /// Called when the user starts selecting here, so other rows can let go of their selection.
     var onSelect: (() -> Void)?
+    /// Opens the thread a chip links to.
+    var onThreadLink: ((ThreadLink) -> Void)?
     /// In a program, a selection started here makes the program's other texts let go of theirs.
     var inProgram = false {
         didSet {
@@ -557,7 +560,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
         view.textContainerInset = .zero
         view.contentInsetAdjustmentBehavior = .never
         view.dataDetectorTypes = []
-        view.linkTextAttributes = [.foregroundColor: Theme.primary]
+        view.linkTextAttributes = [:]
         view.textDragInteraction?.isEnabled = false
         view.delegate = view
         if !wraps { system.unwrap() }
@@ -620,6 +623,14 @@ final class RowTextView: UITextView, UITextViewDelegate {
         guard selectedRange.length > 0 else { return }
         selectedTextRange = nil
     }
+
+    func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
+        guard case .link(let url) = textItem.content, let link = ThreadLink(url: url), let onThreadLink else { return defaultAction }
+        return UIAction { _ in onThreadLink(link) }
+    }
+
+    /// A phone has no pointer to rest on a chip: a tap opens its thread.
+    func describeThreads(_ summary: (ThreadLink) -> String?) {}
 
     func textViewDidChangeSelection(_ textView: UITextView) {
         guard selectedRange.length > 0 else { return }

@@ -185,9 +185,10 @@ fun AppStore.offersNewThread(drafts: List<ListedDraft>, active: List<ThreadInfo>
     return projects.isNotEmpty() || noProjects.isNotEmpty()
 }
 
-/** What a thread's menu offers, in groups a line divides. */
+/** What a thread's menu offers, in groups a line divides. A removed server's thread can only be deleted. */
 fun MenuBuilder.threadMenu(store: AppStore, thread: ThreadInfo, rename: (ThreadInfo) -> Unit, delete: (ThreadInfo) -> Unit) {
-    if (store.onRemovedServer(thread) || thread.deleting) return
+    if (thread.deleting) return
+    if (store.onRemovedServer(thread)) return item("Delete", destructive = true) { delete(thread) }
     if (thread.isArchived) {
         item("Unarchive") { store.setArchived(listOf(thread.id), false) }
     } else {
@@ -568,7 +569,7 @@ fun ThreadStatus(thread: ThreadInfo, readOnly: Boolean = false) {
         thread.deleting -> StatusLabel("Deleting", palette.destructive) { Spinner(statusSymbol) }
         readOnly -> StatusLabel("Read-only", palette.warning, Modifier.semantics { contentDescription = readOnlyHelp }) { Icon(Symbol.Unlink, statusSymbol) }
         thread.outOfReach && thread.unfinished ->
-            StatusLabel("Offline", palette.mutedStrongerForeground, Modifier.semantics { contentDescription = OFFLINE_DETAIL }) { StateRing(palette.mutedForeground) }
+            StatusLabel("Off", palette.mutedStrongerForeground, Modifier.semantics { contentDescription = OFFLINE_DETAIL }) { Icon(Symbol.Power, statusSymbol) }
         asking != null -> {
             val help = thread.children?.waitingText?.takeIf { thread.asking == null }
             val described = if (help == null) Modifier else Modifier.semantics { contentDescription = help }
@@ -751,7 +752,7 @@ fun ServerLine(server: Server, modifier: Modifier = Modifier) {
         modifier.semantics(mergeDescendants = true) { contentDescription = "${server.shortName}, ${server.error ?: detail}" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ShelfLineMark { StateRing(server.stateTint ?: palette.success) }
+        ShelfLineMark { Icon(server.icon.symbol, IconSize.Sm, color = server.stateTint ?: palette.success) }
         Text(server.shortName, Modifier.weight(1f).padding(start = 7.dp, end = 4.dp), size = TextSize.Xs, weight = FontWeight.Medium, maxLines = 1)
         ServerUpdateStatus(server) {
             Text(detail, Modifier.padding(end = serverButtonOutset), style = Theme.uiDigits(TextSize.Xs), color = palette.mutedStrongerForeground, maxLines = 1)

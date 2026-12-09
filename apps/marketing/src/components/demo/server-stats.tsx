@@ -46,7 +46,19 @@ const MACHINES: Record<string, Machine> = {
     busy: 0.06,
     latest: { cpu: 9.6, memoryUsed: 8.2 * GIB, received: 42_500, sent: 7_200 },
   },
-  "build-box": {
+  macbook: {
+    seed: 29,
+    uptime: "2d 7h",
+    os: { name: "macOS 27.2", mark: "macos" },
+    cores: 14,
+    memoryTotal: 36 * GIB,
+    memoryShare: 0.44,
+    diskTotal: 1e12,
+    diskUsed: 410e9,
+    busy: 0.04,
+    latest: { cpu: 6.8, memoryUsed: 15.9 * GIB, received: 12_400, sent: 2_300 },
+  },
+  linux: {
     seed: 63,
     uptime: "3d 19h",
     os: { name: "Ubuntu 26.04", mark: "ubuntu" },

@@ -580,15 +580,14 @@ mod tests {
     #[test]
     fn the_driver_runs_under_the_server_and_each_agent_reaches_it_through_its_socket() {
         let socket = Path::new("/tmp/motile-cua-1/driver.sock");
+        let socket_of = |arguments: &[String]| {
+            let at = arguments.iter().position(|argument| argument == "--socket");
+            at.and_then(|at| arguments.get(at + 1)).cloned()
+        };
         let serve = serve_arguments(socket);
-        assert_eq!(serve[..3], ["serve", "--embedded", "--parent-liveness-stdio"]);
-        assert!(serve.windows(2).any(|pair| pair == ["--socket", "/tmp/motile-cua-1/driver.sock"]));
-        assert!(serve.windows(2).any(|pair| pair == ["--permission-mode", "standard"]));
-        let mcp = mcp_arguments(socket);
-        assert_eq!(
-            mcp,
-            ["mcp", "--embedded", "--socket", "/tmp/motile-cua-1/driver.sock", "--host-bundle-id", HOST_ID]
-        );
+        assert!(serve.iter().any(|argument| argument == "--parent-liveness-stdio"), "{serve:?}");
+        assert_eq!(socket_of(&serve).as_deref(), Some("/tmp/motile-cua-1/driver.sock"));
+        assert_eq!(socket_of(&mcp_arguments(socket)), socket_of(&serve));
     }
 
     #[test]

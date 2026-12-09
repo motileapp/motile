@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use motile_protocol::link::LinkRequest;
+use motile_protocol::voice::VoiceWord;
 use motile_protocol::wire::{
     Access, Agent, Item, ItemKind, Media, Queued, QueuedUpdate, Thread, ThreadAt, ThreadParent, Tokens, UsageBucket,
 };
@@ -48,12 +49,25 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0033_worktree_setup_due.sql"),
     include_str!("../migrations/0034_links.sql"),
     include_str!("../migrations/0035_queued_updates.sql"),
+    include_str!("../migrations/0036_usage_per_process.sql"),
+    include_str!("../migrations/0037_voice_words.sql"),
+    include_str!("../migrations/0038_copy_deletions.sql"),
+    // Its tables went with updating in place; kept so that the servers that made them count the same.
+    include_str!("../migrations/0039_requests_and_runs.sql"),
+    include_str!("../migrations/0040_agent_calls.sql"),
+    include_str!("../migrations/0041_remote_agents_root.sql"),
 ];
+
+/// Enough that opening threads, paging through them and the agents reading them don't wait on
+/// one another.
+const READERS: usize = 4;
 
 pub struct Store {
     connection: Mutex<Connection>,
-    /// Reads beside the writes, so that a search waits for none of them and holds none up.
-    reader: Mutex<Connection>,
+    /// Reads beside the writes, so that reading a transcript or searching waits for none of them
+    /// and holds none up.
+    readers: Vec<Mutex<Connection>>,
+    next_reader: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -90,6 +104,8 @@ pub enum Purpose {
     Branch,
     Commit,
     PullRequest,
+    /// Cleaning up what was dictated.
+    Dictation,
 }
 
 impl Purpose {
@@ -100,6 +116,7 @@ impl Purpose {
             Self::Branch => "branch",
             Self::Commit => "commit",
             Self::PullRequest => "pull_request",
+            Self::Dictation => "dictation",
         }
     }
 }
@@ -170,6 +187,8 @@ pub struct StoredProject {
     pub icon_chosen: bool,
     /// The shell script that runs in every new worktree.
     pub setup: Option<String>,
+    /// Its dictionary for dictation.
+    pub voice_words: Vec<VoiceWord>,
 }
 
 pub struct ThreadSummary {
@@ -203,17 +222,28 @@ impl Store {
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
         migrate(&connection)?;
-        let reader =
-            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-        Ok(Self { connection: Mutex::new(connection), reader: Mutex::new(reader) })
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let readers = (0..READERS)
+            .map(|_| Connection::open_with_flags(path, flags).map(Mutex::new))
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self { connection: Mutex::new(connection), readers, next_reader: Default::default() })
     }
 
     pub(crate) fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// A reader no one uses, or else the next one in turn.
     pub(crate) fn reader(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.reader.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        for reader in &self.readers {
+            match reader.try_lock() {
+                Ok(free) => return free,
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {}
+            }
+        }
+        let next = self.next_reader.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % self.readers.len();
+        self.readers[next].lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn load_threads(&self) -> rusqlite::Result<Vec<StoredThread>> {
@@ -489,8 +519,9 @@ impl Store {
 
     pub fn load_projects(&self) -> rusqlite::Result<Vec<StoredProject>> {
         let connection = self.connection();
-        let mut statement = connection
-            .prepare("SELECT id, path, created_at, icon, icon_chosen, setup FROM projects ORDER BY created_at")?;
+        let mut statement = connection.prepare(
+            "SELECT id, path, created_at, icon, icon_chosen, setup, voice_words FROM projects ORDER BY created_at",
+        )?;
         let projects = statement.query_map([], |row| {
             Ok(StoredProject {
                 id: row.get(0)?,
@@ -499,6 +530,10 @@ impl Store {
                 icon: row.get(3)?,
                 icon_chosen: row.get(4)?,
                 setup: row.get(5)?,
+                voice_words: row
+                    .get::<_, Option<String>>(6)?
+                    .and_then(|words| serde_json::from_str(&words).ok())
+                    .unwrap_or_default(),
             })
         })?;
         projects.collect()
@@ -526,6 +561,12 @@ impl Store {
         Ok(())
     }
 
+    pub fn save_voice_words(&self, project: &StoredProject) -> rusqlite::Result<()> {
+        let words = serde_json::to_string(&project.voice_words).unwrap_or_default();
+        self.connection().execute("UPDATE projects SET voice_words = ?2 WHERE id = ?1", params![project.id, words])?;
+        Ok(())
+    }
+
     pub fn remove_project(&self, project_id: &str) -> rusqlite::Result<()> {
         self.connection().execute("DELETE FROM projects WHERE id = ?1", [project_id])?;
         Ok(())
@@ -550,78 +591,18 @@ impl Store {
     }
 
     /// Keeps what the thread's agent spent and returns what it says that cost, and the output tokens
-    /// it added. With `total` it is what `session_id` has spent since it began, and only what was
-    /// added since it last said is kept.
-    pub fn save_usage(
-        &self,
-        at: f64,
-        thread: &Thread,
-        session_id: &str,
-        spent: &[ModelUsage],
-        total: bool,
-    ) -> rusqlite::Result<(Option<f64>, u64)> {
-        if spent.is_empty() {
-            return Ok((None, 0));
-        }
+    /// it added.
+    pub fn save_usage(&self, at: f64, thread: &Thread, spent: &[ModelUsage]) -> rusqlite::Result<(Option<f64>, u64)> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
-        let known: Option<bool> = transaction
-            .query_row("SELECT usage_known FROM threads WHERE id = ?1", [&thread.id], |row| row.get(0))
-            .optional()?;
-        let known = known.unwrap_or(true);
         let (mut cost, mut output) = (None, 0);
-        for usage in spent {
-            let (mut tokens, mut cost_usd) = (usage.tokens, usage.cost_usd);
-            if total {
-                let last = transaction
-                    .query_row(
-                        "SELECT input, cache_read, cache_write, output, cost_usd FROM usage_totals
-                         WHERE thread_id = ?1 AND session_id = ?2 AND model = ?3",
-                        params![thread.id, session_id, usage.model],
-                        |row| Ok((tokens_at(row, 0)?, row.get::<_, f64>(4)?)),
-                    )
-                    .optional()?;
-                transaction.execute(
-                    "INSERT OR REPLACE INTO usage_totals
-                         (thread_id, session_id, model, input, cache_read, cache_write, output, cost_usd)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    params![
-                        thread.id,
-                        session_id,
-                        usage.model,
-                        tokens.input as i64,
-                        tokens.cache_read as i64,
-                        tokens.cache_write as i64,
-                        tokens.output as i64,
-                        cost_usd.unwrap_or_default(),
-                    ],
-                )?;
-                if !known {
-                    continue;
-                }
-                if let Some((last, last_cost)) = last.filter(|(last, _)| grew_from(&tokens, last)) {
-                    tokens = Tokens {
-                        input: tokens.input - last.input,
-                        cache_read: tokens.cache_read - last.cache_read,
-                        cache_write: tokens.cache_write - last.cache_write,
-                        output: tokens.output - last.output,
-                    };
-                    cost_usd = cost_usd.map(|cost| (cost - last_cost).max(0.0));
-                }
-            }
-            if tokens == Tokens::default() {
-                continue;
-            }
-            output += tokens.output;
-            let usage = ModelUsage { model: usage.model.clone(), tokens, cost_usd };
+        for usage in spent.iter().filter(|usage| usage.tokens != Tokens::default()) {
+            output += usage.tokens.output;
             let spender = (thread.agent, thread.agent_account.as_str());
-            insert_usage(&transaction, at, &thread.id, &thread.project_id, spender, Purpose::Turn, &usage)?;
-            if let Some(cost_usd) = cost_usd {
+            insert_usage(&transaction, at, &thread.id, &thread.project_id, spender, Purpose::Turn, usage)?;
+            if let Some(cost_usd) = usage.cost_usd {
                 cost = Some(cost.unwrap_or(0.0) + cost_usd);
             }
-        }
-        if total && !known {
-            transaction.execute("UPDATE threads SET usage_known = 1 WHERE id = ?1", [&thread.id])?;
         }
         transaction.commit()?;
         Ok((cost, output))
@@ -713,24 +694,36 @@ impl Store {
 
     /// The items changed after revision `since`, in transcript order.
     pub fn items_since(&self, thread_id: &str, since: u64) -> rusqlite::Result<Vec<Item>> {
-        let connection = self.connection();
-        let mut statement =
-            connection.prepare("SELECT payload FROM items WHERE thread_id = ?1 AND rev > ?2 ORDER BY seq")?;
-        let payloads = statement.query_map(params![thread_id, since as i64], |row| row.get::<_, String>(0))?;
+        Ok(self.items_since_at_most(thread_id, since, usize::MAX)?.unwrap_or_default())
+    }
+
+    /// `items_since`, or `None` when more than `most` items changed.
+    pub fn items_since_at_most(&self, thread_id: &str, since: u64, most: usize) -> rusqlite::Result<Option<Vec<Item>>> {
+        let connection = self.reader();
+        let mut statement = connection.prepare(
+            "SELECT payload FROM (SELECT payload, seq FROM items WHERE thread_id = ?1 AND rev > ?2 LIMIT ?3) ORDER BY seq",
+        )?;
+        let limit = i64::try_from(most.saturating_add(1)).unwrap_or(i64::MAX);
+        let payloads = statement.query_map(params![thread_id, since as i64, limit], |row| row.get::<_, String>(0))?;
         let mut items = Vec::new();
         for payload in payloads {
-            if let Ok(item) = serde_json::from_str(&payload?) {
+            let payload = payload?;
+            if items.len() == most {
+                return Ok(None);
+            }
+            if let Ok(item) = serde_json::from_str(&payload) {
                 items.push(item);
             }
         }
-        Ok(items)
+        Ok(Some(items))
     }
 
     /// The tool calls before `seq` that started agents, in transcript order.
     pub fn agent_calls_before(&self, thread_id: &str, seq: u64) -> rusqlite::Result<Vec<Item>> {
-        let connection = self.connection();
+        let connection = self.reader();
+        // Written as `items_starting_agents` is, so that it reads only those.
         let mut statement = connection.prepare(
-            "SELECT payload FROM items WHERE thread_id = ?1 AND seq < ?2 AND instr(payload, '\"agent\":{') > 0
+            "SELECT payload FROM items WHERE thread_id = ?1 AND seq < ?2
              AND json_extract(payload, '$.call.agent') IS NOT NULL ORDER BY seq",
         )?;
         let payloads =
@@ -747,7 +740,7 @@ impl Store {
         back: bool,
         mut each: impl FnMut(Item) -> bool,
     ) -> rusqlite::Result<()> {
-        let connection = self.connection();
+        let connection = self.reader();
         let query = match back {
             true => "SELECT payload FROM items WHERE thread_id = ?1 AND seq <= ?2 ORDER BY seq DESC",
             false => "SELECT payload FROM items WHERE thread_id = ?1 AND seq >= ?2 ORDER BY seq",
@@ -846,7 +839,7 @@ impl Store {
 
     pub fn item(&self, thread_id: &str, item_id: &str) -> rusqlite::Result<Option<Item>> {
         let payload: Option<String> = self
-            .connection()
+            .reader()
             .query_row("SELECT payload FROM items WHERE thread_id = ?1 AND id = ?2", [thread_id, item_id], |row| {
                 row.get(0)
             })
@@ -1024,6 +1017,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 moved_to: at(38)?,
                 moved_from: at(39)?,
                 terminals: Vec::new(),
+                dialogs: Vec::new(),
                 rev: rev as u64,
             },
             session_id: row.get(9)?,
@@ -1077,14 +1071,6 @@ fn insert_usage(
 pub(crate) fn tokens_at(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Tokens> {
     let count = |index: usize| row.get::<_, i64>(first + index).map(|count| count as u64);
     Ok(Tokens { input: count(0)?, cache_read: count(1)?, cache_write: count(2)?, output: count(3)? })
-}
-
-/// A total that is smaller than the last one counts a session that began again.
-fn grew_from(total: &Tokens, last: &Tokens) -> bool {
-    total.input >= last.input
-        && total.cache_read >= last.cache_read
-        && total.cache_write >= last.cache_write
-        && total.output >= last.output
 }
 
 fn migrate(connection: &Connection) -> anyhow::Result<()> {
@@ -1295,6 +1281,50 @@ mod tests {
                 ("grandchild".into(), by("child")),
                 ("made".into(), by("agent")),
                 ("users".into(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_thread_an_agent_of_another_server_started_becomes_a_root_thread() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("motile.db");
+        {
+            let connection = Connection::open(&path).unwrap();
+            for (index, migration) in MIGRATIONS.iter().take(39).enumerate() {
+                connection.execute_batch(&format!("{migration} PRAGMA user_version = {};", index + 1)).unwrap();
+            }
+            let thread = |id: &str, parent: Option<&str>, server: Option<&str>| {
+                connection
+                    .execute(
+                        "INSERT INTO threads (id, title, title_source, project_id, cwd, agent, access, created_at,
+                                              updated_at, agent_account, parent_thread, parent_server, started_by,
+                                              started_on)
+                         VALUES (?1, 'Title', 'user', 'p', '/tmp', 'claude', 'full', 0, 0, 'claude', ?2, ?3, ?2, ?3)",
+                        params![id, parent, server],
+                    )
+                    .unwrap();
+            };
+            thread("remote", Some("lead"), Some("studio"));
+            thread("local", Some("remote"), None);
+        }
+        let store = Store::open(&path).unwrap();
+        let mut threads: Vec<_> = store
+            .load_threads()
+            .unwrap()
+            .into_iter()
+            .map(|stored| {
+                let parent = stored.thread.parent.map(|parent| parent.thread_id);
+                (stored.thread.id, parent, stored.started_by, stored.started_on)
+            })
+            .collect();
+        threads.sort();
+        let some = |text: &str| Some(text.to_string());
+        assert_eq!(
+            threads,
+            [
+                ("local".into(), some("remote"), some("remote"), None),
+                ("remote".into(), None, some("lead"), some("studio")),
             ]
         );
     }

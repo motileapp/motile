@@ -94,6 +94,7 @@ final class RowButton: FlippedView {
     private let font: PlatformFont
     private let bordered: Bool
     private let solid: Bool
+    private let onFill: PlatformColor
     private let sidePadding: CGFloat
     private let insets: PlatformEdgeInsets
     private let hover: PlatformColor
@@ -104,26 +105,29 @@ final class RowButton: FlippedView {
     static let padding: CGFloat = 8
 
     /// `hover` lights the button, a step above the surface it sits on, and `rest` fills it unlit. A
-    /// `solid` one is in the text's colour, with its words in the page's.
+    /// `solid` one is filled with `fill`, the text's colour unless said, with its words in `onFill`.
     init(
         title: String,
         tooltip: String,
         radius: CGFloat,
         bordered: Bool = false,
         solid: Bool = false,
+        fill: PlatformColor = Theme.foreground,
+        onFill: PlatformColor = Theme.background,
         hover: PlatformColor = Theme.backgroundSecondary,
         rest: PlatformColor = .clear,
         insets: PlatformEdgeInsets,
         action: @escaping () -> Void
     ) {
         self.insets = insets
-        self.hover = solid ? Theme.thinned(Theme.foreground, .lit) : hover
-        self.rest = solid ? Theme.foreground : rest
+        self.hover = solid ? Theme.thinned(fill, .lit) : hover
+        self.rest = solid ? fill : rest
         self.bordered = bordered
         self.solid = solid
+        self.onFill = onFill
         font = bordered || solid ? .ui(Self.metrics.textSize, weight: .medium) : Theme.smallFont
         sidePadding = bordered || solid ? Self.metrics.padding : Self.padding
-        self.title = TextLabel(font: font, color: solid ? Theme.background : bordered ? Theme.foreground : Theme.mutedForeground)
+        self.title = TextLabel(font: font, color: solid ? onFill : bordered ? Theme.foreground : Theme.mutedForeground)
         super.init(frame: .zero)
         highlight.radius = radius
         if bordered { highlight.stroke = Theme.border }
@@ -161,7 +165,7 @@ final class RowButton: FlippedView {
 
     private func light(_ lit: Bool) {
         highlight.fill = lit ? hover : rest
-        title.color = solid ? Theme.background : lit || bordered ? Theme.foreground : Theme.mutedForeground
+        title.color = solid ? onFill : lit || bordered ? Theme.foreground : Theme.mutedForeground
     }
 }
 

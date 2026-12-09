@@ -13,8 +13,10 @@ use iroh::endpoint::PathEvent;
 use iroh::{Endpoint, TransportAddr};
 use motile_protocol::PROTOCOL_VERSION;
 use motile_protocol::alerts::Alert;
+use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::screen::{Packet, ScreenInput, read_packet};
 use motile_protocol::terminal::{TerminalInput, TerminalUpdate};
+use motile_protocol::voice::{VoiceInput, VoiceModels, VoiceProvider, pcm_bytes};
 use motile_protocol::wire::{ClientInfo, FileKind, GitStage, Item, MachineStats, Message, Request, RestartWhen};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, mpsc};
@@ -38,9 +40,14 @@ const RTT_REFRESH: Duration = Duration::from_secs(5);
 /// How long to wait before asking again a server that turned this device away.
 const REFUSED_RETRY: Duration = Duration::from_secs(10);
 /// A dial that takes longer than this is given up and started again.
-const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
-/// A connection whose server hasn't sent its thread list by then is given up and dialed again.
-const WELCOME_TIMEOUT: Duration = Duration::from_secs(20);
+const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
+/// A connection whose server hasn't sent its thread list by then is checked, and given up and
+/// dialed again unless the server still answers.
+const WELCOME_TIMEOUT: Duration = if cfg!(test) { Duration::from_secs(3) } else { Duration::from_secs(20) };
+/// How often a server that answers but hasn't sent its thread list yet is checked again.
+const WELCOME_RECHECK: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(5) };
+/// How long a server that answers is waited for at most, in case its list can never come.
+const WELCOME_LIMIT: Duration = if cfg!(test) { Duration::from_secs(12) } else { Duration::from_secs(120) };
 /// How long a request made while the link dials again waits for the connection.
 const RECONNECT_WAIT: Duration = Duration::from_secs(15);
 /// How many times a file is sent from its start when the connection is lost on the way.
@@ -68,6 +75,9 @@ pub enum LinkEvent {
         message: Message,
     },
     Alert(Alert),
+    /// What the server has for dictation, from a server that takes dictations.
+    VoiceModels(VoiceModels),
+    VoiceProviders(Vec<VoiceProvider>),
 }
 
 #[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -145,6 +155,8 @@ struct Inner {
     given_up: Option<String>,
     /// The protocol the server speaks, once it has said.
     protocol: u32,
+    /// What the last thread list was given with, to ask for only what changed after it.
+    list_cursor: Option<String>,
 }
 
 struct OpenThread {
@@ -393,29 +405,58 @@ impl Link {
 
     async fn connect_until_closed(self: &Arc<Self>, endpoint: &Endpoint, server: &ServerAddr) -> Closed {
         let known = self.lock().known.clone();
-        let dialed = Connection::dial_on(endpoint, server, &known, motile_protocol::ALPN);
+        let alpns: [&[u8]; 2] = [motile_protocol::PACKED_ALPN, motile_protocol::ALPN];
+        let dialed = Connection::dial_on(endpoint, server, &known, &alpns);
         let connection = match tokio::time::timeout(DIAL_TIMEOUT, dialed).await {
             Ok(Ok(connection)) => connection,
             Ok(Err(error)) => return Closed { refused: false, reason: format!("{error:#}") },
             Err(_) => return Closed { refused: false, reason: "Your server didn't answer in time.".to_string() },
         };
         self.attach(&connection);
-        let welcomed = async {
-            tokio::time::sleep(WELCOME_TIMEOUT).await;
+        let settled = || {
             let state = self.status().state;
-            if state == State::Connected || state.is_outdated() {
-                std::future::pending::<()>().await;
+            state == State::Connected || state.is_outdated()
+        };
+        let welcomed = async {
+            let deadline = tokio::time::Instant::now() + WELCOME_LIMIT;
+            tokio::time::sleep(WELCOME_TIMEOUT).await;
+            loop {
+                if settled() {
+                    std::future::pending::<()>().await;
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return "Your server didn't send its threads in time.".to_string();
+                }
+                // A server that still answers is only slow to send it, and dialing again would ask
+                // it for the list again. A server from before `Ping` ends the check's stream, which
+                // counts as an answer.
+                let pinged = tokio::time::timeout_at(deadline, connection.ping(PING_WITHIN)).await;
+                if settled() {
+                    std::future::pending::<()>().await;
+                }
+                match pinged {
+                    Err(_) => return "Your server didn't send its threads in time.".to_string(),
+                    Ok(Err(error)) => return format!("Your server stopped answering: {error}."),
+                    Ok(Ok(())) => {}
+                }
+                tokio::time::sleep_until((tokio::time::Instant::now() + WELCOME_RECHECK).min(deadline)).await;
             }
         };
         let checked = async {
             loop {
                 tokio::time::sleep(CHECK_EVERY).await;
-                self.check(&connection).await;
+                // Until the threads come, the wait for them checks the connection.
+                if settled() {
+                    self.check(&connection).await;
+                }
             }
         };
         tokio::select! {
             closed = connection.closed() => closed,
-            () = welcomed => Closed { refused: false, reason: "Your server didn't send its threads in time.".to_string() },
+            reason = welcomed => {
+                tracing::warn!(server = self.server_id, reason, "gave up a connection");
+                Closed { refused: false, reason }
+            }
             () = self.give_up.notified() => {
                 let reason = self.lock().given_up.take().unwrap_or_default();
                 Closed { refused: false, reason }
@@ -472,8 +513,14 @@ impl Link {
 
     async fn follow_list(self: Arc<Self>, connection: Connection) {
         let mut alerts: Option<AbortHandle> = None;
-        // The stream ends when the client fell behind; following again starts from a fresh list.
-        while let Ok(mut follow) = connection.follow(&Request::Subscribe).await {
+        let mut voice: Option<AbortHandle> = None;
+        // The stream ends when the client fell behind; following again asks for what changed.
+        loop {
+            let request = match self.lock().list_cursor.take() {
+                Some(cursor) => Request::SubscribeAfter { cursor },
+                None => Request::Subscribe,
+            };
+            let Ok(mut follow) = connection.follow(&request).await else { break };
             loop {
                 let body = match follow.next_body().await {
                     Ok(Some(body)) => body,
@@ -498,10 +545,16 @@ impl Link {
                     }
                 };
                 let welcomed = matches!(message, Message::Welcome { .. });
-                if let Message::Welcome { server, .. } = &message {
-                    self.lock().protocol = server.protocol;
+                if let Message::Welcome { server, cursor, .. } = &message {
+                    let mut inner = self.lock();
+                    inner.protocol = server.protocol;
+                    inner.list_cursor = cursor.clone();
+                    drop(inner);
                     if server.protocol >= ALERTS_PROTOCOL && alerts.as_ref().is_none_or(AbortHandle::is_finished) {
                         alerts = Some(tokio::spawn(self.clone().follow_alerts(connection.clone())).abort_handle());
+                    }
+                    if server.voice && voice.as_ref().is_none_or(AbortHandle::is_finished) {
+                        voice = Some(tokio::spawn(self.clone().follow_voice(connection.clone())).abort_handle());
                     }
                 }
                 self.emit(LinkEvent::List(message));
@@ -523,7 +576,27 @@ impl Link {
         if let Some(alerts) = alerts {
             alerts.abort();
         }
+        if let Some(voice) = voice {
+            voice.abort();
+        }
         connection.close();
+    }
+
+    async fn follow_voice(self: Arc<Self>, connection: Connection) {
+        while let Ok(mut follow) = connection.follow(&Request::WatchVoice).await {
+            loop {
+                match follow.next().await {
+                    Ok(Some(Message::VoiceModels { models })) => self.emit(LinkEvent::VoiceModels(models)),
+                    Ok(Some(Message::VoiceProviders { providers })) => self.emit(LinkEvent::VoiceProviders(providers)),
+                    Ok(Some(Message::Error { message })) => {
+                        return tracing::warn!(server = self.server_id, "dictation stopped: {message}");
+                    }
+                    Ok(Some(_)) => {}
+                    Ok(None) | Err(_) => break,
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
     }
 
     async fn follow_alerts(self: Arc<Self>, connection: Connection) {
@@ -575,6 +648,7 @@ impl Link {
             }
             Message::Items { items } if *live => items.iter().map(|item| item.rev).max(),
             Message::TextDelta { rev, .. } if *live => Some(*rev),
+            Message::TextDone { rev, .. } if *live => Some(*rev),
             _ => None,
         };
         let Some(rev) = rev else { return };
@@ -669,6 +743,60 @@ impl Link {
             Err(error) => {
                 tracing::warn!(server = self.server_id, "a request failed: {error:#}");
                 Err(error)
+            }
+        }
+    }
+
+    /// Asks as `request` does, but takes an answer that hasn't come `within` as lost on the way,
+    /// for a request that can safely be asked again.
+    pub async fn request_within(&self, request: &Request, within: Duration) -> anyhow::Result<Message> {
+        let Ok(answer) = tokio::time::timeout(within, self.request(request)).await else {
+            tracing::warn!(server = self.server_id, "a request got no answer within {}s", within.as_secs());
+            return Err(lost(format!("no answer within {}s", within.as_secs())));
+        };
+        answer
+    }
+
+    /// Has the server write out what comes from `audio`, samples at `voice::SAMPLE_RATE`, until it
+    /// closes, telling `text` what it has written out so far as it goes. A server that goes away
+    /// ends it with an error.
+    pub async fn dictate(
+        &self,
+        request: &Request,
+        mut audio: mpsc::UnboundedReceiver<Vec<f32>>,
+        mut text: impl FnMut(String),
+    ) -> anyhow::Result<String> {
+        use base64::Engine;
+        let (mut send, mut recv) = self.connection().await?.open(request).await?;
+        let sending = async move {
+            while let Some(samples) = audio.recv().await {
+                let pcm = base64::engine::general_purpose::STANDARD.encode(pcm_bytes(&samples));
+                write_frame(&mut send, &VoiceInput::Audio { pcm }).await.map_err(lost)?;
+            }
+            write_frame(&mut send, &VoiceInput::Finish).await.map_err(lost)?;
+            send.finish().map_err(lost)?;
+            anyhow::Ok(())
+        };
+        let answer = async move {
+            loop {
+                match read_frame::<_, Message>(&mut recv).await.map_err(lost)? {
+                    Some(Message::VoiceText { text: written }) => text(written),
+                    Some(Message::VoiceDone { text }) => return Ok(text),
+                    Some(Message::Error { message }) => anyhow::bail!(message),
+                    Some(other) => anyhow::bail!("Your server gave an unexpected answer: {other:?}"),
+                    None => anyhow::bail!("Your server stopped writing out the dictation."),
+                }
+            }
+        };
+        tokio::pin!(sending, answer);
+        let mut sent = false;
+        loop {
+            tokio::select! {
+                result = &mut sending, if !sent => {
+                    result?;
+                    sent = true;
+                }
+                result = &mut answer => return result,
             }
         }
     }
@@ -917,7 +1045,13 @@ mod tests {
                                 "agents": [], "models": [],
                             });
                             let server = serde_json::from_value(server).unwrap();
-                            let welcome = Message::Welcome { server, threads: Vec::new(), projects: Vec::new() };
+                            let welcome = Message::Welcome {
+                                server,
+                                threads: Vec::new(),
+                                projects: Vec::new(),
+                                cursor: None,
+                                removed: None,
+                            };
                             motile_protocol::frame::write_frame(&mut send, &welcome).await.unwrap();
                         }
                         streams.push((send, recv));
@@ -928,6 +1062,184 @@ mod tests {
         let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
         let address = format!("{}@127.0.0.1:{port}", endpoint.id()).parse().unwrap();
         (endpoint, address)
+    }
+
+    /// A server that sends its threads and answers every check, but never answers anything else,
+    /// as one whose answer to a request got lost does.
+    async fn server_that_loses_an_answer() -> (Endpoint, ServerAddr) {
+        let endpoint =
+            Endpoint::builder(iroh::endpoint::presets::Minimal).alpns(vec![ALPN.to_vec()]).bind().await.unwrap();
+        let accepting = endpoint.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = accepting.accept().await {
+                let Ok(connection) = incoming.await else { continue };
+                tokio::spawn(async move {
+                    let mut unanswered = Vec::new();
+                    while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                        let Ok(Some(request)) = motile_protocol::frame::read_frame::<_, Request>(&mut recv).await
+                        else {
+                            continue;
+                        };
+                        let answer = match request {
+                            Request::Subscribe => {
+                                let server = serde_json::json!({
+                                    "version": "1.0.0", "protocol": PING_PROTOCOL, "hostname": "studio", "home": "/",
+                                    "agents": [], "models": [],
+                                });
+                                let server = serde_json::from_value(server).unwrap();
+                                Message::Welcome {
+                                    server,
+                                    threads: Vec::new(),
+                                    projects: Vec::new(),
+                                    cursor: None,
+                                    removed: None,
+                                }
+                            }
+                            Request::Ping => Message::Pong,
+                            _ => {
+                                unanswered.push((send, recv));
+                                continue;
+                            }
+                        };
+                        motile_protocol::frame::write_frame(&mut send, &answer).await.unwrap();
+                        unanswered.push((send, recv));
+                    }
+                });
+            }
+        });
+        let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+        let address = format!("{}@127.0.0.1:{port}", endpoint.id()).parse().unwrap();
+        (endpoint, address)
+    }
+
+    /// A server that answers every check at once but sends its threads only `after`, as one
+    /// that is busy does.
+    async fn server_slow_to_welcome(after: Duration) -> (Endpoint, ServerAddr) {
+        let endpoint =
+            Endpoint::builder(iroh::endpoint::presets::Minimal).alpns(vec![ALPN.to_vec()]).bind().await.unwrap();
+        let accepting = endpoint.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = accepting.accept().await {
+                let Ok(connection) = incoming.await else { continue };
+                tokio::spawn(async move {
+                    while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                        tokio::spawn(async move {
+                            let Ok(Some(request)) = motile_protocol::frame::read_frame::<_, Request>(&mut recv).await
+                            else {
+                                return;
+                            };
+                            let answer = match request {
+                                Request::Subscribe => {
+                                    tokio::time::sleep(after).await;
+                                    let server = serde_json::json!({
+                                        "version": "1.0.0", "protocol": PING_PROTOCOL, "hostname": "studio",
+                                        "home": "/", "agents": [], "models": [],
+                                    });
+                                    let server = serde_json::from_value(server).unwrap();
+                                    Message::Welcome {
+                                        server,
+                                        threads: Vec::new(),
+                                        projects: Vec::new(),
+                                        cursor: None,
+                                        removed: None,
+                                    }
+                                }
+                                Request::Ping => Message::Pong,
+                                _ => return std::future::pending().await,
+                            };
+                            let _ = motile_protocol::frame::write_frame(&mut send, &answer).await;
+                            std::future::pending::<()>().await;
+                        });
+                    }
+                });
+            }
+        });
+        let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+        let address = format!("{}@127.0.0.1:{port}", endpoint.id()).parse().unwrap();
+        (endpoint, address)
+    }
+
+    #[tokio::test]
+    async fn a_server_that_answers_checks_is_waited_for_until_it_sends_its_threads() {
+        let after = WELCOME_TIMEOUT + WELCOME_RECHECK * 2;
+        let (_server, address) = server_slow_to_welcome(after).await;
+        let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
+        let (events, mut heard) = mpsc::unbounded_channel();
+        let link = Link::connect(endpoint, address, Away::new(), events, false);
+
+        let settled = tokio::time::timeout(after + Duration::from_secs(10), async {
+            while let Some((_, event)) = heard.recv().await {
+                if let LinkEvent::Status(status) = event
+                    && status.state != State::Connecting
+                {
+                    return status;
+                }
+            }
+            panic!("the link stopped");
+        })
+        .await
+        .expect("the threads never came");
+
+        assert_eq!(settled.state, State::Connected, "{:?}", settled.error);
+        link.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_server_that_answers_checks_but_never_sends_its_threads_is_given_up_at_last() {
+        let (_server, address) = server_slow_to_welcome(Duration::from_secs(3600)).await;
+        let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
+        let (events, mut heard) = mpsc::unbounded_channel();
+        let started = tokio::time::Instant::now();
+        let link = Link::connect(endpoint, address, Away::new(), events, false);
+
+        let settled = tokio::time::timeout(WELCOME_LIMIT + Duration::from_secs(10), async {
+            while let Some((_, event)) = heard.recv().await {
+                if let LinkEvent::Status(status) = event
+                    && status.state != State::Connecting
+                {
+                    return status;
+                }
+            }
+            panic!("the link stopped");
+        })
+        .await
+        .expect("the link waited for the threads forever");
+
+        assert!(started.elapsed() >= WELCOME_LIMIT, "gave up after {:?}", started.elapsed());
+        assert_eq!(settled.state, State::Disconnected);
+        assert_eq!(settled.error.as_deref(), Some("Your server didn't send its threads in time."));
+        link.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_message_whose_answer_never_comes_is_given_up_to_be_sent_again() {
+        let (_server, address) = server_that_loses_an_answer().await;
+        let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
+        let (events, _heard) = mpsc::unbounded_channel();
+        let link = Link::connect(endpoint, address, Away::new(), events, false);
+        while link.status().state != State::Connected {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let within = Duration::from_secs(12);
+        let message = Request::Send {
+            thread_id: Some("t".to_string()),
+            new_thread: None,
+            text: "hi".to_string(),
+            attachments: Vec::new(),
+            now: false,
+            context: None,
+            message_id: Some("m".to_string()),
+            side_chats: Vec::new(),
+        };
+        let sent = link.request_within(&message, within);
+        let failed =
+            tokio::time::timeout(within + Duration::from_secs(5), sent).await.expect("the message waited forever");
+
+        let error = failed.unwrap_err().to_string();
+        assert!(offline(&error), "{error}");
+        assert_eq!(link.status().state, State::Connected);
+        link.shutdown();
     }
 
     #[tokio::test]
@@ -1127,7 +1439,7 @@ mod tests {
         .await
         .expect("the link waited for the threads forever");
 
-        assert_eq!(given_up.error.as_deref(), Some("Your server didn't send its threads in time."));
+        assert_eq!(given_up.error.as_deref(), Some("Your server stopped answering: a check got no answer within 5s."));
         link.shutdown();
     }
 

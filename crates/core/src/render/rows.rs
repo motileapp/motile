@@ -10,12 +10,13 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use motile_protocol::link::{BOTH_WAYS, LINK_ASK_TOOL, LinkAsk, MOVE_ASK_TOOL, MoveAsk, ONE_WAY};
+use motile_protocol::thread_links;
 use motile_protocol::wire::{
     Actor, Agent, Approval, Ask, CONTINUE_PROMPT, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, PLAN_TOOL,
     QUESTION_TOOL, Queued, ServerReason, SideChatMention, SkillMention, Thread, ThreadAt, ToolCall, ToolStatus,
     TurnChanges, is_pull_request_news,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::agents::{self, AgentState, AgentView, ThreadState, workflow_name};
@@ -67,8 +68,7 @@ fn is_zero(size: &u64) -> bool {
     *size == 0
 }
 
-/// What stands beside a message that the user didn't write: the icon of the agent that sent it, or
-/// the server's.
+/// What stands beside a message that the user didn't write: the icon of the agent that sent it.
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageAvatar {
@@ -76,7 +76,6 @@ pub enum MessageAvatar {
     Claude,
     Codex,
     Antigravity,
-    Server,
 }
 
 impl MessageAvatar {
@@ -85,8 +84,7 @@ impl MessageAvatar {
             Actor::Agent { agent: Agent::Claude, .. } => Self::Claude,
             Actor::Agent { agent: Agent::Codex, .. } => Self::Codex,
             Actor::Agent { agent: Agent::Antigravity, .. } => Self::Antigravity,
-            Actor::Server { .. } => Self::Server,
-            Actor::User { .. } | Actor::Unknown => Self::None,
+            Actor::Server { .. } | Actor::User { .. } | Actor::Unknown => Self::None,
         }
     }
 
@@ -98,18 +96,14 @@ impl MessageAvatar {
 /// What the card an avatar opens says of who sent the message.
 #[derive(Serialize, Clone, PartialEq, Debug, Default)]
 pub struct MessageSender {
-    /// The thread whose agent sent it, and the account and model the agent ran on then. Empty for
-    /// the server; the model also for the agent's default.
+    /// The thread whose agent sent it, and the account and model the agent ran on then. The model is
+    /// empty for the agent's default.
     pub thread_id: String,
     pub account: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub model: String,
-    /// What it did: "Started this thread", a sentence for the server ("The server told the agent to
-    /// continue."), or empty for an agent's later message.
+    /// What it did: "Started this thread", or empty for an agent's later message.
     pub note: String,
-    /// The message tells the agent that the thread's pull request changed.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub pull_request: bool,
     /// The server the sending thread is on, when it is another one: its id, which the thread is
     /// opened on, and its name.
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -119,29 +113,15 @@ pub struct MessageSender {
 }
 
 impl MessageSender {
-    pub fn of(by: &Actor, text: &str, first: bool) -> Self {
-        match by {
-            Actor::Agent { thread_id, account, model, server, .. } => Self {
-                thread_id: thread_id.clone(),
-                account: account.clone(),
-                model: model.clone(),
-                note: if first { "Started this thread".to_string() } else { String::new() },
-                pull_request: false,
-                server_id: server.clone().unwrap_or_default(),
-                server: String::new(),
-            },
-            Actor::Server { reason } => {
-                let pull_request = *reason == ServerReason::PullRequest || is_pull_request_news(text);
-                let note = match reason {
-                    ServerReason::Restart => "The server restarted and told the agent to continue.",
-                    ServerReason::Limit => "The server told the agent to continue once the limit reset.",
-                    _ if pull_request => "The server told the agent its pull request changed.",
-                    _ if text == CONTINUE_PROMPT => "The server told the agent to continue.",
-                    _ => "The server sent this message.",
-                };
-                Self { note: note.to_string(), pull_request, ..Self::default() }
-            }
-            Actor::User { .. } | Actor::Unknown => Self::default(),
+    pub fn of(by: &Actor, first: bool) -> Self {
+        let Actor::Agent { thread_id, account, model, server, .. } = by else { return Self::default() };
+        Self {
+            thread_id: thread_id.clone(),
+            account: account.clone(),
+            model: model.clone(),
+            note: if first { "Started this thread".to_string() } else { String::new() },
+            server_id: server.clone().unwrap_or_default(),
+            server: String::new(),
         }
     }
 
@@ -156,12 +136,10 @@ pub enum RowKind {
     User {
         text: String,
         links: Vec<markdown::Link>,
-        /// The skills the message starts, each drawn as a chip in place of its `$name`.
+        /// The skills the message starts and the threads it links to, each drawn as a chip in place
+        /// of its `$name` or its link.
         skills: Vec<SkillChip>,
         attachments: Vec<Attached>,
-        /// The side chats it points the agent at, each a chip under the message that opens it.
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        side_chats: Vec<SideChatMention>,
         at: f64,
         /// The message is long enough to be shown cut, with a button that shows the rest.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -278,6 +256,17 @@ pub enum RowKind {
     Compaction {
         label: String,
     },
+    /// A message the server sent the agent by itself, as a line across the transcript that opens
+    /// onto what the agent read: "Server restarted". `opens_screen` when it is of the server's screen.
+    ServerNote {
+        label: String,
+        icon: &'static str,
+        tone: NoteTone,
+        opens_screen: bool,
+        open: bool,
+    },
+    /// The button at the top of an open note of the server's screen, which shows the screen.
+    ShowScreen,
     /// An agent the thread's agent started, or what it was told of one, which opens from the row.
     Agent {
         #[serde(flatten)]
@@ -315,8 +304,6 @@ pub enum RowKind {
         text: String,
         skills: Vec<SkillChip>,
         attachments: Vec<Attached>,
-        #[serde(skip_serializing_if = "Vec::is_empty")]
-        side_chats: Vec<SideChatMention>,
         /// How it waits: queued or held.
         status: &'static str,
     },
@@ -360,6 +347,9 @@ pub struct AgentRow {
     /// The thread it works in, which the row opens. Without one, the row opens what it did.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
+    /// It has a thread or something it did to open. A call that failed before an agent started has
+    /// neither.
+    pub opens: bool,
     /// The other server `thread` is on, by id, and its name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server_id: Option<String>,
@@ -387,6 +377,7 @@ impl AgentRow {
             started_at: view.started_at,
             duration_ms: view.duration_ms,
             at,
+            opens: view.thread_id.is_some(),
             thread: view.thread_id,
             server_id: view.server_id,
             server: view.server,
@@ -535,7 +526,7 @@ pub struct LinkChoice {
     pub direction: &'static str,
     /// "studio ⇄ workshop".
     pub label: String,
-    /// "Each commands the other".
+    /// "Each controls the other".
     pub detail: String,
 }
 
@@ -550,12 +541,12 @@ impl AskCard {
                     LinkChoice {
                         direction: BOTH_WAYS,
                         label: "Both ways".to_string(),
-                        detail: "Each commands the other".to_string(),
+                        detail: "Each controls the other".to_string(),
                     },
                     LinkChoice {
                         direction: ONE_WAY,
                         label: "One way".to_string(),
-                        detail: format!("Only {from_name} commands {to_name}"),
+                        detail: format!("Only {from_name} controls {to_name}"),
                     },
                 ];
                 Some(Self::Link { from: ask.from, from_name, to: ask.to, to_name, reason, choices })
@@ -1287,12 +1278,15 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         id: format!("queued/{}", message.id),
         item: message.id.clone(),
         nested: false,
-        kind: RowKind::Queued {
-            text: message.text.clone(),
-            skills: skill_chips(&message.text, &message.skills),
-            attachments: attached(&message.attachments, &message.media),
-            side_chats: message.side_chats.clone(),
-            status: status(message),
+        kind: {
+            let text = with_side_chats(&message.text, &message.side_chats);
+            let skills = skill_chips(&text, &message.skills);
+            RowKind::Queued {
+                text,
+                skills,
+                attachments: attached(&message.attachments, &message.media),
+                status: status(message),
+            }
         },
         after: None,
     };
@@ -1424,7 +1418,9 @@ fn present_turn<'a>(
     shown: &mut Vec<Cow<'a, Row>>,
 ) {
     let work_start = usize::from(matches!(items[0].kind, ItemKind::User { .. } | ItemKind::Notice { .. }));
-    shown.extend(rendered[..work_start].iter().flatten().map(Cow::Borrowed));
+    for rows in &rendered[..work_start] {
+        present_message(rows, opened, shown);
+    }
 
     let ended = items.iter().rev().find_map(|item| match &item.kind {
         ItemKind::TurnEnd { summary } => Some((summary, item.created_at)),
@@ -1458,11 +1454,11 @@ fn present_turn<'a>(
         let open = opened.contains(&id);
         let kind = RowKind::Fold { duration_ms, stopped, open, at: items[0].created_at };
         shown.push(Cow::Owned(Row { id, item: items[work_start].id.clone(), nested: false, kind, after: None }));
-        // What the user answered stays in view, and so do the agents it started, which the user
-        // goes on to.
+        // What the user answered and what the agent sent them stay in view, and so do the agents
+        // it started, which the user goes on to.
         if !open {
-            let asked = (work_start..shown_from).filter(|&at| asks_user(&items[at]));
-            shown.extend(asked.flat_map(|at| &rendered[at]).map(Cow::Borrowed));
+            let kept = (work_start..shown_from).filter(|&at| asks_user(&items[at]) || sends_to_user(&items[at]));
+            shown.extend(kept.flat_map(|at| &rendered[at]).map(Cow::Borrowed));
             let started: Vec<usize> = (work_start..shown_from).filter(|&at| starts_agent(&items[at])).collect();
             present_agents(&started, rendered, opened, shown);
             index = shown_from;
@@ -1603,6 +1599,10 @@ fn asks_user(item: &Item) -> bool {
     matches!(&item.kind, ItemKind::Tool { call } if call.name == QUESTION_TOOL)
 }
 
+fn sends_to_user(item: &Item) -> bool {
+    matches!(&item.kind, ItemKind::Tool { call } if call.sent_to_user().is_some())
+}
+
 fn starts_agent(item: &Item) -> bool {
     matches!(&item.kind, ItemKind::Tool { call } if agents::starts_agent(call))
 }
@@ -1683,7 +1683,9 @@ fn agents_row(agents: &[&AgentRow], open: bool) -> RowKind {
 fn is_work(item: &Item) -> bool {
     match &item.kind {
         ItemKind::Tool { call } => {
-            ![PLAN_TOOL, QUESTION_TOOL].contains(&call.name.as_str()) && !agents::starts_agent(call)
+            ![PLAN_TOOL, QUESTION_TOOL].contains(&call.name.as_str())
+                && !agents::starts_agent(call)
+                && call.sent_to_user().is_none()
         }
         ItemKind::Thinking { .. } => true,
         _ => false,
@@ -1814,18 +1816,34 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         kind,
         after: None,
     };
+    if let ItemKind::Tool { call } = &item.kind
+        && let Some(message) = call.sent_to_user()
+    {
+        return render_markdown(item, &message, streaming);
+    }
     match &item.kind {
+        ItemKind::User { text, by: Actor::Server { reason }, .. } => {
+            let (label, icon, tone) = server_note(text, *reason);
+            let note = RowKind::ServerNote { label, icon, tone, opens_screen: icon == "dialog", open: false };
+            let quoted: String = text.lines().map(|line| format!("> {line}\n")).collect();
+            let quoted = format!("The server told the agent:\n\n{quoted}");
+            let read = render_markdown(item, &quoted, None).into_iter().enumerate().map(|(index, read)| Row {
+                id: format!("{}/read/{index}", item.id),
+                nested: true,
+                ..read
+            });
+            std::iter::once(row(0, note)).chain(read).collect()
+        }
         ItemKind::User { text, attachments, skills, by, side_chats, .. } => {
             let attachments = attached(attachments, &item.media);
-            let links = markdown::links_in(text);
-            let skills = skill_chips(text, skills);
-            let collapsible = collapses(text, &skills);
+            let text = with_side_chats(text, side_chats);
+            let links = markdown::links_in(&text);
+            let skills = skill_chips(&text, skills);
+            let collapsible = collapses(&text, &skills);
             let at = item.created_at;
             let avatar = MessageAvatar::of(by);
-            let sender = MessageSender::of(by, text, item.seq == 0);
-            let side_chats = side_chats.clone();
-            let text = text.clone();
-            let kind = RowKind::User { text, links, skills, attachments, side_chats, at, collapsible, avatar, sender };
+            let sender = MessageSender::of(by, item.seq == 0);
+            let kind = RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender };
             vec![row(0, kind)]
         }
         ItemKind::Assistant { text } => render_markdown(item, text, streaming),
@@ -1836,7 +1854,11 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             render_markdown(item, input["plan"].as_str().unwrap_or_default(), streaming)
         }
         ItemKind::Tool { call } => match agents::starting(item, call, &started.threads) {
-            Some(view) => vec![row(0, RowKind::Agent { agent: AgentRow::new(view, None) })],
+            Some(view) => {
+                let mut agent = AgentRow::new(view, None);
+                agent.opens |= call.agent.is_some();
+                vec![row(0, RowKind::Agent { agent })]
+            }
             None => {
                 let images =
                     item.media.iter().filter(|media| !media.video && !media.file).map(ToolImage::new).collect();
@@ -1876,6 +1898,59 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
     }
 }
 
+/// How a line of the server's stands out: work it set going again, what may have held the agent up
+/// (a restart, a dialog), or news.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteTone {
+    Success,
+    Warning,
+    Muted,
+}
+
+/// What a line says of the server's message, and its icon.
+fn server_note(text: &str, reason: ServerReason) -> (String, &'static str, NoteTone) {
+    let (label, icon, tone) = match reason {
+        ServerReason::Restart => ("Server restarted", "restart", NoteTone::Warning),
+        ServerReason::Limit => ("Usage limit reset", "limit", NoteTone::Success),
+        ServerReason::PullRequest => ("Pull request changed", "pull_request", NoteTone::Muted),
+        ServerReason::Dialog => ("A dialog popped up", "dialog", NoteTone::Warning),
+        ServerReason::Moved => ("Told to continue", "continue", NoteTone::Success),
+        _ if is_pull_request_news(text) => ("Pull request changed", "pull_request", NoteTone::Muted),
+        _ if text == CONTINUE_PROMPT => ("Told to continue", "continue", NoteTone::Success),
+        _ => ("Server note", "server", NoteTone::Muted),
+    };
+    (label.to_string(), icon, tone)
+}
+
+/// A message's rows: a line of the server's shows what the agent read only while it is open.
+fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Vec<Cow<'a, Row>>) {
+    let Some(Row { kind: RowKind::ServerNote { .. }, .. }) = rows.first() else {
+        return shown.extend(rows.iter().map(Cow::Borrowed));
+    };
+    let open = opened.contains(&rows[0].id);
+    let mut note = rows[0].clone();
+    let mut opens_screen = false;
+    if let RowKind::ServerNote { open: shows, opens_screen: screen, .. } = &mut note.kind {
+        *shows = open;
+        opens_screen = *screen;
+    }
+    shown.push(Cow::Owned(note));
+    if open && opens_screen {
+        let id = format!("{}/screen", rows[0].item);
+        shown.push(Cow::Owned(Row {
+            id,
+            item: rows[0].item.clone(),
+            nested: true,
+            kind: RowKind::ShowScreen,
+            after: None,
+        }));
+    }
+    if open {
+        shown.extend(rows[1..].iter().map(Cow::Borrowed));
+    }
+}
+
 fn compaction_label(before: Option<u64>, after: Option<u64>) -> String {
     let count = crate::gateway::count;
     match (before, after) {
@@ -1908,7 +1983,7 @@ pub fn searched_text(row: &Row) -> Option<Cow<'_, str>> {
             Some(Cow::Borrowed(text))
         }
         RowKind::Prose { prose } => Some(Cow::Borrowed(&prose.text)),
-        RowKind::Compaction { label } => Some(Cow::Borrowed(label)),
+        RowKind::Compaction { label } | RowKind::ServerNote { label, .. } => Some(Cow::Borrowed(label)),
         RowKind::Handoff { from, to } => {
             let account = |end: &HandoffLabel| end.account.clone().unwrap_or_default();
             Some(Cow::Owned([from.label.clone(), account(from), to.label.clone(), account(to)].join("\n")))
@@ -1920,30 +1995,67 @@ pub fn searched_text(row: &Row) -> Option<Cow<'_, str>> {
     }
 }
 
-/// A skill a message starts, where its `$name` is, in UTF-16 units, or the side chat command it
-/// starts with.
-#[derive(Serialize, Clone, PartialEq, Debug)]
+/// A chip in a message, where it is in UTF-16 units: a skill it starts by its `$name`, the side
+/// chat command it starts with, or a thread it links to.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct SkillChip {
     pub start: u32,
     pub len: u32,
     pub name: String,
     pub label: String,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub command: bool,
+    /// The thread a thread's chip links to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ChipThread>,
 }
 
+/// The thread a chip links to: the address that opens it, and the link as the text writes it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ChipThread {
+    pub url: String,
+    pub written: String,
+}
+
+/// The chips of a message: the skills it starts by their `$name`s, and the threads it links to.
 pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
-    let mentioned = motile_protocol::skills::mentions(text).into_iter();
+    let threads = thread_links::links(text);
+    let in_link = |at: usize| threads.iter().any(|link| link.range.contains(&at));
+    let mentioned = motile_protocol::skills::mentions(text).into_iter().filter(|(range, _)| !in_link(range.start));
     let known = mentioned.filter_map(|(range, name)| Some((range, skills.iter().find(|skill| skill.name == name)?)));
-    known
-        .map(|(range, skill)| SkillChip {
-            start: markdown::utf16_len(&text[..range.start]),
-            len: markdown::utf16_len(&text[range]),
-            name: skill.name.clone(),
-            label: skill.label.clone(),
-            command: false,
-        })
-        .collect()
+    let skills = known.map(|(range, skill)| SkillChip {
+        start: markdown::utf16_len(&text[..range.start]),
+        len: markdown::utf16_len(&text[range]),
+        name: skill.name.clone(),
+        label: skill.label.clone(),
+        command: false,
+        thread: None,
+    });
+    let threads = threads.iter().map(|link| SkillChip {
+        start: markdown::utf16_len(&text[..link.range.start]),
+        len: markdown::utf16_len(&text[link.range.clone()]),
+        name: link.thread_id.to_string(),
+        label: thread_links::label(link.title),
+        command: false,
+        thread: Some(ChipThread {
+            url: thread_links::url(link.server, link.thread_id),
+            written: text[link.range.clone()].to_string(),
+        }),
+    });
+    let mut chips: Vec<SkillChip> = skills.chain(threads).collect();
+    chips.sort_by_key(|chip| chip.start);
+    chips
+}
+
+/// A message's text with the side chats it pointed at before side chats were links, linked after it.
+fn with_side_chats(text: &str, side_chats: &[SideChatMention]) -> String {
+    let links: Vec<String> =
+        side_chats.iter().map(|side_chat| thread_links::link(None, &side_chat.thread_id, &side_chat.title)).collect();
+    match (text.is_empty(), links.is_empty()) {
+        (_, true) => text.to_string(),
+        (true, false) => links.join(" "),
+        (false, false) => format!("{text}\n{}", links.join(" ")),
+    }
 }
 
 const COLLAPSED_LENGTH: u32 = 600;
@@ -2221,7 +2333,7 @@ fn answered(input: &Value, output: Option<&str>) -> Vec<Answered> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use motile_protocol::wire::{AgentNotice, NoticeEvent};
+    use motile_protocol::wire::{AgentNotice, NoticeEvent, SEND_TO_USER_TOOL};
 
     #[test]
     fn a_models_short_name_leaves_its_maker_out() {
@@ -2258,6 +2370,22 @@ mod tests {
         }
     }
 
+    fn sent(id: &str, seq: u64, text: &str, by: Actor) -> Item {
+        let mut message = item(id, seq, said(text));
+        if let ItemKind::User { by: sender, .. } = &mut message.kind {
+            *sender = by;
+        }
+        message
+    }
+
+    fn agent(agent: Agent) -> Actor {
+        Actor::Agent { thread_id: "lead".into(), agent, account: "a".into(), model: "opus".into(), server: None }
+    }
+
+    fn summary() -> motile_protocol::wire::TurnSummary {
+        motile_protocol::wire::TurnSummary::default()
+    }
+
     fn assistant(id: &str, seq: u64, text: &str) -> Item {
         item(id, seq, ItemKind::Assistant { text: text.to_string() })
     }
@@ -2281,42 +2409,18 @@ mod tests {
     }
 
     #[test]
-    fn a_message_an_agent_or_the_server_sent_shows_its_avatar_and_the_users_own_none() {
-        let sent = |id: &str, seq, by: Actor| {
-            let mut message = item(id, seq, said("Look over greet.py"));
-            if let ItemKind::User { by: sender, .. } = &mut message.kind {
-                *sender = by;
-            }
-            message
-        };
-        let agent = |agent| Actor::Agent {
-            thread_id: "lead".into(),
-            agent,
-            account: "a".into(),
-            model: "opus".into(),
-            server: None,
-        };
+    fn a_message_an_agent_sent_shows_its_avatar_and_the_users_own_none() {
         let mut transcript = Transcript::new("/srv/api");
         transcript.load(vec![
-            sent("a", 0, agent(Agent::Codex)),
-            sent("b", 1, agent(Agent::Claude)),
-            sent("c", 2, Actor::Server { reason: ServerReason::Limit }),
-            sent("d", 3, Actor::device("mac")),
-            sent("e", 4, Actor::Unknown),
+            sent("a", 0, "Look over greet.py", agent(Agent::Codex)),
+            sent("b", 1, "Look over greet.py", agent(Agent::Claude)),
+            sent("d", 3, "Look over greet.py", Actor::device("mac")),
+            sent("e", 4, "Look over greet.py", Actor::Unknown),
         ]);
 
         let avatars: Vec<Value> =
             transcript.rows().iter().map(|row| serde_json::to_value(row).unwrap()["avatar"].clone()).collect();
-        assert_eq!(
-            avatars,
-            [
-                serde_json::json!("codex"),
-                serde_json::json!("claude"),
-                serde_json::json!("server"),
-                Value::Null,
-                Value::Null
-            ]
-        );
+        assert_eq!(avatars, [serde_json::json!("codex"), serde_json::json!("claude"), Value::Null, Value::Null]);
         let senders: Vec<Value> =
             transcript.rows().iter().map(|row| serde_json::to_value(row).unwrap()["sender"].clone()).collect();
         assert_eq!(
@@ -2324,11 +2428,78 @@ mod tests {
             [
                 serde_json::json!({"thread_id": "lead", "account": "a", "model": "opus", "note": "Started this thread"}),
                 serde_json::json!({"thread_id": "lead", "account": "a", "model": "opus", "note": ""}),
-                serde_json::json!({"thread_id": "", "account": "", "note": "The server told the agent to continue once the limit reset."}),
                 Value::Null,
                 Value::Null,
             ]
         );
+    }
+
+    #[test]
+    fn a_message_the_server_sent_is_a_line_that_opens_onto_what_the_agent_read() {
+        let server = |reason| Actor::Server { reason };
+        let dialog =
+            "A password dialog opened on this server's screen, which says: “security wants to use your keychain.”";
+        let moved = "This thread moved here from studio with your work. Go on with your task.";
+        let mut transcript = Transcript::new("/srv/api");
+        transcript.load(vec![
+            sent("a", 0, CONTINUE_PROMPT, server(ServerReason::Restart)),
+            item("t1", 1, ItemKind::TurnEnd { summary: summary() }),
+            sent("b", 2, CONTINUE_PROMPT, server(ServerReason::Limit)),
+            item("t2", 3, ItemKind::TurnEnd { summary: summary() }),
+            sent("c", 4, dialog, server(ServerReason::Dialog)),
+            item("t3", 5, ItemKind::TurnEnd { summary: summary() }),
+            sent("d", 6, CONTINUE_PROMPT, server(ServerReason::Unknown)),
+            item("t4", 7, ItemKind::TurnEnd { summary: summary() }),
+            sent("e", 8, moved, server(ServerReason::Moved)),
+        ]);
+        let notes = |transcript: &Transcript| -> Vec<(String, String, NoteTone, bool)> {
+            let notes = transcript.rows().iter().filter_map(|row| match &row.kind {
+                RowKind::ServerNote { label, icon, tone, open, .. } => {
+                    Some((label.clone(), icon.to_string(), *tone, *open))
+                }
+                _ => None,
+            });
+            notes.collect()
+        };
+        let note = |label: &str, icon: &str, tone, open| (label.to_string(), icon.to_string(), tone, open);
+        assert_eq!(
+            notes(&transcript),
+            [
+                note("Server restarted", "restart", NoteTone::Warning, false),
+                note("Usage limit reset", "limit", NoteTone::Success, false),
+                note("A dialog popped up", "dialog", NoteTone::Warning, false),
+                note("Told to continue", "continue", NoteTone::Success, false),
+                note("Told to continue", "continue", NoteTone::Success, false),
+            ]
+        );
+        assert!(!transcript.rows().iter().any(|row| matches!(row.kind, RowKind::User { .. } | RowKind::Prose { .. })));
+
+        transcript.toggle("c/0");
+        assert_eq!(notes(&transcript)[2], note("A dialog popped up", "dialog", NoteTone::Warning, true));
+        let opens_screen = |id: &str| {
+            transcript
+                .rows()
+                .iter()
+                .any(|row| row.id == id && matches!(row.kind, RowKind::ServerNote { opens_screen: true, .. }))
+        };
+        assert!(opens_screen("c/0") && !opens_screen("a/0"));
+        let under: Vec<&Row> = transcript.rows().iter().filter(|row| row.item == "c" && row.id != "c/0").collect();
+        assert!(
+            matches!(under[0].kind, RowKind::ShowScreen),
+            "the open note starts with the button that shows the screen"
+        );
+        let read: Vec<String> = transcript
+            .rows()
+            .iter()
+            .filter(|row| row.item == "c" && row.id != "c/0")
+            .filter_map(|row| match &row.kind {
+                RowKind::Prose { prose } => Some(prose.text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(read.len(), 1);
+        assert!(read[0].starts_with("The server told the agent:"));
+        assert!(read[0].contains("A password dialog opened on this server's screen"));
     }
 
     #[test]
@@ -2494,6 +2665,16 @@ mod tests {
             size: 2048,
         };
         assert_eq!(tool.images, vec![shown]);
+    }
+
+    #[test]
+    fn a_web_address_in_a_user_message_is_a_link() {
+        let message = item("u", 0, said("Open https://motile.app now"));
+        let mut transcript = Transcript::new("");
+        transcript.upsert(message, false);
+
+        let RowKind::User { links, .. } = &transcript.rows()[0].kind else { panic!("expected a user row") };
+        assert_eq!(links, &[markdown::Link { start: 5, len: 18, url: "https://motile.app".into() }]);
     }
 
     #[test]
@@ -2726,16 +2907,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_web_address_in_a_user_message_is_a_link() {
-        let message = item("u", 0, said("Open https://motile.app now"));
-        let mut transcript = Transcript::new("");
-        transcript.upsert(message, false);
-
-        let RowKind::User { links, .. } = &transcript.rows()[0].kind else { panic!("expected a user row") };
-        assert_eq!(links, &[markdown::Link { start: 5, len: 18, url: "https://motile.app".into() }]);
-    }
-
     fn call(id: &str, seq: u64, name: &str, input: Value, status: ToolStatus) -> Item {
         let call = ToolCall {
             id: id.into(),
@@ -2763,7 +2934,7 @@ mod tests {
             RowKind::Fold { open, .. } => format!("fold{}", if *open { " open" } else { "" }),
             RowKind::TurnEnd { folded, .. } => format!("end{}", if *folded { " folded" } else { "" }),
             RowKind::Handoff { from, to } => format!("{} -> {}", from.label, to.label),
-            RowKind::Compaction { label } => label.clone(),
+            RowKind::Compaction { label } | RowKind::ServerNote { label, .. } => label.clone(),
             RowKind::Agent { agent } => {
                 let card = agent.card.map(|card| format!(" {card:?}")).unwrap_or_default();
                 format!("({}: {}{card})", agent.title, agent.label)
@@ -2945,6 +3116,16 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_that_never_started_opens_nothing() {
+        let failed = call("s", 0, "mcp__motile__start_agent", serde_json::json!({}), ToolStatus::Failed);
+        let mut transcript = Transcript::new("");
+        transcript.load(vec![failed, agent_call("t", 1, "Review", None, ToolStatus::Succeeded)]);
+        transcript.toggle("s/agents");
+        let opens = |index: usize| agent_row(&transcript, index).opens;
+        assert_eq!((opens(1), opens(2)), (false, true));
+    }
+
+    #[test]
     fn an_agent_s_row_follows_the_thread_it_works_in_while_it_works() {
         let mut item = agent_call("t1", 0, "Run greet.py", Some("Waiting for your approval"), ToolStatus::Running);
         let ItemKind::Tool { call } = &mut item.kind else { unreachable!() };
@@ -3052,6 +3233,45 @@ mod tests {
     }
 
     #[test]
+    fn what_the_agent_sent_the_user_reads_as_a_reply_and_stays_in_view_past_the_fold() {
+        let done = ToolStatus::Succeeded;
+        let read = |id: &str, seq, path: &str| call(id, seq, "Read", serde_json::json!({"file_path": path}), done);
+        let message = "The page:\n\n![The page](/tmp/page.png)";
+        let mut sent = call("t1", 2, SEND_TO_USER_TOOL, serde_json::json!({ "message": message }), done);
+        sent.media = vec![Media {
+            id: "abc.png".into(),
+            src: "/tmp/page.png".into(),
+            video: false,
+            file: false,
+            size: 10,
+            width: Some(640),
+            height: Some(400),
+            poster: None,
+        }];
+        let mut transcript = Transcript::new("");
+        transcript.load(vec![
+            item("u", 0, said("Show me")),
+            read("t0", 1, "a.rs"),
+            sent,
+            read("t2", 3, "b.rs"),
+            read("t3", 4, "c.rs"),
+        ]);
+        let page = |transcript: &Transcript| {
+            transcript.rows().iter().any(|row| matches!(&row.kind, RowKind::Media { media, .. } if media == "abc.png"))
+        };
+        assert_eq!(outline(&transcript)[1..], ["Read a.rs", "The page:", "other", "[Read c.rs]"]);
+        assert!(page(&transcript));
+
+        transcript.upsert(assistant("a", 5, "Done."), true);
+        transcript.upsert(item("e", 6, ItemKind::TurnEnd { summary: Default::default() }), true);
+        assert_eq!(outline(&transcript), ["user", "fold", "The page:", "other", "Done.", "end folded"]);
+        assert!(page(&transcript));
+
+        let refused = call("t4", 7, SEND_TO_USER_TOOL, serde_json::json!({ "message": "" }), ToolStatus::Failed);
+        assert!(matches!(&rendered(&refused, "")[0].kind, RowKind::Tool { .. }), "a refused message is a call");
+    }
+
+    #[test]
     fn a_question_says_each_answer_or_that_it_was_skipped() {
         let input = serde_json::json!({"questions": [{"question": "Which  color?"}, {"question": "Rounded?"}]});
         let mut call = ToolCall {
@@ -3080,35 +3300,6 @@ mod tests {
         let skipped = describe(&call, "", 0.0);
         assert_eq!(skipped.target, "Skipped");
         assert!(skipped.asked.iter().all(|asked| asked.answer.is_none()));
-    }
-
-    #[test]
-    fn a_workflow_says_its_name_and_how_far_it_is() {
-        let mut item = agent_call("t1", 0, "", None, ToolStatus::Running);
-        let ItemKind::Tool { call } = &mut item.kind else { unreachable!() };
-        call.name = "Workflow".into();
-        call.input = serde_json::json!({"name": "colours"}).to_string();
-        let agent = |label: &str, status| motile_protocol::wire::WorkflowAgent {
-            label: label.into(),
-            phase: Some("Ask".into()),
-            status,
-            model: None,
-            prompt: None,
-            result: None,
-            started_at: None,
-            tokens: None,
-            tool_uses: None,
-            duration_ms: None,
-        };
-        let agents = vec![agent("red", ToolStatus::Succeeded), agent("blue", ToolStatus::Running)];
-        let workflow =
-            motile_protocol::wire::Workflow { title: "Say colours".into(), phases: vec!["Ask".into()], agents };
-        call.agent.as_mut().unwrap().workflow = Some(workflow);
-        let mut transcript = Transcript::new("");
-        transcript.load(vec![item]);
-        let row = agent_row(&transcript, 0);
-        assert_eq!((row.title.as_str(), row.role.as_deref()), ("colours", Some("Workflow")));
-        assert_eq!(row.detail, "Ask · 1 of 2 agents done");
     }
 
     #[test]
@@ -3649,8 +3840,8 @@ mod tests {
         assert_eq!(
             card["choices"],
             serde_json::json!([
-                {"direction": "both", "label": "Both ways", "detail": "Each commands the other"},
-                {"direction": "one_way", "label": "One way", "detail": "Only studio commands workshop"},
+                {"direction": "both", "label": "Both ways", "detail": "Each controls the other"},
+                {"direction": "one_way", "label": "One way", "detail": "Only studio controls workshop"},
             ])
         );
 
@@ -3727,5 +3918,19 @@ mod tests {
 
         transcript.set_gaps(Vec::new());
         assert!(!transcript.rows().iter().any(|row| matches!(row.kind, RowKind::Gap)));
+    }
+
+    #[test]
+    fn a_message_s_thread_links_are_chips_and_so_are_the_side_chats_it_pointed_at_before() {
+        let skills = [SkillMention { name: "review".into(), label: "Review".into() }];
+        let text = "$review [Why $review](motile://thread/s1/t1) please";
+        let chips = skill_chips(text, &skills);
+        let found: Vec<(u32, u32, &str)> =
+            chips.iter().map(|chip| (chip.start, chip.len, chip.label.as_str())).collect();
+        assert_eq!(found, [(0, 7, "Review"), (8, 36, "Why $review")]);
+        assert_eq!(chips[1].thread.as_ref().unwrap().url, "motile://thread/s1/t1");
+        let side_chats = [SideChatMention { thread_id: "s2".into(), title: "Names".into() }];
+        assert_eq!(with_side_chats("Go on", &side_chats), "Go on\n[Names](motile://thread/s2)");
+        assert_eq!(with_side_chats("", &side_chats), "[Names](motile://thread/s2)");
     }
 }

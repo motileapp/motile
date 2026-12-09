@@ -14,6 +14,9 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
@@ -96,6 +99,9 @@ fun DrawScope.drawSymbol(symbol: Symbol, side: Float, color: Color, trimmed: Boo
         Symbol.Antigravity -> drawAntigravity(side)
         Symbol.AntigravityMark -> drawPath(logo(antigravityMark, side, share = 22f / 24), drawn)
         Symbol.GitHub -> drawPath(logo(githubLogo, side, share = 20f / 24), drawn)
+        Symbol.Grok -> drawPath(logo(grokLogo, side, share = 22f / 24).apply { fillType = PathFillType.EvenOdd }, drawn)
+        Symbol.OpenRouter -> drawPath(logo(openRouterLogo, side, share = 20f / 24), drawn)
+        Symbol.ElevenLabs -> drawPath(logo(elevenLabsLogo, side, share = 16f / 24), drawn)
         Symbol.Linear -> drawPath(logo(linearLogo, side, share = 0.88f), drawn)
         Symbol.Ricrac -> drawPath(logo(ricracLogo, side, share = 20f / 24), drawn)
         Symbol.MacOS -> drawPath(logo(appleLogo, side, share = 20f / 24), drawn)
@@ -111,6 +117,8 @@ fun DrawScope.drawSymbol(symbol: Symbol, side: Float, color: Color, trimmed: Boo
         Symbol.OpenSUSE -> drawPath(logo(openSUSELogo, side, share = 20f / 24), drawn)
         Symbol.AlpineLinux -> drawPath(logo(alpineLinuxLogo, side, share = 20f / 24), drawn)
         Symbol.NixOS -> drawPath(logo(nixOSLogo, side, share = 20f / 24), drawn)
+        Symbol.MacMini -> stroked(macMini, side, drawn)
+        Symbol.MacStudio -> stroked(macStudio, side, drawn)
         Symbol.EffortLow -> level(1, side, drawn)
         Symbol.EffortMedium -> level(2, side, drawn)
         Symbol.EffortHigh -> level(3, side, drawn)
@@ -140,6 +148,12 @@ private val openAILogo: Path by lazy { PathParser().parsePathString("M22.2819 9.
 
 
 private val githubLogo: Path by lazy { PathParser().parsePathString("M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12").toPath() }
+
+private val grokLogo: Path by lazy { PathParser().parsePathString("M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815").toPath() }
+
+private val openRouterLogo: Path by lazy { PathParser().parsePathString("M18.654 3.87a5.087 5.087 0 110 10.174L23.7 19.09c.64.641.187 1.737-.72 1.737H8.48a8.479 8.479 0 010-16.958h10.175zM8.479 7.26a5.087 5.087 0 100 10.176 5.087 5.087 0 000-10.175z").toPath() }
+
+private val elevenLabsLogo: Path by lazy { PathParser().parsePathString("M4.6035 0v24h4.9317V0zm9.8613 0v24h4.9317V0z").toPath() }
 
 private val appleLogo: Path by lazy { PathParser().parsePathString("M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701").toPath() }
 
@@ -184,6 +198,17 @@ private fun logo(mark: Path, side: Float, share: Float): Path {
         translate(-12f, -12f)
     })
     return placed
+}
+
+private val macMini: Path by lazy { PathParser().parsePathString("M4 16H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-1M4 16l1.724 3.447a1 1 0 0 0 .894.553h10.764a1 1 0 0 0 .894-.553L20 16M4 16h16M6 10v2m4-2v2m8-1h.01").toPath() }
+
+private val macStudio: Path by lazy { PathParser().parsePathString("M4 17H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-1M4 17l1.724 3.447a1 1 0 0 0 .894.553h10.764a1 1 0 0 0 .894-.553L20 17M4 17h16M6 11v2m4-2v2m4 0h2").toPath() }
+
+/** An SVG's path in a square of 24 stroked as Lucide's icons are: 2 wide with round ends and corners. */
+private fun DrawScope.stroked(path: Path, side: Float, color: Color) {
+    scale(side / 24, side / 24, pivot = Offset.Zero) {
+        drawPath(path, color, style = Stroke(width = 2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
 }
 
 /**

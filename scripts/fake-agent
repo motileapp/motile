@@ -29,10 +29,15 @@ reply made up on the spot instead:
   one that takes several, and says what it was told.
 - "plan the hello": a turn that presents a plan and, once that is approved, carries it out.
 - "show the screenshot": a turn that writes `screenshot.png` in its folder, reads it, and shows it in the reply.
+- "send the screenshot along the way": a turn that writes `screenshot.png`, sends it to the user
+  with `send_to_user`, runs the tests and ends with a short reply.
 - "show the logo": a turn that writes `logo.svg` in its folder and shows it in the reply.
 - "show the icons": a turn that writes three 24-point SVG icons drawn in `currentColor`, a black
   one and a white one, and shows them in the reply, on lines of their own.
 - "send the report": a turn that writes `signups.csv` in its folder and sends it in the reply.
+- "resolve the package": a turn whose `swift package resolve` sets off a keychain dialog on the
+  stand-in screen (`dialog` in MOTILE_SCREEN_STAND_IN) and waits until a click on it closes it. Its
+  reply says whether it was told of the dialog while it waited.
 - "use the calculator": a turn that works out 12 × 7 in Calculator through the computer use
   driver's tools, the second of which shows a screenshot.
 - "show the recording": a turn that writes `recording.mp4`, which isn't really a video, and its
@@ -50,6 +55,10 @@ reply made up on the spot instead:
 - "ask a background agent": a turn that starts an agent in the background and ends while it works,
   a step every FAKE_AGENT_CHILD_STEP seconds. Once it reports, the agent wakes by itself and says
   what it found.
+- "leave an agent working": a turn that starts an agent in the background and ends, while the agent
+  works until the process is stopped.
+- "go on with the agent": a turn in a process of its own that sends that agent a message, which
+  starts it again under the message's call, as Claude Code does, and waits for it to report.
 - "run the workflow": a turn that runs a workflow of two phases and waits for it. Its agents start
   and finish a step every FAKE_AGENT_STEP seconds, and the last one fails.
 - "workflow hits the limit": an exhausted workflow retries until stopped, while a healthy sibling finishes.
@@ -88,7 +97,9 @@ reply made up on the spot instead:
 - "show a broken ui": a reply with a program that has an unknown component and a missing required
   prop. Told of its errors, it replies with a patch that fixes them.
 - A side chat's first turn (Claude Code) reads its main thread with `read_thread` and answers about it;
-  a message that points at a side chat reads that side chat and says what it will do.
+  a message that links to a thread, a side chat or any other, reads it and says what it will do.
+- "link a thread": lists the threads with `list_threads` and answers with the link of the first
+  other one, which the clients show as its chip (Claude Code).
 - "look over": a turn that reads greet.py and runs the tests, a step every FAKE_AGENT_CHILD_STEP
   seconds, and says what it would change. Codex does the same.
 
@@ -118,16 +129,16 @@ FAKE_AGENT_SESSIONS_FILE every new session gets an id of its own, kept in that f
 to resume that isn't there is refused, as Claude Code and Codex refuse one. A session forked from
 another (`--fork-session`, `thread/fork`) gets an id of its own. Claude Code takes the MCP
 servers it is given while it runs (`mcp_set_servers`), unless FAKE_AGENT_REFUSES_MCP is set, and
-records them as it records a changed setting. Codex takes what a
-thread said before as messages (`thread/inject_items`), unless FAKE_AGENT_NO_INJECT is set, and
-refuses a method it doesn't know.
+records them as it records a changed setting. Codex takes what a thread said before as messages
+(`thread/inject_items`), and refuses a method it doesn't know.
 
 Asked for a thread title (`--json-schema` for Claude Code, `--output-last-message` for Codex) it
 answers with FAKE_AGENT_TITLE, and asked the same way for a commit message, a pull request's text
 or a branch's name it writes one. FAKE_AGENT_ARGUMENTS_FILE records how it was called, one JSON array
 per call (for Codex, once it is asked for a thread), and what it was told while it ran, one JSON object each: the settings Claude Code was
 told to change, and the threads and turns Codex was asked for. FAKE_AGENT_PROMPTS_FILE records
-every prompt Claude Code reads, one JSON string each.
+every prompt Claude Code reads, one JSON string each. FAKE_AGENT_ENDS_FILE gets how each Claude
+Code whose input closes was called, one JSON array each, as it exits.
 
 Called as `login --device-auth` it signs Codex in as `codex login --device-auth` does: it prints the
 page and the one-time code to enter there, and signs in FAKE_AGENT_DEVICE_WAIT seconds later as the
@@ -412,6 +423,9 @@ def read_stdin():
         if message["type"] == "control_request":
             record(message["request"])
             answer_control(message)
+    if os.environ.get("FAKE_AGENT_ENDS_FILE"):
+        with open(os.environ["FAKE_AGENT_ENDS_FILE"], "a") as ends:
+            ends.write(json.dumps(sys.argv[1:]) + "\n")
     prompts.put(None)
     answers.put(None)
 
@@ -616,6 +630,8 @@ def title_answer():
         title = "Look Over greet.py"
     if "show the screenshot" in message:
         title = "Screenshot of the Landing Page"
+    if "send the screenshot along the way" in message:
+        title = "Screenshot Along the Way"
     if "show the logo" in message:
         title = "The New Logo"
     if "show the icons" in message:
@@ -654,6 +670,8 @@ def title_answer():
         title = "Read and Test greet.py"
     if "why does greet" in message:
         title = "Why Greet Joins Strings"
+    if "resolve the package" in message:
+        title = "Resolve the Package"
     return {"title": os.environ.get("FAKE_AGENT_TITLE", title), "needsRefinement": "fix this" in message}
 
 
@@ -751,10 +769,10 @@ class Turn:
         self.told += take_waiting()
         return allowed
 
-    def start_agent(self, description, kind, prompt):
+    def start_agent(self, description, kind, prompt, tool_id=None):
         """Starts an agent with the Agent tool, and answers with the call that started it."""
         message_id = self._start()
-        tool_id = f"toolu_{PROCESS}{self.messages:04d}"
+        tool_id = tool_id or f"toolu_{PROCESS}{self.messages:04d}"
         block = {"type": "tool_use", "id": tool_id, "name": "Agent", "input": {}}
         emit({"type": "stream_event", "event": {"type": "content_block_start", "index": 0, "content_block": block}})
         block = dict(block, input={"description": description, "prompt": prompt, "subagent_type": kind})
@@ -965,6 +983,8 @@ def watch_the_deploy():
         turn.text(f"Still rolling out; 2 of 3 services are up. You said: {said}")
         turn.done()
 
+    emit({"type": "system", "subtype": "task_notification", "task_id": "b1", "status": "completed",
+          "summary": 'Monitor "deploy status" stream ended'})
     background([])
     turn = Turn(session_id)
     turn.text("The deploy finished: all 3 services are healthy.")
@@ -1022,12 +1042,24 @@ def answer_on_the_side():
     turn.done()
 
 
-def read_the_side_chat():
-    """A message that points at a side chat: reads it and goes on with what it says."""
-    side_chat = re.search(r'read_thread \{"thread_id":"([^"]+)"', prompt_now[0]).group(1)
+def read_the_linked_thread():
+    """A message that links to a thread: reads it as it was told to and goes on with what it says."""
+    told = re.search(r'points you at the thread "(.*?)"\. Read it with read_thread (\{.*?\}) as far', prompt_now[0])
     turn = Turn("00000000-0000-4000-8000-00000051dec5")
-    call_motile(turn, "read_thread", {"thread_id": side_chat, "view": "activity"})
-    turn.text("I read the side chat. I'll switch `greet` to an f-string and add a test for an empty name.")
+    call_motile(turn, "read_thread", json.loads(told.group(2)))
+    turn.text(f"I read “{told.group(1)}”. I'll switch `greet` to an f-string and add a test for an empty name.")
+    turn.done()
+
+
+def link_a_thread():
+    """Finds another thread with list_threads and answers with its link, which shows as its chip."""
+    turn = Turn("00000000-0000-4000-8000-0000011c4ead")
+    listed = call_motile(turn, "list_threads", {"limit": 5})
+    others = [thread for thread in listed.get("threads", []) if thread["status"] != "running"]
+    if not others:
+        turn.text("There is no other thread to link to.")
+        return turn.done()
+    turn.text(f"The closest one is {others[0]['link']}. It already touched `greet.py`, so start from there.")
     turn.done()
 
 
@@ -1293,6 +1325,51 @@ def ask_a_background_agent():
     turn.done()
 
 
+# The agent "leave an agent working" starts, which "go on with the agent" brings back in a process of
+# its own, as Claude Code knows it from the session.
+LEFT_AGENT = "toolu_leftagent0001"
+
+
+def leave_an_agent_working():
+    """Starts an agent in the background that works until the process is stopped."""
+    session_id = "00000000-0000-4000-8000-0000000a9e47"
+    turn = Turn(session_id)
+    reader = turn.start_agent("Read greet.py", "Explore", "Read greet.py and say what it does.", LEFT_AGENT)
+    launched = {"type": "tool_result", "tool_use_id": reader, "is_error": False,
+                "content": f"Async agent launched successfully.\nagentId: task_{reader} (internal ID - do not mention to user.)"}
+    emit({"type": "user", "message": {"content": [launched]}})
+    emit({"type": "system", "subtype": "background_tasks_changed",
+          "tasks": [{"task_id": f"task_{reader}", "task_type": "local_agent", "description": "Read greet.py"}]})
+    turn.text("An agent is reading greet.py in the background.")
+    turn.done()
+    turn.agent_tool(reader, 1, "Read", {"file_path": "/srv/api/greet.py"}, "1\tdef greet(name):\n", "Reading greet.py")
+
+
+def go_on_with_the_agent():
+    """Sends the agent another process started a message with SendMessage, which starts it again
+    under this call, while what it does stays under the call that started it."""
+    turn = Turn("00000000-0000-4000-8000-0000000a9e47")
+    message_id = turn._start()
+    send = f"toolu_{PROCESS}{Turn.messages:04d}"
+    block = {"type": "tool_use", "id": send, "name": "SendMessage",
+             "input": {"to": f"task_{LEFT_AGENT}", "message": "Go on reading greet.py."}}
+    emit({"type": "assistant", "message": {"id": message_id, "content": [block]}})
+    emit({"type": "system", "subtype": "task_started", "task_id": f"task_{LEFT_AGENT}", "tool_use_id": send,
+          "description": "Read greet.py", "subagent_type": "Explore", "task_type": "local_agent"})
+    sent = {"type": "tool_result", "tool_use_id": send, "content": "The agent was resumed.", "is_error": False}
+    emit({"type": "user", "message": {"content": [sent]}})
+    code = "1\tdef greet(name):\n2\t    return \"Hello, \" + name + \"!\"\n"
+    turn.agent_tool(LEFT_AGENT, 2, "Read", {"file_path": "/srv/api/greet.py"}, code, "Reading greet.py")
+    report = "`greet.py` defines `greet(name)`, which returns a greeting."
+    Turn.messages += 1
+    message = {"id": f"msg_{PROCESS}{Turn.messages:04d}", "content": [{"type": "text", "text": report}]}
+    emit({"type": "assistant", "parent_tool_use_id": LEFT_AGENT, "message": message})
+    emit({"type": "system", "subtype": "task_notification", "task_id": f"task_{LEFT_AGENT}", "tool_use_id": send,
+          "status": "completed", "summary": report, "usage": turn._usage(2)})
+    turn.text(f"The agent went on: {report}")
+    turn.done()
+
+
 def run_the_workflow():
     turn = Turn("00000000-0000-4000-8000-00000000f10e")
     turn.tool("Workflow", {"name": "review"}, "Workflow launched in background. Task ID: w1")
@@ -1528,6 +1605,19 @@ def show_screenshot():
     turn.done()
 
 
+def send_the_screenshot_along_the_way():
+    turn = Turn("00000000-0000-4000-8000-0000000005c8")
+    path = os.path.join(os.getcwd(), "screenshot.png")
+    with open(path, "wb") as f:
+        f.write(png(960, 600))
+    command = "npx playwright screenshot http://localhost:3000 screenshot.png"
+    turn.tool("Bash", {"command": command, "description": "Take a screenshot"}, "Saved screenshot.png", seconds=0.1)
+    call_motile(turn, "send_to_user", {"message": f"The landing page as it looks now:\n\n![The landing page]({path})"})
+    turn.tool("Bash", {"command": "npm test", "description": "Run the tests"}, "12 passed", seconds=0.1)
+    turn.text("The tests pass too.")
+    turn.done()
+
+
 LOGO = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 160">
   <defs><linearGradient id="dusk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a3d"/><stop offset="1" stop-color="#e0335a"/></linearGradient></defs>
   <rect x="8" y="8" width="144" height="144" rx="32" fill="url(#dusk)"/>
@@ -1710,6 +1800,36 @@ GREET_BY_NAME = 'def greet(name):\n    return f"Hello, {name}!"\n\n\nprint(greet
 GREETING_NOTES = "# Greeting\n\n`greet(name)` returns the greeting for `name`.\n"
 
 
+KEYCHAIN_DIALOG = (
+    'swift-package wants to use your confidential information stored in "github.com" in your keychain. '
+    'To allow this, enter the "login" keychain password.'
+)
+
+
+def resolve_the_package():
+    turn = Turn("00000000-0000-4000-8000-0000000d1a10")
+    folder = os.environ.get("MOTILE_SCREEN_STAND_IN")
+    dialog = os.path.join(folder, "dialog") if folder else None
+
+    def resolve(_):
+        if dialog:
+            with open(dialog, "w") as f:
+                f.write(KEYCHAIN_DIALOG)
+            deadline = time.monotonic() + 600
+            while os.path.exists(dialog) and time.monotonic() < deadline:
+                time.sleep(0.1)
+        return "Fetching https://github.com/apple/swift-argument-parser\nResolved 3 packages"
+
+    command = {"command": "swift package resolve", "description": "Resolve the package's dependencies"}
+    turn.tool("Bash", command, resolve, seconds=0.1)
+    told = any("opened on this server's screen" in said for said in turn.told)
+    if told:
+        turn.text("The keychain dialog `swift package resolve` set off was answered, so it went on: the package's 3 dependencies are resolved.")
+    else:
+        turn.text("The package's 3 dependencies are resolved.")
+    turn.done()
+
+
 def greet_by_name():
     turn = Turn("00000000-0000-4000-8000-00000000c0de")
     greet = os.path.join(os.getcwd(), "greet.py")
@@ -1795,10 +1915,7 @@ class Codex:
                 emit({"id": message["id"], "result": {"thread": thread, "model": params.get("model") or "gpt-fake"}})
             if method == "thread/inject_items":
                 record({method: params})
-                if os.environ.get("FAKE_AGENT_NO_INJECT"):
-                    emit({"id": message["id"], "error": {"code": -32601, "message": "unknown method"}})
-                else:
-                    emit({"id": message["id"], "result": {}})
+                emit({"id": message["id"], "result": {}})
             if method is not None and "id" in message and method not in self.METHODS:
                 emit({"id": message["id"], "error": {"code": -32601, "message": f"unknown method {method}"}})
             if method == "turn/start":
@@ -2292,6 +2409,7 @@ SCRIPTED = {
     "ask with a form": ask_with_a_form,
     "show a broken ui": show_a_broken_ui,
     "can't draw all of what you showed": fix_the_ui,
+    "link a thread": link_a_thread,
     "ask another account": ask_another_account,
     "ask another server": ask_another_server,
     "list the other server's projects": list_the_other_servers_projects,
@@ -2316,14 +2434,18 @@ SCRIPTED = {
     "ask a few questions": ask_a_few_questions,
     "change the settings": change_the_settings,
     "show the screenshot": show_screenshot,
+    "send the screenshot along the way": send_the_screenshot_along_the_way,
     "show the logo": show_the_logo,
     "show the icons": show_the_icons,
     "send the report": send_the_report,
     "use the calculator": use_the_calculator,
     "show the recording": show_the_recording,
     "greet by name": greet_by_name,
+    "resolve the package": resolve_the_package,
     "ask two agents": ask_two_agents,
     "ask a background agent": ask_a_background_agent,
+    "leave an agent working": leave_an_agent_working,
+    "go on with the agent": go_on_with_the_agent,
     "run the workflow": run_the_workflow,
     "workflow hits the limit": workflow_hits_the_limit,
     "run greet.py": run_greet,
@@ -2403,8 +2525,8 @@ def answer(prompt):
     scripted = next((turn for words, turn in SCRIPTED.items() if words in said), replay_fixture)
     if "side chat beside the main thread" in prompt:
         scripted = answer_on_the_side
-    if "points you at their side chat" in said:
-        scripted = read_the_side_chat
+    if "points you at the thread" in said:
+        scripted = read_the_linked_thread
     try:
         scripted()
     except Preempted as preempted:

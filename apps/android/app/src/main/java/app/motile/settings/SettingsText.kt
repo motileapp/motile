@@ -3,10 +3,14 @@ package app.motile.settings
 import android.text.format.Formatter
 import app.motile.core.AgentAccount
 import app.motile.core.AppStore
+import app.motile.core.ModelInfo
 import app.motile.core.Server
 import app.motile.core.ServerSync
 import app.motile.core.Time
+import app.motile.core.WriterPick
+import app.motile.core.WriterPurpose
 import app.motile.platform.Platform
+import app.motile.thread.effortLabel
 
 // What the settings say of a server, an account and the images kept here.
 
@@ -27,6 +31,10 @@ val Server.stateLabel: String
         Server.State.ClientOutdated -> "Update the app to connect"
         Server.State.ServerOutdated -> "Update it to connect"
     }
+
+/** What a server out of reach is called: "Off" when it is sometimes on. */
+val Server.offlineWord: String
+    get() = if (state == Server.State.Off) "Off" else "Offline"
 
 /** "Off", and when the client last had it, once that is a while ago. */
 val Server.offLabel: String
@@ -74,8 +82,37 @@ val Server.accountsUnavailable: String?
         return null
     }
 
-val Server.textModelName: String
-    get() = models.firstOrNull { it.id == textModel }?.name ?: "Automatic"
+fun Server.writer(purpose: WriterPurpose): WriterPick = if (purpose == WriterPurpose.Text) textWriter else dictationWriter
+
+fun Server.writerModel(purpose: WriterPurpose): ModelInfo? = models.firstOrNull { it.id == writer(purpose).model }
+
+fun Server.writerModelName(purpose: WriterPurpose): String = writerModel(purpose)?.name ?: "Automatic"
+
+/** The efforts the picked model writes at, "" for automatic first. Only automatic without a picked model, as the server's pick decides what it runs at. */
+fun Server.writerEfforts(purpose: WriterPurpose): List<String> = listOf("") + (writerModel(purpose)?.writerEfforts ?: emptyList())
+
+fun Server.writerEffort(purpose: WriterPurpose): String = writer(purpose).effort ?: ""
+
+/** "Claude Opus 5.5 · High", or "Automatic". */
+fun Server.writerSummary(purpose: WriterPurpose): String {
+    val effort = writerEffort(purpose)
+    if (effort.isEmpty()) return writerModelName(purpose)
+    return "${writerModelName(purpose)} · ${writerEffortLabel(effort)}"
+}
+
+fun writerEffortLabel(effort: String): String = if (effort.isEmpty()) "Automatic" else effortLabel(effort)
+
+val WriterPurpose.title: String
+    get() = when (this) {
+        WriterPurpose.Text -> "Model"
+        WriterPurpose.Dictation -> "Dictation cleanup"
+    }
+
+val WriterPurpose.caption: String
+    get() = when (this) {
+        WriterPurpose.Text -> "The model that writes thread titles, branch names, commit messages and pull requests"
+        WriterPurpose.Dictation -> "The model that cleans up what you dictate"
+    }
 
 /** "Claude Code · Work". The Gateway account has no name of its own to show: the gateway's symbol after its agent's says it. */
 val AgentAccount.settingsTitle: String

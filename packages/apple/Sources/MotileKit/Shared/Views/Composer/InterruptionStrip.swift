@@ -36,7 +36,7 @@ struct InterruptionStrip: View {
                 let resets = thread.flatMap(limitResets)
                 action(now: now, last: resets == nil)
                 if let thread, let resets {
-                    ResetMenu(resets: resets, variant: .ghost, margin: ComposerStrip.margin, thread: thread, up: true)
+                    ResetMenu(resets: resets, variant: .ghost, margin: ComposerStrip.ghostMargin, thread: thread, up: true)
                 }
             }
         }
@@ -65,6 +65,6 @@ struct InterruptionStrip: View {
     }
 
     private func button(_ title: String, last: Bool, help: String, action: @escaping () -> Void) -> some View {
-        ActionButton(title, help: help, variant: .ghost, margin: last ? ComposerStrip.margin : ComposerStrip.middleMargin, action: action)
+        ActionButton(title, help: help, variant: .ghost, margin: last ? ComposerStrip.ghostMargin : ComposerStrip.ghostMiddleMargin, action: action)
     }
 }

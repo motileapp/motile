@@ -1,4 +1,5 @@
 #if os(macOS)
+import MotileShared
 import AppKit
 import QuartzCore
 import UniformTypeIdentifiers
@@ -565,6 +566,7 @@ class PointerTextView: NSTextView, CursorOwner {
         guard isSelectable || isEditable else { return .arrow }
         guard let index = characterIndex(under: point), let storage = textStorage else { return .iBeam }
         if let cursor = storage.attribute(.cursor, at: index, effectiveRange: nil) as? NSCursor { return cursor }
+        guard storage.attribute(.motileThread, at: index, effectiveRange: nil) == nil else { return .arrow }
         guard storage.attribute(.link, at: index, effectiveRange: nil) != nil else { return .iBeam }
         return linkTextAttributes?[.cursor] as? NSCursor ?? .pointingHand
     }
@@ -587,7 +589,7 @@ class PointerTextView: NSTextView, CursorOwner {
     }
 
     /// The character drawn under the point, if any.
-    private func characterIndex(under point: CGPoint) -> Int? {
+    func characterIndex(under point: CGPoint) -> Int? {
         guard let layoutManager, let textContainer else { return nil }
         let origin = textContainerOrigin
         let inContainer = CGPoint(x: point.x - origin.x, y: point.y - origin.y)
@@ -603,6 +605,8 @@ class PointerTextView: NSTextView, CursorOwner {
 final class RowTextView: PointerTextView {
     /// Called when the user starts selecting here, so other rows can let go of their selection.
     var onSelect: (() -> Void)?
+    /// Opens the thread a chip links to.
+    var onThreadLink: ((ThreadLink) -> Void)?
     /// In a program, its text is selected with the rest of the program's: its clicks go on to the program's row.
     var inProgram = false
     private var shownSelection: NSRange?
@@ -623,7 +627,7 @@ final class RowTextView: PointerTextView {
         view.usesFontPanel = false
         view.usesFindBar = false
         view.isRichText = true
-        view.linkTextAttributes = [.foregroundColor: Theme.primary, .cursor: NSCursor.pointingHand]
+        view.linkTextAttributes = [.cursor: NSCursor.pointingHand]
         if !wraps { system.unwrap() }
         return view
     }
@@ -687,6 +691,52 @@ final class RowTextView: PointerTextView {
         }
         onSelect?()
         super.mouseDown(with: event)
+    }
+
+    /// Tells it where the pointer goes over it, for its threads' chips to light up.
+    private lazy var pointerArea = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if !trackingAreas.contains(pointerArea) { addTrackingArea(pointerArea) }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        light(at: convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        light(at: nil)
+    }
+
+    /// Lights the thread's chip under the point, and puts out the one lit before.
+    private func light(at point: CGPoint?) {
+        guard let manager = layoutManager as? DecoratingLayoutManager, let storage = textStorage else { return }
+        var chip = NSRange()
+        let index = point.flatMap(characterIndex(under:))
+        let all = NSRange(location: 0, length: storage.length)
+        let over = index.flatMap { storage.attribute(.motileThread, at: $0, longestEffectiveRange: &chip, in: all) } != nil ? chip : nil
+        guard over != manager.litChip else { return }
+        manager.litChip = over
+        needsDisplay = true
+    }
+
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        guard let url = link as? URL, let thread = ThreadLink(url: url), let onThreadLink else {
+            return super.clicked(onLink: link, at: charIndex)
+        }
+        onThreadLink(thread)
+    }
+
+    /// Has each thread's chip say what `summary` says of the thread while the pointer rests on it.
+    func describeThreads(_ summary: (ThreadLink) -> String?) {
+        let storage = system.storage
+        storage.enumerateAttribute(.motileThread, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let url = (value as? String).flatMap(URL.init(string:)), let link = ThreadLink(url: url) else { return }
+            storage.addAttribute(.toolTip, value: summary(link) ?? "This thread isn't on any of your servers.", range: range)
+        }
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {

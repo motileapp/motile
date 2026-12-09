@@ -104,8 +104,60 @@ pub struct Thread {
     /// The ids of the thread's terminals the server keeps, in the order they were opened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terminals: Vec<String>,
+    /// The system dialogs open on the server's screen that appeared while the agent ran commands,
+    /// which may be what it waits on, until they close.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialogs: Vec<Dialog>,
     /// The transcript's revision; a client whose copy is older has catching up to do.
     pub rev: u64,
+}
+
+/// A system dialog on the server's screen, such as the keychain asking for a password.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Dialog {
+    pub id: String,
+    pub kind: DialogKind,
+    /// What it says, when it could be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// Where it is on the screen, in fractions of the screen's width and height.
+    pub area: Area,
+    pub at: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct Area {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum DialogKind {
+    /// The keychain or the system asks for a password.
+    Password,
+    /// Touch ID or the password, for an app.
+    TouchId,
+    /// A permission to grant, such as Accessibility.
+    Permission,
+    /// Any other alert of the system's, such as an app it won't open.
+    Alert,
+    #[serde(other)]
+    Other,
+}
+
+impl DialogKind {
+    /// "Password dialog", as the strip and the notification name it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Password => "Password dialog",
+            Self::TouchId => "Touch ID dialog",
+            Self::Permission => "Permission dialog",
+            Self::Alert | Self::Other => "System dialog",
+        }
+    }
 }
 
 /// The thread whose agent started a thread, and the tool call it did it with.
@@ -170,6 +222,9 @@ pub enum Ask {
 pub const PLAN_TOOL: &str = "ExitPlanMode";
 /// The tool call the agents ask the user questions with.
 pub const QUESTION_TOOL: &str = "AskUserQuestion";
+/// The motile tool an agent shows the user a message with before its turn ends, as text it writes
+/// before a tool call may reach the user only as a summary.
+pub const SEND_TO_USER_TOOL: &str = "mcp__motile__send_to_user";
 
 /// What the server tells an agent to have it go on with what it was doing.
 pub const CONTINUE_PROMPT: &str = "Continue where you left off.";
@@ -188,7 +243,8 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// before would drop as it caches them, so that clients read their threads again. 1: who took each
 /// action. 2: compactions. 3: what each agent spent. 4: the account an error has to sign in. 5: the
 /// side chats a message points at. 6: the server of an agent that acts from or runs on another one.
-pub const ITEMS_FORMAT: u32 = 6;
+/// 7: a dialog the server told the agent of.
+pub const ITEMS_FORMAT: u32 = 7;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -416,6 +472,10 @@ pub enum ServerReason {
     Limit,
     /// It told the agent that the thread's pull request changed.
     PullRequest,
+    /// It told the agent that a system dialog opened on the server's screen.
+    Dialog,
+    /// The thread moved here at its agent's ask, and it told the agent to go on.
+    Moved,
     /// Kept before reasons were, or by a newer server.
     #[default]
     #[serde(other)]
@@ -479,6 +539,17 @@ pub struct ToolCall {
     /// `Request::ToolCall` fetches it whole.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cut: bool,
+}
+
+impl ToolCall {
+    /// The message the call shows the user, unless it is no `SEND_TO_USER_TOOL` call or failed.
+    pub fn sent_to_user(&self) -> Option<String> {
+        if self.name != SEND_TO_USER_TOOL || self.status == ToolStatus::Failed {
+            return None;
+        }
+        let input: Value = serde_json::from_str(&self.input).ok()?;
+        input["message"].as_str().map(str::to_string)
+    }
 }
 
 /// An agent the thread's agent started with a tool call, and how far it is. It can go on after
@@ -686,6 +757,9 @@ pub struct ThreadChange {
     /// the conversation so far.
     #[serde(default)]
     pub agent_account: Option<String>,
+    /// Drops a dialog the user says isn't the thread's: it stops showing and waiting on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dismissed_dialog: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -693,6 +767,11 @@ pub struct ThreadChange {
 pub enum Request {
     /// Server details, the threads and the projects, then every change to them.
     Subscribe,
+    /// `Subscribe`, with only the threads that changed since the `Welcome` that gave `cursor`
+    /// when the server can tell which, and every thread otherwise.
+    SubscribeAfter {
+        cursor: String,
+    },
     /// The transcript items changed after revision `since`, then every change as it happens.
     /// Without a copy (`since` 0, or a reset) only the last turns come, and `Opened` says where
     /// they start.
@@ -738,6 +817,67 @@ pub enum Request {
     /// What the server's machine is doing. `Stats` answers with the samples it keeps, then again
     /// with each new one, until the client stops listening.
     WatchStats,
+    /// What the server has for dictation: `VoiceModels` and `VoiceProviders` answer now and again
+    /// whenever they change, until the client stops listening.
+    WatchVoice,
+    /// Changes one of the server's voice models. `Ok` answers.
+    VoiceModel {
+        action: crate::voice::ModelAction,
+        model: String,
+    },
+    /// Selects a Whisper file already on the server's machine. `Ok` answers.
+    VoiceUseExisting {
+        path: String,
+    },
+    /// Frees the memory the selected model takes. `Ok` answers.
+    VoiceUnload,
+    /// How the server runs its models; `None` leaves a setting as it is. `Ok` answers.
+    VoiceModelSettings {
+        #[serde(default)]
+        device: Option<crate::voice::Device>,
+        #[serde(default)]
+        idle_unload_secs: Option<u64>,
+        #[serde(default)]
+        streaming: Option<bool>,
+    },
+    /// Keeps a cloud provider's key or model on the server; `None` leaves it, an empty key removes
+    /// it. `Ok` answers.
+    VoiceProviderSet {
+        provider: crate::voice::Provider,
+        #[serde(default)]
+        key: Option<String>,
+        #[serde(default)]
+        model: Option<String>,
+    },
+    /// A dictation: the client sends `voice::VoiceInput`s on the stream, the server answers
+    /// `VoiceText` while it writes out what it has and `VoiceDone` once it is finished. The
+    /// recording is never kept.
+    Voice {
+        engine: crate::voice::VoiceEngine,
+        /// A BCP 47 code; `None` finds out.
+        #[serde(default)]
+        language: Option<String>,
+        #[serde(default)]
+        translate: bool,
+        /// Words the engine should expect.
+        #[serde(default)]
+        prompt: Option<String>,
+    },
+    /// Has the server's writer fix a dictation's punctuation, numbers and self-corrections, with
+    /// the draft it goes into. `VoiceCleaned` answers.
+    VoiceCleanup {
+        text: String,
+        #[serde(default)]
+        draft: Option<String>,
+        /// What the speaker says to take back what came just before.
+        #[serde(default)]
+        cue: Option<String>,
+    },
+    /// Replaces the project's dictionary. `Ok` answers, and the projects are announced again.
+    SetVoiceWords {
+        project_id: String,
+        words: Vec<crate::voice::VoiceWord>,
+    },
     /// What the user would want to hear of the server's threads: `Alert` answers with each, as it
     /// happens, until the client stops listening.
     WatchAlerts,
@@ -1176,6 +1316,13 @@ pub enum Request {
     SetTextModel {
         model: Option<String>,
     },
+    /// Picks the model and effort a writer of this server runs, each `None` for the server to
+    /// pick. The effort is one the model offers.
+    SetWriter {
+        purpose: WriterPurpose,
+        model: Option<String>,
+        effort: Option<String>,
+    },
     /// How this server's writer is told to name the branches it makes. `None` goes back to the
     /// server's own instructions.
     SetBranchInstructions {
@@ -1253,6 +1400,10 @@ pub enum Request {
     /// `Ok` answers.
     SetServerMap {
         map: ServerMap,
+    },
+    /// Keeps each of the preferences that is newer than its own. `Ok` answers.
+    SetPreferences {
+        preferences: Preferences,
     },
     /// Asks the auth server again which devices and links the account has, as one just changed.
     /// `Ok` answers once it has.
@@ -1399,6 +1550,12 @@ pub enum Request {
         origin: String,
         thread_id: String,
     },
+    /// Deletes a removed server's thread and the agents it started from this server's copy, for
+    /// good: the deletion goes into this server's own log, so every copy drops it. `Ok` answers.
+    DeleteCopy {
+        origin: String,
+        thread_id: String,
+    },
 }
 
 /// Which page of a thread `History` asks for. `stop` is the item the page goes no further than,
@@ -1494,6 +1651,15 @@ pub struct ChangeSet {
     pub actions: Vec<Logged<ActionRecord>>,
     #[serde(default)]
     pub engaged: Vec<Logged<EngagedRecord>>,
+    #[serde(default)]
+    pub copy_deletions: Vec<Logged<CopyDeletion>>,
+}
+
+/// A removed server's thread the user deleted, which no copy keeps or brings back.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct CopyDeletion {
+    pub origin: String,
+    pub thread_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -1891,6 +2057,9 @@ pub struct Project {
     #[serde(default)]
     pub origin: Option<String>,
     pub created_at: f64,
+    /// The project's dictionary, which every device dictating in it uses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voice_words: Vec<crate::voice::VoiceWord>,
 }
 
 /// A git worktree of a project, made for one thread, which has it as its `cwd`.
@@ -3164,6 +3333,9 @@ pub struct ServerInfo {
     /// The model that writes titles, commit messages and pull requests, when one was picked.
     #[serde(default)]
     pub text_model: Option<String>,
+    /// What its writers run. None from a server older than `SetWriter`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writers: Option<Writers>,
     #[serde(default)]
     pub branch_instructions: BranchInstructions,
     #[serde(default)]
@@ -3196,6 +3368,9 @@ pub struct ServerInfo {
     /// None from a server older than `LINKS_PROTOCOL`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_map: Option<ServerMap>,
+    /// None from a server that can't keep them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferences: Option<Preferences>,
     /// What this server's agents do now on each server it links to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub link_activity: Vec<LinkActivity>,
@@ -3209,6 +3384,35 @@ pub struct ServerInfo {
     /// seconds since 1970: a client dials such a server at once instead of waiting to.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub servers_back: BTreeMap<String, f64>,
+    /// It takes dictations: `WatchVoice` says what it has for them.
+    #[serde(default)]
+    pub voice: bool,
+}
+
+/// What a server's writer writes.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum WriterPurpose {
+    /// Thread titles, branch names, commit messages and pull requests.
+    Text,
+    /// The cleanup of a dictation.
+    Dictation,
+}
+
+/// The model and effort a writer runs, each `None` for the server to pick.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+pub struct WriterPick {
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+/// What a server's writers run.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug, Default)]
+pub struct Writers {
+    pub text: WriterPick,
+    pub dictation: WriterPick,
 }
 
 /// An update kept for a server until it is back.
@@ -3227,6 +3431,10 @@ pub struct Machine {
     pub cores: u32,
     /// In bytes.
     pub memory_total: u64,
+    /// The icon its kind of machine is shown with, one of `auth_api::SERVER_ICONS`. None from a
+    /// server older than this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 /// Where the account's servers sit on the links canvas, by key, in points from its middle. Each
@@ -3235,6 +3443,38 @@ pub struct Machine {
 pub struct ServerMap {
     pub positions: BTreeMap<String, [f64; 2]>,
     pub changed_at: f64,
+}
+
+/// The settings the user has alike on every device, by name. Every server keeps a copy, and the
+/// account's is the newest of each.
+pub type Preferences = BTreeMap<String, Preference>;
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Preference {
+    pub value: Value,
+    pub changed_at: f64,
+}
+
+impl Preference {
+    /// Set later, or at once with a greater value, so that of two set at once, as two devices'
+    /// first values are, the same one wins everywhere.
+    pub fn newer_than(&self, other: &Preference) -> bool {
+        self.changed_at > other.changed_at
+            || self.changed_at == other.changed_at && self.value.to_string().cmp(&other.value.to_string()).is_gt()
+    }
+}
+
+/// Takes each preference of `newer` that is newer than its copy in `kept`. Whether any was.
+pub fn keep_newer(kept: &mut Preferences, newer: &Preferences) -> bool {
+    let mut changed = false;
+    for (name, preference) in newer {
+        if kept.get(name).is_some_and(|own| !preference.newer_than(own)) {
+            continue;
+        }
+        kept.insert(name.clone(), preference.clone());
+        changed = true;
+    }
+    changed
 }
 
 /// What a server's agents do on another server, over their link.
@@ -3367,6 +3607,13 @@ pub enum Message {
         server: ServerInfo,
         threads: Vec<Thread>,
         projects: Vec<Project>,
+        /// What `SubscribeAfter` gives to hear only of the threads that change from here on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<String>,
+        /// Set when `threads` holds only the threads that changed since the cursor asked with,
+        /// and these were deleted meanwhile.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        removed: Option<Vec<String>>,
     },
     /// The server's details, whenever its update moves on.
     Server {
@@ -3405,6 +3652,15 @@ pub enum Message {
         id: String,
         text: String,
         rev: u64,
+    },
+    /// The assistant item's text is whole: what streamed is all of it.
+    TextDone {
+        id: String,
+        rev: u64,
+        /// The item, for the server to send whole to a client that doesn't speak `PACKED_ALPN`.
+        /// Never sent.
+        #[serde(skip)]
+        whole: Option<Box<Item>>,
     },
     Activity {
         activity: Activity,
@@ -3649,6 +3905,22 @@ pub enum Message {
     UiRoute {
         points: Vec<[f64; 2]>,
     },
+    VoiceModels {
+        models: crate::voice::VoiceModels,
+    },
+    VoiceProviders {
+        providers: Vec<crate::voice::VoiceProvider>,
+    },
+    /// All a dictation says so far.
+    VoiceText {
+        text: String,
+    },
+    VoiceDone {
+        text: String,
+    },
+    VoiceCleaned {
+        text: String,
+    },
     Error {
         message: String,
     },
@@ -3707,7 +3979,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (6, "74a0380e97f725f7".to_string()),
+            (7, "943dc95fcbe6cb9a".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

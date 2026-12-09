@@ -38,7 +38,7 @@ struct SkillMenuStrip: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(Array(menu.rows.enumerated()), id: \.element.id) { index, row in
-                        SkillMenuRow(row: row)
+                        SkillMenuRow(row: row, thread: row.link.flatMap(store.threadOfLink))
                             .button(.highlight(radius: Radius.md, lit: index == store.skillHighlight.index, inset: Self.rowInset)) {
                                 store.pickSkill(row)
                             }
@@ -87,13 +87,20 @@ private struct SkillMenuLoading: View {
 
 private struct SkillMenuRow: View {
     let row: SkillRow
+    /// The thread it is, whose project's icon it shows.
+    let thread: ThreadInfo?
+    @Environment(AppStore.self) private var store
 
     var body: some View {
         HStack(spacing: 8) {
-            // Motile's own commands and the side chats aren't skills, and say what they are.
-            let skill = row.source != "Motile" && row.sideChat == nil
-            Image(skill ? SkillChip.symbol : row.symbol, size: .md)
-                .foregroundStyle(skill ? Color.themeSkill : row.sideChat == nil ? Color.themePrimary : Color.themeForeground)
+            // Motile's own commands and the threads aren't skills, and say what they are.
+            let skill = row.source != "Motile" && row.link == nil
+            if let thread {
+                ProjectIcon(project: store.project(thread.projectID), size: .md)
+            } else {
+                Image(skill ? SkillChip.symbol : row.symbol, size: .md)
+                    .foregroundStyle(skill ? Color.themeSkill : Color.themeProcess)
+            }
             #if os(iOS)
             VStack(alignment: .leading, spacing: 2) {
                 label

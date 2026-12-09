@@ -24,6 +24,15 @@ cd ../..
 
 if [ "$WHAT" != host ]; then
     export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
+    export ANDROID_NDK_ROOT="$ANDROID_NDK_HOME"
+    # whisper-rs-sys links ggml-blas whenever it is built on a Mac, which Android has no use for.
+    if [ "$(uname)" = Darwin ]; then
+        blas="$(pwd)/target/android-no-blas"
+        mkdir -p "$blas"
+        printf '!<arch>\n' > "$blas/libggml-blas.a"
+        export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-L native=$blas"
+        export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-L native=$blas"
+    fi
     targets=()
     for abi in $ABIS; do targets+=(-t "$abi"); done
     cargo ndk "${targets[@]}" --platform 29 build --profile "$PROFILE" -p motile-android

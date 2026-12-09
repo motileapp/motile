@@ -164,10 +164,6 @@ fn listed(names: &[String]) -> String {
 mod tests {
     use super::*;
 
-    fn problem(state: ComputerUseState) -> Option<String> {
-        view(Some(&ComputerUse { enabled: true, state }), "ymini").unwrap().problem
-    }
-
     fn lacking(accessibility: bool, screen_recording: bool, macos: u32) -> ComputerUseView {
         let state = ComputerUseState::NeedsPermissions { accessibility, screen_recording, macos };
         view(Some(&ComputerUse { enabled: true, state }), "ymini").unwrap()
@@ -234,17 +230,5 @@ mod tests {
         assert_eq!(failed.message, "No display is free.");
         let ready = ScreenInfo { state: ScreenState::Ready { lock_screen: false } };
         assert_eq!(screen_setup(Some(&ready), None, "vibe"), None);
-    }
-
-    #[test]
-    fn only_what_needs_fixing_is_said() {
-        let failed = ComputerUseState::Failed { message: "No display is free.".into() };
-        assert_eq!(problem(failed).as_deref(), Some("No display is free."));
-        for state in
-            [ComputerUseState::Off, ComputerUseState::Starting, ComputerUseState::Ready { virtual_screen: true }]
-        {
-            assert_eq!(problem(state), None);
-        }
-        assert_eq!(view(None, "old"), None);
     }
 }

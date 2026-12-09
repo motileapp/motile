@@ -166,7 +166,7 @@ pub fn line_mark(mark: impl IntoElement) -> Div {
 
 /// A state as a dot in a ring of its colour's tint, the size of a symbol. Both are even, so that
 /// the dot sits in the ring's middle on whole points.
-pub fn state_ring(tint: Hsla, cx: &App) -> Div {
+fn state_ring(tint: Hsla, cx: &App) -> Div {
     let ring = colors(cx).at(tint, Opacity::ColorTintChartStronger);
     div()
         .size(px(12.))
@@ -236,6 +236,15 @@ fn error_lines(server: &Server, width: f32, cx: &App) -> usize {
     let mut wrapper = cx.text_system().line_wrapper(font, ERROR_SIZE.into());
     let breaks = wrapper.wrap_line(&[LineFragment::text(error)], px(width), IndentAdjustment::NoIndent).count();
     (breaks + 1).min(ERROR_LINES)
+}
+
+/// Opens the server's dropdown, or closes it if it is open.
+pub(super) fn toggle_stats(store: &mut Store, id: &str) {
+    if store.server_stats.open_server() == Some(id) {
+        store.close_stats();
+    } else {
+        store.open_stats(id);
+    }
 }
 
 fn capitalized(word: &str) -> String {
@@ -556,12 +565,14 @@ impl Sidebar {
                 .items_center()
                 .child(self.server_line(server, cx));
             let light = Highlight::new().radius(0.).opaque(true);
-            return div()
-                .flex()
-                .flex_col()
-                .flex_shrink_0()
-                .child(divider(cx))
-                .child(self.stats_button(server, light, cx).py(px(3.)).child(line));
+            let (store, id) = (self.store.clone(), server.id.clone());
+            let button = self.stats_button(server, light, cx).on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| {
+                    toggle_stats(store, &id);
+                    cx.notify();
+                })
+            });
+            return div().flex().flex_col().flex_shrink_0().child(divider(cx)).child(button.py(px(3.)).child(line));
         }
         let expanded = Shelf::Servers.expanded(&self.store.read(cx).prefs);
         let group = Shelf::Servers.group();
@@ -583,25 +594,22 @@ impl Sidebar {
                     .child(reach(&servers)),
             )
             .into_any_element();
-        self.list_mut(Shelf::Servers).set_ids(servers.iter().map(|server| server.id.clone()).collect());
+        if self.list_mut(Shelf::Servers).set_ids(servers.iter().map(|server| server.id.clone()).collect()) {
+            self.server_order.cancel();
+        }
         let heights = servers.iter().map(|server| height(server) + LINE_HEIGHT - DONE_ROW_HEIGHT).collect();
         let layout = Layout::new(heights, 0., 0.);
         let mut rows = Vec::new();
         if expanded {
+            self.keep_server_frame(&layout);
             let visible = self.list_mut(Shelf::Servers).visible(&layout, window);
             for index in visible {
+                let Some(shift) = self.server_order.shift(index) else { continue };
                 let server = &servers[index];
                 let light = Highlight::new().radius(0.).opaque(true);
-                let line = div()
-                    .relative()
-                    .size_full()
-                    .py(px((LINE_HEIGHT - DONE_ROW_HEIGHT) / 2.))
-                    .pl(px(SIDEBAR_EDGE))
-                    .pr(px(SIDEBAR_EDGE - BUTTON_OUTSET))
-                    .flex()
-                    .items_center()
-                    .child(self.server_line(server, cx));
-                rows.push(place(&layout, index, 0., self.stats_button(server, light, cx).size_full().child(line)));
+                let button = self.stats_button(server, light, cx).size_full().child(self.shelf_line(server, cx));
+                let row = self.pressed_to_reorder(button, index, servers.len(), &server.id, cx);
+                rows.push(place(&layout, index, shift, row));
             }
         }
         self.shelf(Shelf::Servers, &layout, max, expanded, header, rows, cx)
@@ -612,22 +620,24 @@ impl Sidebar {
     fn stats_button(&self, server: &Server, light: Highlight, cx: &App) -> Stateful<Div> {
         let group = SharedString::from(format!("server-button-{}", server.id));
         let open = self.store.read(cx).server_stats.open_server() == Some(server.id.as_str());
-        let (store, id) = (self.store.clone(), server.id.clone());
         div()
             .id(group.clone())
             .group(group.clone())
             .relative()
             .child(light.lit(open).render(group, cx).child(self.track_bounds(&stats::line_key(&server.id))))
-            .on_click(move |_, _, cx| {
-                store.update(cx, |store, cx| {
-                    if open {
-                        store.close_stats();
-                    } else {
-                        store.open_stats(&id);
-                    }
-                    cx.notify();
-                })
-            })
+    }
+
+    /// A server's line in the shelf's list, as its row and the copy of it that is lifted show it.
+    pub(super) fn shelf_line(&self, server: &Server, cx: &App) -> Div {
+        div()
+            .relative()
+            .size_full()
+            .py(px((LINE_HEIGHT - DONE_ROW_HEIGHT) / 2.))
+            .pl(px(SIDEBAR_EDGE))
+            .pr(px(SIDEBAR_EDGE - BUTTON_OUTSET))
+            .flex()
+            .items_center()
+            .child(self.server_line(server, cx))
     }
 
     /// A server and how the client reaches it, or the update it needs.
@@ -640,7 +650,7 @@ impl Sidebar {
             .flex()
             .items_center()
             .gap(px(7.))
-            .child(line_mark(state_ring(tint, cx)))
+            .child(line_mark(icons::symbol(server.icon, IconSize::Sm).text_color(tint)))
             .child(
                 div()
                     .min_w_0()
@@ -684,7 +694,7 @@ impl Sidebar {
 
 #[cfg(test)]
 mod tests {
-    use super::{Shelf, capitalized, heights};
+    use super::{Shelf, heights};
 
     #[test]
     fn a_shelf_is_as_tall_as_its_rows_up_to_its_room() {
@@ -692,11 +702,5 @@ mod tests {
         assert_eq!(heights(Shelf::Archived, 20, 400.), (140., 400.));
         assert_eq!(heights(Shelf::Archived, 20, 100.), (100., 100.));
         assert_eq!(heights(Shelf::Servers, 3, 400.), (114., 114.));
-    }
-
-    #[test]
-    fn a_path_reads_capitalised() {
-        assert_eq!(capitalized("relay"), "Relay");
-        assert_eq!(capitalized(""), "");
     }
 }

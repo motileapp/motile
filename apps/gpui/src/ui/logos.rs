@@ -73,11 +73,11 @@ pub fn project_icon(project: Option<&Project>, size: IconSize, cx: &App) -> AnyE
         let symbol = project.map_or("folder", Project::symbol);
         return icons::symbol(symbol, size).text_color(colors(cx).muted_foreground).into_any_element();
     };
-    icon_file(path, size, cx)
+    icon_file(path, size, "folder", cx)
 }
 
-/// A project's icon from its file.
-pub fn icon_file(path: impl Into<std::path::PathBuf>, size: IconSize, cx: &App) -> AnyElement {
+/// A project's icon from its file, with the `standin` symbol while it is read.
+pub fn icon_file(path: impl Into<std::path::PathBuf>, size: IconSize, standin: &'static str, cx: &App) -> AnyElement {
     let folder = colors(cx).muted_foreground;
     let side = size.side();
     let file = path.into();
@@ -85,15 +85,20 @@ pub fn icon_file(path: impl Into<std::path::PathBuf>, size: IconSize, cx: &App) 
     let source = ImageSource::Custom(std::sync::Arc::new(move |window, cx| {
         window.use_asset::<FilledIcon>(&filled, cx).map(|filled| filled.map_err(ImageCacheError::Asset))
     }));
-    // The folder stands in while the icon is read, as the Mac app's does; a picture it can't
-    // trim is drawn as it is.
+    // A symbol stands in while the icon is read, as the Mac app's does; a picture it can't trim
+    // is drawn as it is.
     img(source)
         .size(px(side))
         .flex_shrink_0()
         .object_fit(ObjectFit::Contain)
-        .with_loading(move || icons::symbol("folder", size).text_color(folder).into_any_element())
+        .with_loading(move || icons::symbol(standin, size).text_color(folder).into_any_element())
         .with_fallback(move || img(file.clone()).size(px(side)).object_fit(ObjectFit::Contain).into_any_element())
         .into_any_element()
+}
+
+/// A project's icon from its file, ready to paint once it has been read.
+pub fn icon_image(path: &std::path::Path, window: &mut Window, cx: &mut App) -> Option<std::sync::Arc<RenderImage>> {
+    window.use_asset::<FilledIcon>(&path.to_path_buf(), cx)?.ok()
 }
 
 /// A project's icon as a square with its picture in the middle, trimmed of the empty margin some
@@ -218,7 +223,7 @@ pub fn server_label(server: &Server, size: TextSize, shows_state: bool, cx: &App
         .items_center()
         .gap(px(3.))
         .text_color(muted)
-        .child(icons::symbol("server", IconSize::text(size)).text_color(tint))
+        .child(icons::symbol(server.icon, IconSize::text(size)).text_color(tint))
         .child(div().text_size(size).truncate().child(server.short_name.clone()))
         .tooltip(tooltip(format!("On {}", server.short_name)))
 }

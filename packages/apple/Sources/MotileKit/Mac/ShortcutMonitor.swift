@@ -14,6 +14,11 @@ final class ShortcutMonitor {
     private var hint: DispatchWorkItem?
     /// How long the threads' keys wait before they show, so a quick ⌘C doesn't flash them.
     private static let hintDelay = 0.2
+    /// The key and the modifiers of the dictation shortcut while they are held, for a hold to stop
+    /// dictating when they are let go.
+    private var dictationKeys: (code: UInt16, flags: NSEvent.ModifierFlags)?
+    /// Esc, Backspace and Delete, which drop a dictation while its shortcut is held.
+    private static let cancelsHeld: Set<UInt16> = [53, 51, 117]
     /// The commands that run again while their keys are held.
     private static let repeating: Set<String> = ["thread.previous", "thread.next", "rightPanel.nextTab", "rightPanel.previousTab"]
 
@@ -25,11 +30,17 @@ final class ShortcutMonitor {
         }
         let flags = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             self?.held(event.modifierFlags)
+            self?.letGo(code: nil, flags: event.modifierFlags)
             return event
         }
-        monitors = [keys, flags].compactMap { $0 }
+        let up = NSEvent.addLocalMonitorForEvents(matching: .keyUp) { [weak self] event in
+            self?.letGo(code: event.keyCode, flags: event.modifierFlags)
+            return event
+        }
+        monitors = [keys, flags, up].compactMap { $0 }
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.held([])
+            self?.letGo(code: nil, flags: [], focusLost: true)
         }
     }
 
@@ -46,6 +57,10 @@ final class ShortcutMonitor {
     private func handle(_ event: NSEvent) -> Bool {
         guard let store, !recording, store.viewing == nil, store.expandedPage == nil, store.screen.fullScreen == nil, Modals.shared.isEmpty, NSApp.modalWindow == nil else { return false }
         guard let window = event.window, !(window is NSPanel), window.attachedSheet == nil, window.sheetParent == nil else { return false }
+        if dictationKeys != nil, Self.cancelsHeld.contains(event.keyCode), store.dictation.shortcutCancelled() {
+            dictationKeys = nil
+            return true
+        }
         let responder = window.firstResponder
         // The server's screen takes every key while it has the keyboard.
         if responder is ScreenPictureView { return false }
@@ -61,7 +76,19 @@ final class ShortcutMonitor {
         guard store.panel == nil || command == "commandPalette.toggle" || command == "threadPicker.toggle" else { return false }
         if event.isARepeat, !Self.repeating.contains(command) { return true }
         store.typingIn = composer?.scope ?? .main
-        return store.perform(command)
+        guard store.perform(command) else { return false }
+        if command == "dictation.toggle" || command == "dictation.send" {
+            dictationKeys = (event.keyCode, event.modifierFlags.intersection([.command, .control, .option, .shift]))
+            store.dictation.shortcutHeld()
+        }
+        return true
+    }
+
+    /// Tells dictation its shortcut was let go: its key came up, or one of its modifiers did.
+    private func letGo(code: UInt16?, flags: NSEvent.ModifierFlags, focusLost: Bool = false) {
+        guard let keys = dictationKeys, focusLost || code == keys.code || !flags.isSuperset(of: keys.flags) else { return }
+        dictationKeys = nil
+        store?.dictation.shortcutReleased(focusLost: focusLost)
     }
 
     private func held(_ flags: NSEvent.ModifierFlags) {

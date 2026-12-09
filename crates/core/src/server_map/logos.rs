@@ -30,6 +30,27 @@ pub fn of(platform: &str, os: Option<&str>) -> Option<&'static str> {
     }
 }
 
+/// The Mac mini and the Mac Studio, which Lucide doesn't draw, as path data in a 24 × 24 box to
+/// stroke as Lucide's icons are: 2 wide with round ends and corners. Their fronts differ: the
+/// mini's audio jack, the Studio's card slot.
+pub fn mac(icon: &str) -> Option<&'static str> {
+    match icon {
+        "mac-mini" => Some(MAC_MINI),
+        "mac-studio" => Some(MAC_STUDIO),
+        _ => None,
+    }
+}
+
+const MAC_MINI: &str = concat!(
+    "M4 16H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-1M4 16l1.724 3.447a1 1 0 0 0 .894.553",
+    "h10.764a1 1 0 0 0 .894-.553L20 16M4 16h16M6 10v2m4-2v2m8-1h.01",
+);
+
+const MAC_STUDIO: &str = concat!(
+    "M4 17H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-1M4 17l1.724 3.447a1 1 0 0 0 .894.553",
+    "h10.764a1 1 0 0 0 .894-.553L20 17M4 17h16M6 11v2m4-2v2m4 0h2",
+);
+
 const APPLE: &str = concat!(
     "M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.1",
     "03 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.98",

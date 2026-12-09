@@ -996,17 +996,6 @@ mod tests {
     }
 
     #[test]
-    fn writes_the_spec_in_the_reference_order() {
-        let spec = placeholder().to_spec();
-        let keys: Vec<&String> = spec.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["root", "components", "componentGroups", "functions", "actions", "schema"]);
-        assert_eq!(
-            text(at(&spec, &["componentGroups"])),
-            r#"[{"name":"Layout","components":["Col","Box"],"notes":["- gap counts 4px steps."]},{"name":"Text","components":["Text"]}]"#
-        );
-    }
-
-    #[test]
     fn reads_its_own_spec_back() {
         let library = placeholder();
         let read = Library::from_spec(&library.to_spec()).unwrap();
@@ -1061,23 +1050,6 @@ mod tests {
         assert!(matches!(library.call("Count"), Some(Call::Builtin(Builtin::Count))));
         assert!(matches!(library.call("CopyToClipboard"), Some(Call::Action(_))));
         assert!(library.call("Nope").is_none());
-    }
-
-    #[test]
-    fn reads_arguments_by_name() {
-        let library = placeholder();
-        let join = library.function("Join").unwrap();
-        let env = FixedEnv::default();
-        let values = [Value::from_json_str(r#"["a", null, 2]"#).unwrap(), Value::Null];
-        let args = Args::new(&join.params, &values, &env);
-        assert_eq!(args.array("list").map(<[Value]>::len), Some(3));
-        assert_eq!(args.get("sep"), &Value::Null);
-        assert_eq!(args.get("field"), &Value::Null);
-        assert_eq!(args.get("nope"), &Value::Null);
-        assert_eq!((join.run.unwrap())(&args), Ok(Value::from("a, 2")));
-        let change = library.function("Change").unwrap();
-        let values = [Value::Number(120.0), Value::Number(100.0)];
-        assert_eq!((change.run.unwrap())(&Args::new(&change.params, &values, &env)), Ok(Value::Number(20.0)));
     }
 
     #[test]

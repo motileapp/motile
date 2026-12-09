@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{ControlSize, Layer, Opacity, Radius, Surface, TextSize, colors};
+use crate::theme::{ControlSize, IconSize, Layer, Opacity, Radius, Surface, TextSize, colors};
 use crate::ui::{PickMark, motion};
 
 type OnPress = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -104,17 +104,6 @@ impl PickRow {
         self.on_press = Some(Rc::new(handler));
         self
     }
-
-    /// How wide its words are in a row `width` wide.
-    pub fn text_width(width: f32) -> f32 {
-        width - PickMark::SIZE - Self::GAP
-    }
-
-    /// How tall it is with its title and detail as tall as they wrap to.
-    pub fn height(size: ControlSize, title_height: f32, detail_height: Option<f32>) -> f32 {
-        let words = title_height + detail_height.map_or(0., |detail| DETAIL_GAP + detail);
-        words.max(size.height())
-    }
 }
 
 impl RenderOnce for PickRow {
@@ -163,12 +152,16 @@ impl RenderOnce for PickRow {
 }
 
 /// An option drawn as a card: its title and the detail under it, in the surface's border, lit
-/// under the pointer, and in the primary colour's border and wash once chosen.
+/// under the pointer, and in the primary colour's border and wash once chosen. With a symbol it is
+/// a tile for a grid of them: the symbol over its title, with a mark in its corner that says what
+/// sets it apart.
 #[derive(IntoElement)]
 pub struct OptionCard {
     id: ElementId,
     title: SharedString,
     detail: Option<SharedString>,
+    symbol: Option<&'static str>,
+    mark: Option<(&'static str, Hsla, SharedString)>,
     selected: bool,
     surface: Surface,
     radius: f32,
@@ -181,12 +174,15 @@ impl OptionCard {
     const PADDING_X: f32 = 16.;
     const BORDER: f32 = 1.;
     const TITLE_LINE: f32 = 20.;
+    const MARK_INSET: f32 = 8.;
 
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>, selected: bool) -> Self {
         Self {
             id: id.into(),
             title: title.into(),
             detail: None,
+            symbol: None,
+            mark: None,
             selected,
             surface: Surface::Background,
             radius: Radius::LG,
@@ -205,6 +201,18 @@ impl OptionCard {
         self
     }
 
+    /// Makes it a tile with `symbol` over its title.
+    pub fn symbol(mut self, symbol: &'static str) -> Self {
+        self.symbol = Some(symbol);
+        self
+    }
+
+    /// Puts `symbol` in a tile's corner, in `color`, which says `help` under the pointer.
+    pub fn mark(mut self, symbol: &'static str, color: Hsla, help: impl Into<SharedString>) -> Self {
+        self.mark = Some((symbol, color, help.into()));
+        self
+    }
+
     pub fn radius(mut self, radius: f32) -> Self {
         self.radius = radius;
         self
@@ -218,16 +226,6 @@ impl OptionCard {
     pub fn on_press(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_press = Some(Rc::new(handler));
         self
-    }
-
-    /// How wide its words are in a card `width` wide.
-    pub fn text_width(width: f32) -> f32 {
-        width - 2. * Self::PADDING_X
-    }
-
-    /// How tall it is with its title and detail as tall as they wrap to.
-    pub fn height(title_height: f32, detail_height: Option<f32>) -> f32 {
-        Self::PADDING_Y + title_height + detail_height.map_or(0., |detail| DETAIL_GAP + detail) + Self::PADDING_Y
     }
 }
 
@@ -251,58 +249,71 @@ impl RenderOnce for OptionCard {
         let card = div()
             .id(named("card"))
             .w_full()
-            .pt(inset(Self::PADDING_Y))
-            .pb(inset(Self::PADDING_Y))
-            .pl(inset(Self::PADDING_X))
-            .pr(inset(Self::PADDING_X))
             .rounded(px(self.radius))
             .border(px(Self::BORDER))
             .border_color(border)
             .bg(fill)
             .when(!disabled && !selected, |card| card.active(move |card| card.bg(pressed)))
             .flex()
-            .flex_col()
-            .child(
-                div()
-                    .text_size(crate::theme::PROSE_SIZE)
-                    .font_weight(FontWeight::MEDIUM)
-                    .line_height(px(Self::TITLE_LINE))
-                    .text_color(c.foreground)
-                    .child(self.title.clone()),
-            )
-            .children(self.detail.map(|detail| detail_text(detail, cx)));
+            .flex_col();
+        let card = match self.symbol {
+            Some(symbol) => card
+                .items_center()
+                .gap(px(8.))
+                .py(inset(Self::PADDING_Y))
+                .px(inset(6.))
+                .child(crate::ui::icons::symbol(symbol, IconSize::Xxl).text_color(c.foreground))
+                .child(
+                    div()
+                        .text_size(TextSize::Sm)
+                        .font_weight(FontWeight::MEDIUM)
+                        .line_height(px(Self::TITLE_LINE))
+                        .text_color(c.foreground)
+                        .truncate()
+                        .child(self.title.clone()),
+                ),
+            None => card
+                .pt(inset(Self::PADDING_Y))
+                .pb(inset(Self::PADDING_Y))
+                .pl(inset(Self::PADDING_X))
+                .pr(inset(Self::PADDING_X))
+                .child(
+                    div()
+                        .text_size(crate::theme::PROSE_SIZE)
+                        .font_weight(FontWeight::MEDIUM)
+                        .line_height(px(Self::TITLE_LINE))
+                        .text_color(c.foreground)
+                        .child(self.title.clone()),
+                )
+                .children(self.detail.map(|detail| detail_text(detail, cx))),
+        };
         let option = div()
             .id(self.id.clone())
             .relative()
             .w_full()
             .cursor_default()
             .role(Role::RadioButton)
-            .aria_label(self.title)
+            .aria_label(match &self.mark {
+                Some((_, _, help)) => SharedString::from(format!("{}, {help}", self.title)),
+                None => self.title.clone(),
+            })
             .aria_toggled(selected.into())
             .when(disabled, |option| option.opacity(c.opacity(Opacity::Disabled)))
             .on_hover(crate::ui::track_hover(&hovered))
             .child(card)
+            .when_some(self.mark, |option, (symbol, color, help)| {
+                option.child(
+                    div()
+                        .id(named("mark"))
+                        .absolute()
+                        .top(px(Self::MARK_INSET))
+                        .right(px(Self::MARK_INSET))
+                        .text_color(color)
+                        .tooltip(crate::ui::tooltip(help))
+                        .child(crate::ui::icons::symbol(symbol, IconSize::Sm)),
+                )
+            })
             .when(ring, |option| option.child(crate::ui::focus_ring(self.radius, cx)));
         pressable(option, &focus, self.on_press.filter(|_| !disabled))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{OptionCard, PickRow};
-    use crate::theme::ControlSize;
-
-    #[test]
-    fn a_pick_row_is_as_tall_as_its_words_or_its_size() {
-        assert_eq!(PickRow::height(ControlSize::Regular, 24., None), 32.);
-        assert_eq!(PickRow::height(ControlSize::Regular, 48., Some(20.)), 70.);
-        assert_eq!(PickRow::text_width(300.), 276.);
-    }
-
-    #[test]
-    fn an_option_card_pads_its_words() {
-        assert_eq!(OptionCard::height(20., None), 48.);
-        assert_eq!(OptionCard::height(40., Some(20.)), 90.);
-        assert_eq!(OptionCard::text_width(200.), 168.);
     }
 }

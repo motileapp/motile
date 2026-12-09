@@ -6,10 +6,10 @@ struct SettingsPage: View {
     @Environment(AppStore.self) private var store
     let section: SettingsSection
     @AppStorage("appearance") private var appearance = Appearance.system
-    @AppStorage(AppStore.steersKey) private var steers = AppStore.steersByDefault
-    @AppStorage(AppStore.managesNewThreadsKey) private var managesNewThreads = false
     @State private var setupProject: Project?
+    @State private var wordsProject: Project?
     @State private var editedAccount: EditedAccount?
+    @State private var editedIcon: EditedServerIcon?
     @State private var removal: Removal?
     @State private var projectQuery = ""
 
@@ -20,6 +20,7 @@ struct SettingsPage: View {
                     switch section {
                     case .general: general
                     case .notifications: notifications
+                    case .voice: VoiceSettingsPage()
                     case .servers: servers
                     case .agentGateway: AgentGatewaySettings()
                     case .mcpGateway: McpGatewaySettings()
@@ -51,8 +52,14 @@ struct SettingsPage: View {
         }
         .onAppear { store.refreshMediaStorage() }
         .confirmsRemoval($removal)
+        .modal(item: $editedIcon) { edited in
+            ServerIconSheet(serverID: edited.serverID)
+        }
         .modal(item: $setupProject) { project in
             SetupSheet(project: project)
+        }
+        .modal(item: $wordsProject) { project in
+            ProjectWordsSheet(project: project)
         }
         .modal(item: $editedAccount) { edited in
             AgentAccountSheet(server: edited.server, account: edited.account, signsIn: edited.signsIn)
@@ -107,11 +114,11 @@ struct SettingsPage: View {
             SettingsRow {
                 SettingsLabel(
                     "Sent while the agent works",
-                    description: AppStore.steersDescription(steers))
+                    description: AppStore.steersDescription(store.steers))
             } trailing: {
-                ActionMenu(steers ? "Steer" : "Queue", variant: .outline, size: .large) {
-                    Button("Queue") { steers = false }
-                    Button("Steer") { steers = true }
+                ActionMenu(store.steers ? "Steer" : "Queue", variant: .outline, size: .large) {
+                    Button("Queue") { store.steers = false }
+                    Button("Steer") { store.steers = true }
                 }
             }
         }
@@ -128,7 +135,7 @@ struct SettingsPage: View {
             SettingsRow(control: Switch.height) {
                 SettingsLabel("Manage new threads automatically", description: managesNewThreadsDescription)
             } trailing: {
-                Switch(isOn: $managesNewThreads)
+                Switch(isOn: Bindable(store).managesNewThreads)
             }
         }
 
@@ -250,6 +257,8 @@ struct SettingsPage: View {
                             ServerUpdateStatus(server: server, variant: .outline, size: .large, margin: .beside(trailing: half)) { EmptyView() }
                             availability(server, margin: .beside(leading: half, trailing: half))
                             more("What to do with \(server.name)", margin: .beside(leading: half)) {
+                                MenuItem("Choose an Icon", symbol: .image) { editedIcon = EditedServerIcon(serverID: server.id) }
+                                Divider()
                                 MenuItem("Unlink Server", symbol: .unlink, role: .destructive) { removal = .server(server) }
                                 MenuItem("Delete", symbol: .trash2, role: .destructive) { removal = .serverCompletely(server) }
                             }
@@ -454,26 +463,34 @@ struct SettingsPage: View {
         }
     }
 
-    /// The model that writes thread titles, branch names, commit messages and pull requests, and
-    /// how it names branches, by server.
+    /// The models that write thread titles, branch names, commit messages and pull requests and
+    /// clean up dictations, with their efforts, and how branches are named, by server.
     @ViewBuilder private var textGeneration: some View {
         let servers = store.servers.filter { $0.state == .connected && $0.protocolVersion >= 4 }
         if servers.isEmpty {
             SettingsNote("The model that writes thread titles, branch names, commit messages and pull requests is set on each of your servers, once one is connected.")
         } else {
-            SettingsGroup("text-model", "Model", caption: "The model that writes thread titles, branch names, commit messages and pull requests") {
+            SettingsGroup("text-model", WriterPurpose.text.title, caption: WriterPurpose.text.caption) {
                 ForEach(servers) { server in
                     SettingsRow {
                         serverName(server)
                     } trailing: {
-                        ActionMenu(server.textModelName, variant: .outline, size: .large) {
-                            Button("Automatic") { store.setTextModel(nil, on: server) }
-                            ForEach(server.distinctModels) { model in
-                                Button(model.name) { store.setTextModel(model.id, on: server) }
-                            }
-                        }
+                        writerMenus(.text, on: server)
                     }
                     if server.id != servers.last?.id { ThemeDivider() }
+                }
+            }
+            let dictating = servers.filter(\.picksWriters)
+            if !dictating.isEmpty {
+                SettingsGroup("dictation-model", WriterPurpose.dictation.title, caption: WriterPurpose.dictation.caption) {
+                    ForEach(dictating) { server in
+                        SettingsRow {
+                            serverName(server)
+                        } trailing: {
+                            writerMenus(.dictation, on: server)
+                        }
+                        if server.id != dictating.last?.id { ThemeDivider() }
+                    }
                 }
             }
             let naming = servers.filter { $0.protocolVersion >= 6 }
@@ -624,8 +641,32 @@ struct SettingsPage: View {
         }
     }
 
+    /// The writer's model, then its effort, which waits for a model to be picked.
+    private func writerMenus(_ purpose: WriterPurpose, on server: Server) -> some View {
+        let pick = server.writer(purpose)
+        let effort = server.writerEffort(purpose)
+        return HStack(spacing: 8) {
+            ActionMenu(server.writerModelName(purpose), variant: .outline, size: .large) {
+                Button("Automatic") { store.setWriter(purpose, model: nil, effort: nil, on: server) }
+                ForEach(server.writerModels) { model in
+                    Button(model.name) { store.setWriter(purpose, model: model.id, effort: pick.effort, on: server) }
+                }
+            }
+            if server.picksWriters {
+                ActionMenu(Server.writerEffortLabel(effort), icon: Server.writerEffortSymbol(effort), variant: .outline, size: .large) {
+                    ForEach(server.writerEfforts(purpose), id: \.self) { option in
+                        MenuItem(Server.writerEffortLabel(option), symbol: Server.writerEffortSymbol(option)) {
+                            store.setWriter(purpose, model: pick.model, effort: option.isEmpty ? nil : option, on: server)
+                        }
+                    }
+                }
+                .disabled(pick.model == nil)
+            }
+        }
+    }
+
     private func serverName(_ server: Server) -> some View {
-        SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: .server)
+        SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: server.icon.symbol)
     }
 
     @ViewBuilder private var projects: some View {
@@ -659,6 +700,7 @@ struct SettingsPage: View {
                         if (store.server(project.serverID)?.protocolVersion ?? 0) >= 6 {
                             MenuItem("Worktree Setup", symbol: .terminal) { setupProject = project }
                         }
+                        MenuItem("Dictation Dictionary", symbol: .mic) { wordsProject = project }
                         Divider()
                         MenuItem("Remove Project", symbol: .trash2, role: .destructive) { removal = .project(project) }
                     }
@@ -675,6 +717,14 @@ struct SettingsPage: View {
 }
 
 let settingsInset: CGFloat = 14
+/// How tall a settings label's title line is, which the marks before it stand on.
+let settingsTitleLine = PlatformFont.ui(.sm, weight: .medium).textLineHeight
+/// How far a mark on a title's line drops from the line's middle to the middle of its lowercase
+/// letters, where a title mostly of them looks centred.
+let settingsMarkDrop: CGFloat = {
+    let font = PlatformFont.ui(.sm, weight: .medium)
+    return ((font.capHeight - font.xHeight) / 2).rounded(.toNearestOrEven)
+}()
 /// How tall a list that keeps growing, as a log, is before it scrolls.
 let settingsListHeight: CGFloat = 420
 let settingsRowHeight: CGFloat = scaled(52)
@@ -701,7 +751,7 @@ private struct BranchInstructionsEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if named {
-                SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: .server)
+                SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: server.icon.symbol)
                     .padding(.bottom, 4)
             }
             TextArea("How to name a branch", text: $text, maxLines: 16)
@@ -848,10 +898,12 @@ struct SettingsLabel<Footer: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
             if let icon {
                 Image(icon, size: .md)
                     .foregroundStyle(Color.themeMutedForeground)
+                    .frame(height: settingsTitleLine)
+                    .offset(y: settingsMarkDrop)
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {

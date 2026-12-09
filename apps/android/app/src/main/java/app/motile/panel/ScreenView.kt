@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
@@ -54,6 +53,7 @@ import app.motile.core.ScreenPlace
 import app.motile.core.ScreenSetup
 import app.motile.core.ScreenShown
 import app.motile.core.Server
+import app.motile.layout.keyboardPadding
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.IconSize
@@ -98,7 +98,7 @@ fun ScreenSurface(target: PanelTarget) {
             if (ScreenBody.unavailable(server) == null) ScreenButtons(ScreenPlace.Tab, target.serverID, control)
         }
         // The screen's keyboard leaves the picture the room above it.
-        Box(Modifier.weight(1f).imePadding()) { ScreenBody(target.serverID, ScreenPlace.Tab, control) }
+        Box(Modifier.weight(1f).keyboardPadding()) { ScreenBody(target.serverID, ScreenPlace.Tab, control) }
     }
 }
 

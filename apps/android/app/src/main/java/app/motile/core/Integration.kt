@@ -28,11 +28,6 @@ enum class Integration(val raw: String) {
     val preferencesKey: String get() = "integration.$raw"
 
     val onByDefault: Boolean get() = this == Linear
-
-    companion object {
-        /** The integrations the settings have on. */
-        fun kept(): Set<Integration> = entries.filter { Preferences.optionalBool(it.preferencesKey) ?: it.onByDefault }.toSet()
-    }
 }
 
 /** The integration the tab is of, which hides it while it is off. */

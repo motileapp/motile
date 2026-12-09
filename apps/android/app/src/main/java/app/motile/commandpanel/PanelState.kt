@@ -20,6 +20,7 @@ import app.motile.core.Time
 import app.motile.core.coreError
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
+import app.motile.settings.offlineWord
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -310,7 +311,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     private fun projectItems(pick: (Project) -> Unit): List<PanelItem> = projects.map { project ->
         val servers = serverNames(project)
         PanelItem("project-${project.key}", project.name, "$servers ${project.path}", PanelIcon.Project(project)) { pick(project) }.apply {
-            detailParts = if (servers.isEmpty()) listOf(Symbol.Folder to project.path) else listOf(Symbol.Server to servers, Symbol.Folder to project.path)
+            detailParts = if (servers.isEmpty()) listOf(project.path) else listOf(servers, project.path)
         }
     }
 
@@ -319,7 +320,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         val project = store.preferredCopy(Project.NO_PROJECT_KEY) ?: return emptyList()
         val servers = serverNames(project)
         val item = PanelItem("project-${project.key}", "New thread", servers, PanelIcon.Project(project)) { pick(project) }.apply {
-            detailParts = if (servers.isEmpty()) emptyList() else listOf(Symbol.Server to servers)
+            detailParts = if (servers.isEmpty()) emptyList() else listOf(servers)
             oneLine = true
         }
         return listOf(item)
@@ -342,8 +343,8 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             return store.servers.withIndex().sortedWith(compareBy({ rank(it.value) }, { it.index })).map { (_, server) ->
                 val count = store.projects.count { it.serverID == server.id }
                 val offline = server.state != Server.State.Connected
-                val detail = if (offline) "Offline" else if (count == 1) "1 project" else "$count projects"
-                PanelItem("server-${server.id}", server.shortName, detail, PanelIcon.Glyph(Symbol.Server), keepsOpen = true) {
+                val detail = if (offline) server.offlineWord else if (count == 1) "1 project" else "$count projects"
+                PanelItem("server-${server.id}", server.shortName, detail, PanelIcon.Glyph(server.icon.symbol), keepsOpen = true) {
                     open(PanelPage.Sources(server.id))
                 }.apply { off = offline }
             }
@@ -451,7 +452,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         }
         items += images.map { image ->
             val folder = if (image.folder.isEmpty()) project.name else "${project.name}/${image.folder}"
-            PanelItem(image.path, image.name, folder, PanelIcon.Glyph(Symbol.Image)) { store.setIcon(project, image.path) }
+            PanelItem(image.path, image.name, folder, PanelIcon.Image(image, project)) { store.setIcon(project, image.path) }
         }
         return items
     }
@@ -472,7 +473,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         val state = when {
             thread.isArchived -> "archived"
             thread.section == app.motile.core.ThreadSection.Snoozed -> "snoozed"
-            thread.outOfReach && thread.unfinished -> "offline"
+            thread.outOfReach && thread.unfinished -> "off"
             waitsFor != null -> waitsFor.phrase
             thread.working -> "working"
             thread.monitoring -> "monitoring"
@@ -533,7 +534,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         if (!store.canMove(thread)) return emptyList()
         return store.moveTargets(thread.serverID).map { server ->
             val reached = server.state == Server.State.Connected
-            PanelItem("move-${server.id}", "Move to ${server.shortName}", if (reached) thread.title else "Offline", PanelIcon.Glyph(Symbol.ArrowRightLeft)) {
+            PanelItem("move-${server.id}", "Move to ${server.shortName}", if (reached) thread.title else server.offlineWord, PanelIcon.Glyph(Symbol.ArrowRightLeft)) {
                 store.chooseMove(thread, server.id)
             }.apply { off = !reached }
         }

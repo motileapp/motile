@@ -205,18 +205,6 @@ final class ImageFiles: @unchecked Sendable {
         image.withTintColor(color, renderingMode: .alwaysOriginal)
         #endif
     }
-
-    static func sized(_ image: PlatformImage, _ side: CGFloat) -> PlatformImage {
-        #if os(macOS)
-        guard let copy = image.copy() as? NSImage else { return image }
-        copy.size = NSSize(width: side, height: side)
-        return copy
-        #else
-        let size = CGSize(width: side, height: side)
-        let drawn = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
-        return drawn.withRenderingMode(image.renderingMode)
-        #endif
-    }
 }
 
 /// A project's icon, or a folder when it has none.
@@ -250,6 +238,37 @@ struct ProjectIcon: View {
     }
 }
 
+/// An image in a project's folder as it would be the project's icon, or an image symbol until
+/// it is fetched or when it can't be.
+struct ProjectImageIcon: View {
+    let image: ProjectImage
+    let project: Project
+    var size: IconSize = ControlSize.regular.symbol
+    @Environment(AppStore.self) private var store
+    @State private var loaded: (path: String, image: PlatformImage)?
+
+    var body: some View {
+        Group {
+            if let loaded, loaded.path == image.path {
+                Image(platform: loaded.image)
+                    .resizable()
+                    .interpolation(.high)
+            } else {
+                Image(.image, size: size)
+                    .foregroundStyle(Color.themeMutedForeground)
+            }
+        }
+        .frame(width: PlatformImage.symbolSide(size), height: PlatformImage.symbolSide(size))
+        .task(id: image.path) {
+            guard let file = await store.file(of: image, in: project), let picture = await ImageFiles.shared.load(file) else {
+                loaded = nil
+                return
+            }
+            loaded = (image.path, picture)
+        }
+    }
+}
+
 /// The server a thread or project is on, for when there is more than one.
 struct ServerLabel: View {
     let server: Server
@@ -259,7 +278,7 @@ struct ServerLabel: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(.server, size: IconSize(text: size))
+            Image(server.icon.symbol, size: IconSize(text: size))
                 .foregroundStyle(showsState ? server.stateTint ?? .themeMutedStrongerForeground : .themeMutedStrongerForeground)
             Text(server.shortName)
                 .font(.ui(size, weight: weight))
@@ -277,7 +296,7 @@ struct ServerSymbol: View {
     var size: IconSize = ControlSize.regular.symbol
 
     var body: some View {
-        let image = Image(.server, size: size)
+        let image = Image(server.icon.symbol, size: size)
         if let tint = server.stateTint, server.state != .connecting {
             image.foregroundStyle(tint)
         } else {
@@ -294,7 +313,7 @@ extension Server {
         case .connecting: .themePending
         case .disconnected, .refused: .themeDestructive
         case .clientOutdated, .serverOutdated: .themeWarning
-        case .off: .themeMutedForeground
+        case .off: .themeMutedStrongerForeground
         }
     }
 }
@@ -317,13 +336,13 @@ struct PullRequestLabel: View {
     let pullRequest: PullRequest
     /// In the colour of what became of it, or as quiet as the row it is in.
     var colored = true
-    /// What a click does, when it is a link: its number underlines under the pointer.
+    /// What a click does, when it is a link: its number underlines under the pointer and while pressed.
     var action: (() -> Void)? = nil
     @State private var hovering = false
 
     var body: some View {
         if let action {
-            label.button(DimButtonStyle(), action: action)
+            label.button(LinkButtonStyle(hovering: hovering), action: action)
                 .onHover { hovering = $0 }
         } else {
             label
@@ -333,10 +352,7 @@ struct PullRequestLabel: View {
     private var label: some View {
         HStack(spacing: 3) {
             Image(pullRequest.state.symbol, size: .sm)
-            Text(verbatim: "\(pullRequest.number)")
-                .font(.ui(.xs, weight: .medium))
-                .monospacedDigit()
-                .underline(hovering)
+            LinkText(text: "\(pullRequest.number)")
         }
         .foregroundStyle(colored ? pullRequest.state.color : Color.themeMutedStrongerForeground)
         .fixedSize()
@@ -344,12 +360,36 @@ struct PullRequestLabel: View {
     }
 }
 
-extension Project {
-    /// The icon at the size a menu shows images, if it has been read already.
-    var menuIcon: PlatformImage? {
-        ImageFiles.shared.cached(iconPath).map { ImageFiles.sized($0, 16) }
-    }
+/// Dims while pressed, as `DimButtonStyle` does, and underlines its `LinkText` while pressed or under the pointer.
+private struct LinkButtonStyle: ButtonStyle {
+    let hovering: Bool
 
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .environment(\.linkLit, hovering || configuration.isPressed)
+            .contentShape(Rectangle())
+            .opacity(.litPicture, when: configuration.isPressed)
+            .lightsAtOnce(configuration)
+    }
+}
+
+private struct LinkText: View {
+    let text: String
+    @Environment(\.linkLit) private var lit
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.ui(.xs, weight: .medium))
+            .monospacedDigit()
+            .underline(lit)
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var linkLit = false
+}
+
+extension Project {
     /// The symbol a menu shows for it when it has no icon.
     var menuSymbol: Symbol { noProject ? .messageSquareDashed : .folder }
 }

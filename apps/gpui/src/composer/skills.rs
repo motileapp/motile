@@ -1,7 +1,7 @@
 //! What the composer's text does with skills, as the Mac app's `ComposerTextMac.swift` does: it
-//! says what is typed before its cursor, puts in the skill picked from the menu, and makes the
-//! `$name`s of skills chips, and the side chat command it starts with. The menu hangs over the transcript from the composer's top, as one
-//! of its strips.
+//! says what is typed before its cursor, puts in the skill or the thread picked from the menu, and
+//! makes chips of the `$name`s of skills, the side chat command it starts with and the threads it
+//! links to. The menu hangs over the transcript from the composer's top, as one of its strips.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -32,7 +32,7 @@ pub struct SkillTyping {
     reported: Option<String>,
     /// The last skill picked from the menu that the text has put in.
     picked: u64,
-    /// Text was just pasted, whose last `$name` becomes a chip too.
+    /// Text was just pasted, whose last `$name` or thread's link becomes a chip too.
     pub pasted: Rc<Cell<bool>>,
     scroll: UniformListScrollHandle,
     lit: usize,
@@ -75,7 +75,8 @@ impl Composer {
         text.value().get(..selection.start).unwrap_or_default().to_string()
     }
 
-    /// Another text was put in the composer: its menu closes, and its `$name`s become chips.
+    /// Another text was put in the composer: its menu closes, and its `$name`s and threads' links
+    /// become chips.
     pub(super) fn loaded_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.skills.reported = Some(self.typed(window, cx));
         let scope = self.scope.clone();
@@ -87,8 +88,8 @@ impl Composer {
         self.chipify(true, window, cx);
     }
 
-    /// After an edit, the `$name`s of skills that a space or a line follows become chips, and
-    /// after a paste the one that ends the text too.
+    /// After an edit, the `$name`s of skills and the threads' links that a space or a line follows
+    /// become chips, and after a paste the one that ends the text too.
     pub(super) fn chipify_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let pasted = self.skills.pasted.replace(false);
         let text = self.text.read(cx);
@@ -100,8 +101,8 @@ impl Composer {
         }
     }
 
-    /// Makes the text's `$name`s of skills chips: those a space or a line follows, and with
-    /// `at_end` the one that ends the text too.
+    /// Makes chips of the text's `$name`s of skills and threads' links: those a space or a line
+    /// follows, and with `at_end` the one that ends the text too.
     fn chipify(&mut self, at_end: bool, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.text.read(cx).value().to_string();
         let (text, handle, scope) = (self.text.downgrade(), window.window_handle(), self.scope.clone());
@@ -129,23 +130,18 @@ impl Composer {
         self.put(pick, window, cx);
     }
 
-    /// Puts the picked skill in place of the word typed before the cursor, with a space after: a
-    /// skill or a command as its chip, and a side chat as nothing, which the message points at
-    /// instead.
+    /// Puts the picked skill, command or thread in place of the word typed before the cursor, as
+    /// its chip with a space after.
     fn put(&mut self, pick: SkillPick, window: &mut Window, cx: &mut Context<Self>) {
+        let chip = match pick.kind {
+            PickKind::Skill => skill_token(&pick.name, pick.label, false),
+            PickKind::Command => skill_token(&pick.name, pick.label, true),
+            PickKind::Thread(link) => token(link, pick.label),
+        };
         self.text.update(cx, |text, cx| {
             let Some(typed) = skill_word(&text.value(), text.cursor()) else { return };
-            match pick.kind {
-                PickKind::Skill | PickKind::Command => {
-                    let chip = token(&pick.name, pick.label, pick.kind == PickKind::Command);
-                    if text.replace_range_with_token(typed, chip, window, cx).is_ok() {
-                        text.insert(" ", window, cx);
-                    }
-                }
-                PickKind::SideChat => {
-                    text.set_selected_range(typed, cx);
-                    text.replace("", window, cx);
-                }
+            if text.replace_range_with_token(typed, chip, window, cx).is_ok() {
+                text.insert(" ", window, cx);
             }
         });
     }
@@ -208,11 +204,12 @@ impl Composer {
     fn skill_row(&self, index: usize, row: &SkillRow, lit: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = colors(cx);
         let click = self.store.clone();
-        // Motile's own commands and the side chats aren't skills, and say what they are.
-        let (symbol, color) = match (&row.side_chat, row.source.as_str()) {
-            (Some(_), _) => (row.symbol.as_str(), c.foreground),
-            (None, "Motile") => (row.symbol.as_str(), c.primary),
-            (None, _) => (skill_chip::SYMBOL, c.skill),
+        // Motile's own commands and the threads aren't skills, and say what they are.
+        let size = IconSize::text(skill_chip::TEXT_SIZE);
+        let lead = match (&row.link, row.source.as_str()) {
+            (Some(link), _) => crate::transcript::thread_links::icon(&thread_address(link), size, c.process, cx),
+            (None, "Motile") => icons::symbol(row.symbol.as_str(), size).text_color(c.process).into_any_element(),
+            (None, _) => icons::symbol(skill_chip::SYMBOL, size).text_color(c.skill).into_any_element(),
         };
         div()
             .id(("skill", index))
@@ -245,7 +242,7 @@ impl Composer {
                     .rounded(px(Radius::MD))
                     .when(lit, |row| row.bg(Surface::Composer.layer(Layer::Row, c)))
                     .text_size(skill_chip::TEXT_SIZE)
-                    .child(icons::symbol(symbol, IconSize::text(skill_chip::TEXT_SIZE)).text_color(color))
+                    .child(lead)
                     .child(
                         div()
                             .flex_none()
@@ -293,19 +290,49 @@ fn loading_row(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// A skill's chip, which stands for its `$name`, or a command's, which stands for its `/name`.
-fn token(name: &str, label: impl Into<SharedString>, command: bool) -> InlineToken {
-    let written = format!("{}{name}", if command { '/' } else { '$' });
+/// A chip that stands for `written` in the text.
+fn token(written: String, label: impl Into<SharedString>) -> InlineToken {
     InlineToken::new(written.clone(), written).with_label(label)
 }
 
-/// Whether the chip is a command's.
-pub(super) fn is_command(token: &InlineToken) -> bool {
-    token.text().starts_with('/')
+/// A skill's chip, which stands for its `$name`, or a command's, which stands for its `/name`.
+fn skill_token(name: &str, label: impl Into<SharedString>, command: bool) -> InlineToken {
+    token(format!("{}{name}", if command { '/' } else { '$' }), label)
 }
 
-/// Makes chips of the `$name`s of `spans` and of the command, that a space or a line follows, and
-/// with `at_end` the one that ends the text, while the text is still what they were found in.
+/// A chip of `spans`: a thread's stands for its link.
+fn span_token(span: SkillSpan) -> InlineToken {
+    match span.thread {
+        Some(thread) => token(thread.written, span.label),
+        None => skill_token(&span.name, span.label, span.command),
+    }
+}
+
+/// The address in a thread's link, as written in a message.
+fn thread_address(link: &str) -> String {
+    let found = motile_protocol::thread_links::links(link).into_iter().next();
+    found.map_or_else(|| link.to_string(), |link| motile_protocol::thread_links::url(link.server, link.thread_id))
+}
+
+/// The address of the thread a chip links to, if it is a thread's.
+pub(super) fn thread_url(token: &InlineToken) -> Option<String> {
+    let text = token.text();
+    let link = motile_protocol::thread_links::links(text).into_iter().next()?;
+    Some(motile_protocol::thread_links::url(link.server, link.thread_id))
+}
+
+/// What the chip stands for, by what it writes: `/name`, a thread's link, or `$name`.
+pub(super) fn kind_of(token: &InlineToken) -> skill_chip::Kind {
+    match token.text().chars().next() {
+        Some('/') => skill_chip::Kind::Command,
+        Some('[') => skill_chip::Kind::Thread,
+        _ => skill_chip::Kind::Skill,
+    }
+}
+
+/// Makes chips of the `$name`s of `spans`, of the command and of the threads' links, that a space
+/// or a line follows, and with `at_end` the one that ends the text, while the text is still what
+/// they were found in.
 fn put_chips(
     text: &Entity<TextareaState>,
     asked: &str,
@@ -324,7 +351,7 @@ fn put_chips(
         });
         let mut changed = false;
         for (range, span) in ended.rev() {
-            let chip = token(&span.name, span.label, span.command);
+            let chip = span_token(span);
             if text.tokens().iter().any(|kept| kept.range() == range && kept.token() == &chip) {
                 continue;
             }

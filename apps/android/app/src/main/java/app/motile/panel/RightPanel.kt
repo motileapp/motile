@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.motile.core.AccountPreferences
 import app.motile.core.Activity
 import app.motile.core.AppStore
 import app.motile.core.JSON
@@ -307,7 +308,7 @@ data class PanelTabs(
     }
 }
 
-/** The order of a blank tab's rows, kept on each device. */
+/** The order of a blank tab's rows, alike on every device. */
 object LauncherOrder {
     val default: List<PanelTab> = listOf(
         PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Files, PanelTab.Terminal.launcher, PanelTab.Diff, PanelTab.PullRequest, PanelTab.PullRequests,
@@ -440,9 +441,9 @@ class RightPanel {
             store?.pageChanged()
         }
 
-    /** The order of a blank tab's rows on this device, the hidden ones too. */
-    var launcherOrder by mutableStateOf(LauncherOrder.of(Preferences.stringList("panel.launcher")))
-        private set
+    /** The order of a blank tab's rows on every device, the hidden ones too. */
+    val launcherOrder: List<PanelTab>
+        get() = LauncherOrder.of(store?.preferences?.strings(AccountPreferences.LAUNCHER) ?: emptyList())
 
     /** Counts up when a blank tab should take the keyboard. */
     var launcherFocus by mutableIntStateOf(0)
@@ -463,8 +464,8 @@ class RightPanel {
 
     /** Moves the row to `index` among the `shown` rows without it, and the hidden ones keep their places. */
     fun moveLauncherRow(tab: PanelTab, index: Int, shown: List<PanelTab>) {
-        launcherOrder = LauncherOrder.moving(launcherOrder, tab, index, shown)
-        Preferences.set("panel.launcher", launcherOrder.map { it.id })
+        val order = LauncherOrder.moving(launcherOrder, tab, index, shown)
+        store?.preferences?.set(AccountPreferences.LAUNCHER, order.map { it.id })
     }
 
     private fun loadTabs(): Map<String, PanelTabs> {

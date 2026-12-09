@@ -31,7 +31,7 @@ enum PointerCursor {
     private static weak var dragged: NSView?
     private static var setting = false
     private static var refreshing = false
-    private static var found: (location: CGPoint, windows: [Int], number: Int)?
+    private static var found: (location: CGPoint, windows: [WindowPlace], number: Int)?
 
     /// Has every cursor set go through `allows` first.
     static func install() {
@@ -58,11 +58,8 @@ enum PointerCursor {
     }
 
     static func update(after event: NSEvent) {
-        guard events.contains(event.type) else {
-            found = nil
-            return
-        }
-        found = routed(event)
+        guard events.contains(event.type) else { return }
+        if let routed = routed(event) { found = routed }
         if event.type == .leftMouseDown { dragged = hit()?.view }
         update()
     }
@@ -100,18 +97,25 @@ enum PointerCursor {
 
     /// The window the window server wrote in a pointer event: the one on top under the pointer that
     /// takes it. Events AppKit makes itself carry none.
-    private static func routed(_ event: NSEvent) -> (location: CGPoint, windows: [Int], number: Int)? {
+    private static func routed(_ event: NSEvent) -> (location: CGPoint, windows: [WindowPlace], number: Int)? {
         guard let field = event.cgEvent?.getIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent),
             field != 0, NSApp.window(withWindowNumber: Int(field))?.ignoresMouseEvents != true
         else { return nil }
         return (NSEvent.mouseLocation, visibleWindows, Int(field))
     }
 
-    private static var visibleWindows: [Int] { NSApp.windows.filter(\.isVisible).map(\.windowNumber) }
+    private struct WindowPlace: Equatable {
+        let number: Int
+        let frame: CGRect
+    }
+
+    private static var visibleWindows: [WindowPlace] {
+        NSApp.windows.filter(\.isVisible).map { WindowPlace(number: $0.windowNumber, frame: $0.frame) }
+    }
 
     /// The window the pointer's events go to: the one on top under it that takes them, if it is ours.
     /// Asking the window server waits on it, so the window the last event named, or the last answer,
-    /// stands until the pointer moves or our windows change.
+    /// stands until the pointer moves or one of our windows shows, hides, moves or is resized.
     private static func windowUnderPointer() -> NSWindow? {
         let location = NSEvent.mouseLocation
         let windows = visibleWindows

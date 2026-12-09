@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::canvas::{
     BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, GRID, GRID_ORIGIN, Gesture, HANDLE_RADIUS, Hit,
-    LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
+    LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, RETRACT, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
 };
 use super::geometry::Side;
 use super::geometry::{self, Route, ease_out};
@@ -19,12 +19,13 @@ use crate::render::openui::canvas::{
     Anchor, Color, Font, Grid, Item, Paint, PathBuilder, Scene, Shadow, Stroke, Text, Weight, round,
 };
 use crate::render::openui::tree::icons;
+use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 
 const LINK_WIDTH: f64 = 1.5;
 /// A card's layout, in points from its top left corner: the padding at its sides, the icon's tile
 /// and the gap after it, the name's and status's baselines under the tile's top, how far in the
-/// status dot sits and the room kept for it, and the top row of a card with its specs, which ends at
-/// the hairline. The tile is in the middle of its row, and the specs in the middle of the rest.
+/// status dot sits and the room kept for it, the hairline above the specs, and the baselines of the
+/// links between the tile and the hairline and of the specs under it.
 const PAD: f64 = 14.0;
 const TILE: f64 = 36.0;
 const TILE_GAP: f64 = 10.0;
@@ -32,7 +33,8 @@ const NAME_BASELINE: f64 = 15.0;
 const STATUS_BASELINE: f64 = NAME_BASELINE + 16.0;
 const DOT_INSET: f64 = PAD;
 const DOT_ROOM: f64 = 12.0;
-const HAIRLINE: f64 = PAD + TILE + PAD;
+const HAIRLINE: f64 = geometry::CARD_HEIGHT - 36.0;
+const LINKS_BASELINE: f64 = ((PAD + TILE + HAIRLINE) / 2.0 + CAP_MIDDLE).round();
 const SPECS_BASELINE: f64 = ((HAIRLINE + geometry::CARD_HEIGHT) / 2.0 + CAP_MIDDLE).round();
 /// The system's mark before the specs: its size, the gap after it, and the middle of the specs' capitals
 /// above their baseline, which it is centred on.
@@ -366,9 +368,12 @@ impl Painter<'_> {
             self.dots(&route, "primary", BUSY, 1.0);
         }
         if let Some(retract) = &canvas.retract {
-            for source in retract.sources.iter().filter_map(|id| canvas.card(id)) {
-                let Some(route) = canvas.route_to_point(source, retract.end.value()) else { continue };
-                self.route(&route, &Look { opacity: 0.7, ..look.clone() });
+            let left = 1.0 - ease_out((self.time - retract.start) / RETRACT);
+            if left <= 0.0 {
+                return;
+            }
+            for route in &retract.routes {
+                self.route(&route.trimmed(0.0, left), &Look { opacity: 0.7, ..look.clone() });
             }
         }
     }
@@ -422,22 +427,11 @@ impl Painter<'_> {
         let unit = z * grow;
         let (left, top, right) = (rect.x0, rect.y0, rect.x1);
         let pad = PAD * unit;
-        let row = if server.told() { HAIRLINE } else { geometry::CARD_HEIGHT };
-        let tile_top = (row - TILE) / 2.0;
+        let tile_top = PAD;
         let tile = Rect::from_origin_size((left + pad, top + tile_top * unit), (TILE * unit, TILE * unit));
         let paint = Paint { opacity: dim as f32, ..Paint::fill(Color::token("card-accent")) };
         self.items.push(rounded(tile, 8.0 * unit, paint));
-        if let Some(glyph) = icons::glyph(SERVER_ICON) {
-            let center = tile.center();
-            self.items.push(Item::Icon {
-                glyph: glyph.glyph,
-                x: round(center.x),
-                y: round(center.y),
-                size: round(16.0 * unit),
-                color: Color::token("foreground"),
-                opacity: dim as f32,
-            });
-        }
+        self.server_icon(&server.icon, tile.center(), 16.0 * unit, dim);
         let text_left = tile.x1 + TILE_GAP * unit;
         let status_color = if server.capable || !server.online { "muted-foreground" } else { "warning" };
         let lines = [
@@ -461,9 +455,46 @@ impl Painter<'_> {
             self.items.push(line);
         }
         self.status_dot(server, right - DOT_INSET * unit, top + DOT_INSET * unit, unit);
-        if server.told() {
-            self.machine(card, rect, unit, dim);
+        self.links_line(server, rect, unit, dim);
+        self.machine(card, rect, unit, dim);
+    }
+
+    /// Between the top row and the hairline: how many servers it controls and how many control it,
+    /// its icon and words in the columns of the specs'.
+    fn links_line(&mut self, server: &Server, rect: Rect, unit: f64, dim: f64) {
+        let links = &self.canvas.links;
+        let controls = links.iter().filter(|(from, _)| *from == server.id).count();
+        let controlled_by = links.iter().filter(|(_, to)| *to == server.id).count();
+        let (icon, words) = super::text::links(controls, controlled_by);
+        let (left, pad) = (rect.x0, PAD * unit);
+        let baseline = rect.y0 + LINKS_BASELINE * unit;
+        if let Some(glyph) = icons::glyph(icon) {
+            self.items.push(Item::Icon {
+                glyph: glyph.glyph,
+                x: round(left + pad + MARK / 2.0 * unit),
+                y: round(baseline - CAP_MIDDLE * unit),
+                size: round(MARK * unit),
+                color: Color::token("muted-foreground"),
+                opacity: dim as f32,
+            });
         }
+        let indent = (MARK + MARK_GAP) * unit;
+        let room = Some(rect.width() - 2.0 * pad - indent);
+        let mut line = text(
+            words,
+            left + pad + indent,
+            baseline,
+            11.0 * unit,
+            Weight::Regular,
+            "muted-foreground",
+            Anchor::Start,
+            room,
+        );
+        if let Item::Text(text) = &mut line {
+            text.opacity = dim as f32;
+            text.dots = Some(Color::token("muted-stronger-foreground"));
+        }
+        self.items.push(line);
     }
 
     /// The online dot near the card's top right corner, pulsing while agents work.
@@ -524,12 +555,34 @@ impl Painter<'_> {
         self.items.push(line);
     }
 
+    /// The server's icon, `size` points wide and centred on `center`: Lucide's, or one of the two
+    /// Macs Lucide doesn't draw, stroked as Lucide's are.
+    fn server_icon(&mut self, icon: &str, center: Point, size: f64, dim: f64) {
+        if let Some(data) = logos::mac(icon) {
+            let place = Rect::from_center_size(center, (size, size));
+            let stroke = Stroke::new(Color::token("foreground"), 2.0 * size / LOGO_BOX).round();
+            let paint = Paint { opacity: dim as f32, ..Paint::stroke(stroke) };
+            self.items.extend(svg_path(data, place).map(|path| Item::Path { path, paint }));
+            return;
+        }
+        let glyph = icons::glyph(icon).or_else(|| icons::glyph(DEFAULT_SERVER_ICON));
+        let Some(glyph) = glyph else { return };
+        self.items.push(Item::Icon {
+            glyph: glyph.glyph,
+            x: round(center.x),
+            y: round(center.y),
+            size: round(size),
+            color: Color::token("foreground"),
+            opacity: dim as f32,
+        });
+    }
+
     /// The mark of the server's system in `place`: its distribution's or its platform's from Simple
     /// Icons, else Lucide's server; filled in the specs' colour.
     fn system_mark(&mut self, platform: &str, os: Option<&str>, place: Rect, dim: f64) {
-        let path = logos::of(platform, os).and_then(|data| kurbo::BezPath::from_svg(data).ok());
+        let path = logos::of(platform, os).and_then(|data| svg_path(data, place));
         let Some(path) = path else {
-            let Some(glyph) = icons::glyph("server") else { return };
+            let Some(glyph) = icons::glyph(DEFAULT_SERVER_ICON) else { return };
             let center = place.center();
             self.items.push(Item::Icon {
                 glyph: glyph.glyph,
@@ -541,19 +594,8 @@ impl Painter<'_> {
             });
             return;
         };
-        let mut builder =
-            PathBuilder::new(Affine::translate(place.origin().to_vec2()) * Affine::scale(place.height() / LOGO_BOX));
-        for element in path.elements() {
-            match *element {
-                kurbo::PathEl::MoveTo(p) => builder.move_to(p.x, p.y),
-                kurbo::PathEl::LineTo(p) => builder.line_to(p.x, p.y),
-                kurbo::PathEl::QuadTo(c, p) => builder.quad_to(c.x, c.y, p.x, p.y),
-                kurbo::PathEl::CurveTo(c1, c2, p) => builder.cubic_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y),
-                kurbo::PathEl::ClosePath => builder.close(),
-            }
-        }
         let paint = Paint { opacity: dim as f32, ..Paint::fill(Color::token("muted-foreground")) };
-        self.items.extend(builder.finish().map(|path| Item::Path { path, paint }));
+        self.items.push(Item::Path { path, paint });
     }
 
     /// Each lane's ends on its cards' borders: the ring it starts from, centred on the border of the
@@ -758,9 +800,22 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
-/// A server's Lucide icon, the same for every server as in the clients: what kind of machine it is
-/// isn't known, and its system shows as the logo before its specs.
-const SERVER_ICON: &str = "server";
+/// SVG path data in a square of 24, drawn into `place`.
+fn svg_path(data: &str, place: Rect) -> Option<crate::render::openui::canvas::Path> {
+    let path = kurbo::BezPath::from_svg(data).ok()?;
+    let mut builder =
+        PathBuilder::new(Affine::translate(place.origin().to_vec2()) * Affine::scale(place.height() / LOGO_BOX));
+    for element in path.elements() {
+        match *element {
+            kurbo::PathEl::MoveTo(p) => builder.move_to(p.x, p.y),
+            kurbo::PathEl::LineTo(p) => builder.line_to(p.x, p.y),
+            kurbo::PathEl::QuadTo(c, p) => builder.quad_to(c.x, c.y, p.x, p.y),
+            kurbo::PathEl::CurveTo(c1, c2, p) => builder.cubic_to(c1.x, c1.y, c2.x, c2.y, p.x, p.y),
+            kurbo::PathEl::ClosePath => builder.close(),
+        }
+    }
+    builder.finish()
+}
 
 /// An opacity token of `packages/theme/tokens.json` in the appearance.
 fn opacity(dark: bool, name: &str) -> f64 {

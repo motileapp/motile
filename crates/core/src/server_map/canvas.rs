@@ -32,6 +32,9 @@ pub struct Server {
     pub platform: String,
     #[serde(default)]
     pub online: bool,
+    /// It is sometimes on, so it is off rather than offline while it is away.
+    #[serde(default)]
+    pub off: bool,
     /// Its protocol links servers.
     #[serde(default = "yes")]
     pub capable: bool,
@@ -49,13 +52,13 @@ pub struct Server {
     /// Its memory, in bytes.
     #[serde(default)]
     pub memory: Option<u64>,
+    /// The icon it is shown with, one of `SERVER_ICONS`.
+    #[serde(default = "server_icon")]
+    pub icon: String,
 }
 
-impl Server {
-    /// Whether it tells anything of its machine, which its card then shows under its name.
-    pub fn told(&self) -> bool {
-        self.os.is_some() || self.cores.is_some() || self.memory.is_some()
-    }
+fn server_icon() -> String {
+    motile_protocol::auth_api::DEFAULT_SERVER_ICON.to_string()
 }
 
 fn yes() -> bool {
@@ -187,6 +190,9 @@ const LONG_PRESS: f64 = 0.5;
 pub const SNAP_GROW: f64 = 0.03;
 pub const DRAW_IN: f64 = 0.35;
 pub const FADE: f64 = 0.2;
+pub const RETRACT: f64 = 0.25;
+/// How far inside its card a line let go starts, past its rounded end.
+const RETRACT_INSIDE: f64 = 4.0;
 const STAGGER: f64 = 0.08;
 pub const TRAIL_FADE: f64 = 0.25;
 const TOAST_SECONDS: f64 = 5.0;
@@ -205,7 +211,6 @@ pub struct Card {
 }
 
 impl Card {
-    /// Tall with its machine's specs, else its top row alone.
     pub fn height(&self) -> f64 {
         geometry::CARD_HEIGHT
     }
@@ -418,9 +423,10 @@ pub struct Fade {
     pub start: f64,
 }
 
+/// The lines let go away from a card, which draw back into it along their routes.
 pub struct Retract {
-    pub sources: Vec<String>,
-    pub end: Spring2,
+    pub routes: Vec<Route>,
+    pub start: f64,
 }
 
 pub struct KeyLink {
@@ -1303,14 +1309,11 @@ impl Canvas {
             if let Some(Gesture::Connect { end, .. } | Gesture::Reconnect { end, .. }) = &mut self.gesture {
                 end.step(seconds);
             }
-            if let Some(retract) = &mut self.retract {
-                retract.end.step(seconds);
-            }
-        }
-        if self.retract.as_ref().is_some_and(|retract| !retract.end.moving()) {
-            self.retract = None;
         }
         let now = self.time;
+        if self.retract.as_ref().is_some_and(|retract| now >= retract.start + RETRACT) {
+            self.retract = None;
+        }
         self.draws.retain(|draw| now < draw.start + DRAW_IN);
         self.fades.retain(|fade| now < fade.start + FADE);
         if self.trail.as_ref().is_some_and(|(_, start)| now >= start + TRAIL_FADE) {
@@ -1785,7 +1788,7 @@ impl Canvas {
             Gesture::Connect { sources, target: Some(Target { card, both: true, .. }), .. } => {
                 self.link(&sources, &card);
             }
-            Gesture::Connect { sources, end, .. } => self.retract_to(sources, end),
+            Gesture::Connect { sources, end, .. } => self.retract_to(&sources, end.value()),
             Gesture::Reconnect { dir, moved: false, .. } => {
                 self.selected.clear();
                 self.selected_link = Some(dir);
@@ -1805,10 +1808,22 @@ impl Canvas {
         }
     }
 
-    fn retract_to(&mut self, sources: Vec<String>, mut end: Spring2) {
-        let Some(card) = sources.first().and_then(|id| self.card(id)) else { return };
-        end.to(geometry::border_point(&card.shape(0.0), end.value()));
-        self.retract = Some(Retract { sources, end });
+    /// Each line starts a little inside its card, so that its rounded end goes behind the card too.
+    fn retract_to(&mut self, sources: &[String], end: Point) {
+        let routes: Vec<Route> = sources
+            .iter()
+            .filter_map(|id| self.card(id))
+            .filter_map(|card| self.route_to_point(card, end))
+            .map(|mut route| {
+                let way = (route.points[1] - route.points[0]).normalize();
+                route.points[0] -= way * RETRACT_INSIDE;
+                route
+            })
+            .collect();
+        if routes.is_empty() {
+            return;
+        }
+        self.retract = Some(Retract { routes, start: self.time });
     }
 
     /// The `input` end (or output end) of `dir` dropped on `target`, or on the background.
@@ -1818,7 +1833,7 @@ impl Canvas {
             return;
         }
         let Some(target) = target else {
-            let toast = format!("{} no longer commands {}", self.name(&dir.0), self.name(&dir.1));
+            let toast = format!("{} no longer controls {}", self.name(&dir.0), self.name(&dir.1));
             self.commit_links(next, Some(toast), None, false);
             return;
         };
@@ -1845,7 +1860,7 @@ impl Canvas {
                     self.record(before);
                 }
             }
-            Some(Gesture::Connect { sources, end, .. }) => self.retract_to(sources, end),
+            Some(Gesture::Connect { sources, end, .. }) => self.retract_to(&sources, end.value()),
             _ => {}
         }
         self.settle_lights();
@@ -1926,7 +1941,7 @@ impl Canvas {
 
     fn delete(&mut self) {
         if let Some(dir) = self.selected_link.clone() {
-            let toast = format!("{} no longer commands {}", self.name(&dir.0), self.name(&dir.1));
+            let toast = format!("{} no longer controls {}", self.name(&dir.0), self.name(&dir.1));
             self.remove_where(|way| *way == dir, |_| toast, None);
             return;
         }
@@ -2174,9 +2189,9 @@ impl Canvas {
     fn choices(&self, a: &str, b: &str) -> Vec<Choice> {
         let (name_a, name_b) = (self.name(a), self.name(b));
         [
-            (Direction::AToB, format!("Only {name_a} commands {name_b}")),
+            (Direction::AToB, format!("Only {name_a} controls {name_b}")),
             (Direction::Both, "Both ways".to_owned()),
-            (Direction::BToA, format!("Only {name_b} commands {name_a}")),
+            (Direction::BToA, format!("Only {name_b} controls {name_a}")),
         ]
         .into_iter()
         .map(|(direction, title)| Choice {
@@ -2233,7 +2248,7 @@ impl Canvas {
 
     fn link_tip(&self, from: &str, to: &str) -> String {
         let (agents, _, last) = self.activity_of(from, to);
-        let mut parts = vec![text::commands(&self.name(from), &self.name(to), true, false)];
+        let mut parts = vec![text::controls(&self.name(from), &self.name(to), true, false)];
         if agents > 0 {
             parts.push(format!("{} now", text::agents(agents)));
         }
@@ -2504,7 +2519,7 @@ impl Canvas {
             };
             elements.push(Element {
                 id: format!("link:{from}:{to}"),
-                label: text::commands(&self.name(&from), &self.name(&to), true, false),
+                label: text::controls(&self.name(&from), &self.name(&to), true, false),
                 value: self.link_tip(&from, &to),
                 frame: frame(line.route.bounds()),
                 actions: vec![other_way, Action { title: "Disconnect".to_owned(), command: remove }],
@@ -2522,7 +2537,7 @@ impl Canvas {
     pub fn status(&self, card: &Card) -> String {
         let server = &card.server;
         let offline_for = server.offline_since.map(|since| (self.now - since).max(0.0));
-        text::status(server.capable, server.online, server.agents, offline_for)
+        text::status(server.capable, server.online, server.off, server.agents, offline_for)
     }
 
     pub fn pairs(&self) -> Vec<PairRow> {

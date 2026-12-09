@@ -5,8 +5,8 @@ use motile_core::all_servers::AllServersView;
 use motile_core::api::Command;
 use motile_protocol::wire::{AgentAccount, Bucket, ContinueSettings, PrivacyPane, PullRequestSettings, Request};
 
-use super::Store;
 use super::shortcuts::Shortcuts;
+use super::{Store, preferences};
 use crate::models::{Server, agent_name};
 
 /// A page of the settings, listed in the settings' sidebar.
@@ -15,6 +15,7 @@ pub enum SettingsSection {
     #[default]
     General,
     Notifications,
+    Voice,
     Accounts,
     Servers,
     Projects,
@@ -29,9 +30,10 @@ pub enum SettingsSection {
 impl SettingsSection {
     /// In the order they are reached for: what the client is, then what it works with, and the
     /// keys last.
-    pub const ALL: [SettingsSection; 11] = [
+    pub const ALL: [SettingsSection; 12] = [
         SettingsSection::General,
         SettingsSection::Notifications,
+        SettingsSection::Voice,
         SettingsSection::Accounts,
         SettingsSection::Servers,
         SettingsSection::AgentGateway,
@@ -47,6 +49,7 @@ impl SettingsSection {
         match self {
             SettingsSection::General => "General",
             SettingsSection::Notifications => "Notifications",
+            SettingsSection::Voice => "Voice",
             SettingsSection::Keyboard => "Keybindings",
             SettingsSection::Servers => "Servers",
             SettingsSection::Accounts => "Providers",
@@ -63,6 +66,7 @@ impl SettingsSection {
         match self {
             SettingsSection::General => "sliders-horizontal",
             SettingsSection::Notifications => "bell",
+            SettingsSection::Voice => "mic",
             SettingsSection::Keyboard => "keyboard",
             SettingsSection::Servers => "server",
             SettingsSection::Accounts => "bot",
@@ -93,10 +97,7 @@ pub struct SettingsEntry {
 /// The title of the switches of the alerts the user wants.
 pub const ALERT_CHOICES: &str = "Alert me when an agent";
 
-const WORKING_SHELF: &str = "sidebar.workingShelf";
-const TURN_CHANGES: &str = "transcript.turnChanges";
-
-const ENTRIES: [(&str, &str, SettingsSection, &str); 34] = [
+const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
     ("updates", "Updates", SettingsSection::General, "version check for updates release"),
     ("appearance", "Theme", SettingsSection::General, "appearance light dark system mode"),
@@ -124,6 +125,29 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 34] = [
         SettingsSection::Notifications,
         "finishes fails approval question plan usage limit alerts",
     ),
+    (
+        "voice-target",
+        "Transcribe with",
+        SettingsSection::Voice,
+        "dictation speech to text where this computer server cloud provider audio",
+    ),
+    (
+        "voice-models",
+        "Transcription",
+        SettingsSection::Voice,
+        "whisper model download remove use existing file gpu cpu unload streaming",
+    ),
+    ("voice-providers", "Cloud providers", SettingsSection::Voice, "openai grok openrouter elevenlabs api key cloud"),
+    ("voice-recognition", "Recognition", SettingsSection::Voice, "language auto translate english"),
+    ("voice-dictionary", "Dictionary", SettingsSection::Voice, "personal project words terms misspellings aliases"),
+    (
+        "voice-cleanup",
+        "Cleanup",
+        SettingsSection::Voice,
+        "skip silence remove fillers um uh punctuation correction cue",
+    ),
+    ("voice-shortcut", "Dictation shortcut", SettingsSection::Voice, "push to talk hold toggle auto keys"),
+    ("voice-microphones", "Microphones", SettingsSection::Voice, "priority built-in wired bluetooth test record"),
     (
         "agent-accounts",
         "Provider Accounts",
@@ -200,7 +224,13 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 34] = [
         "text-model",
         "Model",
         SettingsSection::TextGeneration,
-        "titles branch names commit messages pull requests writer",
+        "titles branch names commit messages pull requests writer effort reasoning",
+    ),
+    (
+        "dictation-model",
+        "Dictation cleanup",
+        SettingsSection::TextGeneration,
+        "voice dictate clean up model effort reasoning",
     ),
     ("branch-names", "Branch names", SettingsSection::TextGeneration, "instructions prefix naming"),
     ("integration-linear", "Linear", SettingsSection::Integrations, "issues tracker tab connect"),
@@ -284,33 +314,31 @@ impl Store {
     }
 
     /// Whether a new draft starts on the account of its agent that has used the least of its
-    /// limits, kept on this device.
+    /// limits.
     pub fn manages_new_threads(&self) -> bool {
-        self.prefs.bool("manageNewThreads")
+        self.preferences.bool_or(preferences::MANAGE_NEW_THREADS, false)
     }
 
     pub fn set_manages_new_threads(&mut self, on: bool) {
-        self.prefs.set("manageNewThreads", on);
+        self.set_preference(preferences::MANAGE_NEW_THREADS, on);
     }
 
     /// Whether working threads have a shelf of their own, or stay among the active ones.
     pub fn working_shelf(&self) -> bool {
-        self.prefs.get(WORKING_SHELF).unwrap_or(true)
+        self.preferences.bool_or(preferences::WORKING_SHELF, true)
     }
 
     pub fn set_working_shelf(&mut self, on: bool) {
-        self.prefs.set(WORKING_SHELF, on);
-        self.set_threads(self.threads.clone());
+        self.set_preference(preferences::WORKING_SHELF, on);
     }
 
-    /// Whether a finished turn ends with the files it changed.
+    /// Whether a finished turn ends with the files it changed, which the core sees to.
     pub fn shows_turn_changes(&self) -> bool {
-        self.prefs.get(TURN_CHANGES).unwrap_or(true)
+        self.preferences.bool_or(preferences::TURN_CHANGES, true)
     }
 
     pub fn set_shows_turn_changes(&mut self, on: bool) {
-        self.prefs.set(TURN_CHANGES, on);
-        self.send(Command::HideChanges { hidden: !on });
+        self.set_preference(preferences::TURN_CHANGES, on);
     }
 
     /// What the server does with pull requests by itself.
@@ -326,6 +354,17 @@ impl Store {
     /// Takes the server to be off some of the time, or always on, for the whole account.
     pub fn set_sometimes_off(&mut self, sometimes_off: bool, server: &Server) {
         let command = Command::SetSometimesOff { server_id: server.id.clone(), sometimes_off };
+        self.ask(command, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+    }
+
+    /// Shows the server with `icon` on every device of the account; its machine's goes back to
+    /// following what the machine says.
+    pub fn set_server_icon(&mut self, icon: &str, server: &Server) {
+        let command = Command::SetServerIcon { server_id: server.id.clone(), icon: Some(icon.to_string()) };
         self.ask(command, |store, result, _| {
             if let Err(error) = result {
                 store.fail(error);

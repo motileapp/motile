@@ -11,7 +11,9 @@ use motile_core::all_servers::AllServersView;
 use motile_core::api::{SyncState, SyncView};
 use motile_core::computer_use::OpenSettings;
 use motile_core::link::State;
-use motile_protocol::wire::{Agent, AgentAccount, ContinueSettings, PullRequestSettings, WorktreeCleanup};
+use motile_protocol::wire::{
+    Agent, AgentAccount, ContinueSettings, PullRequestSettings, WorktreeCleanup, WriterPurpose,
+};
 
 use super::account_sheet::AccountSheet;
 use super::agent_gateway::AgentGatewayPage;
@@ -24,6 +26,10 @@ use super::layout::{
 use super::links::{LinksCanvas, server_target};
 use super::mcp_gateway::McpGatewayPage;
 use super::relay_sheet::RelaySheet;
+use super::server_icon_sheet::ServerIconSheet;
+use super::voice::{ProjectWordsSheet, VoicePage};
+use super::voice_key_sheet::VoiceKeySheet;
+use crate::composer::{effort_label, effort_symbol};
 use crate::format;
 use crate::models::{self, AGENTS, AgentAccountExt, Project, Server, agent_name, new_account};
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
@@ -141,15 +147,19 @@ pub struct SettingsPage {
     store: Entity<Store>,
     branch_editors: HashMap<String, Entity<BranchInstructions>>,
     setup: Option<Entity<SetupSheet>>,
+    project_words: Option<Entity<ProjectWordsSheet>>,
     account: Option<Entity<AccountSheet>>,
     backup: Option<Entity<BackupSheet>>,
     relay: Option<Entity<RelaySheet>>,
+    voice_key: Option<Entity<VoiceKeySheet>>,
+    server_icon: Option<Entity<ServerIconSheet>>,
     removal: Option<Removal>,
     keybindings: Option<Entity<KeybindingsPage>>,
     /// The links between the servers, while their section is open.
     links: Option<Entity<LinksCanvas>>,
     agent_gateway: Option<Entity<AgentGatewayPage>>,
     mcp_gateway: Option<Entity<McpGatewayPage>>,
+    voice: Option<Entity<VoicePage>>,
     project_query: Entity<InputState>,
     scroll: ScrollHandle,
     /// Where the page scrolls on its way to what a search picked.
@@ -172,14 +182,18 @@ impl SettingsPage {
             store,
             branch_editors: HashMap::new(),
             setup: None,
+            project_words: None,
             account: None,
             backup: None,
             relay: None,
+            voice_key: None,
+            server_icon: None,
             removal: None,
             keybindings: None,
             links: None,
             agent_gateway: None,
             mcp_gateway: None,
+            voice: None,
             project_query,
             scroll: ScrollHandle::new(),
             scrolling: None,
@@ -312,7 +326,7 @@ impl SettingsPage {
                 let store = store.clone();
                 move |_: &mut Window, cx: &mut App| {
                     store.update(cx, |store, cx| {
-                        store.prefs.set(Store::STEERS_KEY, steers);
+                        store.set_steers(steers);
                         cx.notify();
                     })
                 }
@@ -489,9 +503,15 @@ impl SettingsPage {
                 .margin(beside(0., half));
             let remove = Self::ask_removal(&page, Removal::Server(Box::new(server.clone())));
             let delete = Self::ask_removal(&page, Removal::ServerCompletely(Box::new(server.clone())));
+            let (icon_page, icon_server) = (page.clone(), server.id.clone());
             let menu = more(("server-menu", index), format!("What to do with {}", server.name), move |_, _| {
                 let (remove, delete) = (remove.clone(), delete.clone());
+                let (page, server_id) = (icon_page.clone(), icon_server.clone());
                 Menu::new()
+                    .symbol_item("Choose an Icon", "image", move |_, cx| {
+                        let _ = page.update(cx, |page, cx| page.open_server_icon_sheet(server_id.clone(), cx));
+                    })
+                    .separator()
                     .danger_symbol_item("Unlink Server", "unlink", move |window, cx| remove(window, cx))
                     .danger_symbol_item("Delete", "trash-2", move |window, cx| delete(window, cx))
             })
@@ -573,6 +593,17 @@ impl SettingsPage {
 
     pub fn close_relay_sheet(&mut self, cx: &mut Context<Self>) {
         self.relay = None;
+        cx.notify();
+    }
+
+    fn open_server_icon_sheet(&mut self, server_id: String, cx: &mut Context<Self>) {
+        let (store, page) = (self.store.clone(), cx.weak_entity());
+        self.server_icon = Some(cx.new(|_| ServerIconSheet::new(store, page, server_id)));
+        cx.notify();
+    }
+
+    pub fn close_server_icon_sheet(&mut self, cx: &mut Context<Self>) {
+        self.server_icon = None;
         cx.notify();
     }
 
@@ -1012,6 +1043,7 @@ impl SettingsPage {
             let menu = more(("project-menu", index), format!("What to do with {}", project.name), move |_, _| {
                 let (store, icon_project) = (store.clone(), chosen.id.clone());
                 let (setup_page, setup_project) = (setup_page.clone(), chosen.clone());
+                let (words_page, words_project) = (setup_page.clone(), chosen.clone());
                 let remove = remove.clone();
                 Menu::new()
                     .symbol_item("Choose an Icon", "image", move |_, cx| {
@@ -1025,6 +1057,10 @@ impl SettingsPage {
                             let project = setup_project.clone();
                             let _ = setup_page.update(cx, |page, cx| page.open_setup(project, window, cx));
                         })
+                    })
+                    .symbol_item("Dictation Dictionary", "mic", move |window, cx| {
+                        let project = words_project.clone();
+                        let _ = words_page.update(cx, |page, cx| page.open_project_words(project, window, cx));
                     })
                     .separator()
                     .danger_symbol_item("Remove Project", "trash-2", move |window, cx| remove(window, cx))
@@ -1076,8 +1112,19 @@ impl SettingsPage {
         cx.notify();
     }
 
-    /// The model that writes thread titles, branch names, commit messages and pull requests, and
-    /// how it names branches, by server.
+    fn open_project_words(&mut self, project: Project, window: &mut Window, cx: &mut Context<Self>) {
+        let (store, page) = (self.store.clone(), cx.weak_entity());
+        self.project_words = Some(cx.new(|cx| ProjectWordsSheet::new(store, page, project, window, cx)));
+        cx.notify();
+    }
+
+    pub fn close_project_words(&mut self, cx: &mut Context<Self>) {
+        self.project_words = None;
+        cx.notify();
+    }
+
+    /// The models that write thread titles, branch names, commit messages and pull requests and
+    /// clean up dictations, with their efforts, and how branches are named, by server.
     fn text_generation(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let servers: Vec<Server> =
             self.store.read(cx).servers.iter().filter(|server| writes_text(server)).cloned().collect();
@@ -1085,36 +1132,12 @@ impl SettingsPage {
             let text = "The model that writes thread titles, branch names, commit messages and pull requests is set on each of your servers, once one is connected.";
             return vec![note(text, cx)];
         }
-        let mut rows = Vec::new();
-        for (index, server) in servers.iter().enumerate() {
-            let chosen = server
-                .text_model
-                .as_ref()
-                .and_then(|id| server.models.iter().find(|model| &model.id == id).map(|model| model.name.clone()))
-                .unwrap_or("Automatic".into());
-            let (store, menu_server) = (self.store.clone(), server.clone());
-            let menu = ActionMenu::new(("text-model", index), chosen, move |_, _| {
-                let server = menu_server.clone();
-                let automatic = {
-                    let (store, id) = (store.clone(), server.id.clone());
-                    move |_: &mut Window, cx: &mut App| store.update(cx, |store, _| store.set_text_model(None, &id))
-                };
-                server.distinct_models().into_iter().fold(Menu::new().item("Automatic", automatic), |menu, model| {
-                    let (store, id, model_id) = (store.clone(), server.id.clone(), model.id.clone());
-                    menu.item(model.name.clone(), move |_, cx| {
-                        let model = model_id.clone();
-                        store.update(cx, |store, _| store.set_text_model(Some(model), &id))
-                    })
-                })
-            })
-            .button(outline);
-            rows.push(row(vec![server_label(server, cx)], vec![menu.into_any_element()]).into_any_element());
-            if index + 1 < servers.len() {
-                rows.push(divider_on(Surface::Card, cx).into_any_element());
-            }
+        let all: Vec<&Server> = servers.iter().collect();
+        let mut groups = vec![self.writer_group(WriterPurpose::Text, &all, cx)];
+        let dictating: Vec<&Server> = servers.iter().filter(|server| server.picks_writers).collect();
+        if !dictating.is_empty() {
+            groups.push(self.writer_group(WriterPurpose::Dictation, &dictating, cx));
         }
-        let caption = "The model that writes thread titles, branch names, commit messages and pull requests";
-        let mut groups = vec![group("text-model", "Model", Some(caption), true, rows, cx)];
         let naming: Vec<&Server> = servers.iter().filter(|server| names_branches(server)).collect();
         if naming.is_empty() {
             return groups;
@@ -1133,6 +1156,28 @@ impl SettingsPage {
         let caption = "How the writer is told to name the branches it makes";
         groups.push(group("branch-names", "Branch names", Some(caption), true, rows, cx));
         groups
+    }
+
+    fn writer_group(&self, purpose: WriterPurpose, servers: &[&Server], cx: &mut Context<Self>) -> AnyElement {
+        let mut rows = Vec::new();
+        for (index, server) in servers.iter().enumerate() {
+            let menus = writer_menus(&self.store, purpose, server, index);
+            rows.push(row(vec![server_label(server, cx)], menus).into_any_element());
+            if index + 1 < servers.len() {
+                rows.push(divider_on(Surface::Card, cx).into_any_element());
+            }
+        }
+        let (id, title, caption) = match purpose {
+            WriterPurpose::Text => (
+                "text-model",
+                "Model",
+                "The model that writes thread titles, branch names, commit messages and pull requests",
+            ),
+            WriterPurpose::Dictation => {
+                ("dictation-model", "Dictation cleanup", "The model that cleans up what you dictate")
+            }
+        };
+        group(id, title, Some(caption), true, rows, cx)
     }
 
     /// What each server does with pull requests by itself.
@@ -1210,6 +1255,28 @@ impl SettingsPage {
     fn mcp_gateway(&mut self, cx: &mut Context<Self>) -> Entity<McpGatewayPage> {
         let store = self.store.clone();
         self.mcp_gateway.get_or_insert_with(|| cx.new(|cx| McpGatewayPage::new(store, cx))).clone()
+    }
+
+    fn voice(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<VoicePage> {
+        let (store, page) = (self.store.clone(), cx.weak_entity());
+        self.voice.get_or_insert_with(|| cx.new(|cx| VoicePage::new(store, page, window, cx))).clone()
+    }
+
+    pub fn open_voice_key_sheet(
+        &mut self,
+        provider: String,
+        servers: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (store, page) = (self.store.clone(), cx.weak_entity());
+        self.voice_key = Some(cx.new(|cx| VoiceKeySheet::new(store, page, provider, servers, window, cx)));
+        cx.notify();
+    }
+
+    pub fn close_voice_key_sheet(&mut self, cx: &mut Context<Self>) {
+        self.voice_key = None;
+        cx.notify();
     }
 
     fn keybindings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<KeybindingsPage> {
@@ -1329,6 +1396,7 @@ impl Render for SettingsPage {
         let groups = match section {
             SettingsSection::General => self.general(cx),
             SettingsSection::Notifications => self.notifications(cx),
+            SettingsSection::Voice => vec![self.voice(window, cx).into_any_element()],
             SettingsSection::Keyboard => Vec::new(),
             SettingsSection::Servers => self.servers(cx),
             SettingsSection::Accounts => self.agents(cx),
@@ -1352,10 +1420,26 @@ impl Render for SettingsPage {
         self.step_scrolling(window);
         let removal = self.removal_confirmation(window, cx);
         let setup = present_sheet("setup", self.setup.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
+        let project_words = present_sheet(
+            "project-words",
+            self.project_words.clone(),
+            |sheet, leaving| sheet.leaving = leaving,
+            window,
+            cx,
+        );
         let account =
             present_sheet("agent-account", self.account.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
         let backup = present_sheet("backup", self.backup.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
         let relay = present_sheet("relay", self.relay.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
+        let voice_key =
+            present_sheet("voice-key", self.voice_key.clone(), |sheet, leaving| sheet.leaving = leaving, window, cx);
+        let server_icon = present_sheet(
+            "server-icon",
+            self.server_icon.clone(),
+            |sheet, leaving| sheet.leaving = leaving,
+            window,
+            cx,
+        );
         div()
             .size_full()
             .pt(px(theme::TOP_BAR))
@@ -1379,9 +1463,12 @@ impl Render for SettingsPage {
             })
             .child(top_fade(c.background))
             .children(setup)
+            .children(project_words)
             .children(account)
             .children(backup)
             .children(relay)
+            .children(voice_key)
+            .children(server_icon)
             .children(removal)
     }
 }
@@ -1444,6 +1531,67 @@ fn availability(store: &Entity<Store>, index: usize, server: &Server) -> ActionM
         Menu::new().item("Always On", choose(false)).item("Sometimes On", choose(true))
     })
     .button(|button| outline(button).help(Server::AVAILABILITY_CAPTION))
+}
+
+/// The writer's model, then its effort, which waits for a model to be picked.
+fn writer_menus(store: &Entity<Store>, purpose: WriterPurpose, server: &Server, index: usize) -> Vec<AnyElement> {
+    let (model_id, effort_id) = match purpose {
+        WriterPurpose::Text => ("text-model", "text-effort"),
+        WriterPurpose::Dictation => ("dictation-model", "dictation-effort"),
+    };
+    let pick = server.writer(purpose).clone();
+    let set = {
+        let (store, id) = (store.clone(), server.id.clone());
+        move |model: Option<String>, effort: Option<String>, cx: &mut App| {
+            store.update(cx, |store, _| store.set_writer(purpose, model, effort, &id))
+        }
+    };
+    let models: Vec<(String, String)> =
+        server.writer_models().into_iter().map(|model| (model.id.clone(), model.name.clone())).collect();
+    let (menu_set, menu_effort) = (set.clone(), pick.effort.clone());
+    let model_menu = ActionMenu::new((model_id, index), server.writer_model_name(purpose), move |_, _| {
+        let automatic = {
+            let set = menu_set.clone();
+            move |_: &mut Window, cx: &mut App| set(None, None, cx)
+        };
+        models.iter().fold(Menu::new().item("Automatic", automatic), |menu, (id, name)| {
+            let (set, model, effort) = (menu_set.clone(), id.clone(), menu_effort.clone());
+            menu.item(name.clone(), move |_, cx| set(Some(model.clone()), effort.clone(), cx))
+        })
+    })
+    .button(outline);
+    let mut menus = vec![model_menu.into_any_element()];
+    if !server.picks_writers {
+        return menus;
+    }
+    let effort = server.writer_effort(purpose).to_string();
+    let efforts = server.writer_efforts(purpose);
+    let automatic = pick.model.is_none();
+    let effort_menu = ActionMenu::new((effort_id, index), writer_effort_label(&effort), move |_, _| {
+        efforts.iter().fold(Menu::new(), |menu, option| {
+            let (set, model) = (set.clone(), pick.model.clone());
+            let chosen = (!option.is_empty()).then(|| option.clone());
+            menu.symbol_item(writer_effort_label(option), effort_symbol(option), move |_, cx| {
+                set(model.clone(), chosen.clone(), cx)
+            })
+        })
+    })
+    .button(|button| {
+        let button = outline(button).disabled(automatic);
+        match effort.is_empty() {
+            true => button,
+            false => button.symbol(effort_symbol(&effort)),
+        }
+    });
+    menus.push(effort_menu.into_any_element());
+    menus
+}
+
+fn writer_effort_label(effort: &str) -> String {
+    match effort {
+        "" => "Automatic".into(),
+        effort => effort_label(effort),
+    }
 }
 
 fn outline(button: ActionButton) -> ActionButton {
@@ -1576,7 +1724,7 @@ fn server_summary(server: &Server, cx: &App) -> AnyElement {
         .flex()
         .items_center()
         .text_color(c.muted_foreground)
-        .child(icons::symbol("server", IconSize::Md));
+        .child(icons::symbol(server.icon, IconSize::Md));
     div()
         .flex_1()
         .min_w_0()
@@ -1653,7 +1801,7 @@ fn accounts_unavailable(server: &Server) -> Option<String> {
 
 fn server_label(server: &Server, cx: &App) -> AnyElement {
     let deleting = server.deleting.then(|| "Deleting".to_string());
-    label(server.name.clone(), deleting, Some("server"), Cut::Wraps, cx)
+    label(server.name.clone(), deleting, Some(server.icon), Cut::Wraps, cx)
 }
 
 /// Stands in for a server's menu while it is deleted completely.

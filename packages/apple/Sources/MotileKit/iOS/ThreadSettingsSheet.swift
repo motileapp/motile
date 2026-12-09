@@ -178,27 +178,34 @@ struct ThreadSettingsSheet: View {
             } label: {
                 LabeledContent("Access") { SymbolValue(store.composerAccess(scope).label, symbol: store.composerAccess(scope).symbol) }
             }
+            if let project = store.composerProject(scope) {
+                server(project)
+            }
         } header: {
             Text("Options")
         }
         .listRowBackground(surface.color(.box))
     }
 
-    /// Where the thread works: the server, the folder or a worktree of its own, and the branch
+    /// The thread's server, which a new thread whose project is on more than one picks.
+    @ViewBuilder private func server(_ project: Project) -> some View {
+        let copies = store.draftProjectCopies
+        if !copies.isEmpty {
+            Picker("Server", selection: Binding(get: { project.id }, set: { store.setNewThreadProject($0) })) {
+                ForEach(copies) { copy in
+                    Text(store.server(copy.serverID)?.shortName ?? "").tag(copy.id)
+                }
+            }
+            .tint(Color.themePrimary)
+        } else if let server = store.server(project.serverID) {
+            LabeledContent("Server", value: server.shortName)
+        }
+    }
+
+    /// Where the thread works: the folder or a worktree of its own, and the branch
     /// checked out there. A thread that starts in a new worktree picks the branch it starts from.
     private func workspace(_ project: Project) -> some View {
         Section {
-            let copies = store.draftProjectCopies
-            if !copies.isEmpty {
-                Picker("Server", selection: Binding(get: { project.id }, set: { store.setNewThreadProject($0) })) {
-                    ForEach(copies) { copy in
-                        Text(store.server(copy.serverID)?.shortName ?? "").tag(copy.id)
-                    }
-                }
-                .tint(Color.themePrimary)
-            } else if let server = store.server(project.serverID) {
-                LabeledContent("Server", value: server.shortName)
-            }
             LabeledContent("Project", value: project.name)
             if project.worktree != nil {
                 LabeledContent("Works in", value: "Worktree")
@@ -270,9 +277,8 @@ struct ThreadSettingsSheet: View {
     }
 }
 
-/// A setting's options on a page of their own, drawn like the sheet's list. Picking one goes back.
 /// Words with their symbol before them, as a row's value or a choice.
-private struct SymbolValue: View {
+struct SymbolValue: View {
     let title: String
     let symbol: Symbol
 
@@ -289,7 +295,8 @@ private struct SymbolValue: View {
     }
 }
 
-private struct ChoiceList<Option: Hashable>: View {
+/// A setting's options on a page of their own, drawn like the sheet's list. Picking one goes back.
+struct ChoiceList<Option: Hashable>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.surface) private var surface
     let title: String

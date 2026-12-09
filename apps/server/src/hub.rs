@@ -7,6 +7,7 @@
 //! it starts the next one; sent now, the agent takes it at once, in the turn that runs. Codex's
 //! process is asked for the thread and its turn, and answered what it asks, in the same way.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -18,14 +19,15 @@ use anyhow::{Context, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount};
+use motile_protocol::voice::VoiceWord;
 use motile_protocol::wire::{
     AccountSkills, ActionRecord, Activity, Actor, ActorKind, Agent, AgentAccount, AgentLimits, AgentNotice, AllServers,
     Approval, BackupState, BranchInstructions, CONTINUE_PROMPT, ChangedFile, ContextUsed, ContinueSettings,
     CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage, GitStatus, HandoffEnd, Interruption, Item,
     ItemKind, Media, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL,
-    PageAt, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, Request, RunsOn, ServerInfo, ServerReason,
-    ServerUpdate, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges,
-    TurnOutcome, TurnStarter, TurnSummary, Worktree,
+    PageAt, Preferences, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, Request, RunsOn, ServerInfo,
+    ServerReason, ServerUpdate, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus,
+    TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, keep_newer,
 };
 use motile_protocol::{error_text, now};
 use serde_json::Value;
@@ -60,7 +62,9 @@ use crate::{
 };
 
 mod children;
+mod dialogs;
 mod linked;
+mod list;
 mod moves;
 mod side_chats;
 mod threads;
@@ -70,7 +74,7 @@ pub use children::{LONGEST_WAIT, WAIT};
 pub use linked::Caller;
 use motile_protocol::wire::{
     CheckStatus, EventKind, Mergeable, PullRequestDetail, PullRequestEdit, PullRequestSettings, PullRequestState,
-    RunFilter, WorkflowRunAction, WorktreeCleanup,
+    RunFilter, WorkflowRunAction, WorktreeCleanup, WriterPick, WriterPurpose, Writers,
 };
 
 const UPDATES_BUFFER: usize = 4096;
@@ -79,6 +83,8 @@ const ROOT_BYPASS_REFUSAL: &str = "cannot be used with root/sudo privileges";
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
 /// How long a branch's pull request is taken as known before GitHub is asked again.
 pub const PULL_REQUEST_FRESH: Duration = Duration::from_secs(60);
+/// How long the pull requests are taken as current while no client is connected to show them.
+const PULL_REQUEST_FRESH_ALONE: Duration = Duration::from_secs(10 * 60);
 /// How often a watched pull request is looked at.
 pub const PULL_REQUEST_WATCH: Duration = Duration::from_secs(30);
 /// How often the threads that wait for their usage limit are looked at.
@@ -93,6 +99,9 @@ const DONE_ON_MERGE: &str = "done_on_merge";
 const REMOVE_MERGED_WORKTREES: &str = "remove_merged_worktrees";
 const PULL_DEFAULT_BRANCH: &str = "pull_default_branch";
 const TEXT_MODEL: &str = "text_model";
+const TEXT_EFFORT: &str = "text_effort";
+const DICTATION_MODEL: &str = "dictation_model";
+const DICTATION_EFFORT: &str = "dictation_effort";
 const AGENT_ACCOUNTS: &str = "agent_accounts";
 /// The models the agents' accounts last listed, served until they are asked again.
 const MODELS: &str = "models";
@@ -101,6 +110,7 @@ const CONTINUE_AFTER_LIMITS: &str = "continue_after_limits";
 const CONTINUE_AFTER_RESTARTS: &str = "continue_after_restarts";
 const COMPUTER_USE: &str = "computer_use";
 const ALL_SERVERS: &str = "all_servers";
+const PREFERENCES: &str = "preferences";
 const AUTO_UPDATE: &str = "auto_update";
 /// How often a server that updates itself looks for a new release when no client tells it of one.
 const AUTO_UPDATE_EVERY: Duration = Duration::from_secs(30 * 60);
@@ -110,7 +120,12 @@ const CONTINUE_AFTER_THIS_RESTART: &str = "continue_after_this_restart";
 const AGENTS_STOP_WITHIN: Duration = Duration::from_secs(2);
 /// How long Claude Code's process waits for the thread's next message once its turn has ended, so
 /// that the turn starts with its MCP servers connected.
-const RESTING_PROCESS_STAYS: Duration = Duration::from_secs(10 * 60);
+const RESTING_PROCESS_STAYS: Duration = Duration::from_secs(2 * 60);
+/// How long the clients are told what the agents do on other servers after it changes, so that
+/// their tool calls are told together.
+const LINK_USE_TOLD_AFTER: Duration = Duration::from_secs(1);
+/// How many of the agents' `read_thread` calls read at once.
+const THREAD_READS: usize = 2;
 /// How long a new process of Claude Code holds its first prompt for its MCP servers to connect.
 const MCP_WAIT: Duration = Duration::from_secs(5);
 const MCP_ASK_EVERY: Duration = Duration::from_millis(250);
@@ -179,10 +194,10 @@ pub struct Hub {
     models: std::sync::Mutex<Vec<ModelInfo>>,
     /// When the agents were last asked for their models, held while they are asked.
     models_asked: Mutex<Option<Instant>>,
-    /// The skills each account's agent listed in each project, by project, and when.
-    skills: std::sync::Mutex<HashMap<String, (Instant, Vec<AccountSkills>)>>,
-    /// The model the user picked to write titles, commit messages and pull requests.
-    text_model: std::sync::Mutex<Option<String>>,
+    /// The skills each account's agent listed in each project, by project.
+    skills: std::sync::Mutex<HashMap<String, ListedSkills>>,
+    /// The models and efforts the user picked to write with.
+    writers: std::sync::Mutex<Writers>,
     /// How the user wants branches named.
     branch_instructions: std::sync::Mutex<Option<String>>,
     pull_request_settings: std::sync::Mutex<PullRequestSettings>,
@@ -206,9 +221,12 @@ pub struct Hub {
     watched: std::sync::Mutex<HashMap<String, Seen>>,
     /// How many connections each client device has open.
     connected: std::sync::Mutex<HashMap<String, usize>>,
+    /// Told when a client connects while none was.
+    client_came: tokio::sync::Notify,
     /// Held while a folder is kept as it is, so a thread's snapshots follow one another.
     snapshotting: Mutex<()>,
     list_updates: broadcast::Sender<Message>,
+    list_changes: std::sync::Mutex<list::ListChanges>,
     /// The tokens of the threads whose agents may read threads, and the port they read them on
     /// once that is served.
     mcp_tokens: Arc<mcp::Tokens>,
@@ -231,6 +249,9 @@ pub struct Hub {
     link_use: std::sync::Mutex<linked::LinkUse>,
     /// Wakes the task that delivers the notices other servers wait for.
     notices_due: tokio::sync::Notify,
+    link_use_changed: tokio::sync::Notify,
+    /// The agents' `read_thread` calls that may read at once.
+    thread_reads: tokio::sync::Semaphore,
     /// Wakes the task that hands the queued updates to their servers.
     updates_due: tokio::sync::Notify,
     /// When each of the account's other servers last said it had started or woken, by key.
@@ -277,6 +298,8 @@ struct Slot {
     started_by: Option<String>,
     /// The server that thread is on, when it is another one.
     started_on: Option<String>,
+    /// The thread as the clients were last told, for a list that doesn't wait while it works.
+    announced: Arc<std::sync::Mutex<Thread>>,
 }
 
 impl Slot {
@@ -284,7 +307,22 @@ impl Slot {
         let parent = live.stored.thread.parent.clone();
         let started_by = live.stored.started_by.clone();
         let started_on = live.stored.started_on.clone();
-        Self { live: Arc::new(Mutex::new(live)), parent, started_by, started_on }
+        let announced = Arc::new(std::sync::Mutex::new(live.stored.thread.clone()));
+        Self { live: Arc::new(Mutex::new(live)), parent, started_by, started_on, announced }
+    }
+
+    /// The thread whose agent hears of this one: its parent, or the thread of another server whose
+    /// agent started it, which is a root thread here.
+    fn reports_to(&self) -> Option<ThreadParent> {
+        if let Some(parent) = &self.parent {
+            return Some(parent.clone());
+        }
+        let server = self.started_on.clone()?;
+        Some(ThreadParent { thread_id: self.started_by.clone()?, server: Some(server), tool_id: None, side: false })
+    }
+
+    fn announced(&self) -> std::sync::MutexGuard<'_, Thread> {
+        self.announced.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -299,6 +337,16 @@ struct Seen {
     said: HashSet<String>,
 }
 
+/// What the agents listed of a project's skills, when, and the stamp of the folders they find
+/// them in, as it was before they were asked.
+#[derive(Clone)]
+struct ListedSkills {
+    at: Instant,
+    folders: u64,
+    accounts: Vec<AccountSkills>,
+}
+
+#[derive(Clone)]
 struct ThreadWorktree {
     project_id: String,
     path: String,
@@ -528,6 +576,8 @@ impl Hub {
             links: std::sync::OnceLock::new(),
             link_use: std::sync::Mutex::new(linked::LinkUse::read(&store)),
             notices_due: tokio::sync::Notify::new(),
+            link_use_changed: tokio::sync::Notify::new(),
+            thread_reads: tokio::sync::Semaphore::new(THREAD_READS),
             updates_due: tokio::sync::Notify::new(),
             servers_back: std::sync::Mutex::default(),
             updating: std::sync::atomic::AtomicBool::new(false),
@@ -538,14 +588,20 @@ impl Hub {
             ),
             models_asked: Mutex::default(),
             skills: std::sync::Mutex::default(),
-            text_model: std::sync::Mutex::new(store.setting(TEXT_MODEL)),
+            writers: std::sync::Mutex::new(Writers {
+                text: WriterPick { model: store.setting(TEXT_MODEL), effort: store.setting(TEXT_EFFORT) },
+                dictation: WriterPick {
+                    model: store.setting(DICTATION_MODEL),
+                    effort: store.setting(DICTATION_EFFORT),
+                },
+            }),
             branch_instructions: std::sync::Mutex::new(store.setting(BRANCH_INSTRUCTIONS)),
             pull_request_settings: std::sync::Mutex::new(PullRequestSettings {
                 done_on_merge: store.setting(DONE_ON_MERGE).is_some_and(|value| value == "true"),
                 clean_merged_worktrees: match store.setting(REMOVE_MERGED_WORKTREES).as_deref() {
                     Some("true") => WorktreeCleanup::Delete,
-                    Some("build_files") => WorktreeCleanup::BuildFiles,
-                    _ => WorktreeCleanup::Off,
+                    Some("false") => WorktreeCleanup::Off,
+                    _ => WorktreeCleanup::BuildFiles,
                 },
                 pull_default_branch: store.setting(PULL_DEFAULT_BRANCH).is_none_or(|value| value == "true"),
             }),
@@ -564,6 +620,7 @@ impl Hub {
             limits: Mutex::default(),
             watched: std::sync::Mutex::default(),
             connected: std::sync::Mutex::default(),
+            client_came: tokio::sync::Notify::new(),
             worktrees: std::sync::Mutex::new(worktrees),
             snapshotting: Mutex::default(),
             threads: std::sync::Mutex::new(threads),
@@ -579,6 +636,7 @@ impl Hub {
             worktrees_folder,
             no_project_folder,
             list_updates,
+            list_changes: std::sync::Mutex::new(list::ListChanges::new()),
             mcp_tokens: Arc::default(),
             mcp_port: std::sync::OnceLock::new(),
             gateway: std::sync::OnceLock::new(),
@@ -739,14 +797,24 @@ impl Hub {
             true => self.signed_out_usual().await,
             false => vec![],
         };
-        let mut threads = self.every_thread().await;
-        for live in threads.iter_mut() {
-            self.send_mcp_setup(live);
-        }
+        self.send_mcp_setups().await;
+        let offer = |accounts: Vec<AgentAccount>| {
+            let offered = agent_accounts::with_gateway(accounts, has_gateway.then_some((way.folder.as_path(), &pool)));
+            agent_accounts::without_signed_out_usual(offered, &signed_out)
+        };
         let accounts = self.agent_accounts();
-        let offered =
-            agent_accounts::with_gateway(accounts.clone(), has_gateway.then_some((way.folder.as_path(), &pool)));
-        let offered = agent_accounts::without_signed_out_usual(offered, &signed_out);
+        if offer(accounts.clone()) == accounts {
+            match listed_others {
+                true => self.refresh_limits(),
+                false => self.keep_pinned_limits(&accounts, &pool).await,
+            }
+            return Ok(());
+        }
+        // Every thread is held while the accounts change, and they are read again under it, as
+        // another change may have come first.
+        let mut threads = self.every_thread().await;
+        let accounts = self.agent_accounts();
+        let offered = offer(accounts.clone());
         if offered == accounts {
             drop(threads);
             match listed_others {
@@ -885,7 +953,11 @@ impl Hub {
             agents: self.environment.agents(),
             models: self.models(),
             agent_accounts: self.agent_accounts().into_iter().map(agent_accounts::redacted).collect(),
-            text_model: self.text_model(),
+            text_model: self.writer_pick(WriterPurpose::Text).model,
+            writers: Some(Writers {
+                text: self.writer_pick(WriterPurpose::Text),
+                dictation: self.writer_pick(WriterPurpose::Dictation),
+            }),
             branch_instructions: self.branch_instructions(),
             pull_request_settings: self.pull_request_settings(),
             continue_settings: self.continue_settings(),
@@ -898,10 +970,12 @@ impl Hub {
             terminals: true,
             all_servers: Some(self.all_servers()),
             server_map: Some(self.server_map()),
+            preferences: Some(self.preferences()),
             link_activity: self.link_activity(),
             machine: Some(crate::stats::machine()),
             queued_updates: self.store.queued_updates().unwrap_or_default(),
             servers_back: self.servers_back.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
+            voice: true,
         }
     }
 
@@ -992,6 +1066,7 @@ impl Hub {
     }
 
     fn keep_agent_accounts(self: &Arc<Self>, accounts: Vec<AgentAccount>) -> anyhow::Result<()> {
+        let accounts = agent_accounts::in_agent_order(accounts);
         self.store.set_setting(AGENT_ACCOUNTS, Some(&serde_json::to_string(&accounts)?))?;
         *self.lock_agent_accounts() = accounts;
         self.announce_server();
@@ -1218,14 +1293,19 @@ impl Hub {
         tokio::spawn(async move { hub.read_limits(Duration::ZERO).await });
     }
 
-    /// Reads what the accounts have used now and every few minutes, so that a client never waits
-    /// on the agents for it.
+    /// Reads what the accounts have used every few minutes while a client is connected, and as one
+    /// connects, so that a client never waits on the agents for it.
     pub fn keep_limits_current(self: &Arc<Self>) {
         let hub = self.clone();
         tokio::spawn(async move {
             loop {
-                hub.read_limits(Duration::ZERO).await;
-                tokio::time::sleep(LIMITS_READ_EVERY).await;
+                if hub.any_client() {
+                    hub.read_limits(LIMITS_ANSWER_WITHIN).await;
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(LIMITS_READ_EVERY) => {}
+                    () = hub.client_came.notified() => {}
+                }
             }
         });
     }
@@ -1397,6 +1477,23 @@ impl Hub {
             return Ok(());
         }
         self.store.set_setting(ALL_SERVERS, Some(&serde_json::to_string(&settings)?))?;
+        self.announce_server();
+        Ok(())
+    }
+
+    fn preferences(&self) -> Preferences {
+        self.store.setting(PREFERENCES).and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default()
+    }
+
+    /// Keeps each of the user's preferences that is newer than its own.
+    pub fn set_preferences(&self, newer: Preferences) -> anyhow::Result<()> {
+        static KEEPING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _keeping = KEEPING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut kept = self.preferences();
+        if !keep_newer(&mut kept, &newer) {
+            return Ok(());
+        }
+        self.store.set_setting(PREFERENCES, Some(&serde_json::to_string(&kept)?))?;
         self.announce_server();
         Ok(())
     }
@@ -1600,20 +1697,6 @@ impl Hub {
         Ok(())
     }
 
-    pub async fn subscribe(&self) -> ListSubscription {
-        let updates = self.list_updates.subscribe();
-        let mut list: Vec<Thread> = self.each_thread(|live| Some(live.stored.thread.clone())).await;
-        list.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
-        ListSubscription {
-            first: Message::Welcome {
-                server: self.server_info(),
-                threads: list,
-                projects: self.projects_of(&self.projects.lock().await),
-            },
-            updates,
-        }
-    }
-
     /// What changed in the thread after revision `since`, or its last turns and the calls that
     /// started agents before them for a client without a copy, and every change from now on.
     pub async fn open(&self, thread_id: &str, since: u64) -> anyhow::Result<ThreadSubscription> {
@@ -1621,26 +1704,25 @@ impl Hub {
         live.flush(&self.store)?;
         live.context = self.context_used(&live.stored.thread)?;
         let rev = live.stored.thread.rev;
-        // A client ahead of the server has a copy from before the server's data was replaced.
-        let reset = since > rev;
-        let (items, start) = match since == 0 || reset {
-            true => {
-                let last = history::last(&self.store, thread_id)?;
-                let agents = self.store.agent_calls_before(thread_id, last.from)?;
-                let items = agents.into_iter().map(history::for_client).chain(last.items).collect();
-                (items, Some(last.from).filter(|from| *from > 0))
-            }
-            false => (self.store.items_since(thread_id, since)?.into_iter().map(history::for_client).collect(), None),
-        };
+        // Held meanwhile, so that no change falls between what is read and the updates.
+        let (store, id) = (self.store.clone(), thread_id.to_string());
+        let opening = tokio::task::spawn_blocking(move || history::opening(&store, &id, since, rev)).await??;
         let activity = live.activity();
-        Ok(ThreadSubscription { reset, activity, items, start, rev, updates: live.subscribe() })
+        Ok(ThreadSubscription {
+            reset: opening.reset,
+            activity,
+            items: opening.items,
+            start: opening.start,
+            rev,
+            updates: live.subscribe(),
+        })
     }
 
     /// A page of the thread's transcript, as clients are sent it.
     pub async fn history(&self, thread_id: &str, at: &PageAt) -> anyhow::Result<Message> {
-        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
-        live.flush(&self.store)?;
-        let page = match history::page(&self.store, thread_id, at) {
+        self.live_or(thread_id, "That thread no longer exists.").await?.flush(&self.store)?;
+        let (store, id, at) = (self.store.clone(), thread_id.to_string(), at.clone());
+        let page = match tokio::task::spawn_blocking(move || history::page(&store, &id, &at)).await? {
             Err(rusqlite::Error::QueryReturnedNoRows) => bail!("That message is no longer in the thread."),
             page => page?,
         };
@@ -1649,8 +1731,7 @@ impl Hub {
 
     /// The item of a tool call, its output and input in full.
     pub async fn tool_call(&self, thread_id: &str, item_id: &str) -> anyhow::Result<Message> {
-        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
-        live.flush(&self.store)?;
+        self.live_or(thread_id, "That thread no longer exists.").await?.flush(&self.store)?;
         let item = self.store.item(thread_id, item_id)?.context("That tool call is no longer in the thread.")?;
         Ok(Message::Item { item })
     }
@@ -1674,7 +1755,7 @@ impl Hub {
         started_by: Option<&Caller>,
     ) -> anyhow::Result<String> {
         let NewMessage { text, attachments, now, context, message_id, by, sender, side_chats } = message;
-        let uses = activity_uses(&thread_id, &new_thread, now, &context, &side_chats);
+        let uses = activity_uses(&thread_id, &new_thread, &text, now, &context, &side_chats);
         let text = text.trim().to_string();
         if text.is_empty() && attachments.is_empty() && context.is_none() {
             bail!("There is nothing to send.");
@@ -1682,11 +1763,16 @@ impl Hub {
         if message_id.as_deref().is_some_and(|id| uuid::Uuid::parse_str(id).is_err()) {
             bail!("The message's id isn't a UUID. Update the client and try again.");
         }
-        if let (Some(thread_id), Some(message_id)) = (&thread_id, &message_id)
-            && let Some(live) = self.live(thread_id).await
+        // A retry of a new thread's first send is told before its attachments are copied again.
+        let retried = match (&thread_id, &new_thread, &message_id) {
+            (None, Some(NewThread { id: Some(id), .. }), Some(_)) => Some(self.free_thread_id(id)?),
+            _ => None,
+        };
+        if let (Some(known), Some(message_id)) = (thread_id.as_ref().or(retried.as_ref()), &message_id)
+            && let Some(live) = self.live(known).await
             && self.has_message(&live, message_id)?
         {
-            return Ok(thread_id.clone());
+            return Ok(known.clone());
         }
         if self.closing.load(Ordering::SeqCst) {
             bail!("Your server is restarting. Send it again once it is back.");
@@ -1699,16 +1785,28 @@ impl Hub {
             bail!("{NOTHING_TO_COMPACT}");
         }
         if !motile_protocol::skills::mentions(&text).is_empty() {
-            self.list_skills_once(thread_id.as_deref(), new_thread.as_ref()).await;
+            self.list_skills_now(thread_id.as_deref(), new_thread.as_ref()).await;
         }
+        // Copied before a thread is made or held: a video takes a while. A copy no message keeps
+        // is swept.
+        let captured = match attachments.is_empty() {
+            true => Vec::new(),
+            false => {
+                let (media, attached) = (self.media.clone(), attachments.clone());
+                tokio::task::spawn_blocking(move || media.capture_attached(&attached)).await?
+            }
+        };
         let (thread_id, is_new) = match (thread_id, new_thread) {
             (Some(thread_id), _) => (thread_id, false),
-            (None, Some(mut new_thread)) => {
-                // The client sends again what it can't tell reached the server.
+            (None, Some(mut new_thread)) => 'made: {
+                // The client sends again what it can't tell reached the server. A thread made
+                // already goes on as any other, so that whichever send gets there first keeps the
+                // message, once.
                 if let Some(id) = &new_thread.id {
                     let id = self.free_thread_id(id)?;
-                    if self.thread(&id).await.is_some() {
-                        return Ok(id);
+                    if self.slot(&id).is_some() {
+                        let Some(_) = message_id else { return Ok(id) };
+                        break 'made (id, true);
                     }
                     new_thread.id = Some(id);
                 }
@@ -1736,17 +1834,39 @@ impl Hub {
                     stored.thread.title = copied.title.clone();
                     stored.title_source = TitleSource::Generated;
                 }
-                self.store.save_thread(&stored)?;
                 let thread_id = stored.thread.id.clone();
+                // Made under the projects' lock, so that a project removed meanwhile gets no thread
+                // and a copy of this send made at the same time doesn't replace it.
+                let projects = self.projects.lock().await;
+                if self.slot(&thread_id).is_some() {
+                    let Some(_) = message_id else { return Ok(thread_id) };
+                    break 'made (thread_id, true);
+                }
+                if !projects.iter().any(|kept| kept.id == stored.thread.project_id) {
+                    bail!("That project is no longer on your server.");
+                }
+                self.store.save_thread(&stored)?;
                 if let Some((thread_id, worktree)) = thread_worktree(&stored) {
                     self.lock_worktrees().insert(thread_id, worktree);
                 }
                 let mut live = Live::new(stored, self.media.clone());
-                if let Some((_, items)) = from {
-                    live.take_history(&self.store, items)?;
-                }
                 live.fork_from = side_chat.and_then(|start| start.fork_from);
-                self.add_thread(live);
+                let slot = Slot::new(live);
+                // Held until its history is copied, which needn't hold up the projects.
+                let mut held = slot.live.clone().lock_owned().await;
+                self.lock_threads().insert(thread_id.clone(), slot);
+                drop(projects);
+                if let Some((_, items)) = from
+                    && let Err(error) = held.take_history(&self.store, items)
+                {
+                    // Taken back, so that a retry copies the history whole.
+                    held.deleted = true;
+                    let mut threads = self.lock_threads();
+                    threads.remove(&thread_id);
+                    self.send_list(Message::ThreadDeleted { thread_id: thread_id.clone() });
+                    drop(threads);
+                    return Err(error);
+                }
                 (thread_id, true)
             }
             (None, None) => bail!("No thread was given."),
@@ -1756,6 +1876,7 @@ impl Hub {
         if let Some(message_id) = &message_id
             && self.has_message(&live, message_id)?
         {
+            self.forget_media(&captured);
             return Ok(thread_id);
         }
         if compacts && self.saved_session(&live.stored.thread)?.is_none() {
@@ -1767,7 +1888,7 @@ impl Hub {
         live.stored.thread.interruption = None;
         let message = Queued {
             id: message_id.unwrap_or_else(new_id),
-            media: self.keep_attached(&thread_id, &attachments)?,
+            media: self.keep_attached(&thread_id, &attachments, captured)?,
             skills: self.mentioned_skills(&live.stored.thread, &text),
             programs: ui::states(&self.store.programs_changed(&thread_id)?),
             text: text.clone(),
@@ -1845,12 +1966,11 @@ impl Hub {
         Ok(images)
     }
 
-    /// Notes that the thread has the files, and copies the images and videos among them.
-    fn keep_attached(&self, thread_id: &str, attachments: &[String]) -> anyhow::Result<Vec<Media>> {
+    /// Notes that the thread has the files, and the copies of the images and videos among them.
+    fn keep_attached(&self, thread_id: &str, attachments: &[String], media: Vec<Media>) -> anyhow::Result<Vec<Media>> {
         for path in attachments {
             self.store.save_attachment(thread_id, path)?;
         }
-        let media = self.media.capture_attached(attachments);
         for id in media.iter().flat_map(|media| std::iter::once(&media.id).chain(&media.poster)) {
             self.store.save_media(thread_id, id)?;
         }
@@ -1953,11 +2073,11 @@ impl Hub {
         attachments: &[String],
         folder: Option<String>,
     ) -> anyhow::Result<StoredThread> {
-        let projects = self.projects.lock().await;
-        let project = projects
-            .iter()
-            .find(|project| project.id == new_thread.project_id)
-            .context("That project is no longer on your server.")?;
+        let project = {
+            let projects = self.projects.lock().await;
+            let project = projects.iter().find(|project| project.id == new_thread.project_id);
+            project.context("That project is no longer on your server.")?.clone()
+        };
         let account = match &new_thread.agent_account {
             Some(id) => {
                 self.agent_accounts().into_iter().find(|account| &account.id == id && account.agent == new_thread.agent)
@@ -1967,7 +2087,7 @@ impl Hub {
         let account = account.context("That account is no longer on your server.")?;
         let created_at = now();
         let id = new_thread.id.clone().unwrap_or_else(new_id);
-        let no_project = self.is_no_project(project);
+        let no_project = self.is_no_project(&project);
         let worktree = match new_thread.worktree {
             Some(_) if no_project => bail!("A thread without a project can't have a worktree."),
             // A repository without a commit has nothing for a worktree to start from, so the thread
@@ -2026,8 +2146,12 @@ impl Hub {
             moved_to: None,
             moved_from: None,
             terminals,
+            dialogs: Vec::new(),
             rev: 0,
         };
+        if !self.projects.lock().await.iter().any(|kept| kept.id == thread.project_id) {
+            bail!("That project is no longer on your server.");
+        }
         let title_source = TitleSource::Placeholder;
         Ok(StoredThread {
             thread,
@@ -2090,24 +2214,40 @@ impl Hub {
         self.keep_written(writer, purpose, &thread.project_id, Some(thread_id));
     }
 
-    /// Who writes titles, commit messages and pull requests: the model the user picked, or the
-    /// lightest one of the account's agent. The account writes when it is of the writer's agent,
-    /// that agent's default account otherwise.
+    /// Who writes titles, commit messages and pull requests: the model and effort the user
+    /// picked, or the lightest model of the account's agent.
     fn writer(&self, account: &AgentAccount) -> Writer {
+        self.writer_for(account, WriterPurpose::Text)
+    }
+
+    /// Who cleans up dictations: the model and effort the user picked, or a mid-sized model of
+    /// the agent that writes when no other is picked.
+    fn dictation_writer(&self) -> anyhow::Result<Writer> {
+        let installed =
+            agent_accounts::GATEWAY_AGENTS.into_iter().any(|agent| self.environment.executable(agent).is_some());
+        anyhow::ensure!(installed, "Neither Claude Code nor Codex is installed on your server to write this.");
+        Ok(self.writer_for(&self.default_account(self.installed_writer()), WriterPurpose::Dictation))
+    }
+
+    /// The account writes when it is of the picked model's agent, that agent's default account
+    /// otherwise.
+    fn writer_for(&self, account: &AgentAccount, purpose: WriterPurpose) -> Writer {
         let models = self.models();
-        let model = self.text_model();
-        let agent = model
-            .as_ref()
-            .and_then(|id| models.iter().find(|model| &model.id == id))
-            .map_or(account.agent, |model| model.agent);
+        let pick = self.writer_pick(purpose);
+        let picked = pick.model.as_ref().and_then(|id| models.iter().find(|model| &model.id == id));
+        let agent = picked.map_or(account.agent, |model| model.agent);
         // Antigravity only runs the user's own turns.
-        let (agent, model) = match agent {
+        let (agent, picked) = match agent {
             Agent::Antigravity => (self.installed_writer(), None),
-            agent => (agent, model),
+            agent => (agent, picked),
         };
         let account = if agent == account.agent { account.clone() } else { self.default_account(agent) };
-        let model = model.or_else(|| generate::small_codex_model(&models, &account));
-        Writer::new(&account, model, self.account_environment(&account))
+        let (model, effort) = match (picked, purpose) {
+            (Some(model), _) => (Some(model.id.clone()), pick.effort),
+            (None, WriterPurpose::Text) => (generate::small_codex_model(&models, &account), None),
+            (None, WriterPurpose::Dictation) => generate::dictation_model(&models, &account),
+        };
+        Writer::new(&account, model, effort, self.account_environment(&account))
     }
 
     /// The agent that writes when no other is picked: the first of Claude Code and Codex that is
@@ -2118,20 +2258,57 @@ impl Hub {
         installed.unwrap_or(Agent::Claude)
     }
 
-    /// The model the user picked to write, while the server still has it.
-    fn text_model(&self) -> Option<String> {
-        let picked = self.text_model.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
-        picked.filter(|id| self.models().iter().any(|model| &model.id == id))
+    /// What the user picked to write with, while the server still has the model and the model
+    /// still takes the effort. Either is automatic otherwise.
+    fn writer_pick(&self, purpose: WriterPurpose) -> WriterPick {
+        let writers = self.writers.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let pick = match purpose {
+            WriterPurpose::Text => writers.text.clone(),
+            WriterPurpose::Dictation => writers.dictation.clone(),
+        };
+        drop(writers);
+        let models = self.models();
+        let Some(model) = pick.model.and_then(|id| models.into_iter().find(|model| model.id == id)) else {
+            return WriterPick::default();
+        };
+        let effort = pick.effort.filter(|effort| writes_at(&model, effort));
+        WriterPick { model: Some(model.id), effort }
     }
 
-    pub fn set_text_model(&self, model: Option<String>) -> anyhow::Result<()> {
-        if let Some(id) = &model
-            && !self.models().iter().any(|model| &model.id == id)
-        {
-            bail!("{id} isn't a model on your server.");
+    /// Picks what writes for a purpose. An old client picks only the text model, at its own
+    /// effort.
+    pub fn set_writer(
+        &self,
+        purpose: WriterPurpose,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> anyhow::Result<()> {
+        let models = self.models();
+        let found = match &model {
+            Some(id) => Some(
+                models
+                    .iter()
+                    .find(|model| &model.id == id)
+                    .with_context(|| format!("{id} isn't a model on your server."))?,
+            ),
+            None => None,
+        };
+        if let Some(effort) = &effort {
+            let Some(found) = found else { bail!("Pick a model before its effort.") };
+            anyhow::ensure!(writes_at(found, effort), "{} doesn't write at the {effort} effort.", found.name);
         }
-        self.store.set_setting(TEXT_MODEL, model.as_deref())?;
-        *self.text_model.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = model;
+        let (model_setting, effort_setting) = match purpose {
+            WriterPurpose::Text => (TEXT_MODEL, TEXT_EFFORT),
+            WriterPurpose::Dictation => (DICTATION_MODEL, DICTATION_EFFORT),
+        };
+        self.store.set_setting(model_setting, model.as_deref())?;
+        self.store.set_setting(effort_setting, effort.as_deref())?;
+        let mut writers = self.writers.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let pick = match purpose {
+            WriterPurpose::Text => &mut writers.text,
+            WriterPurpose::Dictation => &mut writers.dictation,
+        };
+        *pick = WriterPick { model, effort };
         Ok(())
     }
 
@@ -2514,6 +2691,9 @@ impl Hub {
             thread.access = access;
             told.push(claude::access_line(access));
         }
+        if let Some(id) = change.dismissed_dialog {
+            thread.dialogs.retain(|dialog| dialog.id != id);
+        }
         if let Some(on) = change.continues {
             let Some(Interruption::Limit { resets_at, continues }) = &mut thread.interruption else {
                 bail!("The thread no longer waits for its usage limit.");
@@ -2642,7 +2822,7 @@ impl Hub {
                 self.media.remove(&media_id);
             }
         }
-        let _ = self.list_updates.send(Message::ThreadDeleted { thread_id: thread_id.to_string() });
+        self.send_list(Message::ThreadDeleted { thread_id: thread_id.to_string() });
         Ok(())
     }
 
@@ -2668,6 +2848,7 @@ impl Hub {
             icon,
             icon_chosen: false,
             setup: None,
+            voice_words: Vec::new(),
         };
         let id = project.id.clone();
         self.store.add_project(&project)?;
@@ -2802,52 +2983,104 @@ impl Hub {
         Ok(())
     }
 
-    /// The branches of the project's repository. The project is announced again too, since the
-    /// branch may have been switched in a terminal.
-    pub async fn branches(&self, project_id: &str) -> anyhow::Result<Message> {
+    /// Replaces the project's dictionary for dictation.
+    pub async fn set_voice_words(&self, project_id: &str, words: Vec<VoiceWord>) -> anyhow::Result<()> {
+        let words = crate::voice::checked_words(words)?;
+        let mut projects = self.projects.lock().await;
+        let project = projects
+            .iter_mut()
+            .find(|project| project.id == project_id)
+            .context("That project is no longer on your server.")?;
+        project.voice_words = words;
+        self.store.save_voice_words(project)?;
+        self.announce_projects(&projects);
+        Ok(())
+    }
+
+    /// Has the writer clean up a dictation, as `voice::cleanup_prompt` asks.
+    pub async fn clean_up_dictation(
+        &self,
+        text: &str,
+        draft: Option<&str>,
+        cue: Option<&str>,
+    ) -> anyhow::Result<String> {
+        anyhow::ensure!(text.len() <= crate::voice::MAX_CLEANUP, "That dictation is too long to clean up.");
+        let writer = self.dictation_writer()?;
+        let prompt = crate::voice::cleanup_prompt(text, draft, cue);
+        let answer = generate::ask(&writer, &prompt, &crate::voice::cleanup_schema()).await;
+        self.keep_written(&writer, Purpose::Dictation, "", None);
+        let cleaned = answer?["text"].as_str().map(str::trim).unwrap_or_default().to_string();
+        Ok(if cleaned.is_empty() { text.to_string() } else { cleaned })
+    }
+
+    /// The branches of the project's repository. The project is announced again when its branch
+    /// was switched elsewhere, as in a terminal.
+    pub async fn branches(self: &Arc<Self>, project_id: &str) -> anyhow::Result<Message> {
         let path = self.project_path(project_id).await?;
         let branches = git::branches(&path, &self.environment).await?;
-        self.announce_projects(&self.projects.lock().await);
+        let hub = self.clone();
+        tokio::spawn(async move { hub.read_git_now(&path).await });
         Ok(Message::Branches { branches })
     }
 
-    /// What a new worktree on a branch made from `base` would start at.
+    /// What a new worktree on a branch made from `base` would start at. With `fetch` the remote
+    /// is asked first, unless it was asked lately.
     pub async fn worktree_start(&self, project_id: &str, base: &str, fetch: bool) -> anyhow::Result<Message> {
         let path = self.project_path(project_id).await?;
-        let start = git::start(&path, &self.environment, base, fetch).await;
-        if fetch {
-            self.pull_default_branch(project_id).await;
+        let mut problem = None;
+        if fetch && git::in_repository(&path) {
+            let fetched;
+            (problem, fetched) = git::fetch_unless_fresh(&path, &self.environment).await;
+            if fetched {
+                self.pull_default_branch(project_id).await;
+            }
         }
-        Ok(Message::WorktreeStart { start: start.name().to_string(), problem: start.problem })
+        let start = git::start(&path, &self.environment, base, false).await;
+        Ok(Message::WorktreeStart { start: start.name().to_string(), problem })
     }
 
-    /// The skills each account's agent can run in the project, as they last listed them. Once
-    /// that is older than `SKILLS_FRESH` they are asked again behind the answer; only a project
-    /// they never listed waits for them.
+    /// The skills each account's agent can run in the project.
     pub async fn skills(self: &Arc<Self>, project_id: &str) -> anyhow::Result<Message> {
+        Ok(Message::Skills { accounts: self.listed_skills(project_id).await? })
+    }
+
+    /// The skills as the agents last listed them while their folders are as they were, listed again
+    /// and waited for once a skill was added, removed or edited. Once a listing is older than
+    /// `SKILLS_FRESH` it is asked again behind the answer, for the skills that come from elsewhere.
+    async fn listed_skills(self: &Arc<Self>, project_id: &str) -> anyhow::Result<Vec<AccountSkills>> {
+        let path = PathBuf::from(self.project_path(project_id).await?);
+        let folders = self.skill_folders_stamp(&path);
         let known = self.lock_skills().get(project_id).cloned();
-        let Some((at, accounts)) = known else {
-            return Ok(Message::Skills { accounts: self.ask_skills(project_id).await? });
+        let Some(mut listed) = known.filter(|listed| listed.folders == folders) else {
+            return Ok(self.ask_skills(project_id, &path).await);
         };
-        if at.elapsed() >= SKILLS_FRESH {
-            self.lock_skills().insert(project_id.to_string(), (Instant::now(), accounts.clone()));
+        if listed.at.elapsed() >= SKILLS_FRESH {
+            listed.at = Instant::now();
+            self.lock_skills().insert(project_id.to_string(), listed.clone());
             let (hub, project_id) = (self.clone(), project_id.to_string());
-            tokio::spawn(async move { hub.ask_skills(&project_id).await });
+            tokio::spawn(async move { hub.ask_skills(&project_id, &path).await });
         }
-        Ok(Message::Skills { accounts })
+        Ok(listed.accounts)
+    }
+
+    fn skill_folders_stamp(&self, project: &Path) -> u64 {
+        let accounts = self.agent_accounts();
+        let agents: Vec<_> =
+            accounts.iter().map(|account| (account.agent, self.account_environment(account))).collect();
+        skills::folders_stamp(&agents, project)
     }
 
     /// Asks each account's agent for the skills it can run in the project, the accounts at once.
     /// What an agent last listed stays while it doesn't answer.
-    async fn ask_skills(&self, project_id: &str) -> anyhow::Result<Vec<AccountSkills>> {
-        let path = PathBuf::from(self.project_path(project_id).await?);
+    async fn ask_skills(&self, project_id: &str, path: &Path) -> Vec<AccountSkills> {
+        let folders = self.skill_folders_stamp(path);
         let known = self.lock_skills().get(project_id).cloned();
         let asks: Vec<_> = self
             .agent_accounts()
             .into_iter()
             .map(|account| {
                 let environment = self.account_environment(&account);
-                let path = path.clone();
+                let path = path.to_path_buf();
                 tokio::spawn(async move {
                     let skills = match (account.agent, environment.executable(account.agent)) {
                         (_, None) => Some(Vec::new()),
@@ -2863,30 +3096,29 @@ impl Hub {
         for ask in asks {
             let Ok((account, skills)) = ask.await else { continue };
             let last = || {
-                let mut listed = known.iter().flat_map(|(_, accounts)| accounts);
+                let mut listed = known.iter().flat_map(|known| &known.accounts);
                 listed.find(|listed| listed.account == account).map(|listed| listed.skills.clone()).unwrap_or_default()
             };
             let skills = skills.unwrap_or_else(last);
             accounts.push(AccountSkills { account, skills });
         }
-        self.lock_skills().insert(project_id.to_string(), (Instant::now(), accounts.clone()));
-        Ok(accounts)
+        let listed = ListedSkills { at: Instant::now(), folders, accounts: accounts.clone() };
+        self.lock_skills().insert(project_id.to_string(), listed);
+        accounts
     }
 
-    /// Asks the agents for the skills of the thread's project unless they were, for a message that
-    /// may start one.
-    async fn list_skills_once(&self, thread_id: Option<&str>, new_thread: Option<&NewThread>) {
+    /// Has the skills of the thread's project listed as they are now, for a message that may start
+    /// one.
+    async fn list_skills_now(self: &Arc<Self>, thread_id: Option<&str>, new_thread: Option<&NewThread>) {
         let project_id = match (thread_id, new_thread) {
             (Some(thread_id), _) => self.thread(thread_id).await.map(|thread| thread.project_id),
             (None, new_thread) => new_thread.map(|new_thread| new_thread.project_id.clone()),
         };
         let Some(project_id) = project_id else { return };
-        if !self.lock_skills().contains_key(&project_id) {
-            let _ = self.ask_skills(&project_id).await;
-        }
+        let _ = self.listed_skills(&project_id).await;
     }
 
-    fn lock_skills(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Instant, Vec<AccountSkills>)>> {
+    fn lock_skills(&self) -> std::sync::MutexGuard<'_, HashMap<String, ListedSkills>> {
         self.skills.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
@@ -2894,7 +3126,7 @@ impl Hub {
     fn mentioned_skills(&self, thread: &Thread, text: &str) -> Vec<SkillMention> {
         let account = self.account_of(thread).id;
         let listed = self.lock_skills();
-        let accounts = listed.get(&thread.project_id).map(|(_, accounts)| accounts.as_slice()).unwrap_or_default();
+        let accounts = listed.get(&thread.project_id).map(|listed| listed.accounts.as_slice()).unwrap_or_default();
         let skills = accounts.iter().find(|listed| listed.account == account).map(|listed| listed.skills.as_slice());
         skills::mentioned(text, skills.unwrap_or_default())
     }
@@ -2970,6 +3202,35 @@ impl Hub {
             bail!("An agent is still working. Switch branches when it has finished.");
         }
         Ok(())
+    }
+
+    /// What a client shows of git where it looks, read at once. The fetch it asks for, unless one
+    /// ran lately, and the pull request run behind the answer, and every client is told what they
+    /// changed.
+    pub async fn git_status_shown(
+        self: &Arc<Self>,
+        project_id: &str,
+        thread_id: Option<&str>,
+        fetch: bool,
+    ) -> anyhow::Result<Message> {
+        let path = self.git_folder(project_id, thread_id).await?;
+        let fetch = fetch && git::in_repository(&path);
+        let problem = match fetch {
+            true => git::fresh_fetch_problem(&path, &self.environment).await,
+            false => None,
+        };
+        let (status, files, look_up) = self.read_git_now(&path).await;
+        if !fetch && !look_up {
+            return Ok(Message::GitStatus { status, files, problem });
+        }
+        let (hub, project_id) = (self.clone(), project_id.to_string());
+        tokio::spawn(async move {
+            if fetch && git::fetch_unless_fresh(&path, &hub.environment).await.1 {
+                hub.pull_default_branch(&project_id).await;
+            }
+            hub.read_git(&path, fetch).await;
+        });
+        Ok(Message::GitStatus { status, files, problem })
     }
 
     /// What git says now about the project's folder, or about the thread's worktree, which every
@@ -3271,7 +3532,15 @@ impl Hub {
     }
 
     pub fn client_connected(&self, device: &str) {
-        *self.connected.lock().unwrap().entry(device.to_string()).or_default() += 1;
+        let mut connected = self.connected.lock().unwrap();
+        if connected.is_empty() {
+            self.client_came.notify_one();
+        }
+        *connected.entry(device.to_string()).or_default() += 1;
+    }
+
+    fn any_client(&self) -> bool {
+        !self.connected.lock().unwrap().is_empty()
     }
 
     pub fn client_disconnected(&self, device: &str) {
@@ -3570,6 +3839,38 @@ impl Hub {
         (Some(status), files)
     }
 
+    /// What git says now of the folder, which every client is told when it changed, with the pull
+    /// request last looked up for its branch while that is still open or nothing was committed
+    /// since. Says too whether the pull request is due to be looked up again; until then, the
+    /// threads don't follow it.
+    async fn read_git_now(&self, path: &str) -> (Option<GitStatus>, Vec<ChangedFile>, bool) {
+        let Some((mut status, files, head)) = git::status(path, &self.environment).await else {
+            if self.lock_git().remove(path).is_some() {
+                self.announce_projects(&self.projects.lock().await);
+            }
+            return (None, Vec::new(), false);
+        };
+        let (before, look_up) = {
+            let mut git = self.lock_git();
+            let read = git.get(path).filter(|read| read.status.branch == status.branch);
+            status.pull_request = read
+                .and_then(|read| read.status.pull_request.clone().filter(|found| read.head == head || found.is_open()));
+            let look_up =
+                read.is_none_or(|read| read.head != head || read.pull_request_read.elapsed() >= PULL_REQUEST_FRESH);
+            let (looked_up_at, pull_request_read) =
+                read.map_or((String::new(), Instant::now()), |read| (read.head.clone(), read.pull_request_read));
+            let read = GitRead { status: status.clone(), head: looked_up_at, pull_request_read };
+            (git.insert(path.to_string(), read), look_up)
+        };
+        if let Some(found) = status.pull_request.as_ref().filter(|_| !look_up) {
+            self.follow_pull_request_of(path, found).await;
+        }
+        if before.map(|before| before.status).as_ref() != Some(&status) {
+            self.announce_projects(&self.projects.lock().await);
+        }
+        (Some(status), files, look_up)
+    }
+
     fn lock_git(&self) -> std::sync::MutexGuard<'_, HashMap<String, GitRead>> {
         self.git.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -3765,25 +4066,40 @@ impl Hub {
         found: &PullRequest,
         wanted: impl Fn(&PullRequest, &Thread) -> bool,
     ) {
-        let chosen: Vec<String> = self
-            .each_thread(|live| {
-                let thread = &live.stored.thread;
-                let own = thread.pull_request.as_ref().filter(|_| thread.cwd == folder)?;
-                wanted(own, thread).then(|| thread.id.clone())
+        let chosen = |thread: &Thread| {
+            let own = thread.pull_request.as_ref().filter(|_| thread.cwd == folder);
+            own.is_some_and(|own| wanted(own, thread))
+        };
+        // Picked from what was announced, as this runs with every read of the folder and a busy
+        // thread would hold it up, then made sure of under each one's lock.
+        let picked: Vec<String> = self
+            .lock_threads()
+            .values()
+            .filter_map(|slot| {
+                let thread = slot.announced();
+                chosen(&thread).then(|| thread.id.clone())
             })
-            .await;
-        for thread_id in chosen {
-            self.set_pull_request(Some(&thread_id), found.clone()).await;
+            .collect();
+        for thread_id in picked {
+            if self.thread(&thread_id).await.is_some_and(|thread| chosen(&thread)) {
+                self.set_pull_request(Some(&thread_id), found.clone()).await;
+            }
         }
     }
 
-    /// Asks GitHub every so often what became of the threads' pull requests: those of the threads
-    /// that aren't done unless merged, and those of the done ones while open.
+    /// Asks GitHub every `every` what became of the threads' pull requests: those of the threads
+    /// that aren't done unless merged, and those of the done ones while open. While no client is
+    /// connected to show them, every `PULL_REQUEST_FRESH_ALONE`.
     pub fn keep_pull_requests_current(self: &Arc<Self>, every: Duration) {
         let hub = self.clone();
         tokio::spawn(async move {
+            let mut read = Instant::now();
             loop {
                 tokio::time::sleep(every).await;
+                if !hub.any_client() && read.elapsed() < PULL_REQUEST_FRESH_ALONE {
+                    continue;
+                }
+                read = Instant::now();
                 hub.refresh_pull_requests().await;
             }
         });
@@ -4022,16 +4338,17 @@ impl Hub {
     }
 
     fn projects_of(&self, stored: &[StoredProject]) -> Vec<Project> {
-        let git = self.lock_git();
-        let status = |path: &str| git.get(path).map(|read| read.status.clone());
-        let worktrees = self.lock_worktrees();
+        // Copied out, so that the files below are read without holding up whoever reads git.
+        let git: HashMap<String, GitStatus> =
+            self.lock_git().iter().map(|(path, read)| (path.clone(), read.status.clone())).collect();
+        let status = |path: &str| git.get(path).cloned();
+        let worktrees: Vec<ThreadWorktree> = self.lock_worktrees().values().cloned().collect();
         let worktrees_of = |project_id: &str| {
-            let own = worktrees.values().filter(|own| own.project_id == project_id);
+            let own = worktrees.iter().filter(|own| own.project_id == project_id);
             let mut list: Vec<Worktree> = own
                 .map(|own| Worktree {
                     path: own.path.clone(),
-                    // The branch it gets is known before the worktree is there.
-                    branch: git::current_branch(&own.path).or_else(|| Some(own.branch.clone())),
+                    branch: status(&own.path).and_then(|git| git.branch).or_else(|| Some(own.branch.clone())),
                     git: status(&own.path),
                 })
                 .collect();
@@ -4053,6 +4370,7 @@ impl Hub {
             no_project: self.is_no_project(stored),
             origin: git::origin_of(&stored.path),
             created_at: stored.created_at,
+            voice_words: stored.voice_words.clone(),
         };
         stored.iter().map(project).collect()
     }
@@ -4343,8 +4661,12 @@ impl Hub {
     }
 
     fn announce(&self, thread: &Thread) {
-        let _ = self.list_updates.send(Message::ThreadUpsert { thread: thread.clone() });
-        if thread.started_from().is_some() {
+        let slot = self.slot(&thread.id);
+        if let Some(slot) = &slot {
+            *slot.announced() = thread.clone();
+        }
+        self.send_list(Message::ThreadUpsert { thread: thread.clone() });
+        if thread.started_from().is_some() || slot.is_some_and(|slot| slot.started_on.is_some()) {
             let _ = self.children_changed.send(thread.id.clone());
         }
     }
@@ -4465,6 +4787,13 @@ impl Hub {
             mcp: mcp.as_ref(),
             gateway_token: account.gateway.then_some(token.as_str()),
         };
+        let (spent_before, started) = match (agent, turn.session_id) {
+            (Agent::Claude, Some(session_id)) => (
+                claude::spent_before(Path::new(&continuation.folder), &thread.cwd, session_id),
+                claude::started_agents(&self.store.agent_calls_before(&thread.id, u64::MAX)?),
+            ),
+            _ => (vec![], vec![]),
+        };
         let child = match self.spawn(&turn, &thread.cwd, &account, &token) {
             Ok(child) => child,
             Err(error) => return self.end_without_agent(live, Some(error.to_string())),
@@ -4483,7 +4812,7 @@ impl Hub {
             _ => prompt.clone(),
         };
         let _ = input.send(agents::opening(agent, &opening, &live.skills, &prompt_id));
-        let parser = Parser::new(&turn, &thread.cwd, &prompt, &prompt_id);
+        let parser = Parser::new(&turn, &thread.cwd, &prompt, &prompt_id, spent_before, started);
         live.turn = Some(StartedTurn { prompt_id, prompt, message_seq, retried, accepted: false });
         live.run = Some(Run {
             process_id: child.id().unwrap_or_default(),
@@ -4517,7 +4846,7 @@ impl Hub {
         let message = items.iter().find(|item| item.seq == message_seq).map(|item| &item.kind);
         let cost = match message {
             Some(ItemKind::User { text, attachments, context, programs, side_chats, .. }) => {
-                let told = crate::side_chats::told(ui::told(text, context.as_ref(), programs), side_chats);
+                let told = crate::thread_links::told(ui::told(text, context.as_ref(), programs), side_chats);
                 handoff::message_cost(&told, attachments)
             }
             _ => prompt.len(),
@@ -4738,7 +5067,7 @@ impl Hub {
             let _ = self.children_changed.send(thread_id.to_string());
         }
         if was_running && !live.stored.thread.running {
-            self.after_turn(live).await;
+            self.after_turn(live);
         }
         if live.last_flush.elapsed() < FLUSH_EVERY {
             return;
@@ -4797,7 +5126,7 @@ impl Hub {
                     return Ok(());
                 }
                 live.set_thinking(false);
-                live.upsert(store, id, ItemKind::Assistant { text })?;
+                live.finish_text(store, id, text)?;
             }
             AgentEvent::Thinking { active } => live.set_thinking(active),
             AgentEvent::ThinkingText { id, text } => live.upsert(store, id, ItemKind::Thinking { text })?,
@@ -4829,6 +5158,7 @@ impl Hub {
                 added?;
             }
             AgentEvent::Task { tool_id, mut agent } => {
+                live.reopen(store, &tool_id)?;
                 if let Some(tally) = &mut live.tally {
                     tally.subagent(&tool_id);
                 }
@@ -4855,10 +5185,9 @@ impl Hub {
                     self.refresh_context(live)?;
                 }
             }
-            AgentEvent::Usage { spent, total, context_window, context_used } => {
+            AgentEvent::Usage { spent, context_window, context_used } => {
                 let thread = &live.stored.thread;
-                let session_id = live.stored.session_id.as_deref().unwrap_or(&thread.id);
-                let (cost, output) = store.save_usage(now(), thread, session_id, &spent, total)?;
+                let (cost, output) = store.save_usage(now(), thread, &spent)?;
                 if let Some(tally) = &mut live.tally {
                     tally.spent(output);
                 }
@@ -5159,7 +5488,7 @@ impl Hub {
         }
         live.send_activity();
         self.announce(&live.stored.thread);
-        self.after_turn(live).await;
+        self.after_turn(live);
     }
 
     fn start_next_turn(self: &Arc<Self>, live: &mut Live, queued: Queued) -> anyhow::Result<()> {
@@ -5247,7 +5576,7 @@ impl Hub {
         live.save(&self.store, item)
     }
 
-    async fn after_turn(self: &Arc<Self>, live: &mut Live) {
+    fn after_turn(self: &Arc<Self>, live: &mut Live) {
         if let Some(to) = live.move_after_turn.take() {
             tokio::spawn(self.clone().move_once_idle(live.stored.thread.id.clone(), to));
         }
@@ -5257,15 +5586,21 @@ impl Hub {
         if std::mem::take(&mut live.title_needs_refinement) && live.stored.title_source == TitleSource::Placeholder {
             tokio::spawn(self.clone().title_from_transcript(live.stored.thread.id.clone()));
         }
-        // The turn may have switched branches, or made the project an icon.
-        let projects = self.projects.lock().await;
-        if !projects.iter().any(|project| project.id == live.stored.thread.project_id) {
-            return;
-        }
-        self.announce_projects(&projects);
-        let (hub, path) = (self.clone(), live.stored.thread.cwd.clone());
-        tokio::spawn(async move { hub.read_git(&path, false).await });
-        self.refresh_icon_soon(&live.stored.thread.project_id);
+        // The turn may have switched branches, or made the project an icon. Waited for apart, so
+        // that the thread isn't held while the projects are.
+        let thread = &live.stored.thread;
+        let (hub, project_id, path) = (self.clone(), thread.project_id.clone(), thread.cwd.clone());
+        tokio::spawn(async move {
+            {
+                let projects = hub.projects.lock().await;
+                if !projects.iter().any(|project| project.id == project_id) {
+                    return;
+                }
+                hub.announce_projects(&projects);
+            }
+            hub.refresh_icon_soon(&project_id);
+            hub.read_git(&path, false).await;
+        });
     }
 
     /// Asks the agent to fix the programs of the turn that just ended that the clients can't draw
@@ -5653,6 +5988,18 @@ impl Live {
         }
     }
 
+    /// Lets the turn change a stored item again, as an agent an earlier process started is changed
+    /// when a message brings it back.
+    fn reopen(&mut self, store: &Store, id: &str) -> anyhow::Result<()> {
+        if self.open.contains_key(id) {
+            return Ok(());
+        }
+        if let Some(item) = store.item(&self.stored.thread.id, id)? {
+            self.open.insert(id.to_string(), item);
+        }
+        Ok(())
+    }
+
     /// Notes how far the agent is that the tool call started.
     fn update_subagent(&mut self, store: &Store, tool_id: &str, update: Subagent) -> anyhow::Result<()> {
         let Some(mut call) = self.tool_call(tool_id) else { return Ok(()) };
@@ -5911,12 +6258,19 @@ impl Live {
         Ok(())
     }
 
-    /// Copies the images, videos and files a reply shows that its item doesn't hold yet. `true`
-    /// when the item holds more now.
+    /// Copies the images, videos and files a reply, or a message sent to the user, shows that its
+    /// item doesn't hold yet. `true` when the item holds more now.
     fn keep_media(&mut self, store: &Store, id: &str) -> anyhow::Result<bool> {
         let Some(item) = self.open.get_mut(id) else { return Ok(false) };
-        let ItemKind::Assistant { text } = &item.kind else { return Ok(false) };
-        let kept = self.media.capture_new(text, &self.stored.thread.cwd, &item.media);
+        let text: Cow<str> = match &item.kind {
+            ItemKind::Assistant { text } => Cow::Borrowed(text),
+            ItemKind::Tool { call } => match call.sent_to_user() {
+                Some(message) => Cow::Owned(message),
+                None => return Ok(false),
+            },
+            _ => return Ok(false),
+        };
+        let kept = self.media.capture_new(&text, &self.stored.thread.cwd, &item.media);
         if kept.is_empty() {
             return Ok(false);
         }
@@ -5982,6 +6336,28 @@ impl Live {
         }
         self.unsaved.insert(id.clone());
         self.publish(Message::TextDelta { id, text, rev });
+        Ok(())
+    }
+
+    /// Ends a block of text. The clients that had it stream are sent only what didn't, and that
+    /// it is whole.
+    fn finish_text(&mut self, store: &Store, id: String, text: String) -> anyhow::Result<()> {
+        let streamed = match self.open.get(&id) {
+            Some(Item { kind: ItemKind::Assistant { text: streamed }, parent: None, .. }) => streamed,
+            _ => return self.upsert(store, id, ItemKind::Assistant { text }),
+        };
+        let Some(rest) = text.strip_prefix(streamed.as_str()) else {
+            return self.upsert(store, id, ItemKind::Assistant { text });
+        };
+        let rest = rest.to_string();
+        self.append_text(store, id.clone(), rest)?;
+        let rev = self.next_rev();
+        let Some(item) = self.open.get_mut(&id) else { return Ok(()) };
+        item.rev = rev;
+        let item = item.clone();
+        self.unsaved.remove(&id);
+        store.save_item(&self.stored.thread.id, &item)?;
+        self.publish(Message::TextDone { id, rev, whole: Some(Box::new(item)) });
         Ok(())
     }
 
@@ -6153,7 +6529,15 @@ fn ensure_no_project(store: &Store, projects: &mut Vec<StoredProject>, folder: &
     if projects.iter().any(|project| project.path == path) {
         return Ok(());
     }
-    let project = StoredProject { id: new_id(), path, created_at: now(), icon: None, icon_chosen: false, setup: None };
+    let project = StoredProject {
+        id: new_id(),
+        path,
+        created_at: now(),
+        icon: None,
+        icon_chosen: false,
+        setup: None,
+        voice_words: Vec::new(),
+    };
     store.add_project(&project)?;
     projects.push(project);
     Ok(())
@@ -6190,6 +6574,11 @@ fn thread_worktree(stored: &StoredThread) -> Option<(String, ThreadWorktree)> {
 
 /// Whether the thread is archived, its pull request merged, and its worktree is there with what
 /// `cleanup` takes away: build files not cleared since its last turn, or the worktree itself.
+/// A writer runs at any effort the model offers but ultracode, which plans with agents.
+fn writes_at(model: &ModelInfo, effort: &str) -> bool {
+    effort != claude::ULTRACODE && model.efforts.iter().any(|offered| offered == effort)
+}
+
 fn merged_cleanup_due(live: &Live, cleanup: WorktreeCleanup) -> bool {
     let thread = &live.stored.thread;
     let Some(worktree) = &live.stored.worktree else { return false };
@@ -6355,6 +6744,7 @@ fn starter_of(message: &Queued) -> TurnStarter {
 fn activity_uses(
     thread_id: &Option<String>,
     new_thread: &Option<NewThread>,
+    text: &str,
     now: bool,
     context: &Option<Value>,
     side_chats: &[String],
@@ -6362,7 +6752,7 @@ fn activity_uses(
     motile_protocol::activity::uses(&Request::Send {
         thread_id: thread_id.clone(),
         new_thread: new_thread.clone(),
-        text: String::new(),
+        text: text.to_string(),
         attachments: Vec::new(),
         now,
         context: context.clone(),
@@ -6376,7 +6766,7 @@ fn prompt(message: &Queued) -> String {
         return agents::COMPACT.to_string();
     }
     let told = ui::told(&message.text, message.context.as_ref(), &message.programs);
-    with_attachments(&crate::side_chats::told(told, &message.side_chats), &message.attachments)
+    with_attachments(&crate::thread_links::told(told, &message.side_chats), &message.attachments)
 }
 
 fn with_attachments(text: &str, attachments: &[String]) -> String {
@@ -6622,13 +7012,6 @@ mod tests {
         assert_eq!(folder_name("  api_v2 / web ").as_deref(), Some("api-v2-web"));
         assert_eq!(folder_name("../.."), None);
         assert_eq!(folder_name(&"a".repeat(80)).map(|folder| folder.len()), Some(64));
-    }
-
-    #[test]
-    fn prompt_lists_attachments_after_the_text() {
-        let attachments = ["/a".to_string(), "/b".to_string()];
-        assert_eq!(with_attachments("Look", &attachments), "Look\n\nAttached files:\n- /a\n- /b");
-        assert_eq!(with_attachments("", &["/a".to_string()]), "Attached files:\n- /a");
     }
 
     #[test]

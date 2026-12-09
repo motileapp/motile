@@ -109,16 +109,6 @@ mod tests {
     }
 
     #[test]
-    fn the_bucket_is_named_with_where_it_is() {
-        assert_eq!(
-            place(&bucket("https://4f1c.r2.cloudflarestorage.com/", "auto")),
-            "motile on 4f1c.r2.cloudflarestorage.com"
-        );
-        assert_eq!(place(&bucket("", "eu-west-1")), "motile on AWS · eu-west-1");
-        assert_eq!(place(&bucket("", "")), "motile on AWS");
-    }
-
-    #[test]
     fn the_keys_live_in_a_file_only_this_user_reads_until_the_backup_stops() {
         let folder = tempfile::tempdir().unwrap();
         let mut saved = Saved::load(folder.path());

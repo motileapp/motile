@@ -6,8 +6,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,10 +24,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
@@ -38,8 +40,8 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.AppStore
 import app.motile.core.ComposerScope
+import app.motile.core.DictationModel
 import app.motile.core.LocalComposerScope
-import app.motile.core.Preferences
 import app.motile.core.Server
 import app.motile.core.ThreadChildren
 import app.motile.core.ThreadInfo
@@ -47,6 +49,8 @@ import app.motile.core.ThreadSection
 import app.motile.core.Time
 import app.motile.core.asking
 import app.motile.core.closeSkillMenu
+import app.motile.core.composerSkillsKey
+import app.motile.core.prefetchSkills
 import app.motile.layout.KeyboardFocus
 import app.motile.panel.PanelTab
 import app.motile.platform.Symbol
@@ -75,6 +79,13 @@ import kotlinx.coroutines.delay
  * started wait for, that it is monitoring, or why it stopped before it finished. The model, the effort and the access are in the thread's
  * settings, which the model's name opens, and the composer is one line until it is written in.
  */
+/** Where the composer is, for how far a finger holding the microphone went up: its top is 0. */
+class ComposerPlace {
+    var coordinates: LayoutCoordinates? = null
+}
+
+val LocalComposerPlace = staticCompositionLocalOf { ComposerPlace() }
+
 object ComposerView {
     val radius = Radius.xxl
 
@@ -107,8 +118,10 @@ fun ComposerView(modifier: Modifier = Modifier) {
     }
 
     LaunchedEffect(store.draftWorktreeKey) { if (main) store.readWorktreeStart(fetch = true) }
+    LaunchedEffect(store.composerSkillsKey(scope)) { store.prefetchSkills(scope) }
     OnChange(store.composerKey(scope)) { store.closeSkillMenu() }
     OnChange(store.composerProject?.git) { if (main) store.readWorktreeStart(fetch = false) }
+    LaunchedEffect(model.focused) { if (model.focused) KeyboardFocus.composerScope = scope }
     if (main) {
         OnChange(store.composerPress) { press() }
         ComposerDemoHooks(model, focus)
@@ -143,6 +156,7 @@ fun ComposerView(modifier: Modifier = Modifier) {
                                 OfflineStrip(store.server(thread.serverID))
                             thread != null && approval != null -> WaitingStrip(approval, activity.approvals.size, Modifier.weight(1f, fill = false))
                             !main -> {}
+                            thread != null && thread.dialogs.isNotEmpty() -> DialogStrip(thread)
                             waitingChild != null && waitingText != null -> ChildrenStrip(waitingText, waitingChild, children.waiting.size)
                             thread != null && !thread.busy && !store.activity.busy && interruption != null -> InterruptionStrip(interruption)
                             thread != null && store.activity.monitoring -> MonitoringStrip(thread)
@@ -180,23 +194,29 @@ private fun ComposerBox(model: ComposerTextModel, focus: FocusRequester, press: 
     val store = LocalStore.current
     val scope = model.scope
     val shape = RoundedCornerShape(ComposerView.radius)
-    val collapsed = !model.focused && store.draft(scope).isEmpty() && store.attachments(scope).isEmpty()
+    val dictation = store.dictation
+    val collapsed = !model.focused && store.draft(scope).isEmpty() && store.attachments(scope).isEmpty() && dictation.pending(scope).isEmpty()
+    val listening = collapsed && dictation.phase(scope) != null
+    val place = remember { ComposerPlace() }
     Column(
         Modifier
             .fillMaxWidth()
             .composerSurface(shape, ShadowSize.Md)
+            .onGloballyPositioned { place.coordinates = it }
             .clickable(interactionSource = null, indication = null, onClick = press),
     ) {
         val thread = store.selectedThread?.takeIf { scope == ComposerScope.Main }
         if (thread != null) PutAwayBanner(thread)
         store.composerDraft(scope)?.from?.let { ContinuedThreadChip(it, Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp)) }
-        thread?.let { store.sideChats.added[it.id] }?.let { SideChatChips(it, thread.id) }
         if (store.attachments(scope).isNotEmpty()) Attachments(scope)
-        ComposerRows(
-            collapsed,
-            text = { ComposerTextField(model, placeholder(store, scope), focus) },
-            controls = { compactness -> ComposerTouchControls(compactness) },
-        )
+        CompositionLocalProvider(LocalComposerPlace provides place) {
+            ComposerRows(
+                collapsed,
+                micRoom = if (dictation.available) ComposerMicButton.room else 0.dp,
+                text = { ComposerTextField(model, placeholder(store, scope), focus, Modifier.alpha(if (listening) 0f else 1f)) },
+                controls = { compactness -> ComposerTouchControls(compactness) },
+            )
+        }
     }
 }
 
@@ -302,18 +322,6 @@ private fun PutAwayBanner(thread: ThreadInfo) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SideChatChips(ids: List<String>, parentID: String) {
-    FlowRow(
-        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        for (id in ids) SideChatChip(id, parentID)
-    }
-}
-
 /** Above the composer of a thread while one of its side chats waits or works, and its tab isn't the one shown: which, and the way to it. */
 @Composable
 private fun SideChatStrip(sideChat: ThreadInfo) {
@@ -367,8 +375,10 @@ fun ComposerSendButtons() {
     val state = server?.state
     val connecting = state == Server.State.Connecting || state == Server.State.Disconnected
     val off = state == Server.State.Off
+    val dictating = store.dictation.phase(scope)
+    val held = store.dictation.hold.takeIf { dictating != null }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (running) {
+        if (running && dictating == null) {
             val waits = connecting && !sends
             ActionButton(
                 "", picture = { StopMark() }, help = "Stop", variant = if (waits) ButtonVariant.Waiting else ButtonVariant.Danger, round = true,
@@ -376,20 +386,24 @@ fun ComposerSendButtons() {
                 signals = waits,
             ) { store.stop(scope) }
         }
-        if (sends) {
-            Disabled(!store.canSend(scope)) {
+        if (sends || dictating != null) {
+            Disabled(if (dictating != null) dictating != DictationModel.Phase.Recording || (held ?: DictationModel.Hold.Send) != DictationModel.Hold.Send else !store.canSend(scope)) {
                 ActionButton(
                     icon = Symbol.ArrowUp, help = if (off) "Sends when ${server?.shortName ?: "the server"} is back" else "Send",
-                    variant = if (connecting || off) ButtonVariant.Waiting else ButtonVariant.Primary,
+                    variant = when {
+                        connecting || off -> ButtonVariant.Waiting
+                        held == DictationModel.Hold.Send -> ButtonVariant.Stop
+                        else -> ButtonVariant.Primary
+                    },
                     symbolSize = IconSize.Md, round = true, margin = ComposerView.margin(leading = ComposerView.sendGap, trailing = ComposerView.edge), signals = connecting,
-                    menu = {
+                    menu = if (dictating != null) null else fun MenuBuilder.() {
                         if (running) sendsOtherWay(store, scope)
                         val thread = store.selectedThread
                         if (scope == ComposerScope.Main && thread != null && store.canHaveSideChats(thread)) {
                             item("Send as side chat", Symbol.MessageSquareText) { store.sendAsSideChat() }
                         }
                     },
-                ) { store.send(scope) }
+                ) { if (dictating == null) store.send(scope) else store.dictation.stop(send = true) }
             }
         }
     }
@@ -397,12 +411,12 @@ fun ComposerSendButtons() {
 
 /** Sends what is written once the other way: queued when the settings steer, steering when they queue. */
 private fun MenuBuilder.sendsOtherWay(store: AppStore, scope: ComposerScope) {
-    val steers = Preferences.optionalBool(AppStore.STEERS_KEY) ?: AppStore.STEERS_BY_DEFAULT
+    val steers = store.steers
     item(if (steers) "Queue" else "Steer", if (steers) Symbol.Clock else Symbol.Zap) { store.send(scope, alternate = true) }
 }
 
 /** The square the button that stops shows. */
 @Composable
-private fun StopMark() {
+fun StopMark() {
     Box(Modifier.size(scaled(11f).dp).background(LocalForeground.current, RoundedCornerShape(scaled(2.5f).dp)))
 }

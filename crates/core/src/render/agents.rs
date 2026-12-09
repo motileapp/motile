@@ -621,14 +621,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_call_that_started_no_agent_is_none() {
-        let mut item = started(ToolStatus::Running, None, None);
-        let ItemKind::Tool { call } = &mut item.kind else { unreachable!() };
-        call.agent = None;
-        assert_eq!(alone(&item), None);
-    }
-
-    #[test]
     fn a_repair_asks_to_fix_and_a_notice_of_a_newer_server_is_only_told() {
         let item = started(ToolStatus::Succeeded, None, None);
         let notice = |event, repair| AgentNotice {

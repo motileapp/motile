@@ -14,6 +14,8 @@ use gpui_kit::base::{
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::ui::skill_chip::{self, Kind};
+
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type LinkPress = Rc<std::cell::Cell<Option<Point<Pixels>>>>;
 
@@ -34,8 +36,9 @@ pub struct RichText {
     tint: Hsla,
     /// The height of the tint's glyphs, when they are smaller than the text's.
     tint_glyphs: Option<Pixels>,
-    /// The names of skills, drawn on a chip's box with room left for it around them.
-    skills: Vec<Range<usize>>,
+    /// The names on chips, a skill's or a thread's, drawn on a chip's box with room left for it
+    /// around them.
+    skills: Vec<(Range<usize>, Kind)>,
     /// The runs it was given, which the current match of finding recolours.
     runs: Option<Vec<TextRun>>,
     /// What finding in the thread found, on boxes behind it, and whether each is the current match.
@@ -232,7 +235,7 @@ impl RichText {
         self.styled.layout().clone()
     }
 
-    pub fn skills(mut self, names: Vec<Range<usize>>) -> Self {
+    pub fn skills(mut self, names: Vec<(Range<usize>, Kind)>) -> Self {
         self.skills = names;
         self
     }
@@ -325,6 +328,37 @@ impl RichText {
         self.links = Rc::new(links);
         self.on_link = Some(Rc::new(on_link));
         self
+    }
+
+    /// Says which thread's chip the pointer rests on, for its card.
+    fn follow_thread_hovers(&self, layout: &TextLayout, hitbox: &Hitbox, window: &mut Window) {
+        let threads: Vec<(Range<usize>, String)> = self
+            .links
+            .iter()
+            .filter(|(_, url)| url.starts_with(motile_protocol::thread_links::SCHEME))
+            .cloned()
+            .collect();
+        if threads.is_empty() {
+            return;
+        }
+        let (layout, hitbox, owner) = (layout.clone(), hitbox.clone(), self.id.clone());
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if !phase.bubble() {
+                return;
+            }
+            let under = hitbox.is_hovered(window).then(|| thread_under(&layout, &threads, event.position)).flatten();
+            crate::transcript::thread_links::hover(&owner, under, cx);
+        });
+        window.on_mouse_event(|_: &ScrollWheelEvent, phase, _, cx| {
+            if phase.bubble() {
+                crate::transcript::thread_links::leave(cx);
+            }
+        });
+        window.on_mouse_event(|_: &MouseDownEvent, phase, _, cx| {
+            if phase.bubble() {
+                crate::transcript::thread_links::leave(cx);
+            }
+        });
     }
 
     /// Once a press said which row it fell in, the text of a row says again, before the press
@@ -510,14 +544,25 @@ impl Element for RichText {
                 Self::paint_tint(&self.text, &layout, range, height, px(2.), px(0.), color, window);
             }
         }
-        for name in &self.skills {
+        for (name, kind) in self.skills.clone() {
             let (Some(start), Some(end)) = (layout.position_for_index(name.start), layout.position_for_index(name.end))
             else {
                 continue;
             };
-            if start.y == end.y {
-                crate::ui::skill_chip::paint_box(start, end, layout.line_height(), window, cx);
+            if start.y != end.y {
+                continue;
             }
+            let thread = (kind == Kind::Thread)
+                .then(|| self.links.iter().find(|(range, _)| range.contains(&name.start)).map(|(_, url)| url.clone()))
+                .flatten();
+            let (lead, lit) = match &thread {
+                Some(url) => (
+                    crate::transcript::thread_links::lead(url, window, cx),
+                    crate::transcript::thread_links::lit(&self.id, url, cx),
+                ),
+                None => (skill_chip::Lead::Symbol(kind.symbol()), false),
+            };
+            skill_chip::paint_box(start, end, layout.line_height(), kind, lead, lit, window, cx);
         }
         kept.copied.borrow_mut().selected = projection.ranges().iter().flatten().next().cloned();
         let color = gpui_kit::base::Theme::global(cx).tokens.colors.selection;
@@ -537,9 +582,13 @@ impl Element for RichText {
                 links.iter().find(|(range, _)| range.contains(&index)).map(|(_, url)| url.clone())
             }
         };
-        if hitbox.is_hovered(window) && link_at(window.mouse_position()).is_some() {
-            window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+        if hitbox.is_hovered(window)
+            && let Some(url) = link_at(window.mouse_position())
+        {
+            let thread = url.starts_with(motile_protocol::thread_links::SCHEME);
+            window.set_cursor_style(if thread { CursorStyle::Arrow } else { CursorStyle::PointingHand }, hitbox);
         }
+        self.follow_thread_hovers(&layout, hitbox, window);
         let Some(on_link) = self.on_link.clone() else { return };
         let hitbox = hitbox.clone();
         let pressed = kept.link_press.clone();
@@ -569,6 +618,18 @@ impl Element for RichText {
             }
         });
     }
+}
+
+/// The thread whose chip is at `position`, and where the chip is.
+fn thread_under(
+    layout: &TextLayout,
+    threads: &[(Range<usize>, String)],
+    position: Point<Pixels>,
+) -> Option<(String, Bounds<Pixels>)> {
+    let index = layout.index_for_position(position).ok()?;
+    let (range, url) = threads.iter().find(|(range, _)| range.contains(&index))?;
+    let (start, end) = (layout.position_for_index(range.start)?, layout.position_for_index(range.end)?);
+    Some((url.clone(), Bounds::from_corners(start, point(end.x, start.y + layout.line_height()))))
 }
 
 /// What a right click on selected text offers, in the order the Mac's text views offer it.

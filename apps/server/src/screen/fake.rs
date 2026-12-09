@@ -2,7 +2,8 @@
 //! is down and leaves a mark for each key, for the tests and the dev apps. It writes each input to
 //! `input.jsonl` and shows a lock screen while `locked` exists, until a password without "wrong" in
 //! it is typed on it, then Return, as on the Mac. While `empty` exists it is the agents' own screen
-//! with nothing open: the wallpaper, and the client told so.
+//! with nothing open: the wallpaper, and the client told so. While `dialog` exists a dialog shows,
+//! which a click on its buttons closes.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -12,6 +13,7 @@ use std::time::{Duration, Instant};
 use motile_protocol::screen::ScreenInput;
 
 use super::{Backend, Feed, Raw};
+use crate::dialogs::{STAND_IN_AREA, STAND_IN_DIALOG};
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
@@ -56,7 +58,13 @@ impl Backend for Fake {
         }
         let mut pointer = self.pointer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         match input {
-            ScreenInput::Pointer { x, y, buttons } => (pointer.x, pointer.y, pointer.buttons) = (x, y, buttons),
+            ScreenInput::Pointer { x, y, buttons } => {
+                let released = pointer.buttons != 0 && buttons == 0;
+                if released && on_dialog_buttons(x, y) {
+                    let _ = std::fs::remove_file(self.folder.join(STAND_IN_DIALOG));
+                }
+                (pointer.x, pointer.y, pointer.buttons) = (x, y, buttons);
+            }
             ScreenInput::Scroll { dy, .. } => pointer.scrolled += dy,
             ScreenInput::Key { code, down: true } => {
                 pointer.keys += 1;
@@ -103,13 +111,14 @@ fn draw_loop(feed: &Feed, pointer: &Mutex<Pointer>, folder: &std::path::Path) {
             }
         };
         let background = wallpaper.as_deref().filter(|_| empty && !locked);
-        feed.push(draw(started.elapsed().as_secs_f64(), &pointer, locked, background));
+        let dialog = !locked && folder.join(STAND_IN_DIALOG).exists();
+        feed.push(draw(started.elapsed().as_secs_f64(), &pointer, locked, background, dialog));
         std::thread::sleep(EVERY);
     }
 }
 
 /// The moving picture, or `background` with only the pointer's dot and the keys' marks over it.
-fn draw(seconds: f64, pointer: &Pointer, locked: bool, background: Option<&[u8]>) -> Raw {
+fn draw(seconds: f64, pointer: &Pointer, locked: bool, background: Option<&[u8]>, dialog: bool) -> Raw {
     let (width, height) = (WIDTH as usize, HEIGHT as usize);
     let mut data = background.map_or_else(|| vec![0u8; width * height * 4], <[u8]>::to_vec);
     let shift = (seconds * 40.0 + pointer.scrolled) as usize;
@@ -123,6 +132,9 @@ fn draw(seconds: f64, pointer: &Pointer, locked: bool, background: Option<&[u8]>
             data[at..at + 4].copy_from_slice(&if on_bar { [255, 255, 255, 255] } else { [blue, green, red, 255] });
         }
     }
+    if dialog {
+        draw_dialog(&mut data, width, height);
+    }
     let dot = if pointer.buttons != 0 { [40, 40, 230, 255] } else { [255, 255, 255, 255] };
     let (cx, cy) = ((pointer.x * width as f64) as i64, (pointer.y * height as f64) as i64);
     fill(&mut data, width, height, cx - 8, cy - 8, 16, 16, dot);
@@ -130,6 +142,31 @@ fn draw(seconds: f64, pointer: &Pointer, locked: bool, background: Option<&[u8]>
         fill(&mut data, width, height, 20 + key * 20, height as i64 - 40, 12, 12, [255, 255, 255, 255]);
     }
     Raw::Pixels { width: WIDTH, height: HEIGHT, stride: width * 4, data }
+}
+
+/// The bottom fifth of the dialog, where its buttons are.
+fn on_dialog_buttons(x: f64, y: f64) -> bool {
+    let area = STAND_IN_AREA;
+    let inside_x = x >= area.x && x <= area.x + area.width;
+    inside_x && y >= area.y + area.height * 0.8 && y <= area.y + area.height
+}
+
+/// A grey box with lines of text and, along its bottom, a field and two buttons.
+fn draw_dialog(data: &mut [u8], width: usize, height: usize) {
+    let area = STAND_IN_AREA;
+    let (w, h) = ((area.width * width as f64) as i64, (area.height * height as f64) as i64);
+    let (left, top) = ((area.x * width as f64) as i64, (area.y * height as f64) as i64);
+    fill(data, width, height, left, top, w, h, [70, 62, 60, 255]);
+    fill(data, width, height, left + 24, top + 24, 40, 40, [40, 170, 230, 255]);
+    for line in 0..3 {
+        let long = if line == 2 { w / 3 } else { w - 120 };
+        fill(data, width, height, left + 80, top + 28 + line * 18, long, 8, [230, 230, 230, 255]);
+    }
+    fill(data, width, height, left + 80, top + h * 11 / 20, w - 104, 22, [40, 36, 35, 255]);
+    let buttons_top = top + h * 82 / 100;
+    let button = (w - 72) / 3;
+    fill(data, width, height, left + w - 24 - button * 2 - 12, buttons_top, button, 24, [110, 104, 102, 255]);
+    fill(data, width, height, left + w - 24 - button, buttons_top, button, 24, [230, 120, 10, 255]);
 }
 
 #[allow(clippy::too_many_arguments)]

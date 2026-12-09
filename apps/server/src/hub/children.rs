@@ -41,6 +41,8 @@ const PROGRESS_CHARS: usize = 120;
 pub struct ChildState {
     pub id: String,
     pub title: String,
+    /// The thread's link, which the user's clients show as its chip.
+    pub link: String,
     pub agent: &'static str,
     /// The account's name, when its agent has more than one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -215,15 +217,15 @@ impl Hub {
     pub(super) fn descends_from_caller(&self, thread_id: &str, caller: &Caller) -> bool {
         let threads = self.lock_threads();
         let mut seen = HashSet::new();
-        let mut parent = threads.get(thread_id).and_then(|slot| slot.parent.as_ref());
+        let mut parent = threads.get(thread_id).and_then(Slot::reports_to);
         while let Some(found) = parent {
             if found.thread_id == caller.thread_id && found.server.as_deref() == caller.server() {
                 return true;
             }
-            if !seen.insert(found.thread_id.clone()) {
+            if found.server.is_some() || !seen.insert(found.thread_id.clone()) {
                 return false;
             }
-            parent = threads.get(&found.thread_id).and_then(|slot| slot.parent.as_ref());
+            parent = threads.get(&found.thread_id).and_then(Slot::reports_to);
         }
         false
     }
@@ -438,8 +440,11 @@ impl Hub {
         let runs_on = RunsOn { model, thread_id: Some(child_id.clone()), ..self.shown_account(&child_id, &account) };
         let tool_id = self.show_started(caller, &text, role, runs_on).await?;
         let server = caller.server().map(str::to_string);
-        stored.thread.parent =
-            Some(ThreadParent { thread_id: caller.thread_id.clone(), server: server.clone(), tool_id, side: false });
+        // An agent of another server starts a root thread here, never a subthread.
+        if server.is_none() {
+            stored.thread.parent =
+                Some(ThreadParent { thread_id: caller.thread_id.clone(), server: None, tool_id, side: false });
+        }
         stored.started_by = Some(caller.thread_id.clone());
         stored.started_on = server;
         stored.reports = true;
@@ -750,6 +755,7 @@ impl Hub {
         let mut state = ChildState {
             id: thread.id.clone(),
             title: thread.title.clone(),
+            link: self.thread_link(&thread.id, &thread.title),
             agent: agent_name(thread.agent),
             account: self.account_name(&account),
             model: thread.model.clone().or_else(|| live.session_model.clone()),
@@ -830,7 +836,7 @@ impl Hub {
     /// Shows how the agent is doing in the tool call that started it, and tells the agent that
     /// started it what it is to hear.
     async fn tell_parent(self: &Arc<Self>, child_id: &str) -> anyhow::Result<()> {
-        let Some(parent) = self.slot(child_id).and_then(|slot| slot.parent) else { return Ok(()) };
+        let Some(parent) = self.slot(child_id).and_then(|slot| slot.reports_to()) else { return Ok(()) };
         let (agent, notice) = {
             let Some(mut child) = self.live(child_id).await else { return Ok(()) };
             let state = self.state_of(&mut child)?;

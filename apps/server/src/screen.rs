@@ -200,9 +200,14 @@ pub struct Screen {
     info: watch::Sender<Option<ScreenInfo>>,
 }
 
+/// The folder of the stand-in screen the server shows in place of its own, if it has one.
+pub fn stand_in() -> Option<PathBuf> {
+    std::env::var_os(STAND_IN).filter(|folder| !folder.is_empty()).map(PathBuf::from)
+}
+
 impl Screen {
     pub fn new(computer_use: Arc<ComputerUse>) -> Arc<Self> {
-        let stand_in = std::env::var_os(STAND_IN).filter(|folder| !folder.is_empty()).map(PathBuf::from);
+        let stand_in = stand_in();
         let info = stand_in.as_ref().map(|_| ScreenInfo { state: ScreenState::Ready { lock_screen: true } });
         Arc::new(Self { computer_use, stand_in, info: watch::Sender::new(info) })
     }

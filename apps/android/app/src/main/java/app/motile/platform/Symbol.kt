@@ -41,6 +41,10 @@ enum class Symbol(val character: String?) {
     Antigravity(null),
     AntigravityMark(null),
     GitHub(null),
+    /** The cloud providers dictation sends to: Simple Icons' (CC0) ElevenLabs, and Lobe Icons' (MIT, LICENSE-lobe-icons) Grok and OpenRouter. */
+    Grok(null),
+    OpenRouter(null),
+    ElevenLabs(null),
     Circle("\uE076"),
     CircleAlert("\uE077"),
     CircleArrowDown("\uE078"),
@@ -56,11 +60,13 @@ enum class Symbol(val character: String?) {
     CircleX("\uE084"),
     ClipboardList("\uE086"),
     Clock("\uE087"),
+    Cloud("\uE088"),
     CloudDownload("\uE089"),
     CloudUpload("\uE091"),
     Code("\uE093"),
     Coins("\uE097"),
     Command("\uE09A"),
+    Container("\uE4D5"),
     Copy("\uE09E"),
     Cpu("\uE0A9"),
     CornerLeftUp("\uE0A4"),
@@ -137,9 +143,14 @@ enum class Symbol(val character: String?) {
     Maximize("\uE112"),
     Menu("\uE115"),
     MessageCircleQuestionMark("\uE568"),
+    MessageSquare("\uE117"),
     MessageSquareDashed("\uE40B"),
     MessageSquareText("\uE575"),
+    Mic("\uE118"),
     Minimize2("\uE11B"),
+    /** The Mac mini and the Mac Studio, which Lucide doesn't have, stroked as its icons are. */
+    MacMini(null),
+    MacStudio(null),
     Monitor("\uE11D"),
     MonitorSmartphone("\uE3A2"),
     MousePointer2("\uE1C3"),
@@ -148,6 +159,7 @@ enum class Symbol(val character: String?) {
     PanelLeft("\uE12A"),
     PanelRight("\uE431"),
     Paperclip("\uE12D"),
+    PcCase("\uE446"),
     Pencil("\uE1F9"),
     PictureInPicture2("\uE3AF"),
     PencilLine("\uE4F0"),
@@ -155,6 +167,7 @@ enum class Symbol(val character: String?) {
     Play("\uE13C"),
     Plug("\uE37F"),
     Plus("\uE13D"),
+    Power("\uE140"),
     RadioTower("\uE404"),
     Redo2("\uE2A0"),
     RefreshCw("\uE145"),
@@ -165,6 +178,7 @@ enum class Symbol(val character: String?) {
     ScrollText("\uE45F"),
     Scissors("\uE14E"),
     Search("\uE151"),
+    SearchCheck("\uE4AA"),
     Server("\uE153"),
     Settings("\uE154"),
     Share("\uE155"),
@@ -216,6 +230,7 @@ enum class Symbol(val character: String?) {
             "user-round" -> UserRound
             "blocks" -> Blocks
             "box" -> Box
+            "message-square" -> MessageSquare
             "message-square-text" -> MessageSquareText
             "link" -> Link
             "arrow-right" -> ArrowRight

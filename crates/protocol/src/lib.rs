@@ -18,22 +18,29 @@ pub mod search;
 pub mod select;
 pub mod skills;
 pub mod terminal;
+pub mod thread_links;
 #[cfg(feature = "auth-client")]
 pub mod tls;
+pub mod voice;
 pub mod wire;
 
 pub const ALPN: &[u8] = b"motile/1";
+/// `ALPN` where the server compresses the longer messages it sends (`frame::write_frame_packed`)
+/// and says a streamed block is whole with `TextDone` instead of sending it again.
+pub const PACKED_ALPN: &[u8] = b"motile/2";
 /// What servers and clients speak to the account's gateway.
 pub const GATEWAY_ALPN: &[u8] = b"motile-gateway/1";
 /// `GATEWAY_ALPN` where a server's HTTP requests come with their bodies compressed with zstd.
 pub const GATEWAY_ALPN_ZSTD: &[u8] = b"motile-gateway/2";
-pub const PROTOCOL_VERSION: u32 = 52;
+pub const PROTOCOL_VERSION: u32 = 53;
 /// The first protocol whose servers link to each other and keep the links canvas.
 pub const LINKS_PROTOCOL: u32 = 49;
 /// The first protocol whose servers keep the updates asked for while another server was off.
 pub const QUEUED_UPDATES_PROTOCOL: u32 = 50;
 /// The first protocol whose servers look for a release at once when a client found one.
 pub const RELEASES_PROTOCOL: u32 = 51;
+/// The first protocol whose servers delete a removed server's thread from their copies.
+pub const DELETE_COPY_PROTOCOL: u32 = 53;
 pub const DEFAULT_AUTH_URL: &str = "https://auth.motile.app";
 /// How a server's refusal to update starts when it can't put the new program in place of its own.
 pub const CANT_REPLACE_PROGRAM: &str = "This server can't replace";

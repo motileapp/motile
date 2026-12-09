@@ -1,4 +1,5 @@
 import Foundation
+import MotileShared
 
 #if os(macOS)
 import AppKit
@@ -8,37 +9,59 @@ import UIKit
 
 /// A skill a message starts, drawn as a chip in the composer and in the transcript: the skill's
 /// symbol and its name in the skill colour, on its wash. The side chat command a message starts
-/// with is one in the primary colour, with the side chat's symbol.
+/// with is one in the working colour, with the side chat's symbol, and so is a thread it links to,
+/// with its project's icon.
 enum SkillChip {
     enum Kind {
-        case skill, command
+        case skill, command, thread
 
-        var symbol: Symbol { self == .command ? .messageSquareText : .box }
-        var color: PlatformColor { self == .command ? Theme.primary : Theme.skill }
-        fileprivate var wash: PlatformColor { self == .command ? SkillChip.commandWash : SkillChip.skillWash }
-        fileprivate var edge: PlatformColor { self == .command ? SkillChip.commandEdge : SkillChip.skillEdge }
+        var symbol: Symbol {
+            switch self {
+            case .skill: .box
+            case .command: .messageSquareText
+            case .thread: .messageSquare
+            }
+        }
+
+        var color: PlatformColor { self == .skill ? Theme.skill : Theme.process }
+        fileprivate func wash(lit: Bool) -> PlatformColor { (self == .skill ? SkillChip.skillWashes : SkillChip.commandWashes)[lit ? 1 : 0] }
+        fileprivate var edge: PlatformColor { self == .skill ? SkillChip.skillEdge : SkillChip.commandEdge }
     }
+
+    /// What a thread's chip shows before its name: its project's icon, or the project's symbol.
+    enum Icon {
+        case picture(PlatformImage)
+        case symbol(Symbol)
+    }
+
+    /// The icon of the thread a chip's address names, which the store knows. Nil for a thread it
+    /// doesn't, whose chip keeps a thread's symbol.
+    static var threadIcon: (String) -> Icon? = { _ in nil }
 
     static let font = PlatformFont.ui(.sm, weight: .regular)
     static let symbol = Kind.skill.symbol
-    /// Smaller than the icon for its text, to keep clear of the box's edges, which hug the text.
-    static let symbolSize = IconSize.sm
     static let padding: CGFloat = 5
-    /// The room before the symbol, less than the padding: the symbol's drawing leaves room of its own.
-    static let symbolInset: CGFloat = 3
+    /// How far the icon's square stands from the box's left, top and bottom alike.
+    static let iconInset: CGFloat = 3
     static let gap: CGFloat = 4
     /// The room between the chip and the text on either side.
     static let margin: CGFloat = 1
     static let radius = Radius.xs
-    private static let skillWash = Theme.thinned(Theme.skill, .colorTint)
+    /// Each kind's wash, and the brighter one of a chip under the pointer, and its edge, drawn over the wash.
+    private static let skillWashes = [Theme.thinned(Theme.skill, .colorTint), Theme.thinned(Theme.skill, .colorTintChart)]
     private static let skillEdge = Theme.thinned(Theme.skill, .colorTintChart)
-    private static let commandWash = Theme.thinned(Theme.primary, .colorTint)
-    private static let commandEdge = Theme.thinned(Theme.primary, .colorTintChart)
+    private static let commandWashes = [Theme.thinned(Theme.process, .colorTint), Theme.thinned(Theme.process, .colorTintChart)]
+    private static let commandEdge = Theme.thinned(Theme.process, .colorTintChart)
 
-    static var symbolSide: CGFloat { PlatformImage.symbolSide(symbolSize) }
+    /// The side of the icon's square in a box `height` tall, which leaves it `iconInset` from the box's left, top and bottom.
+    static func iconSide(in height: CGFloat) -> CGFloat {
+        height - iconInset * 2
+    }
 
-    /// The room before the name: the symbol, the room before it and the gap after it.
-    static var lead: CGFloat { symbolInset + symbolSide + gap }
+    /// The room before the name in a box `height` tall: the icon, the room before it and the gap after it.
+    static func lead(in height: CGFloat) -> CGFloat {
+        iconInset + iconSide(in: height) + gap
+    }
 
     /// How tall the chip is beside text of `font`: from its ascender to its descender, as inline
     /// code's box is, so that it never rises above its line, where the first line's is cut off.
@@ -50,75 +73,130 @@ enum SkillChip {
     /// view whose y grows downwards.
     static func box(from left: CGFloat, to right: CGFloat, baseline: CGFloat, beside font: PlatformFont) -> CGRect {
         let top = (baseline - font.ascender).rounded()
-        let bottom = (baseline - font.descender).rounded()
-        return CGRect(x: left + margin, y: top, width: right - left - margin * 2, height: bottom - top)
+        return CGRect(x: left + margin, y: top, width: right - left - margin * 2, height: height(beside: font))
     }
 
-    /// The chip's box, its edge and its symbol in `rect`, in a view whose y grows downwards.
-    static func drawBox(in rect: CGRect, kind: Kind = .skill) {
-        let box = rect.insetBy(dx: 0.5, dy: 0.5)
-        kind.wash.drawn.setFill()
-        RoundedBox.fill(box, radius: radius)
+    /// The chip's box, its edge and its symbol in `rect`, in a view whose y grows downwards. A
+    /// thread's chip under the pointer is `lit`.
+    static func drawBox(in rect: CGRect, kind: Kind = .skill, thread: String? = nil, lit: Bool = false) {
+        kind.wash(lit: lit).drawn.setFill()
+        RoundedBox.fill(rect, radius: radius)
         kind.edge.drawn.setStroke()
-        RoundedBox.stroke(box, radius: radius)
-        guard let context = Platform.drawing, let path = PlatformImage.symbolPath(kind.symbol, side: symbolSide) else { return }
-        let side = symbolSide
-        let origin = CGPoint(x: rect.minX + symbolInset, y: (rect.midY - side / 2).rounded())
+        RoundedBox.stroke(rect.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5)
+        let side = iconSide(in: rect.height)
+        let place = CGRect(x: rect.minX + iconInset, y: rect.minY + iconInset, width: side, height: side)
+        let icon = kind == .thread ? thread.flatMap(threadIcon) : nil
+        switch icon {
+        case .picture(let image): drawPicture(image, in: place)
+        case .symbol(let symbol): drawSymbol(symbol, in: place, color: kind.color)
+        case nil: drawSymbol(kind.symbol, in: place, color: kind.color)
+        }
+    }
+
+    private static func drawSymbol(_ symbol: Symbol, in place: CGRect, color: PlatformColor) {
+        guard let context = Platform.drawing, let path = PlatformImage.symbolPath(symbol, side: place.width) else { return }
         context.saveGState()
-        context.translateBy(x: origin.x, y: origin.y + side)
+        context.translateBy(x: place.minX, y: place.maxY)
         context.scaleBy(x: 1, y: -1)
         context.addPath(path)
-        context.setFillColor(kind.color.drawn.cgColor)
+        context.setFillColor(color.drawn.cgColor)
         context.fillPath()
         context.restoreGState()
     }
 
-    /// The whole chip, its name too, as the composer draws it.
-    static func draw(_ label: String, kind: Kind, in rect: CGRect) {
+    private static func drawPicture(_ image: PlatformImage, in place: CGRect) {
+        #if os(macOS)
+        image.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSImageInterpolation.high.rawValue])
+        #else
+        image.draw(in: place)
+        #endif
+    }
+
+    /// The whole chip, its name too, as the composer draws it beside text of `text`: the name on
+    /// the text's baseline, the box's bottom at the text's descender.
+    static func draw(_ label: String, kind: Kind, thread: String? = nil, in rect: CGRect, beside text: PlatformFont) {
         let box = rect.insetBy(dx: margin, dy: 0)
-        drawBox(in: box, kind: kind)
+        drawBox(in: box, kind: kind, thread: thread)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: kind.color.drawn]
-        let lineHeight = font.ascender - font.descender
-        let origin = CGPoint(x: box.minX + lead, y: (box.midY - lineHeight / 2).rounded())
-        (label as NSString).draw(at: origin, withAttributes: attributes)
+        // Without the line fragment origin, the rect's origin is the baseline.
+        let baseline = CGRect(x: box.minX + lead(in: box.height), y: onPixel(box.maxY + text.descender), width: box.width, height: 0)
+        (label as NSString).draw(with: baseline, options: [], attributes: attributes, context: nil)
+    }
+
+    /// The Mac's text view draws its baselines on whole pixels, and the chip draws in its place.
+    /// iOS draws the chip into a picture of its own first.
+    private static func onPixel(_ y: CGFloat) -> CGFloat {
+        #if os(macOS)
+        guard let context = Platform.drawing else { return y }
+        let device = context.convertToDeviceSpace(CGPoint(x: 0, y: y))
+        return context.convertToUserSpace(CGPoint(x: device.x, y: device.y.rounded())).y
+        #else
+        y
+        #endif
     }
 
     static func size(_ label: String, beside text: PlatformFont) -> CGSize {
         let width = (label as NSString).size(withAttributes: [.font: font]).width
-        return CGSize(width: ceil(lead + width + padding + margin * 2), height: height(beside: text))
+        let height = height(beside: text)
+        return CGSize(width: ceil(lead(in: height) + width + padding + margin * 2), height: height)
     }
 
-    /// A message's text with its skills' `$name`s as chips, which the transcript draws: the name
-    /// in the skill colour after room for the symbol, and the box behind it drawn by its layout
-    /// manager.
+    /// A message's text with its skills' `$name`s and its threads' links as chips, which the
+    /// transcript draws: the name in the chip's colour after room for the symbol, and the box behind
+    /// it drawn by its layout manager. A thread's chip opens the thread.
     static func set(_ spans: [SkillSpan], in text: NSMutableAttributedString) {
         for span in spans.sorted(by: { $0.range.location > $1.range.location }) {
             guard span.range.location >= 0, NSMaxRange(span.range) <= text.length else { continue }
             var attributes = text.attributes(at: span.range.location, effectiveRange: nil)
             let textFont = attributes[.font] as? PlatformFont ?? font
-            attributes[.font] = font
-            attributes[.foregroundColor] = Theme.skill
-            attributes[.motileSkill] = span.name
-            attributes[.link] = nil
-            // A no-break space keeps the room for the symbol on the line of the name. It keeps the
-            // text's font, so that a line of chips alone is as tall as their boxes.
+            attributes.merge(chipAttributes(span)) { $1 }
+            // A no-break space keeps the room for the symbol on the line of the name.
             let chip = NSMutableAttributedString(string: "\u{00A0}" + span.label, attributes: attributes)
-            let space = ("\u{00A0}" as NSString).size(withAttributes: [.font: textFont]).width
-            chip.addAttributes([.font: textFont, .kern: max(0, margin + lead - space)], range: NSRange(location: 0, length: 1))
-            chip.addAttribute(.kern, value: padding + margin, range: NSRange(location: chip.length - 1, length: 1))
+            makeRoom(in: chip, range: NSRange(location: 0, length: chip.length), beside: textFont)
             text.replaceCharacters(in: span.range, with: chip)
         }
+    }
+
+    /// A reply's chips, which the core starts with the no-break space of their symbol's room: set
+    /// on the text as it is, so that every place in it stays where the core put it.
+    static func mark(_ spans: [SkillSpan], in text: NSMutableAttributedString) {
+        for span in spans {
+            guard span.range.location >= 0, span.range.length > 1, NSMaxRange(span.range) <= text.length else { continue }
+            let textFont = text.attribute(.font, at: span.range.location, effectiveRange: nil) as? PlatformFont ?? font
+            text.addAttributes(chipAttributes(span), range: span.range)
+            makeRoom(in: text, range: span.range, beside: textFont)
+        }
+    }
+
+    private static func chipAttributes(_ span: SkillSpan) -> [NSAttributedString.Key: Any] {
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: span.kind.color, .motileSkill: span.written]
+        attributes[.motileThread] = span.thread
+        attributes[.link] = span.thread.flatMap(URL.init(string:))
+        return attributes
+    }
+
+    /// Room for the icon on the chip's first character, which keeps the text's font so that a line
+    /// of chips alone is as tall as their boxes, and for the padding after its last. The box is as
+    /// tall as beside the message's font, which the transcript draws it beside.
+    private static func makeRoom(in text: NSMutableAttributedString, range: NSRange, beside textFont: PlatformFont) {
+        let space = ("\u{00A0}" as NSString).size(withAttributes: [.font: textFont]).width
+        let lead = lead(in: height(beside: Typesetter.messageFont))
+        text.addAttributes([.font: textFont, .kern: max(0, margin + lead - space)], range: NSRange(location: range.location, length: 1))
+        text.addAttribute(.kern, value: padding + margin, range: NSRange(location: NSMaxRange(range) - 1, length: 1))
     }
 }
 
 extension NSAttributedString.Key {
-    /// A skill's chip in a message, by the skill's name.
+    /// A chip in a message, by what it stands for in the text: a skill's `$name`, a thread's link.
     static let motileSkill = NSAttributedString.Key("motile.skill")
+    /// A thread's chip in a message, by the address that opens the thread.
+    static let motileThread = NSAttributedString.Key("motile.thread")
 }
 
 extension NSString {
-    /// The word that ends at `cursor` when it starts with `$` or `/`, which a skill picked from
-    /// the menu replaces: what is typed now, which the menu may not have caught up with.
+    /// The word that ends at `cursor` when it starts with `$`, `/` or `@`, which a skill or a
+    /// thread picked from the menu replaces: what is typed now, which the menu may not have caught
+    /// up with.
     func skillWord(endingAt cursor: Int) -> NSRange? {
         let before = NSRange(location: 0, length: cursor)
         let space = rangeOfCharacter(from: .whitespacesAndNewlines, options: .backwards, range: before)
@@ -129,8 +207,8 @@ extension NSString {
 }
 
 extension NSAttributedString {
-    /// The text with each skill's chip written as its `$name` again: the composer's, and a
-    /// message's.
+    /// The text with each chip written as it stands in the text again, a skill's `$name` or a
+    /// thread's link: the composer's, and a message's.
     var withSkillNames: String {
         let text = NSMutableString(string: string)
         var chips: [(NSRange, String)] = []
@@ -140,8 +218,8 @@ extension NSAttributedString {
             chips.append((range, chip.written))
         }
         enumerateAttribute(.motileSkill, in: all) { value, range, _ in
-            guard let name = value as? String else { return }
-            chips.append((range, "$" + name))
+            guard let written = value as? String else { return }
+            chips.append((range, written))
         }
         for (range, written) in chips.sorted(by: { $0.0.location > $1.0.location }) {
             text.replaceCharacters(in: range, with: written)
@@ -150,23 +228,28 @@ extension NSAttributedString {
     }
 }
 
-/// A skill's chip in the composer, or the side chat command's: one character, which the cursor
-/// steps over and a delete takes whole.
+/// A skill's chip in the composer, the side chat command's or a thread's: one character, which the
+/// cursor steps over and a delete takes whole.
 final class SkillChipAttachment: NSTextAttachment {
-    let name: String
     let label: String
     let kind: SkillChip.Kind
+    /// What the chip stands for in the text: the skill's `$name`, the command's `/name`, or the
+    /// thread's link.
+    let written: String
+    /// The address of the thread a thread's chip links to.
+    let thread: String?
+    /// The font of the text the chip stands in.
+    let text: PlatformFont
 
-    /// What the chip stands for in the text: the skill's `$name`, or the command's `/name`.
-    var written: String { (kind == .command ? "/" : "$") + name }
-
-    init(name: String, label: String, kind: SkillChip.Kind, beside text: PlatformFont) {
-        self.name = name
+    init(label: String, kind: SkillChip.Kind, written: String, beside text: PlatformFont) {
         self.label = label
         self.kind = kind
+        self.written = written
+        self.text = text
+        thread = kind == .thread ? ThreadLink.address(in: written) : nil
         super.init(data: nil, ofType: nil)
         #if os(macOS)
-        attachmentCell = SkillChipCell(label: label, kind: kind, beside: text)
+        attachmentCell = SkillChipCell(label: label, kind: kind, thread: thread, beside: text)
         #else
         let size = SkillChip.size(label, beside: text)
         bounds = CGRect(x: 0, y: text.descender, width: size.width, height: size.height)
@@ -189,7 +272,7 @@ final class SkillChipAttachment: NSTextAttachment {
         let traits = UITraitCollection.current
         let size = bounds.size
         return UIGraphicsImageRenderer(size: size, format: UIGraphicsImageRendererFormat(for: traits)).image { _ in
-            traits.performAsCurrent { SkillChip.draw(label, kind: kind, in: CGRect(origin: .zero, size: size)) }
+            traits.performAsCurrent { SkillChip.draw(label, kind: kind, thread: thread, in: CGRect(origin: .zero, size: size), beside: text) }
         }
     }
     #endif
@@ -199,11 +282,13 @@ final class SkillChipAttachment: NSTextAttachment {
 private final class SkillChipCell: NSTextAttachmentCell {
     let label: String
     let kind: SkillChip.Kind
+    let thread: String?
     let text: NSFont
 
-    init(label: String, kind: SkillChip.Kind, beside text: NSFont) {
+    init(label: String, kind: SkillChip.Kind, thread: String?, beside text: NSFont) {
         self.label = label
         self.kind = kind
+        self.thread = thread
         self.text = text
         super.init(textCell: "")
     }
@@ -215,7 +300,7 @@ private final class SkillChipCell: NSTextAttachmentCell {
     override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: text.descender) }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
-        SkillChip.draw(label, kind: kind, in: cellFrame)
+        SkillChip.draw(label, kind: kind, thread: thread, in: cellFrame, beside: text)
     }
 
     override func wantsToTrackMouse() -> Bool { false }

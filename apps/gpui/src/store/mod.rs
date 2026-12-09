@@ -7,6 +7,7 @@ mod alerts;
 mod attachments;
 mod commands;
 mod composer;
+pub mod dictation;
 pub mod engaged;
 pub mod find;
 pub mod gallery;
@@ -17,6 +18,7 @@ pub mod integrations;
 pub mod linear;
 pub mod links;
 pub mod mcp_servers;
+pub mod preferences;
 mod projects;
 pub mod pull_requests;
 mod questions;
@@ -29,8 +31,10 @@ pub mod side_chats;
 mod sidebar;
 pub mod skills;
 pub mod terminals;
+mod thread_lists;
 mod threads;
 pub mod usage;
+pub mod voice;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
@@ -43,9 +47,7 @@ use motile_core::api::{AccountView, BackupView, ClientDescription, Command, Conf
 use motile_core::limits::ContextFill;
 use motile_core::outbox::Outgoing;
 use motile_core::render::agents::AgentView;
-use motile_protocol::wire::{
-    Access, Branch, ChangedFile, GitHubState, GitStage, NewThread, Repo, Request, SideChatMention,
-};
+use motile_protocol::wire::{Access, Branch, ChangedFile, GitHubState, GitStage, NewThread, Repo, Request};
 use motile_protocol::wire::{ClientForm, ClientKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -66,6 +68,7 @@ use crate::panel::state::{NO_FOLDER_YET, PanelTabs, PanelTarget, RightPanel};
 use crate::prefs::Prefs;
 use crate::transcript::model::{Prepared, Transcript};
 use crate::updater::Updater;
+use thread_lists::ThreadLists;
 
 /// How long the core's events are applied in one update before the window gets to draw.
 const APPLIED_FOR: std::time::Duration = std::time::Duration::from_millis(8);
@@ -214,6 +217,8 @@ pub enum PanelPage {
     Commands,
     /// The projects, to start a thread in one.
     Projects,
+    /// The projects, to choose the one the open draft works in.
+    DraftProject,
     /// The threads, to open one.
     Threads,
     /// The servers, to add a project on one.
@@ -287,6 +292,8 @@ pub struct Store {
     answers: HashMap<u64, Answer>,
     read_answers: HashMap<u64, ReadAnswer>,
     pub prefs: Prefs,
+    /// The account's preferences, alike on every device.
+    pub preferences: preferences::Preferences,
     pub data_dir: PathBuf,
 
     // Account
@@ -364,16 +371,14 @@ pub struct Store {
     pub server_stats: server_stats::ServerStats,
     pub screens: screen::Screens,
     pub terminals: terminals::Terminals,
+    pub dictation: dictation::Dictation,
+    pub voice: voice::Voice,
     /// The folders the user added. "No project" of each server is in `no_projects`.
     pub projects: Vec<Project>,
     /// The project of each server that threads start in without one, in the servers' order.
     pub no_projects: Vec<Project>,
     pub threads: HashMap<String, ThreadInfo>,
-    /// The threads of each part of the sidebar, each in the order it lists them.
-    active: Vec<ThreadInfo>,
-    working: Vec<ThreadInfo>,
-    snoozed: Vec<ThreadInfo>,
-    archived: Vec<ThreadInfo>,
+    lists: ThreadLists,
     /// The threads the custom snooze modal is open for.
     pub custom_snooze: Option<CustomSnooze>,
     /// The account the sign-in sheet signs in again, for the thread whose error asked.
@@ -450,6 +455,9 @@ pub struct Store {
     pub pull_requests: PullRequests,
     pub actions: actions::Actions,
     pub repo_listing: RepoListing,
+    /// The images of the projects' folders fetched to this device, by their path on the server.
+    /// `None` while one is fetched or when it couldn't be.
+    project_image_files: HashMap<String, Option<String>>,
     pub sidebar: SidebarState,
     /// What the bar that finds in the open thread shows.
     pub find: find::FindState,
@@ -460,7 +468,6 @@ pub struct Store {
     pub side_chat: Option<side_chats::SideChat>,
     pub side_transcript: Entity<Transcript>,
     /// The side chats each composer's message points at, by what the composer's text is kept under.
-    side_chat_mentions: HashMap<String, Vec<SideChatMention>>,
     open_thread_id: Option<String>,
     /// The thread that was open when the app was last closed, until it has been opened again.
     last_selection: Option<String>,
@@ -514,13 +521,11 @@ impl Store {
         let prefs_file =
             std::env::var("MOTILE_PREFS").map(PathBuf::from).unwrap_or_else(|_| data_dir.join("preferences.json"));
         let prefs = Prefs::load(prefs_file);
+        let preferences = Self::opening_preferences(&prefs);
         let right_panel = RightPanel::new(
             prefs.bool("panel.open"),
             prefs.get::<BTreeMap<String, PanelTabs>>("panel.tabs").unwrap_or_default(),
-            &prefs.get::<Vec<String>>("panel.launcher").unwrap_or_default(),
         );
-        let linear = linear::Linear::kept(&prefs);
-        let ricrac = ricrac::Ricrac::kept(&prefs);
         let screens = screen::Screens::new(&prefs, cx);
         let terminals = terminals::Terminals::new(cx);
         let mut store = Self {
@@ -528,6 +533,7 @@ impl Store {
             answers: HashMap::new(),
             read_answers: HashMap::new(),
             prefs,
+            preferences,
             data_dir,
             account: AccountView::default(),
             ready: false,
@@ -574,13 +580,12 @@ impl Store {
             server_stats: server_stats::ServerStats::default(),
             screens,
             terminals,
+            dictation: dictation::Dictation::default(),
+            voice: voice::Voice::default(),
             projects: Vec::new(),
             no_projects: Vec::new(),
             threads: HashMap::new(),
-            active: Vec::new(),
-            working: Vec::new(),
-            snoozed: Vec::new(),
-            archived: Vec::new(),
+            lists: ThreadLists::default(),
             custom_snooze: None,
             signing_in_thread: None,
             updating_by_hand: None,
@@ -619,18 +624,18 @@ impl Store {
             updater: Updater::new(),
             right_panel,
             settings: SettingsState::default(),
-            linear,
-            ricrac,
+            linear: linear::Linear::default(),
+            ricrac: ricrac::Ricrac::default(),
             pull_requests: PullRequests::default(),
             actions: actions::Actions::default(),
             repo_listing: RepoListing::default(),
+            project_image_files: HashMap::new(),
             sidebar: SidebarState::default(),
             find: find::FindState::default(),
             transcript: cx.new(|_| Transcript::new()),
             agent_transcript: cx.new(|_| Transcript::new()),
             side_chat: None,
             side_transcript: cx.new(|_| Transcript::new()),
-            side_chat_mentions: HashMap::new(),
             open_thread_id: None,
             last_selection: None,
             draft_awaiting_server: None,
@@ -728,9 +733,7 @@ impl Store {
                         }
                     }
                 }));
-                if !self.shows_turn_changes() {
-                    self.send(Command::HideChanges { hidden: true });
-                }
+                self.seed_preferences();
             }
             Err(error) => {
                 tracing::error!("the core couldn't start: {error:#}");
@@ -758,6 +761,7 @@ impl Store {
         if !active {
             self.jump_hint_task = None;
             self.shows_jump_hints = false;
+            self.drop_held_shortcut(cx);
         }
         if active {
             // What waits to dial again dials now.
@@ -894,6 +898,7 @@ impl Store {
                 self.ensure_draft_project();
             }
             Event::Servers { servers } => self.apply_servers(servers.into_iter().map(Server::from).collect(), cx),
+            Event::Preferences { preferences } => self.apply_preferences(preferences),
             Event::Threads { server_id, threads } => {
                 for thread in &threads {
                     self.note_terminals(&thread.thread.terminals);
@@ -1042,6 +1047,16 @@ impl Store {
             Event::Alert { alert, server_name, shown } => self.present_alert(alert, server_name, shown, cx),
             Event::Badge { count } => self.notifier.badge(count),
             Event::Work { .. } => {}
+            // Read by their JSON, as the clients and the core agree on it.
+            event @ (Event::VoiceSettings { .. }
+            | Event::VoiceProjectWords { .. }
+            | Event::VoiceModels { .. }
+            | Event::VoiceProviders { .. }
+            | Event::VoiceText { .. }
+            | Event::VoicePhase { .. }) => {
+                let Ok(event) = serde_json::to_value(&event) else { return };
+                self.apply_voice(event, cx);
+            }
         }
     }
 
@@ -1060,44 +1075,35 @@ impl Store {
     // Lookups
 
     pub fn active_threads(&self) -> &[ThreadInfo] {
-        &self.active
+        &self.lists.active
     }
 
     pub fn working_threads(&self) -> &[ThreadInfo] {
-        &self.working
+        &self.lists.working
     }
 
     pub fn snoozed_threads(&self) -> &[ThreadInfo] {
-        &self.snoozed
+        &self.lists.snoozed
     }
 
     pub fn archived_threads(&self) -> &[ThreadInfo] {
-        &self.archived
+        &self.lists.archived
     }
 
     /// The threads the sidebar lists that are neither snoozed nor archived, in its order.
     pub fn listed_threads(&self) -> impl Iterator<Item = &ThreadInfo> {
-        self.active.iter().chain(&self.working)
+        self.lists.active.iter().chain(&self.lists.working)
     }
 
     pub fn all_threads(&self) -> impl Iterator<Item = &ThreadInfo> {
-        self.listed_threads().chain(&self.snoozed).chain(&self.archived)
+        self.listed_threads().chain(&self.lists.snoozed).chain(&self.lists.archived)
     }
 
-    /// The lists leave out the threads agents started, which their parents show.
     fn set_threads(&mut self, threads: HashMap<String, ThreadInfo>) {
         self.threads = threads.into_iter().map(|(id, thread)| (id, self.shelved(thread))).collect();
-        let mut listed: Vec<ThreadInfo> =
-            self.threads.values().filter(|thread| thread.parent_id().is_none()).cloned().collect();
-        listed.sort_by(ThreadInfo::listed_order);
-        let of = |section: Section| listed.iter().filter(|thread| thread.section == section).cloned().collect();
-        self.active = of(Section::Active);
-        self.working = of(Section::Working);
-        self.snoozed = of(Section::Snoozed);
-        self.archived = of(Section::Archived);
+        self.lists = ThreadLists::of(self.threads.values());
     }
 
-    /// Changes one thread, and moves it in its list only when its place there changed.
     fn set_thread(&mut self, thread: Option<ThreadInfo>, id: &str) {
         if self.deletions.contains_key(id) {
             let Some(thread) = thread else {
@@ -1112,30 +1118,7 @@ impl Store {
             Some(thread) => self.threads.insert(id.to_string(), thread.clone()),
             None => self.threads.remove(id),
         };
-        if thread.as_ref().or(before.as_ref()).is_some_and(|thread| thread.parent_id().is_some()) {
-            return;
-        }
-        if let (Some(before), Some(thread)) = (&before, &thread)
-            && before.section == thread.section
-            && before.listed_at() == thread.listed_at()
-        {
-            let list = self.list_mut(thread.section);
-            if let Some(index) = index_of(list, before) {
-                list[index] = thread.clone();
-            }
-            return;
-        }
-        if let Some(before) = before {
-            let list = self.list_mut(before.section);
-            if let Some(index) = index_of(list, &before) {
-                list.remove(index);
-            }
-        }
-        if let Some(thread) = thread {
-            let list = self.list_mut(thread.section);
-            let place = place_of(list, &thread);
-            list.insert(place, thread);
-        }
+        self.lists.change(before.as_ref(), thread.as_ref());
     }
 
     /// The thread in the part of the sidebar it is listed in here: a working one among the active
@@ -1145,15 +1128,6 @@ impl Store {
             thread.section = if self.working_shelf() { thread.awake_section() } else { Section::Active };
         }
         thread
-    }
-
-    fn list_mut(&mut self, section: Section) -> &mut Vec<ThreadInfo> {
-        match section {
-            Section::Active => &mut self.active,
-            Section::Working => &mut self.working,
-            Section::Snoozed => &mut self.snoozed,
-            Section::Archived => &mut self.archived,
-        }
     }
 
     pub fn selected_thread(&self) -> Option<&ThreadInfo> {
@@ -1309,7 +1283,7 @@ impl Store {
         if let Some(copy) = copies.iter().find(|copy| Some(copy.id.as_str()) == here) {
             return Some(copy);
         }
-        let picked = self.prefs.string(&format!("new.server-{key}"));
+        let picked = self.preferences.string(&preferences::new_server(key));
         let is_picked = |copy: &&&Project| picked.as_deref() == Some(copy.server_id.as_str());
         let connected: Vec<&Project> = copies
             .iter()
@@ -1544,7 +1518,7 @@ impl Store {
     /// A draft that starts with what the last one was set to.
     fn add_draft(&mut self) -> ThreadDraft {
         let mut draft = ThreadDraft::new();
-        draft.project_id = self.prefs.string("new.project");
+        draft.project_id = self.preferences.string(preferences::NEW_PROJECT);
         self.apply_last_settings(&mut draft);
         self.thread_drafts.push(draft.clone());
         self.save_thread_drafts();
@@ -1554,8 +1528,8 @@ impl Store {
     /// The model, account and effort are the server's, so each server keeps what was last chosen
     /// on it. A draft whose server isn't known yet keeps what it had.
     fn apply_last_settings(&mut self, draft: &mut ThreadDraft) {
-        draft.access = self.prefs.get("new.access").unwrap_or(Access::Full);
-        draft.worktree = Some(self.prefs.bool("new.worktree"));
+        draft.access = self.preferences.get(preferences::NEW_ACCESS).unwrap_or(Access::Full);
+        draft.worktree = Some(self.preferences.bool_or(preferences::NEW_WORKTREE, false));
         draft.base = None;
         let Some(server) = self.server_of(draft).map(|server| server.id.clone()) else {
             self.draft_awaiting_server = Some(draft.id.clone());
@@ -1564,9 +1538,9 @@ impl Store {
         if self.draft_awaiting_server.as_ref() == Some(&draft.id) {
             self.draft_awaiting_server = None;
         }
-        draft.model = self.prefs.string(&format!("new.model-{server}"));
-        draft.agent_account = self.prefs.string(&format!("new.agentAccount-{server}"));
-        draft.effort = self.prefs.string(&format!("new.effort-{server}"));
+        draft.model = self.preferences.string(&preferences::new_model(&server));
+        draft.agent_account = self.preferences.string(&preferences::new_agent_account(&server));
+        draft.effort = self.preferences.string(&preferences::new_effort(&server));
         self.move_to_roomier_account(draft);
     }
 
@@ -1589,33 +1563,32 @@ impl Store {
 
     /// Has the next draft start with what was just chosen, and only that.
     fn remember_choices(&mut self, draft: &ThreadDraft, before: &ThreadDraft) {
-        if draft.project_id != before.project_id {
-            self.prefs.set("new.project", draft.project_id.clone());
-            let picked = self
-                .project(draft.project_id.as_deref())
-                .map(|project| (project.key.clone(), project.server_id.clone()));
-            if let Some((key, server)) = picked {
-                self.prefs.set(&format!("new.server-{key}"), server);
-            }
+        let picked = self
+            .project(draft.project_id.as_deref())
+            .filter(|_| draft.project_id != before.project_id)
+            .map(|project| (project.id.clone(), project.key.clone(), project.server_id.clone()));
+        if let Some((project, key, server)) = picked {
+            self.set_preference(preferences::NEW_PROJECT, project);
+            self.set_preference(&preferences::new_server(&key), server);
         }
         if draft.worktree != before.worktree {
-            self.prefs.set("new.worktree", draft.worktree == Some(true));
+            self.set_preference(preferences::NEW_WORKTREE, draft.worktree == Some(true));
         }
         if draft.access != before.access {
-            self.prefs.set("new.access", draft.access);
+            self.set_preference(preferences::NEW_ACCESS, draft.access);
         }
         let Some(server) = self.server_of(draft).map(|server| server.id.clone()) else { return };
         if self.server_of(before).map(|server| &server.id) != Some(&server) {
             return;
         }
         if draft.model != before.model {
-            self.prefs.set(&format!("new.model-{server}"), draft.model.clone());
+            self.set_preference(&preferences::new_model(&server), draft.model.clone());
         }
         if draft.agent_account != before.agent_account {
-            self.prefs.set(&format!("new.agentAccount-{server}"), draft.agent_account.clone());
+            self.set_preference(&preferences::new_agent_account(&server), draft.agent_account.clone());
         }
         if draft.effort != before.effort {
-            self.prefs.set(&format!("new.effort-{server}"), draft.effort.clone());
+            self.set_preference(&preferences::new_effort(&server), draft.effort.clone());
         }
     }
 
@@ -1645,8 +1618,8 @@ impl Store {
         self.save_thread_drafts();
     }
 
-    /// Puts the open draft in a project. On another server, it starts with that server's last
-    /// choices.
+    /// Puts the open draft in a project. On another server, it keeps its model when that server
+    /// runs it too, and starts with that server's last choices when it doesn't.
     fn move_draft(&mut self, project_id: Option<String>) {
         let Selection::Draft(id) = &self.selection else { return };
         let Some(index) = self.thread_drafts.iter().position(|draft| &draft.id == id) else { return };
@@ -1656,7 +1629,7 @@ impl Store {
         draft.project_id = project_id;
         draft.base = None;
         let to = self.server_of(&draft).map(|server| server.id.clone());
-        if to != from {
+        if to != from && !self.keep_choices(&mut draft, from.as_deref()) {
             self.apply_last_settings(&mut draft);
         }
         self.thread_drafts[index] = draft.clone();
@@ -1665,6 +1638,26 @@ impl Store {
         if to != from {
             self.refresh_composer_models();
         }
+    }
+
+    /// Keeps the model, account and effort of a draft that moved from `old` to another server that
+    /// runs its model, and has that server's next draft start with them.
+    fn keep_choices(&mut self, draft: &mut ThreadDraft, old: Option<&str>) -> bool {
+        if self.draft_awaiting_server.as_ref() == Some(&draft.id) {
+            return false;
+        }
+        let (Some(old), Some(server)) = (self.server(old), self.server_of(draft)) else { return false };
+        let server_id = server.id.clone();
+        let remembered = self.preferences.string(&preferences::new_agent_account(&server_id));
+        let kept = server.keeps(draft.model.as_deref(), draft.agent_account.as_deref(), old, remembered.as_deref());
+        let Some((model, account)) = kept else { return false };
+        draft.model = Some(model);
+        draft.agent_account = Some(account);
+        self.set_preference(&preferences::new_model(&server_id), draft.model.clone());
+        self.set_preference(&preferences::new_agent_account(&server_id), draft.agent_account.clone());
+        self.set_preference(&preferences::new_effort(&server_id), draft.effort.clone());
+        self.move_to_roomier_account(draft);
+        true
     }
 
     /// Has the open draft's server ask its agents what models they run, so that its menus offer
@@ -1760,16 +1753,6 @@ impl Store {
     pub fn account_name(&self) -> Option<&str> {
         self.account.user.as_ref()?.name.as_deref()
     }
-}
-
-/// Where the thread is, or would go, in a list in the sidebar's order.
-fn place_of(list: &[ThreadInfo], thread: &ThreadInfo) -> usize {
-    list.partition_point(|listed| ThreadInfo::listed_order(listed, thread).is_lt())
-}
-
-fn index_of(list: &[ThreadInfo], thread: &ThreadInfo) -> Option<usize> {
-    let place = place_of(list, thread);
-    (list.get(place)?.id == thread.id).then_some(place)
 }
 
 pub fn data_dir() -> PathBuf {

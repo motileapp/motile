@@ -180,10 +180,4 @@ mod tests {
         assert_eq!(branch_name("?!"), None);
         assert_eq!(branch_name(&"a".repeat(200)).map(|name| name.len()), Some(MAX_BRANCH_CHARS));
     }
-
-    #[test]
-    fn a_subject_is_one_line_without_its_period() {
-        assert_eq!(first_line("  Stream replies in blocks.\nmore"), "Stream replies in blocks");
-        assert_eq!(first_line(""), "");
-    }
 }

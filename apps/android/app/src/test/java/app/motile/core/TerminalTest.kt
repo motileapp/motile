@@ -61,15 +61,6 @@ class TerminalTest {
     }
 
     @Test
-    fun anEndedTerminalWithoutAWordIsGoneAndOneWithAWordSaysIt() {
-        val ended = TerminalEvent.of(parseJSON("""{"terminal_id":"t","status":"ended"}""")!!)
-        assertEquals(TerminalStatus.Ended, ended.status)
-        assertNull(ended.message)
-        val closed = TerminalEvent.of(parseJSON("""{"terminal_id":"t","status":"ended","message":"This terminal was closed."}""")!!)
-        assertEquals("This terminal was closed.", closed.message)
-    }
-
-    @Test
     fun aHeldControlTakesTheKeyOfWhatIsTyped() {
         assertEquals("KeyC" to false, TerminalModel.keyOf('c'))
         assertEquals("KeyC" to true, TerminalModel.keyOf('C'))

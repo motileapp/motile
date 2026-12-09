@@ -12,9 +12,12 @@ pub mod links;
 mod mcp_gateway;
 mod page;
 mod relay_sheet;
+mod server_icon_sheet;
 mod sidebar;
 pub mod sign_in_again;
 pub mod sign_in_steps;
+mod voice;
+mod voice_key_sheet;
 
 use std::cell::Cell;
 use std::rc::Rc;

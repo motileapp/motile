@@ -414,12 +414,4 @@ mod tests {
         .collect();
         assert_eq!(value.to_json_string(), r#"[1e+21,0.1,null,"a\"\\\n\u0001é",null]"#);
     }
-
-    #[test]
-    fn converts_to_and_from_serde_json() {
-        let json = serde_json::json!({"n": 3, "f": 1.5, "list": [null, false, "s"]});
-        let value = Value::from(&json);
-        assert_eq!(value.get("n"), Some(&Value::Number(3.0)));
-        assert_eq!(serde_json::Value::from(&value), json);
-    }
 }

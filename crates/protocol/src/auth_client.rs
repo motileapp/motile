@@ -8,9 +8,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::auth_api::{
-    ApiError, DevLoginRequest, DevLoginResponse, DeviceKind, EnrollRequest, EnrollResponse, EnrollToken,
-    ExchangeRequest, Me, PushRegistration, PushTarget, PushWork, RelayRequest, SealedAlert, ServerLink,
-    ServerLinksRequest, ServerSettingsRequest, enroll_message, link_message,
+    ApiError, DevLoginRequest, DevLoginResponse, DeviceKind, DeviceNameRequest, EnrollRequest, EnrollResponse,
+    EnrollToken, ExchangeRequest, Me, PushRegistration, PushTarget, PushWork, RelayRequest, SealedAlert,
+    ServerIconRequest, ServerLink, ServerLinksRequest, ServerSettingsRequest, enroll_message, link_message,
 };
 use crate::identity::{DeviceKey, sha256_hex, sign_request};
 use crate::{APP_REDIRECT, now};
@@ -157,6 +157,22 @@ impl AuthClient {
         let path = format!("/api/servers/{public_key}");
         let body = serde_json::to_vec(&ServerSettingsRequest { sometimes_off })?;
         let _: serde_json::Value = self.send(self.signed(key, Method::PUT, &path, &body)).await?;
+        Ok(())
+    }
+
+    /// Chooses the icon one of the account's servers is shown with; `None` goes back to the one its
+    /// machine says it is.
+    pub async fn set_server_icon(&self, key: &DeviceKey, public_key: &str, icon: Option<&str>) -> anyhow::Result<()> {
+        let path = format!("/api/servers/{public_key}/icon");
+        let body = serde_json::to_vec(&ServerIconRequest { icon: icon.map(str::to_string) })?;
+        let _: serde_json::Value = self.send(self.signed(key, Method::PUT, &path, &body)).await?;
+        Ok(())
+    }
+
+    /// Renames the device that asks, as its machine is named now.
+    pub async fn set_name(&self, key: &DeviceKey, name: &str) -> anyhow::Result<()> {
+        let body = serde_json::to_vec(&DeviceNameRequest { name: name.to_string() })?;
+        let _: serde_json::Value = self.send(self.signed(key, Method::PUT, "/api/devices/self/name", &body)).await?;
         Ok(())
     }
 

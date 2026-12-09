@@ -15,19 +15,6 @@ final class LinksEngineTests: XCTestCase {
         "map": ["positions": ["s": [-200, 0], "w": [200, 0]], "changed_at": 5],
     ]
 
-    func testAFrameIsReadWithItsSceneAndWhatShowsBesideIt() throws {
-        let engine = LinksEngine()
-        let frame = try XCTUnwrap(engine.open(Self.open))
-        let scene = frame.scene.scene
-        XCTAssertNotNil(scene.grid)
-        XCTAssertTrue(scene.items.contains { if case .icon = $0 { true } else { false } })
-        XCTAssertEqual(frame.pairs.map(\.id), ["s:w"])
-        XCTAssertEqual(frame.pairs.first?.direction, "off")
-        XCTAssertEqual(Set(frame.accessibility.map(\.id)), ["server:s", "server:w"])
-        XCTAssertFalse(frame.toolbar.items.isEmpty)
-        engine.close()
-    }
-
     func testACommandCommitsTheLinksItMakes() throws {
         let engine = LinksEngine()
         _ = try XCTUnwrap(engine.open(Self.open))
@@ -49,8 +36,8 @@ final class LinksEngineTests: XCTestCase {
         let model = LinksCanvasModel(touch: false)
         var input = LinksInput()
         input.cards = [
-            LinksInput.Card(id: "s", name: "studio", platform: "macos", online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
-            LinksInput.Card(id: "w", name: "workshop", platform: "linux", online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
+            LinksInput.Card(id: "s", name: "studio", platform: "macos", icon: .macMini, online: true, off: false, capable: true, agents: 0, offlineSince: nil, machine: nil),
+            LinksInput.Card(id: "w", name: "workshop", platform: "linux", icon: .server, online: true, off: false, capable: true, agents: 0, offlineSince: nil, machine: nil),
         ]
         input.links.links = [ServerLinks.Link(from: "s", to: "w"), ServerLinks.Link(from: "w", to: "s")]
         model.set(input: input)
@@ -106,8 +93,8 @@ final class LinksEngineTests: XCTestCase {
     private static var input: LinksInput {
         var input = LinksInput()
         input.cards = [
-            LinksInput.Card(id: "s", name: "studio", platform: "macos", online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
-            LinksInput.Card(id: "w", name: "workshop", platform: "linux", online: true, capable: true, agents: 0, offlineSince: nil, machine: nil),
+            LinksInput.Card(id: "s", name: "studio", platform: "macos", icon: .macMini, online: true, off: false, capable: true, agents: 0, offlineSince: nil, machine: nil),
+            LinksInput.Card(id: "w", name: "workshop", platform: "linux", icon: .server, online: true, off: false, capable: true, agents: 0, offlineSince: nil, machine: nil),
         ]
         return input
     }

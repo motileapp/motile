@@ -35,9 +35,10 @@ import app.motile.core.OpenSettings
 import app.motile.core.Appearance
 import app.motile.core.Integration
 import app.motile.core.LinksCanvas
-import app.motile.core.Preferences
 import app.motile.core.Server
+import app.motile.core.ServerIcon
 import app.motile.core.SettingsSection
+import app.motile.core.WriterPurpose
 import app.motile.core.logDescription
 import app.motile.core.matching
 import app.motile.layout.KeyboardFocus
@@ -49,6 +50,8 @@ import app.motile.onboarding.ConnectServerView
 import app.motile.platform.Platform
 import app.motile.platform.scaled
 import app.motile.theme.TextSize
+import app.motile.thread.ChoiceList
+import app.motile.thread.effortSymbol
 import app.motile.transcript.MediaFiles
 import app.motile.sidebar.ServerUpdateStatus
 import app.motile.theme.iconSize
@@ -78,29 +81,22 @@ fun SettingsPage(section: SettingsSection) {
     if (section == SettingsSection.McpGateway) return McpGatewayPage()
     if (section == SettingsSection.Projects) return ProjectsPage()
     if (section == SettingsSection.Notifications) return NotificationsPage()
+    if (section == SettingsSection.Voice) return VoicePage()
     val store = LocalStore.current
     val navigator = LocalSettingsNavigator.current
     var edited by remember { mutableStateOf<EditedAccount?>(null) }
     var removal by remember { mutableStateOf<Removal?>(null) }
-    var steers by remember { mutableStateOf(Preferences.optionalBool(AppStore.STEERS_KEY) ?: AppStore.STEERS_BY_DEFAULT) }
-    var managesNewThreads by remember { mutableStateOf(Preferences.managesNewThreads) }
     val links = if (section == SettingsSection.Servers) rememberLinksCanvas() else null
     LaunchedEffect(Unit) { store.refreshMediaStorage() }
     SettingsList(target = store.settingsTarget, reached = { store.settingsTarget = null }) {
         when (section) {
-            SettingsSection.General -> general(store, steers, managesNewThreads, setSteers = {
-                steers = it
-                Preferences.set(AppStore.STEERS_KEY, it)
-            }) {
-                managesNewThreads = it
-                Preferences.managesNewThreads = it
-            }
+            SettingsSection.General -> general(store)
             SettingsSection.Servers -> servers(store, navigator, links) { removal = it }
             SettingsSection.Accounts -> agentAccounts(store, edit = { server, account, signsIn -> edited = EditedAccount(server, account, signsIn) }) { removal = it }
             SettingsSection.TextGeneration -> textGeneration(store, navigator)
             SettingsSection.PullRequests -> pullRequests(store)
             SettingsSection.Integrations -> integrations(store)
-            SettingsSection.Notifications, SettingsSection.AgentGateway, SettingsSection.McpGateway, SettingsSection.Projects, SettingsSection.Keyboard -> Unit
+            SettingsSection.Notifications, SettingsSection.Voice, SettingsSection.AgentGateway, SettingsSection.McpGateway, SettingsSection.Projects, SettingsSection.Keyboard -> Unit
         }
     }
     ConfirmsRemoval(removal) { removal = null }
@@ -108,13 +104,7 @@ fun SettingsPage(section: SettingsSection) {
     Modal(edited, onDismiss = { edited = null }) { AgentAccountSheet(it.server, it.account, it.signsIn) }
 }
 
-private fun SettingsGroups.general(
-    store: AppStore,
-    steers: Boolean,
-    managesNewThreads: Boolean,
-    setSteers: (Boolean) -> Unit,
-    setManagesNewThreads: (Boolean) -> Unit,
-) {
+private fun SettingsGroups.general(store: AppStore) {
     group("account", header = "Account") {
         row {
             SettingsLabeled("Signed in as", if (store.account.signedIn) store.account.email else "Not signed in", TextOverflow.MiddleEllipsis)
@@ -124,8 +114,8 @@ private fun SettingsGroups.general(
     group("appearance", header = "Appearance") {
         row { SettingsPicker("Theme", Appearance.entries.map { it.label to it }, Appearance.chosen) { Appearance.choose(it) } }
     }
-    group("messages", header = "Messages", footer = steersDescription(steers)) {
-        row { SettingsPicker("Sent while the agent works", listOf("Queue" to false, "Steer" to true), steers, setSteers) }
+    group("messages", header = "Messages", footer = steersDescription(store.steers)) {
+        row { SettingsPicker("Sent while the agent works", listOf("Queue" to false, "Steer" to true), store.steers, onSelect = store::changeSteers) }
     }
     group("working-shelf", header = "Sidebar") {
         row {
@@ -139,7 +129,7 @@ private fun SettingsGroups.general(
         row {
             SettingsRow {
                 SettingsItem("Manage new threads automatically", managesNewThreadsDescription, lines = Int.MAX_VALUE)
-                Switch(managesNewThreads, setManagesNewThreads)
+                Switch(store.managesNewThreads, store::changeManagesNewThreads)
             }
         }
     }
@@ -188,7 +178,7 @@ private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator
     group("removed-servers", header = "Unlinked") {
         for (server in store.removedServers) row {
             SettingsLink({ navigator.push(SettingsRoute.ServerPage(server.id, removed = true)) }) {
-                SettingsItem(server.name, if (server.deleting) "Deleting" else "Its threads stay readable from the copies") { SettingsTile(Symbol.Server) }
+                SettingsItem(server.name, if (server.deleting) "Deleting" else "Its threads stay readable from the copies") { SettingsTile(server.icon.symbol) }
             }
         }
     }
@@ -399,15 +389,8 @@ private fun SettingsGroups.textGeneration(store: AppStore, navigator: SettingsNa
     if (servers.isEmpty()) {
         return note("The model that writes thread titles, branch names, commit messages and pull requests is set on each of your servers, once one is connected.")
     }
-    group(
-        "text-model", header = if (servers.size > 1) "Model" else null,
-        footer = "The model that writes thread titles, branch names, commit messages and pull requests.",
-    ) {
-        for (server in servers) row {
-            val options = listOf<Pair<String, String?>>("Automatic" to null) + server.distinctModels.map { it.name to it.id }
-            SettingsPicker(if (servers.size > 1) server.name else "Model", options, server.textModel) { store.setTextModel(it, server) }
-        }
-    }
+    writers("text-model", WriterPurpose.Text, servers, store, navigator)
+    writers("dictation-model", WriterPurpose.Dictation, servers.filter { it.picksWriters }, store, navigator)
     val naming = servers.filter { it.protocolVersion >= 6 }
     if (naming.isEmpty()) return
     group(
@@ -421,6 +404,47 @@ private fun SettingsGroups.textGeneration(store: AppStore, navigator: SettingsNa
                 RowText(if (custom) "Custom" else "Default", color = LocalPalette.current.mutedForeground)
             }
         }
+    }
+}
+
+/** A writer's model and reasoning: in place with one server, a page for each with more. */
+private fun SettingsGroups.writers(id: String, purpose: WriterPurpose, servers: List<Server>, store: AppStore, navigator: SettingsNavigator) {
+    if (servers.isEmpty()) return
+    group(id, header = purpose.title, footer = "${purpose.caption}.") {
+        val only = servers.singleOrNull()
+        if (only != null) return@group writerRows(only, purpose, store, navigator)
+        for (server in servers) row {
+            SettingsLink({ navigator.push(SettingsRoute.Writer(server.id, purpose)) }) {
+                RowText(server.name, Modifier.weight(1f), maxLines = 1)
+                RowText(server.writerSummary(purpose), color = LocalPalette.current.mutedForeground, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** The writer's model, and its reasoning once a model is picked. */
+private fun SettingsRows.writerRows(server: Server, purpose: WriterPurpose, store: AppStore, navigator: SettingsNavigator) {
+    val pick = server.writer(purpose)
+    row {
+        val options = listOf<Pair<String, String?>>("Automatic" to null) + server.writerModels.map { it.name to it.id }
+        SettingsPicker("Model", options, pick.model) { store.setWriter(purpose, it, pick.effort, server) }
+    }
+    if (!server.picksWriters) return
+    row {
+        SettingsLink({ navigator.push(SettingsRoute.WriterEffort(server.id, purpose)) }, enabled = pick.model != null) {
+            RowText("Reasoning", Modifier.weight(1f), maxLines = 1)
+            EffortValue(server.writerEffort(purpose))
+        }
+    }
+}
+
+/** An effort's symbol and words, as a row's value. */
+@Composable
+private fun EffortValue(effort: String) {
+    val color = LocalPalette.current.mutedForeground
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(effortSymbol(effort), iconSize(text = ROW_TEXT), color = color)
+        RowText(writerEffortLabel(effort), color = color, maxLines = 1)
     }
 }
 
@@ -530,6 +554,15 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
                     for (agent in Agent.entries.filter { server.agents[it] != null }) row { SettingsLabeled(agent.title, server.agents[agent] ?: "") }
                 }
             }
+            group {
+                row {
+                    SettingsLink({ navigator.push(SettingsRoute.ServerIcon(server.id)) }) {
+                        RowText("Icon", Modifier.weight(1f), maxLines = 1)
+                        Icon(server.icon.symbol, iconSize(text = ROW_TEXT), color = LocalPalette.current.mutedForeground)
+                        Text(server.icon.label, size = ROW_TEXT, color = LocalPalette.current.mutedForeground, maxLines = 1)
+                    }
+                }
+            }
             group(footer = AVAILABILITY_CAPTION) {
                 row { SettingsPicker("Availability", listOf("Always On" to false, "Sometimes On" to true), server.sometimesOff) { store.setSometimesOff(it, server) } }
             }
@@ -555,6 +588,34 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
         }
     }
     ConfirmsRemoval(removal) { removal = null }
+}
+
+/** The icon a server is shown with on every device of the account, set at a tap. The one its machine says it is is marked. */
+@Composable
+internal fun ServerIconPage(serverID: String) {
+    val store = LocalStore.current
+    val navigator = LocalSettingsNavigator.current
+    val server = store.server(serverID)
+    SettingsScreen("Icon") {
+        SettingsList {
+            if (server == null) return@SettingsList
+            group(footer = "Shown on every device of your account.") {
+                for (icon in ServerIcon.entries) row {
+                    SettingsPressRow({
+                        store.setServerIcon(icon, server)
+                        navigator.pop()
+                    }) {
+                        val detected = icon == server.detectedIcon
+                        SettingsItem(
+                            icon.label, null, picture = { SettingsTile(icon.symbol) },
+                            mark = if (detected) ({ Icon(Symbol.SearchCheck, iconSize(text = ROW_TEXT), color = LocalPalette.current.success) }) else null,
+                        )
+                        if (icon == server.icon) Icon(Symbol.Check, iconSize(text = ROW_TEXT), color = LocalPalette.current.foreground)
+                    }
+                }
+            }
+        }
+    }
 }
 
 /** Stands in for a server's Delete while it is deleted completely. */
@@ -592,6 +653,7 @@ internal fun ProjectSettingsPage(projectID: String) {
     var removal by remember { mutableStateOf<Removal?>(null) }
     val project = store.projects.firstOrNull { it.id == projectID }
     LaunchedEffect(project == null) { if (project == null) navigator.pop() }
+    LaunchedEffect(project?.id) { project?.let(store.dictation::readWords) }
     SettingsScreen(project?.name ?: "Project") {
         SettingsList {
             if (project == null) return@SettingsList
@@ -615,6 +677,12 @@ internal fun ProjectSettingsPage(projectID: String) {
                     SettingsLink({ navigator.push(SettingsRoute.WorktreeSetup(project.id)) }) {
                         RowText("Worktree Setup", Modifier.weight(1f), maxLines = 1)
                         RowText(if (project.setup == null) "None" else "Script", color = LocalPalette.current.mutedForeground)
+                    }
+                }
+                row {
+                    SettingsLink({ navigator.push(SettingsRoute.VoiceWords(project.id)) }) {
+                        RowText("Dictation Dictionary", Modifier.weight(1f), maxLines = 1)
+                        RowText("${store.dictation.words(project).size}", color = LocalPalette.current.mutedForeground)
                     }
                 }
             }
@@ -644,6 +712,35 @@ internal fun WorktreeSetupPage(projectID: String) {
             ) {
                 row { SettingsTextEditor("cp \"\$MOTILE_PROJECT/.env\" . && pnpm install", script, { script = it }, monospaced = true) }
             }
+        }
+    }
+}
+
+/** A server's writer, with more than one server to pick for. */
+@Composable
+internal fun WriterPage(serverID: String, purpose: WriterPurpose) {
+    val store = LocalStore.current
+    val navigator = LocalSettingsNavigator.current
+    val server = store.server(serverID)
+    SettingsScreen(server?.name ?: purpose.title) {
+        SettingsList {
+            if (server == null) return@SettingsList
+            group(footer = "${purpose.caption} on ${server.name}.") { writerRows(server, purpose, store, navigator) }
+        }
+    }
+}
+
+/** The efforts the writer's model runs at, which go back once one is picked. */
+@Composable
+internal fun WriterEffortPage(serverID: String, purpose: WriterPurpose) {
+    val store = LocalStore.current
+    val navigator = LocalSettingsNavigator.current
+    SettingsScreen("Reasoning") {
+        val server = store.server(serverID) ?: return@SettingsScreen
+        val model = server.writer(purpose).model
+        ChoiceList(server.writerEfforts(purpose), server.writerEffort(purpose), ::writerEffortLabel, ::effortSymbol) {
+            store.setWriter(purpose, model, it.ifEmpty { null }, server)
+            navigator.pop()
         }
     }
 }

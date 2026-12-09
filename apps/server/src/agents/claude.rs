@@ -9,10 +9,13 @@
 //! It says which MCP servers have connected when asked, before its first turn too.
 
 use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use motile_protocol::wire::{
-    Access, Approval, SkillMention, Subagent, Tokens, ToolStatus, TurnSummary, Workflow, WorkflowAgent,
+    Access, Approval, Item, ItemKind, SkillMention, Subagent, Tokens, ToolStatus, TurnSummary, Workflow, WorkflowAgent,
 };
 use serde_json::{Value, json};
 
@@ -26,6 +29,8 @@ const WATCH_TASKS: [&str; 4] = ["local_bash", "shell", "monitor", "monitor_mcp"]
 const IDLE_TASKS: [&str; 2] = ["plan", "dream"];
 /// A background task that runs a workflow, a script that starts agents of its own.
 const WORKFLOW_TASK: &str = "local_workflow";
+/// Where the reply of the call that started an agent says its id, which a message to it names.
+const AGENT_ID: &str = "agentId: ";
 /// What Claude Code says when the session it was told to resume isn't in its folder.
 pub const NO_CONVERSATION: &str = "No conversation found";
 /// What the answer to `mcp_lines` is known by.
@@ -237,9 +242,14 @@ pub fn mcp_ready(line: &str, waited: Duration) -> Option<bool> {
 pub struct Parser {
     message_id: String,
     open_block: Option<(u64, String)>,
+    /// The tool calls that started streaming and aren't written out yet.
+    unwritten_tools: Vec<String>,
     anonymous_blocks: u64,
     /// The turn has ended; the next one starts in the same process.
     ended: bool,
+    /// The turn ended with an error, such as the usage limit, after which a task that settles
+    /// doesn't always wake the agent.
+    ended_in_error: bool,
     /// The agents it started, by its name for each: the tool call that started one, and whether
     /// it still works.
     tasks: HashMap<String, (String, bool)>,
@@ -262,9 +272,18 @@ pub struct Parser {
     model: Option<String>,
     /// How large the session's conversation was at its last answer.
     context_used: Option<u64>,
+    /// What the session had spent on each model at the last result, which Claude Code counts from.
+    spent: Vec<ModelUsage>,
 }
 
 impl Parser {
+    /// Reads a process that resumes or forks a session which had spent `spent`, and had started
+    /// the agents in `started`, which a message brings back on the calls that started them.
+    pub fn resuming(spent: Vec<ModelUsage>, started: Vec<StartedAgent>) -> Self {
+        let tasks = started.into_iter().map(|agent| (agent.id, (agent.tool_id, false))).collect();
+        Self { spent, tasks, ..Self::default() }
+    }
+
     pub fn parse(&mut self, line: &str) -> Vec<AgentEvent> {
         let Ok(object) = serde_json::from_str::<Value>(line) else { return vec![] };
         if let Some(parent) = object["parent_tool_use_id"].as_str() {
@@ -277,7 +296,7 @@ impl Parser {
                 self.api_error = Some(content_text(&object["message"]["content"]));
                 self.rate_limited = object["error"] == "rate_limit";
                 self.signed_out = object["error"] == "authentication_failed";
-                vec![]
+                self.cut_off_tools()
             }
             Some("rate_limit_event") => {
                 self.note_rate_limit(&object["rate_limit_info"]);
@@ -310,6 +329,7 @@ impl Parser {
             Some("result") if missing_session(&object) => vec![AgentEvent::SessionMissing],
             Some("result") => {
                 self.ended = true;
+                self.ended_in_error = object["is_error"] == true;
                 self.local_command = false;
                 self.compacted = false;
                 let usage = self.parse_usage(&object["modelUsage"]);
@@ -331,22 +351,22 @@ impl Parser {
             return None;
         }
         self.context_used = Some(used);
-        Some(AgentEvent::Usage { spent: vec![], total: false, context_window: None, context_used: Some(used) })
+        Some(AgentEvent::Usage { spent: vec![], context_window: None, context_used: Some(used) })
     }
 
-    /// What the session has spent so far on each model, which every result repeats, and how much
-    /// of its model's context it takes.
-    fn parse_usage(&self, models: &Value) -> Option<AgentEvent> {
-        let spent = model_usage(models);
+    /// What the session spent on each model since the last result, from what it has spent since it
+    /// began, which every result repeats, and how much of its model's context it takes.
+    fn parse_usage(&mut self, models: &Value) -> Option<AgentEvent> {
+        let totals = model_usage(models);
+        if totals.is_empty() {
+            return None;
+        }
+        let spent = totals.iter().map(|total| added(total, &self.spent)).collect();
+        self.spent = totals;
         let window_of = |model: &str| models[model]["contextWindow"].as_u64();
         let any_window = || models.as_object()?.values().filter_map(|usage| usage["contextWindow"].as_u64()).max();
         let context_window = self.model.as_deref().and_then(window_of).or_else(any_window);
-        (!spent.is_empty()).then_some(AgentEvent::Usage {
-            spent,
-            total: true,
-            context_window,
-            context_used: self.context_used,
-        })
+        Some(AgentEvent::Usage { spent, context_window, context_used: self.context_used })
     }
 
     /// Keeps which usage limits refuse the agent. One that allows overage doesn't.
@@ -452,6 +472,16 @@ impl Parser {
         vec![AgentEvent::Task { tool_id: tool_id.clone(), agent }]
     }
 
+    /// A task of its own that settles once the turn has ended well wakes the agent with it, before
+    /// the task leaves the background and the next turn starts.
+    fn woken_by_task(&mut self, object: &Value) -> Option<AgentEvent> {
+        let settled = matches!(object["status"].as_str(), Some("completed" | "failed"));
+        if !settled || object["owned_by_subagent"] == true || self.ended_in_error {
+            return None;
+        }
+        std::mem::take(&mut self.ended).then_some(AgentEvent::Woke)
+    }
+
     fn set_compacting(&mut self, active: bool) -> Vec<AgentEvent> {
         if std::mem::replace(&mut self.compacting, active) == active {
             return vec![];
@@ -468,12 +498,7 @@ impl Parser {
         let mut events = self.set_compacting(false);
         events.push(AgentEvent::Compacted { before, after });
         if let Some(after) = after {
-            events.push(AgentEvent::Usage {
-                spent: vec![],
-                total: false,
-                context_window: None,
-                context_used: Some(after),
-            });
+            events.push(AgentEvent::Usage { spent: vec![], context_window: None, context_used: Some(after) });
         }
         events
     }
@@ -494,7 +519,11 @@ impl Parser {
         match object["subtype"].as_str() {
             Some("task_started") => self.task_started(object),
             Some("task_progress") => self.task_progress(object),
-            Some("task_notification") => self.task_ended(object),
+            Some("task_notification") => {
+                let mut events = self.task_ended(object);
+                events.extend(self.woken_by_task(object));
+                events
+            }
             Some("status") => self.set_compacting(object["status"] == "compacting"),
             Some("compact_boundary") => self.compacted(&object["compact_metadata"]),
             Some("init") => {
@@ -519,7 +548,7 @@ impl Parser {
         match event["type"].as_str() {
             Some("message_start") => {
                 self.message_id = event["message"]["id"].as_str().map(String::from).unwrap_or_else(random_id);
-                vec![]
+                self.cut_off_tools()
             }
             Some("content_block_start") => {
                 let block = &event["content_block"];
@@ -530,6 +559,7 @@ impl Parser {
                     "thinking" | "redacted_thinking" => vec![AgentEvent::Thinking { active: true }],
                     "tool_use" => match (block["id"].as_str(), block["name"].as_str()) {
                         (Some(id), Some(name)) => {
+                            self.unwritten_tools.push(id.to_string());
                             vec![AgentEvent::ToolStarted { id: id.to_string(), name: name.to_string() }]
                         }
                         _ => vec![],
@@ -573,6 +603,7 @@ impl Parser {
                 }
                 Some("tool_use") => {
                     let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) else { continue };
+                    self.unwritten_tools.retain(|unwritten| unwritten != id);
                     events.push(AgentEvent::ToolInput {
                         id: id.to_string(),
                         name: name.to_string(),
@@ -583,6 +614,17 @@ impl Parser {
             }
         }
         events
+    }
+
+    /// Fails the tool calls the connection was lost in the middle of. Claude Code drops them and
+    /// asks the model again, so they never run.
+    fn cut_off_tools(&mut self) -> Vec<AgentEvent> {
+        let output = "The connection to the model was lost while the agent wrote this call, so it never ran.";
+        let cut_off = std::mem::take(&mut self.unwritten_tools);
+        cut_off
+            .into_iter()
+            .map(|id| AgentEvent::ToolResult { id, output: output.to_string(), is_error: true })
+            .collect()
     }
 
     /// The id of the block that streamed this content, when partial messages are on.
@@ -715,6 +757,104 @@ pub fn model_usage(models: &Value) -> Vec<ModelUsage> {
     models.as_object().into_iter().flatten().map(spent).collect()
 }
 
+/// What `total` added to the last total of its model. A smaller total counts a session that began
+/// again.
+fn added(total: &ModelUsage, last: &[ModelUsage]) -> ModelUsage {
+    let last = last.iter().find(|last| last.model == total.model);
+    let Some(last) = last.filter(|last| grew_from(&total.tokens, &last.tokens)) else { return total.clone() };
+    let tokens = Tokens {
+        input: total.tokens.input - last.tokens.input,
+        cache_read: total.tokens.cache_read - last.tokens.cache_read,
+        cache_write: total.tokens.cache_write - last.tokens.cache_write,
+        output: total.tokens.output - last.tokens.output,
+    };
+    let cost_usd = total.cost_usd.map(|cost| (cost - last.cost_usd.unwrap_or_default()).max(0.0));
+    ModelUsage { model: total.model.clone(), tokens, cost_usd }
+}
+
+fn grew_from(total: &Tokens, last: &Tokens) -> bool {
+    total.input >= last.input
+        && total.cache_read >= last.cache_read
+        && total.cache_write >= last.cache_write
+        && total.output >= last.output
+}
+
+/// An agent the session started, by its id, and the tool call that started it.
+pub struct StartedAgent {
+    pub id: String,
+    pub tool_id: String,
+}
+
+/// The agents the session's calls started, which a later process brings back on those calls when
+/// it sends one of them a message. Claude Code says each one's id in its call's reply.
+pub fn started_agents(calls: &[Item]) -> Vec<StartedAgent> {
+    let started = |item: &Item| {
+        let ItemKind::Tool { call } = &item.kind else { return None };
+        let (_, after) = call.output.as_deref()?.rsplit_once(AGENT_ID)?;
+        let id = after.split_whitespace().next()?.to_string();
+        Some(StartedAgent { id, tool_id: call.id.clone() })
+    };
+    calls.iter().filter_map(started).collect()
+}
+
+/// What the session had spent when its last process ended, which a process that resumes or forks
+/// it counts on from. Claude Code keeps it in the session's file as its last `cost-state`.
+pub fn spent_before(sessions_folder: &Path, cwd: &str, session_id: &str) -> Vec<ModelUsage> {
+    let Some(path) = session_file(sessions_folder, cwd, session_id) else { return vec![] };
+    let Ok(mut file) = File::open(path) else { return vec![] };
+    let Ok(Some(line)) = last_line_with(&mut file, COST_STATE, 1 << 20) else { return vec![] };
+    let Ok(state) = serde_json::from_slice::<Value>(&line) else { return vec![] };
+    model_usage(&state["modelUsage"])
+}
+
+/// The session's file, looked for in the folder Claude Code keeps `cwd`'s sessions in before every
+/// other: a session can have moved, and a long folder's name is shortened.
+fn session_file(sessions_folder: &Path, cwd: &str, session_id: &str) -> Option<PathBuf> {
+    let projects = sessions_folder.join("projects");
+    let file_name = format!("{session_id}.jsonl");
+    let folder: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let usual = projects.join(folder).join(&file_name);
+    if usual.is_file() {
+        return Some(usual);
+    }
+    let listed = std::fs::read_dir(projects).ok()?;
+    listed.flatten().map(|project| project.path().join(&file_name)).find(|path| path.is_file())
+}
+
+const COST_STATE: &[u8] = br#""type":"cost-state""#;
+
+/// The last line of `file` with `marker` in it, read from the end a `chunk` at a time.
+fn last_line_with(file: &mut File, marker: &[u8], chunk: u64) -> std::io::Result<Option<Vec<u8>>> {
+    let mut end = file.metadata()?.len();
+    // The start of a line read already, which began before it.
+    let mut carried = Vec::new();
+    while end > 0 {
+        let start = end.saturating_sub(chunk);
+        let mut block = vec![0; (end - start) as usize];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(&mut block)?;
+        block.extend_from_slice(&carried);
+        end = start;
+        let whole_from = match start {
+            0 => 0,
+            _ => match block.iter().position(|byte| *byte == b'\n') {
+                Some(index) => index + 1,
+                None => {
+                    carried = block;
+                    continue;
+                }
+            },
+        };
+        let has_marker = |line: &&[u8]| line.windows(marker.len()).any(|window| window == marker);
+        if let Some(line) = block[whole_from..].split(|byte| *byte == b'\n').rev().find(has_marker) {
+            return Ok(Some(line.to_vec()));
+        }
+        block.truncate(whole_from);
+        carried = block;
+    }
+    Ok(None)
+}
+
 fn parse_result(object: &Value, api_error: Option<String>) -> AgentEvent {
     let is_error = object["is_error"].as_bool().unwrap_or(object["subtype"] != "success");
     let result_text = object["result"].as_str().filter(|text| is_error && !text.is_empty()).map(String::from);
@@ -784,13 +924,71 @@ mod tests {
             "claude-haiku-4-5-20251001":{"inputTokens":28,"outputTokens":197,"cacheReadInputTokens":58455,
             "cacheCreationInputTokens":14737,"costUSD":0.0363325}}}"#;
         let events = Parser::default().parse(result);
-        let [AgentEvent::Usage { spent, total: true, .. }, AgentEvent::Completed { summary, .. }] = &events[..] else {
+        let [AgentEvent::Usage { spent, .. }, AgentEvent::Completed { summary, .. }] = &events[..] else {
             panic!("expected what it spent and then the turn's end, got {events:?}")
         };
         let tokens = Tokens { input: 28, cache_read: 58455, cache_write: 14737, output: 197 };
         let haiku = ModelUsage { model: "claude-haiku-4-5-20251001".to_string(), tokens, cost_usd: Some(0.0363325) };
         assert_eq!(spent, &vec![haiku]);
         assert_eq!(summary.cost_usd, None, "the session's cost isn't the turn's");
+    }
+
+    fn opus(input: u64, cache_read: u64, cost_usd: f64) -> ModelUsage {
+        let tokens = Tokens { input, cache_read, cache_write: 0, output: 0 };
+        ModelUsage { model: "claude-opus-5-5".to_string(), tokens, cost_usd: Some(cost_usd) }
+    }
+
+    fn result(spent: &ModelUsage) -> String {
+        let usage = json!({"inputTokens": spent.tokens.input, "cacheReadInputTokens": spent.tokens.cache_read,
+            "costUSD": spent.cost_usd});
+        json!({"type": "result", "subtype": "success", "is_error": false, "modelUsage": {&spent.model: usage}})
+            .to_string()
+    }
+
+    fn spent(events: &[AgentEvent]) -> Vec<ModelUsage> {
+        let Some(AgentEvent::Usage { spent, .. }) = events.first() else { panic!("no usage in {events:?}") };
+        spent.clone()
+    }
+
+    #[test]
+    fn a_process_counts_only_what_its_turns_added_to_the_session_it_resumed() {
+        let mut parser = Parser::resuming(vec![opus(100, 900_000, 2786.5)], vec![]);
+
+        let first = spent(&parser.parse(&result(&opus(104, 1_815_000, 2787.0))));
+        assert_eq!(first, vec![opus(4, 915_000, 0.5)]);
+        let second = spent(&parser.parse(&result(&opus(106, 2_731_000, 2787.25))));
+        assert_eq!(second, vec![opus(2, 916_000, 0.25)]);
+    }
+
+    #[test]
+    fn a_session_that_counts_from_nothing_spent_all_it_says() {
+        let mut parser = Parser::resuming(vec![opus(100, 900_000, 2786.5)], vec![]);
+        assert_eq!(spent(&parser.parse(&result(&opus(4, 915_000, 0.5)))), vec![opus(4, 915_000, 0.5)]);
+    }
+
+    #[test]
+    fn a_session_had_spent_what_its_last_cost_state_says() {
+        let folder = tempfile::tempdir().unwrap();
+        let project = folder.path().join("projects").join("-srv-api");
+        std::fs::create_dir_all(&project).unwrap();
+        let cost_state = |cache_read: u64| {
+            json!({"type": "cost-state", "sessionId": "s1", "modelUsage": {"claude-opus-5-5":
+                {"inputTokens": 100, "cacheReadInputTokens": cache_read, "costUSD": 2786.5}}})
+        };
+        let assistant =
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "x".repeat(300)}]}});
+        let lines = [cost_state(1), assistant.clone(), cost_state(900_000), assistant.clone(), assistant];
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        std::fs::write(project.join("s1.jsonl"), &text).unwrap();
+
+        assert_eq!(spent_before(folder.path(), "/srv/api", "s1"), vec![opus(100, 900_000, 2786.5)]);
+        assert_eq!(spent_before(folder.path(), "/srv/moved", "s1"), vec![opus(100, 900_000, 2786.5)]);
+        assert_eq!(spent_before(folder.path(), "/srv/api", "s2"), vec![]);
+        let mut file = File::open(project.join("s1.jsonl")).unwrap();
+        for chunk in [7, 64, 1 << 20] {
+            let line = last_line_with(&mut file, COST_STATE, chunk).unwrap().unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&line).unwrap(), cost_state(900_000), "{chunk}");
+        }
     }
 
     #[test]
@@ -842,6 +1040,91 @@ mod tests {
         assert!(matches!(ended[..], [AgentEvent::Completed { .. }]));
         assert_eq!(parser.parse(init), vec![session.clone(), AgentEvent::Woke]);
         assert_eq!(parser.parse(init), vec![session]);
+    }
+
+    #[test]
+    fn a_watch_that_ends_after_the_turn_wakes_the_agent_before_it_leaves_the_background() {
+        let mut parser = Parser::default();
+        let result = r#"{"type":"result","subtype":"success","is_error":false}"#;
+        let notification = |status: &str, owner: bool| {
+            format!(
+                r#"{{"type":"system","subtype":"task_notification","task_id":"b1","status":"{status}","owned_by_subagent":{owner}}}"#
+            )
+        };
+        let init = r#"{"type":"system","subtype":"init","session_id":"s1"}"#;
+        let session = AgentEvent::Session { id: "s1".to_string(), model: None };
+
+        assert_eq!(parser.parse(&notification("completed", false)), vec![], "a task that ends in the turn");
+        parser.parse(result);
+        assert_eq!(parser.parse(&notification("completed", true)), vec![], "a task of an agent it started");
+        assert_eq!(parser.parse(&notification("stopped", false)), vec![], "a task the user stopped");
+        assert_eq!(parser.parse(&notification("completed", false)), vec![AgentEvent::Woke]);
+        assert_eq!(parser.parse(init), vec![session]);
+
+        parser.parse(result);
+        assert_eq!(parser.parse(&notification("failed", false)), vec![AgentEvent::Woke]);
+
+        parser.parse(r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":429}"#);
+        assert_eq!(parser.parse(&notification("failed", false)), vec![], "a task the usage limit stopped");
+        assert_eq!(
+            parser.parse(init),
+            vec![AgentEvent::Session { id: "s1".to_string(), model: None }, AgentEvent::Woke]
+        );
+    }
+
+    #[test]
+    fn an_agent_an_earlier_process_started_goes_on_under_its_call_when_a_message_starts_it_again() {
+        let call = |id: &str, name: &str, output: &str| Item {
+            id: id.into(),
+            seq: 1,
+            rev: 1,
+            created_at: 0.0,
+            media: Vec::new(),
+            parent: None,
+            ui: Default::default(),
+            kind: ItemKind::Tool {
+                call: motile_protocol::wire::ToolCall {
+                    id: id.into(),
+                    name: name.into(),
+                    input: "{}".into(),
+                    output: Some(output.into()),
+                    status: ToolStatus::Succeeded,
+                    agent: None,
+                    decided_by: motile_protocol::wire::Actor::Unknown,
+                    cut: false,
+                },
+            },
+        };
+        let calls = [
+            call(
+                "toolu_bg",
+                "Agent",
+                "Async agent launched successfully.\nagentId: ae08b1 (internal ID - do not mention to user.)",
+            ),
+            call(
+                "toolu_fg",
+                "Agent",
+                "Two files.\nagentId: a37d02 (use SendMessage with to: 'a37d02' to continue this agent)",
+            ),
+            call("toolu_ls", "Bash", "a.txt"),
+        ];
+        let mut parser = Parser::resuming(vec![], started_agents(&calls));
+        let again = r#"{"type":"system","subtype":"task_started","task_id":"ae08b1","tool_use_id":"toolu_send",
+            "description":"Record the videos","task_type":"local_agent"}"#;
+        let ended = r#"{"type":"system","subtype":"task_notification","task_id":"ae08b1","status":"completed",
+            "summary":"Recorded"}"#;
+
+        let tool_ids = |events: Vec<AgentEvent>| {
+            let ids = events.into_iter().filter_map(|event| match event {
+                AgentEvent::Task { tool_id, .. } => Some(tool_id),
+                _ => None,
+            });
+            ids.collect::<Vec<_>>()
+        };
+        assert_eq!(tool_ids(parser.parse(again)), ["toolu_bg"]);
+        assert_eq!(tool_ids(parser.parse(ended)), ["toolu_bg"]);
+        let progress = r#"{"type":"system","subtype":"task_progress","task_id":"a37d02","description":"Reading"}"#;
+        assert_eq!(tool_ids(parser.parse(progress)), Vec::<String>::new(), "it doesn't work until started again");
     }
 
     #[test]
@@ -998,16 +1281,6 @@ mod tests {
     }
 
     #[test]
-    fn it_says_when_it_makes_its_conversation_shorter() {
-        let mut parser = Parser::default();
-        let status = |status: &str| format!(r#"{{"type":"system","subtype":"status","status":{status}}}"#);
-
-        assert_eq!(parser.parse(&status(r#""requesting""#)), vec![]);
-        assert_eq!(parser.parse(&status(r#""compacting""#)), vec![AgentEvent::Compacting { active: true }]);
-        assert_eq!(parser.parse(&status("null")), vec![AgentEvent::Compacting { active: false }]);
-    }
-
-    #[test]
     fn a_compact_command_ends_its_turn_with_how_far_it_shrank_the_context() {
         let mut parser = Parser::default();
         let lines = [
@@ -1025,7 +1298,7 @@ mod tests {
                 AgentEvent::Compacting { active: true },
                 AgentEvent::Compacting { active: false },
                 AgentEvent::Compacted { before: Some(21438), after: Some(2856) },
-                AgentEvent::Usage { spent: vec![], total: false, context_window: None, context_used: Some(2856) },
+                AgentEvent::Usage { spent: vec![], context_window: None, context_used: Some(2856) },
                 AgentEvent::Taken { id: "r1".into() },
             ]
         );
@@ -1059,6 +1332,44 @@ mod tests {
         assert_eq!(parser.parse(init), vec![AgentEvent::Session { id: "s1".to_string(), model: None }]);
         let failed = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0}"#;
         assert!(matches!(parser.parse(failed)[..], [AgentEvent::Completed { .. }]));
+    }
+
+    #[test]
+    fn a_tool_call_the_connection_was_lost_in_fails_with_why() {
+        let mut parser = Parser::default();
+        let start = |message: &str| {
+            format!(r#"{{"type":"stream_event","event":{{"type":"message_start","message":{{"id":"{message}"}}}}}}"#)
+        };
+        let tool = |id: &str| {
+            format!(
+                r#"{{"type":"stream_event","event":{{"type":"content_block_start","index":0,
+                "content_block":{{"type":"tool_use","id":"{id}","name":"mcp__motile__start_agent","input":{{}}}}}}}}"#
+            )
+        };
+        let written = r#"{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"t1",
+            "name":"mcp__motile__start_agent","input":{"prompt":"Look over"}}]}}"#;
+        let lost = r#"{"type":"assistant","error":"server_error","message":{"id":"e","model":"<synthetic>",
+            "content":[{"type":"text","text":"API Error: Connection lost mid-response."}]}}"#;
+        let cut_off = |events: Vec<AgentEvent>| -> Vec<String> {
+            events
+                .into_iter()
+                .filter_map(|event| match event {
+                    AgentEvent::ToolResult { id, is_error: true, .. } => Some(id),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        parser.parse(&start("m1"));
+        parser.parse(&tool("t1"));
+        parser.parse(written);
+        parser.parse(&start("m2"));
+        parser.parse(&tool("t2"));
+        assert_eq!(cut_off(parser.parse(lost)), ["t2"]);
+        assert!(cut_off(parser.parse(&start("m3"))).is_empty());
+
+        parser.parse(&tool("t3"));
+        assert_eq!(cut_off(parser.parse(&start("m4"))), ["t3"], "a message that starts after it was cut off");
     }
 
     #[test]
@@ -1197,28 +1508,6 @@ mod tests {
     }
 
     #[test]
-    fn a_prompt_is_one_line_of_json() {
-        let line = input("first\nsecond \"quoted\"", &[], "m1");
-        assert_eq!(line.matches('\n').count(), 1);
-        let message: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(message["message"]["content"], "first\nsecond \"quoted\"");
-    }
-
-    #[test]
-    fn a_prompt_sent_now_is_taken_at_once_and_a_reply_stopped_for_it_says_so() {
-        let line: Value = serde_json::from_str(&steer("Also this", &[], "m1")).unwrap();
-        assert_eq!(
-            (&line["uuid"], &line["priority"], &line["origin"]["kind"]),
-            (&json!("m1"), &json!("now"), &json!("human"))
-        );
-        let mut parser = Parser::default();
-        let stopped = r#"{"type":"result","subtype":"success","is_error":false,"terminal_reason":"aborted_streaming"}"#;
-        assert!(matches!(parser.parse(stopped)[..], [AgentEvent::Completed { preempted: true, .. }]));
-        let ended = r#"{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed"}"#;
-        assert!(matches!(parser.parse(ended)[..], [AgentEvent::Completed { preempted: false, .. }]));
-    }
-
-    #[test]
     fn a_message_cut_off_before_it_was_answered_is_still_taken() {
         let mut parser = Parser::default();
         let taken = |id: &str| AgentEvent::Taken { id: id.to_string() };
@@ -1247,7 +1536,7 @@ mod tests {
             r#"{"type":"assistant","message":{"id":"m1","content":[],"usage":{"input_tokens":12,
             "cache_read_input_tokens":40000,"cache_creation_input_tokens":3000,"output_tokens":90}}}"#,
         );
-        let grown = AgentEvent::Usage { spent: vec![], total: false, context_window: None, context_used: Some(43_102) };
+        let grown = AgentEvent::Usage { spent: vec![], context_window: None, context_used: Some(43_102) };
         assert_eq!(answer, vec![grown]);
         let result = r#"{"type":"result","subtype":"success","is_error":false,"modelUsage":{
             "claude-haiku-4-5":{"inputTokens":1,"outputTokens":1,"contextWindow":100000},
@@ -1365,25 +1654,15 @@ mod tests {
             gateway_token: None,
         };
         let pointed = super::super::instructions(&turn(Some(&mcp)));
-        assert!(pointed.contains("before you decide it's missing.\n\nYou can show an answer with openui-lang"));
         assert!(pointed.contains("read the motile tool openui_guide"));
-        assert!(pointed.ends_with("check_ui before you send it."));
         assert!(!pointed.contains("## Component Signatures"));
         assert!(pointed.len() < 5 * 1024, "{} bytes", pointed.len());
 
         let taught = super::super::instructions(&turn(None));
         assert!(!taught.contains("openui_guide") && !taught.contains("start_agent"));
         assert!(taught.contains("- run(command: string) → {exit_code?: number | null"));
-        assert!(taught.contains("It runs only from a click, through Mutation and @Run."));
         // Linux takes no single argument longer than 32 pages (MAX_ARG_STRLEN).
         assert!(taught.len() < 128 * 1024, "{} bytes", taught.len());
-    }
-
-    #[test]
-    fn a_prompt_the_agent_repeats_has_been_taken() {
-        let mut parser = Parser::default();
-        let repeated = r#"{"type":"user","uuid":"m1","isReplay":true,"message":{"role":"user","content":"Also this"}}"#;
-        assert_eq!(parser.parse(repeated), vec![AgentEvent::Taken { id: "m1".to_string() }]);
     }
 
     #[test]

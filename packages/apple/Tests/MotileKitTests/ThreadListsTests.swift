@@ -1,0 +1,41 @@
+import XCTest
+
+@testable import MotileKit
+
+/// The sidebar's lists leave out the threads agents started, wherever their parents are.
+final class ThreadListsTests: XCTestCase {
+    private func thread(_ id: String, position: Double, parentServer: String?? = .none) -> ThreadInfo {
+        var json: JSON = ["id": id, "server_id": "ymini", "created_at": 1.0, "position": position, "section": "active"]
+        if case .some(let server) = parentServer {
+            json["parent"] = ["thread_id": "parent", "server": server as Any] as JSON
+        }
+        return ThreadInfo(json: json)
+    }
+
+    private func relist(_ lists: inout [ThreadSection: [ThreadInfo]], from before: ThreadInfo?, to thread: ThreadInfo?) {
+        ThreadInfo.relist(from: before, to: thread) { section, change in change(&lists[section, default: []]) }
+    }
+
+    func testAThreadWhoseParentIsOnAnotherServerIsNotInTheSidebar() {
+        XCTAssertTrue(thread("mine", position: 1).inSidebar)
+        XCTAssertFalse(thread("here", position: 1, parentServer: .some(nil)).inSidebar)
+        XCTAssertFalse(thread("there", position: 1, parentServer: "ymini2").inSidebar)
+    }
+
+    func testAListedThreadThatGainsAParentLeavesTheList() {
+        let first = thread("first", position: 2)
+        let second = thread("second", position: 1)
+        var lists: [ThreadSection: [ThreadInfo]] = [.active: [first, second]]
+        let started = thread("second", position: 1, parentServer: "ymini2")
+        relist(&lists, from: second, to: started)
+        XCTAssertEqual(lists[.active]?.map(\.id), ["first"])
+    }
+
+    func testAThreadThatArrivesWithAParentIsNeverListed() {
+        var lists: [ThreadSection: [ThreadInfo]] = [:]
+        let started = thread("there", position: 1, parentServer: "ymini2")
+        relist(&lists, from: nil, to: started)
+        relist(&lists, from: started, to: nil)
+        XCTAssertEqual(lists[.active] ?? [], [])
+    }
+}

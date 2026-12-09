@@ -19,6 +19,10 @@
 //!                                                       to a share of its track, or presses its button
 //!   links {"name": "link_all"}                          sends the links canvas in Settings > Servers a command
 //!   moveto <short name>                                 asks to move the open thread to that server
+//!   dictation press|start|download|dismiss|stop|send|cancel
+//!                                                       presses the microphone, or what dictation offers
+//!   dictation hold | hold send|stop|cancel | release    holds the microphone down, moves the held pointer
+//!                                                       to where letting go does that, lets it go
 
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -27,6 +31,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use gpui_kit::*;
 
+use crate::store::dictation::Hold;
 use crate::store::{ComposerScope, Store};
 
 /// The time each line leaves the window to draw what it did before the next one.
@@ -301,6 +306,29 @@ fn act(verb: &str, rest: &str, store: &Entity<Store>, window: &mut Window, cx: &
             if !crate::settings::links::drive(command, window, cx) {
                 tracing::warn!("the dev driver found no links canvas");
             }
+        }
+        "dictation" => {
+            store.update(cx, |store, cx| {
+                match rest.trim() {
+                    "press" => store.press_dictation(&ComposerScope::Main, cx),
+                    "start" => store.start_offered_dictation(&ComposerScope::Main, cx),
+                    "download" => {
+                        store.dictation.offered = None;
+                        store.download_voice_model();
+                    }
+                    "dismiss" => store.dictation.offered = None,
+                    "stop" => store.stop_dictation(false, cx),
+                    "send" => store.stop_dictation(true, cx),
+                    "cancel" => store.cancel_dictation(),
+                    "hold" => store.press_mic(&ComposerScope::Main, cx),
+                    "hold send" => store.move_mic(Hold::Send),
+                    "hold stop" => store.move_mic(Hold::Stop),
+                    "hold cancel" => store.move_mic(Hold::Cancel),
+                    "release" => store.release_mic(cx),
+                    other => tracing::warn!("the dev driver doesn't know dictation {other}"),
+                }
+                cx.notify();
+            });
         }
         "moveto" => {
             store.update(cx, |store, cx| {

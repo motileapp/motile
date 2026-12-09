@@ -83,6 +83,7 @@
   --color-accent-tinted: var(--accent-tinted);
   --color-border-composer: var(--border-composer);
   --color-border-composer-stronger: var(--border-composer-stronger);
+  --color-border-composer-strongest: var(--border-composer-strongest);
   --color-border-accent: var(--border-accent);
   --color-canvas-dot: var(--canvas-dot);
   --color-ring: var(--ring);

@@ -1,6 +1,7 @@
+import { CloudIcon, LaptopIcon } from "lucide-react"
 import { useId } from "react"
 
-import type { Agent, AgentState, Project } from "./threads"
+import type { Agent, AgentState, Project, Server } from "./threads"
 import { cn } from "@/lib/utils"
 
 const CLAUDE =
@@ -22,6 +23,29 @@ export function MenuChevron({ className = "text-muted-stronger-foreground" }: { 
       aria-hidden="true"
     >
       <path d="m6 9 6 6 6-6" />
+    </svg>
+  )
+}
+
+const MAC_STUDIO =
+  "M4 17H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-1M4 17l1.724 3.447a1 1 0 0 0 .894.553h10.764a1 1 0 0 0 .894-.553L20 17M4 17h16M6 11v2m4-2v2m4 0h2"
+
+/** A server's icon, as the apps show it: the one chosen for it or the one its machine says it is. */
+export function ServerMark({ server }: { server: Server }) {
+  if (server.icon === "cloud") return <CloudIcon className="size-3.5 shrink-0" />
+  if (server.icon === "laptop") return <LaptopIcon className="size-3.5 shrink-0" />
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="size-3.5 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={MAC_STUDIO} />
     </svg>
   )
 }

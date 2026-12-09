@@ -59,6 +59,16 @@ enum class Agent(val raw: String) {
     }
 }
 
+/** What a server's writer writes. */
+enum class WriterPurpose(val raw: String) {
+    Text("text"), Dictation("dictation")
+}
+
+/** The model and effort a server's writer runs, each automatic when null. */
+data class WriterPick(val model: String? = null, val effort: String? = null) {
+    constructor(json: JSON) : this(json.optionalString("model"), json.optionalString("effort"))
+}
+
 data class ModelInfo(
     val id: String,
     val name: String,
@@ -93,6 +103,10 @@ data class ModelInfo(
     /** What the effort menu offers: the efforts, with the agent's own default as "" ahead of them only when the server couldn't say which one that is. */
     val effortChoices: List<String>
         get() = if (efforts.isEmpty() || defaultEffort != null) efforts else listOf("") + efforts
+
+    /** What a writer can run it at: its efforts but ultracode, which plans with agents. */
+    val writerEfforts: List<String>
+        get() = efforts.filter { it != "ultracode" }
 
     fun runs(under: AgentAccount): Boolean = agent == under.agent && (account.isEmpty() || account == under.id)
 }
@@ -205,6 +219,10 @@ data class Server(
     val deleting: Boolean = false,
     /** It is off some of the time, as a machine that sleeps. */
     val sometimesOff: Boolean = false,
+    /** The icon it is shown with: the one chosen for it, else `detectedIcon`. */
+    val icon: ServerIcon = ServerIcon.Server,
+    /** The icon its machine says it is. */
+    val detectedIcon: ServerIcon = ServerIcon.Server,
     /** What its machine has, once it has said. */
     val machine: Machine? = null,
     /** The version the other servers keep an update to for it, until it is back. */
@@ -221,8 +239,11 @@ data class Server(
     val version: String,
     val protocolVersion: Int,
     val models: List<ModelInfo>,
-    /** The model picked to write titles, commit messages and pull requests there. */
-    val textModel: String?,
+    /** What its writers run: titles, commit messages and pull requests, and dictations' cleanup. */
+    val textWriter: WriterPick,
+    val dictationWriter: WriterPick,
+    /** It takes an effort for its writers and a writer for dictations. */
+    val picksWriters: Boolean,
     val doneOnMerge: Boolean,
     val cleanMergedWorktrees: WorktreeCleanup,
     val pullDefaultBranch: Boolean,
@@ -344,9 +365,23 @@ data class Server(
             return models.filter { seen.add(it.id) }
         }
 
+    /** The models its writer runs: Antigravity only runs the user's own turns. */
+    val writerModels: List<ModelInfo>
+        get() = distinctModels.filter { it.agent != Agent.Antigravity }
+
     /** The account with that id, or the agent's default one. */
     fun account(id: String?, of: Agent): AgentAccount? =
         agentAccounts.firstOrNull { it.agent == of && it.id == id } ?: accounts(of).firstOrNull()
+
+    /** The model and account a draft keeps when it moves here from [other]: the model it shows there, when this server runs it too, on the same account if this server has it, or else on [remembered], the one last chosen here. */
+    fun keeps(model: String?, account: String?, other: Server, remembered: String?): Pair<String, String>? {
+        val shown = Server.model(model, account = account, among = other.models) ?: return null
+        val modelID = model?.takeIf { shown.named(it) } ?: shown.id
+        val shownAccount = other.account(account, of = shown.agent)
+        val kept = accounts(shown.agent).firstOrNull { it.id == shownAccount?.id } ?: this.account(remembered, of = shown.agent) ?: return null
+        if (models.none { it.named(modelID) && it.runs(under = kept) }) return null
+        return modelID to kept.id
+    }
 
     /** The account and model a new thread starts on, when another account of its agent runs the model and has used clearly less of its limits. */
     fun roomier(than: String?, model: String?): Pair<String, String>? {
@@ -390,6 +425,7 @@ data class Server(
             val settings = info?.obj("pull_request_settings")
             val continues = info?.obj("continue_settings")
             val naming = info?.obj("branch_instructions")
+            val writers = info?.obj("writers")
             return Server(
                 id = json.string("id"),
                 name = json.string("name"),
@@ -398,6 +434,8 @@ data class Server(
                 removed = json.bool("removed"),
                 deleting = json.bool("deleting"),
                 sometimesOff = json.bool("sometimes_off"),
+                icon = ServerIcon.of(json.string("icon")),
+                detectedIcon = ServerIcon.of(json.string("detected_icon")),
                 machine = json.obj("machine")?.let(::Machine),
                 queuedUpdate = json.optionalString("queued_update"),
                 state = State.of(json.string("state")),
@@ -409,7 +447,9 @@ data class Server(
                 version = version,
                 protocolVersion = info?.int("protocol") ?: 0,
                 models = (info?.objects("models") ?: emptyList()).map { ModelInfo(it, json.obj("short_model_names")) },
-                textModel = info?.optionalString("text_model"),
+                textWriter = writers?.obj("text")?.let(::WriterPick) ?: WriterPick(info?.optionalString("text_model")),
+                dictationWriter = writers?.obj("dictation")?.let(::WriterPick) ?: WriterPick(),
+                picksWriters = writers != null,
                 doneOnMerge = settings?.bool("done_on_merge") ?: false,
                 cleanMergedWorktrees = WorktreeCleanup.of(settings?.optionalString("clean_merged_worktrees")),
                 pullDefaultBranch = settings?.bool("pull_default_branch") ?: false,
@@ -1020,6 +1060,8 @@ data class ThreadInfo(
     val readOnly: Boolean = false,
     /** Its server is out of reach: this is how it was when the client last reached it. */
     val outOfReach: Boolean = false,
+    /** The system dialogs open on its server's screen that may hold up its agent's commands. */
+    val dialogs: List<ScreenDialog> = emptyList(),
 ) {
     val isArchived: Boolean get() = archivedAt != null
 
@@ -1036,12 +1078,15 @@ data class ThreadInfo(
     val unfinished: Boolean get() = busy || waitsOnAgents
 
     /** What it, or else an agent it started, waits for the user to answer. */
-    val waitsFor: Ask? get() = asking ?: children?.waiting?.firstOrNull()?.ask
+    val waitsFor: Ask? get() = asking ?: Ask.Dialog.takeIf { dialogs.isNotEmpty() } ?: children?.waiting?.firstOrNull()?.ask
 
     val monitoringSince: Double get() = turnEndedAt ?: updatedAt
 
     /** The thread it is a side chat of. */
     val sideChatOf: String? get() = parentID.takeIf { side }
+
+    /** The sidebar lists it: no agent started it, on this server or another, and it isn't a side chat. */
+    val inSidebar: Boolean get() = parentID == null
 
     /** The section it is listed in once it is neither archived nor snoozed. A side chat that works keeps it working. */
     val awakeSection: ThreadSection
@@ -1103,6 +1148,7 @@ data class ThreadInfo(
                 moved = MovedThread.of(json.obj("moved")),
                 readOnly = json.bool("read_only"),
                 outOfReach = json.bool("out_of_reach"),
+                dialogs = json.objects("dialogs").map(::ScreenDialog),
             )
         }
 
@@ -1137,6 +1183,18 @@ fun List<ThreadInfo>.indexOfListed(thread: ThreadInfo): Int? {
     return if (place < size && this[place].id == thread.id) place else null
 }
 
+/** Moves a thread in the sidebar's lists only when its place there changed. One that isn't `inSidebar`, as a thread that gains a parent, leaves them. */
+fun relist(before: ThreadInfo?, after: ThreadInfo?, changeList: (ThreadSection, (MutableList<ThreadInfo>) -> Unit) -> Unit) {
+    val before = before?.takeIf { it.inSidebar }
+    val thread = after?.takeIf { it.inSidebar }
+    if (before != null && thread != null && before.section == thread.section && before.listedAt == thread.listedAt) {
+        changeList(thread.section) { list -> list.indexOfListed(before)?.let { list[it] = thread } }
+        return
+    }
+    if (before != null) changeList(before.section) { list -> list.indexOfListed(before)?.let { list.removeAt(it) } }
+    if (thread != null) changeList(thread.section) { list -> list.add(list.place(thread), thread) }
+}
+
 /** The part of the sidebar a thread is listed in. */
 enum class ThreadSection(val raw: String) {
     Active("active"), Working("working"), Snoozed("snoozed"), Archived("archived");
@@ -1165,13 +1223,17 @@ enum class ThreadSection(val raw: String) {
 
 /** What a tool call that waits for the user asks of them. */
 enum class Ask(val raw: String) {
-    Approval("approval"), Question("question"), Plan("plan");
+    Approval("approval"), Question("question"), Plan("plan"),
+
+    /** A dialog on the server's screen, which only the client's user can answer. */
+    Dialog("dialog");
 
     val word: String
         get() = when (this) {
             Approval -> "Approval"
             Question -> "Question"
             Plan -> "Plan"
+            Dialog -> "Dialog"
         }
 
     /** What a thread is said to do while it waits. */
@@ -1180,6 +1242,7 @@ enum class Ask(val raw: String) {
             Approval -> "needs approval"
             Question -> "has a question"
             Plan -> "has a plan"
+            Dialog -> "waits on a dialog"
         }
 
     val symbol: Symbol
@@ -1187,6 +1250,7 @@ enum class Ask(val raw: String) {
             Approval -> Symbol.Shield
             Question -> Symbol.MessageCircleQuestionMark
             Plan -> Symbol.ClipboardList
+            Dialog -> Symbol.AppWindow
         }
 
     /** What the transcript says while the agent waits for it. */
@@ -1195,11 +1259,42 @@ enum class Ask(val raw: String) {
             Approval -> "Waiting for your approval"
             Question -> "Waiting for your answer"
             Plan -> "Waiting for you to review the plan"
+            Dialog -> "Waiting on a dialog on the screen"
         }
 
     companion object {
         fun of(raw: String): Ask? = entries.firstOrNull { it.raw == raw }
     }
+}
+
+/** A system dialog on a server's screen, such as the keychain asking for a password. */
+data class ScreenDialog(
+    val id: String,
+    val kind: Kind,
+    /** What it says, when the server could read it. */
+    val text: String?,
+    /** Where it is, in parts of the screen's width and height from its top left corner. */
+    val area: ScreenArea,
+) {
+    enum class Kind(val raw: String) {
+        Password("password"), TouchId("touch_id"), Permission("permission"), Alert("alert"), Other("other");
+
+        companion object {
+            fun of(raw: String): Kind = entries.firstOrNull { it.raw == raw } ?: Other
+        }
+    }
+
+    constructor(json: JSON) : this(
+        id = json.string("id"),
+        kind = Kind.of(json.string("kind")),
+        text = json.optionalString("text"),
+        area = json.obj("area")?.let(::ScreenArea) ?: ScreenArea(0.0, 0.0, 0.0, 0.0),
+    )
+}
+
+/** A part of a screen, in parts of its width and height from its top left corner. */
+data class ScreenArea(val x: Double, val y: Double, val width: Double, val height: Double) {
+    constructor(json: JSON) : this(json.double("x"), json.double("y"), json.double("width"), json.double("height"))
 }
 
 /** Why a thread's agent stopped before it finished. */
@@ -1508,20 +1603,13 @@ data class OutgoingMessage(
     }
 }
 
-/** A file attached to a message, as the transcript shows it. An image or a video names the file the core has it under, and a video the image that stands for it until it plays. Any other `file` the core has is one to download. A `sideChat` the message points the agent at shows as a file's card, named with its title. */
+/** A file attached to a message, as the transcript shows it. An image or a video names the file the core has it under, and a video the image that stands for it until it plays. Any other `file` the core has is one to download. */
 data class AttachedFile(
     val name: String, val media: String?, val video: Boolean, val poster: String?, val file: Boolean = false, val size: Long = 0,
-    val sideChat: String? = null,
 ) {
     constructor(json: JSON) : this(
         json.string("name"), json.optionalString("media"), json.bool("video"), json.optionalString("poster"), json.bool("file"), json.long("size"),
     )
-
-    companion object {
-        /** The side chats a message points the agent at, as its cards. */
-        fun sideChats(json: JSON): List<AttachedFile> =
-            json.objects("side_chats").map { AttachedFile(it.string("title"), null, false, null, sideChat = it.string("thread_id")) }
-    }
 
     val json: Map<String, Any?> get() = mapOf("name" to name, "media" to media, "video" to video, "poster" to poster, "file" to file, "size" to size)
 
@@ -1812,6 +1900,9 @@ data class ProjectImage(
     val path: String,
 ) {
     constructor(json: JSON) : this(json.string("name"), json.string("folder"), json.string("path"))
+
+    /** Its path inside the project's folder. */
+    val inside: String get() = if (folder.isEmpty()) name else "$folder/$name"
 }
 
 /** "820", "1.5K", "45.7M", "123B", "1.2T": at most three significant digits. */

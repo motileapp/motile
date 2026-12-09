@@ -15,9 +15,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -34,7 +41,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.core.Agent
+import app.motile.LocalStore
 import app.motile.core.Project
+import app.motile.core.ProjectImage
 import app.motile.core.PullRequest
 import app.motile.core.Server
 import app.motile.platform.Platform
@@ -119,12 +128,17 @@ object ImageFiles {
 
     fun cached(path: String?): ImageBitmap? = path?.let { cache.get(it) }
 
+    /** Goes up as each file is read, for what draws from the cache to draw again. */
+    var loads by mutableIntStateOf(0)
+        private set
+
     suspend fun load(path: String): ImageBitmap? {
         cached(path)?.let { return it }
         val request = ImageRequest.Builder(Platform.context).data(File(path)).size(drawn).allowHardware(false).build()
         val result = loader.execute(request) as? SuccessResult ?: return null
         val image = withContext(Dispatchers.Default) { filling(result.image.toBitmap()).asImageBitmap() }
         cache.put(path, image)
+        loads += 1
         return image
     }
 
@@ -236,6 +250,23 @@ fun ProjectIcon(project: Project?, modifier: Modifier = Modifier, size: IconSize
     }
 }
 
+/** An image in a project's folder as it would be the project's icon, or an image symbol until it is fetched or when it can't be. */
+@Composable
+fun ProjectImageIcon(image: ProjectImage, project: Project, modifier: Modifier = Modifier, size: IconSize = ControlSize.Regular.symbol) {
+    val store = LocalStore.current
+    val loaded by produceState<Pair<String, ImageBitmap>?>(null, image.path) {
+        value = store.file(image, project)?.let { file -> ImageFiles.load(file)?.let { image.path to it } }
+    }
+    val picture = loaded?.takeIf { it.first == image.path }?.second
+    Box(modifier.size(symbolSide(size)), contentAlignment = Alignment.Center) {
+        if (picture != null) {
+            Image(picture, image.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, filterQuality = FilterQuality.High)
+        } else {
+            Icon(Symbol.Image, size, color = LocalPalette.current.mutedForeground)
+        }
+    }
+}
+
 /** The symbol a menu shows for a project, which has no icon there. */
 val Project?.menuSymbol: Symbol get() = if (this?.noProject == true) Symbol.MessageSquareDashed else Symbol.Folder
 
@@ -248,7 +279,7 @@ fun ServerLabel(server: Server, modifier: Modifier = Modifier, size: TextSize = 
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Symbol.Server, iconSize(text = size), color = (if (showsState) server.stateTint else null) ?: muted)
+        Icon(server.icon.symbol, iconSize(text = size), color = (if (showsState) server.stateTint else null) ?: muted)
         Text(server.shortName, size = size, weight = weight, color = muted, maxLines = 1)
     }
 }
@@ -260,7 +291,7 @@ val Server.stateTint: Color?
         Server.State.Connecting -> LocalPalette.current.pending
         Server.State.Disconnected, Server.State.Refused -> LocalPalette.current.destructive
         Server.State.ClientOutdated, Server.State.ServerOutdated -> LocalPalette.current.warning
-        Server.State.Off -> LocalPalette.current.mutedForeground
+        Server.State.Off -> LocalPalette.current.mutedStrongerForeground
     }
 
 fun PullRequest.State.color(palette: Palette): Color = when (this) {
@@ -277,6 +308,10 @@ val PullRequest.State.color: Color
 @Composable
 fun PullRequestLabel(pullRequest: PullRequest, modifier: Modifier = Modifier, colored: Boolean = true, onClick: (() -> Unit)? = null) {
     val color = if (colored) pullRequest.state.color else LocalPalette.current.mutedStrongerForeground
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val underlined = onClick != null && (pressed || hovered)
     val label = @Composable {
         Row(
             Modifier.semantics { contentDescription = pullRequest.title },
@@ -284,12 +319,17 @@ fun PullRequestLabel(pullRequest: PullRequest, modifier: Modifier = Modifier, co
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(pullRequest.state.symbol, IconSize.Sm, color = color)
-            Text("${pullRequest.number}", style = Theme.uiDigits(TextSize.Xs, FontWeight.Medium), color = color)
+            val digits = Theme.uiDigits(TextSize.Xs, FontWeight.Medium)
+            Text(
+                "${pullRequest.number}",
+                style = if (underlined) digits.copy(textDecoration = TextDecoration.Underline) else digits,
+                color = color,
+            )
         }
     }
     if (onClick == null) {
         Box(modifier) { label() }
         return
     }
-    DimButton(onClick, modifier) { label() }
+    DimButton(onClick, modifier, interaction = interaction) { label() }
 }

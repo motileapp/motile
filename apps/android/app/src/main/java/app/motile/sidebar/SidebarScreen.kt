@@ -18,26 +18,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -47,13 +49,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.motile.DemoHooks
 import app.motile.LocalStore
+import app.motile.composer.DictationRow
 import app.motile.core.AppStore
 import app.motile.core.ListedDraft
 import app.motile.core.PanelPage
@@ -70,6 +76,7 @@ import app.motile.core.openSearchResult
 import app.motile.core.searchResults
 import app.motile.layout.KeyboardFocus
 import app.motile.layout.LocalDrawer
+import app.motile.layout.keyboard
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.thread.ThreadPrompts
@@ -191,7 +198,6 @@ fun SidebarScreen(underThread: Boolean) {
     val searchFocus = remember { FocusRequester() }
     var searchFocused by remember { mutableStateOf(false) }
     val list = rememberLazyListState()
-    val gap by remember(list) { derivedStateOf { gapHeight(list.layoutInfo) } }
     val reorder = rememberReorder(list)
     val peek = remember { ThreadPeek() }
 
@@ -210,6 +216,9 @@ fun SidebarScreen(underThread: Boolean) {
     val highlightedID = results.getOrNull(highlighted.index)?.id
     val items = if (searching) searchItems(results, store.messageSearch.searching) else items(store, active, starting, sections, ::expanded)
     val shown = reorder.arranged(items) { it.id }
+    KeepsTop(list, shown.map { it.id }, moving = reorder.key != null)
+    val gapIndex by rememberUpdatedState(shown.indexOf(SidebarItem.Gap))
+    val gap = remember { SectionsGap { gapIndex } }
     val places = if (store.showsJumpHints) jumpPlaces(store.jumpThreads) else emptyMap()
 
     /** The rows the thread's row moves among: those of its list. */
@@ -323,7 +332,12 @@ fun SidebarScreen(underThread: Boolean) {
         val thread = store.swipeStep?.let(store::anyThread) ?: return@LaunchedEffect
         swiped = if (thread.section == ThreadSection.Active) thread.id else "slim:${thread.id}"
     }
-    val target = if (searching) highlightedID?.let { "result:$it" } else items.firstOrNull { (it.rowThread?.id ?: it.startingDraft?.id) == store.revealedThreadID }?.id
+    val revealed = store.revealedThreadID
+    val target = when {
+        searching -> highlightedID?.let { "result:$it" }
+        revealed == null -> null
+        else -> items.firstOrNull { (it.rowThread?.id ?: it.startingDraft?.id) == revealed }?.id
+    }
     val targetIndex = target?.let { id -> shown.indexOfFirst { it.id == id } } ?: -1
     val revealedSection = if (starting.any { it.id == store.revealedThreadID }) {
         ThreadSection.Working
@@ -367,11 +381,11 @@ fun SidebarScreen(underThread: Boolean) {
     Column(
         Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.Start))
+            .windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).union(WindowInsets.keyboard).only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.Start))
             .pointerInput(Unit) { detectTapGestures { Platform.endEditing() } },
     ) {
         Header(store)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 12.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = gap) {
             items(shown, key = { it.id }, contentType = { it::class }) { item ->
                 val lift = reorder.lift(item.id)
                 Box(Modifier.placed(this, reorder, item.id)) {
@@ -397,7 +411,7 @@ fun SidebarScreen(underThread: Boolean) {
                         is SidebarItem.Result -> {
                             val result = item.result
                             val thread = result.threadInfo
-                            val menu: (MenuBuilder.() -> Unit)? = thread?.takeIf { !store.onRemovedServer(it) && !it.deleting }?.let { found -> { threadMenu(store, found, ::beginRename) { deleting = it } } }
+                            val menu: (MenuBuilder.() -> Unit)? = thread?.takeIf { !it.deleting }?.let { found -> { threadMenu(store, found, ::beginRename) { deleting = it } } }
                             WithMenu(menu) { modifier, openMenu ->
                                 SearchResultRow(
                                     result, highlighted = result.id == highlightedID, modifier = modifier.peeks(thread?.id, peek),
@@ -414,9 +428,9 @@ fun SidebarScreen(underThread: Boolean) {
                         }
                         SidebarItem.NewThread -> NewThreadRow(Modifier.fillMaxWidth().height(lineHeight))
                         SidebarItem.Gap -> {
-                            val height = with(LocalDensity.current) { gap.toDp() }.coerceAtLeast(listDividerHeight)
-                            Box(Modifier.fillMaxWidth().height(height), contentAlignment = Alignment.BottomCenter) {
-                                if (height <= closestSections) ListDivider()
+                            val room = with(LocalDensity.current) { gap.room.toDp() }
+                            Box(Modifier.fillMaxWidth().height(listDividerHeight)) {
+                                if (room + listDividerHeight <= closestSections) ListDivider()
                             }
                         }
                         is SidebarItem.SectionEnd -> ListDivider()
@@ -451,6 +465,7 @@ fun SidebarScreen(underThread: Boolean) {
         val lastUndo = remember { arrayOf(undo) }
         if (undo != null) lastUndo[0] = undo
         Appearing(undo != null) { lastUndo[0]?.let { UndoRow(it) } }
+        Appearing(DictationRow.shows(store.dictation)) { DictationRow() }
         Footer(
             store, searching = searchFocused || store.threadSearch.isNotEmpty(), searchFocus, highlighted,
             serversExpanded = serversExpanded, toggleServers = { setServersExpanded(!serversExpanded) },
@@ -481,7 +496,8 @@ private fun items(
     sections: List<Pair<ThreadSection, List<ThreadInfo>>>,
     expanded: (ThreadSection) -> Boolean,
 ): List<SidebarItem> = buildList {
-    add(SidebarItem.Drafts)
+    // An empty row would stand first in the list without being seen, which leaves the list unable to tell it is at its top.
+    if (store.listedDrafts.isNotEmpty()) add(SidebarItem.Drafts)
     active.forEach { add(SidebarItem.Active(it)) }
     if (active.isEmpty()) add(SidebarItem.Empty)
     if (store.offersNewThread(store.listedDrafts, active)) add(SidebarItem.NewThread)
@@ -498,14 +514,26 @@ private fun items(
 }
 
 /**
- * How tall the gap is: the room the other rows leave while they all fit, read from how the list
- * last laid them out. The gap's own size takes no part, so this settles after one layout.
+ * Lays the list out top down, but while all of it fits, with the room it leaves above the gap's
+ * row, so that the sections rest at the bottom. The list only arranges its rows while they all fit,
+ * so the room can't outlast that and leave the list longer than its rows.
  */
-private fun gapHeight(info: LazyListLayoutInfo): Int {
-    val shown = info.visibleItemsInfo
-    if (shown.isEmpty() || shown.size < info.totalItemsCount) return 0
-    val others = shown.filter { it.key != SidebarItem.Gap.id }.sumOf { it.size }
-    return maxOf(0, info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding - others)
+private class SectionsGap(private val index: () -> Int) : Arrangement.Vertical {
+    /** The room above the gap's row, in pixels, as the list was last arranged. */
+    var room by mutableIntStateOf(0)
+        private set
+
+    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
+        val at = index()
+        val spare = if (at in sizes.indices) maxOf(0, totalSize - sizes.sum()) else 0
+        var y = 0
+        sizes.forEachIndexed { i, size ->
+            if (i == at) y += spare
+            outPositions[i] = y
+            y += size
+        }
+        if (room != spare) room = spare
+    }
 }
 
 /** What the search found, then the line that says the servers still search, or that line alone when it found nothing. */
@@ -518,6 +546,19 @@ private fun searchItems(results: List<SearchResult>, searching: Boolean): List<S
 /** Where each thread is among those the jump keys go through, the first place it has. */
 private fun jumpPlaces(threads: List<ThreadInfo>): Map<String, Int> = buildMap {
     threads.forEachIndexed { index, thread -> putIfAbsent(thread.id, index) }
+}
+
+/**
+ * Keeps the list at its top when its rows change there, as a thread that starts or ends its work
+ * moves to the top. The list would keep the row in sight in its place and the moved one out of sight above it.
+ */
+@Composable
+private fun KeepsTop(list: LazyListState, keys: List<String>, moving: Boolean) {
+    val last = remember { arrayOf(keys) }
+    if (keys == last[0]) return
+    last[0] = keys
+    if (moving || list.isScrollInProgress || list.canScrollBackward) return
+    list.requestScrollToItem(0)
 }
 
 /** Scrolls the row into view, or to the top of the list, with `anchor` there in its place when both fit: its section's line. */
@@ -569,7 +610,7 @@ private fun MovableRow(
     row: @Composable (modifier: Modifier, content: Modifier, onLongClick: (() -> Unit)?) -> Unit,
 ) {
     val menu = rememberMenuState()
-    val menuless = store.onRemovedServer(thread) || thread.deleting
+    val menuless = thread.deleting
     Box {
         row(
             Modifier.pressPosition(menu),
@@ -694,25 +735,44 @@ private fun ServerErrors(servers: List<Server>) {
     }
 }
 
-/** A line for each server, under the line of them all. A long list scrolls, and rests between two lines. */
+/** A line for each server, under the line of them all. A long list scrolls, and rests between two lines. A hold lifts a line to move it. */
 @Composable
 private fun ServerLines(store: AppStore) {
     val servers = store.servers
     val state = rememberLazyListState()
+    val reorder = rememberReorder(state)
+    val haptics = LocalHapticFeedback.current
+    ReorderScrolling(reorder, state)
+    val shown = reorder.arranged(servers) { it.id }
     LazyColumn(
         Modifier.fillMaxWidth().height(lineHeight * minOf(servers.size, MOST_SERVERS_SHOWN)).fadesHiddenEdges(state),
         state = state,
         flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start),
+        userScrollEnabled = reorder.key == null,
     ) {
-        items(servers, key = { it.id }) { server -> ServerStatsLine(store, server) }
+        items(shown, key = { it.id }) { server ->
+            Box(Modifier.placed(this, reorder, server.id, fades = false)) {
+                ServerStatsLine(
+                    store, server, reorder.lift(server.id),
+                    Modifier.reorders(
+                        servers.size > 1, server.id, reorder,
+                        keys = { shown.map { it.id } },
+                        movable = { servers.map { it.id }.toSet() },
+                        openMenu = {}, closeMenu = {},
+                        put = { index -> store.moveServer(server, index) },
+                        lift = { haptics.performHapticFeedback(HapticFeedbackType.LongPress) },
+                    ),
+                )
+            }
+        }
     }
 }
 
-/** A server's line, which opens the sheet of what its machine does. */
+/** A server's line, which opens the sheet of what its machine does. `moves` lifts it to move it, inside the press. */
 @Composable
-private fun ServerStatsLine(store: AppStore, server: Server) {
-    HighlightButton(onClick = { store.statsServerID = server.id }, radius = 0.dp, lit = store.statsServerID == server.id) {
-        ServerLine(server, Modifier.fillMaxWidth().height(lineHeight).padding(start = sidebarEdge, end = sidebarEdge - serverButtonOutset))
+private fun ServerStatsLine(store: AppStore, server: Server, lift: Lift? = null, moves: Modifier = Modifier) {
+    HighlightButton(onClick = { store.statsServerID = server.id }, radius = 0.dp, lit = store.statsServerID == server.id, lift = lift) {
+        ServerLine(server, moves.fillMaxWidth().height(lineHeight).padding(start = sidebarEdge, end = sidebarEdge - serverButtonOutset))
     }
 }
 

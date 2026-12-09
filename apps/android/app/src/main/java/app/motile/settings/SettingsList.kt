@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.union
@@ -45,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.layout.KeyboardFocus
+import app.motile.layout.keyboard
 import app.motile.platform.Symbol
 import app.motile.platform.scaled
 import app.motile.theme.TextSize
@@ -319,6 +319,8 @@ fun RowScope.SettingsItem(
     proxied: Boolean = false,
     /** What keeps it from working, in a chip beside the title. */
     warning: String? = null,
+    /** What sets it apart, after the title. */
+    mark: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null,
     picture: (@Composable () -> Unit)? = null,
 ) {
@@ -334,6 +336,7 @@ fun RowScope.SettingsItem(
             } else {
                 RowText(title, Modifier.weight(1f, fill = false), color = color, maxLines = 1)
             }
+            mark?.invoke()
             warning?.let { Chip(it, Modifier.standingPastLine(), tone = LocalPalette.current.warning, compact = true) }
         }
         description?.let { Text(it, size = NOTE_TEXT, color = LocalPalette.current.mutedForeground, maxLines = lines, overflow = truncates) }
@@ -372,11 +375,11 @@ fun SettingsToggle(title: String, isOn: Boolean, enabled: Boolean = true, onChan
 
 /** A choice of a few, its name before the menu that shows the one chosen, as SwiftUI's picker in a list. */
 @Composable
-fun <T> SettingsPicker(title: String, options: List<Pair<String, T>>, selection: T, onSelect: (T) -> Unit) {
+fun <T> SettingsPicker(title: String, options: List<Pair<String, T>>, selection: T, symbol: ((T) -> Symbol)? = null, onSelect: (T) -> Unit) {
     SettingsRow {
         RowText(title, Modifier.weight(1f), maxLines = 2)
-        ActionMenu(options.firstOrNull { it.second == selection }?.first ?: "", variant = ButtonVariant.Ghost) {
-            for ((label, value) in options) item(label, checked = value == selection) { onSelect(value) }
+        ActionMenu(options.firstOrNull { it.second == selection }?.first ?: "", icon = symbol?.invoke(selection), variant = ButtonVariant.Ghost) {
+            for ((label, value) in options) item(label, symbol?.invoke(value), checked = value == selection) { onSelect(value) }
         }
     }
 }
@@ -427,7 +430,7 @@ fun SettingsBottomButton(title: String, pending: Boolean = false, disabled: Bool
     Box(
         Modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
+            .windowInsetsPadding(WindowInsets.keyboard.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         ActionButton(

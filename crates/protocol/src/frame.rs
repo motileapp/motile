@@ -1,4 +1,5 @@
-//! Messages on a stream: a four-byte big-endian length, then JSON.
+//! Messages on a stream: a four-byte big-endian length, then JSON. A length with its top bit set
+//! says the JSON is compressed with zstd, which only a peer that speaks `PACKED_ALPN` is sent.
 
 use std::io;
 
@@ -7,14 +8,31 @@ use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 const MAX_FRAME: u32 = 64 * 1024 * 1024;
+const PACKED: u32 = 1 << 31;
+/// Smaller messages gain too little from compressing to be worth it.
+const PACK_FROM: usize = 512;
+const PACK_LEVEL: i32 = 3;
 
 pub async fn write_frame<W: AsyncWrite + Unpin, T: Serialize>(writer: &mut W, message: &T) -> io::Result<()> {
+    write_frame_packed(writer, message, false).await
+}
+
+/// Writes the message, compressed when `pack` and it is long enough to gain from it.
+pub async fn write_frame_packed<W: AsyncWrite + Unpin, T: Serialize>(
+    writer: &mut W,
+    message: &T,
+    pack: bool,
+) -> io::Result<()> {
     let body = serde_json::to_vec(message)?;
+    let (body, packed) = match pack && body.len() >= PACK_FROM {
+        true => (zstd::bulk::compress(&body, PACK_LEVEL)?, PACKED),
+        false => (body, 0),
+    };
     let length = u32::try_from(body.len()).ok().filter(|length| *length <= MAX_FRAME);
     let Some(length) = length else {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "message too large"));
     };
-    writer.write_all(&length.to_be_bytes()).await?;
+    writer.write_all(&(length | packed).to_be_bytes()).await?;
     writer.write_all(&body).await
 }
 
@@ -32,11 +50,59 @@ pub async fn read_body<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Optio
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(error) => return Err(error),
     }
-    let length = u32::from_be_bytes(header);
+    let header = u32::from_be_bytes(header);
+    let length = header & !PACKED;
     if length > MAX_FRAME {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "message too large"));
     }
     let mut body = vec![0u8; length as usize];
     reader.read_exact(&mut body).await?;
-    Ok(Some(body))
+    if header & PACKED == 0 {
+        return Ok(Some(body));
+    }
+    match unpack(&body) {
+        Ok(json) if json.len() <= MAX_FRAME as usize => Ok(Some(json)),
+        Ok(_) => Err(io::Error::new(io::ErrorKind::InvalidData, "message too large")),
+        Err(error) => Err(io::Error::new(io::ErrorKind::InvalidData, format!("a message can't be unpacked: {error}"))),
+    }
+}
+
+fn unpack(body: &[u8]) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut json = Vec::new();
+    zstd::stream::read::Decoder::new(body)?.take(u64::from(MAX_FRAME) + 1).read_to_end(&mut json)?;
+    Ok(json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn packed_and_plain_messages_read_back_the_same() {
+        let long = serde_json::json!({"text": "all work and no play ".repeat(200)});
+        let short = serde_json::json!({"text": "hi"});
+        let mut stream = Vec::new();
+        write_frame_packed(&mut stream, &long, true).await.unwrap();
+        let packed_length = stream.len();
+        write_frame_packed(&mut stream, &short, true).await.unwrap();
+        write_frame(&mut stream, &long).await.unwrap();
+        assert!(packed_length < serde_json::to_vec(&long).unwrap().len() / 4);
+
+        let mut reader = stream.as_slice();
+        for expected in [&long, &short, &long] {
+            let read: serde_json::Value = read_frame(&mut reader).await.unwrap().unwrap();
+            assert_eq!(&read, expected);
+        }
+        assert!(read_frame::<_, serde_json::Value>(&mut reader).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_packed_message_that_unpacks_beyond_the_limit_is_refused() {
+        let bomb = zstd::bulk::compress(&vec![b' '; MAX_FRAME as usize + 1], PACK_LEVEL).unwrap();
+        let mut stream = ((bomb.len() as u32) | PACKED).to_be_bytes().to_vec();
+        stream.extend(bomb);
+        let error = read_body(&mut stream.as_slice()).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
 }

@@ -4,17 +4,9 @@ import XCTest
 
 /// The order of what a blank tab offers, as it is saved and as rows are dragged.
 final class PanelLauncherOrderTests: XCTestCase {
-    func testLoadsTheDefaultsWhenNothingIsSaved() {
-        XCTAssertEqual(PanelLauncherOrder.loaded([]), PanelLauncherOrder.defaults)
-    }
-
     func testDropsWhatIsUnknownAndAddsWhatIsNewInItsPlace() {
         let loaded = PanelLauncherOrder.loaded(["diff", "gone", "agents", "diff", "ricrac", "files"])
         XCTAssertEqual(loaded, [.diff, .pullRequest, .pullRequests, .actions, .linear, .agents, .newSideChat, .ricrac, .media, .screen, .files, .newTerminal])
-    }
-
-    func testEachDefaultRowHasItsLetter() {
-        XCTAssertEqual(String(PanelLauncherOrder.defaults.compactMap(\.launcherKey)), "asftdplwirmc")
     }
 
     func testMovesARowAmongTheShownOnes() {

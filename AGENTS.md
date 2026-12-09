@@ -54,10 +54,13 @@ What the programs agree on.
 - `search.rs`: how a search through the messages matches, alike on servers and clients.
 - `select.rs`: which account a new thread starts on.
 - `media.rs`, `skills.rs`: naming an agent's files by their contents; `$name` skills in a message.
+- `thread_links.rs`: a thread named in a message, `[title](motile://thread/<server>/<thread>)`,
+  which the clients show as a chip that opens it and the server tells the agent to read.
 - `screen.rs`: the server's screen on a stream of its own: H.264 frames one way, the client's pointer
   and keys the other.
 - `terminal.rs`: a thread's terminal on a stream of its own: what changed of its rows one way, the
   client's keys, pastes and size the other.
+- `voice.rs`: dictation: a server's Whisper models and cloud providers, and a recording's stream.
 
 ### crates/openui
 
@@ -72,6 +75,16 @@ the core alike.
 - `fixtures/`: the spec's conformance cases, open-intelligent-ui's library and prompts, and the
   prompts this crate writes (`OPENUI_BLESS=1` rewrites them). The programs the clients and the
   fake agent show are the repo's `fixtures/openui`.
+
+### crates/voice
+
+Whisper for dictation, for the server and the core alike.
+
+- `catalog.rs`: the models a machine can download, pinned with their sizes and SHA-256s, and the
+  WhisperKit model Apple's clients run before macOS and iOS 26.
+- `download.rs`, `models.rs`: fetching them, going on after a break; a machine's models and how it
+  runs them. `whisper.rs` runs them with whisper.cpp. `MOTILE_DICTATION_URL` fetches from elsewhere.
+- `dictate.rs`: writing out a recording as it comes, with previews while it goes on.
 
 ### apps/auth (Rust, Axum, sqlx on Postgres)
 
@@ -121,10 +134,11 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 
 ### apps/server
 
-- `hub.rs`, `hub/`: the live state of every thread. `hub/children.rs` is the agents an agent
+- `hub.rs`, `hub/`: the live state of every thread. `hub/list.rs` is the thread list the clients
+  follow, only what changed for one that comes back. `hub/children.rs` is the agents an agent
   starts, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
-  side chats the user starts beside a thread, and `side_chats.rs` what a message pointing at one
-  tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
+  side chats the user starts beside a thread, and `thread_links.rs` what a message that links to a
+  thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
   one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server.
 - `mcp.rs`: the `motile` MCP server the agents call.
 - `links.rs`: dialing the account's other servers. The account's links, on the auth server, say
@@ -160,6 +174,11 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `screen.rs`, `screen/`: the server's screen for the clients. On a Mac, ScreenCaptureKit and
   VideoToolbox, and screenshots of the lock screen while it is locked; on Linux, its X11 screen.
   `MOTILE_SCREEN_STAND_IN` makes it a moving test picture.
+- `voice.rs`: dictation for the clients: the server's models, the cloud providers it forwards to
+  with the keys it keeps, and cleaning up a dictation with the writer of `generate.rs`.
+- `dialogs.rs`, `dialogs/`, `hub/dialogs.rs`: the system dialogs on a Mac's screen, such as the
+  keychain asking for a password, read from its windows, and the threads whose commands they hold
+  up, which show them and whose agents are told.
 - `pacing.rs`, `setup.rs`, `service.rs`, `update.rs`.
 - `tests/e2e.rs`: the server against `scripts/fake-agent` over real iroh connections.
 
@@ -179,10 +198,15 @@ for tests. `api.rs` is the JSON the client and the core exchange.
   view and the gateway pages.
 - `pull_request.rs`, `linear.rs`, `ricrac.rs`, `git.rs`, `browse.rs`, `skills.rs`, `snooze.rs`,
   `search.rs`, `markup.rs`, `server_stats.rs`: what those parts of the clients show.
+- `voice.rs`: the voice settings and the dictations, on this device or a server; `voice/polish.rs`
+  the dictionaries and the fillers every engine's text goes through.
 - `gallery.rs`: a thread's images and videos, for the panel's Media tab.
 - `server_links.rs`: the links between the account's servers and where the canvas places them.
   `server_map/` is the canvas the links are drawn and changed on: a client passes the pointer in
   and paints the scene that comes back, as with `markup.rs`.
+- `preferences.rs`: the settings alike on every device, the newest of each, which every server
+  keeps a copy of. The clients say what they mean; the core follows the servers' order, voice and
+  the turns' changes itself.
 - `terminal.rs`: a thread's terminal a view shows, as `terminal` events with what changed of it.
 - `screen.rs`: a watched server's screen: its state as `screen` events, its frames to the client's
   decoder by a way of their own (`motile_screen_frames`), not as JSON.
@@ -414,10 +438,12 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "watch the deploy" | Stays after its turn, as Claude Code does while it monitors, and starts agents meanwhile when asked "ask agents in the background" |
 | "run greet.py" | Under supervised access, asks before each tool call |
 | "show the screenshot" | Makes an image, reads it (the Read row shows it when opened) and shows it |
+| "send the screenshot along the way" | Makes an image, sends it with `send_to_user`, runs the tests and ends with a short reply |
 | "show the logo" | Writes an SVG and shows it |
 | "show the icons" | Writes three 24-point SVG icons drawn in `currentColor`, a black one and a white one, and shows them on lines of their own |
 | "show the recording" | Shows a video with its preview image |
 | "send the report" | Sends a file to download |
+| "resolve the package" | Runs `swift package resolve`, which opens a keychain dialog on the stand-in screen and waits until a click on its buttons closes it; says whether it was told of the dialog (Claude Code) |
 | "use the calculator" | Works out 12 × 7 in Calculator through the computer use driver's tools, one of which shows a screenshot (Claude Code) |
 | "greet by name" | Really changes files in its folder |
 | "ask two agents" (Claude Code), "ask an agent" (Codex) | Starts agents that say what they do and report |
@@ -436,7 +462,10 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "ask a background agent" | Starts an agent in the background and ends its turn while it works; once the agent reports, wakes by itself and says what it found (Claude Code) |
 | "look over" | Reads greet.py and runs the tests, a step every `FAKE_AGENT_CHILD_STEP` seconds, and says what it would change |
 | A side chat's first turn (`/side <question>`) | Reads its main thread with `read_thread` and answers about it without going on with its task (Claude Code) |
-| A message that points at a side chat (Add to chat) | Reads the side chat with `read_thread` and says what it will do (Claude Code) |
+| A message that links to a thread (`@`, or Add to chat on a side chat) | Reads the thread with `read_thread` and says what it will do (Claude Code) |
+| "link a thread" | Lists the threads with `list_threads` and answers with the link of the first resting one, which shows as its chip (Claude Code) |
+| "leave an agent working" | Starts an agent in the background that works until the process is stopped (Claude Code) |
+| "go on with the agent" | In a process of its own, starts that agent again with `SendMessage` and waits for its report (Claude Code) |
 | "run the workflow" | Runs a workflow of two phases, whose last agent fails (Claude Code) |
 | "wait for more" | Sent now while it writes, waits for the next message sent now, which stops it before its answer, so it is never repeated (Claude Code) |
 | "too late" | Sent while it works, is refused once the turn ends, as a steer that comes as the turn ends is (Codex) |
@@ -463,7 +492,8 @@ Ricrac (`MOTILE_DEV_LINEAR=real` or `MOTILE_DEV_RICRAC=real` after a `--stop` us
 `scripts/fake-cua-driver` for Cua Driver, the computer use driver (`MOTILE_DEV_CUA=real` the real one),
 the fake agent for Antigravity (`MOTILE_DEV_ANTIGRAVITY=real` the real `agy`, signed in to `~/.gemini`),
 a moving picture for the server's screen in `build/dev/screen`, which locks while a `locked` file is
-there, is the agents' empty screen while an `empty` file is, and writes the input it gets to
+there, is the agents' empty screen while an `empty` file is, shows a system dialog saying what a
+`dialog` file holds while it is there, and writes the input it gets to
 `input.jsonl` (`MOTILE_DEV_SCREEN=real` shows the Mac's own), the macOS permissions in
 `build/dev/permissions.json`, as `{"accessibility": false, "screen_recording": true,
 "full_disk_access": false}`, all granted without it,

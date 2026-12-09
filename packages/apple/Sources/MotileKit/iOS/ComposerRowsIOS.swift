@@ -6,6 +6,8 @@ import SwiftUI
 /// Otherwise the text is above the row. The third view is as wide as the compact settings.
 struct ComposerRows: Layout {
     let collapsed: Bool
+    /// The microphone's width beside the send button.
+    var micRoom: CGFloat = 0
 
     private static let sideInset: CGFloat = 14
     private static let topInset: CGFloat = 4
@@ -38,21 +40,47 @@ struct ComposerRows: Layout {
     private func textWidth(in width: CGFloat, subviews: Subviews) -> CGFloat {
         guard collapsed else { return max(0, width - 2 * Self.sideInset) }
         let settings = subviews[2].sizeThatFits(.unspecified).width
-        return max(0, width - Self.collapsedTextStart - ComposerView.sendRoom - settings)
+        return max(0, width - Self.collapsedTextStart - ComposerView.sendRoom - micRoom - settings)
     }
 }
 
-/// The row of the composer's buttons: the one that attaches, the thread's settings and the ones that
-/// stop and send. Collapsed, the text is in the middle of the row and the settings are compact.
+/// The row of the composer's buttons: the one that attaches, the thread's settings, the microphone
+/// and the ones that stop and send. While it records, the settings give way to the voice, the plus
+/// turns into the way to drop it and the microphone into the way to stop. Collapsed, the text is in the middle of the row and the settings are compact.
 struct ComposerTouchControls: View {
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
     let collapsed: Bool
 
     var body: some View {
+        let dictating = store.dictation.phase(in: scope) != nil
         HStack(spacing: 0) {
-            AttachMenu()
-            settings
+            ZStack {
+                AttachMenu(turned: dictating)
+                    .opacity(dictating ? 0 : 1)
+                    .allowsHitTesting(!dictating)
+                    .accessibilityHidden(dictating)
+                let hold = dictating ? store.dictation.hold : nil
+                ActionButton(
+                    "", picture: AnyView(DictationFirstGlyph(turned: dictating, hold: hold, plusSize: .xl)), help: "Cancel dictation",
+                    variant: hold?.variant ?? .ghost, round: true, tint: hold == nil ? .themeForeground : hold?.tint,
+                    margin: ComposerView.margin(leading: ComposerView.edge)
+                ) {
+                    store.dictation.cancel()
+                }
+                .opacity(dictating ? 1 : 0)
+                .allowsHitTesting(dictating)
+                .accessibilityHidden(!dictating)
+            }
+            ZStack {
+                settings
+                    .opacity(dictating ? 0 : 1)
+                    .allowsHitTesting(!dictating)
+                if dictating {
+                    DictationBar()
+                }
+            }
+            if store.dictation.available { ComposerMicButton() }
             ComposerSendButtons()
         }
     }

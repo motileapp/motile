@@ -51,6 +51,7 @@ pub(super) const BAR_BUTTON_INSET: f32 = (BAR_HEIGHT - ControlSize::Regular.heig
 pub(super) const BAR_TEXT_INSET: f32 = 14.;
 /// What the panel's elements are within, so that the window knows the keyboard is in the panel.
 const KEY_CONTEXT: &str = "RightPanel";
+const LAUNCHER_TOP: f32 = 20.;
 /// The space between two launcher rows' lights, which is the rows' own, so that it takes a click.
 const LAUNCHER_GAP: f32 = 2.;
 /// The room between what a bar holds. Buttons side by side share it, so that it only looks empty.
@@ -815,17 +816,12 @@ impl RightPanelView {
             .map(|spec| spec.frame(div().size_full(), cx).child(spec.face(keys_live, cx)));
         let layer = copy.and_then(|copy| self.launcher_order.layer(copy, inset, window, cx));
         let follow = self.launcher_order.follow_pointer(cx.entity().downgrade(), LAUNCHER_ORDER);
-        div()
-            .size_full()
+        let content = div()
+            .w_full()
             .flex()
             .flex_col()
             .items_center()
-            .justify_center()
             .gap(px(12.))
-            .track_focus(&self.launcher_focus)
-            .on_key_down(cx.listener(Self::launcher_key))
-            .children(follow)
-            .children(layer)
             .child(
                 div().text_size(TextSize::Sm).font_weight(FontWeight::SEMIBOLD).text_color(c.foreground).child("Open"),
             )
@@ -836,6 +832,24 @@ impl RightPanelView {
                     .flex_col()
                     .on_children_prepainted(self.launcher_order.measure())
                     .children(rows),
+            );
+        div()
+            .id("launcher")
+            .size_full()
+            .overflow_y_scroll()
+            .track_focus(&self.launcher_focus)
+            .on_key_down(cx.listener(Self::launcher_key))
+            .children(follow)
+            .children(layer)
+            .child(
+                div()
+                    .min_h_full()
+                    .pt(px(LAUNCHER_TOP))
+                    .pb(px(super::END_ROOM))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(content),
             )
             .into_any_element()
     }

@@ -12,8 +12,8 @@ use super::{
     button_inset, row_layer, row_margin, snooze_menu, stop_press,
 };
 use crate::models::{
-    Project, ThreadInfo, ago, ask_label, elapsed, interruption_detail, interruption_label, last_component, left, now,
-    shortened,
+    Project, ThreadInfo, WaitsOn, ago, elapsed, interruption_detail, interruption_label, last_component, left, now,
+    shortened, waiting_label,
 };
 use crate::store::{ListedDraft, Selection, stage_label};
 use crate::theme::{ControlSize, IconSize, Opacity, Radius, Surface, TextSize, colors};
@@ -747,20 +747,22 @@ pub fn thread_status(thread: &ThreadInfo, read_only: bool, cx: &App) -> AnyEleme
             .into_any_element();
     }
     if thread.out_of_reach && thread.unfinished() {
-        return label(
-            "Offline".into(),
-            c.muted_stronger_foreground,
-            super::shelves::state_ring(c.muted_foreground, cx).into_any_element(),
-        )
-        .id(SharedString::from(format!("offline-{}", thread.id)))
-        .tooltip(tooltip(crate::models::OFFLINE_DETAIL))
-        .into_any_element();
+        return label("Off".into(), c.muted_stronger_foreground, symbol("power"))
+            .id(SharedString::from(format!("offline-{}", thread.id)))
+            .tooltip(tooltip(crate::models::OFFLINE_DETAIL))
+            .into_any_element();
     }
-    if let Some(ask) = thread.waits_for() {
-        let (word, name) = ask_label(ask);
+    if let Some(waits) = thread.waits_for() {
+        let (word, name) = waiting_label(waits);
         let status = label(word.into(), c.warning, symbol(name));
-        // An agent it started waits: the tooltip says which.
-        let waiting = thread.asking().is_none().then(|| thread.children.as_ref()?.waiting_text.clone()).flatten();
+        // An agent it started waits, or a dialog does: the tooltip says which.
+        let waiting = match waits {
+            WaitsOn::Dialog => thread.dialogs.first().and_then(|dialog| dialog.text.clone()),
+            WaitsOn::Ask(_) if thread.asking().is_none() => {
+                thread.children.as_ref().and_then(|children| children.waiting_text.clone())
+            }
+            WaitsOn::Ask(_) => None,
+        };
         let Some(waiting) = waiting else { return status.into_any_element() };
         return status
             .id(SharedString::from(format!("waiting-{}", thread.id)))

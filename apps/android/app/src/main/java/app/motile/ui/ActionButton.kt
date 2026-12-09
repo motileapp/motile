@@ -120,6 +120,8 @@ enum class ButtonVariant {
     Overlay,
     /** In the text's colour, with its words in the page's: what a card asks of the user. */
     Solid,
+    /** What stops a dictation, a step above the composer and lit a step further. */
+    Stop,
 }
 
 /** The sides of a control. */
@@ -167,9 +169,9 @@ data class ControlLook(
     val quiet: Boolean = false,
 ) {
     fun foreground(palette: Palette): Color {
-        if (tint != null && (variant == ButtonVariant.Ghost || variant == ButtonVariant.Secondary || variant == ButtonVariant.Outline)) return tint
+        if (tint != null && (variant == ButtonVariant.Ghost || variant == ButtonVariant.Secondary || variant == ButtonVariant.Outline || variant == ButtonVariant.Stop)) return tint
         return when (variant) {
-            ButtonVariant.Secondary, ButtonVariant.Outline -> palette.foreground
+            ButtonVariant.Secondary, ButtonVariant.Outline, ButtonVariant.Stop -> palette.foreground
             ButtonVariant.Primary -> palette.primaryForeground
             ButtonVariant.Danger -> palette.destructiveForeground
             ButtonVariant.Success -> palette.successForeground
@@ -207,14 +209,14 @@ data class ControlLook(
             ButtonVariant.Warning -> filled(palette.warning)
             ButtonVariant.Waiting -> filled(palette.pending)
             ButtonVariant.Ghost -> when {
-                selected -> surface.color(Surface.Layer.ControlLit, palette)
-                lit -> ghostLit(palette)
+                selected || lit -> ghostLit(palette)
                 else -> Color.Transparent
             }
             ButtonVariant.Link -> if (lit) palette.primary.at(Opacity.ColorTint, dark) else Color.Transparent
             ButtonVariant.Accent -> palette.primary.at(if (lit) Opacity.ColorTintStronger else Opacity.ColorTint, dark)
             ButtonVariant.Overlay -> if (lit) palette.overlayButtonAccent else palette.overlayButton
             ButtonVariant.Solid -> filled(palette.foreground)
+            ButtonVariant.Stop -> if (selected || lit) palette.borderComposerStrongest else palette.borderComposerStronger
         }
     }
 

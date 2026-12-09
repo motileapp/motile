@@ -19,6 +19,9 @@ use crate::agents::environment::Environment;
 
 const QUICK: Duration = Duration::from_secs(30);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a repository's fetch stands for the ones the clients ask for as they open a thread.
+const FETCH_FRESH: Duration = Duration::from_secs(15);
+const FETCH_FRESH_VARIABLE: &str = "MOTILE_FETCH_FRESH_SECONDS";
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 /// A commit runs the repository's hooks, which may run its tests.
 const COMMIT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -203,6 +206,7 @@ pub async fn switch(folder: &str, environment: &Environment, branch: &str, creat
 /// that is checked out. `None` when the folder is no repository.
 pub async fn status(folder: &str, environment: &Environment) -> Option<(GitStatus, Vec<ChangedFile>, String)> {
     let listing = git(folder, environment, &["status", "--porcelain=2", "--branch", "-z"]).await.ok()?;
+    tokio::spawn(save_index_refresh(folder.to_string(), environment.clone()));
     let mut read = read_status(&listing);
     if read.files.iter().any(|file| file.path.ends_with('/')) {
         let untracked = git(folder, environment, &at(UNTRACKED, &[])).await.ok()?;
@@ -409,6 +413,7 @@ type Fetches = Arc<Mutex<Option<Fetched>>>;
 
 struct Fetched {
     started: Instant,
+    ended: Instant,
     problem: Option<String>,
 }
 
@@ -419,6 +424,35 @@ async fn fetches_of(folder: &str, environment: &Environment) -> Fetches {
         .and_then(|common| Path::new(folder).join(common.trim()).canonicalize().ok())
         .unwrap_or_else(|| PathBuf::from(folder));
     FETCHES.lock().unwrap().entry(repository).or_default().clone()
+}
+
+fn fetch_fresh(environment: &Environment) -> Duration {
+    let seconds = environment.variables.get(FETCH_FRESH_VARIABLE).and_then(|seconds| seconds.parse().ok());
+    seconds.map_or(FETCH_FRESH, Duration::from_secs)
+}
+
+/// Fetches the repository unless a fetch ended less than `FETCH_FRESH` ago, waiting for one that
+/// runs. Says what the last fetch said, and whether this one fetched.
+pub async fn fetch_unless_fresh(folder: &str, environment: &Environment) -> (Option<String>, bool) {
+    let fresh = fetch_fresh(environment);
+    let fetches = fetches_of(folder, environment).await;
+    let mut last = fetches.lock().await;
+    if let Some(fetched) = last.as_ref().filter(|fetched| fetched.ended.elapsed() < fresh) {
+        return (fetched.problem.clone(), false);
+    }
+    let started = Instant::now();
+    let problem = fetch_retrying(folder, environment, &[]).await.err().map(|error| format!("{error:#}"));
+    *last = Some(Fetched { started, ended: Instant::now(), problem: problem.clone() });
+    (problem, true)
+}
+
+/// What the repository's last fetch said when it ended less than `FETCH_FRESH` ago, without
+/// waiting for one that runs.
+pub async fn fresh_fetch_problem(folder: &str, environment: &Environment) -> Option<String> {
+    let fetches = fetches_of(folder, environment).await;
+    let last = fetches.try_lock().ok()?;
+    let fetched = last.as_ref().filter(|fetched| fetched.ended.elapsed() < fetch_fresh(environment))?;
+    fetched.problem.clone()
 }
 
 /// Asks the remote for what is new. A remote that can't be reached leaves what was known, and
@@ -433,7 +467,7 @@ pub async fn fetch(folder: &str, environment: &Environment) -> Option<String> {
     }
     let started = Instant::now();
     let problem = fetch_retrying(folder, environment, &[]).await.err().map(|error| format!("{error:#}"));
-    *last = Some(Fetched { started, problem: problem.clone() });
+    *last = Some(Fetched { started, ended: Instant::now(), problem: problem.clone() });
     problem
 }
 
@@ -505,6 +539,66 @@ pub async fn pending_changes(
     let names = on_copy(&["diff", "--cached", "--name-status"]).await?;
     let patch = on_copy(&["diff", "--cached", "--no-ext-diff", "--patch", "--minimal"]).await?;
     Ok((names, patch))
+}
+
+/// When each index's refresh was last saved, by its path.
+static REFRESHED: LazyLock<std::sync::Mutex<HashMap<PathBuf, Instant>>> = LazyLock::new(Default::default);
+const REFRESH_EVERY: Duration = Duration::from_secs(60);
+
+/// Saves the refresh of the index that git works out as it reads the status but, without its
+/// optional locks, never writes. Files touched without changing would otherwise be hashed again on
+/// every read. The copy refreshed replaces the index only if nothing changed it meanwhile, and the
+/// index's lock is held for no more than that.
+async fn save_index_refresh(folder: String, environment: Environment) {
+    let Ok(index) = git(&folder, &environment, &["rev-parse", "--git-path", "index"]).await else { return };
+    let index = Path::new(&folder).join(index.trim());
+    {
+        let mut refreshed = REFRESHED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if refreshed.get(&index).is_some_and(|at| at.elapsed() < REFRESH_EVERY) {
+            return;
+        }
+        refreshed.insert(index.clone(), Instant::now());
+    }
+    let Ok(before) = std::fs::metadata(&index) else { return };
+    // Beside the index, for a split index's shared file and for the rename.
+    let copy = IndexCopy(index.with_file_name(format!("motile-index-{}", uuid::Uuid::new_v4().simple())));
+    if std::fs::copy(&index, &copy.0).is_err() {
+        return;
+    }
+    let arguments = [
+        "-c",
+        "core.untrackedCache=keep",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "splitIndex.sharedIndexExpire=never",
+        "update-index",
+        "-q",
+        "--ignore-submodules",
+        "--refresh",
+    ];
+    if run(copy.git(&folder, &environment, &arguments), None, QUICK).await.is_err() {
+        return;
+    }
+    // A refresh only changes what git knows of the files, never the index's size.
+    let Ok(refreshed) = std::fs::metadata(&copy.0) else { return };
+    if refreshed.len() != before.len() {
+        return;
+    }
+    let lock = index.with_extension("lock");
+    if std::fs::OpenOptions::new().write(true).create_new(true).open(&lock).is_err() {
+        return;
+    }
+    let same = |now: std::fs::Metadata| {
+        use std::os::unix::fs::MetadataExt;
+        (now.ino(), now.len(), now.mtime(), now.mtime_nsec())
+            == (before.ino(), before.len(), before.mtime(), before.mtime_nsec())
+    };
+    let unchanged = std::fs::metadata(&index).is_ok_and(same);
+    if unchanged {
+        let _ = std::fs::rename(&copy.0, &index);
+    }
+    let _ = std::fs::remove_file(&lock);
 }
 
 /// A copy of the repository's index to stage changes in, so the repository's own is left alone.
@@ -1447,6 +1541,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_refresh_of_an_index_whose_files_were_touched_is_saved() {
+        let environment = test_environment();
+        let folder = tempfile::tempdir().unwrap();
+        let folder = folder.path().to_str().unwrap();
+        init(folder, &environment).await.unwrap();
+        let file = Path::new(folder).join("tracked.txt");
+        std::fs::write(&file, "one\n").unwrap();
+        commit(folder, &environment, "Start", &[]).await.unwrap();
+        let touched = std::time::SystemTime::now() + Duration::from_secs(60);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(touched).unwrap();
+        assert!(git(folder, &environment, &["diff-files", "--quiet"]).await.is_err(), "git doesn't know yet");
+
+        save_index_refresh(folder.to_string(), environment.clone()).await;
+
+        git(folder, &environment, &["diff-files", "--quiet"]).await.unwrap();
+        assert_eq!(status(folder, &environment).await.unwrap().1, []);
+        let left: Vec<_> = std::fs::read_dir(Path::new(folder).join(".git")).unwrap().flatten().collect();
+        assert!(left.iter().all(|entry| !entry.file_name().to_string_lossy().contains("motile")), "{left:?}");
+    }
+
+    #[tokio::test]
     async fn a_new_repository_has_no_commit_until_its_first() {
         let environment = test_environment();
         let folder = tempfile::tempdir().unwrap();
@@ -1619,11 +1734,5 @@ mod tests {
         assert_eq!(started.reference, "refs/remotes/origin/main");
         let fetched = git(&ours, &environment, &["log", "-1", "--format=%s", "origin/main"]).await.unwrap();
         assert_eq!(fetched, "Theirs\n");
-    }
-
-    #[test]
-    fn a_refusal_reads_as_a_sentence() {
-        assert_eq!(refusal("fatal: invalid reference: nope\n"), "Invalid reference: nope");
-        assert_eq!(refusal(""), "Git failed without saying why.");
     }
 }

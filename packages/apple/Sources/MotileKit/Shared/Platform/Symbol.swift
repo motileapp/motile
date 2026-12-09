@@ -14,6 +14,7 @@ enum Symbol: String {
     case arrowRight = "\u{e049}"
     case arrowRightLeft = "\u{e417}"
     case arrowUp = "\u{e04a}"
+    case arrowUpRight = "\u{e04d}"
     case ban = "\u{e051}"
     case bell = "\u{e059}"
     case blocks = "\u{e4fa}"
@@ -31,6 +32,7 @@ enum Symbol: String {
     case chevronLeft = "\u{e06e}"
     case chevronRight = "\u{e06f}"
     case chevronUp = "\u{e070}"
+    case chevronsUpDown = "\u{e211}"
     /// Claude's, OpenAI's, Antigravity's and GitHub's logos, which Lucide doesn't have. Antigravity's
     /// is in its own colours, which nothing tints; its mark is its "A" in one colour.
     case claude = "claude"
@@ -38,6 +40,11 @@ enum Symbol: String {
     case antigravity = "antigravity"
     case antigravityMark = "antigravityMark"
     case github = "github"
+    /// The cloud providers dictation sends to: Simple Icons' (CC0) ElevenLabs, and Lobe Icons' (MIT,
+    /// LICENSE-lobe-icons) Grok and OpenRouter.
+    case grok = "grok"
+    case openRouter = "openRouter"
+    case elevenLabs = "elevenLabs"
     case circle = "\u{e076}"
     case circleAlert = "\u{e077}"
     case circleArrowDown = "\u{e078}"
@@ -53,11 +60,13 @@ enum Symbol: String {
     case circleX = "\u{e084}"
     case clipboardList = "\u{e086}"
     case clock = "\u{e087}"
+    case cloud = "\u{e088}"
     case cloudDownload = "\u{e089}"
     case cloudUpload = "\u{e091}"
     case code = "\u{e093}"
     case coins = "\u{e097}"
     case command = "\u{e09a}"
+    case container = "\u{e4d5}"
     case copy = "\u{e09e}"
     case cpu = "\u{e0a9}"
     case cornerLeftUp = "\u{e0a4}"
@@ -135,8 +144,13 @@ enum Symbol: String {
     case maximize = "\u{e112}"
     case menu = "\u{e115}"
     case messageCircleQuestionMark = "\u{e568}"
+    case messageSquare = "\u{e117}"
     case messageSquareDashed = "\u{e40b}"
     case messageSquareText = "\u{e575}"
+    /// The Mac mini and the Mac Studio, which Lucide doesn't have, stroked as its icons are.
+    case macMini = "macMini"
+    case macStudio = "macStudio"
+    case mic = "\u{e118}"
     case minimize2 = "\u{e11b}"
     case minus = "\u{e11c}"
     case monitor = "\u{e11d}"
@@ -147,6 +161,7 @@ enum Symbol: String {
     case panelLeft = "\u{e12a}"
     case panelRight = "\u{e431}"
     case paperclip = "\u{e12d}"
+    case pcCase = "\u{e446}"
     case pencil = "\u{e1f9}"
     case pencilLine = "\u{e4f0}"
     case pictureInPicture2 = "\u{e3af}"
@@ -154,6 +169,7 @@ enum Symbol: String {
     case play = "\u{e13c}"
     case plug = "\u{e37f}"
     case plus = "\u{e13d}"
+    case power = "\u{e140}"
     case radioTower = "\u{e404}"
     case redo2 = "\u{e2a0}"
     case refreshCw = "\u{e145}"
@@ -164,6 +180,7 @@ enum Symbol: String {
     case scrollText = "\u{e45f}"
     case scissors = "\u{e14e}"
     case search = "\u{e151}"
+    case searchCheck = "\u{e4aa}"
     case server = "\u{e153}"
     case settings = "\u{e154}"
     case share = "\u{e155}"
@@ -222,6 +239,11 @@ extension PlatformImage {
         guard let url, let fonts = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor] else { return nil }
         return fonts.first
     }()
+
+    /// Lucide's font at `size`, for its icons set in a line of text.
+    static func lucideFont(size: CGFloat) -> CTFont? {
+        symbolFont.map { CTFontCreateWithFontDescriptor($0, size, nil) }
+    }
 
     /// The side of a symbol's square, given as on the Mac and enlarged on iOS.
     static func symbolSide(_ size: IconSize) -> CGFloat {
@@ -325,6 +347,9 @@ extension PlatformImage {
     private static let openSUSELogo = "M10.724 0a12 12 0 0 0-9.448 4.623c1.464.391 2.5.727 2.81.832.005-.19.037-1.893.037-1.893s.004-.04.025-.06c.026-.026.065-.018.065-.018.385.056 8.602 1.274 12.066 3.292.427.25.638.517.902.786.958.99 2.223 5.108 2.359 5.957.005.033-.036.07-.054.083a5.177 5.177 0 0 1-.313.228c-.82.55-2.708 1.872-5.13 1.656-2.176-.193-5.018-1.44-8.445-3.699.336.79.668 1.58 1 2.371.497.258 5.287 2.7 7.651 2.651 1.904-.04 3.941-.968 4.756-1.458 0 0 .179-.108.257-.048.085.066.061.167.041.27-.05.234-.164.66-.242.863l-.065.165c-.093.25-.183.482-.356.625-.48.436-1.246.784-2.446 1.305-1.855.812-4.865 1.328-7.66 1.31-1.001-.022-1.968-.133-2.817-.232-1.743-.197-3.161-.357-4.026.269A12 12 0 0 0 10.724 24a12 12 0 0 0 12-12 12 12 0 0 0-12-12zM13.4 6.963a3.503 3.503 0 0 0-2.521.942 3.498 3.498 0 0 0-1.114 2.449 3.528 3.528 0 0 0 3.39 3.64 3.48 3.48 0 0 0 2.524-.946 3.504 3.504 0 0 0 1.114-2.446 3.527 3.527 0 0 0-3.393-3.64zm-.03 1.035a2.458 2.458 0 0 1 2.368 2.539 2.43 2.43 0 0 1-.774 1.706 2.456 2.456 0 0 1-1.762.659 2.461 2.461 0 0 1-2.364-2.542c.02-.655.3-1.26.777-1.707a2.419 2.419 0 0 1 1.756-.655zm.402 1.23c-.602 0-1.087.325-1.087.727 0 .4.485.725 1.087.725.6 0 1.088-.326 1.088-.725 0-.402-.487-.726-1.088-.726Z"
     private static let alpineLinuxLogo = "M5.998 1.607L0 12l5.998 10.393h12.004L24 12 18.002 1.607H5.998zM9.965 7.12L12.66 9.9l1.598 1.595.002-.002 2.41 2.363c-.2.14-.386.252-.563.344a3.756 3.756 0 01-.496.217 2.702 2.702 0 01-.425.111c-.131.023-.25.034-.358.034-.13 0-.242-.014-.338-.034a1.317 1.317 0 01-.24-.072.95.95 0 01-.2-.113l-1.062-1.092-3.039-3.041-1.1 1.053-3.07 3.072a.974.974 0 01-.2.111 1.274 1.274 0 01-.237.073c-.096.02-.209.033-.338.033-.108 0-.227-.009-.358-.031a2.7 2.7 0 01-.425-.114 3.748 3.748 0 01-.496-.217 5.228 5.228 0 01-.563-.343l6.803-6.727zm4.72.785l4.579 4.598 1.382 1.353a5.24 5.24 0 01-.564.344 3.73 3.73 0 01-.494.217 2.697 2.697 0 01-.426.111c-.13.023-.251.034-.36.034-.129 0-.241-.014-.337-.034a1.285 1.285 0 01-.385-.146c-.033-.02-.05-.036-.053-.04l-1.232-1.218-2.111-2.111-.334.334L12.79 9.8l1.896-1.897zm-5.966 4.12v2.529a2.128 2.128 0 01-.356-.035 2.765 2.765 0 01-.422-.116 3.708 3.708 0 01-.488-.214 5.217 5.217 0 01-.555-.34l1.82-1.825Z"
     private static let nixOSLogo = "M7.352 1.592l-1.364.002L5.32 2.75l1.557 2.713-3.137-.008-1.32 2.34H14.11l-1.353-2.332-3.192-.006-2.214-3.865zm6.175 0l-2.687.025 5.846 10.127 1.341-2.34-1.59-2.765 2.24-3.85-.683-1.182h-1.336l-1.57 2.705-1.56-2.72zm6.887 4.195l-5.846 10.125 2.696-.008 1.601-2.76 4.453.016.682-1.183-.666-1.157-3.13-.008L21.778 8.1l-1.365-2.313zM9.432 8.086l-2.696.008-1.601 2.76-4.453-.016L0 12.02l.666 1.157 3.13.008-1.575 2.71 1.365 2.315L9.432 8.086zM7.33 12.25l-.006.01-.002-.004-1.342 2.34 1.59 2.765-2.24 3.85.684 1.182H7.35l.004-.006h.001l1.567-2.698 1.558 2.72 2.688-.026-.004-.006h.01L7.33 12.25zm2.55 3.93l1.354 2.332 3.192.006 2.215 3.865 1.363-.002.668-1.156-1.557-2.713 3.137.008 1.32-2.34H9.881Z"
+    private static let grokLogo = "M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"
+    private static let openRouterLogo = "M18.654 3.87a5.087 5.087 0 110 10.174L23.7 19.09c.64.641.187 1.737-.72 1.737H8.48a8.479 8.479 0 010-16.958h10.175zM8.479 7.26a5.087 5.087 0 100 10.176 5.087 5.087 0 000-10.175z"
+    private static let elevenLabsLogo = "M4.6035 0v24h4.9317V0zm9.8613 0v24h4.9317V0z"
     private static let linearLogo = "M2.3 14.4 9.6 21.7a10 10 0 0 1-7.3-7.3ZM2 11.4 12.6 22a10 10 0 0 0 2.6-.6L2.6 8.8a10 10 0 0 0-.6 2.6ZM3.3 7 17 20.7a10 10 0 0 0 1.9-1.4L4.7 5.1A10 10 0 0 0 3.3 7ZM5.8 3.8a10 10 0 0 1 14.4 14.4Z"
     private static let ricracLogo = "M10 0a1 1 0 0 1 1 1v22a1 1 0 1 1-2 0V1a1 1 0 0 1 1-1zm4 0a1 1 0 0 1 1 1v22a1 1 0 1 1-2 0V1a1 1 0 0 1 1-1zM5.454 1.941a1 1 0 0 1 1.092 1.676A9.991 9.991 0 0 0 2 12a9.992 9.992 0 0 0 4.546 8.384 1 1 0 0 1-1.092 1.676A11.993 11.993 0 0 1 0 12C0 7.787 2.173 4.08 5.454 1.941zm11.708.292a1 1 0 0 1 1.384-.292A11.992 11.992 0 0 1 24 12c0 4.213-2.173 7.92-5.454 10.06a1.001 1.001 0 0 1-1.092-1.676A9.992 9.992 0 0 0 22 12a9.99 9.99 0 0 0-4.546-8.383 1 1 0 0 1-.292-1.384zM5.435 7.428a1 1 0 0 1 1.64 1.144A5.968 5.968 0 0 0 6 12c0 1.276.398 2.456 1.075 3.428a1 1 0 0 1-1.64 1.144A7.968 7.968 0 0 1 4 12c0-1.698.53-3.276 1.435-4.572zm11.738-.248a1 1 0 0 1 1.392.248A7.968 7.968 0 0 1 20 12c0 1.698-.53 3.276-1.435 4.572a1 1 0 0 1-1.64-1.144A5.967 5.967 0 0 0 18 12a5.968 5.968 0 0 0-1.075-3.428 1 1 0 0 1 .248-1.392z"
 
@@ -336,6 +361,17 @@ extension PlatformImage {
         let scale = side / 24 * share
         var placed = CGAffineTransform(translationX: side / 2, y: side / 2).scaledBy(x: scale, y: -scale).translatedBy(x: -12, y: -12)
         return path.copy(using: &placed) ?? path
+    }
+
+    private static let macMini = "M4 16H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-1M4 16l1.724 3.447a1 1 0 0 0 .894.553h10.764a1 1 0 0 0 .894-.553L20 16M4 16h16M6 10v2m4-2v2m8-1h.01"
+    private static let macStudio = "M4 17H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-1M4 17l1.724 3.447a1 1 0 0 0 .894.553h10.764a1 1 0 0 0 .894-.553L20 17M4 17h16M6 11v2m4-2v2m4 0h2"
+
+    /// An SVG's path in a square of 24 stroked as Lucide's icons are, 2 wide with round ends and
+    /// corners, turned for drawing with y running up.
+    private static func stroked(_ data: String, side: CGFloat) -> CGPath {
+        let outline = SVGPath.path(data).copy(strokingWithWidth: 2, lineCap: .round, lineJoin: .round, miterLimit: 10)
+        var placed = CGAffineTransform(translationX: 0, y: side).scaledBy(x: side / 24, y: -side / 24)
+        return outline.copy(using: &placed) ?? outline
     }
 
     /// A rounded frame with Lucide's stroke, filled from its bottom with `parts` of three blocks cut
@@ -364,6 +400,9 @@ extension PlatformImage {
         case .openAI: logo(openAILogo, side: side, share: 22 / 24)
         case .antigravityMark: logo(AntigravityLogo.outlineData, side: side, share: 22 / 24)
         case .github: logo(githubLogo, side: side, share: 20 / 24)
+        case .grok: logo(grokLogo, side: side, share: 22 / 24)
+        case .openRouter: logo(openRouterLogo, side: side, share: 20 / 24)
+        case .elevenLabs: logo(elevenLabsLogo, side: side, share: 16 / 24)
         case .linear: logo(linearLogo, side: side, share: 0.88)
         case .macOS: logo(appleLogo, side: side, share: 20 / 24)
         case .linux: logo(tuxLogo, side: side, share: 20 / 24)
@@ -379,6 +418,8 @@ extension PlatformImage {
         case .alpineLinux: logo(alpineLinuxLogo, side: side, share: 20 / 24)
         case .nixOS: logo(nixOSLogo, side: side, share: 20 / 24)
         case .ricrac: logo(ricracLogo, side: side, share: 20 / 24)
+        case .macMini: stroked(macMini, side: side)
+        case .macStudio: stroked(macStudio, side: side)
         case .effortLow: level(1, side: side)
         case .effortMedium: level(2, side: side)
         case .effortHigh: level(3, side: side)

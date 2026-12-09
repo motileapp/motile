@@ -72,6 +72,8 @@ struct SettingsSheet: View {
                 AgentGatewaySettings()
             } else if section == .mcpGateway {
                 McpGatewaySettings()
+            } else if section == .voice {
+                VoiceSettingsPage()
             } else {
                 SettingsPage(section: section)
             }

@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.motile.BuildConfig
+import app.motile.composer.SkillChip
 import app.motile.notifications.AlertNotifications
 import app.motile.notifications.KeptWork
 import app.motile.notifications.Pushes
@@ -17,12 +18,17 @@ import app.motile.panel.PanelTab
 import app.motile.panel.PanelTarget
 import app.motile.panel.RightPanel
 import app.motile.platform.Platform
+import app.motile.platform.Symbol
 import app.motile.transcript.RowModel
 import app.motile.transcript.openui.ExpandedPage
+import app.motile.ui.menuSymbol
 import java.io.File
 import java.util.TimeZone
 import java.util.UUID
 import kotlin.concurrent.thread
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
+import kotlinx.serialization.json.JsonElement
 
 sealed interface Selection {
     val id: String
@@ -433,6 +439,7 @@ class AppStore(private val context: Context) {
     var selection: Selection
         get() = selectionState
         private set(value) {
+            if (value != selectionState) dictation.left(ComposerScope.Main)
             selectionState = value
             Preferences.set("selection", value.id)
             showSelectedThread()
@@ -556,14 +563,14 @@ class AppStore(private val context: Context) {
     /** The servers' screens the views show. */
     val screen = ScreenModel()
     val terminals = TerminalModel()
+    val dictation = DictationModel()
     /** The pages behind and ahead of this one, for Go Back and Go Forward. */
     val history = PageHistory()
     val linear = Linear()
     val ricrac = Ricrac()
     val gateway = Gateway()
-    var integrations by mutableStateOf(Integration.kept())
-        private set
     val core = CoreBridge()
+    val preferences = AccountPreferences(core) { alert(it) }
     val transcript = TranscriptModel()
     val find = FindState()
     /** Asks the sidebar's search field to take the keys with what it has selected. */
@@ -601,6 +608,7 @@ class AppStore(private val context: Context) {
         rightPanel.store = this
         screen.store = this
         terminals.store = this
+        dictation.store = this
         sideChats.store = this
         linear.store = this
         ricrac.store = this
@@ -610,6 +618,14 @@ class AppStore(private val context: Context) {
             showServerUpdates(asked)
         }
         AppUpdater.shared = updater
+        SkillChip.threadIcon = ::threadIcon
+    }
+
+    /** The icon of a thread's chip: its project's, or a thread's for one the client doesn't know. */
+    private fun threadIcon(id: String): SkillChip.ThreadIcon {
+        val thread = anyThread(id) ?: return SkillChip.ThreadIcon(Symbol.MessageSquare)
+        val project = project(thread.projectID)
+        return SkillChip.ThreadIcon(project.menuSymbol, project?.iconPath)
     }
 
     // Starting
@@ -635,15 +651,18 @@ class AppStore(private val context: Context) {
             // A phone has less room for the images and videos it keeps than a Mac.
             put("media_limit", 500_000_000)
         }
-        if (!core.start(context, jsonOf(config) as JSON)) {
+        if (core.start(context, jsonOf(config) as JSON)) {
+            preferences.seed()
+        } else {
             errorMessage = "Motile couldn't start. Its data folder may not be writable."
         }
         Pushes.keepDataDir(dataDir)
         asksForNotifications = environment["MOTILE_DEMO_SIGN_IN"] == null
         AlertNotifications.createChannels(context)
         registerForPushes()
-        if (!showsTurnChanges) core.send("hide_changes", json("hidden" to true))
         environment["MOTILE_RELEASES_URL"]?.let { updater.releases = it }
+        dictation.standIn(environment["MOTILE_DICTATION_INPUT"])
+        dictation.readGoogleStatus()
         if (environment["MOTILE_DEMO"] != "1") updater.start()
         lifecycle.start(context, this)
         screen.start()
@@ -705,6 +724,10 @@ class AppStore(private val context: Context) {
                 val servers = event.objects("servers").map { Server(it) }
                 return { apply(servers) }
             }
+            "preferences" -> {
+                val values = event.obj("preferences") ?: EmptyJSON
+                return { applyPreferences(values) }
+            }
             "backup" -> {
                 val backup = Backup(event.obj("backup") ?: EmptyJSON)
                 return { this.backup = backup }
@@ -749,6 +772,35 @@ class AppStore(private val context: Context) {
             "terminal" -> {
                 val terminal = TerminalEvent.of(event.obj("terminal") ?: EmptyJSON)
                 return { terminals.received(terminal) }
+            }
+            "voice_settings" -> {
+                val settings = VoiceSettings.of(event)
+                return { dictation.received(settings) }
+            }
+            "voice_models" -> {
+                val models = VoiceModels.of(event)
+                return { dictation.received(models) }
+            }
+            "voice_providers" -> {
+                val providers = event.objects("providers").map(VoiceProvider::of)
+                val server = event.string("server")
+                return { dictation.received(providers, server) }
+            }
+            "voice_project_words" -> {
+                val words = event.objects("words").map(VoiceWord::of)
+                val server = event.string("server")
+                val project = event.string("project")
+                return { dictation.received(words, server, project) }
+            }
+            "voice_phase" -> {
+                val session = event["session"]?.toString() ?: return null
+                if (event.string("phase") != "cleaning_up") return null
+                return { dictation.receivedCleaning(session) }
+            }
+            "voice_text" -> {
+                val session = event["session"]?.toString() ?: return null
+                val text = event.string("text")
+                return { dictation.received(text, session) }
             }
             "stats_placeholders" -> {
                 val placeholders = ServerStats.Placeholders(event)
@@ -1081,7 +1133,6 @@ class AppStore(private val context: Context) {
         setThread(null, id)
         rightPanel.forget(id)
         rightPanel.dropSideChat(id)
-        sideChats.forget(id)
         lastAgents.remove(id)
         if (selection == Selection.Thread(id)) openEmptyDraft()
     }
@@ -1115,23 +1166,32 @@ class AppStore(private val context: Context) {
     // Lookups
 
     /** Whether working threads have a shelf of their own, or stay among the active ones. */
-    var workingShelf by mutableStateOf(Preferences.workingShelf)
-        private set
+    val workingShelf: Boolean get() = preferences.bool(AccountPreferences.WORKING_SHELF, true)
 
     fun changeWorkingShelf(on: Boolean) {
-        Preferences.workingShelf = on
-        workingShelf = on
+        preferences.set(AccountPreferences.WORKING_SHELF, on)
         replaceThreads(everyThread)
     }
 
-    /** Whether a finished turn ends with the files it changed. */
-    var showsTurnChanges by mutableStateOf(Preferences.showsTurnChanges)
-        private set
+    /** Whether a finished turn ends with the files it changed, which the core follows. */
+    val showsTurnChanges: Boolean get() = preferences.bool(AccountPreferences.TURN_CHANGES, true)
 
-    fun changeShowsTurnChanges(on: Boolean) {
-        Preferences.showsTurnChanges = on
-        showsTurnChanges = on
-        core.send("hide_changes", json("hidden" to !on))
+    fun changeShowsTurnChanges(on: Boolean) = preferences.set(AccountPreferences.TURN_CHANGES, on)
+
+    /** Whether a message sent while the agent works steers the turn that runs instead of waiting for it. */
+    val steers: Boolean get() = preferences.bool(AccountPreferences.STEERS, true)
+
+    fun changeSteers(on: Boolean) = preferences.set(AccountPreferences.STEERS, on)
+
+    /** Whether a new thread starts on the account of its agent that has used the least of its limits, rather than the one last chosen. */
+    val managesNewThreads: Boolean get() = preferences.bool(AccountPreferences.MANAGES_NEW_THREADS, false)
+
+    fun changeManagesNewThreads(on: Boolean) = preferences.set(AccountPreferences.MANAGES_NEW_THREADS, on)
+
+    private fun applyPreferences(values: Map<String, JsonElement>) {
+        val shelf = workingShelf
+        preferences.received(values)
+        if (workingShelf != shelf) replaceThreads(everyThread)
     }
 
     /** The thread in the part of the sidebar it is listed in here: a working one among the active ones while working threads have no shelf. */
@@ -1143,8 +1203,8 @@ class AppStore(private val context: Context) {
     /** The lists leave out the threads agents started, which their parents show. */
     private fun replaceThreads(all: Map<String, ThreadInfo>) {
         val new = all.mapValues { shelved(it.value) }
-        threads = new.filterValues { it.parentID == null }
-        startedThreads = new.filterValues { it.parentID != null }
+        threads = new.filterValues { it.inSidebar }
+        startedThreads = new.filterValues { !it.inSidebar }
         val listed = threads.values.sortedWith(ThreadInfo.order)
         activeThreads = listed.filter { it.section == ThreadSection.Active }
         workingThreads = listed.filter { it.section == ThreadSection.Working }
@@ -1157,19 +1217,16 @@ class AppStore(private val context: Context) {
     private fun setThread(given: ThreadInfo?, id: String) {
         if (id in deletions) return keepDeleted(id, given)
         val thread = given?.let(::shelved)
-        val before = anyThread(id)
-        if ((thread ?: before)?.parentID != null) {
-            startedThreads = if (thread == null) startedThreads - id else startedThreads + (id to thread)
-            return showSelectedThread()
+        val before = threads[id]
+        if (thread != null && !thread.inSidebar) {
+            startedThreads = startedThreads + (id to thread)
+            if (before != null) threads = threads - id
+        } else {
+            threads = if (thread == null) threads - id else threads + (id to thread)
+            if (id in startedThreads) startedThreads = startedThreads - id
         }
-        threads = if (thread == null) threads - id else threads + (id to thread)
         showSelectedThread()
-        if (before != null && thread != null && before.section == thread.section && before.listedAt == thread.listedAt) {
-            changeList(thread.section) { list -> list.indexOfListed(before)?.let { list[it] = thread } }
-            return
-        }
-        if (before != null) changeList(before.section) { list -> list.indexOfListed(before)?.let { list.removeAt(it) } }
-        if (thread != null) changeList(thread.section) { list -> list.add(list.place(thread), thread) }
+        relist(before, thread, ::changeList)
     }
 
     private fun changeList(section: ThreadSection, change: (MutableList<ThreadInfo>) -> Unit) {
@@ -1284,7 +1341,7 @@ class AppStore(private val context: Context) {
     fun preferredCopy(key: String): Project? {
         val copies = copies(key)
         composerProject?.let { here -> copies.firstOrNull { it.id == here.id }?.let { return it } }
-        val picked = Preferences.string("new.server-$key")
+        val picked = preferences.string(AccountPreferences.newServer(key))
         val connected = copies.filter { server(it.serverID)?.state == Server.State.Connected }
         return connected.firstOrNull { it.serverID == picked } ?: connected.firstOrNull() ?: copies.firstOrNull { it.serverID == picked } ?: copies.firstOrNull()
     }
@@ -1729,7 +1786,7 @@ class AppStore(private val context: Context) {
 
     /** A draft that starts with what the last one was set to. */
     private fun addDraft(): ThreadDraft {
-        val draft = applyLastSettings(ThreadDraft(projectID = Preferences.string("new.project")))
+        val draft = applyLastSettings(ThreadDraft(projectID = preferences.string(AccountPreferences.NEW_PROJECT)))
         threadDrafts = threadDrafts + draft
         saveThreadDrafts()
         return draft
@@ -1737,7 +1794,11 @@ class AppStore(private val context: Context) {
 
     /** The model, account and effort are the server's, so each server keeps what was last chosen on it. A draft whose server isn't known yet keeps what it had. */
     private fun applyLastSettings(draft: ThreadDraft): ThreadDraft {
-        val reset = draft.copy(access = Access.of(Preferences.string("new.access")) ?: Access.Full, worktree = Preferences.bool("new.worktree"), base = null)
+        val reset = draft.copy(
+            access = Access.of(preferences.string(AccountPreferences.NEW_ACCESS)) ?: Access.Full,
+            worktree = preferences.bool(AccountPreferences.NEW_WORKTREE, false),
+            base = null,
+        )
         val server = serverOf(reset)
         if (server == null) {
             draftAwaitingServer = reset.id
@@ -1745,29 +1806,34 @@ class AppStore(private val context: Context) {
         }
         if (draftAwaitingServer == reset.id) draftAwaitingServer = null
         val last = reset.copy(
-            model = Preferences.string("new.model-${server.id}"),
-            agentAccount = Preferences.string("new.agentAccount-${server.id}"),
-            effort = Preferences.string("new.effort-${server.id}"),
+            model = preferences.string(AccountPreferences.newModel(server.id)),
+            agentAccount = preferences.string(AccountPreferences.newAgentAccount(server.id)),
+            effort = preferences.string(AccountPreferences.newEffort(server.id)),
         )
-        if (!Preferences.managesNewThreads) return last
-        val (account, model) = server.roomier(than = last.agentAccount, model = last.model) ?: return last
-        val keepsContext = server.models.firstOrNull { it.id == model }?.named(last.model) ?: false
-        return last.copy(agentAccount = account, model = if (keepsContext) last.model else model)
+        return movedToRoomierAccount(last, server)
+    }
+
+    /** The draft on the account of its agent that has used the least of its limits and runs its model, where the settings say so. */
+    private fun movedToRoomierAccount(draft: ThreadDraft, server: Server): ThreadDraft {
+        if (!managesNewThreads) return draft
+        val (account, model) = server.roomier(than = draft.agentAccount, model = draft.model) ?: return draft
+        val keepsContext = server.models.firstOrNull { it.id == model }?.named(draft.model) ?: false
+        return draft.copy(agentAccount = account, model = if (keepsContext) draft.model else model)
     }
 
     /** Has the next draft start with what was just chosen, and only that. */
     private fun rememberChoices(draft: ThreadDraft, before: ThreadDraft) {
         val project = project(draft.projectID)
         if (draft.projectID != before.projectID && project != null) {
-            Preferences.set("new.project", project.id)
-            Preferences.set("new.server-${project.key}", project.serverID)
+            preferences.set(AccountPreferences.NEW_PROJECT, project.id)
+            preferences.set(AccountPreferences.newServer(project.key), project.serverID)
         }
-        if (draft.worktree != before.worktree) Preferences.set("new.worktree", draft.worktree == true)
-        if (draft.access != before.access) Preferences.set("new.access", draft.access.raw)
+        if (draft.worktree != before.worktree) preferences.set(AccountPreferences.NEW_WORKTREE, draft.worktree == true)
+        if (draft.access != before.access) preferences.set(AccountPreferences.NEW_ACCESS, draft.access.raw)
         val server = serverOf(draft) ?: return
-        if (draft.model != before.model) Preferences.set("new.model-${server.id}", draft.model)
-        if (draft.agentAccount != before.agentAccount) Preferences.set("new.agentAccount-${server.id}", draft.agentAccount)
-        if (draft.effort != before.effort) Preferences.set("new.effort-${server.id}", draft.effort)
+        if (draft.model != before.model) preferences.set(AccountPreferences.newModel(server.id), draft.model)
+        if (draft.agentAccount != before.agentAccount) preferences.set(AccountPreferences.newAgentAccount(server.id), draft.agentAccount)
+        if (draft.effort != before.effort) preferences.set(AccountPreferences.newEffort(server.id), draft.effort)
     }
 
     /** A draft with nothing in it: the one that is already there, or a new one. */
@@ -1831,15 +1897,28 @@ class AppStore(private val context: Context) {
         saveThreadDrafts()
     }
 
-    /** Puts the open draft in a project. On another server, it starts with that server's last choices. */
+    /** Puts the open draft in a project. On another server, it keeps its model when that server runs it too, and starts with that server's last choices when it doesn't. */
     private fun moveDraft(projectID: String?) {
-        val from = selectedDraft?.let(::serverOf)?.id
+        val from = selectedDraft?.let(::serverOf)
         updateDraft { it.copy(projectID = projectID, base = null) }
         val index = threadDrafts.indexOfFirst { selection == Selection.Draft(it.id) }
-        if (index < 0 || serverOf(threadDrafts[index])?.id == from) return
-        threadDrafts = threadDrafts.toMutableList().also { it[index] = applyLastSettings(it[index]) }
+        if (index < 0 || serverOf(threadDrafts[index])?.id == from?.id) return
+        val moved = keptChoices(threadDrafts[index], from) ?: applyLastSettings(threadDrafts[index])
+        threadDrafts = threadDrafts.toMutableList().also { it[index] = moved }
         saveThreadDrafts()
         refreshComposerModels()
+    }
+
+    /** The draft that moved from [old] to another server that runs its model, with its model, account and effort kept, which that server's next draft starts with. */
+    private fun keptChoices(draft: ThreadDraft, old: Server?): ThreadDraft? {
+        if (old == null || draftAwaitingServer == draft.id) return null
+        val server = serverOf(draft) ?: return null
+        val remembered = preferences.string(AccountPreferences.newAgentAccount(server.id))
+        val (model, account) = server.keeps(draft.model, draft.agentAccount, old, remembered) ?: return null
+        preferences.set(AccountPreferences.newModel(server.id), model)
+        preferences.set(AccountPreferences.newAgentAccount(server.id), account)
+        preferences.set(AccountPreferences.newEffort(server.id), draft.effort)
+        return movedToRoomierAccount(draft.copy(model = model, agentAccount = account), server)
     }
 
     /** Has the open draft's server ask its agents what models they run, so that its menus offer what the thread would start with. */
@@ -2044,6 +2123,11 @@ class AppStore(private val context: Context) {
         core.send("update_server", json("server_id" to server.id, "when" to RestartWhen.Now.raw)) { alert(it) }
     }
 
+    /** Shows the server with `icon` on every device of the account; its machine's goes back to following what the machine says. */
+    fun setServerIcon(icon: ServerIcon, server: Server) {
+        core.send("set_server_icon", mapOf("server_id" to server.id, "icon" to icon.raw)) { alert(it) }
+    }
+
     fun setSometimesOff(sometimesOff: Boolean, server: Server) {
         core.send("set_sometimes_off", mapOf("server_id" to server.id, "sometimes_off" to sometimesOff)) { alert(it) }
     }
@@ -2149,6 +2233,13 @@ class AppStore(private val context: Context) {
         core.send("set_relay", mapOf("url" to url)) { done(it.coreError?.message) }
     }
 
+    /** Puts the server at `index` among the others: shown at once, then kept by the core. */
+    fun moveServer(server: Server, index: Int) {
+        val moved = servers.moving(index) { it.id == server.id } ?: return
+        servers = moved
+        core.send("set_server_order", mapOf("servers" to moved.map { it.id })) { alert(it) }
+    }
+
     fun removeServer(server: Server) {
         core.send("remove_server", json("server_id" to server.id)) { alert(it) }
     }
@@ -2223,6 +2314,13 @@ class AppStore(private val context: Context) {
         }
     }
 
+    /** Where the image is on this device, fetched from the project's server the first time. */
+    suspend fun file(image: ProjectImage, project: Project): String? = suspendCoroutine { done ->
+        core.send("project_image", json("server_id" to project.serverID, "project_id" to project.id, "path" to image.inside)) { result ->
+            done.resume(result.getOrNull()?.string("file")?.takeIf { it.isNotEmpty() })
+        }
+    }
+
     fun readGitHub(serverID: String) {
         core.send("request", mapOf("server_id" to serverID, "request" to mapOf("type" to "github_status"))) { result ->
             result.getOrNull()?.let { heardGitHub(it, serverID) }
@@ -2235,12 +2333,9 @@ class AppStore(private val context: Context) {
         Preferences.set("github-$serverID", state.raw)
     }
 
-    fun isOn(integration: Integration): Boolean = integration in integrations
+    fun isOn(integration: Integration): Boolean = preferences.bool(integration.preferencesKey, integration.onByDefault)
 
-    fun setIntegration(integration: Integration, on: Boolean) {
-        integrations = if (on) integrations + integration else integrations - integration
-        Preferences.set(integration.preferencesKey, on)
-    }
+    fun setIntegration(integration: Integration, on: Boolean) = preferences.set(integration.preferencesKey, on)
 
     /** Why Linear can't be shown here, when it can't. */
     val linearUnavailable: String?
@@ -2316,10 +2411,11 @@ class AppStore(private val context: Context) {
         })
     }
 
-    /** Clones the repository while the toast says so, and opens a thread in it once it is there. Someone who has gone elsewhere meanwhile is offered the thread instead. */
+    /** Clones the repository while the toast over the thread says so, and opens a thread in it once it is there. Someone who has gone elsewhere meanwhile is offered the thread instead. */
     fun clone(repo: String, serverID: String) {
         val into = server(serverID)?.let { " on ${it.shortName}" } ?: ""
         show(Toast(title = "Cloning $repo", description = "Into ~/projects$into", pending = true))
+        threadsShown += 1
         val from = selection
         add(mapOf("type" to "clone_repo", "repo" to repo), serverID, arrived = { project ->
             if (selection != from) return@add show(Toast(title = "Cloned $repo", description = project.path, projectID = project.id))
@@ -2607,6 +2703,9 @@ class AppStore(private val context: Context) {
         }
     }
 
+    /** A quiet line that goes away by itself, as dictation's note that its cleanup didn't run. */
+    fun notice(text: String) = show(Toast(title = text))
+
     /** What worked goes away by itself; what failed or is still under way stays until it is closed or replaced. */
     private fun show(toast: Toast, lastingMillis: Long = 10_000) {
         this.toast = toast
@@ -2677,9 +2776,16 @@ class AppStore(private val context: Context) {
         core.send("limits", command, read = { LimitsReport(it) }, reply = reply)
     }
 
-    /** Picks the model that writes titles, commit messages and pull requests on the server. Without one, the lightest model of the thread's agent writes. */
-    fun setTextModel(model: String?, server: Server) {
-        core.send("set_text_model", buildMap { put("server_id", server.id); model?.let { put("model", it) } }) { alert(it) }
+    /** Picks the model and effort a writer of the server runs; without either, the server picks. An effort the new model doesn't take goes back to automatic. */
+    fun setWriter(purpose: WriterPurpose, model: String?, effort: String?, server: Server) {
+        val takes = server.models.firstOrNull { it.id == model }?.writerEfforts?.contains(effort) ?: false
+        val command = buildMap<String, Any?> {
+            put("server_id", server.id)
+            put("purpose", purpose.raw)
+            model?.let { put("model", it) }
+            if (effort != null && takes) put("effort", effort)
+        }
+        core.send("set_writer", command) { alert(it) }
     }
 
     /** Says how the server's writer names branches. Without instructions the server goes back to its own. */
@@ -2901,6 +3007,38 @@ class AppStore(private val context: Context) {
             return
         }
         reveal(link.threadID)
+        anyThread(link.threadID)?.let { thread -> thread.dialogs.firstOrNull()?.let { openScreen(it, thread) } }
+    }
+
+    /** Opens the thread's server's screen in the panel, zoomed in on the dialog. */
+    fun openScreen(dialog: ScreenDialog, thread: ThreadInfo) {
+        screen.focus[thread.serverID] = ScreenFocus(dialog.area)
+        rightPanel.open(PanelTab.Screen)
+    }
+
+    /** Opens the thread's server's screen, on the dialog that is open there if there is one. */
+    fun openScreen(threadID: String) {
+        val thread = anyThread(threadID)
+        val dialog = thread?.dialogs?.firstOrNull() ?: return rightPanel.open(PanelTab.Screen)
+        openScreen(dialog, thread)
+    }
+
+    /** The dialogs open on the screen aren't the thread's: it stops showing and waiting on them. */
+    fun dismissDialogs(thread: ThreadInfo) {
+        for (dialog in thread.dialogs) {
+            val shown = anyThread(thread.id) ?: return
+            update(shown, mapOf("dismissed_dialog" to dialog.id)) { it.copy(dialogs = it.dialogs.filter { open -> open.id != dialog.id }) }
+        }
+    }
+
+    /** Opens the thread a message's link names: a side chat beside its thread, any other thread in the open one's place. */
+    fun openLinkedThread(url: String) {
+        val link = ThreadLink.of(url) ?: return
+        val thread = anyThread(link.threadID) ?: return run { errorMessage = "That thread isn't on any of your servers." }
+        closeRoute()
+        if (thread.sideChatOf != null) return openSideChat(thread.id)
+        reveal(thread.id)
+        if (Platform.panelCoversThread) rightPanel.isOpen = false
     }
 
     /** Whether the client is in front with the thread on screen, where a notification of it would only repeat it. */
@@ -3024,7 +3162,7 @@ class AppStore(private val context: Context) {
         val text = draft(scope).trim()
         val attached = attachments(scope)
         val starts = anyThread(key) == null
-        val steers = !starts && (Preferences.optionalBool(STEERS_KEY) ?: STEERS_BY_DEFAULT) != alternate
+        val steers = !starts && this.steers != alternate
         val command = buildMap<String, Any?> {
             put("server_id", settings.serverID)
             put("thread_id", key)
@@ -3062,13 +3200,11 @@ class AppStore(private val context: Context) {
         val existing = selectedThread
         if (existing != null && canHaveSideChats(existing) && SideChats.asks(text)) return startSideChat(text, attached, existing)
         val command = mutableMapOf<String, Any?>("text" to text, "attachments" to attached.mapNotNull { it.path })
-        val steers = existing != null && (Preferences.optionalBool(STEERS_KEY) ?: STEERS_BY_DEFAULT) != alternate
-        val pointedAt = existing?.let { sideChats.take(it.id) } ?: emptyList()
+        val steers = existing != null && this.steers != alternate
         if (existing != null) {
             command["server_id"] = existing.serverID
             command["thread_id"] = existing.id
             command["now"] = steers
-            command["side_chats"] = pointedAt
         } else {
             val draft = selectedDraft
             val project = project(draft?.projectID)
@@ -3121,7 +3257,6 @@ class AppStore(private val context: Context) {
             // The message goes back to where it was written, wherever the client is now.
             setText(text, key)
             attachmentsByKey = if (attached.isEmpty()) attachmentsByKey - key else attachmentsByKey + (key to attached)
-            sideChats.putBack(pointedAt, key)
             if (draftKey != key) return@send
             transcript.setPending(null)
             transcriptIsEmpty = transcript.isEmpty
@@ -3380,7 +3515,7 @@ class AppStore(private val context: Context) {
 
     /** Hides the thread at once, and deletes it on its server once the offer to undo it goes. */
     fun delete(thread: ThreadInfo) {
-        if (onRemovedServer(thread) || thread.id in deletions) return
+        if (thread.id in deletions) return
         endUndo()
         val wasOpen = selection == Selection.Thread(thread.id)
         leave(listOf(thread))
@@ -3394,13 +3529,19 @@ class AppStore(private val context: Context) {
     private fun sendDeletions() {
         val offered = offeredDeletions
         for ((id, serverID) in deletions) {
-            if (id in offered || id in sendingDeletions || server(serverID)?.state != Server.State.Connected) continue
+            if (id in offered || id in sendingDeletions || !deletesNow(serverID)) continue
             sendingDeletions += id
             request(serverID, mapOf("type" to "delete", "thread_id" to id), done = { sendingDeletions -= id }, failed = {
                 sendingDeletions -= id
                 restoreDeleted(id)
             })
         }
+    }
+
+    /** Whether a deletion on the server can go now: it is connected, or for a removed server's thread, one that keeps a copy of it may be. */
+    private fun deletesNow(serverID: String): Boolean {
+        if (isRemoved(serverID)) return servers.any { it.state == Server.State.Connected }
+        return server(serverID)?.state == Server.State.Connected
     }
 
     private val offeredDeletions: List<String>
@@ -3871,13 +4012,9 @@ class AppStore(private val context: Context) {
     }
 
     companion object {
-        /** Whether a message sent while the agent works steers the turn that runs instead of waiting for it. */
-        const val STEERS_KEY = "send.steers"
         private const val PUSH_REGISTERED_KEY = "push.registered"
         /** How long the offer to undo lasts, in milliseconds. */
         private const val UNDO_FOR = 10_000L
-        /** It steers until the setting says otherwise. */
-        const val STEERS_BY_DEFAULT = true
         const val NO_FOLDER_YET = "A thread without a project gets its folder once you send its first message."
 
         fun preview(text: String, attachments: Int): String? {
@@ -3887,4 +4024,14 @@ class AppStore(private val context: Context) {
             return if (attachments == 1) "1 attachment" else "$attachments attachments"
         }
     }
+}
+
+/** The list with the item `matches` picks put at `index` among the others, kept within the list; null when none matches. */
+internal fun <T> List<T>.moving(index: Int, matches: (T) -> Boolean): List<T>? {
+    val from = indexOfFirst(matches)
+    if (from < 0) return null
+    val moved = toMutableList()
+    val item = moved.removeAt(from)
+    moved.add(index.coerceIn(0, moved.size), item)
+    return moved
 }

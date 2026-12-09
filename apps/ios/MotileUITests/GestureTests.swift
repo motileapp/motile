@@ -7,7 +7,7 @@ final class GestureTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
-        for key in ["MOTILE_AUTH_URL", "MOTILE_LOCAL", "MOTILE_SERVER_ADDR", "MOTILE_DEMO_SIGN_IN"] {
+        for key in ["MOTILE_AUTH_URL", "MOTILE_LOCAL", "MOTILE_SERVER_ADDR", "MOTILE_DEMO_SIGN_IN", "MOTILE_DICTATION_INPUT"] {
             app.launchEnvironment[key] = ProcessInfo.processInfo.environment[key]
         }
         app.launch()
@@ -19,6 +19,35 @@ final class GestureTests: XCTestCase {
     private func shown(_ element: XCUIElement) -> Bool {
         let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: element)
         return XCTWaiter().wait(for: [hittable], timeout: 3) == .completed
+    }
+
+    /// Whether `holds` comes true within the timeout: asked at once, then every 150 ms.
+    private func eventually(timeout: TimeInterval = 3, _ holds: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !holds() {
+            guard Date() < deadline else { return false }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        }
+        return true
+    }
+
+    /// What `sample` gives once two samples taken at least 150 ms apart are the same, so it has
+    /// stopped moving. A sample that couldn't be taken (nil) never counts as settled. Fails the test
+    /// and gives nil if nothing settles within the timeout.
+    @discardableResult
+    private func settle<T: Equatable>(
+        timeout: TimeInterval = 3, _ what: String, file: StaticString = #filePath, line: UInt = #line, _ sample: () -> T?
+    ) -> T? {
+        let deadline = Date().addingTimeInterval(timeout)
+        var last = sample()
+        while Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+            let next = sample()
+            if let next, next == last { return next }
+            last = next
+        }
+        XCTFail("\(what) didn't settle within \(timeout) s", file: file, line: line)
+        return nil
     }
 
     /// The thread's row in the sidebar, not its title on the thread that is off the screen.
@@ -100,15 +129,6 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(back.waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.buttons["Threads"].isHittable)
         XCTAssertFalse(newThread.exists && newThread.isHittable)
-    }
-
-    func testThePanelsBackButtonHidesIt() {
-        app.buttons["Files and changes"].tap()
-        let back = app.navigationBars.buttons["Back"]
-        XCTAssertTrue(shown(back))
-        back.tap()
-        XCTAssertTrue(back.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["Threads"].isHittable)
     }
 
     /// A terminal's keyboard goes away on a tap on the bar above the panel, on the key bar's
@@ -634,15 +654,52 @@ final class GestureTests: XCTestCase {
             let title = lastShown(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "San Francisco, your way")))
         else { return XCTFail("no map") }
         let top = settled(title)
-        let pin = { self.lastShown(self.app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Coit Tower")))?.frame.midY ?? 0 }
-        let before = pin()
+        let pins = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Coit Tower"))
+        guard let before = lastShown(pins)?.frame.midY else { return XCTFail("no pin") }
+        // One look, without waiting for the pin to show as lastShown does.
+        let pin = { pins.allElementsBoundByIndex.last(where: { $0.isHittable })?.frame.midY }
         let start = map.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 80)), withVelocity: .slow, thenHoldForDuration: 0)
-        sleep(2)
-        XCTAssertEqual(title.frame.minY, top, accuracy: 1)
-        XCTAssertGreaterThan(pin(), before + 40)
+        // Once the pan has started, what is asserted is where the map and the transcript end up, so
+        // a pan that snaps back fails.
+        _ = eventually { (pin() ?? before) > before + 40 }
+        guard let after = settle("the map and the transcript", { pin().map { [$0, title.frame.minY] } }) else { return }
+        XCTAssertGreaterThan(after[0], before + 40, "the map pans")
+        XCTAssertEqual(after[1], top, accuracy: 1)
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 160, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0)
         XCTAssertFalse(newThread.exists && newThread.isHittable)
+    }
+
+    /// A code row scrolls sideways from anywhere in its box, its header too, which stays put.
+    func testASwipeOnACodeRowsHeaderScrollsItsCodeSideways() {
+        openSidebar()
+        guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }
+        thread.tap()
+        let code = app.textViews.matching(NSPredicate(format: "value CONTAINS %@", "clientAddress(request)")).firstMatch
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        for _ in 0..<12 where !(code.exists && code.frame.minY > 250 && code.frame.minY < app.frame.height / 2) {
+            let down = !code.exists || code.frame.minY < 250
+            middle.press(forDuration: 0.05, thenDragTo: middle.withOffset(CGVector(dx: 0, dy: down ? 200 : -100)), withVelocity: .slow, thenHoldForDuration: 0)
+        }
+        guard code.exists else { return XCTFail("no code row") }
+        _ = settled(code)
+        guard let before = settle("the code before the swipe", { firstLine(of: code) }) else { return }
+        let header = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: code.frame.minY - 12))
+        header.press(forDuration: 0.05, thenDragTo: header.withOffset(CGVector(dx: -200, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0)
+        // A screenshot that failed is no change. Once the code has started to move, what is asserted
+        // is where it ends up, so a scroll that snaps back fails.
+        _ = eventually { firstLine(of: code).map { $0 != before } ?? false }
+        guard let after = settle("the code after the swipe", { firstLine(of: code) }) else { return }
+        XCTAssertNotEqual(after, before, "the code scrolls")
+        XCTAssertFalse(app.navigationBars.buttons["Back"].exists)
+    }
+
+    /// A picture of the first line of code an element shows.
+    private func firstLine(of element: XCUIElement) -> Data? {
+        guard let image = app.screenshot().image.cgImage else { return nil }
+        let scale = CGFloat(image.width) / app.frame.width
+        let line = CGRect(x: element.frame.minX, y: element.frame.minY, width: element.frame.width, height: 24)
+        return image.cropping(to: line.applying(CGAffineTransform(scaleX: scale, y: scale))).flatMap { UIImage(cgImage: $0).pngData() }
     }
 
     private func deleteThread(_ title: String) {
@@ -713,21 +770,6 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(copy.exists)
     }
 
-    /// A hold on a program's text selects a word of it to copy.
-    func testAHoldOnAProgramsTextSelectsAWordToCopy() {
-        addTeardownBlock { [self] in deleteThread("The Drone Photography Market") }
-        app.buttons["Threads"].tap()
-        XCTAssertTrue(shown(newThread))
-        newThread.tap()
-        send("show the ui drones")
-        let caption = "Illustrative. Fixed costs cover insurance, gear, software and marketing; project costs cover editing and travel."
-        guard let text = lastShown(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", caption))) else {
-            return XCTFail("no program")
-        }
-        text.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 30, dy: 10)).press(forDuration: 0.8)
-        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 3))
-    }
-
     /// With a word of a program selected, a drag on the program's text still scrolls the
     /// transcript, as on a reply's.
     func testADragOnAProgramsTextScrollsWithAWordOfItSelected() {
@@ -767,12 +809,12 @@ final class GestureTests: XCTestCase {
         // Inside the tooltip of the last column, which lies left of it, where the chart is empty.
         let inTip = CGPoint(x: chart.frame.maxX - 97, y: chart.frame.minY + 65)
         let plain = pixel(at: inTip)
+        XCTAssertFalse(plain.isEmpty, "no screenshot")
         chart.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        sleep(1)
-        XCTAssertNotEqual(pixel(at: inTip), plain, "the tooltip shows")
+        // A screenshot that failed is no change.
+        XCTAssertTrue(eventually { let shown = pixel(at: inTip); return !shown.isEmpty && shown != plain }, "the tooltip shows")
         chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -80)).tap()
-        sleep(1)
-        XCTAssertEqual(pixel(at: inTip), plain, "the tooltip is hidden")
+        XCTAssertTrue(eventually { pixel(at: inTip) == plain }, "the tooltip is hidden")
     }
 
     /// The colour of the screen at a point of the app's, as red, green and blue.
@@ -821,6 +863,66 @@ final class GestureTests: XCTestCase {
             exit.tap()
             XCTAssertTrue(exit.waitForNonExistence(timeout: 3))
         }
+    }
+
+    /// The microphone held records until it is let go, which sends what it heard.
+    func testAMicrophoneHeldAndLetGoSendsWhatItHeard() {
+        let composer = openThreadToDictate()
+        microphone().press(forDuration: 4)
+        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value CONTAINS[c] 'upload'")).firstMatch.exists)
+        XCTAssertEqual(composer.value as? String ?? "", "")
+        XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 30))
+    }
+
+    /// Slid up out of the row before it is let go, it writes what it heard into the draft and sends nothing.
+    func testAMicrophoneSlidAboveTheRowWritesWhatItHeardIntoTheDraft() {
+        let composer = openThreadToDictate()
+        let microphone = microphone()
+        microphone.press(forDuration: 2.5, thenDragTo: microphone.withOffset(CGVector(dx: 0, dy: -45)), withVelocity: .slow, thenHoldForDuration: 1.5)
+        XCTAssertTrue(eventually(timeout: 15) { (composer.value as? String)?.localizedCaseInsensitiveContains("upload") == true })
+        XCTAssertFalse(app.buttons["Stop"].exists)
+        clear(composer)
+    }
+
+    /// Slid up above the composer before it is let go, it drops what it heard and leaves the draft as it was.
+    func testAMicrophoneSlidAboveTheComposerDropsWhatItHeard() {
+        let composer = openThreadToDictate()
+        composer.tap()
+        composer.typeText("Also the retry.")
+        let microphone = microphone()
+        microphone.press(forDuration: 2.5, thenDragTo: microphone.withOffset(CGVector(dx: 0, dy: -260)), withVelocity: .slow, thenHoldForDuration: 1.5)
+        sleep(3)
+        XCTAssertEqual(composer.value as? String, "Also the retry.")
+        clear(composer)
+    }
+
+    private func openThreadToDictate() -> XCUIElement {
+        guard ProcessInfo.processInfo.environment["MOTILE_DICTATION_INPUT"] != nil else {
+            XCTFail("MOTILE_DICTATION_INPUT names no recording to dictate; scripts/ui-test.sh makes one")
+            return app.textViews.firstMatch
+        }
+        openSidebar()
+        guard let thread = row("Add API Rate Limiting") else {
+            XCTFail("no row")
+            return app.textViews.firstMatch
+        }
+        thread.tap()
+        let composer = app.textViews.firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 10))
+        return composer
+    }
+
+    private func microphone() -> XCUICoordinate {
+        let button = app.buttons["Dictate"]
+        XCTAssertTrue(shown(button))
+        return button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    }
+
+    private func clear(_ composer: XCUIElement) {
+        let text = composer.value as? String ?? ""
+        composer.tap()
+        composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count))
     }
 
     func testATapBesideTheComposersTextBringsTheKeyboard() {

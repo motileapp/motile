@@ -14,6 +14,9 @@ pub struct DataDir(PathBuf);
 pub struct Account {
     pub auth_url: String,
     pub email: String,
+    /// The name given with `setup --name`. Without one, the server is named as its machine is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl DataDir {
@@ -56,6 +59,11 @@ impl DataDir {
     /// The computer use driver, and what it keeps.
     pub fn computer_use(&self) -> PathBuf {
         self.0.join("computer-use")
+    }
+
+    /// Dictation's models and the keys of its cloud providers.
+    pub fn voice(&self) -> PathBuf {
+        self.0.join("voice")
     }
 
     /// The account's clients and its gateway, as the auth server last listed them.

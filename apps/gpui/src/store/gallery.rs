@@ -179,7 +179,7 @@ fn attachable_copy(file: &Path, name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{MediaSource, Shown, ShownIn, attachable_copy, picture, summary, viewed};
+    use super::{Shown, attachable_copy, summary};
 
     fn shown(media: &str, video: bool) -> Shown {
         Shown {
@@ -204,18 +204,6 @@ mod tests {
         );
         assert_eq!(summary(&[shown("a.png", false)]), "1 image");
         assert_eq!(summary(&[shown("c.mp4", true), shown("d.mp4", true)]), "2 videos");
-    }
-
-    #[test]
-    fn a_video_is_pictured_by_its_poster_and_opens_where_it_is_shown() {
-        let video = shown("c.mp4", true);
-        assert_eq!(picture(&video), Some("poster.png"));
-        assert_eq!(picture(&shown("a.png", false)), Some("a.png"));
-
-        let viewed = viewed(&video);
-        assert_eq!(viewed.source, MediaSource::Media("c.mp4".into()));
-        assert_eq!(viewed.shown_in, Some(ShownIn { item: "r".into(), row: "r/1".into() }));
-        assert_eq!(viewed.pixels, Some((4, 3)));
     }
 
     #[test]

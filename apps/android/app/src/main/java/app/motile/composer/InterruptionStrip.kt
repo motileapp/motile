@@ -66,7 +66,7 @@ fun InterruptionStrip(interruption: Interruption) {
         val thread = store.selectedThread
         val resets = thread?.takeIf { interruption is Interruption.Limit }?.let(store::resets)
             ?.takeIf { held -> held.options.any { it.usable || it.atLimit } }
-        val margin = if (resets == null) ComposerStrip.margin else ComposerStrip.middleMargin
+        val margin = if (resets == null) ComposerStrip.ghostMargin else ComposerStrip.ghostMiddleMargin
         val button = @Composable { title: String, help: String, action: () -> Unit ->
             ActionButton(title, help = help, variant = ButtonVariant.Ghost, margin = margin, onClick = action)
         }
@@ -79,7 +79,7 @@ fun InterruptionStrip(interruption: Interruption) {
                 }
             interruption is Interruption.Restart -> button("Continue", "Have the agent go on where it left off") { store.continueThread() }
         }
-        if (thread != null && resets != null) ResetMenu(resets, ButtonVariant.Ghost, ComposerStrip.margin, thread = thread)
+        if (thread != null && resets != null) ResetMenu(resets, ButtonVariant.Ghost, ComposerStrip.ghostMargin, thread = thread)
     }
 }
 

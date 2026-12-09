@@ -1,5 +1,7 @@
 package app.motile.platform
 
+import app.motile.MotileApplication
+import app.motile.core.ThreadLink
 import androidx.core.net.toUri
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -41,6 +43,9 @@ object Platform {
     val device: String
         get() = if (isTablet) "tablet" else "phone"
 
+    val deviceSymbol: Symbol
+        get() = if (isTablet) Symbol.Tablet else Symbol.Smartphone
+
     /** Which client this is and where it runs, as every server is told. */
     val client: Map<String, String>
         get() = mapOf("kind" to "android", "system" to "android", "form" to device)
@@ -64,6 +69,7 @@ object Platform {
         get() = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
     fun open(url: String) {
+        if (url.startsWith(ThreadLink.SCHEME)) return (context as? MotileApplication)?.store?.openLinkedThread(url) ?: Unit
         val intent = Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         try {
             context.startActivity(intent)

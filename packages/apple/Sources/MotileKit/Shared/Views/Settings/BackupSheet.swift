@@ -82,40 +82,22 @@ struct BackupSheet: View {
     #if os(macOS)
     private var form: some View {
         VStack(alignment: .leading, spacing: 14) {
-            field("Endpoint", caption: "Empty for AWS.") {
+            FormField("Endpoint", caption: "Empty for AWS.") {
                 InputField("https://<account>.r2.cloudflarestorage.com", text: $bucket.endpoint, monospaced: true)
             }
             HStack(alignment: .top, spacing: 12) {
-                field("Region") {
+                FormField("Region") {
                     InputField("us-east-1", text: $bucket.region, monospaced: true)
                 }
-                field("Bucket") {
+                FormField("Bucket") {
                     InputField("motile-backup", text: $bucket.bucket, monospaced: true)
                 }
             }
-            field("Access key") {
+            FormField("Access key") {
                 InputField("", text: $bucket.accessKey, monospaced: true)
             }
-            field("Secret key", caption: caption, failure: error) {
+            FormField("Secret key", caption: caption, failure: error) {
                 InputField("", text: $bucket.secretKey, monospaced: true, secure: true)
-            }
-        }
-    }
-
-    private func field<Content: View>(
-        _ title: String, caption: String? = nil, failure: String? = nil, @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.ui(.xs, weight: .medium))
-                .padding(.horizontal, 4)
-            content()
-            if let caption = failure ?? caption {
-                Text(caption)
-                    .font(.ui(.xs))
-                    .foregroundStyle(failure == nil ? Color.themeMutedStrongerForeground : Color.themeDestructive)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
             }
         }
     }

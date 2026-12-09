@@ -1,6 +1,8 @@
 package app.motile.transcript
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -32,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -39,6 +44,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
@@ -52,6 +58,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Constraints
@@ -81,8 +88,10 @@ import app.motile.theme.Surface
 import app.motile.theme.SurfaceBox
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
+import app.motile.theme.at
 import app.motile.theme.iconSize
 import app.motile.theme.opacity
+import app.motile.theme.symbolSide
 import app.motile.theme.wash
 import app.motile.transcript.openui.UiRow
 import app.motile.ui.ActionButton
@@ -123,7 +132,9 @@ fun TranscriptRow(row: RowModel) {
         is RowModel.Kind.TurnEnd -> TurnEndRow(row, kind.content)
         is RowModel.Kind.Handoff -> HandoffRow(row, kind.content)
         is RowModel.Kind.Compaction -> CompactionRow(row, kind.label)
-        is RowModel.Kind.Moved -> MovedRow(kind.moved)
+        is RowModel.Kind.ServerNote -> ServerNoteRow(row, kind.note)
+        RowModel.Kind.ShowScreen -> ShowScreenRow()
+        is RowModel.Kind.Moved -> MovedRow(row, kind.moved)
         RowModel.Kind.Gap -> GapRow(row)
         RowModel.Kind.Unknown -> {}
     }
@@ -373,17 +384,17 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val blocks = remember(prose, palette) { prose.blocks.get(palette) }
-    val marks = actions.model.found[row.id]
+    val marks = prose.source.shown(actions.model.found[row.id])
     SelectionContainer {
         Column(Modifier.fillMaxWidth().padding(top = (3 + row.above).dp, bottom = (Typesetter.PROSE_GAP - 3).dp)) {
-            for (block in blocks) ProseBlockView(block, marks) { _, window -> actions.currentMatch(row.id, window) }
+            for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
         }
     }
 }
 
-/** A block of prose, with finding's `marks` in the row's text drawn over it. */
+/** A block of prose, with finding's `marks` in the row's text drawn over it. `written` maps a place in the prose as it shows to the row's text. */
 @Composable
-fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, onCurrent: ((Rect, Rect) -> Unit)? = null) {
+fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, written: (Int) -> Int = { it }, onCurrent: ((Rect, Rect) -> Unit)? = null) {
     val palette = LocalPalette.current
     val bars = Modifier.quoteBars(block.quote, palette.border)
     val placed = if (block.joined) bars.padding(top = block.top.dp) else Modifier.padding(top = block.top.dp).then(bars)
@@ -393,16 +404,16 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, onCurrent: ((Re
             Row(placed.fillMaxWidth().padding(start = (if (block.marker != null) block.markerIndent else block.indent).dp)) {
                 block.marker?.let { marker ->
                     Box(Modifier.width((block.indent - block.markerIndent).dp)) {
-                        MarkedText(marker, style, found = marks.within(block.markerOffset, marker.length), onCurrent = onCurrent, sent = { block.markerOffset + it })
+                        MarkedText(marker, style, found = marks.within(block.markerOffset, marker.length), onCurrent = onCurrent, sent = { written(block.markerOffset + it) })
                     }
                 }
-                MarkedText(block.text, style, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent, sent = { block.offset + it })
+                MarkedText(block.text, style, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent, sent = { written(block.offset + it) })
             }
         }
         is CodeBlock -> Box(placed.fillMaxWidth().padding(start = block.indent.dp)) {
             CodeBox(
                 block.language, block.code, block.text, found = marks.within(block.offset, block.text.length), onCurrent = onCurrent,
-                sent = { block.offset + it },
+                sent = { written(block.offset + it) },
             )
         }
         is RuleBlock -> Box(
@@ -410,7 +421,7 @@ fun ProseBlockView(block: ProseBlock, marks: FoundMarks? = null, onCurrent: ((Re
                 drawRect(palette.border, Offset(0f, size.height / 2), Size(size.width, 1.dp.toPx()))
             },
         )
-        is TableBlock -> TableView(block, placed, marks, onCurrent)
+        is TableBlock -> TableView(block, placed, marks, written, onCurrent)
     }
 }
 
@@ -434,13 +445,12 @@ fun CodeBox(
     val shown = remember(text, found, palette) { text.withCurrent(found, palette) }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     SurfaceBox(RoundedCornerShape(radius), modifier.fillMaxWidth(), bordered = true) {
-        Column {
-            CodeHeader(language, code)
+        Box(Modifier.fillMaxWidth()) {
             val marked = if (found.isEmpty()) Modifier else Modifier.drawBehind { layout?.let { drawFound(it, found, style, palette) } }
             BasicText(
                 shown,
-                (if (wraps) Modifier else Modifier.horizontalScroll(rememberScrollState()))
-                    .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+                (if (wraps) Modifier else Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()))
+                    .padding(start = 14.dp, top = CodeHeader.height, end = 14.dp, bottom = 12.dp)
                     .then(marked)
                     .reportsCurrent(found, style, density, { layout }, onCurrent)
                     .placesPiece(piece),
@@ -451,6 +461,7 @@ fun CodeBox(
                     piece?.layout = it
                 },
             )
+            DisableSelection { CodeHeader(language, code, Modifier.fillMaxWidth()) }
         }
     }
 }
@@ -650,6 +661,7 @@ private fun AgentRow(row: RowModel, content: AgentContent) {
                     if (thread != null) actions.openThread(thread) else actions.openAgent(row.itemID)
                 },
                 modifier = Modifier.fillMaxSize().bleed(AgentRow.bleed),
+                enabled = content.opens,
                 inset = PaddingValues(horizontal = lit, vertical = AgentRow.lightGap),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -670,7 +682,7 @@ private fun AgentRow(row: RowModel, content: AgentContent) {
                         Text(content.line, Modifier.padding(top = 1.dp), size = TextSize.Xs, color = color, maxLines = 1, inlineContent = GatewayMark.content(color, TextSize.Xs))
                     }
                     if (time.isNotEmpty()) Text(time, Modifier.padding(start = 12.dp), style = Theme.uiDigits(TextSize.Xs), color = palette.mutedStrongerForeground, maxLines = 1)
-                    AgentRowChevron(open = false)
+                    AgentRowChevron(open = false, shown = content.opens)
                 }
             }
         }
@@ -690,8 +702,9 @@ private fun agentTime(content: AgentContent): String {
 }
 
 @Composable
-private fun AgentRowChevron(open: Boolean) {
-    Icon(if (open) Symbol.ChevronDown else Symbol.ChevronRight, IconSize.Xs, Modifier.padding(start = 6.dp), color = LocalPalette.current.mutedStrongerForeground)
+private fun AgentRowChevron(open: Boolean, shown: Boolean = true) {
+    // Hidden, it keeps its room, so that the times of a card's rows line up.
+    Icon(if (open) Symbol.ChevronDown else Symbol.ChevronRight, IconSize.Xs, Modifier.padding(start = 6.dp).alpha(if (shown) 1f else 0f), color = LocalPalette.current.mutedStrongerForeground)
 }
 
 /** Agents started one after the other: their avatars side by side, how many and how they are doing, and how long they have worked. A tap opens it into a card of their rows. */
@@ -927,7 +940,7 @@ private fun HandoffRow(row: RowModel, handoff: HandoffContent) {
             color = palette.foreground, maxLines = 1, inlineContent = GatewayMark.content(palette.foreground, TextSize.Xs, ControlSize.Regular.symbol),
         )
     }
-    Row(Modifier.fillMaxWidth().height(ControlSize.Large.height), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(lineRowHeight), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(1.dp).background(palette.border))
         Spacer(Modifier.width(lineGap))
         End(handoff.from, 0)
@@ -950,6 +963,9 @@ private fun GapRow(row: RowModel) {
     }
 }
 
+/** The height of every line across the transcript, with room above and below to set it apart. */
+private val lineRowHeight = ControlSize.Large.height + scaled(8f).dp
+
 /** Where the agent summarized its conversation: a line across, broken by a symbol and what it shrank its context from and to. */
 @Composable
 private fun CompactionRow(row: RowModel, label: String) {
@@ -957,7 +973,7 @@ private fun CompactionRow(row: RowModel, label: String) {
     val actions = LocalTranscript.current
     val found = actions.model.found[row.id].within(0, label.length)
     val lineGap = ControlSize.Regular.padding
-    Row(Modifier.fillMaxWidth().height(ControlSize.Large.height), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(lineRowHeight), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(1.dp).background(palette.border))
         Spacer(Modifier.width(lineGap))
         Icon(Symbol.ScrollText, ControlSize.Regular.symbol, color = palette.mutedStrongerForeground)
@@ -971,20 +987,86 @@ private fun CompactionRow(row: RowModel, label: String) {
     }
 }
 
-/** Where the thread moved to another server, or came from one: a line across, broken by the button that opens it there. */
+/** A message the server sent the agent by itself, which opens onto what the agent read. */
 @Composable
-private fun MovedRow(moved: MovedThread) {
+private fun ServerNoteRow(row: RowModel, note: ServerNote) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
+    val color = when (note.tone) {
+        "success" -> palette.success
+        "warning" -> palette.warning
+        else -> palette.foreground
+    }
+    val words = "${note.label}. ${if (note.open) "Hide" else "Show"} what the agent read"
+    val chevron = if (note.open) Symbol.ChevronDown else Symbol.ChevronRight
+    NoteLine(row, note.label, note.symbol, chevron, color, words, link = false) { actions.toggleRow(row.id) }
+}
+
+/** A line across, broken by a symbol, a label and a chevron, which light together as a tool call's line does and take the finger. A link's stand in a box of its colour, as a thread's chip does, with an arrow for the chevron. Its label wraps rather than push the line off either side. */
+@Composable
+private fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbol, color: Color, words: String, link: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val actions = LocalTranscript.current
+    val found = actions.model.found[row.id].within(0, label.length)
     val lineGap = ControlSize.Regular.padding
-    Row(Modifier.fillMaxWidth().height(ControlSize.Large.height), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).height(1.dp).background(palette.border))
-        Spacer(Modifier.width(lineGap))
-        ActionButton(
-            moved.label, Symbol.Server, detail = Symbol.ArrowUpRight, help = "Open the thread on ${moved.server}", variant = ButtonVariant.Ghost,
-        ) { actions.openThread(moved.serverID, moved.threadID) }
-        Spacer(Modifier.width(lineGap))
-        Box(Modifier.weight(1f).height(1.dp).background(palette.border))
+    val symbolGap = ControlSize.Regular.gap
+    val symbol = ControlSize.Regular.symbol
+    val light = ToolRow.height - 2.dp
+    val bleed = (light - symbolSide(symbol)) / 2
+    val shape = RoundedCornerShape(Radius.sm)
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = lineRowHeight), contentAlignment = Alignment.Center) {
+        val room = maxWidth - (shortestNoteLine + lineGap + symbolSide(symbol) + symbolGap) * 2
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).height(1.dp).background(palette.border))
+            Spacer(Modifier.width(lineGap - bleed))
+            HighlightButton(
+                onClick = onClick,
+                modifier = Modifier.heightIn(min = light).semantics { contentDescription = words }.then(
+                    if (link) Modifier.background(color.at(Opacity.ColorTint), shape).border(1.dp, color.at(Opacity.ColorTintChart), shape) else Modifier,
+                ),
+                radius = Radius.sm,
+                fill = if (link) color.at(Opacity.ColorTintChart) else null,
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(Modifier.heightIn(min = light).padding(horizontal = bleed), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, symbol, color = color)
+                    Spacer(Modifier.width(symbolGap))
+                    MarkedText(
+                        AnnotatedString(label), Theme.smallFont.copy(textAlign = TextAlign.Center), found = found,
+                        onCurrent = { _, window -> actions.currentMatch(row.id, window) },
+                        color = color, modifier = Modifier.widthIn(max = room.coerceAtLeast(0.dp)).padding(vertical = noteLightMargin),
+                    )
+                    Spacer(Modifier.width(symbolGap))
+                    Icon(chevron, symbol, color = color)
+                }
+            }
+            Spacer(Modifier.width(lineGap - bleed))
+            Box(Modifier.weight(1f).height(1.dp).background(palette.border))
+        }
+    }
+}
+
+/** The button at the top of an open note of the server's screen, which shows the screen. */
+@Composable
+private fun ShowScreenRow() {
+    val actions = LocalTranscript.current
+    Box(Modifier.fillMaxWidth().height(RowButton.size.height + 8.dp), contentAlignment = Alignment.CenterStart) {
+        RowButton("Show", "Show it on the server's screen", solid = true, fill = ButtonVariant.Warning) { actions.openScreen() }
+    }
+}
+
+/** The shortest the line gets on each side of a server's note before its label wraps. */
+private val shortestNoteLine = scaled(24f).dp
+
+/** The room above and under a server's note's label inside its light: as a tool call's for one line. */
+private val noteLightMargin = scaled(5f).dp
+
+/** Where the thread moved to another server, or came from one, which opens the thread there. */
+@Composable
+private fun MovedRow(row: RowModel, moved: MovedThread) {
+    val actions = LocalTranscript.current
+    NoteLine(row, moved.label, Symbol.ArrowRightLeft, Symbol.ArrowUpRight, LocalPalette.current.process, "${moved.label}. Open it there", link = true) {
+        actions.openThread(moved.serverID, moved.threadID)
     }
 }
 

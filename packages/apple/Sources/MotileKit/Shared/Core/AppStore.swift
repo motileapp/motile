@@ -439,19 +439,18 @@ final class AppStore {
     private(set) var snoozedThreads: [ThreadInfo] = []
     private(set) var archivedThreads: [ThreadInfo] = []
     /// Whether working threads have a shelf of their own, or stay among the active ones.
-    var workingShelf = UserDefaults.standard.object(forKey: AppStore.workingShelfKey) as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(workingShelf, forKey: AppStore.workingShelfKey)
-            setThreads(threads.merging(startedThreads) { listed, _ in listed })
+    var workingShelf: Bool {
+        get { preferences.bool(AppStore.workingShelfKey, or: true) }
+        set {
+            preferences.set(AppStore.workingShelfKey, newValue)
+            setThreads(everyThread)
         }
     }
     static let workingShelfKey = "sidebar.workingShelf"
-    /// Whether a finished turn ends with the files it changed.
-    var showsTurnChanges = UserDefaults.standard.object(forKey: AppStore.turnChangesKey) as? Bool ?? true {
-        didSet {
-            UserDefaults.standard.set(showsTurnChanges, forKey: AppStore.turnChangesKey)
-            core.send("hide_changes", ["hidden": !showsTurnChanges])
-        }
+    /// Whether a finished turn ends with the files it changed. The core leaves them out itself.
+    var showsTurnChanges: Bool {
+        get { preferences.bool(AppStore.turnChangesKey, or: true) }
+        set { preferences.set(AppStore.turnChangesKey, newValue) }
     }
     static let turnChangesKey = "transcript.turnChanges"
     /// The threads the sidebar lists above its shelf, in its order.
@@ -462,6 +461,7 @@ final class AppStore {
     /// Always a draft or a thread; `loadPreferences` opens the first draft.
     private(set) var selection: Selection = .draft("") {
         didSet {
+            if selection != oldValue { dictation.left(.main) }
             defaults.set(draftKey, forKey: "selection")
             showSelectedThread()
             pageChanged()
@@ -562,12 +562,14 @@ final class AppStore {
     /// The servers' screens the views show.
     let screen = ScreenModel()
     let terminals = TerminalsModel()
+    let dictation = DictationModel()
     /// The pages behind and ahead of this one, for Go Back and Go Forward.
     var history = PageHistory()
     @ObservationIgnored var pageCheckPending = false
     let linear = Linear()
     let ricrac = Ricrac()
-    private(set) var integrations = Integration.kept(in: .standard)
+    /// The settings alike on every device of the account.
+    let preferences = Preferences()
     @ObservationIgnored let core = CoreBridge()
     @ObservationIgnored let transcript = TranscriptModel()
     let find = FindState()
@@ -575,8 +577,6 @@ final class AppStore {
     @ObservationIgnored let agentTranscript = TranscriptModel()
     /// The side chat the right panel shows.
     var sideChat: SideChat?
-    /// The side chats each composer's message points at, by what the composer's text is kept under.
-    var sideChatMentions: [String: [SideChatMention]] = [:]
     @ObservationIgnored private var signInSession: SignInSession?
     @ObservationIgnored private let lifecycle = Lifecycle()
     @ObservationIgnored private let engagement = Engagement()
@@ -601,10 +601,13 @@ final class AppStore {
     @ObservationIgnored private var draftAwaitingServer: String?
 
     init() {
+        preferences.store = self
         loadPreferences()
         rightPanel.store = self
+        SkillChip.threadIcon = { [weak self] in self?.chipIcon(ofThread: $0) }
         screen.store = self
         terminals.store = self
+        dictation.store = self
         linear.store = self
         ricrac.store = self
         updater.onFound = { [weak self] asked in
@@ -647,7 +650,8 @@ final class AppStore {
         if !core.start(config: config) {
             errorMessage = "Motile couldn't start. Its data folder may not be writable."
         }
-        if !showsTurnChanges { core.send("hide_changes", ["hidden": true]) }
+        let seeds = Preferences.seeds(from: defaults)
+        if !seeds.isEmpty { core.send("seed_preferences", ["preferences": seeds]) }
         if environment["MOTILE_DEMO"] != "1" { updater.start() }
         lifecycle.start(self)
         engagement.start(self)
@@ -711,6 +715,9 @@ final class AppStore {
         case "account":
             let account = Account(json: event.object("account") ?? [:])
             return { [weak self] in self?.apply(account) }
+        case "preferences":
+            let preferences = event.object("preferences") ?? [:]
+            return { [weak self] in self?.apply(preferences: preferences) }
         case "restored":
             return { [weak self] in
                 self?.ready = true
@@ -779,6 +786,29 @@ final class AppStore {
         case "terminal":
             let terminal = TerminalEvent(json: event.object("terminal") ?? [:])
             return { [weak self] in self?.terminals.received(terminal) }
+        case "voice_settings":
+            let settings = VoiceSettings(json: event)
+            return { [weak self] in self?.dictation.received(settings: settings) }
+        case "voice_models":
+            let models = VoiceModels(json: event)
+            let machine = event.optionalString("machine")
+            return { [weak self] in self?.dictation.received(models: models, machine: machine) }
+        case "voice_providers":
+            let providers = event.objects("providers").map(VoiceProvider.init)
+            let server = event.string("server")
+            return { [weak self] in self?.dictation.received(providers: providers, server: server) }
+        case "voice_project_words":
+            let key = DictationModel.wordsKey(server: event.string("server"), project: event.string("project"))
+            let words = VoiceWord.list(event.objects("words"))
+            return { [weak self] in self?.dictation.projectWords[key] = words }
+        case "voice_text":
+            let session = event.string("session")
+            let text = event.string("text")
+            return { [weak self] in self?.dictation.received(text: text, session: session) }
+        case "voice_phase":
+            let session = event.string("session")
+            let cleaningUp = event.string("phase") == "cleaning_up"
+            return { [weak self] in self?.dictation.received(cleaningUp: cleaningUp, session: session) }
         case "stats_placeholders":
             let placeholders = ServerStats.Placeholders(
                 loading: ServerStats(json: event.object("loading") ?? [:]), unknown: ServerStats(json: event.object("unknown") ?? [:])
@@ -969,6 +999,13 @@ final class AppStore {
         }
     }
 
+    /// The account's preferences, which another device may have changed.
+    private func apply(preferences account: JSON) {
+        let shelved = workingShelf
+        guard preferences.received(account), workingShelf != shelved else { return }
+        setThreads(everyThread)
+    }
+
     private func apply(_ account: Account) {
         let wasSignedIn = self.account.signedIn
         self.account = account
@@ -1147,32 +1184,19 @@ final class AppStore {
             return
         }
         let thread = thread.map(shelved)
-        let before = anyThread(id)
+        let before = threads[id]
         defer {
             showSelectedThread()
             if sideChat?.threadID == id { openSideChatThread() }
         }
-        guard (thread ?? before)?.inSidebar ?? true else {
+        if thread?.inSidebar ?? true {
+            threads[id] = thread
+            if startedThreads[id] != nil { startedThreads[id] = nil }
+        } else {
             startedThreads[id] = thread
-            return
+            if before != nil { threads[id] = nil }
         }
-        threads[id] = thread
-        if let before, let thread, before.section == thread.section, before.listedAt == thread.listedAt {
-            changeList(thread.section) { list in
-                guard let index = list.index(of: before) else { return }
-                list[index] = thread
-            }
-            return
-        }
-        if let before {
-            changeList(before.section) { list in
-                guard let index = list.index(of: before) else { return }
-                list.remove(at: index)
-            }
-        }
-        if let thread {
-            changeList(thread.section) { $0.insert(thread, at: $0.place(of: thread)) }
-        }
+        ThreadInfo.relist(from: before, to: thread, in: changeList)
     }
 
     /// The thread in the part of the sidebar it is listed in here: a working one among the active
@@ -1296,7 +1320,7 @@ final class AppStore {
     func preferredCopy(of key: String) -> Project? {
         let copies = copies(of: key)
         if let here = composerProject, let copy = copies.first(where: { $0.id == here.id }) { return copy }
-        let picked = defaults.string(forKey: "new.server-\(key)")
+        let picked = preferences.string("new.server-\(key)")
         let connected = copies.filter { server($0.serverID)?.state == .connected }
         return connected.first { $0.serverID == picked } ?? connected.first ?? copies.first { $0.serverID == picked } ?? copies.first
     }
@@ -1486,6 +1510,26 @@ final class AppStore {
     var showsScreen: Bool {
         guard let target = panelTarget else { return false }
         return server(target.serverID)?.screen != nil
+    }
+
+    /// Opens the thread's server's screen in the panel, on iOS zoomed in on the dialog.
+    func openScreen(on dialog: ScreenDialog, of thread: ThreadInfo) {
+        screen.focus[thread.serverID] = ScreenFocus(area: dialog.area)
+        rightPanel.open(.screen)
+    }
+
+    /// Opens the thread's server's screen, on the dialog that is open there if there is one.
+    func openScreen(of threadID: String) {
+        guard let thread = anyThread(threadID), let dialog = thread.dialogs.first else { return rightPanel.open(.screen) }
+        openScreen(on: dialog, of: thread)
+    }
+
+    /// The dialogs open on the screen aren't the thread's: it stops showing and waiting on them.
+    func dismissDialogs(of thread: ThreadInfo) {
+        for dialog in thread.dialogs {
+            guard let now = anyThread(thread.id) else { return }
+            update(now, ["dismissed_dialog": dialog.id]) { $0.dialogs.removeAll { $0.id == dialog.id } }
+        }
     }
 
     /// Shows the open thread's server's screen above the other apps: in a window of its own on the
@@ -1752,7 +1796,7 @@ final class AppStore {
     /// A draft that starts with what the last one was set to.
     private func addDraft() -> ThreadDraft {
         var draft = ThreadDraft()
-        draft.projectID = defaults.string(forKey: "new.project")
+        draft.projectID = preferences.string("new.project")
         applyLastSettings(to: &draft)
         threadDrafts.append(draft)
         saveThreadDrafts()
@@ -1762,38 +1806,48 @@ final class AppStore {
     /// The model, account and effort are the server's, so each server keeps what was last
     /// chosen on it. A draft whose server isn't known yet keeps what it had.
     private func applyLastSettings(to draft: inout ThreadDraft) {
-        draft.access = Access(rawValue: defaults.string(forKey: "new.access") ?? "") ?? .full
-        draft.worktree = defaults.bool(forKey: "new.worktree")
+        draft.access = Access(rawValue: preferences.string("new.access") ?? "") ?? .full
+        draft.worktree = preferences.bool("new.worktree", or: false)
         draft.base = nil
         guard let server = server(of: draft) else {
             draftAwaitingServer = draft.id
             return
         }
         if draftAwaitingServer == draft.id { draftAwaitingServer = nil }
-        draft.model = defaults.string(forKey: "new.model-\(server.id)")
-        draft.agentAccount = defaults.string(forKey: "new.agentAccount-\(server.id)")
-        draft.effort = defaults.string(forKey: "new.effort-\(server.id)")
-        guard defaults.bool(forKey: AppStore.managesNewThreadsKey), let roomier = server.roomier(than: draft.agentAccount, model: draft.model) else { return }
+        draft.model = preferences.string("new.model-\(server.id)")
+        draft.agentAccount = preferences.string("new.agentAccount-\(server.id)")
+        draft.effort = preferences.string("new.effort-\(server.id)")
+        moveToRoomierAccount(&draft, on: server)
+    }
+
+    /// Starts the draft on the account of its agent that has used the least of its limits and
+    /// runs its model, where the settings say so.
+    private func moveToRoomierAccount(_ draft: inout ThreadDraft, on server: Server) {
+        guard managesNewThreads, let roomier = server.roomier(than: draft.agentAccount, model: draft.model) else { return }
         draft.agentAccount = roomier.account
         if !(server.models.first { $0.id == roomier.model }?.named(draft.model) ?? false) { draft.model = roomier.model }
     }
 
     /// Whether a new thread starts on the account of its agent that has used the least of its
     /// limits, rather than the one last chosen.
+    var managesNewThreads: Bool {
+        get { preferences.bool(AppStore.managesNewThreadsKey, or: false) }
+        set { preferences.set(AppStore.managesNewThreadsKey, newValue) }
+    }
     static let managesNewThreadsKey = "providerLimits.manageNewThreads"
 
     /// Has the next draft start with what was just chosen, and only that.
     private func rememberChoices(of draft: ThreadDraft, changedFrom before: ThreadDraft) {
         if draft.projectID != before.projectID, let project = project(draft.projectID) {
-            defaults.set(project.id, forKey: "new.project")
-            defaults.set(project.serverID, forKey: "new.server-\(project.key)")
+            preferences.set("new.project", project.id)
+            preferences.set("new.server-\(project.key)", project.serverID)
         }
-        if draft.worktree != before.worktree { defaults.set(draft.worktree == true, forKey: "new.worktree") }
-        if draft.access != before.access { defaults.set(draft.access.rawValue, forKey: "new.access") }
+        if draft.worktree != before.worktree { preferences.set("new.worktree", draft.worktree == true) }
+        if draft.access != before.access { preferences.set("new.access", draft.access.rawValue) }
         guard let server = server(of: draft) else { return }
-        if draft.model != before.model { defaults.set(draft.model, forKey: "new.model-\(server.id)") }
-        if draft.agentAccount != before.agentAccount { defaults.set(draft.agentAccount, forKey: "new.agentAccount-\(server.id)") }
-        if draft.effort != before.effort { defaults.set(draft.effort, forKey: "new.effort-\(server.id)") }
+        if draft.model != before.model { preferences.set("new.model-\(server.id)", draft.model) }
+        if draft.agentAccount != before.agentAccount { preferences.set("new.agentAccount-\(server.id)", draft.agentAccount) }
+        if draft.effort != before.effort { preferences.set("new.effort-\(server.id)", draft.effort) }
     }
 
     /// A draft with nothing in it: the one that is already there, or a new one.
@@ -1855,18 +1909,33 @@ final class AppStore {
         saveThreadDrafts()
     }
 
-    /// Puts the open draft in a project. On another server, it starts with that server's last
-    /// choices.
+    /// Puts the open draft in a project. On another server, it keeps its model when that server
+    /// runs it too, and starts with that server's last choices when it doesn't.
     private func moveDraft(to projectID: String?) {
-        let from = selectedDraft.flatMap(server(of:))?.id
+        let from = selectedDraft.flatMap(server(of:))
         updateDraft { draft in
             draft.projectID = projectID
             draft.base = nil
         }
-        guard let index = threadDrafts.firstIndex(where: { selection == .draft($0.id) }), server(of: threadDrafts[index])?.id != from else { return }
-        applyLastSettings(to: &threadDrafts[index])
+        guard let index = threadDrafts.firstIndex(where: { selection == .draft($0.id) }), server(of: threadDrafts[index])?.id != from?.id else { return }
+        if !keepChoices(of: &threadDrafts[index], from: from) { applyLastSettings(to: &threadDrafts[index]) }
         saveThreadDrafts()
         refreshComposerModels()
+    }
+
+    /// Keeps the model, account and effort of a draft that moved from `old` to another server
+    /// that runs its model, and has that server's next draft start with them.
+    private func keepChoices(of draft: inout ThreadDraft, from old: Server?) -> Bool {
+        guard let old, draftAwaitingServer != draft.id, let server = server(of: draft),
+              let kept = server.keeps(model: draft.model, account: draft.agentAccount, from: old,
+                                      remembered: preferences.string("new.agentAccount-\(server.id)")) else { return false }
+        draft.model = kept.model
+        draft.agentAccount = kept.account
+        preferences.set("new.model-\(server.id)", draft.model)
+        preferences.set("new.agentAccount-\(server.id)", draft.agentAccount)
+        preferences.set("new.effort-\(server.id)", draft.effort)
+        moveToRoomierAccount(&draft, on: server)
+        return true
     }
 
     /// Has the open draft's server ask its agents what models they run, so that its menus offer
@@ -2113,6 +2182,14 @@ final class AppStore {
         }
     }
 
+    /// Shows the server with `icon` on every device of the account; its machine's goes back to
+    /// following what the machine says.
+    func setIcon(_ icon: ServerIcon, on server: Server) {
+        core.send("set_server_icon", ["server_id": server.id, "icon": icon.rawValue]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
     func setAutoUpdate(_ enabled: Bool, on server: Server) {
         core.send("set_auto_update", ["server_id": server.id, "enabled": enabled]) { [weak self] result in
             if case .failure(let error) = result { self?.alert(error) }
@@ -2140,6 +2217,18 @@ final class AppStore {
             "auto_update": settings.autoUpdate,
         ]
         core.send("set_all_servers", json) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
+    /// Moves the server to `index` among the others, on every device.
+    func moveServer(_ server: Server, to index: Int) {
+        var moved = servers
+        guard let from = moved.firstIndex(where: { $0.id == server.id }) else { return }
+        let server = moved.remove(at: from)
+        moved.insert(server, at: min(max(index, 0), moved.count))
+        servers = moved
+        core.send("set_server_order", ["servers": moved.map(\.id)]) { [weak self] result in
             if case .failure(let error) = result { self?.alert(error) }
         }
     }
@@ -2232,6 +2321,16 @@ final class AppStore {
         }
     }
 
+    /// Where the image is on this device, fetched from the project's server the first time.
+    @MainActor func file(of image: ProjectImage, in project: Project) async -> String? {
+        await withCheckedContinuation { done in
+            core.send("project_image", ["server_id": project.serverID, "project_id": project.id, "path": image.inside]) { result in
+                guard case .success(let answer) = result else { return done.resume(returning: nil) }
+                done.resume(returning: answer.string("file"))
+            }
+        }
+    }
+
     func readGitHub(_ serverID: String) {
         core.send("request", ["server_id": serverID, "request": ["type": "github_status"]]) { [weak self] result in
             guard case .success(let answer) = result else { return }
@@ -2246,12 +2345,11 @@ final class AppStore {
     }
 
     func isOn(_ integration: Integration) -> Bool {
-        integrations.contains(integration)
+        preferences.bool(integration.preference, or: integration.onByDefault)
     }
 
     func setIntegration(_ integration: Integration, on: Bool) {
-        if on { integrations.insert(integration) } else { integrations.remove(integration) }
-        defaults.set(on, forKey: integration.defaultsKey)
+        preferences.set(integration.preference, on)
     }
 
     /// Why Linear can't be shown here, when it can't.
@@ -2320,11 +2418,12 @@ final class AppStore {
         })
     }
 
-    /// Clones the repository while the toast says so, and opens a thread in it once it is
-    /// there. Someone who has gone elsewhere meanwhile is offered the thread instead.
+    /// Clones the repository while the toast over the thread says so, and opens a thread in it
+    /// once it is there. Someone who has gone elsewhere meanwhile is offered the thread instead.
     func clone(_ repo: String, on serverID: String) {
         let into = server(serverID).map { " on \($0.shortName)" } ?? ""
         show(Toast(title: "Cloning \(repo)", description: "Into ~/projects\(into)", pending: true))
+        threadsShown += 1
         let from = selection
         add(["type": "clone_repo", "repo": repo], on: serverID, arrived: { [weak self] project in
             guard let self else { return }
@@ -2638,6 +2737,11 @@ final class AppStore {
         }
     }
 
+    /// A line that goes away by itself.
+    func showNotice(_ title: String) {
+        show(Toast(title: title))
+    }
+
     /// Says what didn't work, until it is closed.
     func showFailure(_ title: String, description: String? = nil) {
         show(Toast(title: title, description: description, failed: true))
@@ -2701,12 +2805,14 @@ final class AppStore {
         core.send("limits", command, read: LimitsReport.init, reply: reply)
     }
 
-    /// Picks the model that writes titles, commit messages and pull requests on the server.
-    /// Without one, the lightest model of the thread's agent writes.
-    func setTextModel(_ model: String?, on server: Server) {
-        var command: JSON = ["server_id": server.id]
+    /// Picks the model and effort a writer of the server runs; without either, the server picks.
+    /// An effort the new model doesn't take goes back to automatic.
+    func setWriter(_ purpose: WriterPurpose, model: String?, effort: String?, on server: Server) {
+        var command: JSON = ["server_id": server.id, "purpose": purpose.rawValue]
         if let model { command["model"] = model }
-        core.send("set_text_model", command) { [weak self] result in
+        let takes = server.models.first { $0.id == model }?.writerEfforts.contains { $0 == effort } ?? false
+        if let effort, takes { command["effort"] = effort }
+        core.send("set_writer", command) { [weak self] result in
             if case .failure(let error) = result { self?.alert(error) }
         }
     }
@@ -2763,11 +2869,12 @@ final class AppStore {
         showsUsage = true
     }
 
-    /// What Esc does when the focused view claims nothing: leaves a route, restores the
+    /// What Esc does when the focused view claims nothing: drops a dictation, leaves a route, restores the
     /// maximized right panel, or hides a right panel that only has its blank tab. Nothing while
     /// the command panel, the viewer or the branches have it.
     var escapes: (() -> Void)? {
         guard panel == nil, viewing == nil, expandedPage == nil, !showsBranches else { return nil }
+        if dictation.shown { return { [self] in dictation.cancel() } }
         if settings != nil || showsUsage { return { [self] in closeRoute() } }
         if find.active { return { [self] in closeFind() } }
         if rightPanel.isMaximized { return { [self] in rightPanel.toggleMaximized() } }
@@ -2932,11 +3039,12 @@ final class AppStore {
     /// Opens the thread an alert is about, over the settings or the usage, or once it is known.
     func openThread(serverId: String, threadId: String) {
         closeSettings()
-        guard anyThread(threadId)?.serverID == serverId else {
+        guard let thread = anyThread(threadId), thread.serverID == serverId else {
             lastSelection = threadId
             return
         }
         reveal(threadId)
+        if let dialog = thread.dialogs.first { openScreen(on: dialog, of: thread) }
     }
 
     // MARK: Notifications
@@ -3008,9 +3116,11 @@ final class AppStore {
     }
 
     /// Whether a message sent while the agent works steers the turn that runs instead of waiting for it.
+    var steers: Bool {
+        get { preferences.bool(AppStore.steersKey, or: true) }
+        set { preferences.set(AppStore.steersKey, newValue) }
+    }
     static let steersKey = "send.steers"
-    /// It steers until the setting says otherwise.
-    static let steersByDefault = true
 
     /// Sends what is written. While the agent works, an `alternate` message steers when the
     /// setting queues, and queues when it steers.
@@ -3023,7 +3133,7 @@ final class AppStore {
         let (paths, shown) = (attached.compactMap(\.path), attached.map(\.attached))
         var command: JSON = ["text": text, "attachments": paths, "shown": OutgoingMessage.shown(shown)]
         let existing = selectedThread
-        let steers = existing != nil && (defaults.object(forKey: AppStore.steersKey) as? Bool ?? AppStore.steersByDefault) != alternate
+        let steers = existing != nil && self.steers != alternate
         if let thread = existing, startsSideChats, AppStore.asksOnTheSide(text) {
             command["server_id"] = thread.serverID
             command["thread_id"] = thread.id
@@ -3033,11 +3143,6 @@ final class AppStore {
             command["server_id"] = thread.serverID
             command["thread_id"] = thread.id
             command["now"] = steers
-            let mentions = sideChatMentions[key] ?? []
-            if !mentions.isEmpty {
-                command["side_chats"] = mentions.map(\.threadID)
-                sideChatMentions[key] = nil
-            }
         } else {
             guard let draft = selectedDraft, let project = project(draft.projectID), let model = composerModel else {
                 errorMessage = "No agent is installed. Install Claude Code, Codex or Antigravity on your server and try again."
@@ -3339,7 +3444,7 @@ final class AppStore {
 
     /// Hides the thread at once, and deletes it on its server once the offer to undo it goes.
     func delete(_ thread: ThreadInfo) {
-        guard !onRemovedServer(thread), deletions[thread.id] == nil else { return }
+        guard deletions[thread.id] == nil else { return }
         endUndo()
         let wasOpen = selection == .thread(thread.id)
         leave([thread])
@@ -3352,7 +3457,7 @@ final class AppStore {
     /// Deletes the threads whose offer to undo it has gone on their servers, once they are connected.
     private func sendDeletions() {
         let offered = offeredDeletions
-        for (id, serverID) in deletions where !offered.contains(id) && !sendingDeletions.contains(id) && server(serverID)?.state == .connected {
+        for (id, serverID) in deletions where !offered.contains(id) && !sendingDeletions.contains(id) && deletesNow(on: serverID) {
             sendingDeletions.insert(id)
             request(serverID, ["type": "delete", "thread_id": id], done: { [weak self] in
                 self?.sendingDeletions.remove(id)
@@ -3361,6 +3466,13 @@ final class AppStore {
                 self?.restoreDeleted(id)
             })
         }
+    }
+
+    /// Whether a deletion on the server can go now: it is connected, or for a removed server's
+    /// thread, one that keeps a copy of it may be.
+    private func deletesNow(on serverID: String) -> Bool {
+        guard isRemoved(serverID) else { return server(serverID)?.state == .connected }
+        return servers.contains { $0.state == .connected }
     }
 
     private var offeredDeletions: [String] {

@@ -188,6 +188,10 @@ struct SidebarView: View {
                 UndoRow(notice: undo)
                     .appearing()
             }
+            if DictationRow.shows(store.dictation) {
+                DictationRow()
+                    .appearing()
+            }
             if !store.servers.isEmpty {
                 ServersShelf(maxHeight: sidebarHeight * 0.25)
             }
@@ -198,6 +202,7 @@ struct SidebarView: View {
         }
         .clipped()
         .animation(.easeOut(duration: 0.15), value: store.undo)
+        .animation(.easeOut(duration: 0.15), value: DictationRow.shows(store.dictation))
     }
 
     private static let emptyLineHeight = scaled(15)
@@ -411,9 +416,10 @@ struct RowAction {
 }
 
 extension AppStore {
-    /// What a thread's menu offers, in groups a line divides.
+    /// What a thread's menu offers, in groups a line divides. A removed server's thread can only be deleted.
     func rowActions(for thread: ThreadInfo, rename: @escaping (ThreadInfo) -> Void, delete: @escaping (ThreadInfo) -> Void) -> [[RowAction]] {
-        guard !onRemovedServer(thread), !thread.deleting else { return [] }
+        guard !thread.deleting else { return [] }
+        guard !onRemovedServer(thread) else { return [[RowAction(title: "Delete", destructive: true) { delete(thread) }]] }
         let archive = thread.isArchived
             ? RowAction(title: "Unarchive") { self.setArchived([thread.id], archived: false) }
             : RowAction(title: "Archive", disabled: thread.unfinished) { self.setArchived([thread.id], archived: true, fromSidebar: true) }
@@ -427,7 +433,7 @@ extension AppStore {
         guard movable(thread) else { return nil }
         let servers = moveTargets(for: thread).map { server in
             let online = server.state == .connected
-            return RowAction(title: online ? server.name : "\(server.name) · Offline", disabled: !online) { self.chooseMove(thread, to: server.id) }
+            return RowAction(title: online ? server.name : "\(server.name) · \(server.offlineWord)", disabled: !online) { self.chooseMove(thread, to: server.id) }
         }
         return RowAction(title: "Move to Server", children: [servers])
     }
@@ -869,6 +875,10 @@ private struct Shelf<Item: Identifiable, Header: View, Row: View>: View {
     var lines = false
     var scrollTarget: Item.ID?
     var pointed: (Item?, CGRect, NSView) -> Void = { _, _, _ in }
+    var clicked: (Item) -> Void = { _ in }
+    /// Its rows can be dragged into other places among them, and the one dropped is `moved`.
+    var moves = false
+    var moved: (Item, Int) -> Void = { _, _ in }
     @ViewBuilder let header: () -> Header
     @ViewBuilder let row: (Item) -> Row
     @State private var pulledUp = 0.0
@@ -905,7 +915,8 @@ private struct Shelf<Item: Identifiable, Header: View, Row: View>: View {
                 RecycledList(
                     items: items, height: { _ in itemHeight }, topInset: listTop, bottomInset: listBottom,
                     scrollTarget: scrollTarget,
-                    scrollsTargetToTop: true, pointed: pointed, row: row
+                    scrollsTargetToTop: true, clicked: clicked, movable: { _ in moves ? AnyHashable(0) : nil }, moved: moved,
+                    pointed: pointed, row: row
                 )
                 .frame(height: listHeight(in: heights, pulledUp: pulledUp) + (lines ? 0 : rowGap / 2))
             }
@@ -958,13 +969,16 @@ private struct ServersShelf: View {
             }
         } else {
             VStack(spacing: 0) {
-                Shelf(items: servers, maxHeight: maxHeight, expanded: $expanded, height: $height, lines: true) {
+                Shelf(
+                    items: servers, maxHeight: maxHeight, expanded: $expanded, height: $height, lines: true,
+                    clicked: { store.statsServerID = $0.id }, moves: true, moved: { store.moveServer($0, to: $1) }
+                ) {
                     HStack(spacing: 7) {
                         AllServersLine(servers: servers, expanded: expanded)
                         SidebarChevron(expanded: expanded)
                     }
                 } row: { server in
-                    ServerStatsButton(server: server) {
+                    ServerStatsButton(server: server, listed: true) {
                         ServerLine(server: server)
                             .padding(.leading, sidebarEdge)
                             .padding(.trailing, sidebarEdge - serverButtonOutset)
@@ -1143,8 +1157,8 @@ struct ThreadStatus: View {
             }
             .tooltip("Its server is unlinked, so this thread can only be read or continued on another server.")
         } else if thread.outOfReach, thread.unfinished {
-            label("Offline", Color.themeMutedStrongerForeground) {
-                StateRing(tint: .themeMutedForeground)
+            label("Off", Color.themeMutedStrongerForeground) {
+                symbol(.power)
             }
             .tooltip(OfflineStrip.detail)
         } else if let asking = thread.waitsFor {
@@ -1430,7 +1444,7 @@ struct ServerLine: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            ShelfLineMark { StateRing(tint: server.stateTint ?? .themeSuccess) }
+            ShelfLineMark { Image(server.icon.symbol, size: .sm).foregroundStyle(server.stateTint ?? .themeSuccess) }
             Text(server.shortName)
                 .font(.ui(.xs, weight: .medium))
                 .lineLimit(1)

@@ -13,6 +13,9 @@ import UserNotifications
 ///     continue                          goes on from the open thread of an unlinked server
 ///     type <text>                       writes in the composer
 ///     send                              sends what is written
+///     dictation press|start|download|dismiss|stop|send|cancel|remove  presses the microphone, or what dictation offers
+///     dictation hold|hold send|hold stop|hold cancel|release  holds the microphone down, moves the finger, lets go
+///     dictation server|device           sends what is dictated to the first server, or this device
 ///     panel diff|files|agents|screen|terminal|close  opens a tab of the panel, or closes the panel
 ///     panel pip                         shows the server's screen in picture in picture
 ///     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
@@ -20,6 +23,10 @@ import UserNotifications
 ///     child                             opens the first agent's thread that waits for the user
 ///     parent                            goes back from an agent to the thread that started it
 ///     group                             opens or closes the first row of agents started together
+///     dialog                            opens the server's screen on the open thread's dialog
+///     dismiss                           dismisses the dialogs open on the open thread's server's screen
+///     click <x> <y>                     clicks the server's screen there, in parts of its width and height
+///     note                              opens or closes the last line of the server's in the transcript
 ///     file <path>                       opens a file in the panel
 ///     shell <command>|keyboard          runs a command in the terminal shown, or gives it the keyboard
 ///     change <path>                     opens what the latest turn changed in a file
@@ -130,6 +137,31 @@ enum DemoDriver {
         case "attach": store.attach(rest.split(separator: " ").map { URL(fileURLWithPath: String($0)) })
         case "send": store.send()
         case "stop": store.stop()
+        case "dictation":
+            switch rest {
+            case "press": store.dictation.pressed(in: .main)
+            case "start":
+                guard let target = store.dictation.target else { return }
+                store.dictation.choose(target, startIn: .main)
+            case "download": store.dictation.download()
+            case "dismiss": store.dictation.offered = nil
+            case "stop": store.dictation.stop()
+            case "send": store.dictation.stop(send: true)
+            case "cancel": store.dictation.cancel()
+            case "remove": store.dictation.removeModel()
+            case "hold":
+                store.dictation.micPressed(in: .main)
+                store.dictation.micDrawnHeld()
+            case "hold send": store.dictation.micMoved(to: .send)
+            case "hold stop": store.dictation.micMoved(to: .stop)
+            case "hold cancel": store.dictation.micMoved(to: .cancel)
+            case "release": store.dictation.micReleased()
+            case "server":
+                guard let server = store.servers.first else { return }
+                store.setVoiceTarget(.server(server.id))
+            case "device": store.setVoiceTarget(.device)
+            default: break
+            }
         case "agent":
             guard let index = Int(rest), store.agents.indices.contains(index) else { return }
             let agent = store.agents[index]
@@ -139,6 +171,24 @@ enum DemoDriver {
         case "child":
             guard let waiting = store.selectedThread?.children?.waiting.first else { return }
             store.openStartedThread(waiting.threadID)
+        case "dialog":
+            guard let thread = store.selectedThread, let dialog = thread.dialogs.first else { return }
+            store.openScreen(on: dialog, of: thread)
+        case "dismiss":
+            guard let thread = store.selectedThread else { return }
+            store.dismissDialogs(of: thread)
+        case "click":
+            // A click on the screen at parts of its width and height: "click 0.6 0.56".
+            let place = rest.split(separator: " ").compactMap { Double($0) }
+            guard place.count == 2, let serverID = store.panelTarget?.serverID else { return }
+            for buttons in [1, 0] {
+                store.screen.input(serverID, ["type": "pointer", "x": place[0], "y": place[1], "buttons": buttons])
+            }
+        case "note":
+            guard let threadID = store.transcript.threadID,
+                  let row = store.transcript.rows.last(where: { if case .serverNote = $0.kind { true } else { false } })
+            else { return }
+            store.core.send("toggle_row", ["thread_id": threadID, "row_id": row.id])
         case "group":
             guard let threadID = store.transcript.threadID,
                   let row = store.transcript.rows.first(where: { if case .agents = $0.kind { true } else { false } })

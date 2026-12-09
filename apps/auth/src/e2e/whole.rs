@@ -164,6 +164,7 @@ impl Client {
             | Event::Reveal { .. }
             | Event::Gateway { .. }
             | Event::AllServers { .. }
+            | Event::Preferences { .. }
             | Event::ServerStats { .. }
             | Event::Screen { .. }
             | Event::Terminal { .. }
@@ -171,6 +172,12 @@ impl Client {
             | Event::Notifications { .. }
             | Event::Alert { .. }
             | Event::Work { .. }
+            | Event::VoiceSettings { .. }
+            | Event::VoiceProjectWords { .. }
+            | Event::VoiceModels { .. }
+            | Event::VoiceProviders { .. }
+            | Event::VoiceText { .. }
+            | Event::VoicePhase { .. }
             | Event::Badge { .. } => {}
         }
     }
@@ -236,12 +243,13 @@ async fn run_server(data: &DataDir, endpoint: iroh::Endpoint, key: DeviceKey) {
 
     let account = data.account().expect("setup linked the server");
     let me = key.public();
-    let access =
-        Access::new(Vec::new(), Some(AccountSource { auth_url: account.auth_url, key, cache: data.account_keys() }));
+    let source = AccountSource { auth_url: account.auth_url, key, cache: data.account_keys(), name: account.name };
+    let access = Access::new(Vec::new(), Some(source));
     access.keep_fresh();
     let alerts = Alerts::start(hub.clone(), access.clone(), me.clone()).await;
     let backup = Backup::new(hub.clone(), access.clone(), me, data.media());
-    let server = Server { hub, access, alerts, attachments: data.attachments(), backup };
+    let voice = motile_server::voice::Voice::new(data.voice());
+    let server = Server { hub, access, alerts, attachments: data.attachments(), backup, voice };
     tokio::spawn(server.run(endpoint));
 }
 
@@ -264,11 +272,58 @@ fn kinds(client: &Client) -> Vec<&'static str> {
         RowKind::Gap => "gap",
         RowKind::Handoff { .. } => "handoff",
         RowKind::Compaction { .. } => "compaction",
+        RowKind::ServerNote { .. } => "server_note",
+        RowKind::ShowScreen => "show_screen",
         RowKind::Agent { .. } => "agent",
         RowKind::Agents { .. } => "agents",
         RowKind::Moved { .. } => "moved",
     });
     kinds.collect()
+}
+
+#[sqlx::test]
+async fn a_renamed_server_and_client_take_their_machines_new_names(db: PgPool) {
+    let auth = Auth::start(db).await;
+    let folder = tempfile::tempdir().unwrap();
+    let server_data = DataDir::new(Some(folder.path().join("server"))).unwrap();
+    let server_key = server_data.device_key().unwrap();
+    let server_endpoint = bind(&server_key, &BindOptions { local_only: true, port: None }).await.unwrap();
+    let server_port = server_endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+    let mut client = Client::start(&folder.path().join("app"), &auth.base, server_port);
+    client.until("the account is known", |client| !client.account.device_key.is_empty()).await;
+    client.ask(Command::DevSignIn { email: "ann@example.com".into() }).await.unwrap();
+    client.ask(Command::WatchServers { on: true }).await.unwrap();
+    let token = client.ask(Command::CreateEnrollToken).await.unwrap();
+    let setup_options = setup::Options {
+        token: Some(token["token"].as_str().unwrap().to_string()),
+        auth_url: auth.base.clone(),
+        name: None,
+        assume_defaults: true,
+        skip_service: true,
+    };
+    setup::setup(&server_data, setup_options).await.unwrap();
+
+    // Both machines were named otherwise when they were linked.
+    let rename = "UPDATE devices SET name = 'old-name'";
+    sqlx::query(rename).execute(&auth.db).await.unwrap();
+    run_server(&server_data, server_endpoint, server_data.device_key().unwrap()).await;
+
+    let hostname = Environment::hostname();
+    let named = |client: &Client| client.servers.first().is_some_and(|server| server.name == hostname);
+    client.until("the server takes its machine's name", named).await;
+    let client_key = client.account.device_key.clone();
+    for _ in 0..100 {
+        let name: String = sqlx::query_scalar("SELECT name FROM devices WHERE public_key = $1")
+            .bind(&client_key)
+            .fetch_one(&auth.db)
+            .await
+            .unwrap();
+        if name == "Ann's Mac" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the client kept its old name");
 }
 
 #[sqlx::test]
@@ -359,7 +414,6 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let sent = client.ask(send).await.unwrap();
     let thread_id = sent["thread_id"].as_str().unwrap().to_string();
@@ -455,7 +509,6 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let showing = client.ask(send).await.unwrap()["thread_id"].as_str().unwrap().to_string();
     client.ask(Command::CloseThread { thread_id: thread_id.clone() }).await.unwrap();
@@ -511,7 +564,6 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     client.ask(more).await.unwrap();
     client
@@ -535,7 +587,6 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let unopened = client.ask(send).await.unwrap()["thread_id"].as_str().unwrap().to_string();
     client
@@ -657,7 +708,6 @@ async fn a_removed_servers_threads_stay_readable_from_the_copies_until_it_is_del
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let thread_id = client.ask(send).await.unwrap()["thread_id"].as_str().unwrap().to_string();
     client.ask(Command::OpenThread { server_id: build.clone(), thread_id: thread_id.clone() }).await.unwrap();
@@ -698,7 +748,6 @@ async fn a_removed_servers_threads_stay_readable_from_the_copies_until_it_is_del
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let refused =
         "“build-bo” is unlinked, so its threads are read-only. You can delete “build-bo” in settings to remove them.";
@@ -722,7 +771,6 @@ async fn a_removed_servers_threads_stay_readable_from_the_copies_until_it_is_del
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let continued = client.ask(send).await.unwrap()["thread_id"].as_str().unwrap().to_string();
     client.ask(Command::OpenThread { server_id: spare.clone(), thread_id: continued.clone() }).await.unwrap();
@@ -850,7 +898,6 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
         now: false,
         shown: serde_json::Value::Null,
         side_chat_of: None,
-        side_chats: Vec::new(),
     };
     let thread_id = first.ask(send).await.unwrap()["thread_id"].as_str().unwrap().to_string();
     first

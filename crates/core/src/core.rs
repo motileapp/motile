@@ -3,7 +3,7 @@
 //! network runs in a task of its own and reports back through the same channel.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -13,7 +13,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use iroh::Endpoint;
 use motile_openui::ToolError;
-use motile_protocol::auth_api::{Device, DeviceKind, Me, ServerLink};
+use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, Device, DeviceKind, Me, ServerLink, device_name, server_icon};
 use motile_protocol::auth_client::{AuthClient, DeviceDescription};
 use motile_protocol::gateway_wire::{GatewayReply, GatewaySignIn, GatewayState, Manage, McpAdding, McpChange};
 use motile_protocol::identity::{DeviceKey, random_token};
@@ -21,11 +21,12 @@ use motile_protocol::link::{BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, MOVE_A
 use motile_protocol::now;
 use motile_protocol::screen::ScreenInput;
 use motile_protocol::terminal::TerminalInput;
+use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bucket, ComputerUse, ComputerUseState,
-    ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Project,
-    PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadMatch, ToolStatus, Worktree,
-    WorktreeCleanup,
+    ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Preference,
+    Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadMatch, ToolStatus,
+    Worktree, WorktreeCleanup, WriterPick, WriterPurpose,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -56,6 +57,7 @@ use crate::link::{Link, LinkEvent, State, Status};
 use crate::mcp_servers;
 use crate::media::{self, MediaCache};
 use crate::outbox::{Outbox, Outgoing};
+use crate::preferences;
 use crate::pull_request;
 use crate::releases;
 use crate::render::agents::{self, AgentView, ThreadState};
@@ -73,13 +75,14 @@ use crate::server_stats;
 use crate::skills;
 use crate::sync::{self as relay, Origin, SYNC_PROTOCOL};
 use crate::terminal::{self, TerminalStatus, TerminalView};
+use crate::voice;
 use crate::{activity, usage};
 use motile_protocol::alerts::{ENDED_WORK_STAYS_SECS, ServerWork, WorkState};
 
 /// The newest items are rendered and sent first, so a long thread opens at once.
 const FIRST_ITEMS: usize = 30;
 /// How many threads the client left stay open and current, so that going back to one is instant.
-const LEFT_OPEN: usize = 4;
+const LEFT_OPEN: usize = 10;
 /// Streamed text is rendered at most this often.
 const RENDER_EVERY: Duration = Duration::from_millis(33);
 const SAVE_EVERY: Duration = Duration::from_secs(1);
@@ -112,8 +115,9 @@ const SKILLS_PROTOCOL: u32 = 28;
 const UI_PROTOCOL: u32 = 34;
 /// The first protocol whose servers know side chats.
 const SIDE_CHAT_PROTOCOL: u32 = 44;
-/// How long the skills a server listed are offered before it is asked again.
-const SKILLS_FRESH: Duration = Duration::from_secs(30);
+/// How long the skills a server listed are offered before it is asked again. It answers at once
+/// unless a skill changed, which it then lists.
+const SKILLS_FRESH: Duration = Duration::from_secs(5);
 /// How long the search has to stay as it is before the servers are asked.
 const SEARCH_DELAY: Duration = Duration::from_millis(120);
 /// How long a search waits for a server.
@@ -126,6 +130,9 @@ const LIMITS_STALE: Duration = Duration::from_secs(5 * 60);
 const BUSY_AFTER: Duration = Duration::from_secs(1);
 /// How long a message that didn't reach its server waits before it is sent again.
 const OUTBOX_RETRY: Duration = Duration::from_secs(3);
+/// How long a message waits for its server's answer before it is taken as lost and sent again,
+/// longer than the server takes over one.
+const OUTBOX_ANSWER_WITHIN: Duration = Duration::from_secs(120);
 /// How often the user's time that didn't reach its server is sent again, in ticks.
 const ENGAGED_RETRY_TICKS: u64 = 30;
 /// An endpoint that reached no server for this long is replaced, in case the fault is its own.
@@ -196,6 +203,10 @@ enum Input {
     IconFetched {
         server_id: String,
     },
+    /// A server's machine stopped being followed, as it went away or couldn't say.
+    StatsEnded {
+        server_id: String,
+    },
     /// The server refused to delete the threads, or couldn't be asked.
     DeleteFailed {
         server_id: String,
@@ -205,10 +216,11 @@ enum Input {
     ServerDeleteFailed {
         server_id: String,
     },
-    /// The server took the model that writes its titles and commit messages.
-    TextModelSet {
+    /// The server took what a writer of it runs.
+    WriterSet {
         server_id: String,
-        model: Option<String>,
+        purpose: WriterPurpose,
+        pick: WriterPick,
     },
     /// The server took what it is to do with pull requests by itself.
     PullRequestSettingsSet {
@@ -279,6 +291,11 @@ enum Input {
         thread_id: String,
         item_id: String,
         result: Result<Item, String>,
+    },
+    /// A server deleted a removed server's threads from its copy.
+    CopyDeleted {
+        origin: String,
+        thread_ids: Vec<String>,
     },
     /// A server's copy of the transcript of a removed server's thread.
     CopyOpened {
@@ -377,6 +394,18 @@ struct Server {
     limits: Vec<AgentLimits>,
     limits_read_at: Option<f64>,
     threads: HashMap<String, Thread>,
+}
+
+impl Server {
+    /// The icon its machine says it is, or the default one.
+    fn detected_icon(&self) -> &'static str {
+        let machine = self.info.as_ref().and_then(|info| info.machine.as_ref());
+        machine.and_then(|machine| server_icon(machine.icon.as_deref()?)).unwrap_or(DEFAULT_SERVER_ICON)
+    }
+
+    fn icon(&self) -> &'static str {
+        self.device.icon.as_deref().and_then(server_icon).unwrap_or_else(|| self.detected_icon())
+    }
 }
 
 struct OpenThread {
@@ -490,6 +519,19 @@ fn regap(open: &mut OpenThread) -> Option<Splice> {
         _ => Vec::new(),
     };
     open.transcript.set_gaps(gaps)
+}
+
+/// The threads the client `had`, with the ones that changed since and without the ones that were
+/// deleted, the latest first.
+fn with_changes(had: Option<&HashMap<String, Thread>>, changed: Vec<Thread>, removed: &[String]) -> Vec<Thread> {
+    let mut threads = had.cloned().unwrap_or_default();
+    for id in removed {
+        threads.remove(id);
+    }
+    threads.extend(changed.into_iter().map(|thread| (thread.id.clone(), thread)));
+    let mut threads: Vec<Thread> = threads.into_values().collect();
+    threads.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
+    threads
 }
 
 /// The item, with the whole input and output of the tool call `shown` already has when it came
@@ -635,6 +677,20 @@ struct Core {
     watched_screens: HashMap<String, WatchedScreen>,
     /// The terminals views show, by terminal.
     watched_terminals: HashMap<String, terminal::Watched>,
+    voice: Voice,
+    /// The preferences set on this device, which the servers are given.
+    preferences: Preferences,
+    /// The account's preferences as the client was last told them, once it was.
+    preferences_shown: Option<BTreeMap<String, Value>>,
+}
+
+/// Voice input as the core has it: the device's settings and models, the dictations on their way
+/// and the projects' dictionaries last told.
+struct Voice {
+    settings: voice::Settings,
+    device: Arc<motile_voice::Models>,
+    sessions: voice::Sessions,
+    project_words: HashMap<(String, String), Vec<VoiceWord>>,
 }
 
 /// The account's gateway, as far as the client knows it.
@@ -736,6 +792,18 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
 
     // The images of files that were looked at last time.
     let _ = std::fs::remove_dir_all(config.data_dir.join(SHOWN_FILES));
+    let settings: voice::Settings = cache.kept(voice::SETTINGS_KEY).unwrap_or_default();
+    let mut own: Preferences = cache.kept(preferences::CACHE_KEY).unwrap_or_default();
+    let defaults = voice::Settings::default().shared();
+    for (name, value) in settings.shared().into_iter().filter(|shared| !defaults.contains(shared)) {
+        preferences::seed(&mut own, name, value);
+    }
+    let voice = Voice {
+        settings,
+        device: voice::device_models(&config.data_dir),
+        sessions: voice::Sessions::default(),
+        project_words: HashMap::new(),
+    };
     let mut core = Core {
         auth: AuthClient::new(&config.auth_url),
         me: cache.account().unwrap_or_default(),
@@ -794,6 +862,9 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         watched_stats: HashMap::new(),
         watched_screens: HashMap::new(),
         watched_terminals: HashMap::new(),
+        voice,
+        preferences: own,
+        preferences_shown: None,
     };
     // Loading the syntax definitions takes a moment; better now than at the first code block.
     tokio::task::spawn_blocking(|| highlight::highlight("rust", "fn main() {}"));
@@ -857,9 +928,6 @@ impl Core {
         reply(&self.sink, id, result);
     }
 
-    /// Answers with what `answer` makes of the skills of `account` in the project, as the server
-    /// last listed them. Once that is older than `SKILLS_FRESH` it is asked again behind the
-    /// answer; only a project it never listed waits for it. A server too old to list them has none.
     /// Whether the thread can have side chats: one of the server's own that no agent started and that
     /// is no side chat itself, on a server that knows side chats.
     fn can_have_side_chats(&self, server_id: &str, thread_id: &str) -> bool {
@@ -871,15 +939,45 @@ impl Core {
         protocol >= SIDE_CHAT_PROTOCOL && thread.is_some_and(|thread| thread.parent.is_none())
     }
 
-    /// The thread's side chats the server has, by id and title, the newest first.
-    fn side_chats_of(&self, server_id: &str, thread_id: &str) -> Vec<(String, String)> {
-        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
-            return Vec::new();
-        };
-        let mut side_chats: Vec<&Thread> =
-            server.threads.values().filter(|thread| thread.side_chat_of() == Some(thread_id)).collect();
-        side_chats.sort_by(|one, other| other.created_at.total_cmp(&one.created_at));
-        side_chats.into_iter().map(|thread| (thread.id.clone(), thread.title.clone())).collect()
+    /// The threads the agent of a composer on the server can read, for its `@` menu: those of the
+    /// server and of the servers it links to that the user started and keeps, and the side chats
+    /// of the thread it writes in, but not that thread.
+    fn thread_choices(&self, server_id: &str, writing_in: Option<&str>) -> Vec<skills::ThreadChoice> {
+        let links = self.current_links();
+        let reached = self.servers.iter().filter(|server| {
+            let key = server.device.public_key.as_str();
+            !server.removed && (key == server_id || server_links::linked(links, server_id, key))
+        });
+        let mut choices = Vec::new();
+        for server in reached {
+            let key = server.device.public_key.as_str();
+            let projects: HashMap<String, String> =
+                self.cache.projects(key).into_iter().map(|project| (project.id, project.name)).collect();
+            let elsewhere = (key != server_id).then(|| short_name(&server.device.name));
+            for thread in server.threads.values() {
+                let side_chat = writing_in.is_some() && thread.side_chat_of() == writing_in && key == server_id;
+                let started_by_user = thread.parent.is_none();
+                let kept = thread.archived_at.is_none() && thread.moved_to.is_none();
+                if Some(thread.id.as_str()) == writing_in || !(side_chat || started_by_user && kept) {
+                    continue;
+                }
+                let project = projects.get(&thread.project_id).cloned().unwrap_or_default();
+                let description = match &elsewhere {
+                    Some(name) if project.is_empty() => name.clone(),
+                    Some(name) => format!("{project} · {name}"),
+                    None => project,
+                };
+                choices.push(skills::ThreadChoice {
+                    id: thread.id.clone(),
+                    title: thread.title.clone(),
+                    link: motile_protocol::thread_links::link(Some(key), &thread.id, &thread.title),
+                    description: if side_chat { "Side chat".to_string() } else { description },
+                    side_chat,
+                    updated_at: thread.updated_at,
+                });
+            }
+        }
+        choices
     }
 
     /// A new side chat of the thread, as its composer would start a thread: its project, agent,
@@ -904,12 +1002,17 @@ impl Core {
         })
     }
 
+    /// Answers with what `answer` makes of the skills of `account` in the project, as the server
+    /// last listed them. Once that is older than `SKILLS_FRESH` it is asked again behind the
+    /// answer; a project it never listed, or one to ask `now`, waits for it. A server too old to
+    /// list them has none.
     fn answer_with_skills(
         &self,
         id: u64,
         server_id: String,
         project_id: String,
         account: String,
+        now: bool,
         answer: impl FnOnce(&[Skill]) -> Value + Send + 'static,
     ) {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
@@ -924,7 +1027,7 @@ impl Core {
             let kept = listed.clone();
             let mut listed = listed.lock().await;
             let key = (server_id, project_id.clone());
-            match listed.get_mut(&key) {
+            match listed.get_mut(&key).filter(|_| !now) {
                 Some((at, _)) if at.elapsed() >= SKILLS_FRESH => {
                     *at = Instant::now();
                     tokio::spawn(list_skills(link, key.clone(), kept));
@@ -953,6 +1056,8 @@ impl Core {
         self.emit_account();
         self.sync_servers();
         self.emit_outbox();
+        self.emit(Event::VoiceSettings { settings: self.voice.settings.clone() });
+        self.tell_device_voice_models();
         self.emit(Event::StatsPlaceholders {
             loading: server_stats::placeholder("Loading"),
             unknown: server_stats::placeholder("Unknown"),
@@ -990,10 +1095,18 @@ impl Core {
                     self.emit_agent_rows(&thread_id, false, splice);
                 }
             }
-            Input::TextModelSet { server_id, model } => {
+            Input::WriterSet { server_id, purpose, pick } => {
                 let Some(server) = self.server_mut(&server_id) else { return };
                 let Some(info) = &mut server.info else { return };
-                info.text_model = model;
+                if purpose == WriterPurpose::Text {
+                    info.text_model = pick.model.clone();
+                }
+                if let Some(writers) = &mut info.writers {
+                    match purpose {
+                        WriterPurpose::Text => writers.text = pick,
+                        WriterPurpose::Dictation => writers.dictation = pick,
+                    }
+                }
                 let info = info.clone();
                 self.cache.set_server_info(&server_id, &info);
                 self.emit_servers();
@@ -1099,6 +1212,16 @@ impl Core {
             Input::Relayed(round) => self.relayed(round),
             Input::CopiesFetched { origin, projects, threads } => self.copies_fetched(&origin, projects, threads),
             Input::CopyOpened { thread_id, result } => self.copy_opened(&thread_id, result),
+            Input::CopyDeleted { origin, thread_ids } => {
+                for thread_id in thread_ids {
+                    self.list_message(&origin, Message::ThreadDeleted { thread_id });
+                }
+            }
+            Input::StatsEnded { server_id } => {
+                if self.watched_stats.contains_key(&server_id) {
+                    self.stats_ended(&server_id);
+                }
+            }
             Input::PageFetched { thread_id, at, result } => self.page_fetched(&thread_id, at, result),
             Input::ToolCallFetched { thread_id, item_id, result } => {
                 self.tool_call_fetched(&thread_id, &item_id, result)
@@ -1327,6 +1450,7 @@ impl Core {
                 self.forget_account();
             }
             Ok(me) => {
+                self.keep_named(&me);
                 let changed = me != self.me || self.account_error.is_some();
                 self.account_error = None;
                 if !changed {
@@ -1346,6 +1470,23 @@ impl Core {
                 self.emit_account();
             }
         }
+    }
+
+    /// Renames this client on the auth server when the account calls it otherwise, as once its
+    /// device was renamed.
+    fn keep_named(&self, me: &Me) {
+        let own = self.key.public();
+        let Some(device) = me.devices.iter().find(|device| device.public_key == own) else { return };
+        let name = device_name(&self.config.device_name);
+        if name.is_empty() || device.name == name {
+            return;
+        }
+        let (auth, key) = (self.auth.clone(), self.key.clone());
+        tokio::spawn(async move {
+            if let Err(error) = auth.set_name(&key, &name).await {
+                tracing::warn!("couldn't rename this device to {name}: {error:#}");
+            }
+        });
     }
 
     fn begin_sign_in(&mut self) -> Value {
@@ -1430,6 +1571,7 @@ impl Core {
         self.open.clear();
         self.followed.clear();
         self.cache.clear();
+        self.preferences.clear();
         self.outbox.clear();
         self.emit_outbox();
         self.media.clear();
@@ -1595,6 +1737,7 @@ impl Core {
                 platform: gone.platform.clone(),
                 created_at: gone.removed_at,
                 sometimes_off: false,
+                icon: None,
             };
             wanted.push((device, true));
         }
@@ -2026,13 +2169,17 @@ impl Core {
         }
     }
 
-    fn emit_servers(&self) {
+    fn emit_servers(&mut self) {
+        let account = self.account_preferences();
+        self.show_preferences(&account);
         let view = |server: &Server| ServerView {
             id: server.device.public_key.clone(),
             name: server.device.name.clone(),
             short_name: short_name(&server.device.name),
             platform: server.device.platform.clone(),
             sometimes_off: server.device.sometimes_off,
+            icon: server.icon().to_string(),
+            detected_icon: server.detected_icon().to_string(),
             queued_update: self.queued_update(&server.device.public_key),
             machine: server.info.as_ref().and_then(|info| info.machine.as_ref()).map(crate::server_stats::machine_view),
             removed: server.removed,
@@ -2091,8 +2238,10 @@ impl Core {
                 &server.device.name,
             ),
         };
-        self.emit(Event::Servers { servers: self.servers.iter().map(view).collect() });
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
+        let mut servers: Vec<ServerView> = self.servers.iter().map(view).collect();
+        preferences::arrange(&mut servers, &account, |server| &server.id);
+        self.emit(Event::Servers { servers });
         self.emit(Event::Backup { backup: backup::view(self.backup.saved.bucket.as_ref(), infos.clone()) });
         self.emit(Event::AllServers { all_servers: all_servers::view(infos) });
         self.emit_server_links();
@@ -2185,27 +2334,55 @@ impl Core {
     fn keep_server_map(&mut self) {
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
         let Some(map) = server_links::newest_map(infos) else { return };
-        let mut caught_up = Vec::new();
-        for server in &mut self.servers {
-            let Some(link) = server.link.clone().filter(|_| !server.removed && server.status.state == State::Connected)
-            else {
-                continue;
-            };
-            let Some(info) = server.info.as_mut() else { continue };
-            let Some(request) = server_links::catch_up(info, &map) else { continue };
-            caught_up.push((server.device.public_key.clone(), info.clone()));
-            tokio::spawn(async move {
-                if let Err(error) = link.request(&request).await {
-                    tracing::warn!("couldn't give a server the map of the servers: {error:#}");
-                }
-            });
-        }
-        for (server_id, info) in &caught_up {
-            self.cache.set_server_info(server_id, info);
-        }
-        if !caught_up.is_empty() {
+        if self
+            .catch_up_servers("the map of the servers", |info| server_links::catch_up(info, &map).into_iter().collect())
+        {
             self.emit_server_links();
         }
+    }
+
+    /// Gives every connected server that keeps older copies of some preferences the account's.
+    fn keep_preferences(&mut self) {
+        let account = self.account_preferences();
+        if self.catch_up_servers("the preferences", |info| preferences::catch_up(info, &account).into_iter().collect())
+        {
+            self.emit_servers();
+        }
+    }
+
+    fn account_preferences(&self) -> Preferences {
+        let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
+        preferences::account(&self.preferences, infos)
+    }
+
+    /// Tells the client the account's preferences when they changed, and takes those the core
+    /// follows itself.
+    fn show_preferences(&mut self, account: &Preferences) {
+        let values = preferences::values(account);
+        if self.preferences_shown.as_ref() == Some(&values) {
+            return;
+        }
+        let hidden = values.get(preferences::TURN_CHANGES).and_then(Value::as_bool).is_some_and(|shown| !shown);
+        if hidden != self.changes_hidden {
+            self.hide_changes(hidden);
+        }
+        if self.voice.settings.take_shared(&values) {
+            self.cache.keep(voice::SETTINGS_KEY, &self.voice.settings);
+            self.emit(Event::VoiceSettings { settings: self.voice.settings.clone() });
+        }
+        self.emit(Event::Preferences { preferences: values.clone() });
+        self.preferences_shown = Some(values);
+    }
+
+    /// Sets the preferences on this device, and gives them to every server that keeps them.
+    fn set_preferences(&mut self, set: impl IntoIterator<Item = (String, Value)>) {
+        let changed_at = now();
+        for (name, value) in set {
+            self.preferences.insert(name, Preference { value, changed_at });
+        }
+        self.cache.keep(preferences::CACHE_KEY, &self.preferences);
+        self.keep_preferences();
+        self.emit_servers();
     }
 
     /// Turns the settings every server has on wherever a connected server has them off, and gives
@@ -2213,6 +2390,14 @@ impl Core {
     fn keep_all_servers(&mut self) {
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
         let Some(all) = all_servers::newest(infos) else { return };
+        if self.catch_up_servers("what every server has on", |info| all_servers::catch_up(info, &all)) {
+            self.emit_servers();
+        }
+    }
+
+    /// Sends each connected server the requests `catch_up` makes of what it last said of itself,
+    /// which it changes to what the server keeps once they are done. Whether any server was behind.
+    fn catch_up_servers(&mut self, what: &'static str, catch_up: impl Fn(&mut ServerInfo) -> Vec<Request>) -> bool {
         let mut caught_up = Vec::new();
         for server in &mut self.servers {
             let Some(link) = server.link.clone().filter(|_| !server.removed && server.status.state == State::Connected)
@@ -2220,7 +2405,7 @@ impl Core {
                 continue;
             };
             let Some(info) = server.info.as_mut() else { continue };
-            let requests = all_servers::catch_up(info, &all);
+            let requests = catch_up(info);
             if requests.is_empty() {
                 continue;
             }
@@ -2228,18 +2413,15 @@ impl Core {
             tokio::spawn(async move {
                 for request in requests {
                     if let Err(error) = link.request(&request).await {
-                        tracing::warn!("couldn't turn on what every server has on: {error:#}");
+                        tracing::warn!("couldn't give a server {what}: {error:#}");
                     }
                 }
             });
         }
-        if caught_up.is_empty() {
-            return;
-        }
         for (server_id, info) in &caught_up {
             self.cache.set_server_info(server_id, info);
         }
-        self.emit_servers();
+        !caught_up.is_empty()
     }
 
     /// Tells each connected server that updates itself and is behind the newest release the client
@@ -2291,28 +2473,52 @@ impl Core {
     }
 
     fn watch_stats(&mut self, server_id: String) {
-        let sink = self.sink.clone();
         let Ok(link) = self.link(&server_id) else {
-            return sink(Event::ServerStats { server_id, stats: None });
+            return self.stats_ended(&server_id);
         };
-        let key = server_id.clone();
+        if self.is_offline(&server_id) {
+            self.stats_ended(&server_id);
+        }
+        let (sink, inputs, key) = (self.sink.clone(), self.inputs.clone(), server_id.clone());
         let task = tokio::spawn(async move {
             let mut kept = MachineStats::default();
-            let events = sink.clone();
             let id = server_id.clone();
             let watched = link
                 .watch_stats(|stats| {
                     server_stats::merge(&mut kept, stats);
                     let stats = Some(server_stats::view(&kept));
-                    events(Event::ServerStats { server_id: id.clone(), stats });
+                    sink(Event::ServerStats { server_id: id.clone(), stats });
                 })
                 .await;
             if let Err(error) = watched {
                 tracing::warn!("couldn't follow the stats of {server_id}: {error:#}");
-                sink(Event::ServerStats { server_id, stats: None });
+                let _ = inputs.send(Input::StatsEnded { server_id });
             }
         });
         self.watched_stats.insert(key, task.abort_handle());
+    }
+
+    /// Tells an open dropdown that its server is offline, or that it can't say what its machine does.
+    fn stats_ended(&self, server_id: &str) {
+        let stats = self.is_offline(server_id).then(|| server_stats::placeholder(self.offline_word(server_id)));
+        self.emit(Event::ServerStats { server_id: server_id.to_string(), stats });
+    }
+
+    /// Whether the server is known to be away, rather than on its way to answer.
+    fn is_offline(&self, server_id: &str) -> bool {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
+            return false;
+        };
+        server.out_of_reach || matches!(server.status.state, State::Off | State::Disconnected)
+    }
+
+    /// "Off" for a server that is sometimes on, "Offline" for one that should be there.
+    fn offline_word(&self, server_id: &str) -> &'static str {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        match server.is_some_and(|server| server.out_of_reach || server.status.state == State::Off) {
+            true => "Off",
+            false => "Offline",
+        }
     }
 
     /// Shows the server's screen until `WatchScreen` turns it off, or it fails.
@@ -2457,6 +2663,7 @@ impl Core {
     /// Tells the client about a server's projects, each with its icon if this device has the file.
     /// Icons it doesn't have yet are fetched, and the projects are told again when they arrive.
     fn emit_projects(&mut self, server_id: &str, projects: Vec<Project>) {
+        self.emit_project_words(server_id, &projects);
         let folder = self.config.data_dir.join("icons");
         let threads =
             self.servers.iter().find(|server| server.device.public_key == server_id).map(|server| &server.threads);
@@ -2505,6 +2712,35 @@ impl Core {
                 Ok(()) => drop(inputs.send(Input::IconFetched { server_id })),
                 Err(error) => tracing::debug!(project_id, "couldn't fetch a project's icon: {error:#}"),
             }
+        });
+    }
+
+    fn project_image(&mut self, id: u64, server_id: String, project_id: String, path: String) {
+        let folder = self.config.data_dir.join(SHOWN_FILES).join("project-images");
+        let kept = shown_file(&folder, &server_id, &format!("{project_id}/{path}"), None);
+        if kept.is_file() {
+            return self.reply(id, Ok(json!({ "file": kept })));
+        }
+        let link = match self.link(&server_id) {
+            Ok(link) => link,
+            Err(error) => return self.reply(id, Err(error)),
+        };
+        let sink = self.sink.clone();
+        tokio::spawn(async move {
+            let unfinished = kept.with_added_extension(format!("{id}.part"));
+            let fetched = async {
+                std::fs::create_dir_all(&folder)?;
+                let request = Request::ReadFile { project_id, thread_id: None, path, blob: None };
+                let (kind, ..) = link.file(&request, &unfinished).await?;
+                anyhow::ensure!(kind == FileKind::Image, "That image is too big to show.");
+                std::fs::rename(&unfinished, &kept)?;
+                Ok(())
+            };
+            let answer = fetched.await.map(|()| json!({ "file": kept })).map_err(|error| {
+                let _ = std::fs::remove_file(&unfinished);
+                error_text(error)
+            });
+            reply(&sink, id, answer);
         });
     }
 
@@ -2559,6 +2795,144 @@ impl Core {
             let _ = inputs.send(Input::MediaFetched { id: media_id, result });
         });
         self.media_waiting.insert(waiting_key, (vec![id], fetch.abort_handle()));
+    }
+
+    /// Tells the client of the projects' dictionaries that it doesn't have as they are.
+    fn emit_project_words(&mut self, server_id: &str, projects: &[Project]) {
+        for project in projects {
+            let key = (server_id.to_string(), project.id.clone());
+            if self.voice.project_words.get(&key) == Some(&project.voice_words) {
+                continue;
+            }
+            self.voice.project_words.insert(key, project.voice_words.clone());
+            let (server, project, words) = (server_id.to_string(), project.id.clone(), project.voice_words.clone());
+            self.emit(Event::VoiceProjectWords { server, project, words });
+        }
+    }
+
+    /// Tells the client of this device's models now and whenever they change.
+    fn tell_device_voice_models(&self) {
+        let (mut models, sink) = (self.voice.device.watch(), self.sink.clone());
+        tokio::spawn(async move {
+            loop {
+                let shown = models.borrow_and_update().clone();
+                sink(Event::VoiceModels { machine: None, models: shown });
+                if models.changed().await.is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Asks the server and answers with an empty object once it says `Ok`.
+    fn ask_server(&self, id: u64, server_id: &str, request: Request) {
+        let link = match self.link(server_id) {
+            Ok(link) => link,
+            Err(error) => return self.reply(id, Err(error)),
+        };
+        let sink = self.sink.clone();
+        tokio::spawn(async move {
+            let answer = link.request(&request).await.map(|_| json!({})).map_err(error_text);
+            reply(&sink, id, answer);
+        });
+    }
+
+    /// Changes the models of this device, for no `machine`, or asks the server to.
+    fn voice_model(
+        &self,
+        id: u64,
+        machine: Option<String>,
+        request: Request,
+        here: impl FnOnce(&Arc<motile_voice::Models>, Request) -> anyhow::Result<()>,
+    ) {
+        match machine {
+            Some(server) => self.ask_server(id, &server, request),
+            None => self.reply(id, here(&self.voice.device, request).map(|()| json!({})).map_err(error_text)),
+        }
+    }
+
+    /// The project's dictionary, as its server last listed the project.
+    fn project_words(&self, server_id: &str, project_id: &str) -> Vec<VoiceWord> {
+        let project = self.cache.projects(server_id).into_iter().find(|project| project.id == project_id);
+        project.map(|project| project.voice_words).unwrap_or_default()
+    }
+
+    /// The project's dictionary with this device's.
+    fn voice_words(&self, project: Option<&voice::ProjectRef>) -> Vec<VoiceWord> {
+        let words = project.map(|project| self.project_words(&project.server, &project.project)).unwrap_or_default();
+        voice::polish::merge(&self.voice.settings.words, &words)
+    }
+
+    /// The server that cleans up a dictation: the project's, else the one it went to, else any
+    /// connected one that takes dictations.
+    fn voice_writer(&self, project: Option<&voice::ProjectRef>, target: Option<&str>) -> Option<Arc<Link>> {
+        let takes = |server: &&Server| {
+            !server.removed
+                && server.status.state == State::Connected
+                && server.info.as_ref().is_some_and(|info| info.voice)
+        };
+        let named = project.map(|project| project.server.as_str()).or(target);
+        let chosen = match named {
+            Some(named) => self.servers.iter().filter(takes).find(|server| server.device.public_key == named),
+            None => self.servers.iter().find(takes),
+        };
+        chosen.and_then(|server| server.link.clone())
+    }
+
+    fn start_dictation(
+        &mut self,
+        id: u64,
+        target: voice::Target,
+        project: Option<voice::ProjectRef>,
+        sample_rate: u32,
+        raw: bool,
+    ) {
+        let server = match &target {
+            voice::Target::Device => None,
+            voice::Target::Server { server } | voice::Target::Cloud { server, .. } => Some(server.clone()),
+        };
+        let route = match &target {
+            voice::Target::Device => Ok(voice::Route::Device(self.voice.device.clone())),
+            voice::Target::Server { server } => {
+                self.voice_link(server).map(|link| voice::Route::Server(link, VoiceEngine::Local))
+            }
+            voice::Target::Cloud { server, provider } => {
+                let engine = VoiceEngine::Cloud { provider: *provider };
+                self.voice_link(server).map(|link| voice::Route::Server(link, engine))
+            }
+        };
+        let route = match route {
+            Ok(route) => route,
+            Err(error) => return self.reply(id, Err(error)),
+        };
+        let polish = (!raw).then(|| voice::Polish {
+            words: self.voice_words(project.as_ref()),
+            writer: self.voice_writer(project.as_ref(), server.as_deref()),
+        });
+        let session = std::sync::Arc::new(std::sync::OnceLock::<String>::new());
+        let (sink, named) = (self.sink.clone(), session.clone());
+        let text = move |text: String| {
+            let Some(session) = named.get() else { return };
+            sink(Event::VoiceText { session: session.clone(), text });
+        };
+        let started = voice::start(&self.voice.sessions, route, &self.voice.settings, polish, sample_rate, text);
+        let started = started.inspect(|started| {
+            let _ = session.set(started.clone());
+        });
+        self.reply(id, started.map(|session| json!({ "session": session })).map_err(error_text));
+    }
+
+    /// The link to a server that takes dictations, while it is connected.
+    fn voice_link(&self, server_id: &str) -> Result<Arc<Link>, String> {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        let name = server.map(|server| short_name(&server.device.name)).unwrap_or_else(|| "The server".to_string());
+        let Some(server) = server.filter(|server| server.status.state == State::Connected) else {
+            return Err(format!("{name} is offline, so it can't write out dictation now."));
+        };
+        if !server.info.as_ref().is_some_and(|info| info.voice) {
+            return Err(format!("Update {name} to dictate there."));
+        }
+        self.link(server_id)
     }
 
     fn cancel_media(&mut self, media_id: &str) {
@@ -3070,8 +3444,14 @@ impl Core {
         if !self.servers.iter().any(|server| server.device.public_key == origin && server.removed) {
             return;
         }
-        self.relay.read.insert(origin.to_string());
         let threads: Vec<Thread> = threads.into_iter().map(stopped).collect();
+        let shown = self.servers.iter().find(|server| server.device.public_key == origin).map(|server| &server.threads);
+        let same = shown.is_some_and(|shown| {
+            shown.len() == threads.len() && threads.iter().all(|thread| shown.get(&thread.id) == Some(thread))
+        });
+        if !self.relay.read.insert(origin.to_string()) && same {
+            return;
+        }
         self.media.remove(&self.cache.set_threads(origin, &threads));
         self.cache.set_projects(origin, &projects);
         let behind: Vec<String> = threads
@@ -3087,6 +3467,64 @@ impl Core {
         for thread_id in behind {
             self.open_copy(origin, &thread_id);
         }
+    }
+
+    fn is_removed(&self, server_id: &str) -> bool {
+        self.servers.iter().any(|server| server.device.public_key == server_id && server.removed)
+    }
+
+    /// The connected servers that keep a copy of the removed server's threads, or the one that
+    /// would be asked for them when none is known to.
+    fn copy_holders(&self, origin: &str) -> Vec<String> {
+        let peers = self.peers();
+        let copies = |id: &String| self.relay.marks.get(id).is_some_and(|marks| marks.copies.contains_key(origin));
+        let mut ids: Vec<String> = peers.keys().cloned().collect();
+        ids.sort();
+        let holders: Vec<String> = ids.iter().filter(|id| copies(id)).cloned().collect();
+        match holders.is_empty() {
+            true => ids.into_iter().take(1).collect(),
+            false => holders,
+        }
+    }
+
+    /// Deletes a removed server's thread and the agents it started from every connected server's
+    /// copy. Each logs the deletion, so the copies that aren't connected drop them too.
+    fn delete_copy(&mut self, id: u64, origin: &str, thread_id: &str) {
+        let name = self.server_name(origin);
+        let holders = self.copy_holders(origin);
+        if holders.is_empty() {
+            return self.reply(id, Err(format!("Connect a server that keeps “{name}”'s threads to delete this one.")));
+        }
+        let protocol = |id: &String| {
+            let server = self.servers.iter().find(|server| server.device.public_key == *id);
+            server.and_then(|server| server.info.as_ref()).map_or(0, |info| info.protocol)
+        };
+        let able: Vec<Arc<Link>> = holders
+            .iter()
+            .filter(|id| protocol(id) >= motile_protocol::DELETE_COPY_PROTOCOL)
+            .filter_map(|id| self.servers.iter().find(|server| server.device.public_key == *id)?.link.clone())
+            .collect();
+        if able.is_empty() {
+            return self.reply(id, Err(format!("Update your servers to delete “{name}”'s threads.")));
+        }
+        let thread_ids = self.start_deleting(origin, thread_id);
+        let request = Request::DeleteCopy { origin: origin.to_string(), thread_id: thread_id.to_string() };
+        let (sink, inputs, origin) = (self.sink.clone(), self.inputs.clone(), origin.to_string());
+        tokio::spawn(async move {
+            let mut asked = tokio::task::JoinSet::new();
+            for holder in able {
+                let request = request.clone();
+                asked.spawn(async move { holder.request(&request).await.map_err(error_text) });
+            }
+            let answers = asked.join_all().await;
+            if answers.iter().any(Result::is_ok) {
+                let _ = inputs.send(Input::CopyDeleted { origin, thread_ids });
+                return reply(&sink, id, Ok(json!({})));
+            }
+            let error = answers.into_iter().find_map(Result::err).unwrap_or_default();
+            let _ = inputs.send(Input::DeleteFailed { server_id: origin, thread_ids });
+            reply(&sink, id, Err(error));
+        });
     }
 
     /// Reads the transcript of a removed server's thread from a server's copy of it.
@@ -3121,6 +3559,7 @@ impl Core {
             LinkEvent::Status(status) => {
                 let refused = status.state == State::Refused;
                 let connected = status.state == State::Connected;
+                let was_offline = self.is_offline(server_id);
                 let Some(server) = self.server_mut(server_id) else { return };
                 server.away_since = match status.state {
                     State::Connected => None,
@@ -3153,11 +3592,17 @@ impl Core {
                 if reach_changed {
                     self.reach_changed(server_id);
                 }
+                let offline = self.is_offline(server_id);
+                if offline && !was_offline && self.watched_stats.contains_key(server_id) {
+                    self.stats_ended(server_id);
+                }
                 if connected {
                     self.send_outbox();
                     self.send_engaged();
                     // An open dropdown whose server went away follows it again.
                     if self.watched_stats.get(server_id).is_some_and(AbortHandle::is_finished) {
+                        let loading = Some(server_stats::placeholder("Loading"));
+                        self.emit(Event::ServerStats { server_id: server_id.to_string(), stats: loading });
                         self.watch_stats(server_id.to_string());
                     }
                     let screen = self.watched_screens.get(server_id).filter(|watched| watched.task.is_finished());
@@ -3181,6 +3626,12 @@ impl Core {
             }
             LinkEvent::List(message) => self.list_message(server_id, message),
             LinkEvent::Alert(alert) => self.alert(server_id, alert),
+            LinkEvent::VoiceModels(models) => {
+                self.emit(Event::VoiceModels { machine: Some(server_id.to_string()), models });
+            }
+            LinkEvent::VoiceProviders(providers) => {
+                self.emit(Event::VoiceProviders { server: server_id.to_string(), providers });
+            }
             LinkEvent::Thread { thread_id, message } if self.open.contains_key(&thread_id) => {
                 self.thread_message(&thread_id, message)
             }
@@ -3190,7 +3641,14 @@ impl Core {
 
     fn list_message(&mut self, server_id: &str, message: Message) {
         match message {
-            Message::Welcome { server: info, threads, projects } => {
+            Message::Welcome { server: info, threads, projects, removed, .. } => {
+                let threads = match removed {
+                    Some(removed) => {
+                        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+                        with_changes(server.map(|server| &server.threads), threads, &removed)
+                    }
+                    None => threads,
+                };
                 self.cache.set_server_info(server_id, &info);
                 self.media.remove(&self.cache.set_threads(server_id, &threads));
                 self.cache.set_projects(server_id, &projects);
@@ -3220,6 +3678,7 @@ impl Core {
                 self.give_backup(server_id);
                 self.keep_all_servers();
                 self.keep_server_map();
+                self.keep_preferences();
                 self.tell_of_release();
             }
             Message::Server { server: info } => {
@@ -3256,6 +3715,7 @@ impl Core {
                 }
                 self.keep_all_servers();
                 self.keep_server_map();
+                self.keep_preferences();
                 self.tell_of_release();
             }
             Message::Projects { projects } => {
@@ -3343,6 +3803,25 @@ impl Core {
         self.cache.kept(&format!("limits:{server_id}"))
     }
 
+    /// Whether active threads no one looks at are kept current, which costs a stream each: not on
+    /// a network that costs by the byte, nor in the background.
+    fn follows_unseen(&self) -> bool {
+        !self.relay.metered && !self.away.in_background()
+    }
+
+    /// Follows or stops following every thread no one looks at, as `follows_unseen` says.
+    fn refollow_all(&mut self) {
+        let mut threads: Vec<(String, String)> = self
+            .servers
+            .iter()
+            .flat_map(|server| server.threads.keys().map(|id| (server.device.public_key.clone(), id.clone())))
+            .collect();
+        threads.extend(self.followed.iter().map(|(id, followed)| (followed.server_id.clone(), id.clone())));
+        for (server_id, thread_id) in threads {
+            self.refollow(&server_id, &thread_id);
+        }
+    }
+
     /// Follows an active thread that isn't open, until its agent is done.
     fn refollow(&mut self, server_id: &str, thread_id: &str) {
         if self.open.contains_key(thread_id) {
@@ -3350,8 +3829,15 @@ impl Core {
         }
         let Ok(link) = self.link(server_id) else { return };
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
-        let active = server.and_then(|server| server.threads.get(thread_id)).is_some_and(follow::is_active);
+        let listed = server.and_then(|server| server.threads.get(thread_id)).is_some_and(follow::is_active);
+        let follows = self.follows_unseen();
+        let active = listed && follows;
         match self.followed.get_mut(thread_id) {
+            Some(followed) if !follows => {
+                followed.save(&self.cache, thread_id);
+                self.followed.remove(thread_id);
+                link.close(thread_id);
+            }
             None if active => {
                 let since = self.cache.synced_rev(thread_id);
                 let followed = Followed::new(server_id.to_string(), since, false, true);
@@ -3508,6 +3994,13 @@ impl Core {
                 if let Some(item_id) = reveal {
                     self.reveal_item(thread_id, &item_id, None);
                 }
+            }
+            Message::TextDone { id, rev, .. } => {
+                if !open.transcript.append_text(&id, "", rev) {
+                    return;
+                }
+                open.rev = rev;
+                open.unsaved.insert(id);
             }
             Message::TextDelta { id, text, rev } => {
                 if !open.transcript.append_text(&id, &text, rev) {
@@ -4070,7 +4563,7 @@ impl Core {
             let Some(message) = self.outbox.start(&self.cache, &message.id) else { continue };
             let inputs = self.inputs.clone();
             tokio::spawn(async move {
-                let result = link.request(&message.request()).await.map_err(error_text);
+                let result = link.request_within(&message.request(), OUTBOX_ANSWER_WITHIN).await.map_err(error_text);
                 let _ = inputs.send(Input::Delivered { message_id: message.id, result });
             });
         }
@@ -4142,6 +4635,8 @@ impl Core {
         let rows = transcript.rows().to_vec();
         open.agent = Some((agent_id.to_string(), transcript));
         self.emit_agent_rows(thread_id, true, Splice { start: 0, remove: 0, rows });
+        // A long prompt comes cut, as the rest of a tool call's input does.
+        self.load_tool_call(thread_id, agent_id);
     }
 
     fn schedule_render(&mut self) {
@@ -4199,11 +4694,13 @@ impl Core {
             }
             Command::Background => {
                 self.away.backgrounded();
+                self.refollow_all();
                 self.reply(id, Ok(json!({})));
             }
             Command::Foreground => {
                 tracing::info!("came back");
                 self.away.foregrounded();
+                self.refollow_all();
                 if !self.replace_stale_endpoint() {
                     self.network_changed();
                 }
@@ -4318,6 +4815,23 @@ impl Core {
                     let result = auth.me(&key).await.map_err(error_text);
                     let _ = inputs.send(Input::AccountChecked { key: key.public(), result });
                     reply(&sink, id, deleted.map(|_| json!({})));
+                });
+            }
+            Command::SetServerIcon { server_id, icon } => {
+                let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+                let detected = server.map(Server::detected_icon);
+                let icon = icon.filter(|icon| Some(icon.as_str()) != detected);
+                if let Some(device) = self.me.devices.iter_mut().find(|device| device.public_key == server_id) {
+                    device.icon = icon.clone();
+                }
+                self.sync_servers();
+                let (auth, key, sink, inputs) =
+                    (self.auth.clone(), self.key.clone(), self.sink.clone(), self.inputs.clone());
+                tokio::spawn(async move {
+                    let set = auth.set_server_icon(&key, &server_id, icon.as_deref()).await.map_err(error_text);
+                    let result = auth.me(&key).await.map_err(error_text);
+                    let _ = inputs.send(Input::AccountChecked { key: key.public(), result });
+                    reply(&sink, id, set.map(|_| json!({})));
                 });
             }
             Command::SetSometimesOff { server_id, sometimes_off } => {
@@ -4532,6 +5046,9 @@ impl Core {
                     self.relay.waiting.clear();
                     self.schedule_relay(RELAY_SOON);
                 }
+                if was != metered {
+                    self.refollow_all();
+                }
                 self.reply(id, Ok(json!({})));
             }
             Command::OpenThread { server_id, thread_id } => {
@@ -4546,6 +5063,9 @@ impl Core {
             Command::MarkSeen { thread_id } => {
                 self.mark_seen(&thread_id);
                 self.reply(id, Ok(json!({})));
+            }
+            Command::Request { server_id, request: Request::Delete { thread_id } } if self.is_removed(&server_id) => {
+                self.delete_copy(id, &server_id, &thread_id);
             }
             Command::Request { server_id, request } => {
                 let link = match self.link(&server_id) {
@@ -4631,24 +5151,25 @@ impl Core {
                     reply(&sink, id, images);
                 });
             }
+            Command::ProjectImage { server_id, project_id, path } => {
+                self.project_image(id, server_id, project_id, path)
+            }
             Command::SkillMenu { server_id, project_id, account, before_cursor, thread_id } => {
-                let side_chats = thread_id.as_deref().filter(|thread| self.can_have_side_chats(&server_id, thread));
-                if let Some(menu) = side_chats
-                    .and_then(|thread| skills::side_chat_menu(&before_cursor, &self.side_chats_of(&server_id, thread)))
-                {
+                let threads = || self.thread_choices(&server_id, thread_id.as_deref());
+                if let Some(menu) = skills::thread_menu(&before_cursor, &threads()) {
                     return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));
                 }
                 if skills::typed(&before_cursor).is_none() {
                     return self.reply(id, Ok(serde_json::to_value(skills::Menu::default()).unwrap_or_default()));
                 }
-                let side_chats = side_chats.is_some();
-                self.answer_with_skills(id, server_id, project_id, account, move |skills| {
+                let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
+                self.answer_with_skills(id, server_id, project_id, account, false, move |skills| {
                     let menu = skills::menu(&before_cursor, skills, side_chats);
                     serde_json::to_value(menu.unwrap_or_default()).unwrap_or_default()
                 });
             }
             Command::PrefetchSkills { server_id, project_id } => {
-                self.answer_with_skills(id, server_id, project_id, String::new(), |_| Value::Null);
+                self.answer_with_skills(id, server_id, project_id, String::new(), true, |_| Value::Null);
             }
             Command::SkillChips { server_id, project_id, account, text, thread_id } => {
                 let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
@@ -4660,23 +5181,14 @@ impl Core {
                     server_id,
                     project_id,
                     account,
+                    false,
                     move |skills| json!({ "chips": skills::chips(&text, skills, side_chats) }),
                 );
             }
             Command::Collapses { text } => {
                 self.reply(id, Ok(json!({ "collapsible": collapses(&text, &[]) })));
             }
-            Command::Send {
-                server_id,
-                thread_id,
-                new_thread,
-                text,
-                attachments,
-                now,
-                shown,
-                side_chat_of,
-                side_chats,
-            } => {
+            Command::Send { server_id, thread_id, new_thread, text, attachments, now, shown, side_chat_of } => {
                 if let Err(error) = self.link(&server_id) {
                     return self.reply(id, Err(error));
                 }
@@ -4729,7 +5241,7 @@ impl Core {
                     text,
                     attachments,
                     now,
-                    side_chats,
+                    side_chats: Vec::new(),
                     shown,
                     sent_at: motile_protocol::now(),
                     tries: 0,
@@ -4823,16 +5335,25 @@ impl Core {
                     );
                 });
             }
-            Command::SetTextModel { server_id, model } => {
+            Command::SetWriter { server_id, purpose, model, effort } => {
                 let link = match self.link(&server_id) {
                     Ok(link) => link,
                     Err(error) => return self.reply(id, Err(error)),
                 };
+                let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+                let picks_writers =
+                    server.and_then(|server| server.info.as_ref()).is_some_and(|info| info.writers.is_some());
+                let request = match picks_writers {
+                    true => Request::SetWriter { purpose, model: model.clone(), effort: effort.clone() },
+                    false if purpose == WriterPurpose::Text => Request::SetTextModel { model: model.clone() },
+                    false => return self.reply(id, Err("Update the server to pick what cleans up dictations.".into())),
+                };
                 let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
                 tokio::spawn(async move {
-                    let set = link.request(&Request::SetTextModel { model: model.clone() }).await;
+                    let set = link.request(&request).await;
                     if set.is_ok() {
-                        let _ = inputs.send(Input::TextModelSet { server_id, model });
+                        let pick = WriterPick { model, effort: effort.filter(|_| picks_writers) };
+                        let _ = inputs.send(Input::WriterSet { server_id, purpose, pick });
                     }
                     reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
                 });
@@ -4915,6 +5436,26 @@ impl Core {
                 let set = self.put_links(links);
                 let sink = self.sink.clone();
                 tokio::spawn(async move { reply(&sink, id, set.await.map(|links| json!({ "links": links }))) });
+            }
+            Command::SetServerOrder { servers } => {
+                self.set_preferences([(preferences::SERVER_ORDER.to_string(), json!(servers))]);
+                self.reply(id, Ok(json!({})));
+            }
+            Command::SetPreferences { preferences } => {
+                self.set_preferences(preferences);
+                self.reply(id, Ok(json!({})));
+            }
+            Command::SeedPreferences { preferences } => {
+                let mut seeded = false;
+                for (name, value) in preferences {
+                    seeded |= preferences::seed(&mut self.preferences, name, value);
+                }
+                if seeded {
+                    self.cache.keep(preferences::CACHE_KEY, &self.preferences);
+                    self.keep_preferences();
+                    self.emit_servers();
+                }
+                self.reply(id, Ok(json!({})));
             }
             Command::SetServerMap { map } => {
                 let map = ServerMap { changed_at: now(), ..map };
@@ -5610,6 +6151,10 @@ impl Core {
                                 notes.push(format!("Couldn't read the limits on {shown}. {}", unexpected(&other)));
                                 continue;
                             }
+                            Err(error) if offline(&error.to_string()) => {
+                                notes.push(format!("Couldn't reach {shown}."));
+                                continue;
+                            }
                             Err(error) => {
                                 notes.push(format!("Couldn't read the limits on {shown}. {}", error_text(error)));
                                 continue;
@@ -5715,6 +6260,120 @@ impl Core {
                 self.media.clear();
                 self.reply(id, Ok(json!({})));
             }
+            Command::VoiceSet { change } => {
+                let before = self.voice.settings.shared();
+                self.voice.settings.apply(change);
+                self.cache.keep(voice::SETTINGS_KEY, &self.voice.settings);
+                self.emit(Event::VoiceSettings { settings: self.voice.settings.clone() });
+                let changed: Vec<(String, Value)> =
+                    self.voice.settings.shared().into_iter().filter(|shared| !before.contains(shared)).collect();
+                if !changed.is_empty() {
+                    self.set_preferences(changed);
+                }
+                self.reply(id, Ok(json!({})));
+            }
+            Command::VoiceProjectWords { server, project, words } => {
+                let request = Request::SetVoiceWords { project_id: project, words };
+                self.ask_server(id, &server, request);
+            }
+            Command::VoiceModelDownload { machine, model } => {
+                let action = ModelAction::Download;
+                self.voice_model(id, machine, Request::VoiceModel { action, model }, |models, request| {
+                    let Request::VoiceModel { model, .. } = request else { return Ok(()) };
+                    models.download(&model)
+                });
+            }
+            Command::VoiceModelCancel { machine, model } => {
+                let action = ModelAction::Cancel;
+                self.voice_model(id, machine, Request::VoiceModel { action, model }, |models, request| {
+                    let Request::VoiceModel { model, .. } = request else { return Ok(()) };
+                    models.cancel(&model)
+                });
+            }
+            Command::VoiceModelRemove { machine, model } => {
+                let action = ModelAction::Remove;
+                self.voice_model(id, machine, Request::VoiceModel { action, model }, |models, request| {
+                    let Request::VoiceModel { model, .. } = request else { return Ok(()) };
+                    models.remove(&model)
+                });
+            }
+            Command::VoiceModelUse { machine, model } => {
+                let action = ModelAction::Use;
+                self.voice_model(id, machine, Request::VoiceModel { action, model }, |models, request| {
+                    let Request::VoiceModel { model, .. } = request else { return Ok(()) };
+                    models.use_model(&model)
+                });
+            }
+            Command::VoiceModelUseExisting { machine, path } => {
+                self.voice_model(id, machine, Request::VoiceUseExisting { path }, |models, request| {
+                    let Request::VoiceUseExisting { path } = request else { return Ok(()) };
+                    models.use_existing(&path)
+                });
+            }
+            Command::VoiceModelUnload { machine } => {
+                self.voice_model(id, machine, Request::VoiceUnload, |models, _| {
+                    models.unload();
+                    Ok(())
+                });
+            }
+            Command::VoiceModelSettings { machine, device, idle_unload_secs, streaming } => {
+                let request = Request::VoiceModelSettings { device, idle_unload_secs, streaming };
+                self.voice_model(id, machine, request, |models, request| {
+                    let Request::VoiceModelSettings { device, idle_unload_secs, streaming } = request else {
+                        return Ok(());
+                    };
+                    models.set(device, idle_unload_secs, streaming);
+                    Ok(())
+                });
+            }
+            Command::VoiceProviderSet { server, provider, key, model } => {
+                self.ask_server(id, &server, Request::VoiceProviderSet { provider, key, model });
+            }
+            Command::VoiceStart { target, project, sample_rate, raw } => {
+                self.start_dictation(id, target, project, sample_rate, raw)
+            }
+            Command::VoiceProjectWordsGet { server, project } => {
+                let words = self.project_words(&server, &project);
+                let (told_server, told_project, told) = (server.clone(), project.clone(), words.clone());
+                self.emit(Event::VoiceProjectWords { server: told_server, project: told_project, words: told });
+                self.reply(id, Ok(json!({ "server": server, "project": project, "words": words })));
+            }
+            Command::VoiceAudio { session, pcm } => {
+                let passed = voice::audio(&self.voice.sessions, &session, &pcm);
+                self.reply(id, passed.map(|()| json!({})).map_err(error_text));
+            }
+            Command::VoiceFinish { session, draft } => {
+                let (sessions, settings) = (self.voice.sessions.clone(), self.voice.settings.clone());
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let phase = |phase| sink(Event::VoicePhase { session: session.clone(), phase });
+                    let finished = voice::finish(sessions, session.clone(), settings, draft, phase).await;
+                    reply(&sink, id, finished.map(|written| json!(written)).map_err(error_text));
+                });
+            }
+            Command::VoiceCancel { session } => {
+                voice::cancel(&self.voice.sessions, &session);
+                self.reply(id, Ok(json!({})));
+            }
+            Command::VoiceSkipCleanup { session } => {
+                voice::skip_cleanup(&self.voice.sessions, &session);
+                self.reply(id, Ok(json!({})));
+            }
+            Command::VoicePolish { text, project, draft } => {
+                let words = self.voice_words(project.as_ref());
+                let writer = self.voice_writer(project.as_ref(), None);
+                let (settings, sink) = (self.voice.settings.clone(), self.sink.clone());
+                tokio::spawn(async move {
+                    let text = voice::polish::polish(&text, &words, settings.remove_fillers);
+                    let skip = tokio::sync::Notify::new();
+                    let cleaned = voice::clean_up(text, &settings, draft, writer, &skip, || {}).await;
+                    reply(&sink, id, Ok(json!(cleaned)));
+                });
+            }
+            Command::VoiceHints { project } => {
+                let terms = voice::polish::terms(&self.voice_words(project.as_ref()));
+                self.reply(id, Ok(json!({ "terms": terms })));
+            }
             Command::ReloadKeybindings => {
                 if self.keybindings.reload() {
                     self.emit_keybindings();
@@ -5751,10 +6410,6 @@ impl Core {
             }
             Command::UiConfirm { thread_id, row_id, call_id, allow } => {
                 self.with_programs(&thread_id, |programs| programs.confirm(&row_id, call_id, allow));
-                self.reply(id, Ok(json!({})));
-            }
-            Command::HideChanges { hidden } => {
-                self.hide_changes(hidden);
                 self.reply(id, Ok(json!({})));
             }
             Command::ToggleRow { thread_id, row_id } => {
@@ -6121,7 +6776,8 @@ impl Core {
     fn load_tool_call(&mut self, thread_id: &str, item_id: &str) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let agent = open.agent.as_ref().and_then(|(_, transcript)| transcript.item(item_id));
-        let item = open.transcript.item(item_id).or(agent);
+        let starting = open.agents.iter().find(|item| item.id == item_id);
+        let item = open.transcript.item(item_id).or(agent).or(starting);
         if !item.is_some_and(|item| matches!(&item.kind, ItemKind::Tool { call } if call.cut)) {
             return;
         }
@@ -6155,6 +6811,13 @@ impl Core {
             Err(error) => return tracing::debug!(thread_id, item_id, "couldn't fetch a tool call: {error}"),
         };
         self.cache.save_items(thread_id, &[&item], None);
+        if let Some(starting) = open.agents.iter_mut().find(|starting| starting.id == item.id) {
+            *starting = item.clone();
+            if open.agent.as_ref().is_some_and(|(id, _)| *id == item.id) {
+                self.open_agent(thread_id, item_id);
+            }
+        }
+        let Some(open) = self.open.get_mut(thread_id) else { return };
         let of_agent = open.agent.as_mut().filter(|(id, _)| item.parent.as_ref() == Some(id));
         if let Some((_, transcript)) = of_agent {
             let splice = transcript.item(item_id).is_some().then(|| transcript.upsert(item, false)).flatten();
@@ -6715,6 +7378,7 @@ fn stopped(thread: Thread) -> Thread {
         agents: 0,
         git_stage: None,
         terminals: Vec::new(),
+        dialogs: Vec::new(),
         ..thread
     }
 }
@@ -6769,7 +7433,9 @@ fn section_of(thread: &Thread, children: Option<&Children>, out_of_reach: bool) 
     if out_of_reach {
         return Section::Active;
     }
-    let waits = thread.needs_approval || children.is_some_and(|children| !children.waiting.is_empty());
+    let waits = thread.needs_approval
+        || !thread.dialogs.is_empty()
+        || children.is_some_and(|children| !children.waiting.is_empty());
     let works = thread.running
         || thread.monitoring
         || children.is_some_and(|children| children.running > 0 || children.side_chats_work);
@@ -6833,6 +7499,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_server_shows_the_icon_chosen_for_it_else_the_one_its_machine_says_it_is() {
+        let server = |chosen: Option<&str>, detected: Option<&str>| {
+            let info = serde_json::from_value(json!({
+                "version": "1", "protocol": 1, "hostname": "box", "home": "/", "agents": [], "models": [],
+                "machine": { "os": "macOS 27.2", "cores": 10, "memory_total": 1, "icon": detected },
+            }));
+            Server {
+                device: Device {
+                    public_key: "s".into(),
+                    kind: DeviceKind::Server,
+                    name: "studio".into(),
+                    platform: "macos".into(),
+                    created_at: 0.0,
+                    sometimes_off: false,
+                    icon: chosen.map(str::to_string),
+                },
+                removed: false,
+                link: None,
+                status: Status::default(),
+                away_since: None,
+                lost_at: None,
+                out_of_reach: false,
+                info: Some(info.unwrap()),
+                limits: Vec::new(),
+                limits_read_at: None,
+                threads: HashMap::new(),
+            }
+        };
+        let shown = |server: Server| (server.icon().to_string(), server.detected_icon().to_string());
+        assert_eq!(shown(server(None, Some("mac-mini"))), ("mac-mini".into(), "mac-mini".into()));
+        assert_eq!(shown(server(Some("laptop"), Some("mac-mini"))), ("laptop".into(), "mac-mini".into()));
+        assert_eq!(shown(server(None, None)), ("server".into(), "server".into()));
+        assert_eq!(shown(server(Some("toaster"), Some("blender"))), ("server".into(), "server".into()));
+    }
+
+    #[test]
     fn an_update_the_server_cant_put_in_place_comes_with_the_command_that_does() {
         let old_server =
             "This server can't replace /usr/local/bin/motile. Run the install command on its machine again.";
@@ -6861,6 +7563,7 @@ mod tests {
             no_project,
             origin: origin.map(str::to_string),
             created_at: 0.0,
+            voice_words: Vec::new(),
         };
         let projects = [
             project("a", "motile", Some("github.com/o/motile"), false),
@@ -6893,11 +7596,20 @@ mod tests {
     }
 
     #[test]
-    fn a_long_server_name_is_cut_to_eight_characters() {
-        assert_eq!(short_name("studio"), "studio");
-        assert_eq!(short_name("build-box1"), "build-bo");
-        assert_eq!(short_name("Yektas-MacBook-Pro"), "Yektas-M");
-        assert_eq!(short_name("my server one"), "my serve");
+    fn a_list_of_changes_updates_the_threads_the_client_had() {
+        let at = |id: &str, title: &str, updated_at: f64| Thread {
+            id: id.into(),
+            title: title.into(),
+            updated_at,
+            ..thread(false, false, false)
+        };
+        let had: HashMap<String, Thread> =
+            [at("a", "A", 1.0), at("b", "B", 2.0), at("c", "C", 3.0)].into_iter().map(|t| (t.id.clone(), t)).collect();
+
+        let threads = with_changes(Some(&had), vec![at("a", "A again", 4.0), at("d", "D", 0.5)], &["b".into()]);
+
+        let listed: Vec<(&str, &str)> = threads.iter().map(|t| (t.id.as_str(), t.title.as_str())).collect();
+        assert_eq!(listed, [("a", "A again"), ("c", "C"), ("d", "D")]);
     }
 
     #[test]
@@ -6905,12 +7617,6 @@ mod tests {
         let parameters = callback_parameters("motile://auth?code=abc&state=one%20two#identifier");
         assert_eq!(parameters.get("code").map(String::as_str), Some("abc"));
         assert_eq!(parameters.get("state").map(String::as_str), Some("one two"));
-    }
-
-    #[test]
-    fn query_values_are_decoded() {
-        assert_eq!(percent_decode("a%20b+c%2Fd"), "a b c/d");
-        assert_eq!(percent_decode("100%"), "100%");
     }
 
     fn thread(running: bool, monitoring: bool, needs_approval: bool) -> Thread {
@@ -6945,8 +7651,15 @@ mod tests {
             moved_to: None,
             moved_from: None,
             terminals: Vec::new(),
+            dialogs: Vec::new(),
             rev: 3,
         }
+    }
+
+    #[test]
+    fn query_values_are_decoded() {
+        assert_eq!(percent_decode("a%20b+c%2Fd"), "a b c/d");
+        assert_eq!(percent_decode("100%"), "100%");
     }
 
     #[test]

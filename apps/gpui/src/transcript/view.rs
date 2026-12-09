@@ -498,6 +498,7 @@ impl TranscriptView {
         let Some(thread_id) = self.model.read(cx).thread_id.clone() else { return };
         self.hold_still(cx);
         let row_id = row_id.to_string();
+        self.model.update(cx, |model, _| model.toggled = Some(row_id.clone()));
         self.store.update(cx, |store, _| store.send(Command::ToggleRow { thread_id, row_id }));
     }
 

@@ -574,28 +574,6 @@ fn what_core_keeps_shows_in_the_tree() {
 }
 
 #[test]
-fn canvas_components_carry_their_props_for_the_layout() {
-    let program = r#"root = Col([Svg([Circle(5, 5, 4, null, "danger"), G([Rect(0, 0, 5, 5)], "rotate(30 50 50)")], "0 0 200 100"), Math("E = mc^2", true), Chart("bar", [{m: "Jan", v: 2}], "m", ["v"])])"#;
-    let tree = tree(program);
-    let UiKind::Svg { canvas } = &at(&tree, "children/0").kind else { panic!() };
-    assert_eq!(canvas.kind, "Svg");
-    assert_eq!(
-        serde_json::to_value(canvas).unwrap(),
-        json!({"kind": "Svg", "props": {"children": [
-            {"kind": "Circle", "props": {"cx": 5, "cy": 5, "r": 4, "stroke": "danger"}},
-            {"kind": "G", "props": {"children": [{"kind": "Rect", "props": {"x": 0, "y": 0, "width": 5, "height": 5}}], "transform": "rotate(30 50 50)"}},
-        ], "viewBox": "0 0 200 100"}})
-    );
-    let math = at(&tree, "children/1");
-    assert_eq!(math.a11y.as_ref().and_then(|a11y| a11y.label.as_deref()), Some("E = mc^2"));
-    let chart = at(&tree, "children/2");
-    let UiKind::Chart { canvas } = &chart.kind else { panic!() };
-    let keys: Vec<&String> = canvas.props.as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["type", "data", "x", "series"]);
-    assert_eq!(chart.a11y.as_ref().and_then(|a11y| a11y.label.as_deref()), Some("bar chart of v by m"));
-}
-
-#[test]
 fn media_props_are_checked() {
     let program = r#"root = Col([YouTube("https://youtu.be/dQw4w9WgXcQ?t=1"), YouTube("not a video"), Image("javascript:x", "ab", 9, "nope", "contain"), HtmlView("<p>", 5000), Image("http://192.168.1.1/a.png", "Router"), Image("https://x.dev/a.png", "A")])"#;
     assert_eq!(

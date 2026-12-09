@@ -10,9 +10,10 @@ use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use motile_protocol::auth_api::{
-    DevLoginRequest, DevLoginResponse, DeviceKind, EnrollRequest, EnrollResponse, EnrollToken, ExchangeRequest, Me,
-    PushRegistration, PushService, PushTarget, PushWork, RelayRequest, SealedAlert, ServerLink, ServerLinksRequest,
-    ServerSettingsRequest, Session, SessionRequest, enroll_message, link_message,
+    DevLoginRequest, DevLoginResponse, DeviceKind, DeviceNameRequest, EnrollRequest, EnrollResponse, EnrollToken,
+    ExchangeRequest, Me, PushRegistration, PushService, PushTarget, PushWork, RelayRequest, SealedAlert,
+    ServerIconRequest, ServerLink, ServerLinksRequest, ServerSettingsRequest, Session, SessionRequest, device_name,
+    enroll_message, link_message, server_icon,
 };
 use motile_protocol::identity::{is_public_key, random_install_code, random_token, sha256_hex, verify, verify_request};
 use motile_protocol::now;
@@ -26,11 +27,8 @@ use crate::error::{AppError, AppResult};
 use crate::google::Identity;
 use crate::{AppState, db, limits};
 
-const MAX_NAME_CHARS: usize = 100;
-
 fn clean(text: &str, fallback: &str) -> String {
-    let cleaned: String =
-        text.trim().chars().filter(|character| !character.is_control()).take(MAX_NAME_CHARS).collect();
+    let cleaned = device_name(text);
     if cleaned.is_empty() { fallback.to_string() } else { cleaned }
 }
 
@@ -252,6 +250,71 @@ pub async fn remove_device(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Renames the device that asks, once its machine is named anew.
+pub async fn set_own_name(
+    State(state): State<AppState>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AppResult<Json<Value>> {
+    let Caller::Device(public_key) = caller(&state, &method, &uri, &headers, &body).await? else {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "A device names only itself."));
+    };
+    linked_user(&state, &public_key).await?;
+    let request: DeviceNameRequest = parse(&body, "a device's name")?;
+    let name = clean(&request.name, "");
+    if name.is_empty() {
+        return Err(AppError::bad_request("A device's name can't be empty."));
+    }
+    db::set_device_name(&state.db, &public_key, &name).await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// The account of a person who sets something of the account: signed in to the web app, or on one
+/// of its clients. A server that tries is refused with `refused`.
+async fn setting_user(
+    state: &AppState,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    body: &[u8],
+    refused: &str,
+) -> AppResult<UserRow> {
+    match caller(state, method, uri, headers, body).await? {
+        Caller::Web(user) => Ok(user),
+        Caller::Device(public_key) => {
+            let user = linked_user(state, &public_key).await?;
+            if db::device_kind(&state.db, &public_key).await? != Some(DeviceKind::Client) {
+                return Err(AppError::new(StatusCode::FORBIDDEN, refused));
+            }
+            Ok(user)
+        }
+    }
+}
+
+/// Chooses the icon one of the account's servers is shown with, or goes back to the one its machine
+/// says it is. Only someone signed in can, in a client or on the web.
+pub async fn set_server_icon(
+    State(state): State<AppState>,
+    Path(target): Path<String>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AppResult<Json<Value>> {
+    let user = setting_user(&state, &method, &uri, &headers, &body, "A server's icon is chosen from a client.").await?;
+    let request: ServerIconRequest = parse(&body, "a server's icon")?;
+    let icon = request.icon.as_deref();
+    if icon.is_some_and(|icon| server_icon(icon).is_none()) {
+        return Err(AppError::bad_request("That isn't one of the servers' icons."));
+    }
+    if !db::set_server_icon(&state.db, user.id, &target, icon).await? {
+        return Err(AppError::not_found());
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
 /// Sets what is set of one of the account's servers. Only someone signed in can, in a client or on
 /// the web.
 pub async fn set_server(
@@ -262,16 +325,7 @@ pub async fn set_server(
     headers: HeaderMap,
     body: Bytes,
 ) -> AppResult<Json<Value>> {
-    let user = match caller(&state, &method, &uri, &headers, &body).await? {
-        Caller::Web(user) => user,
-        Caller::Device(public_key) => {
-            let user = linked_user(&state, &public_key).await?;
-            if db::device_kind(&state.db, &public_key).await? != Some(DeviceKind::Client) {
-                return Err(AppError::new(StatusCode::FORBIDDEN, "A server is set from a client."));
-            }
-            user
-        }
-    };
+    let user = setting_user(&state, &method, &uri, &headers, &body, "A server is set from a client.").await?;
     let request: ServerSettingsRequest = parse(&body, "a server's settings")?;
     if !db::set_sometimes_off(&state.db, user.id, &target, request.sometimes_off).await? {
         return Err(AppError::not_found());
@@ -288,16 +342,7 @@ pub async fn set_relay(
     headers: HeaderMap,
     body: Bytes,
 ) -> AppResult<Json<Value>> {
-    let user = match caller(&state, &method, &uri, &headers, &body).await? {
-        Caller::Web(user) => user,
-        Caller::Device(public_key) => {
-            let user = linked_user(&state, &public_key).await?;
-            if db::device_kind(&state.db, &public_key).await? != Some(DeviceKind::Client) {
-                return Err(AppError::new(StatusCode::FORBIDDEN, "The relay is set from a client."));
-            }
-            user
-        }
-    };
+    let user = setting_user(&state, &method, &uri, &headers, &body, "The relay is set from a client.").await?;
     let request: RelayRequest =
         serde_json::from_slice(&body).map_err(|_| AppError::bad_request("That isn't a relay request."))?;
     let url = match request.url.as_deref().map(str::trim).filter(|url| !url.is_empty()) {
@@ -339,16 +384,7 @@ pub async fn delete_server_completely(
     uri: Uri,
     headers: HeaderMap,
 ) -> AppResult<Json<Value>> {
-    let user = match caller(&state, &method, &uri, &headers, b"").await? {
-        Caller::Web(user) => user,
-        Caller::Device(public_key) => {
-            let user = linked_user(&state, &public_key).await?;
-            if db::device_kind(&state.db, &public_key).await? != Some(DeviceKind::Client) {
-                return Err(AppError::new(StatusCode::FORBIDDEN, "Servers are deleted from a client."));
-            }
-            user
-        }
-    };
+    let user = setting_user(&state, &method, &uri, &headers, b"", "Servers are deleted from a client.").await?;
     if !db::delete_server_completely(&state.db, user.id, &target).await? {
         return Err(AppError::not_found());
     }

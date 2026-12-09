@@ -8,6 +8,8 @@
     <!-- The servers' alerts, and what the agents do while they work, as a Live Update from Android 16. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- Dictation, which Whisper writes out on the device. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <queries>
         <!-- The browser that signs in, as a Custom Tab. -->

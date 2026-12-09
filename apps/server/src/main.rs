@@ -37,7 +37,8 @@ enum CliCommand {
         token: Option<String>,
         #[arg(long, env = "MOTILE_AUTH_URL", default_value = DEFAULT_AUTH_URL)]
         auth_url: String,
-        /// How the server appears in the client. Defaults to the hostname.
+        /// How the server appears in the clients. Without it, the server is named as its machine is,
+        /// and renamed with it.
         #[arg(long)]
         name: Option<String>,
         /// Ask nothing.
@@ -125,6 +126,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
             auth_url: account.auth_url,
             key: data_dir.device_key()?,
             cache: data_dir.account_keys(),
+            name: account.name,
         }),
         None => None,
     };
@@ -162,6 +164,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     }
     hub.keep_computer_use_running();
     hub.keep_screen_checked();
+    hub.keep_dialogs_watched(motile_server::screen::stand_in());
     hub.keep_agents_found();
     hub.refresh_models_soon();
     hub.keep_files_swept();
@@ -193,7 +196,8 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     let backup = Backup::new(hub.clone(), access.clone(), key.public(), data_dir.media());
     backup.start();
     let alerts = Alerts::start(hub.clone(), access.clone(), key.public()).await;
-    let server = Server { hub: hub.clone(), access, alerts, attachments: data_dir.attachments(), backup };
+    let voice = motile_server::voice::Voice::new(data_dir.voice());
+    let server = Server { hub: hub.clone(), access, alerts, attachments: data_dir.attachments(), backup, voice };
     // Once the clients can connect, so the agents a restart cut off don't hold up the server.
     hub.continue_interrupted();
     tokio::select! {

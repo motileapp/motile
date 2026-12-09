@@ -86,6 +86,16 @@ impl Followed {
                 item.rev = rev;
                 self.rev = rev;
             }
+            Message::TextDone { id, rev, .. } => {
+                if !self.unsaved.contains_key(&id) {
+                    let Some(item) = cache.item(thread_id, &id) else { return true };
+                    self.unsaved.insert(id.clone(), item);
+                }
+                if let Some(item) = self.unsaved.get_mut(&id) {
+                    item.rev = rev;
+                }
+                self.rev = rev;
+            }
             Message::Activity { activity } => {
                 self.working = is_working(&activity);
                 cache.set_activity(thread_id, &activity);

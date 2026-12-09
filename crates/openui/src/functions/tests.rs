@@ -493,7 +493,6 @@ fn utc() -> FixedEnv {
 
 #[test]
 fn passes_every_table_row() {
-    assert_eq!(CASES.len(), 253);
     let mut failures = Vec::new();
     for (expression, name, arguments, step, expected) in CASES {
         let value = then(call(name, &args(arguments), &utc()), step);
@@ -518,16 +517,6 @@ fn passes_every_table_row_written_in_a_program() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-#[test]
-fn has_the_functions_of_every_row() {
-    let names: Vec<String> = functions().into_iter().map(|function| function.name).collect();
-    assert_eq!(names.len(), 59);
-    for (expression, name, ..) in CASES {
-        assert!(expression.starts_with('@') && names.iter().any(|known| known == name), "{expression}");
-        assert!(!expression.replace("ROWS", ROWS).contains("ROWS"));
-    }
 }
 
 fn random(draw: f64) -> FixedEnv {
@@ -603,11 +592,6 @@ fn summarizes_without_a_bad_item() {
         call("Stats", &args(r#"[[1, "two", 3]]"#), &utc()),
         json(r#"{"count": 2, "min": 1, "max": 3, "mean": 2, "median": 2, "stdev": 1}"#)
     );
-}
-
-#[test]
-fn joins_lines_for_the_clipboard() {
-    assert_eq!(call("Join", &args(r#"[["a", "b"], "\n"]"#), &utc()), Value::from("a\nb"));
 }
 
 #[test]

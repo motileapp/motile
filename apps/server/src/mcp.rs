@@ -1,8 +1,9 @@
 //! The `motile` MCP server, on the loopback interface, which only the agents your server started
-//! can call, each with the token of its thread: `read_thread` reads what a handoff left out,
-//! `openui_guide` teaches programs, `check_ui` checks one before the agent shows it, the agent
-//! tools start agents on any of your server's accounts and follow and drive them and the other
-//! threads, and the rest start, list and change threads, projects and pull requests.
+//! can call, each with the token of its thread: `send_to_user` shows the user a message before the
+//! turn ends, `read_thread` reads what a handoff left out, `openui_guide` teaches programs,
+//! `check_ui` checks one before the agent shows it, the agent tools start agents on any of your
+//! server's accounts and follow and drive them and the other threads, and the rest start, list and
+//! change threads, projects and pull requests.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
@@ -17,7 +18,7 @@ use motile_protocol::wire::{Agent, HandoffEnd, Item, ItemKind};
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
+use rmcp::model::{CallToolResult, ContentBlock, MetaObject, ServerCapabilities, ServerConfig};
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -34,7 +35,7 @@ use crate::ui;
 
 pub const SERVER_NAME: &str = "motile";
 /// The tools as the agents name them.
-pub const TOOLS: [&str; 22] = [
+pub const TOOLS: [&str; 23] = [
     "mcp__motile__read_thread",
     "mcp__motile__list_accounts",
     "mcp__motile__start_agent",
@@ -57,6 +58,7 @@ pub const TOOLS: [&str; 22] = [
     "mcp__motile__move_thread",
     "mcp__motile__openui_guide",
     "mcp__motile__check_ui",
+    "mcp__motile__send_to_user",
 ];
 /// What Claude Code reads its `Authorization` header from.
 pub const AUTHORIZATION_VARIABLE: &str = "MOTILE_MCP_AUTHORIZATION";
@@ -174,6 +176,11 @@ fn caller(parts: &Parts) -> anyhow::Result<String> {
     parts.extensions.get::<Caller>().map(|caller| caller.0.clone()).context("The caller has no thread.")
 }
 
+/// Claude Code loads the tool from the start, instead of behind its tool search.
+fn always_loaded() -> MetaObject {
+    MetaObject(json!({"anthropic/alwaysLoad": true}).as_object().cloned().unwrap_or_default())
+}
+
 fn answered<T: Serialize>(result: anyhow::Result<T>) -> CallToolResult {
     match result.and_then(|value| Ok(serde_json::to_string(&value)?)) {
         Ok(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
@@ -183,6 +190,22 @@ fn answered<T: Serialize>(result: anyhow::Result<T>) -> CallToolResult {
 
 #[tool_router]
 impl Tools {
+    /// Shows the user a Markdown message in this thread, exactly as written, before your turn ends.
+    /// Use it for what the user must see in full mid-turn, such as a screenshot, a draft, a code
+    /// block, or what a question you are about to ask refers to. Images, videos, files and programs
+    /// in it show as in a reply. Don't repeat it in your reply.
+    #[tool(
+        name = "send_to_user",
+        annotations(title = "Send a message to the user", read_only_hint = true),
+        meta = always_loaded()
+    )]
+    async fn send_to_user(&self, Parameters(request): Parameters<SendToUser>) -> CallToolResult {
+        if request.message.trim().is_empty() {
+            return CallToolResult::error(vec![ContentBlock::text("The message is empty.")]);
+        }
+        CallToolResult::success(vec![ContentBlock::text("Shown to the user.")])
+    }
+
     /// Reads a thread of this server: its messages, or everything that happened in it, a page at
     /// a time.
     #[tool(name = "read_thread", annotations(title = "Read a thread", read_only_hint = true))]
@@ -285,7 +308,8 @@ impl Tools {
     /// Without `wait` this returns at once, and you are told when the agent finishes or asks
     /// something: end your turn then instead of checking on it. With `wait` it returns when the
     /// agent finishes, asks a question, or `timeout_seconds` pass, which never stops the agent.
-    /// With `server` it starts there, in `project` or the project with your repository.
+    /// With `server` it starts there, in `project` or the project with your repository, as a thread
+    /// of its own that the user's sidebar lists, not one under yours; you are still told how it does.
     #[tool(name = "start_agent", annotations(title = "Start an agent"))]
     async fn start_agent(
         &self,
@@ -475,6 +499,12 @@ impl ServerHandler for Tools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
     }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SendToUser {
+    /// Markdown, shown as written.
+    pub message: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -809,15 +839,22 @@ pub enum View {
 pub fn read_thread(store: &Store, request: &ReadThread) -> anyhow::Result<Value> {
     let thread_id = &request.thread_id;
     let thread = store.thread_summary(thread_id)?.context("No thread on this server has that id.")?;
+    let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let items = match &request.item_id {
         Some(item_id) => vec![store.item(thread_id, item_id)?.context("That thread has no item with that id.")?],
         None => {
-            let after = request.after.unwrap_or(-1);
-            let items = store.items_since(thread_id, 0)?.into_iter();
-            items.filter(|item| item.seq as i64 > after && shown(item, request.view)).collect()
+            let from = u64::try_from(request.after.unwrap_or(-1).saturating_add(1)).unwrap_or(0);
+            // One more than the page, to say whether there are more.
+            let mut items = Vec::new();
+            store.walk_items(thread_id, from, false, |item| {
+                if shown(&item, request.view) {
+                    items.push(item);
+                }
+                items.len() <= limit
+            })?;
+            items
         }
     };
-    let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let max_chars = request.max_chars_per_item.unwrap_or(DEFAULT_CHARS).clamp(1, MAX_CHARS);
     let offset = request.text_offset.unwrap_or(0);
     let page: Vec<&Item> = items.iter().take(limit).collect();
@@ -837,7 +874,7 @@ fn shown(item: &Item, view: View) -> bool {
     }
     let message = match &item.kind {
         ItemKind::User { .. } | ItemKind::Assistant { .. } | ItemKind::Notice { .. } => true,
-        ItemKind::Tool { call } => call.name == PLAN_TOOL,
+        ItemKind::Tool { call } => call.name == PLAN_TOOL || call.sent_to_user().is_some(),
         _ => false,
     };
     message && item.parent.is_none()
@@ -865,10 +902,11 @@ fn entry(item: &Item, offset: usize, max_chars: usize) -> Value {
 fn described(item: &Item) -> (&'static str, &'static str, String) {
     match &item.kind {
         ItemKind::User { text, context, programs, side_chats, .. } => {
-            ("user", "done", crate::side_chats::told(ui::told(text, context.as_ref(), programs), side_chats))
+            ("user", "done", crate::thread_links::told(ui::told(text, context.as_ref(), programs), side_chats))
         }
         ItemKind::Assistant { text } => ("assistant", "done", text.clone()),
         ItemKind::Thinking { text } => ("thinking", "done", text.clone()),
+        ItemKind::Tool { call } if let Some(message) = call.sent_to_user() => ("assistant", "done", message),
         ItemKind::Tool { call } => {
             let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
             let output = call.output.as_deref().map(|output| format!("\n{output}")).unwrap_or_default();
@@ -941,6 +979,7 @@ mod tests {
             moved_to: None,
             moved_from: None,
             terminals: Vec::new(),
+            dialogs: Vec::new(),
             rev: 0,
         };
         let stored = StoredThread {
