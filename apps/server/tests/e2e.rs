@@ -2866,10 +2866,10 @@ async fn a_thread_works_with_the_account_it_was_started_with_and_moves_to_anothe
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
     let names: Vec<&str> = server.agent_accounts.iter().map(|account| account.name.as_str()).collect();
-    assert_eq!(names, ["Default", "Default", "Default", "Personal"]);
-    let personal_id = server.agent_accounts[3].id.clone();
+    assert_eq!(names, ["Default", "Personal", "Default", "Default"]);
+    let personal_id = server.agent_accounts[1].id.clone();
     assert!(uuid::Uuid::parse_str(&personal_id).is_ok(), "{personal_id}");
-    assert_eq!(server.agent_accounts[3].variables[0].value, "", "a sensitive value stays on the server");
+    assert_eq!(server.agent_accounts[1].variables[0].value, "", "a sensitive value stays on the server");
     // The new account's agent is asked what models it runs, and the clients are told once it answered.
     let lists_for = |server: &ServerInfo, account: &str| {
         server.models.iter().any(|model| model.account == account && model.id == "claude-opus-5-5")
@@ -2983,8 +2983,8 @@ async fn an_account_signs_in_with_the_code_its_page_showed_and_is_saved() {
     assert_eq!((email.as_deref(), plan.as_deref()), (Some("work@motile.app"), Some("Max")));
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
-    let saved = server.agent_accounts.last().unwrap();
-    assert_eq!((saved.id.as_str(), saved.name.as_str()), (account.as_str(), "Work"));
+    let saved = server.agent_accounts.iter().find(|saved| saved.id == account).unwrap();
+    assert_eq!(saved.name, "Work");
     assert_eq!((saved.email.as_deref(), saved.plan.as_deref()), (Some("work@motile.app"), Some("Max")));
 
     let Message::SignInLink { id, .. } = start().await.unwrap() else { panic!("a sign-in starts with its link") };
@@ -5846,7 +5846,7 @@ async fn an_agent_names_the_gateway_account_of_the_agent_it_asks_for() {
     let (harness, connection, mut list) = with_children().await;
     harness.serve_gateway().await;
     harness.access.set_gateway(Some(DeviceKey::generate().public()));
-    accounts_until(&mut list, &["claude", "codex", "antigravity", "gateway-claude", "gateway-codex"]).await;
+    accounts_until(&mut list, &["claude", "gateway-claude", "codex", "gateway-codex", "antigravity"]).await;
     let new_thread = full_access(&harness, &connection, Agent::Codex).await;
     let thread_id = send(&connection, None, new_thread, "Run greet.py").await;
     finished_transcript(&connection, &thread_id).await;
@@ -6454,8 +6454,8 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
 
     harness.access.set_gateway(Some(DeviceKey::generate().public()));
     let server =
-        accounts_until(&mut list, &["claude", "codex", "antigravity", "gateway-claude", "gateway-codex"]).await;
-    let gateway = &server.agent_accounts[3];
+        accounts_until(&mut list, &["claude", "gateway-claude", "codex", "gateway-codex", "antigravity"]).await;
+    let gateway = &server.agent_accounts[1];
     assert!(gateway.gateway && gateway.name == "Gateway" && gateway.folder.ends_with("gateway/claude"), "{gateway:?}");
     let config = std::fs::read_to_string(harness.dir.path().join("gateway/codex/config.toml")).unwrap();
     assert!(config.contains("model_provider = \"motile\""), "{config}");
@@ -6467,7 +6467,7 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
     assert!(matches!(saved, Message::Error { .. }), "{saved:?}");
     let made = connection.request(&Request::MakeAgentAccountDefault { id: "gateway-claude".into() }).await.unwrap();
     assert_eq!(made, Message::Ok);
-    accounts_until(&mut list, &["gateway-claude", "claude", "codex", "antigravity", "gateway-codex"]).await;
+    accounts_until(&mut list, &["gateway-claude", "claude", "codex", "gateway-codex", "antigravity"]).await;
 
     let new_thread = NewThread {
         id: None,

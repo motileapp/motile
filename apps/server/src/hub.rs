@@ -1035,6 +1035,7 @@ impl Hub {
     }
 
     fn keep_agent_accounts(self: &Arc<Self>, accounts: Vec<AgentAccount>) -> anyhow::Result<()> {
+        let accounts = agent_accounts::in_agent_order(accounts);
         self.store.set_setting(AGENT_ACCOUNTS, Some(&serde_json::to_string(&accounts)?))?;
         *self.lock_agent_accounts() = accounts;
         self.announce_server();
