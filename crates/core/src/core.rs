@@ -81,7 +81,7 @@ use motile_protocol::alerts::{ENDED_WORK_STAYS_SECS, ServerWork, WorkState};
 /// The newest items are rendered and sent first, so a long thread opens at once.
 const FIRST_ITEMS: usize = 30;
 /// How many threads the client left stay open and current, so that going back to one is instant.
-const LEFT_OPEN: usize = 4;
+const LEFT_OPEN: usize = 10;
 /// Streamed text is rendered at most this often.
 const RENDER_EVERY: Duration = Duration::from_millis(33);
 const SAVE_EVERY: Duration = Duration::from_secs(1);
