@@ -277,7 +277,7 @@ async fn serve(
     hub.keep_computer_use_running();
 
     // After a restart the old endpoint may take a moment to let go of the port.
-    let options = BindOptions { local_only: true, port };
+    let options = BindOptions { local_only: true, port, ..BindOptions::default() };
     let mut endpoint = motile_server::serve::bind(server_key, &options).await;
     for _ in 0..50 {
         if endpoint.is_ok() {
@@ -298,7 +298,15 @@ async fn serve(
         join_account(&hub, &access, server_key, &endpoint, account).await;
     }
     let voice = Voice::with_engine(dir.path().join("voice"), Some(Arc::new(Timing)), true);
-    let server = Server { hub: hub.clone(), access: access.clone(), alerts, attachments, backup, voice };
+    let server = Server {
+        hub: hub.clone(),
+        access: access.clone(),
+        alerts,
+        attachments,
+        backup,
+        voice,
+        clients: Default::default(),
+    };
     tokio::spawn(server.run(endpoint.clone()));
     (endpoint, address, hub, access)
 }
@@ -6867,7 +6875,7 @@ async fn an_agents_request_reaches_the_gateway_as_its_threads_and_streams_back()
     let release = Arc::new(tokio::sync::Notify::new());
     let (gateway_endpoint, mut asked) = fake_gateway(release.clone()).await;
     let gateway_port = gateway_endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
-    let options = BindOptions { local_only: true, port: None };
+    let options = BindOptions { local_only: true, ..BindOptions::default() };
     let endpoint = motile_server::serve::bind(&DeviceKey::generate(), &options).await.unwrap();
     let lookup = iroh::address_lookup::MemoryLookup::new();
     lookup.add_endpoint_info(

@@ -100,6 +100,18 @@ impl DataDir {
         std::fs::write(self.0.join("account.json"), serde_json::to_string_pretty(account)?)?;
         Ok(())
     }
+
+    /// The UDP port this server last bound, reused across restarts so clients reconnect directly.
+    pub fn port(&self) -> Option<u16> {
+        std::fs::read_to_string(self.0.join("port")).ok()?.trim().parse().ok().filter(|port| *port != 0)
+    }
+
+    pub fn save_port(&self, port: u16) {
+        if port == 0 {
+            return;
+        }
+        let _ = std::fs::write(self.0.join("port"), port.to_string());
+    }
 }
 
 fn default_data_dir() -> Option<PathBuf> {

@@ -26,8 +26,16 @@ pub async fn claude_models(environment: &Environment) -> Option<Vec<ModelInfo>> 
     let mut answers = ask::claude(environment, &["--bare"], &["list_models"]).await.ok()?;
     let listed = answers.remove("list_models")?.ok()?;
     let mut models = claude_list(serde_json::from_value(listed["models"].clone()).ok()?);
-    for model in &mut models {
-        model.default_effort = claude_default_effort(environment, model).await;
+    let mut asks = tokio::task::JoinSet::new();
+    for (index, model) in models.iter().enumerate() {
+        let environment = environment.clone();
+        let model = model.clone();
+        asks.spawn(async move { (index, claude_default_effort(&environment, &model).await) });
+    }
+    while let Some(asked) = asks.join_next().await {
+        if let Ok((index, effort)) = asked {
+            models[index].default_effort = effort;
+        }
     }
     Some(models)
 }

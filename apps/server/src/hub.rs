@@ -118,6 +118,7 @@ const AUTO_UPDATE_EVERY: Duration = Duration::from_secs(30 * 60);
 const CONTINUE_AFTER_THIS_RESTART: &str = "continue_after_this_restart";
 /// How long a stopped agent has to save its session before it is killed.
 const AGENTS_STOP_WITHIN: Duration = Duration::from_secs(2);
+const AGENTS_STOP_POLL: Duration = Duration::from_millis(25);
 /// How long Claude Code's process waits for the thread's next message once its turn has ended, so
 /// that the turn starts with its MCP servers connected.
 const RESTING_PROCESS_STAYS: Duration = Duration::from_secs(2 * 60);
@@ -733,16 +734,18 @@ impl Hub {
         if self.gateway.set(way).is_err() {
             bail!("The way to the gateway is served already.");
         }
-        let has_gateway = key.borrow_and_update().is_some();
-        self.offer_gateway(has_gateway).await?;
         let hub = Arc::downgrade(self);
         tokio::spawn(async move {
             let mut every = tokio::time::interval(GATEWAY_ACCOUNTS_EVERY);
+            let mut first = true;
             loop {
-                tokio::select! {
-                    changed = key.changed() => if changed.is_err() { return },
-                    _ = every.tick() => {}
+                if !first {
+                    tokio::select! {
+                        changed = key.changed() => if changed.is_err() { return },
+                        _ = every.tick() => {}
+                    }
                 }
+                first = false;
                 let has_gateway = key.borrow_and_update().is_some();
                 let Some(hub) = hub.upgrade() else { return };
                 if let Err(error) = hub.offer_gateway(has_gateway).await {
@@ -772,31 +775,31 @@ impl Hub {
     async fn offer_gateway(self: &Arc<Self>, has_gateway: bool) -> anyhow::Result<()> {
         let Some(way) = self.gateway.get() else { return Ok(()) };
         let mut listed_others = false;
-        if has_gateway {
-            match way.tunnel.accounts().await {
-                Ok(pool) => {
-                    let mut kept = way.pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let ids = |pool: &[GatewayAccount]| pool.iter().map(|pooled| pooled.id.clone()).collect::<Vec<_>>();
-                    listed_others = ids(&kept) != ids(&pool);
-                    *kept = pool;
-                    *way.pool_read.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
+        let (mcp_servers, signed_out) = match has_gateway {
+            true => {
+                let (accounts, mcp_servers, signed_out) =
+                    tokio::join!(way.tunnel.accounts(), way.tunnel.mcp_servers(), self.signed_out_usual());
+                match accounts {
+                    Ok(pool) => {
+                        let mut kept = way.pool.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let ids =
+                            |pool: &[GatewayAccount]| pool.iter().map(|pooled| pooled.id.clone()).collect::<Vec<_>>();
+                        listed_others = ids(&kept) != ids(&pool);
+                        *kept = pool;
+                        *way.pool_read.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
+                    }
+                    Err(error) => tracing::debug!("couldn't ask the gateway for its accounts: {error:#}"),
                 }
-                Err(error) => tracing::debug!("couldn't ask the gateway for its accounts: {error:#}"),
+                let mcp_servers = mcp_servers.unwrap_or_else(|error| {
+                    tracing::debug!("couldn't ask the gateway for its MCP servers: {error:#}");
+                    vec![]
+                });
+                (mcp_servers, signed_out)
             }
-        }
-        let mcp_servers = match has_gateway {
-            true => way.tunnel.mcp_servers().await.unwrap_or_else(|error| {
-                tracing::debug!("couldn't ask the gateway for its MCP servers: {error:#}");
-                vec![]
-            }),
-            false => vec![],
+            false => (vec![], vec![]),
         };
         *way.mcp_servers.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = mcp_servers;
         let pool = way.pool();
-        let signed_out = match has_gateway {
-            true => self.signed_out_usual().await,
-            false => vec![],
-        };
         self.send_mcp_setups().await;
         let offer = |accounts: Vec<AgentAccount>| {
             let offered = agent_accounts::with_gateway(accounts, has_gateway.then_some((way.folder.as_path(), &pool)));
@@ -846,13 +849,24 @@ impl Hub {
             .agent_accounts()
             .into_iter()
             .filter(|account| gateways(account) && agent_accounts::is_usual(account) && account.email.is_none());
-        let mut signed_out = vec![];
+        let mut checks = tokio::task::JoinSet::new();
         for account in unknown {
             let environment = agent_accounts::environment(&self.environment, &account);
-            match limits::login(account.agent, &environment).await {
-                Ok((None, _)) => signed_out.push(account.id),
-                Ok(_) => {}
-                Err(error) => tracing::debug!("couldn't ask who is signed in to {}: {error:#}", account.id),
+            checks.spawn(async move {
+                match limits::login(account.agent, &environment).await {
+                    Ok((None, _)) => Some(account.id),
+                    Ok(_) => None,
+                    Err(error) => {
+                        tracing::debug!("couldn't ask who is signed in to {}: {error:#}", account.id);
+                        None
+                    }
+                }
+            });
+        }
+        let mut signed_out = vec![];
+        while let Some(checked) = checks.join_next().await {
+            if let Ok(Some(id)) = checked {
+                signed_out.push(id);
             }
         }
         signed_out
@@ -1632,12 +1646,16 @@ impl Hub {
         if continues && let Err(error) = self.store.set_setting(CONTINUE_AFTER_THIS_RESTART, Some("true")) {
             tracing::error!("couldn't note that the threads continue after the restart: {error:#}");
         }
-        let processes: Vec<u32> = self
+        let mut processes: Vec<u32> = self
             .each_thread(|live| {
                 if let Some(preparing) = &live.preparing {
                     preparing.task.abort();
                 }
-                live.run.as_ref().map(|run| run.process_id)
+                let process_id = live.run.as_ref().map(|run| run.process_id);
+                if let Some(run) = &mut live.run {
+                    run.input = None;
+                }
+                process_id
             })
             .await;
         if processes.is_empty() {
@@ -1646,7 +1664,15 @@ impl Hub {
         for process_id in &processes {
             signal(*process_id, libc::SIGTERM);
         }
-        tokio::time::sleep(AGENTS_STOP_WITHIN).await;
+        let deadline = Instant::now() + AGENTS_STOP_WITHIN;
+        loop {
+            processes.retain(|process_id| group_alive(*process_id));
+            if processes.is_empty() {
+                return;
+            }
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else { break };
+            tokio::time::sleep(AGENTS_STOP_POLL.min(remaining)).await;
+        }
         for process_id in processes {
             signal(process_id, libc::SIGKILL);
         }
@@ -6692,6 +6718,15 @@ fn signal(process_id: u32, signal_number: i32) {
         return;
     }
     unsafe { libc::kill(-group, signal_number) };
+}
+
+fn group_alive(process_id: u32) -> bool {
+    let Ok(group) = i32::try_from(process_id) else { return false };
+    if group <= 0 {
+        return false;
+    }
+    let result = unsafe { libc::kill(-group, 0) };
+    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 fn tail(text: &str, max_chars: usize) -> &str {

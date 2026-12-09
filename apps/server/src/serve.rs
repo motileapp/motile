@@ -18,7 +18,7 @@ use motile_protocol::voice::ModelAction;
 use motile_protocol::wire::{
     Actor, ClientRecord, ConnectionPath, Message, Request, RestartWhen, ServerUpdate, WriterPurpose,
 };
-use motile_protocol::{ALPN, PACKED_ALPN, error_text, now};
+use motile_protocol::{ALPN, PACKED_ALPN, RESTARTING_CLOSE, error_text, now};
 use tokio::io::AsyncReadExt;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, watch};
@@ -33,8 +33,11 @@ use crate::{files, history, linear, ricrac, stats, ui_tools, update};
 
 const NOT_LINKED: u32 = 403;
 const RECHECK_ACCESS_EVERY: Duration = Duration::from_secs(30);
-/// Long enough for the client to hear that the update is installed.
+/// Longest the server waits for the updating client to acknowledge `Ok` before restarting.
 const RESTART_AFTER: Duration = Duration::from_millis(500);
+/// Longest `close_endpoint` waits for QUIC connections to drain so unreachable peers don't hold up
+/// a restart.
+const CLOSE_ENDPOINT_WITHIN: Duration = Duration::from_millis(250);
 /// How often an installed update looks whether the agents have finished.
 const IDLE_CHECK: Duration = Duration::from_secs(2);
 /// A long transcript is sent in pieces so the client can show the first ones while the rest travel.
@@ -47,9 +50,25 @@ pub struct BindOptions {
     /// No relays and no address lookup: reachable only at the addresses it is bound to.
     pub local_only: bool,
     pub port: Option<u16>,
+    /// Preferred IPv4 UDP port to reuse across restarts; falls back to a random port if taken.
+    pub preferred_port: Option<u16>,
+    /// Custom relay URL to start with instead of iroh's public relays.
+    pub relay: Option<String>,
 }
 
 pub async fn bind(key: &DeviceKey, options: &BindOptions) -> anyhow::Result<Endpoint> {
+    if options.port.is_none()
+        && let Some(preferred) = options.preferred_port
+    {
+        match bind_with_port(key, options, Some(preferred)).await {
+            Ok(endpoint) => return Ok(endpoint),
+            Err(error) => tracing::debug!(port = preferred, "couldn't reuse the last UDP port: {error:#}"),
+        }
+    }
+    bind_with_port(key, options, options.port).await
+}
+
+async fn bind_with_port(key: &DeviceKey, options: &BindOptions, port: Option<u16>) -> anyhow::Result<Endpoint> {
     let builder = match options.local_only {
         true => Endpoint::builder(presets::Minimal),
         false => Endpoint::builder(presets::N0),
@@ -59,7 +78,12 @@ pub async fn bind(key: &DeviceKey, options: &BindOptions) -> anyhow::Result<Endp
         ALPN.to_vec(),
         LINK_ALPN.to_vec(),
     ]);
-    if let Some(port) = options.port {
+    if !options.local_only
+        && let Some(relay) = options.relay.as_deref()
+    {
+        builder = builder.relay_mode(iroh::RelayMode::Custom(motile_protocol::relay::relay_map(Some(relay))));
+    }
+    if let Some(port) = port {
         builder = builder.bind_addr(format!("0.0.0.0:{port}"))?;
     }
     builder.bind().await.context("The network endpoint couldn't be opened.")
@@ -88,6 +112,39 @@ impl Caller {
     }
 }
 
+/// Active client connections, so a planned restart can close them with `RESTARTING_CLOSE`.
+#[derive(Clone, Default)]
+pub struct Clients(Arc<Mutex<Vec<Connection>>>);
+
+impl Clients {
+    fn add(&self, connection: &Connection) {
+        let mut kept = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        kept.retain(|existing| existing.close_reason().is_none());
+        kept.push(connection.clone());
+    }
+
+    fn remove(&self, connection: &Connection) {
+        let id = connection.stable_id();
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|kept| kept.stable_id() != id);
+    }
+
+    pub fn close_all(&self, restarting: bool) {
+        let connections = std::mem::take(&mut *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        let (code, reason): (u32, &[u8]) = match restarting {
+            true => (RESTARTING_CLOSE, b"Your server is restarting."),
+            false => (0, b"Your server stopped."),
+        };
+        for connection in connections {
+            connection.close(code.into(), reason);
+        }
+    }
+}
+
+/// Closes the iroh endpoint without stalling on sleeping or unreachable peers draining.
+pub async fn close_endpoint(endpoint: &Endpoint) {
+    let _ = tokio::time::timeout(CLOSE_ENDPOINT_WITHIN, endpoint.close()).await;
+}
+
 #[derive(Clone)]
 pub struct Server {
     pub hub: Arc<Hub>,
@@ -96,6 +153,7 @@ pub struct Server {
     pub attachments: PathBuf,
     pub backup: Arc<Backup>,
     pub voice: Arc<crate::voice::Voice>,
+    pub clients: Clients,
 }
 
 impl Server {
@@ -137,6 +195,7 @@ impl Server {
             return;
         }
         tracing::info!(device, "client connected");
+        self.clients.add(&connection);
         self.hub.client_connected(&device);
         let packed = connection.alpn() == PACKED_ALPN;
         let caller = Arc::new(Caller { device: device.clone(), connection: connection.clone(), packed });
@@ -165,6 +224,7 @@ impl Server {
             }
         };
         tracing::info!(device, reason, "client disconnected");
+        self.clients.remove(&connection);
         self.hub.client_disconnected(&device);
     }
 
@@ -703,6 +763,8 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
     let _ = restarting.wait_for(|restarting| *restarting).await;
     let _ = write_frame(&mut send, &Message::Ok).await;
     let _ = send.finish();
+    let _ = tokio::time::timeout(RESTART_AFTER, send.stopped()).await;
+    drop(restarting);
     Ok(())
 }
 
@@ -799,7 +861,7 @@ async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf) {
     hub.close(now).await;
     RESTARTING.send_replace(true);
     tracing::info!("updated; starting the new server");
-    tokio::time::sleep(RESTART_AFTER).await;
+    let _ = tokio::time::timeout(RESTART_AFTER, RESTARTING.closed()).await;
     update::request_restart(program);
 }
 
@@ -970,7 +1032,9 @@ async fn follow_with<T: Clone>(
 
 #[cfg(test)]
 mod tests {
-    use super::installs;
+    use motile_protocol::identity::DeviceKey;
+
+    use super::{BindOptions, bind, installs};
 
     #[test]
     fn a_newer_release_takes_the_place_of_one_that_waits_and_nothing_older_does() {
@@ -980,5 +1044,34 @@ mod tests {
         assert!(!installs("0.1.10", Some(Some("0.1.12")), "0.1.12"));
         assert!(!installs("0.1.10", Some(Some("0.1.12")), "0.1.11"));
         assert!(!installs("0.1.10", Some(None), "0.1.12"), "the latest asked for by hand waits");
+    }
+
+    #[tokio::test]
+    async fn bind_reuses_the_preferred_port_and_falls_back_when_taken() {
+        let key = DeviceKey::generate();
+        let first = bind(&key, &BindOptions { local_only: true, ..BindOptions::default() }).await.unwrap();
+        let port = first.bound_sockets().iter().find(|addr| addr.is_ipv4()).unwrap().port();
+
+        // While the preferred port is occupied, bind falls back to another free port.
+        let fallback = bind(
+            &DeviceKey::generate(),
+            &BindOptions { local_only: true, preferred_port: Some(port), ..BindOptions::default() },
+        )
+        .await
+        .unwrap();
+        let fallback_port = fallback.bound_sockets().iter().find(|addr| addr.is_ipv4()).unwrap().port();
+        assert_ne!(fallback_port, port);
+        fallback.close().await;
+
+        // Once freed, the preferred port is reused.
+        first.close().await;
+        drop(first);
+        let reused =
+            bind(&key, &BindOptions { local_only: true, preferred_port: Some(port), ..BindOptions::default() })
+                .await
+                .unwrap();
+        let reused_port = reused.bound_sockets().iter().find(|addr| addr.is_ipv4()).unwrap().port();
+        assert_eq!(reused_port, port);
+        reused.close().await;
     }
 }

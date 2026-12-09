@@ -14,7 +14,7 @@ use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAdd
 use motile_protocol::frame::{read_body, read_frame, write_frame};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::{FileKind, Message, Request};
-use motile_protocol::{ALPN, PACKED_ALPN, media};
+use motile_protocol::{ALPN, PACKED_ALPN, RESTARTING_CLOSE, media};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -119,6 +119,8 @@ pub const REFUSED: u32 = 403;
 pub struct Closed {
     /// The server turned this device away; dialing again won't help until that changes.
     pub refused: bool,
+    /// The server hung up to restart into a new process.
+    pub restarting: bool,
     pub reason: String,
 }
 
@@ -180,15 +182,16 @@ impl Connection {
             closed = self.inner.closed() => closed,
             () = self.silent_for(IDLE_TIMEOUT) => {
                 self.inner.close(0u32.into(), SILENT.as_bytes());
-                return Closed { refused: false, reason: SILENT.to_string() };
+                return Closed { refused: false, restarting: false, reason: SILENT.to_string() };
             }
         };
         match closed {
             ConnectionError::ApplicationClosed(close) => Closed {
                 refused: close.error_code == REFUSED.into(),
+                restarting: close.error_code == RESTARTING_CLOSE.into(),
                 reason: String::from_utf8_lossy(&close.reason).into_owned(),
             },
-            other => Closed { refused: false, reason: other.to_string() },
+            other => Closed { refused: false, restarting: false, reason: other.to_string() },
         }
     }
 
