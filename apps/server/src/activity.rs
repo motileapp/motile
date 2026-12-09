@@ -31,7 +31,7 @@ const SUBAGENT_TOOLS: [&str; 2] = ["Task", "Agent"];
 const CHILD_TOOLS: [&str; 2] = ["mcp__motile__start_agent", "mcp__motile__create_thread"];
 
 /// What a turn did while it ran, until it ends and is kept as a `TurnRecord`.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug)]
 pub struct Tally {
     starter: TurnStarter,
     device: Option<String>,
@@ -413,7 +413,7 @@ impl Store {
     pub fn save_engaged(&self, device: &str, stretches: &[EngagedRecord]) -> rusqlite::Result<()> {
         let latest = motile_protocol::now() + CLOCK_SKEW;
         let mut connection = self.connection();
-        let transaction = connection.savepoint()?;
+        let transaction = connection.transaction()?;
         for stretch in stretches {
             let length = stretch.ended_at - stretch.started_at;
             if !(length > 0.0 && length <= LONGEST_STRETCH && stretch.ended_at <= latest) {
@@ -786,7 +786,7 @@ impl Store {
             let items = self.items_since(&stored.thread.id, 0)?;
             let (derived, sent) = from_transcript(&stored, &items);
             let mut connection = self.connection();
-            let transaction = connection.savepoint()?;
+            let transaction = connection.transaction()?;
             for mut turn in derived {
                 let spent: Option<(String, i64)> = transaction
                     .query_row(

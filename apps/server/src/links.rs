@@ -7,9 +7,9 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, bail};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, EndpointId};
 use motile_protocol::frame::{read_frame, write_frame};
@@ -23,12 +23,6 @@ const DIAL_WITHIN: Duration = Duration::from_secs(10);
 const ANSWER_WITHIN: Duration = Duration::from_secs(crate::mcp::TOOL_TIMEOUT_SECS);
 /// How long a server has to answer whether it is there.
 const PING_WITHIN: Duration = Duration::from_secs(3);
-/// How long a request whose connection dropped is sent again, as a server that updates comes back.
-const RESEND_WITHIN: Duration = Duration::from_secs(30);
-const FIRST_RESEND: Duration = Duration::from_millis(250);
-const LAST_RESEND: Duration = Duration::from_secs(2);
-/// How long a server known to run calls with an id more than once isn't asked again; it may update.
-const ASK_IDS_AGAIN: Duration = Duration::from_secs(60);
 
 pub struct Links {
     /// This server's key.
@@ -37,8 +31,6 @@ pub struct Links {
     pub access: Arc<Access>,
     addresses: std::sync::Mutex<HashMap<String, SocketAddr>>,
     connections: Mutex<HashMap<String, Connection>>,
-    /// Whether each server runs a call with an id only once, and when it was asked.
-    keeps_ids: std::sync::Mutex<HashMap<String, (bool, Instant)>>,
 }
 
 impl Links {
@@ -50,7 +42,6 @@ impl Links {
             access,
             addresses: std::sync::Mutex::new(addresses),
             connections: Mutex::default(),
-            keeps_ids: std::sync::Mutex::default(),
         })
     }
 
@@ -68,62 +59,6 @@ impl Links {
         let (mut send, recv) = self.open(to, request).await?;
         send.finish()?;
         self.answer(recv).await
-    }
-
-    /// Sends `request` to `to`, and with `again`, sends it again while the connection drops before
-    /// the answer, as when `to` updates, for a while. A request that never left isn't sent again
-    /// unless `to` was connected: it is likely off.
-    pub async fn request_again(&self, to: &str, request: &LinkRequest, again: bool) -> anyhow::Result<LinkReply> {
-        // Also when its connection was closed, as a server that updates closes it.
-        let was_connected = self.connections.lock().await.contains_key(to);
-        let (mut dropped, mut pause) = (None::<Instant>, FIRST_RESEND);
-        loop {
-            let failure = match self.open(to, request).await {
-                Ok((mut send, mut recv)) => {
-                    let _ = send.finish();
-                    let failure = match tokio::time::timeout(ANSWER_WITHIN, read_frame(&mut recv)).await {
-                        Err(_) => bail!("The other server didn't answer in time."),
-                        Ok(Ok(Some(reply))) => return Ok(reply),
-                        Ok(Ok(None)) => anyhow!("The other server hung up."),
-                        Ok(Err(error)) => error.into(),
-                    };
-                    if !again {
-                        return Err(failure);
-                    }
-                    failure
-                }
-                Err(error) if dropped.is_none() && !was_connected => return Err(error),
-                Err(error) => error,
-            };
-            if !again || dropped.get_or_insert_with(Instant::now).elapsed() >= RESEND_WITHIN {
-                return Err(failure);
-            }
-            tracing::debug!(to, "a linked server dropped a request; sending it again: {failure:#}");
-            tokio::time::sleep(pause).await;
-            pause = (pause * 2).min(LAST_RESEND);
-        }
-    }
-
-    /// Whether `to` runs a call with an id only once, so that one whose answer was lost can be
-    /// sent again.
-    pub async fn keeps_ids(&self, to: &str) -> bool {
-        let known = self.keeps_ids.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(to).copied();
-        if let Some((keeps, asked)) = known
-            && (keeps || asked.elapsed() < ASK_IDS_AGAIN)
-        {
-            return keeps;
-        }
-        let asked = tokio::time::timeout(PING_WITHIN, self.request(to, &LinkRequest::Ids)).await;
-        let keeps = matches!(asked, Ok(Ok(LinkReply::Ok)));
-        // A server that couldn't be asked, as while it updates, is asked again next time.
-        if !matches!(asked, Ok(Ok(_))) {
-            return keeps;
-        }
-        self.keeps_ids
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(to.to_string(), (keeps, Instant::now()));
-        keeps
     }
 
     /// Reads the answer to a request.

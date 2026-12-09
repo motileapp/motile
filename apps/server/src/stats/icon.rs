@@ -36,8 +36,7 @@ mod mac {
 
     #[cfg(target_os = "macos")]
     fn run(program: &str, args: &[&str]) -> Option<String> {
-        use crate::spawn::Start;
-        let output = std::process::Command::new(program).args(args).run().ok()?;
+        let output = std::process::Command::new(program).args(args).output().ok()?;
         let text = String::from_utf8(output.stdout).ok()?;
         output.status.success().then(|| text.trim().to_string())
     }

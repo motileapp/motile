@@ -84,15 +84,10 @@ struct ServerStatsHeader: View {
         return Text("\(muted("Uptime:")) \(value)")
     }
 
-    private var updateHelp: String {
-        guard server.updatesInPlace else { return "Install the latest version on \(server.shortName). It restarts once no agent works there." }
-        return "Install the latest version on \(server.shortName). Its agents keep working."
-    }
-
     @ViewBuilder private func updateButton(_ step: ServerUpdateStep) -> some View {
         switch step {
         case .offered(busy: false):
-            ActionButton("Update", help: updateHelp, variant: .secondary, size: .regular, round: Self.pill) {
+            ActionButton("Update", help: "Install the latest version on \(server.shortName). It restarts once no agent works there.", variant: .secondary, size: .regular, round: Self.pill) {
                 store.update(server)
             }
         case .offered(busy: true):
@@ -162,12 +157,12 @@ enum ServerUpdateStep: Equatable {
 extension AppStore {
     func updateStep(of server: Server) -> ServerUpdateStep {
         if let update = serverUpdate(of: server) {
-            if update.restarting { return server.updatesInPlace ? .downloading("Updating") : .restarting }
+            if update.restarting { return .restarting }
             if update.waiting { return .waiting }
             return .downloading(update.fraction.map { "Updating \(Int($0 * 100))%" } ?? "Updating")
         }
-        guard offersUpdate(server) else { return .current }
-        return .offered(busy: asksWhenToUpdate(server))
+        guard isOutdated(server) else { return .current }
+        return .offered(busy: isBusy(server) && canChooseRestart(server))
     }
 }
 

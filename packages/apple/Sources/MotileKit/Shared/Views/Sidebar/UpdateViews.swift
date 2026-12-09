@@ -81,9 +81,8 @@ struct AppUpdateRow: View {
 #endif
 
 /// What stands at the end of a server's line: the offer to update it, the update as it goes, or
-/// `otherwise`. A server whose update stops nothing just updates; one whose update restarts it,
-/// while agents work there, restarts once they have finished, or at once with their threads going
-/// on after.
+/// `otherwise`. While agents work there, the server restarts once they have finished, or at once
+/// with their threads going on after.
 struct ServerUpdateStatus<Otherwise: View>: View {
     @Environment(AppStore.self) private var store
     let server: Server
@@ -125,7 +124,7 @@ struct ServerUpdateStatus<Otherwise: View>: View {
             ActionButton("Update", help: "Update \(server.shortName) when it's back", variant: variant, size: size, margin: margin) {
                 store.queueUpdate(server)
             }
-        } else if store.offersUpdate(server), store.asksWhenToUpdate(server) {
+        } else if store.isOutdated(server), store.isBusy(server), store.canChooseRestart(server) {
             ActionMenu(
                 "Update", help: "Agents are working on \(server.shortName). Update it once they finish, or now: they stop and continue once it is back.",
                 variant: variant, size: size, margin: margin
@@ -133,7 +132,7 @@ struct ServerUpdateStatus<Otherwise: View>: View {
                 Button("Update when agents finish") { store.update(server, when: .idle) }
                 Button("Update now and auto-resume agents") { store.update(server, when: .now) }
             }
-        } else if store.offersUpdate(server) {
+        } else if store.isOutdated(server) {
             ActionButton("Update", help: updateHelp, variant: variant, size: size, margin: margin) {
                 store.update(server)
             }
@@ -148,13 +147,12 @@ struct ServerUpdateStatus<Otherwise: View>: View {
 
     private var updateHelp: String {
         let version = store.updater.latest ?? ""
-        if server.updatesInPlace { return "Install version \(version) on \(server.shortName). Its agents keep working." }
         guard store.canChooseRestart(server) else { return "Install version \(version) on \(server.shortName). It restarts, and no agent may be working." }
         return "Install version \(version) on \(server.shortName). It restarts once no agent works there."
     }
 
     private func progress(of update: ServerUpdate) -> String {
-        if update.restarting { return server.updatesInPlace ? "Updating" : "Restarting" }
+        if update.restarting { return "Restarting" }
         guard let fraction = update.fraction else { return "Updating" }
         return "Updating \(Int(fraction * 100))%"
     }

@@ -4,9 +4,9 @@
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use crate::spawn::AsyncStart;
 use anyhow::{Context, bail};
 use tokio::io::AsyncWriteExt;
 
@@ -82,7 +82,7 @@ pub async fn install_latest(
             .arg(&archive_path)
             .arg("-C")
             .arg(&folder)
-            .run_status()
+            .status()
             .await
             .context("tar isn't available on this machine.")?;
         if !unpacked.success() {
@@ -126,7 +126,7 @@ async fn download(url: &str, to: &Path, progress: &mut impl FnMut(u64, Option<u6
 /// A running program can't be written to, but it can be replaced: the new one is put next to
 /// it and renamed over it. Where this user may not do that, `sudo` is asked to, without a
 /// password.
-pub(crate) async fn replace(program: &Path, new_program: &Path) -> anyhow::Result<()> {
+async fn replace(program: &Path, new_program: &Path) -> anyhow::Result<()> {
     let staged = staging_path(program);
     let direct = std::fs::copy(new_program, &staged).and_then(|_| std::fs::rename(&staged, program));
     let Err(error) = direct else { return Ok(()) };
@@ -139,7 +139,7 @@ pub(crate) async fn replace(program: &Path, new_program: &Path) -> anyhow::Resul
         .arg(new_program)
         .arg(program)
         .stderr(std::process::Stdio::null())
-        .run_status()
+        .status()
         .await;
     if !moved.is_ok_and(|status| status.success()) {
         bail!(
@@ -156,39 +156,18 @@ fn staging_path(program: &Path) -> PathBuf {
 }
 
 static RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
-static REQUESTED: std::sync::Mutex<Option<Restart>> = std::sync::Mutex::new(None);
-
-/// How the server goes to its new program.
-pub enum Restart {
-    /// Started anew, once its agents were stopped.
-    Program(PathBuf),
-    /// Handed everything that runs, frozen and written to the handoff.
-    HandOver(crate::cutover::freeze::Prepared),
-}
-
-fn request(restart: Restart) {
-    *REQUESTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(restart);
-    RESTART.notify_one();
-}
+static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
 
 /// Asks whoever is serving to hang up and start `program` in this process's place.
 pub fn request_restart(program: PathBuf) {
-    request(Restart::Program(program));
+    let _ = PROGRAM.set(program);
+    RESTART.notify_one();
 }
 
-/// Asks whoever is serving to hang up and hand the server over to the new program.
-pub fn request_handoff(prepared: crate::cutover::freeze::Prepared) {
-    request(Restart::HandOver(prepared));
-}
-
-/// Waits until a restart is asked for, and returns how to go to the new program.
-pub async fn restart_requested() -> Restart {
-    loop {
-        RESTART.notified().await;
-        if let Some(restart) = REQUESTED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() {
-            return restart;
-        }
-    }
+/// Waits until a restart is asked for, and returns the program to start.
+pub async fn restart_requested() -> PathBuf {
+    RESTART.notified().await;
+    PROGRAM.get().cloned().unwrap_or_default()
 }
 
 /// Starts `program` in this process's place, with the arguments this process was given.
@@ -199,7 +178,6 @@ pub fn restart(program: &Path) -> ! {
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_methods)]
 mod tests {
     use tokio::io::AsyncReadExt;
 

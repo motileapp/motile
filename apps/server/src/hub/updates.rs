@@ -110,12 +110,10 @@ impl Hub {
     /// with the server's info and dial it at once.
     pub(super) async fn hear_update(self: &Arc<Self>, from: &str, request: &LinkRequest) -> Option<LinkReply> {
         match request {
-            LinkRequest::Update { version } => {
-                Some(match crate::serve::update_to(self.clone(), version, false).await {
-                    Ok(()) => LinkReply::Ok,
-                    Err(error) => LinkReply::Error { message: error_text(&error) },
-                })
-            }
+            LinkRequest::Update { version } => Some(match crate::serve::update_to(self.clone(), version).await {
+                Ok(()) => LinkReply::Ok,
+                Err(error) => LinkReply::Error { message: error_text(&error) },
+            }),
             LinkRequest::Back => {
                 self.servers_back
                     .lock()

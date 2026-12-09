@@ -30,7 +30,7 @@ use motile_protocol::gateway_wire::{
 };
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::Agent;
-use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_RESUME, GATEWAY_ALPN_ZSTD};
+use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_ZSTD};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
@@ -66,9 +66,6 @@ struct Fake {
     release: Notify,
     /// The next response breaks off after its first event.
     break_off: AtomicBool,
-    /// The next answer on a WebSocket sends its first event, then waits for `socket_release`.
-    socket_hold: AtomicBool,
-    socket_release: Notify,
     /// Where the fake is, for the metadata its MCP gives.
     base: Mutex<String>,
     /// The generation of the MCP login that works; a token of an older one is refused.
@@ -321,11 +318,7 @@ async fn answer_socket(fake: Arc<Fake>, mut socket: WebSocket) {
             "primary": {"used_percent": 7.0, "window_minutes": 300, "reset_at": now() + 3600}}});
         let completed = json!({"type": "response.completed", "response": {"model": "gpt-5", "usage": {
             "input_tokens": 300, "input_tokens_details": {"cached_tokens": 100}, "output_tokens": 30}}});
-        let hold = fake.socket_hold.swap(false, Ordering::SeqCst);
-        for (index, event) in [limits, completed].into_iter().enumerate() {
-            if index == 1 && hold {
-                fake.socket_release.notified().await;
-            }
+        for event in [limits, completed] {
             if socket.send(WsFrame::Text(event.to_string().into())).await.is_err() {
                 return;
             }
@@ -520,27 +513,6 @@ impl Harness {
         let address = EndpointAddr::new(EndpointId::from_str(&self.gateway_key)?).with_ip_addr(self.gateway_address);
         let connection = endpoint.connect(address, alpn).await?;
         Ok(Link { connection, _endpoint: endpoint })
-    }
-
-    /// The way a server's agents reach the gateway, as the server serves it, on a connection of its own.
-    async fn server_way(
-        &self,
-        tokens: Arc<motile_server::mcp::Tokens>,
-        handed: Option<motile_server::gateway::HandedWay>,
-    ) -> (Endpoint, Arc<motile_server::gateway::GatewayListener>) {
-        let options = motile_server::serve::BindOptions { local_only: true, port: None };
-        let endpoint = motile_server::serve::bind(&self.server_key, &options).await.unwrap();
-        let lookup = iroh::address_lookup::MemoryLookup::new();
-        let gateway = EndpointId::from_str(&self.gateway_key).unwrap();
-        lookup.add_endpoint_info(EndpointAddr::new(gateway).with_ip_addr(self.gateway_address));
-        endpoint.address_lookup().unwrap().add(lookup);
-        let (_, key) = tokio::sync::watch::channel(Some(self.gateway_key.clone()));
-        let tunnel = motile_server::gateway::Tunnel::new(endpoint.clone(), key);
-        let own = "own".to_string();
-        let listener =
-            motile_server::gateway::serve(tunnel, tokens, own, std::sync::Weak::new(), handed).await.unwrap();
-        listener.reopen();
-        (endpoint, listener)
     }
 
     async fn server(&self) -> Link {
@@ -1375,284 +1347,4 @@ async fn a_mcp_server_signs_in_once_and_its_login_is_renewed_when_refused() {
     };
     assert_eq!(result.error, None);
     assert_eq!(result.result["content"][0]["text"], r#"called "list_issues" with {}"#);
-}
-
-/// Sends `request` as a resumable one named `stream`, with `body`.
-async fn send_resumable(
-    connection: &Connection,
-    stream: &str,
-    request: GatewayRequest,
-    body: &[u8],
-) -> (iroh::endpoint::SendStream, iroh::endpoint::RecvStream) {
-    let (mut send, recv) = connection.open_bi().await.unwrap();
-    let resumable = GatewayRequest::Resumable { stream: stream.into(), request: Box::new(request) };
-    write_frame(&mut send, &resumable).await.unwrap();
-    send.write_all(body).await.unwrap();
-    (send, recv)
-}
-
-#[tokio::test]
-async fn a_carried_answer_goes_on_without_its_server_and_resumes_where_it_stopped() {
-    let harness = Harness::start().await;
-    harness.sign_in_claude("alpha").await;
-    let old = harness.connect_on(&harness.server_key, GATEWAY_ALPN_RESUME).await.unwrap();
-    assert_eq!(old.alpn(), GATEWAY_ALPN_RESUME);
-
-    harness.fake.hold.store(true, Ordering::SeqCst);
-    let body = json!({"model": "claude-opus-4-5", "stream": true}).to_string();
-    let request = GatewayRequest::Http {
-        thread: "t1".into(),
-        agent: Agent::Claude,
-        method: "POST".into(),
-        path: "/v1/messages".into(),
-        headers: vec![],
-        pin: None,
-    };
-    let compressed = zstd::bulk::compress(body.as_bytes(), 3).unwrap();
-    let (mut send, mut recv) = send_resumable(&old, "answer-1", request, &compressed).await;
-    send.finish().unwrap();
-    let head: GatewayReply = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
-    assert!(matches!(head, GatewayReply::HttpHead { status: 200, .. }), "{head:?}");
-    let first = tokio::time::timeout(TIMEOUT, recv.read_chunk(1 << 16)).await.unwrap().unwrap().unwrap();
-    assert!(String::from_utf8_lossy(&first).starts_with("event: message_start"));
-
-    let carry = GatewayRequest::Carry { streams: vec!["answer-1".into(), "unknown".into()] };
-    let GatewayReply::Carried { streams } = ask(&old, &carry).await else { panic!("carried") };
-    let kept: Vec<_> = streams.iter().map(|stream| (stream.stream.as_str(), stream.kept)).collect();
-    assert_eq!(kept, [("answer-1", true), ("unknown", false)]);
-    // As the server's program goes: its connection drops, and the answer goes on upstream.
-    drop((send, recv));
-    old.connection.close(0u32.into(), b"updating");
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    harness.fake.release.notify_one();
-
-    let new = harness.connect_on(&harness.server_key, GATEWAY_ALPN_RESUME).await.unwrap();
-    let (mut send, mut recv) = new.open_bi().await.unwrap();
-    let from = first.len() as u64;
-    write_frame(&mut send, &GatewayRequest::Resume { stream: "answer-1".into(), from }).await.unwrap();
-    send.finish().unwrap();
-    let head: GatewayReply = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
-    assert!(matches!(head, GatewayReply::HttpHead { status: 200, .. }), "the head comes again: {head:?}");
-    let rest = tokio::time::timeout(TIMEOUT, recv.read_to_end(1 << 20)).await.unwrap().unwrap();
-    let rest = String::from_utf8_lossy(&rest);
-    assert!(rest.starts_with("event: message_delta"), "the body goes on from where it stopped: {rest}");
-    assert_eq!(harness.fake.seen("/v1/messages").len(), 1, "nothing was asked again");
-
-    let again = GatewayRequest::Resume { stream: "answer-1".into(), from: 0 };
-    let reply = ask(&new, &again).await;
-    assert!(matches!(reply, GatewayReply::HttpHead { .. }), "an answer is kept a while after it ends: {reply:?}");
-    let entries = eventually_log(&harness, 1).await;
-    assert_eq!((entries[0].output_tokens, entries[0].error.as_deref()), (50, None), "it was counted whole");
-}
-
-#[tokio::test]
-async fn an_answer_whose_server_lets_go_without_carrying_it_stops() {
-    let harness = Harness::start().await;
-    harness.sign_in_claude("alpha").await;
-    let server = harness.connect_on(&harness.server_key, GATEWAY_ALPN_RESUME).await.unwrap();
-    harness.fake.hold.store(true, Ordering::SeqCst);
-    let request = GatewayRequest::Http {
-        thread: "t1".into(),
-        agent: Agent::Claude,
-        method: "POST".into(),
-        path: "/v1/messages".into(),
-        headers: vec![],
-        pin: None,
-    };
-    let body = zstd::bulk::compress(br#"{"model":"claude-opus-4-5","stream":true}"#, 3).unwrap();
-    let (mut send, mut recv) = send_resumable(&server, "answer-1", request, &body).await;
-    send.finish().unwrap();
-    let _: GatewayReply = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
-    drop((send, recv));
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    let reply = ask(&server, &GatewayRequest::Resume { stream: "answer-1".into(), from: 0 }).await;
-    assert!(matches!(reply, GatewayReply::Error { .. }), "a cancelled answer isn't kept: {reply:?}");
-    let entries = eventually_log(&harness, 1).await;
-    assert!(entries[0].error.is_some(), "it stopped upstream: {:?}", entries[0]);
-}
-
-#[tokio::test]
-async fn a_carried_answer_its_server_gives_up_on_stops() {
-    let harness = Harness::start().await;
-    harness.sign_in_claude("alpha").await;
-    let server = harness.connect_on(&harness.server_key, GATEWAY_ALPN_RESUME).await.unwrap();
-    harness.fake.hold.store(true, Ordering::SeqCst);
-    let request = GatewayRequest::Http {
-        thread: "t1".into(),
-        agent: Agent::Claude,
-        method: "POST".into(),
-        path: "/v1/messages".into(),
-        headers: vec![],
-        pin: None,
-    };
-    let body = zstd::bulk::compress(br#"{"model":"claude-opus-4-5","stream":true}"#, 3).unwrap();
-    let (mut send, mut recv) = send_resumable(&server, "answer-1", request, &body).await;
-    send.finish().unwrap();
-    let _: GatewayReply = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
-    let carried = ask(&server, &GatewayRequest::Carry { streams: vec!["answer-1".into()] }).await;
-    assert!(matches!(carried, GatewayReply::Carried { ref streams } if streams[0].kept), "{carried:?}");
-    let abandoned = ask(&server, &GatewayRequest::Abandon { stream: "answer-1".into() }).await;
-    assert!(matches!(abandoned, GatewayReply::Ok), "{abandoned:?}");
-    let reply = ask(&server, &GatewayRequest::Resume { stream: "answer-1".into(), from: 0 }).await;
-    assert!(matches!(reply, GatewayReply::Error { .. }), "an abandoned answer isn't kept: {reply:?}");
-    let entries = eventually_log(&harness, 1).await;
-    assert!(entries[0].error.is_some(), "it stopped upstream though carried: {:?}", entries[0]);
-}
-
-#[tokio::test]
-async fn a_carried_websocket_takes_up_both_sides_where_they_were() {
-    let harness = Harness::start().await;
-    harness.sign_in_codex().await;
-    let old = harness.connect_on(&harness.server_key, GATEWAY_ALPN_RESUME).await.unwrap();
-    let open = GatewayRequest::WebSocket {
-        thread: "c1".into(),
-        agent: Agent::Codex,
-        path: "/responses".into(),
-        headers: vec![],
-        pin: None,
-    };
-    let (mut send, mut recv) = send_resumable(&old, "socket-1", open, &[]).await;
-    let reply: GatewayReply = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
-    assert!(matches!(reply, GatewayReply::WebSocketOpen { .. }), "{reply:?}");
-    let create = |n: u32| WsMessage::Text { text: json!({"type": "response.create", "n": n}).to_string() };
-    let next_text = async |recv: &mut iroh::endpoint::RecvStream| loop {
-        let message: WsMessage = tokio::time::timeout(TIMEOUT, read_frame(recv)).await.unwrap().unwrap().unwrap();
-        match message {
-            WsMessage::Text { text } => return serde_json::from_str::<Value>(&text).unwrap()["type"].clone(),
-            WsMessage::Delivered { .. } => continue,
-            other => panic!("{other:?}"),
-        }
-    };
-    harness.fake.socket_hold.store(true, Ordering::SeqCst);
-    write_frame(&mut send, &create(1)).await.unwrap();
-    assert_eq!(next_text(&mut recv).await, "codex.rate_limits");
-
-    let carry = GatewayRequest::Carry { streams: vec!["socket-1".into()] };
-    let GatewayReply::Carried { streams } = ask(&old, &carry).await else { panic!("carried") };
-    assert_eq!((streams[0].kept, streams[0].received), (true, Some(1)));
-    drop((send, recv));
-    old.connection.close(0u32.into(), b"updating");
-    harness.fake.socket_release.notify_one();
-    tokio::time::sleep(Duration::from_millis(200)).await;
-
-    let new = harness.connect_on(&harness.server_key, GATEWAY_ALPN_RESUME).await.unwrap();
-    let (mut send, mut recv) = new.open_bi().await.unwrap();
-    write_frame(&mut send, &GatewayRequest::ResumeSocket { stream: "socket-1".into(), from: 1 }).await.unwrap();
-    let reply: GatewayReply = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
-    assert_eq!(reply, GatewayReply::SocketResumed { received: 1 });
-    assert_eq!(next_text(&mut recv).await, "response.completed", "the answer went on while nobody read it");
-    write_frame(&mut send, &create(2)).await.unwrap();
-    assert_eq!(next_text(&mut recv).await, "codex.rate_limits", "the same socket takes the next");
-    assert_eq!(next_text(&mut recv).await, "response.completed");
-    assert_eq!(harness.fake.seen("/backend-api/codex/responses (ws)").len(), 1, "OpenAI's socket stayed open");
-    assert_eq!(harness.fake.seen("ws response.create").len(), 2);
-}
-
-/// What the old program hands over, as the new one finds it in its process: the same sockets.
-fn handed_on(handed: &motile_server::gateway::HandedWay) -> motile_server::gateway::HandedWay {
-    let dup = |fd| unsafe { libc::dup(fd) };
-    let mut on = handed.clone();
-    on.listener = dup(handed.listener);
-    for parked in &mut on.detached {
-        parked.fd = dup(parked.fd);
-    }
-    on
-}
-
-#[tokio::test]
-async fn an_answer_carried_without_its_server_hearing_of_it_goes_on_where_it_was() {
-    let harness = Harness::start().await;
-    harness.sign_in_claude("alpha").await;
-    let tokens = Arc::new(motile_server::mcp::Tokens::default());
-    let token = tokens.mint("t1");
-    let (_endpoint, way) = harness.server_way(tokens, None).await;
-    harness.fake.hold.store(true, Ordering::SeqCst);
-    let url = format!("http://127.0.0.1:{}/claude/v1/messages", way.port());
-    let body = json!({"model": "claude-opus-4-5", "stream": true}).to_string();
-    let mut answer = reqwest::Client::new().post(&url).bearer_auth(&token).body(body).send().await.unwrap();
-    let first = tokio::time::timeout(TIMEOUT, answer.chunk()).await.unwrap().unwrap().unwrap();
-    assert!(String::from_utf8_lossy(&first).starts_with("event: message_start"));
-
-    // The server's carry reached the gateway, but its reply didn't reach the server.
-    let [(server, name)] = harness.gateway.kept.names().try_into().unwrap();
-    assert!(harness.gateway.kept.carry(&server, vec![name])[0].kept);
-    harness.fake.release.notify_one();
-    let mut rest = Vec::new();
-    while let Some(chunk) = tokio::time::timeout(TIMEOUT, answer.chunk()).await.unwrap().unwrap() {
-        rest.extend_from_slice(&chunk);
-    }
-    let rest = String::from_utf8_lossy(&rest);
-    assert!(rest.starts_with("event: message_delta"), "{rest}");
-    assert_eq!(harness.fake.seen("/v1/messages").len(), 1, "nothing was asked again");
-}
-
-#[tokio::test]
-async fn a_server_that_updates_in_place_carries_its_agents_answers_and_websockets_midway() {
-    let harness = Harness::start().await;
-    harness.sign_in_claude("alpha").await;
-    harness.sign_in_codex().await;
-    let tokens = Arc::new(motile_server::mcp::Tokens::default());
-    let token = tokens.mint("t1");
-    let (old_endpoint, old) = harness.server_way(tokens.clone(), None).await;
-    let port = old.port();
-
-    harness.fake.hold.store(true, Ordering::SeqCst);
-    let client = reqwest::Client::new();
-    let url = format!("http://127.0.0.1:{port}/claude/v1/messages");
-    let body = json!({"model": "claude-opus-4-5", "stream": true}).to_string();
-    let mut answer = client.post(&url).bearer_auth(&token).body(body).send().await.unwrap();
-    assert_eq!(answer.status(), 200);
-    let first = tokio::time::timeout(TIMEOUT, answer.chunk()).await.unwrap().unwrap().unwrap();
-    assert!(String::from_utf8_lossy(&first).starts_with("event: message_start"));
-
-    use futures_util::{SinkExt, StreamExt};
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    let mut request = format!("ws://127.0.0.1:{port}/codex/responses").into_client_request().unwrap();
-    request.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
-    let (mut socket, _) =
-        tokio::time::timeout(TIMEOUT, tokio_tungstenite::connect_async(request)).await.unwrap().unwrap();
-    let create = json!({"type": "response.create", "model": "gpt-5"}).to_string();
-    let next_type = async |socket: &mut tokio_tungstenite::WebSocketStream<_>| {
-        let message = tokio::time::timeout(TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap();
-        let tokio_tungstenite::tungstenite::Message::Text(text) = message else { panic!("{message:?}") };
-        serde_json::from_str::<Value>(&text).unwrap()["type"].as_str().unwrap().to_string()
-    };
-    harness.fake.socket_hold.store(true, Ordering::SeqCst);
-    socket.send(tokio_tungstenite::tungstenite::Message::text(create.clone())).await.unwrap();
-    assert_eq!(next_type(&mut socket).await, "codex.rate_limits");
-
-    // The old program stops both midway, has the gateway keep them going, and goes.
-    old.fence();
-    assert!(old.carry(tokio::time::Instant::now() + TIMEOUT).await, "both were carried");
-    let handed = loop {
-        match old.seal() {
-            Some(handed) => break handed,
-            None => tokio::time::sleep(Duration::from_millis(5)).await,
-        }
-    };
-    assert_eq!(handed.detached.len(), 2);
-    let handed = handed_on(&serde_json::from_slice(&serde_json::to_vec(&handed).unwrap()).unwrap());
-    old_endpoint.close().await;
-
-    // The new program takes both up from where they stopped, while they still stream.
-    let (_new_endpoint, new) = harness.server_way(tokens, Some(handed)).await;
-    assert_eq!(new.port(), port);
-    harness.fake.release.notify_one();
-    harness.fake.socket_release.notify_one();
-    let mut rest = Vec::new();
-    while let Some(chunk) = tokio::time::timeout(TIMEOUT, answer.chunk()).await.unwrap().unwrap() {
-        rest.extend_from_slice(&chunk);
-    }
-    assert!(String::from_utf8_lossy(&rest).starts_with("event: message_delta"), "{}", String::from_utf8_lossy(&rest));
-    assert_eq!(next_type(&mut socket).await, "response.completed");
-    socket.send(tokio_tungstenite::tungstenite::Message::text(create)).await.unwrap();
-    assert_eq!(next_type(&mut socket).await, "codex.rate_limits");
-    assert_eq!(next_type(&mut socket).await, "response.completed");
-    assert_eq!(harness.fake.seen("/v1/messages").len(), 1, "nothing was asked again");
-    assert_eq!(harness.fake.seen("/backend-api/codex/responses (ws)").len(), 1, "OpenAI's socket stayed open");
-
-    // The agent's connection is kept for its next request, on the new program.
-    let again = client.post(&url).bearer_auth(&token).body(r#"{"model":"claude-opus-4-5"}"#).send().await.unwrap();
-    let again = again.text().await.unwrap();
-    assert!(again.contains("message_delta"), "{again}");
 }

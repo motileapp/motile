@@ -12,7 +12,6 @@ use objc2_foundation::{NSArray, NSDictionary, NSString, NSURL};
 use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel};
 
 use super::Window;
-use crate::spawn::Start;
 
 /// The processes that show the system's dialogs, and what each shows.
 const OWNERS: [(&str, DialogKind); 5] = [
@@ -66,7 +65,7 @@ pub fn text(window: u32) -> Option<Vec<String>> {
     let path = file.to_str()?.to_string();
     let taken = std::process::Command::new("/usr/sbin/screencapture")
         .args(["-x", "-o", &format!("-l{window}"), &path])
-        .run_status()
+        .status()
         .is_ok_and(|status| status.success());
     let lines = taken.then(|| read(&path)).flatten();
     let _ = std::fs::remove_file(&file);
@@ -80,7 +79,7 @@ pub fn warm_up() {
     let Some(path) = file.to_str() else { return };
     let taken = std::process::Command::new("/usr/sbin/screencapture")
         .args(["-x", "-R0,0,240,30", path])
-        .run_status()
+        .status()
         .is_ok_and(|status| status.success());
     if taken {
         read(path);

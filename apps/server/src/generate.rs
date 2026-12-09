@@ -13,7 +13,6 @@ use tokio::process::Command;
 
 use crate::agents::environment::Environment;
 use crate::agents::{ModelUsage, claude};
-use crate::spawn::AsyncStart;
 
 const TIMEOUT: Duration = Duration::from_secs(180);
 const CLAUDE_MODEL: &str = "claude-haiku-4-5";
@@ -47,7 +46,6 @@ impl Writer {
 
 /// The writer's answer to the prompt, in the shape of the JSON schema.
 pub async fn ask(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
-    let _work = crate::cutover::work("writing a title or a message").await;
     match writer.agent {
         Agent::Claude => ask_claude(writer, prompt, schema).await,
         Agent::Codex => ask_codex(writer, prompt, schema).await,
@@ -141,7 +139,7 @@ async fn run(mut command: Command, environment: &Environment, cwd: &Path, prompt
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let mut child = command.start()?;
+    let mut child = command.spawn()?;
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(prompt.as_bytes()).await?;
     }
