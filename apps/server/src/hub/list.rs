@@ -2,6 +2,7 @@
 //! threads that changed since the `Welcome` the client last had, when this run of the server gave it.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use motile_protocol::wire::{Message, Thread};
 
@@ -56,7 +57,7 @@ impl Hub {
     }
 
     /// The list as it is, or with `cursor` the threads that changed since, then every change.
-    pub async fn subscribe(&self, cursor: Option<&str>) -> ListSubscription {
+    pub async fn subscribe(self: &Arc<Self>, cursor: Option<&str>) -> ListSubscription {
         let updates = self.list_updates.subscribe();
         let (now, changed) = {
             let changes = self.lock_list_changes();
@@ -80,16 +81,11 @@ impl Hub {
             let listed: HashSet<&str> = threads.iter().map(|thread| thread.id.as_str()).collect();
             changed.into_iter().filter(|id| !listed.contains(id.as_str())).collect()
         });
-        ListSubscription {
-            first: Message::Welcome {
-                server: self.server_info(),
-                threads,
-                projects: self.projects_of(&self.projects.lock().await),
-                cursor: Some(now),
-                removed,
-            },
-            updates,
-        }
+        let server = self.server_info();
+        let stored = self.projects.lock().await.clone();
+        let hub = self.clone();
+        let projects = tokio::task::spawn_blocking(move || hub.projects_of(&stored)).await.unwrap_or_default();
+        ListSubscription { first: Message::Welcome { server, threads, projects, cursor: Some(now), removed }, updates }
     }
 }
 

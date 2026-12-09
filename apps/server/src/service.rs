@@ -15,8 +15,20 @@ const LINUX_BINARY: &str = "/usr/local/bin/motile";
 const LINGER_FOLDER: &str = "/var/lib/systemd/linger";
 
 const AGENT_LABEL: &str = "app.motile.server";
+/// Nice value for child agents and git commands so they yield to the server under contention.
+const CHILD_NICE: libc::c_int = 5;
 /// Claude Code refuses full access as root unless it is told the machine is a sandbox.
 pub const SANDBOX_VARIABLE: &str = "IS_SANDBOX";
+
+/// Runs child work slightly below the server so builds and agents yield to keepalives under load.
+pub fn lower_child_priority(command: &mut tokio::process::Command) {
+    unsafe {
+        command.pre_exec(|| {
+            libc::setpriority(libc::PRIO_PROCESS, 0, CHILD_NICE);
+            Ok(())
+        });
+    }
+}
 
 pub fn is_mac() -> bool {
     cfg!(target_os = "macos")
@@ -368,6 +380,8 @@ pub fn agent_plist(binary: &Path, data_dir: &Path, log: &Path) -> String {
          \t<true/>\n\
          \t<key>KeepAlive</key>\n\
          \t<true/>\n\
+         \t<key>ProcessType</key>\n\
+         \t<string>Interactive</string>\n\
          \t<key>StandardOutPath</key>\n\
          \t<string>{log}</string>\n\
          \t<key>StandardErrorPath</key>\n\
@@ -381,7 +395,131 @@ pub fn agent_plist(binary: &Path, data_dir: &Path, log: &Path) -> String {
 }
 
 fn xml_text(path: &Path) -> String {
-    path.display().to_string().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    xml_escape(&path.display().to_string())
+}
+
+fn xml_escape(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Adds `ProcessType = Interactive` to an older Mac launch agent plist for `data_dir` and reloads
+/// the agent when this process is the one running under it. When it says yes, this process is
+/// about to be stopped and started again by launchd.
+pub fn refresh_agent_plist(data_dir: &Path) -> bool {
+    if !is_mac() {
+        return false;
+    }
+    let Ok(path) = agent_plist_path() else { return false };
+    let Ok(contents) = std::fs::read_to_string(&path) else { return false };
+    let Some(updated) = with_interactive_process_type(&contents, data_dir) else { return false };
+    if let Err(error) = write_plist(&path, &updated) {
+        tracing::warn!(path = %path.display(), "couldn't update the launch agent plist: {error}");
+        return false;
+    }
+    let domain = gui_domain();
+    if !runs_as_launch_agent(&domain) {
+        return false;
+    }
+    match hand_over_launch_agent(&domain, &path) {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!("couldn't reload {AGENT_LABEL} after updating its plist: {error:#}");
+            false
+        }
+    }
+}
+
+fn write_plist(path: &Path, contents: &str) -> std::io::Result<()> {
+    let staged = path.with_file_name(format!(".{AGENT_LABEL}.plist.new"));
+    std::fs::write(&staged, contents)?;
+    std::fs::rename(&staged, path)
+}
+
+fn runs_as_launch_agent(domain: &str) -> bool {
+    let Ok(output) = Command::new("launchctl").args(["print", &format!("{domain}/{AGENT_LABEL}")]).output() else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    launchctl_pid(&String::from_utf8_lossy(&output.stdout)) == Some(std::process::id())
+}
+
+fn launchctl_pid(output: &str) -> Option<u32> {
+    output.lines().find_map(|line| line.trim().strip_prefix("pid = ")?.trim().parse().ok())
+}
+
+/// Runs `bootout` + `bootstrap` in a transient one-shot launchd job outside `app.motile.server`
+/// so launchd's teardown of this job doesn't kill the reload before `bootstrap` runs.
+fn hand_over_launch_agent(domain: &str, plist: &Path) -> anyhow::Result<()> {
+    let label = format!("{AGENT_LABEL}.reload.{}", std::process::id());
+    let helper = std::env::temp_dir().join(format!("{label}.plist"));
+    std::fs::write(&helper, reload_agent_plist(&label, domain, plist, &helper))?;
+    if let Err(error) = launchctl(&["bootstrap", domain, &helper.to_string_lossy()]) {
+        let _ = std::fs::remove_file(&helper);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn reload_agent_plist(label: &str, domain: &str, plist: &Path, helper: &Path) -> String {
+    let script = format!(
+        "launchctl bootout \"$1/{AGENT_LABEL}\"; \
+         i=0; while [ \"$i\" -lt 100 ]; do \
+           launchctl print \"$1/{AGENT_LABEL}\" >/dev/null 2>&1 || break; \
+           sleep 0.1; i=$((i + 1)); \
+         done; \
+         for _ in 1 2 3 4 5; do \
+           launchctl bootstrap \"$1\" \"$2\" && break; \
+           sleep 0.5; \
+         done; \
+         rm -f \"$3\"; \
+         launchctl bootout \"$1/$4\" >/dev/null 2>&1 || true"
+    );
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n\
+         \t<key>Label</key>\n\
+         \t<string>{label}</string>\n\
+         \t<key>ProgramArguments</key>\n\
+         \t<array>\n\
+         \t\t<string>/bin/sh</string>\n\
+         \t\t<string>-c</string>\n\
+         \t\t<string>{script}</string>\n\
+         \t\t<string>sh</string>\n\
+         \t\t<string>{domain}</string>\n\
+         \t\t<string>{plist}</string>\n\
+         \t\t<string>{helper}</string>\n\
+         \t\t<string>{label}</string>\n\
+         \t</array>\n\
+         \t<key>RunAtLoad</key>\n\
+         \t<true/>\n\
+         </dict>\n\
+         </plist>\n",
+        label = xml_escape(label),
+        script = xml_escape(&script),
+        domain = xml_escape(domain),
+        plist = xml_text(plist),
+        helper = xml_text(helper),
+    )
+}
+
+fn with_interactive_process_type(plist: &str, data_dir: &Path) -> Option<String> {
+    if plist.contains("<key>ProcessType</key>") {
+        return None;
+    }
+    let data = format!("<string>{}</string>", xml_text(data_dir));
+    if !plist.contains(&data) {
+        return None;
+    }
+    let end = plist.rfind("</dict>")?;
+    let mut updated = String::with_capacity(plist.len() + 64);
+    updated.push_str(&plist[..end]);
+    updated.push_str("\t<key>ProcessType</key>\n\t<string>Interactive</string>\n");
+    updated.push_str(&plist[end..]);
+    Some(updated)
 }
 
 fn install_agent(data_dir: &Path) -> anyhow::Result<bool> {
@@ -513,5 +651,39 @@ mod tests {
     fn paths_are_escaped_for_xml() {
         let plist = agent_plist(Path::new("/Users/a&b/motile"), Path::new("/data"), Path::new("/log"));
         assert!(plist.contains("<string>/Users/a&amp;b/motile</string>"));
+        assert!(plist.contains("<key>ProcessType</key>\n\t<string>Interactive</string>"));
+    }
+
+    #[test]
+    fn old_agent_plist_gains_interactive_process_type_once() {
+        let old = "<dict>\n\t<string>/data</string>\n\t<string>--port</string>\n</dict>\n";
+        let updated = with_interactive_process_type(old, Path::new("/data")).unwrap();
+        assert!(updated.contains("<key>ProcessType</key>\n\t<string>Interactive</string>\n</dict>"));
+        assert!(updated.contains("<string>--port</string>"));
+        assert_eq!(with_interactive_process_type(&updated, Path::new("/data")), None);
+        assert_eq!(with_interactive_process_type(old, Path::new("/other")), None);
+    }
+
+    #[test]
+    fn launchctl_output_says_which_process_the_agent_runs() {
+        let output = "gui/501/app.motile.server = {\n\tstate = running\n\tpid = 53592\n\tspawn type = daemon (3)\n}\n";
+        assert_eq!(launchctl_pid(output), Some(53592));
+        assert_eq!(launchctl_pid("gui/501/app.motile.server = {\n\tstate = not running\n}\n"), None);
+    }
+
+    #[test]
+    fn reload_plist_escapes_script_and_paths() {
+        let plist = reload_agent_plist(
+            "app.motile.server.reload.42",
+            "gui/501",
+            Path::new("/Users/a&b/Library/LaunchAgents/app.motile.server.plist"),
+            Path::new("/tmp/app.motile.server.reload.42.plist"),
+        );
+        assert!(plist.contains("<string>app.motile.server.reload.42</string>"));
+        assert!(plist.contains("&amp;&amp; break"));
+        assert!(plist.contains("&gt;/dev/null 2&gt;&amp;1"));
+        assert!(plist.contains("<string>/Users/a&amp;b/Library/LaunchAgents/app.motile.server.plist</string>"));
+        assert!(plist.contains("<key>RunAtLoad</key>\n\t<true/>"));
+        assert!(!plist.contains("<key>KeepAlive</key>"));
     }
 }

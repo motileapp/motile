@@ -432,17 +432,29 @@ impl Server {
                 hub.workflow_run_action(&project_id, thread_id.as_deref(), id, action).await
             }
             Request::Usage { since, until, bucket_secs, utc_offset_secs, removed } => {
-                hub.usage(since, until, bucket_secs, utc_offset_secs, &removed)
+                let hub = hub.clone();
+                tokio::task::spawn_blocking(move || hub.usage(since, until, bucket_secs, utc_offset_secs, &removed))
+                    .await?
             }
             Request::ActivityReport { since, until, bucket_secs, utc_offset_secs, removed } => {
-                hub.activity(since, until, bucket_secs, utc_offset_secs, &removed)
+                let hub = hub.clone();
+                tokio::task::spawn_blocking(move || hub.activity(since, until, bucket_secs, utc_offset_secs, &removed))
+                    .await?
             }
             Request::Hello { client } => {
+                let store = hub.store_arc();
                 let record = ClientRecord { device: caller.device.clone(), client, seen_at: now(), connected: false };
-                hub.store().save_client(&record).map(|_| Message::Ok).map_err(Into::into)
+                tokio::task::spawn_blocking(move || store.save_client(&record))
+                    .await?
+                    .map(|_| Message::Ok)
+                    .map_err(Into::into)
             }
             Request::Engaged { stretches } => {
-                hub.store().save_engaged(&caller.device, &stretches).map(|_| Message::Ok).map_err(Into::into)
+                let (store, device) = (hub.store_arc(), caller.device.clone());
+                tokio::task::spawn_blocking(move || store.save_engaged(&device, &stretches))
+                    .await?
+                    .map(|_| Message::Ok)
+                    .map_err(Into::into)
             }
             Request::Limits => Ok(hub.limits().await),
             Request::UseLimitReset { account_id, reset } => {

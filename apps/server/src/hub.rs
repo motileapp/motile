@@ -25,9 +25,9 @@ use motile_protocol::wire::{
     Approval, BackupState, BranchInstructions, CONTINUE_PROMPT, ChangedFile, ContextUsed, ContinueSettings,
     CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage, GitStatus, HandoffEnd, Interruption, Item,
     ItemKind, Media, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL,
-    PageAt, Preferences, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, Request, RunsOn, ServerInfo,
-    ServerReason, ServerUpdate, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus,
-    TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, keep_newer,
+    PageAt, Preferences, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate, Request, RunsOn,
+    ServerInfo, ServerMap, ServerReason, ServerUpdate, SkillMention, Subagent, Thread, ThreadChange, ThreadParent,
+    ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, keep_newer,
 };
 use motile_protocol::{error_text, now};
 use serde_json::Value;
@@ -261,6 +261,10 @@ pub struct Hub {
     pub(crate) updating: std::sync::atomic::AtomicBool,
     /// Wakes the task that looks for a new release, as the setting was just turned on.
     auto_update_due: tokio::sync::Notify,
+    auto_update: AtomicBool,
+    all_servers: std::sync::Mutex<AllServers>,
+    server_map: std::sync::Mutex<ServerMap>,
+    queued_updates: std::sync::Mutex<Vec<QueuedUpdate>>,
 }
 
 struct GatewayWay {
@@ -583,6 +587,14 @@ impl Hub {
             servers_back: std::sync::Mutex::default(),
             updating: std::sync::atomic::AtomicBool::new(false),
             auto_update_due: tokio::sync::Notify::new(),
+            auto_update: AtomicBool::new(store.setting(AUTO_UPDATE).is_some_and(|value| value == "true")),
+            all_servers: std::sync::Mutex::new(
+                store.setting(ALL_SERVERS).and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default(),
+            ),
+            server_map: std::sync::Mutex::new(
+                store.setting(linked::SERVER_MAP).and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default(),
+            ),
+            queued_updates: std::sync::Mutex::new(store.queued_updates().unwrap_or_default()),
             agent_accounts: std::sync::Mutex::new(accounts),
             models: std::sync::Mutex::new(
                 store.setting(MODELS).and_then(|models| serde_json::from_str(&models).ok()).unwrap_or_default(),
@@ -958,6 +970,22 @@ impl Hub {
         &self.store
     }
 
+    pub fn store_arc(&self) -> Arc<Store> {
+        self.store.clone()
+    }
+
+    pub(super) fn queued_updates(&self) -> Vec<QueuedUpdate> {
+        self.queued_updates.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    pub(super) fn refresh_queued_updates(&self) {
+        let kept = self.store.queued_updates().unwrap_or_else(|error| {
+            tracing::warn!("couldn't read the queued updates: {error:#}");
+            Vec::new()
+        });
+        *self.queued_updates.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = kept;
+    }
+
     pub fn server_info(&self) -> ServerInfo {
         ServerInfo {
             version: env!("CARGO_PKG_VERSION").to_string(),
@@ -987,7 +1015,7 @@ impl Hub {
             preferences: Some(self.preferences()),
             link_activity: self.link_activity(),
             machine: Some(crate::stats::machine()),
-            queued_updates: self.store.queued_updates().unwrap_or_default(),
+            queued_updates: self.queued_updates(),
             servers_back: self.servers_back.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
             voice: true,
         }
@@ -1436,12 +1464,13 @@ impl Hub {
     }
 
     fn auto_updates(&self) -> bool {
-        self.store.setting(AUTO_UPDATE).is_some_and(|value| value == "true")
+        self.auto_update.load(Ordering::Relaxed)
     }
 
     /// Has the server install each new release by itself, looking for one at once when turned on.
     pub fn set_auto_update(&self, enabled: bool) -> anyhow::Result<()> {
         self.store.set_setting(AUTO_UPDATE, Some(if enabled { "true" } else { "false" }))?;
+        self.auto_update.store(enabled, Ordering::Relaxed);
         self.announce_server();
         if enabled {
             self.auto_update_due.notify_one();
@@ -1482,7 +1511,7 @@ impl Hub {
     }
 
     fn all_servers(&self) -> AllServers {
-        self.store.setting(ALL_SERVERS).and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default()
+        *self.all_servers.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Keeps the settings every server has on, unless the server already has a newer copy.
@@ -1491,6 +1520,7 @@ impl Hub {
             return Ok(());
         }
         self.store.set_setting(ALL_SERVERS, Some(&serde_json::to_string(&settings)?))?;
+        *self.all_servers.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
         self.announce_server();
         Ok(())
     }
@@ -1727,12 +1757,24 @@ impl Hub {
     /// started agents before them for a client without a copy, and every change from now on.
     pub async fn open(&self, thread_id: &str, since: u64) -> anyhow::Result<ThreadSubscription> {
         let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
-        live.flush(&self.store)?;
-        live.context = self.context_used(&live.stored.thread)?;
-        let rev = live.stored.thread.rev;
-        // Held meanwhile, so that no change falls between what is read and the updates.
+        let continuation = self.continuation(&live.stored.thread);
         let (store, id) = (self.store.clone(), thread_id.to_string());
-        let opening = tokio::task::spawn_blocking(move || history::opening(&store, &id, since, rev)).await??;
+        // Held meanwhile, so that no change falls between what is read and the updates.
+        let (mut live, session, rev, opening) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            live.flush(&store)?;
+            let session = store.session(&id, &continuation)?;
+            let rev = live.stored.thread.rev;
+            let opening = history::opening(&store, &id, since, rev)?;
+            Ok((live, session, rev, opening))
+        })
+        .await??;
+        live.context = session.and_then(|session| {
+            let tokens = session.session_id.as_ref().and(session.context_used)?;
+            let model = live.stored.thread.model.as_deref().or(session.model.as_deref());
+            let prices = self.prices.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let window = session.context_window.or_else(|| prices.context_window(model?)).filter(|window| *window > 0);
+            Some(ContextUsed { tokens, window })
+        });
         let activity = live.activity();
         Ok(ThreadSubscription {
             reset: opening.reset,
@@ -1746,19 +1788,28 @@ impl Hub {
 
     /// A page of the thread's transcript, as clients are sent it.
     pub async fn history(&self, thread_id: &str, at: &PageAt) -> anyhow::Result<Message> {
-        self.live_or(thread_id, "That thread no longer exists.").await?.flush(&self.store)?;
+        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
         let (store, id, at) = (self.store.clone(), thread_id.to_string(), at.clone());
-        let page = match tokio::task::spawn_blocking(move || history::page(&store, &id, &at)).await? {
-            Err(rusqlite::Error::QueryReturnedNoRows) => bail!("That message is no longer in the thread."),
-            page => page?,
-        };
+        let page = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            live.flush(&store)?;
+            match history::page(&store, &id, &at) {
+                Err(rusqlite::Error::QueryReturnedNoRows) => bail!("That message is no longer in the thread."),
+                page => Ok(page?),
+            }
+        })
+        .await??;
         Ok(Message::History { items: page.items, from: page.from, to: page.to })
     }
 
     /// The item of a tool call, its output and input in full.
     pub async fn tool_call(&self, thread_id: &str, item_id: &str) -> anyhow::Result<Message> {
-        self.live_or(thread_id, "That thread no longer exists.").await?.flush(&self.store)?;
-        let item = self.store.item(thread_id, item_id)?.context("That tool call is no longer in the thread.")?;
+        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
+        let (store, id, item_id) = (self.store.clone(), thread_id.to_string(), item_id.to_string());
+        let item = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            live.flush(&store)?;
+            store.item(&id, &item_id)?.context("That tool call is no longer in the thread.")
+        })
+        .await??;
         Ok(Message::Item { item })
     }
 
@@ -3579,9 +3630,12 @@ impl Hub {
             }
             connected.remove(device);
         }
-        if let Err(error) = self.store.client_left(device, now()) {
-            tracing::warn!("couldn't keep when a client left: {error:#}");
-        }
+        let (store, device, at) = (self.store.clone(), device.to_string(), now());
+        tokio::task::spawn_blocking(move || {
+            if let Err(error) = store.client_left(&device, at) {
+                tracing::warn!("couldn't keep when a client left: {error:#}");
+            }
+        });
     }
 
     /// What changed in a log after `after`: this server's own, or its copy of `origin`'s. The own
@@ -4997,6 +5051,7 @@ impl Hub {
             // Its own group, so stopping the turn also stops whatever the agent started.
             .process_group(0)
             .kill_on_drop(true);
+        crate::service::lower_child_priority(&mut command);
         if unsafe { libc::getuid() } == 0 {
             command.env(crate::service::SANDBOX_VARIABLE, "1");
         }

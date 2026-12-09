@@ -4,6 +4,7 @@
 //! program.
 
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, LazyLock};
@@ -13,11 +14,72 @@ use anyhow::{Context, bail};
 use motile_protocol::wire::{Branch, Change, ChangedFile, GitStatus, PullRequest};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdout, Command};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore, watch};
 
 use crate::agents::environment::Environment;
 
 const QUICK: Duration = Duration::from_secs(30);
+/// Caps concurrent status/branch pipelines so a reconnect storm doesn't thrash disk and memory.
+const MAX_CONCURRENT_READS: usize = 4;
+
+type StatusResult = Option<(GitStatus, Vec<ChangedFile>, String)>;
+type BranchesResult = Result<Vec<Branch>, String>;
+
+static READ_LIMIT: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(MAX_CONCURRENT_READS));
+static STATUS_IN_FLIGHT: LazyLock<InFlight<StatusResult>> = LazyLock::new(InFlight::default);
+static BRANCHES_IN_FLIGHT: LazyLock<InFlight<BranchesResult>> = LazyLock::new(InFlight::default);
+
+struct InFlight<V> {
+    running: std::sync::Mutex<HashMap<String, watch::Receiver<Option<V>>>>,
+}
+
+impl<V> Default for InFlight<V> {
+    fn default() -> Self {
+        Self { running: std::sync::Mutex::default() }
+    }
+}
+
+struct RemoveOnDrop<V: 'static> {
+    map: &'static InFlight<V>,
+    key: String,
+}
+
+impl<V: 'static> Drop for RemoveOnDrop<V> {
+    fn drop(&mut self) {
+        self.map.running.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&self.key);
+    }
+}
+
+impl<V: Clone + Send + Sync + 'static> InFlight<V> {
+    /// Shares one in-flight run among concurrent callers for `key`, never caching after it finishes.
+    async fn run(&'static self, key: String, work: impl Future<Output = V> + Send + 'static) -> Option<V> {
+        let mut rx = {
+            let mut running = self.running.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(rx) = running.get(&key) {
+                rx.clone()
+            } else {
+                let (tx, rx) = watch::channel(None);
+                running.insert(key.clone(), rx.clone());
+                tokio::spawn(async move {
+                    let _guard = RemoveOnDrop { map: self, key };
+                    let _permit = READ_LIMIT.acquire().await;
+                    let value = work.await;
+                    drop(_guard);
+                    let _ = tx.send(Some(value));
+                });
+                rx
+            }
+        };
+        loop {
+            if let Some(value) = rx.borrow().clone() {
+                return Some(value);
+            }
+            if rx.changed().await.is_err() {
+                return None;
+            }
+        }
+    }
+}
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long a repository's fetch stands for the ones the clients ask for as they open a thread.
 const FETCH_FRESH: Duration = Duration::from_secs(15);
@@ -121,6 +183,19 @@ fn repository_key(url: &str) -> Option<String> {
 /// Local branches first, then the ones only on a remote, each with the latest commit first. The
 /// branch that is checked out leads, and the default one follows it.
 pub async fn branches(folder: &str, environment: &Environment) -> anyhow::Result<Vec<Branch>> {
+    let (folder, environment) = (folder.to_string(), environment.clone());
+    let key = folder.clone();
+    let result = BRANCHES_IN_FLIGHT
+        .run(key, async move { branches_uncached(&folder, &environment).await.map_err(|error| format!("{error:#}")) })
+        .await;
+    match result {
+        Some(Ok(branches)) => Ok(branches),
+        Some(Err(message)) => bail!("{message}"),
+        None => bail!("Git stopped before listing branches."),
+    }
+}
+
+async fn branches_uncached(folder: &str, environment: &Environment) -> anyhow::Result<Vec<Branch>> {
     let format = "--format=%(refname)%09%(HEAD)%09%(symref)";
     let refs =
         git(folder, environment, &["for-each-ref", "--sort=-committerdate", format, "refs/heads", "refs/remotes"])
@@ -205,6 +280,12 @@ pub async fn switch(folder: &str, environment: &Environment, branch: &str, creat
 /// What git says about the folder, the files with changes that aren't committed, and the commit
 /// that is checked out. `None` when the folder is no repository.
 pub async fn status(folder: &str, environment: &Environment) -> Option<(GitStatus, Vec<ChangedFile>, String)> {
+    let (folder, environment) = (folder.to_string(), environment.clone());
+    let key = folder.clone();
+    STATUS_IN_FLIGHT.run(key, async move { status_uncached(&folder, &environment).await }).await.flatten()
+}
+
+async fn status_uncached(folder: &str, environment: &Environment) -> Option<(GitStatus, Vec<ChangedFile>, String)> {
     let listing = git(folder, environment, &["status", "--porcelain=2", "--branch", "-z"]).await.ok()?;
     tokio::spawn(save_index_refresh(folder.to_string(), environment.clone()));
     let mut read = read_status(&listing);
@@ -1327,6 +1408,7 @@ pub(crate) fn command(program: &str, folder: &str, environment: &Environment, ar
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1");
+    crate::service::lower_child_priority(&mut command);
     command
 }
 
@@ -1734,5 +1816,32 @@ mod tests {
         assert_eq!(started.reference, "refs/remotes/origin/main");
         let fetched = git(&ours, &environment, &["log", "-1", "--format=%s", "origin/main"]).await.unwrap();
         assert_eq!(fetched, "Theirs\n");
+    }
+
+    #[tokio::test]
+    async fn concurrent_reads_for_one_folder_share_one_run_and_then_run_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static IN_FLIGHT: LazyLock<InFlight<usize>> = LazyLock::new(InFlight::default);
+        let runs = Arc::new(AtomicUsize::new(0));
+        let release = Arc::new(tokio::sync::Notify::new());
+
+        let work = |runs: Arc<AtomicUsize>, release: Arc<tokio::sync::Notify>| async move {
+            let number = runs.fetch_add(1, Ordering::SeqCst) + 1;
+            release.notified().await;
+            number
+        };
+        let first = tokio::spawn(IN_FLIGHT.run("repo".to_string(), work(runs.clone(), release.clone())));
+        tokio::task::yield_now().await;
+        let second = tokio::spawn(IN_FLIGHT.run("repo".to_string(), work(runs.clone(), release.clone())));
+        tokio::task::yield_now().await;
+        release.notify_waiters();
+
+        assert_eq!(first.await.unwrap(), Some(1));
+        assert_eq!(second.await.unwrap(), Some(1));
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+
+        let after = IN_FLIGHT.run("repo".to_string(), async move { runs.fetch_add(1, Ordering::SeqCst) + 1 }).await;
+        assert_eq!(after, Some(2));
     }
 }
