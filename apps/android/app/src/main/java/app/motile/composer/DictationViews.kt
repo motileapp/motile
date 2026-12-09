@@ -370,14 +370,13 @@ private fun LeadingGlyph(turn: Float, hold: DictationModel.Hold?) {
     }
 }
 
-/** Grows in while `shown`, and shrinks out as another symbol in its place grows in. */
+/** Grows in from nothing while `shown`, and shrinks away as another symbol in its place grows in. */
 @Composable
 private fun Modifier.swapped(shown: Boolean): Modifier {
     val grown by animateFloatAsState(if (shown) 1f else 0f, tween(200), label = "swapped")
     return graphicsLayer {
-        alpha = grown
-        scaleX = 0.4f + 0.6f * grown
-        scaleY = scaleX
+        scaleX = grown
+        scaleY = grown
     }
 }
 

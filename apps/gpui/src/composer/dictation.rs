@@ -132,24 +132,16 @@ fn mic_glyph(stops: f32, c: &theme::Colors) -> Div {
     stacked(
         MIC_SYMBOL,
         [
-            (1. - stops, icons::symbol_side("mic", MIC_SYMBOL.side() * grown(1. - stops)).into_any_element()),
-            (stops, stop_square(grown(stops), c.foreground)),
+            icons::symbol_side("mic", MIC_SYMBOL.side() * (1. - stops)).into_any_element(),
+            stop_square(stops, c.foreground),
         ],
     )
 }
 
-/// Symbols in one place, each faded `t` of the way in, so one shrinks out as another grows in.
-fn stacked(size: IconSize, layers: impl IntoIterator<Item = (f32, AnyElement)>) -> Div {
+/// Symbols in one place, each drawn at its own scale, so one shrinks away as another grows in.
+fn stacked(size: IconSize, layers: impl IntoIterator<Item = AnyElement>) -> Div {
     let centred = || div().absolute().inset_0().flex().items_center().justify_center();
-    div()
-        .relative()
-        .size(px(size.side()))
-        .children(layers.into_iter().map(|(t, layer)| centred().opacity(t).child(layer)))
-}
-
-/// The scale of a symbol `t` of the way in.
-fn grown(t: f32) -> f32 {
-    0.4 + 0.6 * t
+    div().relative().size(px(size.side())).children(layers.into_iter().map(|layer| centred().child(layer)))
 }
 
 fn stop_square(scale: f32, ink: Hsla) -> AnyElement {
@@ -179,13 +171,13 @@ fn release_words(hold: Hold) -> &'static str {
 /// shrinking into the next. `shown` is how far each of the three is in, in `ink`.
 pub fn first_glyph(turned: f32, shown: [f32; 3], ink: Hsla) -> Div {
     let [plus, square, cross] = shown;
-    let plus_side = IconSize::Lg.side() * grown(plus);
+    let plus_side = IconSize::Lg.side() * plus;
     stacked(
         IconSize::Lg,
         [
-            (plus, icons::symbol_side("plus", plus_side).rotate(45. * turned).into_any_element()),
-            (square, stop_square(grown(square), ink)),
-            (cross, icons::symbol_side("x", MIC_SYMBOL.side() * grown(cross)).into_any_element()),
+            icons::symbol_side("plus", plus_side).rotate(45. * turned).into_any_element(),
+            stop_square(square, ink),
+            icons::symbol_side("x", MIC_SYMBOL.side() * cross).into_any_element(),
         ],
     )
     .text_color(ink)
