@@ -10,6 +10,7 @@ use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
 use super::fds;
+use crate::gateway::HandedWay;
 use crate::http::{Handed, keep_open};
 use crate::hub::CarriedHub;
 use crate::terminal::SessionSnapshot;
@@ -18,8 +19,11 @@ pub const FD_VARIABLE: &str = "MOTILE_HANDOFF_FD";
 /// Set when the program that took over failed before it was released, and went back to the
 /// previous one: to the version that failed.
 pub const ROLLBACK_VARIABLE: &str = "MOTILE_HANDOFF_ROLLBACK";
-/// The handoff this program writes, and the only one it reads.
-pub const VERSION: u32 = 1;
+/// The handoff this program writes.
+pub const VERSION: u32 = 2;
+/// The handoffs this program reads: version 1 handed over only the gateway's connections that were
+/// between two requests.
+pub const READS: std::ops::RangeInclusive<u32> = 1..=VERSION;
 
 #[derive(Serialize, Deserialize)]
 pub struct Handoff {
@@ -35,7 +39,7 @@ pub struct Handoff {
     pub hub: CarriedHub,
     pub terminals: Vec<(String, String, SessionSnapshot)>,
     pub mcp: Option<Handed>,
-    pub gateway: Option<Handed>,
+    pub gateway: Option<HandedWay>,
     /// The last alerts sent, for the clients that missed them.
     #[serde(default)]
     pub alerts: Vec<crate::alerts::Numbered>,
@@ -47,9 +51,8 @@ impl Handoff {
         let mut fds = vec![self.lock];
         fds.extend(self.hub.fds());
         fds.extend(self.terminals.iter().map(|(_, _, snapshot)| snapshot.controller));
-        for handed in [&self.mcp, &self.gateway].into_iter().flatten() {
-            fds.extend(keep_open(handed));
-        }
+        fds.extend(self.mcp.iter().flat_map(keep_open));
+        fds.extend(self.gateway.iter().flat_map(HandedWay::fds));
         fds
     }
 }
@@ -61,8 +64,8 @@ pub fn read(bytes: &[u8]) -> anyhow::Result<Handoff> {
         version: u32,
     }
     let versioned: Versioned = serde_json::from_slice(bytes).context("The handoff can't be read.")?;
-    if versioned.version != VERSION {
-        bail!("The handoff is version {}; this program reads version {VERSION}.", versioned.version);
+    if !READS.contains(&versioned.version) {
+        bail!("The handoff is version {}; this program reads versions {READS:?}.", versioned.version);
     }
     serde_json::from_slice(bytes).context("The handoff can't be read.")
 }

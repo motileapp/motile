@@ -15,7 +15,6 @@ use tokio::sync::Notify;
 
 use super::handoff::{self, Handoff};
 use super::{Phase, admitted, fds, set_phase};
-use crate::http::{Handed, Listener};
 use crate::hub::{Held, Hub};
 use crate::spawn::AsyncStart;
 
@@ -25,8 +24,11 @@ const HOLD_AFTER: Duration = Duration::from_secs(5 * 60);
 const GIVE_UP_AFTER: Duration = Duration::from_secs(10 * 60);
 /// What started as the listeners closed out, such as the alert for a turn that just ended.
 const SETTLES_WITHIN: Duration = Duration::from_secs(10);
-/// The agents' requests to the gateway that were read before it closed, which stream for a while.
+/// The agents' requests to the gateway that were read before it closed and can't be carried: to a
+/// gateway that doesn't resume, or not yet sent whole.
 const GATEWAY_DRAINS_WITHIN: Duration = Duration::from_secs(120);
+/// How long the agents' answers from the gateway may stand still before the gateway keeps them going.
+const CARRIED_WITHIN: Duration = Duration::from_secs(10);
 const TOOLS_DRAIN_WITHIN: Duration = Duration::from_secs(10);
 /// How long the agents, the clients and the terminals stand still before the new program starts.
 const FREEZES_WITHIN: Duration = Duration::from_secs(2);
@@ -97,10 +99,17 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
     let (tools, gateway) = hub.listeners();
     if let Some(gateway) = &gateway {
         gateway.fence();
-        let drained = || gateway.in_flight() == 0 && gateway.upgraded() == 0;
-        until(Instant::now() + GATEWAY_DRAINS_WITHIN, drained)
-            .await
-            .context("The agents' requests to the gateway didn't end in time.")?;
+        let fenced = Instant::now();
+        while gateway.uncarriable() > 0 {
+            if fenced.elapsed() >= GATEWAY_DRAINS_WITHIN {
+                bail!("The agents' requests to the gateway that can't be carried didn't end in time.");
+            }
+            // One still starting holds the others back, so it is given less time.
+            if gateway.settling() > 0 && fenced.elapsed() >= SETTLES_WITHIN {
+                bail!("An agent's request to the gateway didn't start in time.");
+            }
+            tokio::time::sleep(LOOK_EVERY).await;
+        }
     }
     if let Some(tools) = &tools {
         tools.fence();
@@ -114,6 +123,12 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
             bail!("The server became busy with {busy}.");
         }
         tokio::time::sleep(LOOK_EVERY).await;
+    }
+    // The answers under way stop here, until the new program takes them up.
+    if let Some(gateway) = &gateway
+        && !gateway.carry(tokio::time::Instant::now() + CARRIED_WITHIN).await
+    {
+        bail!("The gateway didn't keep the agents' answers going in time.");
     }
 
     set_phase(Phase::Frozen);
@@ -139,8 +154,14 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
         bail!("The server became busy with {}.", working.join(", "));
     }
     let terminals = hub.terminal_snapshots();
-    let mcp = seal(tools.as_deref(), deadline).await?;
-    let gateway = seal(gateway.as_deref(), deadline).await?;
+    let mcp = match &tools {
+        Some(tools) => Some(seal(|| tools.seal(), deadline).await?),
+        None => None,
+    };
+    let gateway = match &gateway {
+        Some(gateway) => Some(seal(|| gateway.seal(), deadline).await?),
+        None => None,
+    };
     let handoff = Handoff {
         version: handoff::VERSION,
         from: env!("CARGO_PKG_VERSION").to_string(),
@@ -174,8 +195,11 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
 pub async fn give_up(hub: &Arc<Hub>) {
     crate::spawn::reopen();
     let (tools, gateway) = hub.listeners();
-    for listener in [tools, gateway].into_iter().flatten() {
-        listener.reopen();
+    if let Some(tools) = tools {
+        tools.reopen();
+    }
+    if let Some(gateway) = gateway {
+        gateway.reopen();
     }
     hub.unpark_terminals();
     hub.resume_drivers();
@@ -198,11 +222,10 @@ async fn until(deadline: Instant, done: impl Fn() -> bool) -> anyhow::Result<()>
 }
 
 /// The listener's socket and connections, once every connection has detached.
-async fn seal(listener: Option<&Listener>, deadline: Instant) -> anyhow::Result<Option<Handed>> {
-    let Some(listener) = listener else { return Ok(None) };
+async fn seal<T>(seal: impl Fn() -> Option<T>, deadline: Instant) -> anyhow::Result<T> {
     loop {
-        if let Some(handed) = listener.seal() {
-            return Ok(Some(handed));
+        if let Some(handed) = seal() {
+            return Ok(handed);
         }
         if Instant::now() >= deadline {
             bail!("The agents' connections didn't detach in time.");

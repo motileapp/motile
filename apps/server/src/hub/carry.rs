@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::bail;
-use motile_protocol::wire::{Activity, Actor, Agent, ContextUsed, Item, ItemKind, Queued, SkillMention, ToolStatus};
+use motile_protocol::wire::{Activity, Actor, ContextUsed, Item, Queued, SkillMention};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
@@ -109,6 +109,9 @@ pub struct CarriedHub {
     tunnel: CarriedTunnel,
     linear: Option<(String, String)>,
     ricrac: Option<(String, String)>,
+    /// The computer use driver, which goes on running.
+    #[serde(default)]
+    computer_use: Option<crate::computer_use::CarriedDriver>,
 }
 
 /// The gateway's pins, the accounts that answered and the limits' resets, until the new program
@@ -138,7 +141,8 @@ impl CarriedHub {
 
     /// The files the new program takes over.
     pub fn fds(&self) -> Vec<RawFd> {
-        self.drivers.iter().flat_map(Carried::fds).collect()
+        let drivers = self.drivers.iter().flat_map(Carried::fds);
+        drivers.chain(self.computer_use.iter().flat_map(|driver| driver.fds())).collect()
     }
 }
 
@@ -251,14 +255,16 @@ impl Hub {
             None => CarriedTunnel::default(),
         };
         let (linear, ricrac) = (self.linear.carried(), self.ricrac.carried());
-        let carried = CarriedHub { threads, drivers, tokens, started, watched, tunnel, linear, ricrac };
+        let computer_use = self.computer_use.carry();
+        let carried = CarriedHub { threads, drivers, tokens, started, watched, tunnel, linear, ricrac, computer_use };
         Ok((carried, Held(held)))
     }
 
     /// Takes up what the previous program carried, once the threads are loaded: the drivers start
     /// parked, until `release`.
     pub async fn adopt(self: &Arc<Self>, carried: CarriedHub) -> anyhow::Result<()> {
-        let CarriedHub { threads, drivers, tokens, started, watched, tunnel, linear, ricrac } = carried;
+        let CarriedHub { threads, drivers, tokens, started, watched, tunnel, linear, ricrac, computer_use } = carried;
+        self.computer_use.adopt(computer_use);
         self.mcp_tokens.adopt(tokens);
         self.lock_started().extend(started.into_iter().map(|(by, id, thread)| ((by, id), thread)));
         self.lock_watched().extend(watched.into_iter().map(|(id, seen)| (id, adopt_seen(seen))));
@@ -301,30 +307,12 @@ impl Hub {
     /// What can't be carried that holding new work back doesn't end.
     pub(crate) async fn blocked_besides_work(&self) -> Option<String> {
         if let (_, Some(gateway)) = self.listeners()
-            && gateway.upgraded() > 0
+            && gateway.lasting() > 0
         {
-            return Some("an agent's WebSocket to the gateway".to_string());
+            return Some("an agent's request to a gateway that can't carry it".to_string());
         }
         if self.has_own_screen() {
             return Some("the computer use driver's own screen".to_string());
-        }
-        // Only Claude Code takes up the computer use driver that starts again after the update, and
-        // not in the middle of one of its calls.
-        if self.computer_use.access().is_some() {
-            let driver_tools = format!("mcp__{}__", crate::computer_use::SERVER_NAME);
-            let others = self
-                .each_thread(|live| {
-                    let running = live.run.as_ref().is_some_and(|run| run.input.is_some());
-                    let calling = live.open.values().any(|item| {
-                        matches!(&item.kind, ItemKind::Tool { call }
-                            if call.status == ToolStatus::Running && call.name.starts_with(&driver_tools))
-                    });
-                    (running && (live.stored.thread.agent != Agent::Claude || calling)).then_some(())
-                })
-                .await;
-            if !others.is_empty() {
-                return Some("computer use, for an agent that can't take it up again".to_string());
-            }
         }
         let busy = self
             .each_thread(|live| {
@@ -377,7 +365,8 @@ impl Hub {
 
     /// The processes the drivers carry, which aren't strays.
     pub fn carried_pids(carried: &CarriedHub) -> Vec<i32> {
-        carried.drivers.iter().map(|driver| driver.pid as i32).collect()
+        let drivers = carried.drivers.iter().map(|driver| driver.pid as i32);
+        drivers.chain(carried.computer_use.as_ref().map(|driver| driver.pid)).collect()
     }
 
     /// Lets everything the previous program carried go on: the drivers read and write again, the

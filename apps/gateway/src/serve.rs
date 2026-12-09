@@ -13,10 +13,11 @@ use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::gateway_wire::{GatewayReply, GatewayRequest, Manage};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::Agent;
-use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_ZSTD};
+use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_RESUME, GATEWAY_ALPN_ZSTD};
 
 use crate::access::{Access, Role};
 use crate::gateway::Gateway;
+use crate::kept::Response;
 use crate::mcp::passthrough::{self, McpIncoming};
 use crate::upstream::Incoming;
 use crate::{manage, upstream, websocket};
@@ -38,9 +39,11 @@ pub async fn bind(key: &DeviceKey, options: &BindOptions) -> anyhow::Result<Endp
         true => Endpoint::builder(presets::Minimal),
         false => Endpoint::builder(presets::N0),
     };
-    let mut builder = builder
-        .secret_key(SecretKey::from_bytes(&key.to_bytes()))
-        .alpns(vec![GATEWAY_ALPN_ZSTD.to_vec(), GATEWAY_ALPN.to_vec()]);
+    let mut builder = builder.secret_key(SecretKey::from_bytes(&key.to_bytes())).alpns(vec![
+        GATEWAY_ALPN_RESUME.to_vec(),
+        GATEWAY_ALPN_ZSTD.to_vec(),
+        GATEWAY_ALPN.to_vec(),
+    ]);
     if let Some(port) = options.port {
         builder = builder.bind_addr(format!("0.0.0.0:{port}"))?;
     }
@@ -79,7 +82,8 @@ async fn handle_connection(gateway: Arc<Gateway>, access: Arc<Access>, connectio
         return;
     };
     tracing::info!(device, ?role, "connected");
-    let compressed = connection.alpn() == GATEWAY_ALPN_ZSTD;
+    let resumes = connection.alpn() == GATEWAY_ALPN_RESUME;
+    let compressed = resumes || connection.alpn() == GATEWAY_ALPN_ZSTD;
     tokio::spawn(log_paths(device.clone(), connection.path_events()));
     let mut recheck = tokio::time::interval(RECHECK_ACCESS_EVERY);
     loop {
@@ -89,7 +93,8 @@ async fn handle_connection(gateway: Arc<Gateway>, access: Arc<Access>, connectio
                 let gateway = gateway.clone();
                 let device = device.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = handle_stream(gateway, role, device, compressed, send, recv).await {
+                    let way = Way { role, device, compressed, resumes };
+                    if let Err(error) = handle_stream(gateway, way, send, recv).await {
                         tracing::debug!("stream ended: {error:#}");
                     }
                 });
@@ -106,31 +111,77 @@ async fn handle_connection(gateway: Arc<Gateway>, access: Arc<Access>, connectio
     tracing::info!(device, "disconnected");
 }
 
-async fn handle_stream(
-    gateway: Arc<Gateway>,
+/// How a device's connection came: who it is and what its streams can do.
+struct Way {
     role: Role,
     device: String,
     compressed: bool,
+    resumes: bool,
+}
+
+async fn handle_stream(
+    gateway: Arc<Gateway>,
+    way: Way,
     mut send: SendStream,
     mut recv: RecvStream,
 ) -> anyhow::Result<()> {
     let request: GatewayRequest = read_frame(&mut recv).await?.context("The stream ended before a request.")?;
+    let (request, kept_as) = match request {
+        GatewayRequest::Resumable { stream, request } if way.resumes => (*request, Some(stream)),
+        request => (request, None),
+    };
+    let Way { role, device, compressed, resumes } = way;
     let reply = match (request, role) {
         (request, _) if names_antigravity(&request) => {
             GatewayReply::Error { message: crate::gateway::NOT_PROXIED.to_string() }
         }
         (GatewayRequest::Http { thread, agent, method, path, headers, pin }, Role::Server) => {
-            let incoming = Incoming { server: device, thread, agent, method, path, headers, pin, compressed };
-            return upstream::serve(gateway, incoming, send, recv).await;
+            let incoming = Incoming { server: device.clone(), thread, agent, method, path, headers, pin, compressed };
+            let Some(response) = respond(&gateway, &device, kept_as.as_deref(), send) else { return Ok(()) };
+            let served = upstream::serve(gateway.clone(), incoming, &response, recv).await;
+            response.finish(served.as_ref().err().map(motile_protocol::error_text));
+            return served;
         }
         (GatewayRequest::WebSocket { thread, agent, path, headers, pin }, Role::Server) => {
             let method = "GET".into();
             let incoming = Incoming { server: device, thread, agent, method, path, headers, pin, compressed: false };
-            return websocket::serve(gateway, incoming, send, recv).await;
+            return websocket::serve(gateway, incoming, send, recv, kept_as).await;
         }
         (GatewayRequest::Mcp { thread, mcp_server, method, headers }, Role::Server) => {
-            let incoming = McpIncoming { server: device, thread, mcp_server, method, headers };
-            return passthrough::serve(gateway, incoming, send, recv).await;
+            let incoming = McpIncoming { server: device.clone(), thread, mcp_server, method, headers };
+            let Some(response) = respond(&gateway, &device, kept_as.as_deref(), send) else { return Ok(()) };
+            let served = passthrough::serve(gateway.clone(), incoming, &response, recv).await;
+            response.finish(served.as_ref().err().map(motile_protocol::error_text));
+            return served;
+        }
+        (GatewayRequest::Carry { streams }, Role::Server) if resumes => {
+            GatewayReply::Carried { streams: gateway.kept.carry(&device, streams) }
+        }
+        (GatewayRequest::Abandon { stream }, Role::Server) if resumes => {
+            gateway.kept.abandon(&device, &stream);
+            GatewayReply::Ok
+        }
+        (GatewayRequest::Resume { stream, from }, Role::Server) if resumes => {
+            let resumed = gateway.kept.response(&device, &stream).and_then(|response| {
+                let owner = response.resume(from)?;
+                Some((response, owner))
+            });
+            match resumed {
+                Some((response, owner)) => {
+                    response.serve(send, owner, from).await;
+                    return Ok(());
+                }
+                None => GatewayReply::Error { message: "This response is no longer kept.".into() },
+            }
+        }
+        (GatewayRequest::ResumeSocket { stream, from }, Role::Server) if resumes => {
+            match gateway.kept.socket(&device, &stream) {
+                Some(socket) => {
+                    socket.resume(send, recv, from).await;
+                    return Ok(());
+                }
+                None => GatewayReply::Error { message: "This WebSocket is no longer kept.".into() },
+            }
         }
         (GatewayRequest::McpServers, Role::Server) => {
             GatewayReply::McpServers { mcp_servers: gateway.mcp_servers.given() }
@@ -154,6 +205,24 @@ async fn handle_stream(
     write_frame(&mut send, &reply).await?;
     send.finish()?;
     Ok(())
+}
+
+/// Where an HTTP request's answer goes: written out to `send` as it comes, and kept to be taken up
+/// again when the request is resumable. `None` when the server already has a request of its name.
+fn respond(gateway: &Arc<Gateway>, device: &str, kept_as: Option<&str>, mut send: SendStream) -> Option<Arc<Response>> {
+    let (response, owner) = Response::new(kept_as.is_some());
+    if let Some(name) = kept_as
+        && !gateway.kept.keep_response(device, name, response.clone())
+    {
+        tokio::spawn(async move {
+            let message = "Your server sent two requests of one name.".to_string();
+            let _ = write_frame(&mut send, &GatewayReply::Error { message }).await;
+            let _ = send.finish();
+        });
+        return None;
+    }
+    tokio::spawn(response.clone().serve(send, owner, 0));
+    Some(response)
 }
 
 fn names_antigravity(request: &GatewayRequest) -> bool {

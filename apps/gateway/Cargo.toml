@@ -32,5 +32,7 @@ uuid.workspace = true
 zstd = "0.13"
 
 [dev-dependencies]
+libc.workspace = true
+motile-server.workspace = true
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "ws", "json", "form", "original-uri"] }
 tempfile.workspace = true
