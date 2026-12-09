@@ -15,6 +15,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -303,6 +308,10 @@ val PullRequest.State.color: Color
 @Composable
 fun PullRequestLabel(pullRequest: PullRequest, modifier: Modifier = Modifier, colored: Boolean = true, onClick: (() -> Unit)? = null) {
     val color = if (colored) pullRequest.state.color else LocalPalette.current.mutedStrongerForeground
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val hovered by interaction.collectIsHoveredAsState()
+    val underlined = onClick != null && (pressed || hovered)
     val label = @Composable {
         Row(
             Modifier.semantics { contentDescription = pullRequest.title },
@@ -310,12 +319,17 @@ fun PullRequestLabel(pullRequest: PullRequest, modifier: Modifier = Modifier, co
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(pullRequest.state.symbol, IconSize.Sm, color = color)
-            Text("${pullRequest.number}", style = Theme.uiDigits(TextSize.Xs, FontWeight.Medium), color = color)
+            val digits = Theme.uiDigits(TextSize.Xs, FontWeight.Medium)
+            Text(
+                "${pullRequest.number}",
+                style = if (underlined) digits.copy(textDecoration = TextDecoration.Underline) else digits,
+                color = color,
+            )
         }
     }
     if (onClick == null) {
         Box(modifier) { label() }
         return
     }
-    DimButton(onClick, modifier) { label() }
+    DimButton(onClick, modifier, interaction = interaction) { label() }
 }

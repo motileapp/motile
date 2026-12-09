@@ -143,7 +143,7 @@ pub fn paint_box(
     let c = colors(cx);
     let color = kind.color(c);
     let bounds = box_bounds(start, end, line_height);
-    let edge = c.at(color, if lit { Opacity::ColorTintChartStronger } else { Opacity::ColorTintChart });
+    let edge = c.at(color, Opacity::ColorTintChart);
     let wash = c.at(color, if lit { Opacity::ColorTintChart } else { Opacity::ColorTint });
     window.paint_quad(quad(bounds, px(Radius::XS), wash, px(1.), edge, BorderStyle::Solid));
     let side = px(SYMBOL_SIZE.side());

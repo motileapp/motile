@@ -566,6 +566,7 @@ class PointerTextView: NSTextView, CursorOwner {
         guard isSelectable || isEditable else { return .arrow }
         guard let index = characterIndex(under: point), let storage = textStorage else { return .iBeam }
         if let cursor = storage.attribute(.cursor, at: index, effectiveRange: nil) as? NSCursor { return cursor }
+        guard storage.attribute(.motileThread, at: index, effectiveRange: nil) == nil else { return .arrow }
         guard storage.attribute(.link, at: index, effectiveRange: nil) != nil else { return .iBeam }
         return linkTextAttributes?[.cursor] as? NSCursor ?? .pointingHand
     }

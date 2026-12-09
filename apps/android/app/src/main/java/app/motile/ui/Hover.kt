@@ -172,9 +172,9 @@ fun DimButton(
     enabled: Boolean = true,
     onLongClick: (() -> Unit)? = null,
     contentAlignment: Alignment = Alignment.TopStart,
+    interaction: MutableInteractionSource = remember { MutableInteractionSource() },
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val lit = Opacity.LitPicture.value(LocalDark.current)
     Box(
