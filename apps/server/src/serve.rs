@@ -814,19 +814,21 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
             Ok(program) => install(Some(&mut send), &hub, None, program).await,
             Err(error) => Err(error.into()),
         };
-        hub.updating.store(false, Ordering::SeqCst);
         let program = match installed {
             Ok(program) => program,
             Err(error) => {
+                hub.updating.store(false, Ordering::SeqCst);
                 hub.set_update(None);
                 write_frame(&mut send, &Message::Error { message: error_text(&error) }).await?;
                 send.finish()?;
                 return Ok(());
             }
         };
+        // Held until it is known whether the program takes over, which the update then follows.
         let takes_over = takes_over(&hub, &program).await;
         *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
             Some(Installed { program: program.clone(), version: None, takes_over });
+        hub.updating.store(false, Ordering::SeqCst);
         tokio::spawn(restart_when_idle(hub.clone(), program));
     }
     if when == Some(RestartWhen::Now) {
@@ -866,13 +868,17 @@ pub(crate) async fn update_to(hub: Arc<Hub>, version: &str) -> anyhow::Result<()
         Ok(program) => install(None, &hub, Some(version), program).await,
         Err(error) => Err(error),
     };
-    hub.updating.store(false, Ordering::SeqCst);
     // An update already installed goes on as it was, in place or once the agents finish.
     let still = waiting.as_ref().map(|waiting| resting(waiting.takes_over));
-    let program = installed.inspect_err(|_| hub.set_update(still))?;
+    let program = installed.inspect_err(|_| {
+        hub.updating.store(false, Ordering::SeqCst);
+        hub.set_update(still);
+    })?;
+    // Held until it is known whether the program takes over, which the update under way follows.
     let takes_over = takes_over(&hub, &program).await;
     *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
         Some(Installed { program: program.clone(), version: Some(version.to_string()), takes_over });
+    hub.updating.store(false, Ordering::SeqCst);
     match waiting {
         // The update under way goes on with this release, in place or not as it can.
         Some(_) => {
@@ -1024,10 +1030,15 @@ async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf) {
                 _ = REPLACED.notified() => if installed_takes_over() == Some(true) { continue 'installed },
             }
         }
+        while hub.updating.swap(true, Ordering::SeqCst) {
+            tokio::time::sleep(IDLE_CHECK).await;
+        }
+        // A newer release that takes over in place may have come meanwhile, or agents started again.
+        if installed_takes_over() == Some(true) || !now && hub.any_running().await {
+            hub.updating.store(false, Ordering::SeqCst);
+            continue;
+        }
         break;
-    }
-    while hub.updating.swap(true, Ordering::SeqCst) {
-        tokio::time::sleep(IDLE_CHECK).await;
     }
     hub.set_update(Some(ServerUpdate::Restarting));
     hub.close(now).await;
