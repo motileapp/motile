@@ -431,6 +431,7 @@ enum VoiceMicrophones {
     static func activate(_ ranked: [String], while recording: () -> Bool) throws {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .default, options: [.duckOthers, .allowBluetoothHFP])
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
         try session.setActive(true)
         let inputs = session.availableInputs ?? []
         let port = ranked.compactMap(VoiceMicrophone.init).lazy.compactMap { kind in inputs.first { Self.kind(of: $0.portType) == kind } }.first

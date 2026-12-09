@@ -391,7 +391,11 @@ fun ComposerSendButtons() {
             Disabled(if (dictating != null) dictating != DictationModel.Phase.Recording || (held ?: DictationModel.Hold.Send) != DictationModel.Hold.Send else !store.canSend(scope)) {
                 ActionButton(
                     icon = Symbol.ArrowUp, help = if (off) "Sends when ${server?.shortName ?: "the server"} is back" else "Send",
-                    variant = if (connecting || off) ButtonVariant.Waiting else ButtonVariant.Primary,
+                    variant = when {
+                        connecting || off -> ButtonVariant.Waiting
+                        held == DictationModel.Hold.Send -> ButtonVariant.Stop
+                        else -> ButtonVariant.Primary
+                    },
                     symbolSize = IconSize.Md, round = true, margin = ComposerView.margin(leading = ComposerView.sendGap, trailing = ComposerView.edge), signals = connecting,
                     menu = if (dictating != null) null else fun MenuBuilder.() {
                         if (running) sendsOtherWay(store, scope)

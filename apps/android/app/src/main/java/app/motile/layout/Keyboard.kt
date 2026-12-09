@@ -92,7 +92,7 @@ fun AppStore.handleShortcut(event: KeyEvent): Boolean {
         return true
     }
     if (event.type != KeyEventType.KeyDown) return false
-    if (event.key == Key.Escape && dictationKey != null && dictation.shortcutCancelled()) {
+    if (event.key in cancelsHeld && dictationKey != null && dictation.shortcutCancelled()) {
         dictationKey = null
         return true
     }
@@ -121,6 +121,9 @@ private fun AppStore.dictationPressed(event: KeyEvent, sends: Boolean): Boolean 
     dictation.shortcutPressed(KeyboardFocus.composerScope, sends)
     return true
 }
+
+/** Esc, Backspace and Delete, which drop a dictation while its shortcut is held. */
+private val cancelsHeld = setOf(Key.Escape, Key.Backspace, Key.Delete)
 
 private val functionKeys = listOf(Key.F1, Key.F2, Key.F3, Key.F4, Key.F5, Key.F6, Key.F7, Key.F8, Key.F9, Key.F10, Key.F11, Key.F12)
 

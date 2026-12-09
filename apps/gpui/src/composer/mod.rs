@@ -602,13 +602,14 @@ impl Composer {
             window,
             cx,
         );
-        let crossed = crate::ui::motion::eased(
-            ("dictation-held-cross", scope_index),
-            if hold == Some(Hold::Cancel) { 1. } else { 0. },
-            DICTATION_TURN,
-            window,
-            cx,
-        );
+        let mut grows = |key: &'static str, shown: bool| {
+            crate::ui::motion::eased((key, scope_index), if shown { 1. } else { 0. }, DICTATION_TURN, window, cx)
+        };
+        let shown = [
+            grows("dictation-first-plus", hold.is_none()),
+            grows("dictation-first-square", matches!(hold, Some(Hold::Send | Hold::Stop))),
+            grows("dictation-first-cross", hold == Some(Hold::Cancel)),
+        ];
         let attach = {
             let store = self.store.clone();
             let scope = self.scope.clone();
@@ -620,10 +621,7 @@ impl Composer {
             };
             let mut look = Look::new(variant, ControlSize::Regular);
             look.tint = tint;
-            let picture = match hold {
-                Some(_) => dictation::held_glyph(crossed, look.foreground(false, c)).into_any_element(),
-                None => icons::symbol("plus", IconSize::Lg).rotate(45. * turned).into_any_element(),
-            };
+            let picture = dictation::first_glyph(turned, shown, look.foreground(false, c));
             ActionButton::new("attach", "")
                 .picture(picture)
                 .help(if dictating { "Cancel dictation" } else { "Attach files" })
@@ -837,6 +835,12 @@ impl Composer {
         let connecting = matches!(state, Some(State::Connecting | State::Disconnected));
         let off = state == Some(State::Off);
         let stop_waits = connecting && !sends;
+        let send_variant =
+            match (connecting || off, store.dictation.hold.filter(|_| dictation == Some(Phase::Recording))) {
+                (true, _) => Variant::Waiting,
+                (false, Some(Hold::Send)) => Variant::Stop,
+                (false, _) => Variant::Primary,
+            };
         let steers = store.steers();
         let side_chats = self.scope == ComposerScope::Main && store.starts_side_chats();
         let stop_help = store.shortcuts.help("Stop", "thread.stop");
@@ -876,7 +880,7 @@ impl Composer {
             })
             .when(sends, |buttons| {
                 buttons.child(
-                    send_button(help, connecting || off, connecting)
+                    send_button(help, send_variant, connecting)
                         .margin(margin(4., 8.))
                         .disabled(!can_send)
                         .context_menu(move |_| {
@@ -1125,9 +1129,9 @@ pub fn stop_button(waits: bool, c: &theme::Colors) -> ActionButton {
 
 /// The round button that sends what is written, which waits while the server isn't reached, and
 /// signals while it is being reached.
-pub fn send_button(help: impl Into<SharedString>, waits: bool, signals: bool) -> ActionButton {
+pub fn send_button(help: impl Into<SharedString>, variant: Variant, signals: bool) -> ActionButton {
     ActionButton::icon("send", "arrow-up", help)
-        .variant(if waits { Variant::Waiting } else { Variant::Primary })
+        .variant(variant)
         .signals(signals)
         .symbol_size(IconSize::Md)
         .round(true)

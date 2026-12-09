@@ -17,7 +17,8 @@ final class ShortcutMonitor {
     /// The key and the modifiers of the dictation shortcut while they are held, for a hold to stop
     /// dictating when they are let go.
     private var dictationKeys: (code: UInt16, flags: NSEvent.ModifierFlags)?
-    private static let escape: UInt16 = 53
+    /// Esc, Backspace and Delete, which drop a dictation while its shortcut is held.
+    private static let cancelsHeld: Set<UInt16> = [53, 51, 117]
     /// The commands that run again while their keys are held.
     private static let repeating: Set<String> = ["thread.previous", "thread.next", "rightPanel.nextTab", "rightPanel.previousTab"]
 
@@ -56,7 +57,7 @@ final class ShortcutMonitor {
     private func handle(_ event: NSEvent) -> Bool {
         guard let store, !recording, store.viewing == nil, store.expandedPage == nil, store.screen.fullScreen == nil, Modals.shared.isEmpty, NSApp.modalWindow == nil else { return false }
         guard let window = event.window, !(window is NSPanel), window.attachedSheet == nil, window.sheetParent == nil else { return false }
-        if dictationKeys != nil, event.keyCode == Self.escape, store.dictation.shortcutCancelled() {
+        if dictationKeys != nil, Self.cancelsHeld.contains(event.keyCode), store.dictation.shortcutCancelled() {
             dictationKeys = nil
             return true
         }
