@@ -1999,7 +1999,7 @@ class AppStore(private val context: Context) {
     /** Opens the sidebar's servers on an update one of them needs: once for each release, or whenever the user looked for one. */
     private fun showServerUpdates(asked: Boolean = false) {
         val latest = updater.latest ?: return
-        if (servers.none(::isOutdated)) return
+        if (servers.none(::offersUpdate)) return
         if (!asked && Preferences.string("sidebar.serversOpenedFor") == latest) return
         Preferences.set("sidebar.serversOpenedFor", latest)
         Preferences.set("sidebar.serversExpanded", true)
@@ -2015,6 +2015,16 @@ class AppStore(private val context: Context) {
 
     /** Whether the server can wait for its agents before it restarts, or stop them and go on with them after. */
     fun canChooseRestart(server: Server): Boolean = server.protocolVersion >= 14
+
+    /** Whether the server installs each release by itself in place, which needs nothing from the user until it fails to, or until this client can't talk to it. */
+    fun updatesItself(server: Server): Boolean =
+        server.state != Server.State.ServerOutdated && server.updatesInPlace && server.autoUpdate == true && !server.autoUpdateFailed
+
+    /** Whether the user is to be offered the server's update. */
+    fun offersUpdate(server: Server): Boolean = isOutdated(server) && !updatesItself(server)
+
+    /** Whether updating the server asks if it waits for its agents or stops them: only when its update would stop them. */
+    fun asksWhenToUpdate(server: Server): Boolean = !server.updatesInPlace && isBusy(server) && canChooseRestart(server)
 
     /** What the server's sheet shows: its machine, or the rows with nothing in them while it loads or once it can't. */
     fun stats(serverID: String): ServerStats? = when (val shown = serverStats[serverID] ?: ServerStats.Shown.Loading) {
@@ -2065,6 +2075,7 @@ class AppStore(private val context: Context) {
     /** Whether the server is out of reach on an older version, which another server of the account can keep an update for until it is back. */
     fun canQueueUpdate(server: Server): Boolean {
         if (server.state != Server.State.Off && server.state != Server.State.Disconnected || server.removed || !server.known) return false
+        if (updatesItself(server)) return false
         if (server.protocolVersion < Server.QUEUED_UPDATES_PROTOCOL || !Version.isOlder(server.version, updater.latest)) return false
         return servers.any { it.id != server.id && it.state == Server.State.Connected && it.protocolVersion >= Server.QUEUED_UPDATES_PROTOCOL }
     }
