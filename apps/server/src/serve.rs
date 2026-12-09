@@ -1016,11 +1016,18 @@ async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf) {
             }
             // From here the release whose handover failed restarts the server, as the clients are to show.
             set_installed_takes_over(false);
-            hub.updating.store(false, Ordering::SeqCst);
+        } else {
+            hold_update(&hub).await;
+            if installed_takes_over() == Some(true) {
+                hub.updating.store(false, Ordering::SeqCst);
+                continue;
+            }
         }
+        // Shown while the update is held, so that it never hides a newer release that takes over in place.
         if hub.any_running().await {
             hub.set_update(Some(ServerUpdate::Waiting));
         }
+        hub.updating.store(false, Ordering::SeqCst);
         while !now && hub.any_running().await {
             tokio::select! {
                 _ = tokio::time::sleep(IDLE_CHECK) => {}
