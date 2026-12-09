@@ -2049,9 +2049,9 @@ final class AppStore {
     }
 
     /// Whether the server installs each release by itself in place, which needs nothing from the
-    /// user until it fails to.
+    /// user until it fails to, or until this client can't talk to it.
     func updatesItself(_ server: Server) -> Bool {
-        server.updatesInPlace && server.autoUpdate == true && !server.autoUpdateFailed
+        server.state != .serverOutdated && server.updatesInPlace && server.autoUpdate == true && !server.autoUpdateFailed
     }
 
     /// Whether the user is to be offered the server's update.

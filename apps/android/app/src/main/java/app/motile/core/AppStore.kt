@@ -2016,8 +2016,9 @@ class AppStore(private val context: Context) {
     /** Whether the server can wait for its agents before it restarts, or stop them and go on with them after. */
     fun canChooseRestart(server: Server): Boolean = server.protocolVersion >= 14
 
-    /** Whether the server installs each release by itself in place, which needs nothing from the user until it fails to. */
-    fun updatesItself(server: Server): Boolean = server.updatesInPlace && server.autoUpdate == true && !server.autoUpdateFailed
+    /** Whether the server installs each release by itself in place, which needs nothing from the user until it fails to, or until this client can't talk to it. */
+    fun updatesItself(server: Server): Boolean =
+        server.state != Server.State.ServerOutdated && server.updatesInPlace && server.autoUpdate == true && !server.autoUpdateFailed
 
     /** Whether the user is to be offered the server's update. */
     fun offersUpdate(server: Server): Boolean = isOutdated(server) && !updatesItself(server)

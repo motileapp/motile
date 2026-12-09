@@ -242,9 +242,12 @@ impl Store {
     }
 
     /// Whether the server installs each release by itself in place, which needs nothing from the
-    /// user until it fails to.
+    /// user until it fails to, or until this client can't talk to it.
     pub fn updates_itself(&self, server: &Server) -> bool {
-        server.updates_in_place && server.auto_update == Some(true) && !server.auto_update_failed
+        server.state != State::ServerOutdated
+            && server.updates_in_place
+            && server.auto_update == Some(true)
+            && !server.auto_update_failed
     }
 
     /// Whether the user is to be offered the server's update.
