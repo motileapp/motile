@@ -132,11 +132,13 @@ object SkillChip {
             val top = baseline + font.ascent
             val bottom = baseline + font.descent
             if (right <= left || bottom <= top) continue
-            val half = 0.5.dp.toPx()
-            val origin = Offset(left + half, top + half)
-            val size = Size(right - left - half * 2, bottom - top - half * 2)
-            drawRoundRect(wash, origin, size, corner)
-            drawRoundRect(edge, origin, size, corner, style = Stroke(1.dp.toPx()))
+            val stroke = 1.dp.toPx()
+            val half = stroke / 2
+            drawRoundRect(wash, Offset(left, top), Size(right - left, bottom - top), corner)
+            drawRoundRect(
+                edge, Offset(left + half, top + half), Size(right - left - stroke, bottom - top - stroke), CornerRadius(radius.toPx() - half),
+                style = Stroke(stroke),
+            )
             if (line == firstLine && start + 1 < end) {
                 val inset = iconInset.dp.toPx()
                 val icon = thread?.let(threadIcon) ?: ThreadIcon(symbol(kind))

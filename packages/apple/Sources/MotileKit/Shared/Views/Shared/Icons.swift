@@ -336,13 +336,13 @@ struct PullRequestLabel: View {
     let pullRequest: PullRequest
     /// In the colour of what became of it, or as quiet as the row it is in.
     var colored = true
-    /// What a click does, when it is a link: its number underlines under the pointer.
+    /// What a click does, when it is a link: its number underlines under the pointer and while pressed.
     var action: (() -> Void)? = nil
     @State private var hovering = false
 
     var body: some View {
         if let action {
-            label.button(DimButtonStyle(), action: action)
+            label.button(LinkButtonStyle(hovering: hovering), action: action)
                 .onHover { hovering = $0 }
         } else {
             label
@@ -352,15 +352,41 @@ struct PullRequestLabel: View {
     private var label: some View {
         HStack(spacing: 3) {
             Image(pullRequest.state.symbol, size: .sm)
-            Text(verbatim: "\(pullRequest.number)")
-                .font(.ui(.xs, weight: .medium))
-                .monospacedDigit()
-                .underline(hovering)
+            LinkText(text: "\(pullRequest.number)")
         }
         .foregroundStyle(colored ? pullRequest.state.color : Color.themeMutedStrongerForeground)
         .fixedSize()
         .tooltip(pullRequest.title)
     }
+}
+
+/// Dims while pressed, as `DimButtonStyle` does, and underlines its `LinkText` while pressed or under the pointer.
+private struct LinkButtonStyle: ButtonStyle {
+    let hovering: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .environment(\.linkLit, hovering || configuration.isPressed)
+            .contentShape(Rectangle())
+            .opacity(.litPicture, when: configuration.isPressed)
+            .lightsAtOnce(configuration)
+    }
+}
+
+private struct LinkText: View {
+    let text: String
+    @Environment(\.linkLit) private var lit
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.ui(.xs, weight: .medium))
+            .monospacedDigit()
+            .underline(lit)
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var linkLit = false
 }
 
 extension Project {

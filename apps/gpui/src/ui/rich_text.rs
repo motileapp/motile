@@ -582,8 +582,11 @@ impl Element for RichText {
                 links.iter().find(|(range, _)| range.contains(&index)).map(|(_, url)| url.clone())
             }
         };
-        if hitbox.is_hovered(window) && link_at(window.mouse_position()).is_some() {
-            window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+        if hitbox.is_hovered(window)
+            && let Some(url) = link_at(window.mouse_position())
+        {
+            let thread = url.starts_with(motile_protocol::thread_links::SCHEME);
+            window.set_cursor_style(if thread { CursorStyle::Arrow } else { CursorStyle::PointingHand }, hitbox);
         }
         self.follow_thread_hovers(&layout, hitbox, window);
         let Some(on_link) = self.on_link.clone() else { return };

@@ -25,7 +25,7 @@ enum SkillChip {
 
         var color: PlatformColor { self == .skill ? Theme.skill : Theme.process }
         fileprivate func wash(lit: Bool) -> PlatformColor { (self == .skill ? SkillChip.skillWashes : SkillChip.commandWashes)[lit ? 1 : 0] }
-        fileprivate func edge(lit: Bool) -> PlatformColor { (self == .skill ? SkillChip.skillEdges : SkillChip.commandEdges)[lit ? 1 : 0] }
+        fileprivate var edge: PlatformColor { self == .skill ? SkillChip.skillEdge : SkillChip.commandEdge }
     }
 
     /// What a thread's chip shows before its name: its project's icon, or the project's symbol.
@@ -47,11 +47,11 @@ enum SkillChip {
     /// The room between the chip and the text on either side.
     static let margin: CGFloat = 1
     static let radius = Radius.xs
-    /// Each kind's wash and edge, and the brighter ones of a chip under the pointer.
+    /// Each kind's wash, and the brighter one of a chip under the pointer, and its edge, drawn over the wash.
     private static let skillWashes = [Theme.thinned(Theme.skill, .colorTint), Theme.thinned(Theme.skill, .colorTintChart)]
-    private static let skillEdges = [Theme.thinned(Theme.skill, .colorTintChart), Theme.thinned(Theme.skill, .colorTintChartStronger)]
+    private static let skillEdge = Theme.thinned(Theme.skill, .colorTintChart)
     private static let commandWashes = [Theme.thinned(Theme.process, .colorTint), Theme.thinned(Theme.process, .colorTintChart)]
-    private static let commandEdges = [Theme.thinned(Theme.process, .colorTintChart), Theme.thinned(Theme.process, .colorTintChartStronger)]
+    private static let commandEdge = Theme.thinned(Theme.process, .colorTintChart)
 
     /// The side of the icon's square in a box `height` tall, which leaves it `iconInset` from the box's left, top and bottom.
     static func iconSide(in height: CGFloat) -> CGFloat {
@@ -79,11 +79,10 @@ enum SkillChip {
     /// The chip's box, its edge and its symbol in `rect`, in a view whose y grows downwards. A
     /// thread's chip under the pointer is `lit`.
     static func drawBox(in rect: CGRect, kind: Kind = .skill, thread: String? = nil, lit: Bool = false) {
-        let box = rect.insetBy(dx: 0.5, dy: 0.5)
         kind.wash(lit: lit).drawn.setFill()
-        RoundedBox.fill(box, radius: radius)
-        kind.edge(lit: lit).drawn.setStroke()
-        RoundedBox.stroke(box, radius: radius)
+        RoundedBox.fill(rect, radius: radius)
+        kind.edge.drawn.setStroke()
+        RoundedBox.stroke(rect.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5)
         let side = iconSide(in: rect.height)
         let place = CGRect(x: rect.minX + iconInset, y: rect.minY + iconInset, width: side, height: side)
         let icon = kind == .thread ? thread.flatMap(threadIcon) : nil
