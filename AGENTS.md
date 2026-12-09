@@ -134,7 +134,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 
 ### apps/server
 
-- `hub.rs`, `hub/`: the live state of every thread. `hub/children.rs` is the agents an agent
+- `hub.rs`, `hub/`: the live state of every thread. `hub/list.rs` is the thread list the clients
+  follow, only what changed for one that comes back. `hub/children.rs` is the agents an agent
   starts, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
   side chats the user starts beside a thread, and `thread_links.rs` what a message that links to a
   thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this

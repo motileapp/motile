@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::children::{start_call, wait_for};
-use super::{Hub, Live, file_name};
+use super::{Hub, LINK_USE_TOLD_AFTER, Live, file_name};
 use crate::links::Links;
 use crate::mcp::{
     AgentStatus, AnswerAgent, ApproveAgent, CompactAgent, GitStatusOf, LinkPullRequest, MessageAgent, ReadPullRequest,
@@ -105,6 +105,7 @@ impl Hub {
         if self.links.set(links.clone()).is_err() {
             return;
         }
+        tokio::spawn(self.clone().keep_link_use_told());
         tokio::spawn(self.clone().deliver_link_notices(links.clone()));
         tokio::spawn(self.clone().deliver_queued_updates(links.clone()));
         tokio::spawn(Self::say_back(links.clone()));
@@ -199,7 +200,10 @@ impl Hub {
             "read_thread" => {
                 let mut request: ReadThread = read(arguments)?;
                 request.thread_id = self.thread_id_of(&request.thread_id)?;
-                crate::mcp::read_thread(self.store(), &request)?
+                // A few at a time, so that the agents reading threads leave readers to the clients.
+                let _turn = self.thread_reads.acquire().await?;
+                let store = self.store.clone();
+                tokio::task::spawn_blocking(move || crate::mcp::read_thread(&store, &request)).await??
             }
             "list_accounts" => self.accounts_for(caller).await?,
             "start_agent" => serde_json::to_value(self.start_child(caller, read(arguments)?).await?)?,
@@ -522,17 +526,23 @@ impl Hub {
             .collect()
     }
 
-    /// Changes what this server's agents do on other servers, keeps it and tells the clients.
+    /// Changes what this server's agents do on other servers, which is kept and told the clients
+    /// a moment later, once for every change meanwhile.
     fn change_link_use(&self, change: impl FnOnce(&mut LinkUse)) {
-        {
-            let mut used = self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            change(&mut used);
-            let kept = serde_json::to_string(&*used).unwrap_or_default();
-            if let Err(error) = self.store.set_setting(LINK_USE, Some(&kept)) {
+        change(&mut self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        self.link_use_changed.notify_one();
+    }
+
+    async fn keep_link_use_told(self: Arc<Self>) {
+        loop {
+            self.link_use_changed.notified().await;
+            tokio::time::sleep(LINK_USE_TOLD_AFTER).await;
+            let kept = serde_json::to_string(&*self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+            if let Err(error) = self.store.set_setting(LINK_USE, Some(&kept.unwrap_or_default())) {
                 tracing::warn!("couldn't keep what the agents do on other servers: {error:#}");
             }
+            self.announce_server();
         }
-        self.announce_server();
     }
 
     fn count_call(&self, server: &str, starts: bool) {

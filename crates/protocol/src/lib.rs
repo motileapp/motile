@@ -25,6 +25,9 @@ pub mod voice;
 pub mod wire;
 
 pub const ALPN: &[u8] = b"motile/1";
+/// `ALPN` where the server compresses the longer messages it sends (`frame::write_frame_packed`)
+/// and says a streamed block is whole with `TextDone` instead of sending it again.
+pub const PACKED_ALPN: &[u8] = b"motile/2";
 /// What servers and clients speak to the account's gateway.
 pub const GATEWAY_ALPN: &[u8] = b"motile-gateway/1";
 /// `GATEWAY_ALPN` where a server's HTTP requests come with their bodies compressed with zstd.

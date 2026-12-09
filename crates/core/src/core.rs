@@ -521,6 +521,19 @@ fn regap(open: &mut OpenThread) -> Option<Splice> {
     open.transcript.set_gaps(gaps)
 }
 
+/// The threads the client `had`, with the ones that changed since and without the ones that were
+/// deleted, the latest first.
+fn with_changes(had: Option<&HashMap<String, Thread>>, changed: Vec<Thread>, removed: &[String]) -> Vec<Thread> {
+    let mut threads = had.cloned().unwrap_or_default();
+    for id in removed {
+        threads.remove(id);
+    }
+    threads.extend(changed.into_iter().map(|thread| (thread.id.clone(), thread)));
+    let mut threads: Vec<Thread> = threads.into_values().collect();
+    threads.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
+    threads
+}
+
 /// The item, with the whole input and output of the tool call `shown` already has when it came
 /// cut and is otherwise the same.
 fn keep_whole(mut item: Item, shown: Option<&Item>) -> Item {
@@ -3624,7 +3637,14 @@ impl Core {
 
     fn list_message(&mut self, server_id: &str, message: Message) {
         match message {
-            Message::Welcome { server: info, threads, projects } => {
+            Message::Welcome { server: info, threads, projects, removed, .. } => {
+                let threads = match removed {
+                    Some(removed) => {
+                        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+                        with_changes(server.map(|server| &server.threads), threads, &removed)
+                    }
+                    None => threads,
+                };
                 self.cache.set_server_info(server_id, &info);
                 self.media.remove(&self.cache.set_threads(server_id, &threads));
                 self.cache.set_projects(server_id, &projects);
@@ -3779,6 +3799,25 @@ impl Core {
         self.cache.kept(&format!("limits:{server_id}"))
     }
 
+    /// Whether active threads no one looks at are kept current, which costs a stream each: not on
+    /// a network that costs by the byte, nor in the background.
+    fn follows_unseen(&self) -> bool {
+        !self.relay.metered && !self.away.in_background()
+    }
+
+    /// Follows or stops following every thread no one looks at, as `follows_unseen` says.
+    fn refollow_all(&mut self) {
+        let mut threads: Vec<(String, String)> = self
+            .servers
+            .iter()
+            .flat_map(|server| server.threads.keys().map(|id| (server.device.public_key.clone(), id.clone())))
+            .collect();
+        threads.extend(self.followed.iter().map(|(id, followed)| (followed.server_id.clone(), id.clone())));
+        for (server_id, thread_id) in threads {
+            self.refollow(&server_id, &thread_id);
+        }
+    }
+
     /// Follows an active thread that isn't open, until its agent is done.
     fn refollow(&mut self, server_id: &str, thread_id: &str) {
         if self.open.contains_key(thread_id) {
@@ -3786,8 +3825,15 @@ impl Core {
         }
         let Ok(link) = self.link(server_id) else { return };
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
-        let active = server.and_then(|server| server.threads.get(thread_id)).is_some_and(follow::is_active);
+        let listed = server.and_then(|server| server.threads.get(thread_id)).is_some_and(follow::is_active);
+        let follows = self.follows_unseen();
+        let active = listed && follows;
         match self.followed.get_mut(thread_id) {
+            Some(followed) if !follows => {
+                followed.save(&self.cache, thread_id);
+                self.followed.remove(thread_id);
+                link.close(thread_id);
+            }
             None if active => {
                 let since = self.cache.synced_rev(thread_id);
                 let followed = Followed::new(server_id.to_string(), since, false, true);
@@ -3944,6 +3990,13 @@ impl Core {
                 if let Some(item_id) = reveal {
                     self.reveal_item(thread_id, &item_id, None);
                 }
+            }
+            Message::TextDone { id, rev, .. } => {
+                if !open.transcript.append_text(&id, "", rev) {
+                    return;
+                }
+                open.rev = rev;
+                open.unsaved.insert(id);
             }
             Message::TextDelta { id, text, rev } => {
                 if !open.transcript.append_text(&id, &text, rev) {
@@ -4578,6 +4631,8 @@ impl Core {
         let rows = transcript.rows().to_vec();
         open.agent = Some((agent_id.to_string(), transcript));
         self.emit_agent_rows(thread_id, true, Splice { start: 0, remove: 0, rows });
+        // A long prompt comes cut, as the rest of a tool call's input does.
+        self.load_tool_call(thread_id, agent_id);
     }
 
     fn schedule_render(&mut self) {
@@ -4635,11 +4690,13 @@ impl Core {
             }
             Command::Background => {
                 self.away.backgrounded();
+                self.refollow_all();
                 self.reply(id, Ok(json!({})));
             }
             Command::Foreground => {
                 tracing::info!("came back");
                 self.away.foregrounded();
+                self.refollow_all();
                 if !self.replace_stale_endpoint() {
                     self.network_changed();
                 }
@@ -4984,6 +5041,9 @@ impl Core {
                 if was && !metered {
                     self.relay.waiting.clear();
                     self.schedule_relay(RELAY_SOON);
+                }
+                if was != metered {
+                    self.refollow_all();
                 }
                 self.reply(id, Ok(json!({})));
             }
@@ -6701,7 +6761,8 @@ impl Core {
     fn load_tool_call(&mut self, thread_id: &str, item_id: &str) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let agent = open.agent.as_ref().and_then(|(_, transcript)| transcript.item(item_id));
-        let item = open.transcript.item(item_id).or(agent);
+        let starting = open.agents.iter().find(|item| item.id == item_id);
+        let item = open.transcript.item(item_id).or(agent).or(starting);
         if !item.is_some_and(|item| matches!(&item.kind, ItemKind::Tool { call } if call.cut)) {
             return;
         }
@@ -6735,6 +6796,13 @@ impl Core {
             Err(error) => return tracing::debug!(thread_id, item_id, "couldn't fetch a tool call: {error}"),
         };
         self.cache.save_items(thread_id, &[&item], None);
+        if let Some(starting) = open.agents.iter_mut().find(|starting| starting.id == item.id) {
+            *starting = item.clone();
+            if open.agent.as_ref().is_some_and(|(id, _)| *id == item.id) {
+                self.open_agent(thread_id, item_id);
+            }
+        }
+        let Some(open) = self.open.get_mut(thread_id) else { return };
         let of_agent = open.agent.as_mut().filter(|(id, _)| item.parent.as_ref() == Some(id));
         if let Some((_, transcript)) = of_agent {
             let splice = transcript.item(item_id).is_some().then(|| transcript.upsert(item, false)).flatten();
@@ -7510,6 +7578,23 @@ mod tests {
         assert!(runs_no_programs(None));
         assert!(runs_no_programs(Some(&info(UI_PROTOCOL - 1))));
         assert!(!runs_no_programs(Some(&info(UI_PROTOCOL))));
+    }
+
+    #[test]
+    fn a_list_of_changes_updates_the_threads_the_client_had() {
+        let at = |id: &str, title: &str, updated_at: f64| Thread {
+            id: id.into(),
+            title: title.into(),
+            updated_at,
+            ..thread(false, false, false)
+        };
+        let had: HashMap<String, Thread> =
+            [at("a", "A", 1.0), at("b", "B", 2.0), at("c", "C", 3.0)].into_iter().map(|t| (t.id.clone(), t)).collect();
+
+        let threads = with_changes(Some(&had), vec![at("a", "A again", 4.0), at("d", "D", 0.5)], &["b".into()]);
+
+        let listed: Vec<(&str, &str)> = threads.iter().map(|t| (t.id.as_str(), t.title.as_str())).collect();
+        assert_eq!(listed, [("a", "A again"), ("c", "C"), ("d", "D")]);
     }
 
     #[test]

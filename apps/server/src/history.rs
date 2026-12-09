@@ -19,7 +19,8 @@ const OUTPUT_HEAD: usize = 400;
 /// An input longer than this has the fields only an opened row shows cut to their first line.
 const LONG_INPUT: usize = 1024;
 const FIELD_HEAD: usize = 200;
-const OPENED_FIELDS: [&str; 6] = ["command", "content", "old_string", "new_string", "new_source", "diff"];
+/// An agent's prompt shows whole only in its opened row and its own transcript.
+const OPENED_FIELDS: [&str; 7] = ["command", "content", "old_string", "new_string", "new_source", "diff", "prompt"];
 
 /// Every item of the thread with `from <= seq < to`.
 pub struct Page {
@@ -68,6 +69,34 @@ fn shorten(value: &mut Value, key: Option<&str>) -> bool {
         Value::Object(fields) => fields.iter_mut().fold(false, |cut, (key, value)| shorten(value, Some(key)) | cut),
         _ => false,
     }
+}
+
+/// A client whose copy is behind by more changed items than this starts a copy again from the
+/// last turns, which is quicker than catching up.
+const MOST_CHANGED: usize = MOST_ITEMS;
+
+/// What a client that opens a thread is sent before the changes as they happen.
+pub struct Opening {
+    /// The client's copy is dropped, and starts again from `start`.
+    pub reset: bool,
+    pub items: Vec<Item>,
+    pub start: Option<u64>,
+}
+
+/// The items changed after revision `since`, or the last turns and the calls that started agents
+/// before them for a client without a copy, or one too far behind. `rev` is the thread's.
+pub fn opening(store: &Store, thread_id: &str, since: u64, rev: u64) -> rusqlite::Result<Opening> {
+    // A client ahead of the server has a copy from before the server's data was replaced.
+    if since > 0 && since <= rev {
+        let changed = store.items_since_at_most(thread_id, since, MOST_CHANGED)?;
+        if let Some(changed) = changed {
+            return Ok(Opening { reset: false, items: changed.into_iter().map(for_client).collect(), start: None });
+        }
+    }
+    let last = last(store, thread_id)?;
+    let agents = store.agent_calls_before(thread_id, last.from)?;
+    let items = agents.into_iter().map(for_client).chain(last.items).collect();
+    Ok(Opening { reset: since > 0, items, start: Some(last.from).filter(|from| *from > 0) })
 }
 
 /// The thread's last turns, which a client without a copy opens with.
