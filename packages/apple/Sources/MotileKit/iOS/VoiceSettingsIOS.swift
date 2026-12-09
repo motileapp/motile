@@ -14,11 +14,25 @@ struct VoiceSettingsPage: View {
         ScrollViewReader { scroll in
             SettingsList {
                 Section {
-                    Picker("Transcribe with", selection: Binding { dictation.target } set: { $0.map(store.setVoiceTarget) }) {
-                        if dictation.target == nil { Text("Choose").tag(VoiceTarget?.none) }
-                        ForEach(dictation.targets, id: \.self) { target in
-                            Label(dictation.name(of: target), symbol: dictation.symbol(of: target)).tag(VoiceTarget?.some(target))
+                    LabeledContent("Transcribe with") {
+                        Menu {
+                            Picker("Transcribe with", selection: Binding { dictation.target } set: { $0.map(store.setVoiceTarget) }) {
+                                ForEach(dictation.targets, id: \.self) { target in
+                                    Label(dictation.name(of: target), symbol: dictation.symbol(of: target)).tag(VoiceTarget?.some(target))
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if let target = dictation.target {
+                                    SymbolValue(dictation.name(of: target), symbol: dictation.symbol(of: target))
+                                } else {
+                                    Text("Choose")
+                                }
+                                Image(.chevronsUpDown, size: .sm)
+                            }
+                            .foregroundStyle(Color.themePrimary)
                         }
+                        .tint(Color.themeForeground)
                     }
                     if case .download = dictation.need() {
                         Button { dictation.download() } label: { SettingsActionLabel("Download", symbol: .download) }

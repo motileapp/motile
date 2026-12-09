@@ -716,14 +716,7 @@ private struct ServerSettingsPage: View {
                     NavigationLink {
                         ServerIconSheet(serverID: server.id).glassBackButton()
                     } label: {
-                        LabeledContent("Icon") {
-                            Label {
-                                Text(server.icon.label)
-                            } icon: {
-                                Image(server.icon.symbol, size: .md)
-                            }
-                            .labelStyle(.titleAndIcon)
-                        }
+                        LabeledContent("Icon") { SymbolValue(server.icon.label, symbol: server.icon.symbol) }
                     }
                 }
                 Section {
