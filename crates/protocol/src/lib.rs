@@ -42,6 +42,8 @@ pub const RELEASES_PROTOCOL: u32 = 51;
 /// The first protocol whose servers delete a removed server's thread from their copies.
 pub const DELETE_COPY_PROTOCOL: u32 = 53;
 pub const DEFAULT_AUTH_URL: &str = "https://auth.motile.app";
+/// The QUIC application close code a server hangs up with before restarting into a new process.
+pub const RESTARTING_CLOSE: u32 = 1012;
 /// How a server's refusal to update starts when it can't put the new program in place of its own.
 pub const CANT_REPLACE_PROGRAM: &str = "This server can't replace";
 /// Updates a server that can't update itself, run on its machine as the user it runs as. A linked

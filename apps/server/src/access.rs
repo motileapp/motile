@@ -82,12 +82,9 @@ impl Access {
         if self.is_listed(public_key).await {
             return true;
         }
-        // It may have been linked a moment ago. Unknown devices can't make the server ask the auth
-        // server more than once every few seconds.
-        if self.refreshed_recently().await {
-            return false;
-        }
-        self.refresh().await;
+        // It may have been linked a moment ago, or the initial refresh at startup may still be in
+        // flight. Waiting on the refresh lock avoids refusing a client before the first list lands.
+        self.refresh_if_stale().await;
         self.is_listed(public_key).await
     }
 
@@ -122,10 +119,7 @@ impl Access {
         if self.current.read().await.contains_key(public_key) {
             return true;
         }
-        if self.refreshed_recently().await {
-            return false;
-        }
-        self.refresh().await;
+        self.refresh_if_stale().await;
         self.current.read().await.contains_key(public_key)
     }
 
@@ -166,6 +160,11 @@ impl Access {
         });
     }
 
+    /// The account's own relay as last known.
+    pub fn relay(&self) -> Option<String> {
+        self.relay.borrow().clone()
+    }
+
     /// Follows the account's own relay.
     pub fn watch_relay(&self) -> watch::Receiver<Option<String>> {
         self.relay.subscribe()
@@ -181,19 +180,28 @@ impl Access {
         self.account.as_ref().and_then(|account| account.name.clone()).unwrap_or_else(Environment::hostname)
     }
 
-    async fn refreshed_recently(&self) -> bool {
-        let Some(account) = &self.account else { return true };
-        account.last_refresh.lock().await.is_some_and(|at| at.elapsed() < MIN_REFRESH_GAP)
+    /// Waits for any in-flight refresh and asks the auth server again if the last completed
+    /// refresh is older than `MIN_REFRESH_GAP`.
+    async fn refresh_if_stale(&self) {
+        self.refresh_inner(false).await;
     }
 
     /// Asks the auth server which clients, servers, links and gateway belong to the account.
     pub async fn refresh(&self) {
+        self.refresh_inner(true).await;
+    }
+
+    async fn refresh_inner(&self, force: bool) {
         let Some(account) = &self.account else { return };
-        *account.last_refresh.lock().await = Some(Instant::now());
+        let mut last = account.last_refresh.lock().await;
+        if !force && last.is_some_and(|at| at.elapsed() < MIN_REFRESH_GAP) {
+            return;
+        }
 
         let mut me = match account.auth.me(&account.key).await {
             Ok(me) => me,
             Err(error) => {
+                *last = Some(Instant::now());
                 tracing::warn!("couldn't refresh the account's devices: {error:#}");
                 return;
             }
@@ -244,6 +252,7 @@ impl Access {
             *kept = listed.relay;
             changed
         });
+        *last = Some(Instant::now());
     }
 
     /// Renames this server on the auth server when the account calls it otherwise, as once its
@@ -323,5 +332,62 @@ mod tests {
         std::fs::write(&file, r#"{"clients":["client-a"],"gateway":"gateway-key"}"#).unwrap();
         assert_eq!(read_listed(&file).gateway.as_deref(), Some("gateway-key"));
         assert_eq!(read_listed(&folder.path().join("missing.json")), Listed::default());
+    }
+
+    #[tokio::test]
+    async fn allows_waits_for_an_in_flight_refresh_instead_of_refusing_a_new_client() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let server_key = DeviceKey::generate();
+        let client_key = DeviceKey::generate();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let body = serde_json::json!({
+            "user": {"email": "ann@example.com", "name": null, "picture": null},
+            "devices": [
+                {"public_key": server_key.public(), "kind": "server", "name": "studio", "platform": "macos", "created_at": 1.0},
+                {"public_key": client_key.public(), "kind": "client", "name": "Mac", "platform": "macos", "created_at": 1.0},
+            ],
+        })
+        .to_string();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (started_in, release_in) = (started.clone(), release.clone());
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request).await;
+            started_in.notify_one();
+            release_in.notified().await;
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes()).await;
+        });
+
+        let folder = tempfile::tempdir().unwrap();
+        let source = AccountSource {
+            auth_url: format!("http://{address}"),
+            key: server_key,
+            cache: folder.path().join("account-keys.json"),
+            name: Some("studio".into()),
+        };
+        let access = Access::new(vec![], Some(source));
+        let refreshing = tokio::spawn({
+            let access = access.clone();
+            async move { access.refresh().await }
+        });
+        started.notified().await;
+        let checking = tokio::spawn({
+            let access = access.clone();
+            let key = client_key.public();
+            async move { access.allows(&key).await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!checking.is_finished(), "allows must wait for the in-flight refresh");
+        release.notify_one();
+        refreshing.await.unwrap();
+        assert!(checking.await.unwrap());
     }
 }

@@ -13,7 +13,7 @@ use motile_server::backup::Backup;
 use motile_server::config::DataDir;
 use motile_server::hub::{Hub, LIMITS_CHECK, PULL_REQUEST_FRESH, PULL_REQUEST_WATCH, SNOOZE_CHECK};
 use motile_server::links::Links;
-use motile_server::serve::{BindOptions, Server, bind};
+use motile_server::serve::{BindOptions, Clients, Server, bind, close_endpoint};
 use motile_server::store::Store;
 use motile_server::{pricing, service, setup, update};
 
@@ -90,7 +90,8 @@ async fn main() -> anyhow::Result<()> {
             setup::setup(&DataDir::new(cli.data_dir)?, options).await
         }
         CliCommand::Run { allow_keys, local, port } => {
-            run(&DataDir::new(cli.data_dir)?, allow_keys, BindOptions { local_only: local, port }).await
+            let options = BindOptions { local_only: local, port, ..BindOptions::default() };
+            run(&DataDir::new(cli.data_dir)?, allow_keys, options).await
         }
         CliCommand::Status => status(&DataDir::new(cli.data_dir)?).await,
         CliCommand::Logs => service::logs(),
@@ -127,17 +128,41 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     }
     let access = Access::new(allow_keys, account);
     access.keep_fresh();
-
-    let environment = Environment::resolve().await;
+    let initial_relay = access.relay();
+    let preferred_port = (options.port.is_none() && !options.local_only).then(|| data_dir.port()).flatten();
+    let bind_options = BindOptions {
+        preferred_port,
+        relay: (!options.local_only).then(|| initial_relay.clone()).flatten(),
+        ..options
+    };
+    let database = data_dir.database();
+    let (endpoint, environment, store) = tokio::join!(
+        bind(&key, &bind_options),
+        Environment::resolve(),
+        tokio::task::spawn_blocking(move || -> anyhow::Result<Store> {
+            let store = Store::open(&database).context("The thread database can't be opened.")?;
+            if let Err(error) = store.label_actors() {
+                tracing::error!("couldn't label who took the actions from before: {error:#}");
+            }
+            Ok(store)
+        }),
+    );
+    let endpoint = endpoint?;
+    let store = store??;
+    if bind_options.port.is_none()
+        && !bind_options.local_only
+        && let Some(port) = endpoint.bound_sockets().iter().find(|addr| addr.is_ipv4()).map(|addr| addr.port())
+    {
+        data_dir.save_port(port);
+    }
+    if !bind_options.local_only {
+        motile_protocol::relay::keep_following_from(endpoint.clone(), access.watch_relay(), initial_relay);
+    }
     for agent in environment.agents() {
         match agent.version {
             Some(version) => tracing::info!("{:?}: {version}", agent.agent),
             None => tracing::warn!("{:?} isn't installed", agent.agent),
         }
-    }
-    let store = Store::open(&data_dir.database()).context("The thread database can't be opened.")?;
-    if let Err(error) = store.label_actors() {
-        tracing::error!("couldn't label who took the actions from before: {error:#}");
     }
     let hub = Hub::new(
         store,
@@ -148,9 +173,6 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
         data_dir.computer_use(),
         environment,
     )?;
-    if hub.models().is_empty() {
-        hub.refresh_models().await;
-    }
     if let Err(error) = hub.serve_mcp().await {
         tracing::warn!("the agents can't read threads: {error:#}");
     }
@@ -172,16 +194,11 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     hub.keep_auto_updated();
     hub.keep_limits_current();
     hub.keep_prices_current(std::env::var("MOTILE_PRICES_URL").unwrap_or_else(|_| pricing::LIST_URL.to_string()));
-    let endpoint = bind(&key, &options).await?;
-    if !options.local_only {
-        motile_protocol::relay::keep_following(endpoint.clone(), access.watch_relay());
-    }
-    hub.serve_links(Links::new(key.public(), endpoint.clone(), access.clone()));
     if let Err(error) = hub.serve_gateway(endpoint.clone(), access.watch_gateway(), data_dir.gateway_accounts()).await {
         tracing::warn!("the agents can't reach your gateway: {error:#}");
     }
     tracing::info!(version = env!("CARGO_PKG_VERSION"), key = key.public(), "serving");
-    if options.local_only {
+    if bind_options.local_only {
         tracing::info!("local only, at {:?}", endpoint.bound_sockets());
     }
 
@@ -189,20 +206,39 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     backup.start();
     let alerts = Alerts::start(hub.clone(), access.clone(), key.public()).await;
     let voice = motile_server::voice::Voice::new(data_dir.voice());
-    let server = Server { hub: hub.clone(), access, alerts, attachments: data_dir.attachments(), backup, voice };
-    // Once the clients can connect, so the agents a restart cut off don't hold up the server.
+    let clients = Clients::default();
+    let server = Server {
+        hub: hub.clone(),
+        access: access.clone(),
+        alerts,
+        attachments: data_dir.attachments(),
+        backup,
+        voice,
+        clients: clients.clone(),
+    };
+    // Once the clients can connect, so the agents a restart cut off and other servers' dial_now
+    // don't race ahead of the accept loop.
+    hub.serve_links(Links::new(key.public(), endpoint.clone(), access));
     hub.continue_interrupted();
     tokio::select! {
         _ = server.run(endpoint.clone()) => {}
-        _ = tokio::signal::ctrl_c() => hub.close(false).await,
-        _ = terminated() => hub.close(false).await,
+        _ = tokio::signal::ctrl_c() => {
+            hub.close(false).await;
+            clients.close_all(false);
+        }
+        _ = terminated() => {
+            hub.close(false).await;
+            clients.close_all(false);
+        }
         program = update::restart_requested() => {
-            // Hanging up first tells the clients to dial again, which the new server answers.
-            endpoint.close().await;
+            // Hanging up with RESTARTING_CLOSE tells live clients to dial again at once while the
+            // new server starts.
+            clients.close_all(true);
+            close_endpoint(&endpoint).await;
             update::restart(&program)
         }
     }
-    endpoint.close().await;
+    close_endpoint(&endpoint).await;
     Ok(())
 }
 

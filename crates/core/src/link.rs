@@ -41,6 +41,10 @@ const RTT_REFRESH: Duration = Duration::from_secs(5);
 const REFUSED_RETRY: Duration = Duration::from_secs(10);
 /// A dial that takes longer than this is given up and started again.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
+/// Shorter dial timeouts right after a live connection drops or the server restarts, so an early
+/// dial that missed the new process doesn't sit in QUIC backoff for `DIAL_TIMEOUT`.
+const FAST_DIAL_TIMEOUTS: [Duration; 3] = [Duration::from_secs(3), Duration::from_secs(3), Duration::from_secs(5)];
+const FAST_REDIAL_WINDOW: Duration = Duration::from_secs(15);
 /// A connection whose server hasn't sent its thread list by then is checked, and given up and
 /// dialed again unless the server still answers.
 const WELCOME_TIMEOUT: Duration = if cfg!(test) { Duration::from_secs(3) } else { Duration::from_secs(20) };
@@ -335,6 +339,8 @@ impl Link {
 
     async fn dial_forever(self: Arc<Self>, server: ServerAddr) {
         let mut failures = 0;
+        let mut fast_until: Option<tokio::time::Instant> = None;
+        let mut restarting_until: Option<tokio::time::Instant> = None;
         loop {
             self.update_status(|status| {
                 if status.state != State::Off {
@@ -347,11 +353,15 @@ impl Link {
                 failures = 0;
                 continue;
             };
+            let dial_timeout = match fast_until.filter(|until| tokio::time::Instant::now() < *until) {
+                Some(_) => FAST_DIAL_TIMEOUTS.get(failures).copied().unwrap_or(DIAL_TIMEOUT),
+                None => DIAL_TIMEOUT,
+            };
             let started = SystemTime::now();
             let closed = tokio::select! {
                 biased;
                 _ = self.restart.notified() => None,
-                closed = self.connect_until_closed(&endpoint, &server) => Some(closed),
+                closed = self.connect_until_closed(&endpoint, &server, dial_timeout) => Some(closed),
             };
             self.drop_connection();
             let Some(closed) = closed else {
@@ -362,7 +372,20 @@ impl Link {
             // A server that turns the device away still completes the handshake first, so only a
             // connection that got its thread list counts as having worked.
             let had_connected = self.lock().status.state == State::Connected;
-            let off = self.sometimes_off() && !closed.refused && !had_connected;
+            let now = tokio::time::Instant::now();
+            if closed.refused {
+                fast_until = None;
+                restarting_until = None;
+            } else {
+                if had_connected {
+                    fast_until = Some(now + FAST_REDIAL_WINDOW);
+                }
+                if closed.restarting {
+                    restarting_until = Some(now + FAST_REDIAL_WINDOW);
+                }
+            }
+            let restarting = !closed.refused && restarting_until.is_some_and(|until| now < until);
+            let off = self.sometimes_off() && !closed.refused && !had_connected && !restarting;
             let delays: &[Duration] = if off { &OFF_RETRY_DELAYS } else { &RETRY_DELAYS };
             let delay = match (closed.refused, had_connected) {
                 (true, _) => REFUSED_RETRY,
@@ -372,19 +395,20 @@ impl Link {
                 }
                 (false, false) => {
                     failures += 1;
-                    delays[(failures - 1).min(delays.len() - 1)]
+                    if restarting { RETRY_DELAYS[0] } else { delays[(failures - 1).min(delays.len() - 1)] }
                 }
             };
             // What lived through the client being away ends as it comes back, and says nothing of
             // the server: it shows as dialing again, and only a dial from after says why it fails.
-            let quiet = !closed.refused && self.away.excuses(started);
-            if quiet {
+            let excused = !closed.refused && self.away.excuses(started);
+            if excused {
                 tracing::info!(server = self.server_id, reason = closed.reason, "a connection from while away ended");
             }
             // A server that is sometimes off and drops is dialed once more before it shows as off.
             let dropped = self.sometimes_off() && had_connected && !closed.refused;
+            let quiet = excused || dropped || restarting;
             self.update_status(|status| {
-                *status = match (quiet || dropped, off) {
+                *status = match (quiet, off) {
                     (true, _) => Status { state: State::Connecting, ..Status::default() },
                     (false, true) => Status { state: State::Off, ..Status::default() },
                     (false, false) => Status {
@@ -403,14 +427,25 @@ impl Link {
         }
     }
 
-    async fn connect_until_closed(self: &Arc<Self>, endpoint: &Endpoint, server: &ServerAddr) -> Closed {
+    async fn connect_until_closed(
+        self: &Arc<Self>,
+        endpoint: &Endpoint,
+        server: &ServerAddr,
+        dial_timeout: Duration,
+    ) -> Closed {
         let known = self.lock().known.clone();
         let alpns: [&[u8]; 2] = [motile_protocol::PACKED_ALPN, motile_protocol::ALPN];
         let dialed = Connection::dial_on(endpoint, server, &known, &alpns);
-        let connection = match tokio::time::timeout(DIAL_TIMEOUT, dialed).await {
+        let connection = match tokio::time::timeout(dial_timeout, dialed).await {
             Ok(Ok(connection)) => connection,
-            Ok(Err(error)) => return Closed { refused: false, reason: format!("{error:#}") },
-            Err(_) => return Closed { refused: false, reason: "Your server didn't answer in time.".to_string() },
+            Ok(Err(error)) => return Closed { refused: false, restarting: false, reason: format!("{error:#}") },
+            Err(_) => {
+                return Closed {
+                    refused: false,
+                    restarting: false,
+                    reason: "Your server didn't answer in time.".to_string(),
+                };
+            }
         };
         self.attach(&connection);
         let settled = || {
@@ -455,11 +490,11 @@ impl Link {
             closed = connection.closed() => closed,
             reason = welcomed => {
                 tracing::warn!(server = self.server_id, reason, "gave up a connection");
-                Closed { refused: false, reason }
+                Closed { refused: false, restarting: false, reason }
             }
             () = self.give_up.notified() => {
                 let reason = self.lock().given_up.take().unwrap_or_default();
-                Closed { refused: false, reason }
+                Closed { refused: false, restarting: false, reason }
             }
             () = checked => unreachable!(),
         }
@@ -1485,5 +1520,89 @@ mod tests {
         link.set_sometimes_off(true);
         assert_eq!(link.status(), Status { state: State::Off, ..Status::default() });
         link.shutdown();
+    }
+
+    #[tokio::test]
+    async fn a_restarting_server_stays_connecting_and_reconnects_promptly_on_the_same_port() {
+        let server_key = DeviceKey::generate();
+        let start_server = |key: &DeviceKey, port: Option<u16>| {
+            let secret = iroh::SecretKey::from_bytes(&key.to_bytes());
+            async move {
+                let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
+                    .secret_key(secret)
+                    .alpns(vec![motile_protocol::PACKED_ALPN.to_vec(), ALPN.to_vec()]);
+                if let Some(port) = port {
+                    builder = builder.bind_addr(format!("0.0.0.0:{port}")).unwrap();
+                }
+                let endpoint = builder.bind().await.unwrap();
+                let port = endpoint.bound_sockets().iter().find(|addr| addr.is_ipv4()).unwrap().port();
+                let connections = Arc::new(Mutex::new(Vec::<iroh::endpoint::Connection>::new()));
+                let accepting = endpoint.clone();
+                let tracked = connections.clone();
+                tokio::spawn(async move {
+                    while let Some(incoming) = accepting.accept().await {
+                        let Ok(connection) = incoming.await else { continue };
+                        tracked.lock().unwrap().push(connection.clone());
+                        tokio::spawn(async move {
+                            let mut streams = Vec::new();
+                            while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                                let request: Option<Request> =
+                                    motile_protocol::frame::read_frame(&mut recv).await.unwrap();
+                                if matches!(request, Some(Request::Subscribe | Request::SubscribeAfter { .. })) {
+                                    let welcome = welcome("1.0.0", PROTOCOL_VERSION, "claude");
+                                    let _ = motile_protocol::frame::write_frame(&mut send, &welcome).await;
+                                }
+                                streams.push((send, recv));
+                            }
+                        });
+                    }
+                });
+                (endpoint, port, connections)
+            }
+        };
+
+        let (first_endpoint, port, connections) = start_server(&server_key, None).await;
+        let address: ServerAddr = format!("{}@127.0.0.1:{port}", server_key.public()).parse().unwrap();
+        let client_endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
+        let (events, mut heard) = mpsc::unbounded_channel();
+        let link = Link::connect(client_endpoint, address, Away::new(), events, true);
+        while link.status().state != State::Connected {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        while heard.try_recv().is_ok() {}
+
+        // Simulate a planned restart: close with RESTARTING_CLOSE, drop the old server, then start
+        // the new one on the same port 1.2s later.
+        let restart_started = tokio::time::Instant::now();
+        for connection in connections.lock().unwrap().drain(..) {
+            connection.close(motile_protocol::RESTARTING_CLOSE.into(), b"Your server is restarting.");
+        }
+        first_endpoint.close().await;
+        drop(first_endpoint);
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        let (second_endpoint, _, _) = start_server(&server_key, Some(port)).await;
+
+        let reconnected = tokio::time::timeout(Duration::from_secs(6), async {
+            let mut states = Vec::new();
+            while let Some((_, event)) = heard.recv().await {
+                if let LinkEvent::Status(status) = event {
+                    states.push(status.state);
+                    if status.state == State::Connected {
+                        return states;
+                    }
+                }
+            }
+            panic!("the link stopped");
+        })
+        .await
+        .expect("the link took too long to reconnect after restart");
+
+        assert!(
+            !reconnected.contains(&State::Off) && !reconnected.contains(&State::Disconnected),
+            "restarting server flashed off/disconnected: {reconnected:?}"
+        );
+        assert!(restart_started.elapsed() < Duration::from_secs(6));
+        link.shutdown();
+        second_endpoint.close().await;
     }
 }
