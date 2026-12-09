@@ -12,6 +12,7 @@ mod release;
 pub use linux::OWN_SCREEN;
 
 use std::collections::HashMap;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -102,6 +103,23 @@ pub struct DriverAccess {
     pub own_display: Option<String>,
 }
 
+/// The driver as an update in place hands it to the new program, which goes on with it: the agents'
+/// MCP servers stay connected to it through the update.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct CarriedDriver {
+    pub pid: i32,
+    /// Its input and error output, which it would stop without.
+    pub input: RawFd,
+    pub errors: RawFd,
+    pub access: DriverAccess,
+}
+
+impl CarriedDriver {
+    pub fn fds(&self) -> [RawFd; 2] {
+        [self.input, self.errors]
+    }
+}
+
 /// What reaches the screen the driver uses, which stays up as long as this is kept.
 #[derive(Default)]
 struct Screen {
@@ -119,6 +137,10 @@ pub struct ComputerUse {
     state: watch::Sender<ComputerUseState>,
     access: Mutex<Option<DriverAccess>>,
     runs: AtomicU64,
+    /// The driver that runs, as an update in place would carry it.
+    running: Mutex<Option<CarriedDriver>>,
+    /// The driver the previous program carried, until it is taken up.
+    adopted: Mutex<Option<CarriedDriver>>,
 }
 
 impl ComputerUse {
@@ -133,7 +155,21 @@ impl ComputerUse {
             access: Mutex::new(None),
             // From the time, so that a driver started after an update in place is told apart.
             runs: AtomicU64::new((motile_protocol::now() * 1000.0) as u64),
+            running: Mutex::new(None),
+            adopted: Mutex::new(None),
         })
+    }
+
+    /// The driver that runs, for the new program to go on with. Not the server's own screen, which
+    /// stops with the threads that started it.
+    pub fn carry(&self) -> Option<CarriedDriver> {
+        let running = lock(&self.running).clone()?;
+        running.access.own_display.is_none().then_some(running)
+    }
+
+    /// Goes on with the driver the previous program carried, once `keep_running` starts.
+    pub fn adopt(&self, carried: Option<CarriedDriver>) {
+        *lock(&self.adopted) = carried;
     }
 
     pub fn info(&self) -> ComputerUseInfo {
@@ -163,7 +199,8 @@ impl ComputerUse {
 
     /// Runs the driver while computer use is on, and starts it again when it stops.
     pub fn keep_running(self: &Arc<Self>) {
-        stop_leftover_driver(&self.folder);
+        let adopted = lock(&self.adopted).as_ref().map(|driver| driver.pid);
+        stop_leftover_driver(&self.folder, adopted);
         let this = self.clone();
         tokio::spawn(async move {
             let mut enabled = this.enabled.subscribe();
@@ -214,6 +251,10 @@ impl ComputerUse {
     /// at once, as when the permissions it ran with were taken away.
     async fn run(&self) -> anyhow::Result<()> {
         let stand_in = std::env::var_os(STAND_IN).filter(|path| !path.is_empty()).map(PathBuf::from);
+        let adopted = lock(&self.adopted).take();
+        if let Some(adopted) = adopted {
+            return self.run_adopted(adopted, stand_in.is_some()).await;
+        }
         let program = match &stand_in {
             Some(program) => program.clone(),
             None => release::install(&self.folder).await?,
@@ -247,7 +288,8 @@ impl ComputerUse {
             remember_driver(&self.folder, pid, &program);
         }
         // Held apart, since waiting for the driver would close it.
-        let _input = driver.stdin.take();
+        let input = driver.stdin.take();
+        let errors = driver.stderr.as_ref().map(AsRawFd::as_raw_fd);
         let stderr = keep_stderr(&mut driver);
         if let Err(error) = wait_for_socket(&socket, &mut driver).await {
             let said = stderr.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
@@ -258,36 +300,52 @@ impl ComputerUse {
         variables.extend(driver_variables);
         let run = self.runs.fetch_add(1, Ordering::Relaxed) + 1;
         variables.push((RUN_VARIABLE.to_string(), run.to_string()));
-        self.set_access(Some(DriverAccess {
+        let access = DriverAccess {
             command: program,
             arguments: mcp_arguments(&socket),
             variables,
             screen: screen_variables,
             own_display: own_display.clone(),
-        }));
-        self.state.send_replace(ComputerUseState::Ready { virtual_screen: own_display.is_some() });
-
-        #[cfg(target_os = "macos")]
-        let taken_away = async {
-            if stand_in.is_some() {
-                return std::future::pending().await;
-            }
-            loop {
-                tokio::time::sleep(PERMISSIONS_RECHECKED_EVERY).await;
-                if macos::check().await.is_ok_and(|permissions| !permissions.granted()) {
-                    return;
-                }
-            }
         };
-        #[cfg(not(target_os = "macos"))]
-        let taken_away = std::future::pending::<()>();
+        let _running = match (driver.id(), &input, errors) {
+            (Some(pid), Some(input), Some(errors)) => {
+                let carried =
+                    CarriedDriver { pid: pid as i32, input: input.as_raw_fd(), errors, access: access.clone() };
+                Some(Running::new(self, carried))
+            }
+            _ => None,
+        };
+        self.set_access(Some(access));
+        self.state.send_replace(ComputerUseState::Ready { virtual_screen: own_display.is_some() });
         tokio::select! {
             exited = driver.wait() => {
                 let said = stderr.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
                 let status = exited.map_or_else(|error| error.to_string(), |status| status.to_string());
                 bail!("The computer use driver stopped ({status}). {}", said.trim())
             }
-            _ = taken_away => Ok(()),
+            _ = permissions_taken_away(stand_in.is_some()) => Ok(()),
+        }
+    }
+
+    /// Goes on with the driver the previous program ran, as `run` does with one it starts.
+    async fn run_adopted(&self, carried: CarriedDriver, stand_in: bool) -> anyhow::Result<()> {
+        let _kept = Runtime(runtime_folder(&self.folder)?);
+        let driver = Adopted::take(&carried);
+        let stderr = match driver.errors.try_clone().map(tokio::net::unix::pipe::Receiver::from_owned_fd) {
+            Ok(Ok(errors)) => keep_errors(errors),
+            _ => Arc::default(),
+        };
+        let pid = carried.pid;
+        let own_display = carried.access.own_display.is_some();
+        self.set_access(Some(carried.access.clone()));
+        let _running = Running::new(self, carried);
+        self.state.send_replace(ComputerUseState::Ready { virtual_screen: own_display });
+        tokio::select! {
+            exited = crate::cutover::reaper::exit_of(pid) => {
+                let said = stderr.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+                bail!("The computer use driver stopped ({exited:?}). {}", said.trim())
+            }
+            _ = permissions_taken_away(stand_in) => Ok(()),
         }
     }
 
@@ -371,13 +429,18 @@ fn remember_driver(folder: &Path, pid: u32, program: &Path) {
     let _ = std::fs::write(folder.join(DRIVER_FILE), format!("{pid}\n{}", program.display()));
 }
 
-/// Stops the driver a server before this one left running, if that process is still the driver.
-fn stop_leftover_driver(folder: &Path) {
+/// Stops the driver a server before this one left running, if that process is still the driver and
+/// this one didn't take it over (`adopted`).
+fn stop_leftover_driver(folder: &Path, adopted: Option<i32>) {
     let file = folder.join(DRIVER_FILE);
     let Ok(kept) = std::fs::read_to_string(&file) else { return };
     let _ = std::fs::remove_file(&file);
     let Some((pid, program)) = kept.split_once('\n') else { return };
     let Ok(pid) = pid.parse::<libc::pid_t>() else { return };
+    if Some(pid) == adopted {
+        let _ = std::fs::write(&file, &kept);
+        return;
+    }
     if pid <= 0 || pid == std::process::id() as libc::pid_t {
         return;
     }
@@ -430,9 +493,78 @@ fn runtime_folder(folder: &Path) -> anyhow::Result<PathBuf> {
     Ok(runtime)
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Resolves once macOS takes the server's permissions away, which the driver needs again.
+async fn permissions_taken_away(stand_in: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        if stand_in {
+            return std::future::pending().await;
+        }
+        loop {
+            tokio::time::sleep(PERMISSIONS_RECHECKED_EVERY).await;
+            if macos::check().await.is_ok_and(|permissions| !permissions.granted()) {
+                return;
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = stand_in;
+        std::future::pending().await
+    }
+}
+
+/// The driver that runs, as `ComputerUse::carry` says, while this is kept.
+struct Running<'a>(&'a ComputerUse);
+
+impl<'a> Running<'a> {
+    fn new(computer_use: &'a ComputerUse, carried: CarriedDriver) -> Self {
+        *lock(&computer_use.running) = Some(carried);
+        Self(computer_use)
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.running) = None;
+    }
+}
+
+/// A driver the previous program started: stopped when it is no longer wanted, as one this program
+/// starts is.
+struct Adopted {
+    pid: i32,
+    _input: OwnedFd,
+    errors: OwnedFd,
+}
+
+impl Adopted {
+    fn take(carried: &CarriedDriver) -> Self {
+        let owned = |fd| unsafe { OwnedFd::from_raw_fd(fd) };
+        Self { pid: carried.pid, _input: owned(carried.input), errors: owned(carried.errors) }
+    }
+}
+
+impl Drop for Adopted {
+    fn drop(&mut self) {
+        unsafe { libc::kill(self.pid, libc::SIGKILL) };
+    }
+}
+
 fn keep_stderr(driver: &mut Child) -> Arc<Mutex<String>> {
+    match driver.stderr.take() {
+        Some(stderr) => keep_errors(stderr),
+        None => Arc::default(),
+    }
+}
+
+/// The last of what the driver writes to `stderr`, to say why it stopped.
+fn keep_errors(mut stderr: impl tokio::io::AsyncRead + Unpin + Send + 'static) -> Arc<Mutex<String>> {
     let kept = Arc::new(Mutex::new(String::new()));
-    let Some(mut stderr) = driver.stderr.take() else { return kept };
     let writer = kept.clone();
     tokio::spawn(async move {
         let mut buffer = [0u8; 4096];
@@ -544,13 +676,13 @@ mod tests {
 
         let mut left = std::process::Command::new(sleep).arg("30").spawn().unwrap();
         remember_driver(folder.path(), left.id(), sleep);
-        stop_leftover_driver(folder.path());
+        stop_leftover_driver(folder.path(), None);
         assert_eq!(left.wait().unwrap().signal(), Some(libc::SIGKILL));
         assert!(!folder.path().join(DRIVER_FILE).exists());
 
         let mut other = std::process::Command::new(sleep).arg("30").spawn().unwrap();
         remember_driver(folder.path(), other.id(), Path::new("/bin/cat"));
-        stop_leftover_driver(folder.path());
+        stop_leftover_driver(folder.path(), None);
         assert!(other.try_wait().unwrap().is_none());
         other.kill().unwrap();
         other.wait().unwrap();

@@ -6691,6 +6691,10 @@ async fn answer_as_gateway(
             send.finish().unwrap();
         }
         GatewayRequest::Manage { .. } => panic!("a server never manages the gateway"),
+        GatewayRequest::Resumable { .. }
+        | GatewayRequest::Carry { .. }
+        | GatewayRequest::Resume { .. }
+        | GatewayRequest::ResumeSocket { .. } => panic!("this gateway doesn't resume"),
     }
 }
 
@@ -6752,6 +6756,15 @@ async fn an_agents_request_reaches_the_gateway_as_its_threads_and_streams_back()
     let (request, _) = asked.recv().await.unwrap();
     let GatewayRequest::WebSocket { thread, agent, path, .. } = request else { panic!("{request:?}") };
     assert_eq!((thread.as_str(), agent, path.as_str()), ("thread-1", Agent::Codex, "/responses"));
+
+    let listed = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+    let mcp = client.post(format!("http://127.0.0.1:{port}/mcp/tracker")).bearer_auth(&token).body(listed);
+    let mcp = tokio::time::timeout(TIMEOUT, mcp.send()).await.unwrap().unwrap();
+    assert_eq!(mcp.status(), 200);
+    assert_eq!(mcp.text().await.unwrap(), r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#);
+    let (request, body) = asked.recv().await.unwrap();
+    let GatewayRequest::Mcp { thread, mcp_server, .. } = request else { panic!("{request:?}") };
+    assert_eq!((thread.as_str(), mcp_server.as_str(), body.as_slice()), ("thread-1", "tracker", listed.as_bytes()));
 
     let pool = tunnel.pool(Agent::Codex).await.unwrap().unwrap();
     assert_eq!(pool.account.as_deref(), Some("work@example.com"));

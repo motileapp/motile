@@ -6,6 +6,7 @@ pub mod access;
 pub mod accounts;
 pub mod config;
 pub mod gateway;
+pub mod kept;
 pub mod limits;
 pub mod manage;
 pub mod mcp;

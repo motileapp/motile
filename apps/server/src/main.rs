@@ -307,7 +307,7 @@ async fn run(
 /// What the previous program handed over besides the hub, which is taken up once this one serves.
 struct Handed {
     mcp: Option<motile_server::http::Handed>,
-    gateway: Option<motile_server::http::Handed>,
+    gateway: Option<motile_server::gateway::HandedWay>,
     terminals: Vec<(String, String, motile_server::terminal::SessionSnapshot)>,
     alerts: Vec<motile_server::alerts::Numbered>,
 }
@@ -377,8 +377,8 @@ fn strays(handoff: &handoff::Handoff) -> Vec<i32> {
 /// Answers the running server, which asks before it hands itself over to this program.
 fn handoff_check(data_dir: &DataDir, reads: u32) -> anyhow::Result<()> {
     use std::io::Read;
-    if reads != handoff::VERSION {
-        bail!("This program reads version {} of the handoff, not {reads}.", handoff::VERSION);
+    if !handoff::READS.contains(&reads) {
+        bail!("This program reads versions {:?} of the handoff, not {reads}.", handoff::READS);
     }
     if Store::offline_pending(&data_dir.database())? {
         bail!("This program's database changes have to be made while the server is stopped.");

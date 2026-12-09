@@ -284,7 +284,7 @@ impl Drop for Finishing {
 
 struct GatewayWay {
     tunnel: Arc<gateway::Tunnel>,
-    listener: Arc<Listener>,
+    listener: Arc<gateway::GatewayListener>,
     port: u16,
     /// What the server's own calls through the gateway are made with.
     token: String,
@@ -688,7 +688,7 @@ impl Hub {
     }
 
     /// The loopback listeners an update in place hands over: the `motile` tools' and the gateway's.
-    pub(crate) fn listeners(&self) -> (Option<Arc<Listener>>, Option<Arc<Listener>>) {
+    pub(crate) fn listeners(&self) -> (Option<Arc<Listener>>, Option<Arc<gateway::GatewayListener>>) {
         (self.mcp_listener.get().cloned(), self.gateway.get().map(|way| way.listener.clone()))
     }
 
@@ -755,7 +755,7 @@ impl Hub {
         endpoint: iroh::Endpoint,
         mut key: watch::Receiver<Option<String>>,
         folder: PathBuf,
-        handed: Option<Handed>,
+        handed: Option<gateway::HandedWay>,
     ) -> anyhow::Result<()> {
         let tunnel = gateway::Tunnel::new(endpoint, key.clone());
         let carried = self.carried_tunnel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();

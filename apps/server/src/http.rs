@@ -1,5 +1,5 @@
-//! The server's HTTP listeners on the loopback interface, where its agents reach the `motile` tools
-//! and the gateway. Their connections can be handed to the new program as the server updates in
+//! The server's HTTP listener on the loopback interface where its agents reach the `motile` tools.
+//! The gateway's is `gateway/listener.rs`, which also carries the answers under way. Its connections can be handed to the new program as the server updates in
 //! place: a connection is detached only where no byte of a response has been written, with the
 //! bytes of the request it is in, and the new program serves it from there. The agent sees nothing
 //! but a slower reply.
