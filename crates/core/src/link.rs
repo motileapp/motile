@@ -155,6 +155,8 @@ struct Inner {
     given_up: Option<String>,
     /// The protocol the server speaks, once it has said.
     protocol: u32,
+    /// What the last thread list was given with, to ask for only what changed after it.
+    list_cursor: Option<String>,
 }
 
 struct OpenThread {
@@ -403,7 +405,8 @@ impl Link {
 
     async fn connect_until_closed(self: &Arc<Self>, endpoint: &Endpoint, server: &ServerAddr) -> Closed {
         let known = self.lock().known.clone();
-        let dialed = Connection::dial_on(endpoint, server, &known, motile_protocol::ALPN);
+        let alpns: [&[u8]; 2] = [motile_protocol::PACKED_ALPN, motile_protocol::ALPN];
+        let dialed = Connection::dial_on(endpoint, server, &known, &alpns);
         let connection = match tokio::time::timeout(DIAL_TIMEOUT, dialed).await {
             Ok(Ok(connection)) => connection,
             Ok(Err(error)) => return Closed { refused: false, reason: format!("{error:#}") },
@@ -511,8 +514,13 @@ impl Link {
     async fn follow_list(self: Arc<Self>, connection: Connection) {
         let mut alerts: Option<AbortHandle> = None;
         let mut voice: Option<AbortHandle> = None;
-        // The stream ends when the client fell behind; following again starts from a fresh list.
-        while let Ok(mut follow) = connection.follow(&Request::Subscribe).await {
+        // The stream ends when the client fell behind; following again asks for what changed.
+        loop {
+            let request = match self.lock().list_cursor.take() {
+                Some(cursor) => Request::SubscribeAfter { cursor },
+                None => Request::Subscribe,
+            };
+            let Ok(mut follow) = connection.follow(&request).await else { break };
             loop {
                 let body = match follow.next_body().await {
                     Ok(Some(body)) => body,
@@ -537,8 +545,11 @@ impl Link {
                     }
                 };
                 let welcomed = matches!(message, Message::Welcome { .. });
-                if let Message::Welcome { server, .. } = &message {
-                    self.lock().protocol = server.protocol;
+                if let Message::Welcome { server, cursor, .. } = &message {
+                    let mut inner = self.lock();
+                    inner.protocol = server.protocol;
+                    inner.list_cursor = cursor.clone();
+                    drop(inner);
                     if server.protocol >= ALERTS_PROTOCOL && alerts.as_ref().is_none_or(AbortHandle::is_finished) {
                         alerts = Some(tokio::spawn(self.clone().follow_alerts(connection.clone())).abort_handle());
                     }
@@ -637,6 +648,7 @@ impl Link {
             }
             Message::Items { items } if *live => items.iter().map(|item| item.rev).max(),
             Message::TextDelta { rev, .. } if *live => Some(*rev),
+            Message::TextDone { rev, .. } if *live => Some(*rev),
             _ => None,
         };
         let Some(rev) = rev else { return };
@@ -1033,7 +1045,13 @@ mod tests {
                                 "agents": [], "models": [],
                             });
                             let server = serde_json::from_value(server).unwrap();
-                            let welcome = Message::Welcome { server, threads: Vec::new(), projects: Vec::new() };
+                            let welcome = Message::Welcome {
+                                server,
+                                threads: Vec::new(),
+                                projects: Vec::new(),
+                                cursor: None,
+                                removed: None,
+                            };
                             motile_protocol::frame::write_frame(&mut send, &welcome).await.unwrap();
                         }
                         streams.push((send, recv));
@@ -1069,7 +1087,13 @@ mod tests {
                                     "agents": [], "models": [],
                                 });
                                 let server = serde_json::from_value(server).unwrap();
-                                Message::Welcome { server, threads: Vec::new(), projects: Vec::new() }
+                                Message::Welcome {
+                                    server,
+                                    threads: Vec::new(),
+                                    projects: Vec::new(),
+                                    cursor: None,
+                                    removed: None,
+                                }
                             }
                             Request::Ping => Message::Pong,
                             _ => {
@@ -1112,7 +1136,13 @@ mod tests {
                                         "home": "/", "agents": [], "models": [],
                                     });
                                     let server = serde_json::from_value(server).unwrap();
-                                    Message::Welcome { server, threads: Vec::new(), projects: Vec::new() }
+                                    Message::Welcome {
+                                        server,
+                                        threads: Vec::new(),
+                                        projects: Vec::new(),
+                                        cursor: None,
+                                        removed: None,
+                                    }
                                 }
                                 Request::Ping => Message::Pong,
                                 _ => return std::future::pending().await,

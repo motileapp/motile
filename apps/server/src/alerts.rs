@@ -38,7 +38,7 @@ impl Alerts {
     pub async fn start(hub: Arc<Hub>, access: Arc<Access>, server_id: String) -> Arc<Self> {
         let (sender, _) = broadcast::channel(ALERTS_BUFFER);
         let pushes = access.auth().is_some().then(|| Pusher::start(access.clone()));
-        let subscription = hub.subscribe().await;
+        let subscription = hub.subscribe(None).await;
         let (releases, released) = mpsc::unbounded_channel();
         let watcher = Watcher {
             hub,
@@ -113,7 +113,7 @@ impl Watcher {
                 update = updates.recv() => match update {
                     Ok(message) => self.take(message).await,
                     Err(RecvError::Lagged(_)) => {
-                        let subscription = self.hub.subscribe().await;
+                        let subscription = self.hub.subscribe(None).await;
                         updates = subscription.updates;
                         self.take(subscription.first).await;
                     }

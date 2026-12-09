@@ -404,6 +404,8 @@ struct Transcript {
     /// The streamed pieces of text, as they arrived.
     pieces: Vec<String>,
     resets: usize,
+    /// The replies that streamed and were then said to be whole, by id.
+    done: Vec<String>,
 }
 
 impl Transcript {
@@ -447,6 +449,12 @@ impl Transcript {
                     panic!("a delta for a non-text item")
                 };
                 current.push_str(&text);
+                item.rev = rev;
+            }
+            Message::TextDone { id, rev, .. } => {
+                self.rev = rev;
+                self.done.push(id.clone());
+                let item = self.items.iter_mut().find(|item| item.id == id).expect("an end of an unknown item");
                 item.rev = rev;
             }
             Message::Activity { activity } => {
@@ -789,6 +797,12 @@ async fn a_streamed_reply_arrives_in_finished_blocks() {
     assert!(pieces.len() > 1 && pieces.len() < 12, "{} pieces", pieces.len());
     assert!(pieces.iter().all(|piece| piece.ends_with('\n')), "{pieces:?}");
     assert!(reply.starts_with(&pieces.concat()));
+
+    // Once the block is whole, it isn't sent again: the client is told only that it is.
+    let reply_id = &transcript.items.iter().rfind(|item| matches!(item.kind, ItemKind::Assistant { .. })).unwrap().id;
+    assert!(transcript.done.contains(reply_id), "{:?}", transcript.done);
+    let whole = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.items, whole.items);
 }
 
 #[tokio::test]
@@ -1194,6 +1208,66 @@ async fn the_thread_list_follows_new_retitled_and_deleted_threads() {
     let Message::Error { .. } = next(&mut open(&connection, &thread_id, 0).await).await else {
         panic!("a deleted thread can't be opened");
     };
+}
+
+#[tokio::test]
+async fn a_client_that_comes_back_to_the_list_is_sent_only_the_threads_that_changed() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let kept = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    let gone = send(&connection, None, new_thread.clone(), "And the other one?").await;
+    let untouched = send(&connection, None, new_thread, "And the last one?").await;
+    for thread_id in [&kept, &gone, &untouched] {
+        finished_transcript(&connection, thread_id).await;
+    }
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { threads, cursor: Some(cursor), removed: None, .. } = next(&mut list).await else {
+        panic!("the whole list comes with a cursor")
+    };
+    assert_eq!(threads.len(), 3);
+
+    let renamed = ThreadChange { title: Some("Notes".to_string()), ..Default::default() };
+    assert_eq!(update(&connection, &kept, renamed).await, Message::Ok);
+    connection.request(&Request::Delete { thread_id: gone.clone() }).await.unwrap();
+    while next(&mut list).await != (Message::ThreadDeleted { thread_id: gone.clone() }) {}
+
+    let mut after = connection.follow(&Request::SubscribeAfter { cursor }).await.unwrap();
+    let Message::Welcome { threads, removed: Some(removed), .. } = next(&mut after).await else {
+        panic!("a cursor of this run of the server gets the changes")
+    };
+    assert!(threads.iter().all(|thread| thread.id != untouched), "{threads:?}");
+    assert!(threads.iter().any(|thread| thread.id == kept && thread.title == "Notes"), "{threads:?}");
+    assert_eq!(removed, [gone]);
+
+    // A cursor of another run of the server gets the whole list.
+    let cursor = "another:1".to_string();
+    let mut after = connection.follow(&Request::SubscribeAfter { cursor }).await.unwrap();
+    let Message::Welcome { threads, removed: None, .. } = next(&mut after).await else {
+        panic!("the whole list comes")
+    };
+    assert_eq!(threads.len(), 2);
+}
+
+#[tokio::test]
+async fn a_client_from_before_packed_messages_is_sent_them_plain_and_streamed_replies_whole() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let endpoint = bind(&harness.app_key, true).await.unwrap();
+    let old = Connection::dial_on(&endpoint, &harness.address, &[], &[motile_protocol::ALPN]).await.unwrap();
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "Look around").await;
+    finished_transcript(&connection, &thread_id).await;
+
+    let mut transcript = Transcript::default();
+    let mut follow = open(&old, &thread_id, 0).await;
+    transcript.follow_until_idle(&mut follow).await;
+    send(&connection, Some(thread_id.clone()), None, "Add a rate limiter to the API").await;
+    while transcript.turn_ends().len() < 2 || transcript.running {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert!(transcript.done.is_empty());
+    assert_eq!(transcript.items, finished_transcript(&connection, &thread_id).await.items);
 }
 
 #[tokio::test]
@@ -4374,7 +4448,7 @@ async fn a_thread_works_in_a_worktree_of_its_own_on_a_branch_named_for_it() {
     // The agent worked in the worktree, which started from what the remote has, after the
     // project's setup script ran there. The project's folder is as it was.
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
-    let Message::Welcome { server, threads, projects } = next(&mut list).await else {
+    let Message::Welcome { server, threads, projects, .. } = next(&mut list).await else {
         panic!("the list starts with a welcome")
     };
     let worktree = PathBuf::from(&threads[0].cwd);

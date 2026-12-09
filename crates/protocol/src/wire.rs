@@ -765,6 +765,11 @@ pub struct ThreadChange {
 pub enum Request {
     /// Server details, the threads and the projects, then every change to them.
     Subscribe,
+    /// `Subscribe`, with only the threads that changed since the `Welcome` that gave `cursor`
+    /// when the server can tell which, and every thread otherwise.
+    SubscribeAfter {
+        cursor: String,
+    },
     /// The transcript items changed after revision `since`, then every change as it happens.
     /// Without a copy (`since` 0, or a reset) only the last turns come, and `Opened` says where
     /// they start.
@@ -3515,6 +3520,13 @@ pub enum Message {
         server: ServerInfo,
         threads: Vec<Thread>,
         projects: Vec<Project>,
+        /// What `SubscribeAfter` gives to hear only of the threads that change from here on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<String>,
+        /// Set when `threads` holds only the threads that changed since the cursor asked with,
+        /// and these were deleted meanwhile.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        removed: Option<Vec<String>>,
     },
     /// The server's details, whenever its update moves on.
     Server {
@@ -3553,6 +3565,15 @@ pub enum Message {
         id: String,
         text: String,
         rev: u64,
+    },
+    /// The assistant item's text is whole: what streamed is all of it.
+    TextDone {
+        id: String,
+        rev: u64,
+        /// The item, for the server to send whole to a client that doesn't speak `PACKED_ALPN`.
+        /// Never sent.
+        #[serde(skip)]
+        whole: Option<Box<Item>>,
     },
     Activity {
         activity: Activity,

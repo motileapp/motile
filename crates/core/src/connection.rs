@@ -7,12 +7,14 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
-use iroh::endpoint::{ConnectionError, IdleTimeout, QuicTransportConfig, RecvStream, SendStream, presets};
+use iroh::endpoint::{
+    ConnectOptions, ConnectionError, IdleTimeout, QuicTransportConfig, RecvStream, SendStream, presets,
+};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr};
 use motile_protocol::frame::{read_body, read_frame, write_frame};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::{FileKind, Message, Request};
-use motile_protocol::{ALPN, media};
+use motile_protocol::{ALPN, PACKED_ALPN, media};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -131,20 +133,24 @@ pub struct Connection {
 
 impl Connection {
     pub async fn dial(endpoint: &Endpoint, server: &ServerAddr) -> anyhow::Result<Self> {
-        Self::dial_on(endpoint, server, &[], ALPN).await
+        Self::dial_on(endpoint, server, &[], &[PACKED_ALPN, ALPN]).await
     }
 
-    /// Dials the device speaking `alpn`, trying the addresses it was last `known` at too, so that a
-    /// new endpoint doesn't have to look them up first.
+    /// Dials the device speaking the first of `alpns` it speaks, trying the addresses it was last
+    /// `known` at too, so that a new endpoint doesn't have to look them up first.
     pub async fn dial_on(
         endpoint: &Endpoint,
         server: &ServerAddr,
         known: &[TransportAddr],
-        alpn: &[u8],
+        alpns: &[&[u8]],
     ) -> anyhow::Result<Self> {
         let dialed = Instant::now();
         let address = server.endpoint_addr()?.with_addrs(known.iter().cloned());
-        let inner = endpoint.connect(address, alpn).await.map_err(|error| anyhow::anyhow!("{error:#}"))?;
+        let (first, others) = alpns.split_first().context("No protocol to speak.")?;
+        let options = ConnectOptions::new().with_additional_alpns(others.iter().map(|alpn| alpn.to_vec()).collect());
+        let connecting = endpoint.connect_with_opts(address, first, options).await;
+        let inner = connecting.map_err(|error| anyhow::anyhow!("{error:#}"))?.await;
+        let inner = inner.map_err(|error| anyhow::anyhow!("{error:#}"))?;
         Ok(Self { inner, _endpoint: endpoint.clone(), dialed, connect_time: dialed.elapsed() })
     }
 
@@ -421,7 +427,7 @@ mod tests {
         let known = vec![TransportAddr::Ip(address.direct.unwrap())];
         let unlisted = ServerAddr { direct: None, ..address };
 
-        let dialed = client.block_on(Connection::dial_on(&endpoint, &unlisted, &known, ALPN)).unwrap();
+        let dialed = client.block_on(Connection::dial_on(&endpoint, &unlisted, &known, &[ALPN])).unwrap();
 
         assert!(dialed.addresses().contains(&known[0]));
     }

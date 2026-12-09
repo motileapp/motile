@@ -54,12 +54,19 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0038_copy_deletions.sql"),
     // Its tables went with updating in place; kept so that the servers that made them count the same.
     include_str!("../migrations/0039_requests_and_runs.sql"),
+    include_str!("../migrations/0040_agent_calls.sql"),
 ];
+
+/// Enough that opening threads, paging through them and the agents reading them don't wait on
+/// one another.
+const READERS: usize = 4;
 
 pub struct Store {
     connection: Mutex<Connection>,
-    /// Reads beside the writes, so that a search waits for none of them and holds none up.
-    reader: Mutex<Connection>,
+    /// Reads beside the writes, so that reading a transcript or searching waits for none of them
+    /// and holds none up.
+    readers: Vec<Mutex<Connection>>,
+    next_reader: std::sync::atomic::AtomicUsize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -214,17 +221,28 @@ impl Store {
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
         migrate(&connection)?;
-        let reader =
-            Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-        Ok(Self { connection: Mutex::new(connection), reader: Mutex::new(reader) })
+        let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let readers = (0..READERS)
+            .map(|_| Connection::open_with_flags(path, flags).map(Mutex::new))
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self { connection: Mutex::new(connection), readers, next_reader: Default::default() })
     }
 
     pub(crate) fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// A reader no one uses, or else the next one in turn.
     pub(crate) fn reader(&self) -> std::sync::MutexGuard<'_, Connection> {
-        self.reader.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        for reader in &self.readers {
+            match reader.try_lock() {
+                Ok(free) => return free,
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+                Err(std::sync::TryLockError::WouldBlock) => {}
+            }
+        }
+        let next = self.next_reader.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % self.readers.len();
+        self.readers[next].lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn load_threads(&self) -> rusqlite::Result<Vec<StoredThread>> {
@@ -675,24 +693,36 @@ impl Store {
 
     /// The items changed after revision `since`, in transcript order.
     pub fn items_since(&self, thread_id: &str, since: u64) -> rusqlite::Result<Vec<Item>> {
-        let connection = self.connection();
-        let mut statement =
-            connection.prepare("SELECT payload FROM items WHERE thread_id = ?1 AND rev > ?2 ORDER BY seq")?;
-        let payloads = statement.query_map(params![thread_id, since as i64], |row| row.get::<_, String>(0))?;
+        Ok(self.items_since_at_most(thread_id, since, usize::MAX)?.unwrap_or_default())
+    }
+
+    /// `items_since`, or `None` when more than `most` items changed.
+    pub fn items_since_at_most(&self, thread_id: &str, since: u64, most: usize) -> rusqlite::Result<Option<Vec<Item>>> {
+        let connection = self.reader();
+        let mut statement = connection.prepare(
+            "SELECT payload FROM (SELECT payload, seq FROM items WHERE thread_id = ?1 AND rev > ?2 LIMIT ?3) ORDER BY seq",
+        )?;
+        let limit = i64::try_from(most.saturating_add(1)).unwrap_or(i64::MAX);
+        let payloads = statement.query_map(params![thread_id, since as i64, limit], |row| row.get::<_, String>(0))?;
         let mut items = Vec::new();
         for payload in payloads {
-            if let Ok(item) = serde_json::from_str(&payload?) {
+            let payload = payload?;
+            if items.len() == most {
+                return Ok(None);
+            }
+            if let Ok(item) = serde_json::from_str(&payload) {
                 items.push(item);
             }
         }
-        Ok(items)
+        Ok(Some(items))
     }
 
     /// The tool calls before `seq` that started agents, in transcript order.
     pub fn agent_calls_before(&self, thread_id: &str, seq: u64) -> rusqlite::Result<Vec<Item>> {
-        let connection = self.connection();
+        let connection = self.reader();
+        // Written as `items_starting_agents` is, so that it reads only those.
         let mut statement = connection.prepare(
-            "SELECT payload FROM items WHERE thread_id = ?1 AND seq < ?2 AND instr(payload, '\"agent\":{') > 0
+            "SELECT payload FROM items WHERE thread_id = ?1 AND seq < ?2
              AND json_extract(payload, '$.call.agent') IS NOT NULL ORDER BY seq",
         )?;
         let payloads =
@@ -709,7 +739,7 @@ impl Store {
         back: bool,
         mut each: impl FnMut(Item) -> bool,
     ) -> rusqlite::Result<()> {
-        let connection = self.connection();
+        let connection = self.reader();
         let query = match back {
             true => "SELECT payload FROM items WHERE thread_id = ?1 AND seq <= ?2 ORDER BY seq DESC",
             false => "SELECT payload FROM items WHERE thread_id = ?1 AND seq >= ?2 ORDER BY seq",
@@ -808,7 +838,7 @@ impl Store {
 
     pub fn item(&self, thread_id: &str, item_id: &str) -> rusqlite::Result<Option<Item>> {
         let payload: Option<String> = self
-            .connection()
+            .reader()
             .query_row("SELECT payload FROM items WHERE thread_id = ?1 AND id = ?2", [thread_id, item_id], |row| {
                 row.get(0)
             })

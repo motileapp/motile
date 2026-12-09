@@ -11,14 +11,14 @@ use anyhow::Context;
 use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
 use iroh::{Endpoint, SecretKey};
 use motile_protocol::activity;
-use motile_protocol::frame::{read_frame, write_frame};
+use motile_protocol::frame::{read_frame, write_frame, write_frame_packed};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{LINK_ALPN, LinkReply, LinkRequest};
 use motile_protocol::voice::ModelAction;
 use motile_protocol::wire::{
     Actor, ClientRecord, ConnectionPath, Message, Request, RestartWhen, ServerUpdate, WriterPurpose,
 };
-use motile_protocol::{ALPN, error_text, now};
+use motile_protocol::{ALPN, PACKED_ALPN, error_text, now};
 use tokio::io::AsyncReadExt;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, watch};
@@ -27,7 +27,7 @@ use crate::access::Access;
 use crate::activity::{self as kept, Sender};
 use crate::alerts::Alerts;
 use crate::backup::Backup;
-use crate::hub::{GitRun, Hub, ListSubscription, NewMessage, ThreadSubscription};
+use crate::hub::{GitRun, Hub, NewMessage, ThreadSubscription};
 use crate::media::MediaStore;
 use crate::{files, history, linear, ricrac, stats, ui_tools, update};
 
@@ -54,8 +54,11 @@ pub async fn bind(key: &DeviceKey, options: &BindOptions) -> anyhow::Result<Endp
         true => Endpoint::builder(presets::Minimal),
         false => Endpoint::builder(presets::N0),
     };
-    let mut builder =
-        builder.secret_key(SecretKey::from_bytes(&key.to_bytes())).alpns(vec![ALPN.to_vec(), LINK_ALPN.to_vec()]);
+    let mut builder = builder.secret_key(SecretKey::from_bytes(&key.to_bytes())).alpns(vec![
+        PACKED_ALPN.to_vec(),
+        ALPN.to_vec(),
+        LINK_ALPN.to_vec(),
+    ]);
     if let Some(port) = options.port {
         builder = builder.bind_addr(format!("0.0.0.0:{port}"))?;
     }
@@ -66,6 +69,9 @@ pub async fn bind(key: &DeviceKey, options: &BindOptions) -> anyhow::Result<Endp
 struct Caller {
     device: String,
     connection: Connection,
+    /// The client speaks `PACKED_ALPN`, and with it this server's protocol: it reads compressed
+    /// messages and `TextDone`.
+    packed: bool,
 }
 
 impl Caller {
@@ -132,7 +138,8 @@ impl Server {
         }
         tracing::info!(device, "client connected");
         self.hub.client_connected(&device);
-        let caller = Arc::new(Caller { device: device.clone(), connection: connection.clone() });
+        let packed = connection.alpn() == PACKED_ALPN;
+        let caller = Arc::new(Caller { device: device.clone(), connection: connection.clone(), packed });
         let mut recheck = tokio::time::interval(RECHECK_ACCESS_EVERY);
         let reason = loop {
             tokio::select! {
@@ -250,13 +257,8 @@ impl Server {
             Request::CloseTerminal { thread_id, terminal_id, force } => {
                 Ok(hub.close_terminal(&thread_id, &terminal_id, force).await)
             }
-            Request::Subscribe => {
-                hub.refresh_models_soon();
-                let asked = Instant::now();
-                let subscription = hub.subscribe().await;
-                tracing::info!(took_ms = asked.elapsed().as_millis() as u64, "sending the thread list");
-                return follow_list(send, subscription).await;
-            }
+            Request::Subscribe => return follow_list(send, hub, None, caller.packed).await,
+            Request::SubscribeAfter { cursor } => return follow_list(send, hub, Some(&cursor), caller.packed).await,
             Request::UpdateServer { when } => return update_server(send, hub.clone(), when).await,
             Request::GitRun { project_id, action, thread_id, message, paths, new_branch } => {
                 let run = GitRun { action, thread_id, message, paths, new_branch };
@@ -275,7 +277,7 @@ impl Server {
                 return send_file(send, hub, &project_id, thread_id.as_deref(), &path, blob.as_deref()).await;
             }
             Request::Open { thread_id, since } => match hub.open(&thread_id, since).await {
-                Ok(subscription) => return follow_thread(send, subscription).await,
+                Ok(subscription) => return follow_thread(send, subscription, caller.packed).await,
                 Err(error) => Err(error),
             },
             Request::History { thread_id, page } => hub.history(&thread_id, &page).await,
@@ -438,7 +440,9 @@ impl Server {
                 let copies = tokio::task::spawn_blocking(move || hub.store().copies(&origin)).await?;
                 copies.map(|(projects, threads)| Message::Copies { projects, threads }).map_err(Into::into)
             }
-            Request::OpenCopy { origin, thread_id } => return open_copy(send, hub.clone(), origin, thread_id).await,
+            Request::OpenCopy { origin, thread_id } => {
+                return open_copy(send, hub.clone(), origin, thread_id, caller.packed).await;
+            }
             Request::DeleteCopy { origin, thread_id } => {
                 if self.access.own_key().as_deref() == Some(origin.as_str()) {
                     Err(anyhow::anyhow!("That thread is this server's own."))
@@ -599,7 +603,7 @@ impl Server {
         if asked.elapsed() > SLOW_REQUEST {
             tracing::warn!(kind, took_ms = asked.elapsed().as_millis() as u64, "answered a request slowly");
         }
-        write_frame(&mut send, &reply).await?;
+        write_frame_packed(&mut send, &reply, caller.packed).await?;
         send.finish()?;
         Ok(())
     }
@@ -852,12 +856,18 @@ async fn send_file(
 }
 
 /// Sends the transcript of a removed server's thread from the copy, in pieces, and ends.
-async fn open_copy(mut send: SendStream, hub: Arc<Hub>, origin: String, thread_id: String) -> anyhow::Result<()> {
+async fn open_copy(
+    mut send: SendStream,
+    hub: Arc<Hub>,
+    origin: String,
+    thread_id: String,
+    packed: bool,
+) -> anyhow::Result<()> {
     let pieces = tokio::task::spawn_blocking(move || hub.store().copied_transcript(&origin, &thread_id)).await?;
     match pieces {
         Ok(pieces) => {
             for items in pieces {
-                write_frame(&mut send, &Message::Items { items }).await?;
+                write_frame_packed(&mut send, &Message::Items { items }, packed).await?;
             }
         }
         Err(error) => write_frame(&mut send, &Message::Error { message: error.to_string() }).await?,
@@ -866,21 +876,27 @@ async fn open_copy(mut send: SendStream, hub: Arc<Hub>, origin: String, thread_i
     Ok(())
 }
 
-async fn follow_list(mut send: SendStream, subscription: ListSubscription) -> anyhow::Result<()> {
-    write_frame(&mut send, &subscription.first).await?;
-    follow(send, subscription.updates).await
+async fn follow_list(mut send: SendStream, hub: &Arc<Hub>, cursor: Option<&str>, packed: bool) -> anyhow::Result<()> {
+    hub.refresh_models_soon();
+    let asked = Instant::now();
+    let subscription = hub.subscribe(cursor).await;
+    tracing::info!(took_ms = asked.elapsed().as_millis() as u64, "sending the thread list");
+    write_frame_packed(&mut send, &subscription.first, packed).await?;
+    follow_with(send, subscription.updates, packed, |message| message).await
 }
 
-async fn follow_thread(mut send: SendStream, subscription: ThreadSubscription) -> anyhow::Result<()> {
+async fn follow_thread(mut send: SendStream, subscription: ThreadSubscription, packed: bool) -> anyhow::Result<()> {
     let opened =
         Message::Opened { reset: subscription.reset, activity: subscription.activity, start: subscription.start };
     write_frame(&mut send, &opened).await?;
     for items in subscription.items.chunks(ITEMS_PER_MESSAGE) {
-        write_frame(&mut send, &Message::Items { items: items.to_vec() }).await?;
+        write_frame_packed(&mut send, &Message::Items { items: items.to_vec() }, packed).await?;
     }
     write_frame(&mut send, &Message::Synced { rev: subscription.rev }).await?;
-    follow_with(send, subscription.updates, |message| match std::sync::Arc::unwrap_or_clone(message) {
+    follow_with(send, subscription.updates, packed, move |message| match std::sync::Arc::unwrap_or_clone(message) {
         Message::Items { items } => Message::Items { items: items.into_iter().map(history::for_client).collect() },
+        // A client from before `TextDone` is sent the whole item, as it was before.
+        Message::TextDone { whole: Some(item), .. } if !packed => Message::Items { items: vec![*item] },
         other => other,
     })
     .await
@@ -927,21 +943,17 @@ async fn follow_alerts(
     Ok(())
 }
 
-/// Sends every update until the client stops listening.
-async fn follow(send: SendStream, updates: tokio::sync::broadcast::Receiver<Message>) -> anyhow::Result<()> {
-    follow_with(send, updates, |message| message).await
-}
-
 /// Sends every update as `prepare` makes it, until the client stops listening.
 async fn follow_with<T: Clone>(
     mut send: SendStream,
     mut updates: tokio::sync::broadcast::Receiver<T>,
+    packed: bool,
     prepare: impl Fn(T) -> Message,
 ) -> anyhow::Result<()> {
     loop {
         tokio::select! {
             update = updates.recv() => match update {
-                Ok(message) => write_frame(&mut send, &prepare(message)).await?,
+                Ok(message) => write_frame_packed(&mut send, &prepare(message), packed).await?,
                 // A client that fell behind opens the stream again and catches up from its revision.
                 Err(RecvError::Lagged(_)) | Err(RecvError::Closed) => break,
             },

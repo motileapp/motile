@@ -64,6 +64,7 @@ use crate::{
 mod children;
 mod dialogs;
 mod linked;
+mod list;
 mod moves;
 mod side_chats;
 mod threads;
@@ -82,6 +83,8 @@ const ROOT_BYPASS_REFUSAL: &str = "cannot be used with root/sudo privileges";
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
 /// How long a branch's pull request is taken as known before GitHub is asked again.
 pub const PULL_REQUEST_FRESH: Duration = Duration::from_secs(60);
+/// How long the pull requests are taken as current while no client is connected to show them.
+const PULL_REQUEST_FRESH_ALONE: Duration = Duration::from_secs(10 * 60);
 /// How often a watched pull request is looked at.
 pub const PULL_REQUEST_WATCH: Duration = Duration::from_secs(30);
 /// How often the threads that wait for their usage limit are looked at.
@@ -116,7 +119,12 @@ const CONTINUE_AFTER_THIS_RESTART: &str = "continue_after_this_restart";
 const AGENTS_STOP_WITHIN: Duration = Duration::from_secs(2);
 /// How long Claude Code's process waits for the thread's next message once its turn has ended, so
 /// that the turn starts with its MCP servers connected.
-const RESTING_PROCESS_STAYS: Duration = Duration::from_secs(10 * 60);
+const RESTING_PROCESS_STAYS: Duration = Duration::from_secs(2 * 60);
+/// How long the clients are told what the agents do on other servers after it changes, so that
+/// their tool calls are told together.
+const LINK_USE_TOLD_AFTER: Duration = Duration::from_secs(1);
+/// How many of the agents' `read_thread` calls read at once.
+const THREAD_READS: usize = 2;
 /// How long a new process of Claude Code holds its first prompt for its MCP servers to connect.
 const MCP_WAIT: Duration = Duration::from_secs(5);
 const MCP_ASK_EVERY: Duration = Duration::from_millis(250);
@@ -212,9 +220,12 @@ pub struct Hub {
     watched: std::sync::Mutex<HashMap<String, Seen>>,
     /// How many connections each client device has open.
     connected: std::sync::Mutex<HashMap<String, usize>>,
+    /// Told when a client connects while none was.
+    client_came: tokio::sync::Notify,
     /// Held while a folder is kept as it is, so a thread's snapshots follow one another.
     snapshotting: Mutex<()>,
     list_updates: broadcast::Sender<Message>,
+    list_changes: std::sync::Mutex<list::ListChanges>,
     /// The tokens of the threads whose agents may read threads, and the port they read them on
     /// once that is served.
     mcp_tokens: Arc<mcp::Tokens>,
@@ -237,6 +248,9 @@ pub struct Hub {
     link_use: std::sync::Mutex<linked::LinkUse>,
     /// Wakes the task that delivers the notices other servers wait for.
     notices_due: tokio::sync::Notify,
+    link_use_changed: tokio::sync::Notify,
+    /// The agents' `read_thread` calls that may read at once.
+    thread_reads: tokio::sync::Semaphore,
     /// Wakes the task that hands the queued updates to their servers.
     updates_due: tokio::sync::Notify,
     /// When each of the account's other servers last said it had started or woken, by key.
@@ -551,6 +565,8 @@ impl Hub {
             links: std::sync::OnceLock::new(),
             link_use: std::sync::Mutex::new(linked::LinkUse::read(&store)),
             notices_due: tokio::sync::Notify::new(),
+            link_use_changed: tokio::sync::Notify::new(),
+            thread_reads: tokio::sync::Semaphore::new(THREAD_READS),
             updates_due: tokio::sync::Notify::new(),
             servers_back: std::sync::Mutex::default(),
             updating: std::sync::atomic::AtomicBool::new(false),
@@ -593,6 +609,7 @@ impl Hub {
             limits: Mutex::default(),
             watched: std::sync::Mutex::default(),
             connected: std::sync::Mutex::default(),
+            client_came: tokio::sync::Notify::new(),
             worktrees: std::sync::Mutex::new(worktrees),
             snapshotting: Mutex::default(),
             threads: std::sync::Mutex::new(threads),
@@ -608,6 +625,7 @@ impl Hub {
             worktrees_folder,
             no_project_folder,
             list_updates,
+            list_changes: std::sync::Mutex::new(list::ListChanges::new()),
             mcp_tokens: Arc::default(),
             mcp_port: std::sync::OnceLock::new(),
             gateway: std::sync::OnceLock::new(),
@@ -1261,14 +1279,19 @@ impl Hub {
         tokio::spawn(async move { hub.read_limits(Duration::ZERO).await });
     }
 
-    /// Reads what the accounts have used now and every few minutes, so that a client never waits
-    /// on the agents for it.
+    /// Reads what the accounts have used every few minutes while a client is connected, and as one
+    /// connects, so that a client never waits on the agents for it.
     pub fn keep_limits_current(self: &Arc<Self>) {
         let hub = self.clone();
         tokio::spawn(async move {
             loop {
-                hub.read_limits(Duration::ZERO).await;
-                tokio::time::sleep(LIMITS_READ_EVERY).await;
+                if hub.any_client() {
+                    hub.read_limits(LIMITS_ANSWER_WITHIN).await;
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(LIMITS_READ_EVERY) => {}
+                    () = hub.client_came.notified() => {}
+                }
             }
         });
     }
@@ -1635,26 +1658,6 @@ impl Hub {
         Ok(())
     }
 
-    pub async fn subscribe(&self) -> ListSubscription {
-        let updates = self.list_updates.subscribe();
-        // A thread that is busy is listed as last announced, which the updates go on from.
-        let slots: Vec<Slot> = self.lock_threads().values().cloned().collect();
-        let listed = slots.iter().filter_map(|slot| match slot.live.try_lock() {
-            Ok(live) => (!live.deleted).then(|| live.stored.thread.clone()),
-            Err(_) => Some(slot.announced().clone()),
-        });
-        let mut list: Vec<Thread> = listed.collect();
-        list.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
-        ListSubscription {
-            first: Message::Welcome {
-                server: self.server_info(),
-                threads: list,
-                projects: self.projects_of(&self.projects.lock().await),
-            },
-            updates,
-        }
-    }
-
     /// What changed in the thread after revision `since`, or its last turns and the calls that
     /// started agents before them for a client without a copy, and every change from now on.
     pub async fn open(&self, thread_id: &str, since: u64) -> anyhow::Result<ThreadSubscription> {
@@ -1662,26 +1665,25 @@ impl Hub {
         live.flush(&self.store)?;
         live.context = self.context_used(&live.stored.thread)?;
         let rev = live.stored.thread.rev;
-        // A client ahead of the server has a copy from before the server's data was replaced.
-        let reset = since > rev;
-        let (items, start) = match since == 0 || reset {
-            true => {
-                let last = history::last(&self.store, thread_id)?;
-                let agents = self.store.agent_calls_before(thread_id, last.from)?;
-                let items = agents.into_iter().map(history::for_client).chain(last.items).collect();
-                (items, Some(last.from).filter(|from| *from > 0))
-            }
-            false => (self.store.items_since(thread_id, since)?.into_iter().map(history::for_client).collect(), None),
-        };
+        // Held meanwhile, so that no change falls between what is read and the updates.
+        let (store, id) = (self.store.clone(), thread_id.to_string());
+        let opening = tokio::task::spawn_blocking(move || history::opening(&store, &id, since, rev)).await??;
         let activity = live.activity();
-        Ok(ThreadSubscription { reset, activity, items, start, rev, updates: live.subscribe() })
+        Ok(ThreadSubscription {
+            reset: opening.reset,
+            activity,
+            items: opening.items,
+            start: opening.start,
+            rev,
+            updates: live.subscribe(),
+        })
     }
 
     /// A page of the thread's transcript, as clients are sent it.
     pub async fn history(&self, thread_id: &str, at: &PageAt) -> anyhow::Result<Message> {
-        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
-        live.flush(&self.store)?;
-        let page = match history::page(&self.store, thread_id, at) {
+        self.live_or(thread_id, "That thread no longer exists.").await?.flush(&self.store)?;
+        let (store, id, at) = (self.store.clone(), thread_id.to_string(), at.clone());
+        let page = match tokio::task::spawn_blocking(move || history::page(&store, &id, &at)).await? {
             Err(rusqlite::Error::QueryReturnedNoRows) => bail!("That message is no longer in the thread."),
             page => page?,
         };
@@ -1690,8 +1692,7 @@ impl Hub {
 
     /// The item of a tool call, its output and input in full.
     pub async fn tool_call(&self, thread_id: &str, item_id: &str) -> anyhow::Result<Message> {
-        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
-        live.flush(&self.store)?;
+        self.live_or(thread_id, "That thread no longer exists.").await?.flush(&self.store)?;
         let item = self.store.item(thread_id, item_id)?.context("That tool call is no longer in the thread.")?;
         Ok(Message::Item { item })
     }
@@ -1823,7 +1824,7 @@ impl Hub {
                     held.deleted = true;
                     let mut threads = self.lock_threads();
                     threads.remove(&thread_id);
-                    let _ = self.list_updates.send(Message::ThreadDeleted { thread_id: thread_id.clone() });
+                    self.send_list(Message::ThreadDeleted { thread_id: thread_id.clone() });
                     drop(threads);
                     return Err(error);
                 }
@@ -2782,7 +2783,7 @@ impl Hub {
                 self.media.remove(&media_id);
             }
         }
-        let _ = self.list_updates.send(Message::ThreadDeleted { thread_id: thread_id.to_string() });
+        self.send_list(Message::ThreadDeleted { thread_id: thread_id.to_string() });
         Ok(())
     }
 
@@ -3492,7 +3493,15 @@ impl Hub {
     }
 
     pub fn client_connected(&self, device: &str) {
-        *self.connected.lock().unwrap().entry(device.to_string()).or_default() += 1;
+        let mut connected = self.connected.lock().unwrap();
+        if connected.is_empty() {
+            self.client_came.notify_one();
+        }
+        *connected.entry(device.to_string()).or_default() += 1;
+    }
+
+    fn any_client(&self) -> bool {
+        !self.connected.lock().unwrap().is_empty()
     }
 
     pub fn client_disconnected(&self, device: &str) {
@@ -4039,13 +4048,19 @@ impl Hub {
         }
     }
 
-    /// Asks GitHub every so often what became of the threads' pull requests: those of the threads
-    /// that aren't done unless merged, and those of the done ones while open.
+    /// Asks GitHub every `every` what became of the threads' pull requests: those of the threads
+    /// that aren't done unless merged, and those of the done ones while open. While no client is
+    /// connected to show them, every `PULL_REQUEST_FRESH_ALONE`.
     pub fn keep_pull_requests_current(self: &Arc<Self>, every: Duration) {
         let hub = self.clone();
         tokio::spawn(async move {
+            let mut read = Instant::now();
             loop {
                 tokio::time::sleep(every).await;
+                if !hub.any_client() && read.elapsed() < PULL_REQUEST_FRESH_ALONE {
+                    continue;
+                }
+                read = Instant::now();
                 hub.refresh_pull_requests().await;
             }
         });
@@ -4610,7 +4625,7 @@ impl Hub {
         if let Some(slot) = self.slot(&thread.id) {
             *slot.announced() = thread.clone();
         }
-        let _ = self.list_updates.send(Message::ThreadUpsert { thread: thread.clone() });
+        self.send_list(Message::ThreadUpsert { thread: thread.clone() });
         if thread.started_from().is_some() {
             let _ = self.children_changed.send(thread.id.clone());
         }
@@ -5071,7 +5086,7 @@ impl Hub {
                     return Ok(());
                 }
                 live.set_thinking(false);
-                live.upsert(store, id, ItemKind::Assistant { text })?;
+                live.finish_text(store, id, text)?;
             }
             AgentEvent::Thinking { active } => live.set_thinking(active),
             AgentEvent::ThinkingText { id, text } => live.upsert(store, id, ItemKind::Thinking { text })?,
@@ -6281,6 +6296,28 @@ impl Live {
         }
         self.unsaved.insert(id.clone());
         self.publish(Message::TextDelta { id, text, rev });
+        Ok(())
+    }
+
+    /// Ends a block of text. The clients that had it stream are sent only what didn't, and that
+    /// it is whole.
+    fn finish_text(&mut self, store: &Store, id: String, text: String) -> anyhow::Result<()> {
+        let streamed = match self.open.get(&id) {
+            Some(Item { kind: ItemKind::Assistant { text: streamed }, parent: None, .. }) => streamed,
+            _ => return self.upsert(store, id, ItemKind::Assistant { text }),
+        };
+        let Some(rest) = text.strip_prefix(streamed.as_str()) else {
+            return self.upsert(store, id, ItemKind::Assistant { text });
+        };
+        let rest = rest.to_string();
+        self.append_text(store, id.clone(), rest)?;
+        let rev = self.next_rev();
+        let Some(item) = self.open.get_mut(&id) else { return Ok(()) };
+        item.rev = rev;
+        let item = item.clone();
+        self.unsaved.remove(&id);
+        store.save_item(&self.stored.thread.id, &item)?;
+        self.publish(Message::TextDone { id, rev, whole: Some(Box::new(item)) });
         Ok(())
     }
 
