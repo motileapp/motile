@@ -284,7 +284,7 @@ impl Drop for Finishing {
 
 struct GatewayWay {
     tunnel: Arc<gateway::Tunnel>,
-    listener: Arc<gateway::GatewayListener>,
+    listener: Arc<Listener>,
     port: u16,
     /// What the server's own calls through the gateway are made with.
     token: String,
@@ -372,7 +372,7 @@ struct GitRead {
 }
 
 /// Whether the user allowed what the server asked, and what they chose.
-pub(crate) type UserAnswer = (bool, HashMap<String, String>);
+type UserAnswer = (bool, HashMap<String, String>);
 
 struct Live {
     stored: StoredThread,
@@ -688,7 +688,7 @@ impl Hub {
     }
 
     /// The loopback listeners an update in place hands over: the `motile` tools' and the gateway's.
-    pub(crate) fn listeners(&self) -> (Option<Arc<Listener>>, Option<Arc<gateway::GatewayListener>>) {
+    pub(crate) fn listeners(&self) -> (Option<Arc<Listener>>, Option<Arc<Listener>>) {
         (self.mcp_listener.get().cloned(), self.gateway.get().map(|way| way.listener.clone()))
     }
 
@@ -755,7 +755,7 @@ impl Hub {
         endpoint: iroh::Endpoint,
         mut key: watch::Receiver<Option<String>>,
         folder: PathBuf,
-        handed: Option<gateway::HandedWay>,
+        handed: Option<Handed>,
     ) -> anyhow::Result<()> {
         let tunnel = gateway::Tunnel::new(endpoint, key.clone());
         let carried = self.carried_tunnel.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
@@ -2439,56 +2439,31 @@ impl Hub {
         Ok(())
     }
 
-    /// Asks the user whether the thread's agent may make `call` of a tool of the gateway's MCP servers.
-    /// Answers with the question's id and its answer to come.
-    pub async fn ask_for_mcp_call(
-        &self,
-        thread_id: &str,
-        tool_name: String,
-        input: String,
-    ) -> Option<(String, oneshot::Receiver<UserAnswer>)> {
-        self.ask(thread_id, tool_name, input).await
+    /// Asks the user whether the thread's agent may make `call` of a tool of the gateway's MCP servers,
+    /// and waits for the answer: refused when the thread is gone or its turn ends first.
+    pub async fn ask_for_mcp_call(&self, thread_id: &str, tool_name: String, input: String) -> bool {
+        self.ask_user(thread_id, tool_name, input).await.is_some()
     }
 
-    /// Has the thread wait on an approval the server asks for itself, of `tool_name` with `input`.
-    /// Answers with the question's id and its answer to come, which is dropped when the thread's turn
-    /// ends first. `None` when the thread is gone.
-    async fn ask(
-        &self,
-        thread_id: &str,
-        tool_name: String,
-        input: String,
-    ) -> Option<(String, oneshot::Receiver<UserAnswer>)> {
-        let mut live = self.live(thread_id).await?;
-        let live = &mut *live;
-        let id = format!("mcp:{}", hex::encode(rand::random::<[u8; 8]>()));
-        let (asked, answered) = oneshot::channel();
-        live.server_asks.insert(id.clone(), asked);
-        live.set_thinking(false);
-        live.activity.approvals.push(Approval { id: id.clone(), tool_name, input });
-        if let Some(tally) = &mut live.tally {
-            tally.asked();
-        }
-        if let Err(error) = self.announce_approvals(live) {
-            tracing::warn!(thread_id, "couldn't ask for a tool call: {error:#}");
-        }
-        Some((id, answered))
-    }
-
-    /// Takes back a question no one waits for the answer to any more.
-    pub async fn withdraw_ask(&self, thread_id: &str, id: &str) {
-        let Some(mut live) = self.live(thread_id).await else { return };
-        let live = &mut *live;
-        live.activity.approvals.retain(|approval| approval.id != id);
-        live.server_asks.remove(id);
-        if let Err(error) = self.announce_approvals(live) {
-            tracing::warn!(thread_id, "couldn't take back a question: {error:#}");
-        }
-    }
-
-    /// Asks as `ask` does, and answers with what the user chose once allowed, or `None` once refused.
+    /// Has the thread wait on an approval the server asks for itself, of `tool_name` with `input`,
+    /// and answers with what the user chose once allowed, or `None` once refused.
     async fn ask_user(&self, thread_id: &str, tool_name: String, input: String) -> Option<HashMap<String, String>> {
-        let (_, answered) = self.ask(thread_id, tool_name, input).await?;
+        let answered = {
+            let mut live = self.live(thread_id).await?;
+            let live = &mut *live;
+            let id = format!("mcp:{}", hex::encode(rand::random::<[u8; 8]>()));
+            let (asked, answered) = oneshot::channel();
+            live.server_asks.insert(id.clone(), asked);
+            live.set_thinking(false);
+            live.activity.approvals.push(Approval { id, tool_name, input });
+            if let Some(tally) = &mut live.tally {
+                tally.asked();
+            }
+            if let Err(error) = self.announce_approvals(live) {
+                tracing::warn!(thread_id, "couldn't ask for a tool call: {error:#}");
+            }
+            answered
+        };
         let (allowed, answers) = answered.await.ok()?;
         allowed.then_some(answers)
     }

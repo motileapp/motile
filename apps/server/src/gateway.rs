@@ -4,17 +4,6 @@
 //! calls `/claude` and Codex `/codex`; Codex's WebSockets are bridged message by message. The
 //! token never leaves the server: the gateway is told the thread instead. Any thread's agent calls the
 //! gateway's MCP servers at `/mcp/<slug>`, which pass on as `Mcp` requests.
-//!
-//! On a gateway that resumes (`GATEWAY_ALPN_RESUME`), an update in place carries the responses and
-//! WebSockets under way: the server stops between two pieces of each, has the gateway keep them
-//! going, and the new program takes each up from where it stopped.
-
-mod connection;
-mod http1;
-mod listener;
-mod websocket;
-
-pub use listener::{GatewayListener, HandedWay};
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -23,16 +12,26 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
+use axum::body::Body;
+use axum::extract::ws::{CloseFrame, Message as WebSocketMessage, WebSocket, WebSocketUpgrade};
+use axum::extract::{FromRequestParts, Request, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use futures_lite::StreamExt;
 use iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, EndpointId};
 use motile_protocol::frame::{read_frame, write_frame};
-use motile_protocol::gateway_wire::{CarriedStream, GatewayAccount, GatewayReply, GatewayRequest, MCP_APPROVED};
+use motile_protocol::gateway_wire::{
+    GatewayAccount, GatewayReply, GatewayRequest, MCP_APPROVED, MCP_NEEDS_APPROVAL, WsMessage,
+};
 use motile_protocol::wire::{Agent, AgentLimits};
-use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_RESUME, GATEWAY_ALPN_ZSTD, now};
-use tokio::sync::{Mutex, watch};
+use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_ZSTD, now};
+use tokio::sync::{Mutex, mpsc, watch};
 
-use http1::Request;
-
+use crate::http::{Handed, Listener};
 use crate::hub::Hub;
 use crate::mcp::Tokens;
 
@@ -46,7 +45,7 @@ const RESET_WITHIN: Duration = Duration::from_secs(60);
 const NO_GATEWAY: &str = "Your account has no gateway. Add one in Settings, or switch the thread to another account.";
 const DIAL_WITHIN: Duration = Duration::from_secs(20);
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
-const CARRY_WITHIN: Duration = Duration::from_secs(5);
+const CHUNK: usize = 64 * 1024;
 const MAX_MCP_REQUEST: usize = 16 * 1024 * 1024;
 /// The most the gateway takes of an HTTP request's body.
 const MAX_HTTP_REQUEST: usize = 64 * 1024 * 1024;
@@ -112,15 +111,6 @@ supports_websockets = true
     );
     std::fs::write(folder.join("config.toml"), config)?;
     Ok(())
-}
-
-/// What the connection to the gateway can do.
-#[derive(Clone, Copy, Debug)]
-struct Can {
-    /// An HTTP request's body goes compressed with zstd.
-    compresses: bool,
-    /// Requests go as `Resumable`, which an update in place carries.
-    resumes: bool,
 }
 
 /// The connection to the account's gateway, dialled when a request needs it and again when it drops.
@@ -239,16 +229,15 @@ impl Tunnel {
 
     /// A stream to the gateway, which `request` starts.
     pub async fn open(&self, request: &GatewayRequest) -> anyhow::Result<(SendStream, RecvStream)> {
-        let (send, recv, _) = self.open_with(|_| request.clone()).await?;
+        let (send, recv, _) = self.open_saying_compression(request).await?;
         Ok((send, recv))
     }
 
-    /// A stream to the gateway, which the request `make` makes for what the connection can do
-    /// starts.
-    async fn open_with(
+    /// Also says whether the gateway takes an HTTP request's body compressed with zstd.
+    async fn open_saying_compression(
         &self,
-        make: impl FnOnce(Can) -> GatewayRequest,
-    ) -> anyhow::Result<(SendStream, RecvStream, Can)> {
+        request: &GatewayRequest,
+    ) -> anyhow::Result<(SendStream, RecvStream, bool)> {
         let Some(key) = self.key.borrow().clone() else { bail!(NO_GATEWAY) };
         let connection = self.connection(&key, false).await?;
         let (connection, (mut send, recv)) = match connection.open_bi().await {
@@ -260,28 +249,8 @@ impl Tunnel {
                 (connection, stream)
             }
         };
-        let resumes = connection.alpn() == GATEWAY_ALPN_RESUME;
-        let can = Can { resumes, compresses: resumes || connection.alpn() == GATEWAY_ALPN_ZSTD };
-        write_frame(&mut send, &make(can)).await?;
-        Ok((send, recv, can))
-    }
-
-    /// Has the gateway keep the resumable `streams` going without the streams this program reads
-    /// them on, for the program that takes over to resume.
-    pub(crate) async fn carry(&self, streams: Vec<String>) -> anyhow::Result<Vec<CarriedStream>> {
-        let asked = async {
-            let (mut send, mut recv, can) = self.open_with(|_| GatewayRequest::Carry { streams }).await?;
-            send.finish()?;
-            if !can.resumes {
-                bail!("Your gateway can't carry requests over an update.");
-            }
-            match read_frame(&mut recv).await?.context("Your gateway hung up.")? {
-                GatewayReply::Carried { streams } => Ok(streams),
-                GatewayReply::Error { message } => bail!(message),
-                other => bail!("Your gateway answered {other:?}."),
-            }
-        };
-        tokio::time::timeout(CARRY_WITHIN, asked).await.context("Your gateway didn't answer in time.")?
+        write_frame(&mut send, request).await?;
+        Ok((send, recv, connection.alpn() == GATEWAY_ALPN_ZSTD))
     }
 
     async fn connection(&self, key: &str, again: bool) -> anyhow::Result<Connection> {
@@ -298,9 +267,8 @@ impl Tunnel {
         if let Some(direct) = std::env::var("MOTILE_GATEWAY_ADDR").ok().and_then(|direct| direct.parse().ok()) {
             address = address.with_ip_addr(direct);
         }
-        let options =
-            ConnectOptions::new().with_additional_alpns(vec![GATEWAY_ALPN_ZSTD.to_vec(), GATEWAY_ALPN.to_vec()]);
-        let connecting = self.endpoint.connect_with_opts(address, GATEWAY_ALPN_RESUME, options);
+        let options = ConnectOptions::new().with_additional_alpns(vec![GATEWAY_ALPN.to_vec()]);
+        let connecting = self.endpoint.connect_with_opts(address, GATEWAY_ALPN_ZSTD, options);
         let dialled = tokio::time::timeout(DIAL_WITHIN, async { anyhow::Ok(connecting.await?.await?) }).await;
         let connection = dialled.context("Your gateway didn't answer.")?.context("Your gateway can't be reached.")?;
         *kept = Some((key.to_string(), connection.clone()));
@@ -338,7 +306,7 @@ impl Tunnel {
     }
 }
 
-/// What the agents' connections to the gateway are served with.
+#[derive(Clone)]
 struct Way {
     tunnel: Arc<Tunnel>,
     tokens: Arc<Tokens>,
@@ -349,36 +317,104 @@ struct Way {
 }
 
 /// The thread the request's token is for: one `tokens` keeps, or the server's own calls for `own`.
-fn thread_of(tokens: &Tokens, own: &str, request: &Request) -> Option<String> {
-    let bearer = request.header("authorization").and_then(|value| value.strip_prefix("Bearer "));
-    let token = bearer.or_else(|| request.header("x-api-key"))?;
+fn thread_of(tokens: &Tokens, own: &str, headers: &HeaderMap) -> Option<String> {
+    let header = |name: HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
+    let bearer = header(header::AUTHORIZATION).and_then(|value| value.strip_prefix("Bearer "));
+    let token = bearer.or_else(|| header(HeaderName::from_static("x-api-key")))?;
     match token == own {
         true => Some(SERVER_THREAD.to_string()),
         false => tokens.thread_of(token),
     }
 }
 
-/// Listens on a port of the loopback interface that the system picks, or on the listener the
-/// previous program handed over, for the threads whose tokens `tokens` keeps and for the server's
-/// own calls, made with `own`.
+/// Listens on a port of the loopback interface that the system picks, for the threads whose tokens
+/// `tokens` keeps and for the server's own calls, made with `own`.
 pub async fn serve(
     tunnel: Arc<Tunnel>,
     tokens: Arc<Tokens>,
     own: String,
     hub: Weak<Hub>,
-    handed: Option<HandedWay>,
-) -> anyhow::Result<Arc<GatewayListener>> {
-    let way = Arc::new(Way { tunnel, tokens, own: own.into(), hub });
-    GatewayListener::serve(way, handed).await.context("The way to the gateway can't listen.")
+    handed: Option<Handed>,
+) -> anyhow::Result<Arc<Listener>> {
+    let app = axum::Router::new().fallback(handle).with_state(Way { tunnel, tokens, own: own.into(), hub });
+    Listener::serve(app, handed).await.context("The way to the gateway can't listen.")
+}
+
+async fn handle(State(way): State<Way>, request: Request) -> Response {
+    let (mut parts, body) = request.into_parts();
+    let Some(thread) = thread_of(&way.tokens, &way.own, &parts.headers) else {
+        return refused(StatusCode::UNAUTHORIZED, "This token isn't one of your server's threads.");
+    };
+    if !way.tunnel.has_gateway() {
+        return refused(StatusCode::SERVICE_UNAVAILABLE, NO_GATEWAY);
+    }
+    let headers = passed(&parts.headers);
+    if let Some(mcp_server) = mcp_server_of(&parts) {
+        let answered = mcp(&way, thread, mcp_server, parts.method.to_string(), headers, body).await;
+        return answered.unwrap_or_else(|error| refused(StatusCode::BAD_GATEWAY, &motile_protocol::error_text(&error)));
+    }
+    let Some((agent, path)) = agent_and_path(&parts) else {
+        return refused(StatusCode::NOT_FOUND, "Call /claude, /codex or /mcp.");
+    };
+    let pin = way.tunnel.pin_of(&thread);
+    let asking = thread.clone();
+    let upgrading =
+        parts.headers.get(header::UPGRADE).is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"websocket"));
+    let answered = match upgrading {
+        true => match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+            Ok(upgrade) => {
+                bridge(&way.tunnel, &asking, GatewayRequest::WebSocket { thread, agent, path, headers, pin }, upgrade)
+                    .await
+            }
+            Err(rejection) => return rejection.into_response(),
+        },
+        false => {
+            let request = GatewayRequest::Http { thread, agent, method: parts.method.to_string(), path, headers, pin };
+            tunnel(&way.tunnel, &asking, request, body).await
+        }
+    };
+    answered.unwrap_or_else(|error| refused(StatusCode::BAD_GATEWAY, &motile_protocol::error_text(&error)))
+}
+
+/// An agent's request to the gateway's MCP server `mcp_server`. A call that waits for the user's
+/// approval is asked of the user in the thread, and sent again approved, or refused.
+async fn mcp(
+    way: &Way,
+    thread: String,
+    mcp_server: String,
+    method: String,
+    mut headers: Vec<(String, String)>,
+    body: Body,
+) -> anyhow::Result<Response> {
+    let body = axum::body::to_bytes(body, MAX_MCP_REQUEST).await.context("The request's body didn't arrive whole.")?;
+    let request = |headers: &[(String, String)]| GatewayRequest::Mcp {
+        thread: thread.clone(),
+        mcp_server: mcp_server.clone(),
+        method: method.clone(),
+        headers: headers.to_vec(),
+    };
+    let response = tunnel(&way.tunnel, &thread, request(&headers), Body::from(body.clone())).await?;
+    if !response.headers().contains_key(MCP_NEEDS_APPROVAL) {
+        return Ok(response);
+    }
+    let Some(hub) = way.hub.upgrade() else { return Ok(response) };
+    let message: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    let tool = message["params"]["name"].as_str().unwrap_or_default();
+    let arguments = &message["params"]["arguments"];
+    let input = if arguments.is_object() { arguments.to_string() } else { "{}".to_string() };
+    if !hub.ask_for_mcp_call(&thread, format!("mcp__{mcp_server}__{tool}"), input).await {
+        return Ok(refused_call(&message));
+    }
+    headers.push((MCP_APPROVED.to_string(), "1".to_string()));
+    tunnel(&way.tunnel, &thread, request(&headers), Body::from(body)).await
 }
 
 /// The answer to a tool call the user refused.
-fn refused_call(message: &serde_json::Value, keep_alive: bool) -> Vec<u8> {
+fn refused_call(message: &serde_json::Value) -> Response {
     let content = serde_json::json!([{"type": "text", "text": "The user refused this call."}]);
     let answer =
         serde_json::json!({"jsonrpc": "2.0", "id": message["id"], "result": {"content": content, "isError": true}});
-    let headers = [("content-type".to_string(), "application/json".to_string())];
-    http1::whole(200, &headers, answer.to_string().as_bytes(), keep_alive)
+    axum::Json(answer).into_response()
 }
 
 /// Where a thread's agent reaches the gateway's MCP server `slug`.
@@ -387,16 +423,17 @@ pub fn mcp_server_url(port: u16, slug: &str) -> String {
 }
 
 /// The MCP server a request's path is for: `/mcp/<slug>`.
-fn mcp_server_of(path: &str) -> Option<String> {
-    let slug = path.strip_prefix("/mcp/")?;
+fn mcp_server_of(parts: &Parts) -> Option<String> {
+    let slug = parts.uri.path().strip_prefix("/mcp/")?;
     (!slug.is_empty() && !slug.contains('/')).then(|| slug.to_string())
 }
 
-/// The agent the request's target is for, and the path it asks for under it.
-fn agent_and_path(target: &str) -> Option<(Agent, String)> {
+/// The agent the request's path is for, and the path it asks for under it.
+fn agent_and_path(parts: &Parts) -> Option<(Agent, String)> {
+    let path = parts.uri.path_and_query().map(|path| path.as_str()).unwrap_or("/");
     let (agent, rest) = match () {
-        _ if target.starts_with("/claude") => (Agent::Claude, &target["/claude".len()..]),
-        _ if target.starts_with("/codex") => (Agent::Codex, &target["/codex".len()..]),
+        _ if path.starts_with("/claude") => (Agent::Claude, &path["/claude".len()..]),
+        _ if path.starts_with("/codex") => (Agent::Codex, &path["/codex".len()..]),
         _ => return None,
     };
     match rest.chars().next() {
@@ -407,24 +444,64 @@ fn agent_and_path(target: &str) -> Option<(Agent, String)> {
     }
 }
 
-fn passed(headers: &[(String, String)]) -> Vec<(String, String)> {
-    headers.iter().filter(|(name, _)| !NOT_PASSED.contains(&name.as_str())).cloned().collect()
-}
-
-/// The gateway's headers that go on to the agent.
-fn passed_back(headers: Vec<(String, String)>) -> Vec<(String, String)> {
-    let passes = |name: &str| {
-        let name = name.to_ascii_lowercase();
-        !NOT_PASSED.contains(&name.as_str()) && name != "content-length"
-    };
-    headers.into_iter().filter(|(name, _)| passes(name)).collect()
+fn passed(headers: &HeaderMap) -> Vec<(String, String)> {
+    let kept = headers.iter().filter(|(name, _)| !NOT_PASSED.contains(&name.as_str()));
+    kept.filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_string()))).collect()
 }
 
 /// An error in the shape both agents read, an `error` with a `message`.
-fn refusal(status: u16, message: &str, keep_alive: bool) -> Vec<u8> {
+fn refused(status: StatusCode, message: &str) -> Response {
     let body = serde_json::json!({"type": "error", "error": {"type": "api_error", "message": message}});
-    let headers = [("content-type".to_string(), "application/json".to_string())];
-    http1::whole(status, &headers, body.to_string().as_bytes(), keep_alive)
+    (status, axum::Json(body)).into_response()
+}
+
+/// Sends the request and its body to the gateway, and answers with what it answers, its body as it
+/// comes. An HTTP request's body goes compressed, whole, to a gateway that takes it so; any other
+/// goes as it comes.
+async fn tunnel(tunnel: &Tunnel, thread: &str, request: GatewayRequest, body: Body) -> anyhow::Result<Response> {
+    let is_http = matches!(request, GatewayRequest::Http { .. });
+    let (mut send, mut recv, compresses) = tunnel.open_saying_compression(&request).await?;
+    tokio::spawn(async move {
+        if is_http && compresses {
+            let compressed = match axum::body::to_bytes(body, MAX_HTTP_REQUEST).await {
+                Ok(bytes) => tokio::task::spawn_blocking(move || zstd::bulk::compress(&bytes, ZSTD_LEVEL)).await,
+                Err(_) => return drop(send.reset(0u32.into())),
+            };
+            let Ok(Ok(compressed)) = compressed else { return drop(send.reset(0u32.into())) };
+            if send.write_all(&compressed).await.is_err() {
+                let _ = send.reset(0u32.into());
+                return;
+            }
+            let _ = send.finish();
+            return;
+        }
+        let mut chunks = body.into_data_stream();
+        while let Some(chunk) = chunks.next().await {
+            let written = match chunk {
+                Ok(chunk) => send.write_all(&chunk).await.is_ok(),
+                Err(_) => false,
+            };
+            if !written {
+                let _ = send.reset(0u32.into());
+                return;
+            }
+        }
+        let _ = send.finish();
+    });
+    let reply = read_frame(&mut recv).await?.context("Your gateway hung up.")?;
+    let (status, headers) = match reply {
+        GatewayReply::HttpHead { status, headers, account } => {
+            tunnel.answered(thread, account);
+            tunnel.note_limit(thread, status, &headers);
+            (status, headers)
+        }
+        GatewayReply::Error { message } => return Ok(refused(StatusCode::BAD_GATEWAY, &message)),
+        other => bail!("Your gateway answered {other:?}."),
+    };
+    let mut response = Response::new(body_of(recv));
+    *response.status_mut() = StatusCode::from_u16(status).context("Your gateway answered with no status.")?;
+    add_headers(response.headers_mut(), headers);
+    Ok(response)
 }
 
 /// When a limit error says its limit resets: Anthropic's reset, or after its `retry-after`.
@@ -436,18 +513,119 @@ fn limit_reset(headers: &[(String, String)], now: f64) -> Option<f64> {
     number("anthropic-ratelimit-unified-reset").or_else(|| number("retry-after").map(|seconds| now + seconds))
 }
 
+fn add_headers(to: &mut HeaderMap, headers: Vec<(String, String)>) {
+    for (name, value) in headers {
+        if NOT_PASSED.contains(&name.to_ascii_lowercase().as_str()) || name.eq_ignore_ascii_case("content-length") {
+            continue;
+        }
+        let (Ok(name), Ok(value)) = (HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(&value)) else {
+            continue;
+        };
+        to.append(name, value);
+    }
+}
+
+fn body_of(recv: RecvStream) -> Body {
+    let chunks = futures_lite::stream::unfold(Some(recv), |recv| async move {
+        let mut recv = recv?;
+        match recv.read_chunk(CHUNK).await {
+            Ok(Some(bytes)) => Some((Ok(bytes), Some(recv))),
+            Ok(None) => None,
+            Err(error) => Some((Err(std::io::Error::other(error)), None)),
+        }
+    });
+    Body::from_stream(chunks)
+}
+
+/// Opens the WebSocket at the gateway, and once it is open there, the agent's, passing each message
+/// on until either side closes.
+async fn bridge(
+    tunnel: &Tunnel,
+    thread: &str,
+    request: GatewayRequest,
+    upgrade: WebSocketUpgrade,
+) -> anyhow::Result<Response> {
+    let (send, mut recv) = tunnel.open(&request).await?;
+    let headers = match read_frame(&mut recv).await?.context("Your gateway hung up.")? {
+        GatewayReply::WebSocketOpen { headers, account } => {
+            tunnel.answered(thread, account);
+            headers
+        }
+        GatewayReply::Error { message } => return Ok(refused(StatusCode::BAD_GATEWAY, &message)),
+        other => bail!("Your gateway answered {other:?}."),
+    };
+    let mut response = upgrade.on_upgrade(move |socket| pass_messages(socket, send, recv));
+    add_headers(response.headers_mut(), headers);
+    Ok(response)
+}
+
+async fn pass_messages(mut socket: WebSocket, mut send: SendStream, mut recv: RecvStream) {
+    let (from_gateway, mut gateway_messages) = mpsc::channel(16);
+    let reading = tokio::spawn(async move {
+        while let Ok(Some(message)) = read_frame::<_, WsMessage>(&mut recv).await {
+            if from_gateway.send(message).await.is_err() {
+                return;
+            }
+        }
+    });
+    loop {
+        tokio::select! {
+            message = socket.recv() => {
+                let Some(Ok(message)) = message else { break };
+                let Some(message) = to_wire(message) else { continue };
+                let closing = matches!(message, WsMessage::Close { .. });
+                if write_frame(&mut send, &message).await.is_err() || closing {
+                    break;
+                }
+            }
+            message = gateway_messages.recv() => {
+                let Some(message) = message else {
+                    let _ = socket.send(WebSocketMessage::Close(None)).await;
+                    break;
+                };
+                let closing = matches!(message, WsMessage::Close { .. });
+                let Some(message) = from_wire(message) else { break };
+                if socket.send(message).await.is_err() || closing {
+                    break;
+                }
+            }
+        }
+    }
+    let _ = send.finish();
+    reading.abort();
+}
+
+fn to_wire(message: WebSocketMessage) -> Option<WsMessage> {
+    Some(match message {
+        WebSocketMessage::Text(text) => WsMessage::Text { text: text.to_string() },
+        WebSocketMessage::Binary(data) => WsMessage::Binary { data: BASE64.encode(data) },
+        WebSocketMessage::Close(frame) => {
+            let (code, reason) =
+                frame.map(|frame| (frame.code, frame.reason.to_string())).unwrap_or((1000, String::new()));
+            WsMessage::Close { code, reason }
+        }
+        WebSocketMessage::Ping(_) | WebSocketMessage::Pong(_) => return None,
+    })
+}
+
+fn from_wire(message: WsMessage) -> Option<WebSocketMessage> {
+    Some(match message {
+        WsMessage::Text { text } => WebSocketMessage::Text(text.into()),
+        WsMessage::Binary { data } => WebSocketMessage::Binary(BASE64.decode(data).ok()?.into()),
+        WsMessage::Close { code, reason } => WebSocketMessage::Close(Some(CloseFrame { code, reason: reason.into() })),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn request(target: &str, headers: &[(&str, &str)]) -> Request {
-        Request {
-            method: "POST".into(),
-            target: target.into(),
-            headers: headers.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect(),
-            keep_alive: true,
-            body: vec![],
+    fn parts(uri: &str, headers: &[(&str, &str)]) -> Parts {
+        let mut request = axum::http::Request::builder().uri(uri);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
         }
+        request.body(()).unwrap().into_parts().0
     }
 
     #[test]
@@ -455,7 +633,7 @@ mod tests {
         let tokens = Tokens::default();
         let token = tokens.mint("thread-1");
         let thread_of =
-            |headers: &[(&str, &str)]| thread_of(&tokens, "own-token", &request("/claude/v1/messages", headers));
+            |headers: &[(&str, &str)]| thread_of(&tokens, "own-token", &parts("/claude/v1/messages", headers).headers);
         let bearer = format!("Bearer {token}");
         assert_eq!(thread_of(&[("authorization", &bearer)]).as_deref(), Some("thread-1"));
         assert_eq!(thread_of(&[("x-api-key", &token)]).as_deref(), Some("thread-1"));
@@ -468,7 +646,7 @@ mod tests {
 
     #[test]
     fn a_path_says_its_agent_and_what_it_asks_for() {
-        let of = agent_and_path;
+        let of = |uri: &str| agent_and_path(&parts(uri, &[]));
         assert_eq!(of("/claude/v1/messages?beta=true"), Some((Agent::Claude, "/v1/messages?beta=true".into())));
         assert_eq!(of("/codex/responses"), Some((Agent::Codex, "/responses".into())));
         assert_eq!(of("/codex?x=1"), Some((Agent::Codex, "/?x=1".into())));
@@ -478,7 +656,7 @@ mod tests {
 
     #[test]
     fn an_mcp_servers_path_names_its_slug() {
-        let of = |target: &str| mcp_server_of(request(target, &[]).path());
+        let of = |uri: &str| mcp_server_of(&parts(uri, &[]));
         assert_eq!(of("/mcp/linear").as_deref(), Some("linear"));
         assert_eq!(of("/mcp/linear?x=1").as_deref(), Some("linear"));
         assert_eq!(of("/mcp/"), None);
@@ -489,7 +667,7 @@ mod tests {
 
     #[test]
     fn the_token_and_the_connections_own_headers_stay_on_the_server() {
-        let headers = request(
+        let headers = parts(
             "/claude/v1/messages",
             &[
                 ("authorization", "Bearer secret"),
@@ -502,10 +680,6 @@ mod tests {
         )
         .headers;
         let passed = passed(&headers);
-        assert_eq!(
-            passed_back(vec![("Content-Length".into(), "3".into()), ("x-a".into(), "1".into())]),
-            [("x-a".to_string(), "1".to_string())]
-        );
         assert_eq!(
             passed,
             [

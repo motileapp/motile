@@ -38,16 +38,9 @@ const RESTART_AFTER: Duration = Duration::from_millis(500);
 /// How often an installed update looks whether the agents have finished.
 const IDLE_CHECK: Duration = Duration::from_secs(2);
 const HANDS_OVER_AFTER: Duration = Duration::from_millis(100);
-/// How long an update that can't hand the server over yet waits before each next try. What stops
-/// a try is mostly a moment's work, as an alert on its way.
-const HANDS_OVER_AGAIN_AFTER: [Duration; 6] = [
-    Duration::from_secs(10),
-    Duration::from_secs(30),
-    Duration::from_secs(60),
-    Duration::from_secs(2 * 60),
-    Duration::from_secs(5 * 60),
-    Duration::from_secs(15 * 60),
-];
+/// How long an update that can't hand the server over yet waits before each next try.
+const HANDS_OVER_AGAIN_AFTER: [Duration; 3] =
+    [Duration::from_secs(60), Duration::from_secs(5 * 60), Duration::from_secs(15 * 60)];
 /// A long transcript is sent in pieces so the client can show the first ones while the rest travel.
 const ITEMS_PER_MESSAGE: usize = 200;
 /// What a request sent again is answered with when its reply isn't known: it is no longer kept, or

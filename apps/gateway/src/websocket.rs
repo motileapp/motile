@@ -13,18 +13,18 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::{SinkExt, StreamExt};
 use iroh::endpoint::{RecvStream, SendStream};
-use motile_protocol::frame::write_frame;
+use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::gateway_wire::{GatewayReply, LogEntry, WsMessage};
 use motile_protocol::now;
 use motile_protocol::wire::Agent;
 use serde_json::Value;
+use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::{self, Message};
 
 use crate::accounts::Account;
 use crate::gateway::{Asked, CODEX_CACHE, Gateway};
-use crate::kept::Socket;
 use crate::limits;
 use crate::router::ThreadKey;
 use crate::store::{Captured, Record};
@@ -36,7 +36,6 @@ use crate::usage::Spent;
 
 /// Closes Codex's socket so that it opens another, on the thread's new account.
 const MOVED: u16 = 1012;
-
 const ERROR_KEPT: usize = 4096;
 
 type Upstream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -45,8 +44,7 @@ pub async fn serve(
     gateway: Arc<Gateway>,
     incoming: Incoming,
     mut send: SendStream,
-    recv: RecvStream,
-    kept_as: Option<String>,
+    mut recv: RecvStream,
 ) -> anyhow::Result<()> {
     if incoming.agent != Agent::Codex {
         write_frame(&mut send, &GatewayReply::HttpHead { status: 426, headers: vec![], account: None }).await?;
@@ -56,43 +54,37 @@ pub async fn serve(
     let key = incoming.key();
     let Some((account, upstream)) = open(&gateway, &incoming, &key, &mut send).await? else { return Ok(()) };
 
-    let (socket, mut from_codex, owner) = Socket::new(kept_as.is_some());
-    if let Some(name) = &kept_as
-        && !gateway.kept.keep_socket(&incoming.server, name, socket.clone())
-    {
-        let message = "Your server sent two WebSockets of one name.".to_string();
-        write_frame(&mut send, &GatewayReply::Error { message }).await?;
-        let _ = send.finish();
-        return Ok(());
-    }
-    socket.start(send, recv, owner);
+    let (frames, mut from_codex) = mpsc::channel::<WsMessage>(16);
+    tokio::spawn(async move {
+        while let Ok(Some(message)) = read_frame::<_, WsMessage>(&mut recv).await {
+            if frames.send(message).await.is_err() {
+                break;
+            }
+        }
+    });
     let (mut to_openai, mut from_openai) = upstream.split();
     let mut turn: Option<Turn> = None;
     loop {
         tokio::select! {
-            biased;
-            () = socket.unwanted() => break,
             message = from_codex.recv() => {
                 let Some(message) = message else { break };
                 let message = match message {
                     WsMessage::Text { text } => {
                         let Some(text) = begin_turn(&gateway, &incoming, &key, &account, &text, &mut turn) else {
-                            socket.close(MOVED, "The thread moved to another account.");
+                            close(&mut send, MOVED, "The thread moved to another account.").await;
                             break;
                         };
                         Message::text(text)
                     }
                     WsMessage::Binary { data } => Message::binary(STANDARD.decode(data).unwrap_or_default()),
-                    WsMessage::Delivered { .. } => continue,
                     WsMessage::Close { code, reason } => {
-                        socket.close(code, &reason);
                         let frame = CloseFrame { code: code.into(), reason: reason.into() };
                         let _ = to_openai.send(Message::Close(Some(frame))).await;
                         break;
                     }
                 };
                 if to_openai.send(message).await.is_err() {
-                    socket.close(1011, "OpenAI closed the connection.");
+                    close(&mut send, 1011, "OpenAI closed the connection.").await;
                     break;
                 }
             }
@@ -100,11 +92,11 @@ pub async fn serve(
                 let message = match message {
                     Some(Ok(message)) => message,
                     Some(Err(error)) => {
-                        socket.close(1011, &format!("OpenAI's connection broke: {error}"));
+                        close(&mut send, 1011, &format!("OpenAI's connection broke: {error}")).await;
                         break;
                     }
                     None => {
-                        socket.close(1000, "");
+                        close(&mut send, 1000, "").await;
                         break;
                     }
                 };
@@ -112,25 +104,24 @@ pub async fn serve(
                     Message::Text(text) => match answer(&gateway, &key, &account, text.as_str(), &mut turn) {
                         Answer::Forward => WsMessage::Text { text: text.to_string() },
                         Answer::Move => {
-                            socket.close(MOVED, "The account reached its limit.");
+                            close(&mut send, MOVED, "The account reached its limit.").await;
                             break;
                         }
                     },
                     Message::Binary(data) => WsMessage::Binary { data: STANDARD.encode(data) },
                     Message::Close(frame) => {
                         let (code, reason) = frame.map(|frame| (frame.code.into(), frame.reason.to_string())).unwrap_or((1000, String::new()));
-                        socket.close(code, &reason);
+                        close(&mut send, code, &reason).await;
                         break;
                     }
                     _ => continue,
                 };
-                if !socket.send(forward) {
+                if write_frame(&mut send, &forward).await.is_err() {
                     break;
                 }
             }
         }
     }
-    socket.close(1011, "The gateway's WebSocket ended.");
     if let Some(turn) = turn.take() {
         turn.finish(&gateway, &key, &account, 0, "The connection closed before the response finished.");
     }
@@ -364,4 +355,9 @@ fn answer(gateway: &Gateway, key: &ThreadKey, account: &Account, text: &str, tur
     let finished = turn.take().expect("a turn is under way");
     finished.finish(gateway, key, account, status, if status == 200 { "" } else { text });
     Answer::Forward
+}
+
+async fn close(send: &mut SendStream, code: u16, reason: &str) {
+    let _ = write_frame(send, &WsMessage::Close { code, reason: reason.to_string() }).await;
+    let _ = send.finish();
 }

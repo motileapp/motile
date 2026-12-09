@@ -292,36 +292,3 @@ async fn a_second_server_on_the_same_data_refuses_to_start() {
     let said = String::from_utf8_lossy(&second.stderr);
     assert!(said.contains("Another Motile server already runs"), "{said}");
 }
-
-#[tokio::test]
-async fn an_update_goes_on_with_the_computer_use_driver_that_runs() {
-    let running = Running::start(&[]).await;
-    let connection = running.connect().await;
-    let enabled = connection.request(&Request::SetComputerUse { enabled: true }).await.unwrap();
-    assert_eq!(enabled, Message::Ok);
-    let pid_file = running.data.join("computer-use/driver.pid");
-    let started = Instant::now();
-    let driver = loop {
-        let pid = std::fs::read_to_string(&pid_file).ok().and_then(|kept| kept.lines().next()?.parse::<i32>().ok());
-        match pid {
-            Some(pid) => break pid,
-            None if started.elapsed() > TIMEOUT => panic!("the driver didn't start: {}", running.server.log()),
-            None => tokio::time::sleep(Duration::from_millis(100)).await,
-        }
-    };
-    let thread_id = running.start_turn(&connection).await;
-
-    running.update(&connection).await;
-
-    let connection = running.connect().await;
-    assert!(running.server.log().contains("taking over from the previous program"), "{}", running.server.log());
-    running.turn_ran_through(&connection, &thread_id).await;
-    let kept = std::fs::read_to_string(&pid_file).unwrap();
-    assert_eq!(
-        kept.lines().next(),
-        Some(driver.to_string().as_str()),
-        "the same driver runs: {}",
-        running.server.log()
-    );
-    assert_eq!(unsafe { libc::kill(driver, 0) }, 0, "the driver still runs");
-}

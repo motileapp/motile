@@ -107,8 +107,6 @@ the address that port is forwarded from, so devices reach it directly.
 - `serve.rs`, `access.rs`: the iroh endpoint, for the account's servers and clients only.
 - `router.rs`: which account a thread's requests go to.
 - `upstream.rs`, `websocket.rs`: the HTTP requests and Codex's WebSockets.
-- `kept.rs`: the answers and WebSockets a server updating in place carries, kept going until its
-  new program takes them up where they stopped.
 - `oauth.rs`, `seal.rs`: the accounts' sign-ins and their sealed tokens.
 - `limits.rs`, `usage.rs`, `pricing.rs`: the accounts' limits, usage and cost.
 - `mcp/`: the account's MCP servers: passing calls through, permissions, sign-in.
@@ -183,10 +181,9 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   keychain asking for a password, read from its windows, and the threads whose commands they hold
   up, which show them and whose agents are told.
 - `cutover.rs`, `cutover/`: updating in place. The new program is `exec`ed in this process and
-  takes over the agents with their pipes, the terminals, the computer use driver and the loopback
-  listeners' connections (`http.rs`, `gateway/listener.rs`), with the gateway's answers and Codex's
-  WebSockets stopped midway and taken up where they stopped (`gateway/connection.rs`), from a
-  handoff the old one wrote once it froze (`freeze.rs`, `hub/carry.rs`, `hub/driver.rs`). A takeover that fails before it commits the migrations goes back to the old
+  takes over the agents with their pipes, the terminals and the loopback listeners' connections
+  (`http.rs`), from a handoff the old one wrote once it froze (`freeze.rs`, `hub/carry.rs`,
+  `hub/driver.rs`). A takeover that fails before it commits the migrations goes back to the old
   program. A new program that can't take over, as before this, is started once the agents end.
 - `spawn.rs`: every process the server starts goes through it, so that an update in place can stop
   them starting while it hands its files over. Clippy refuses `Command::spawn` and the like.
