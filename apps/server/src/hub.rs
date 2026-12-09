@@ -2973,23 +2973,30 @@ impl Hub {
         Ok(if cleaned.is_empty() { text.to_string() } else { cleaned })
     }
 
-    /// The branches of the project's repository. The project is announced again too, since the
-    /// branch may have been switched in a terminal.
-    pub async fn branches(&self, project_id: &str) -> anyhow::Result<Message> {
+    /// The branches of the project's repository. The project is announced again when its branch
+    /// was switched elsewhere, as in a terminal.
+    pub async fn branches(self: &Arc<Self>, project_id: &str) -> anyhow::Result<Message> {
         let path = self.project_path(project_id).await?;
         let branches = git::branches(&path, &self.environment).await?;
-        self.announce_projects(&self.projects.lock().await);
+        let hub = self.clone();
+        tokio::spawn(async move { hub.read_git_now(&path).await });
         Ok(Message::Branches { branches })
     }
 
-    /// What a new worktree on a branch made from `base` would start at.
+    /// What a new worktree on a branch made from `base` would start at. With `fetch` the remote
+    /// is asked first, unless it was asked lately.
     pub async fn worktree_start(&self, project_id: &str, base: &str, fetch: bool) -> anyhow::Result<Message> {
         let path = self.project_path(project_id).await?;
-        let start = git::start(&path, &self.environment, base, fetch).await;
-        if fetch {
-            self.pull_default_branch(project_id).await;
+        let mut problem = None;
+        if fetch && git::in_repository(&path) {
+            let fetched;
+            (problem, fetched) = git::fetch_unless_fresh(&path, &self.environment).await;
+            if fetched {
+                self.pull_default_branch(project_id).await;
+            }
         }
-        Ok(Message::WorktreeStart { start: start.name().to_string(), problem: start.problem })
+        let start = git::start(&path, &self.environment, base, false).await;
+        Ok(Message::WorktreeStart { start: start.name().to_string(), problem })
     }
 
     /// The skills each account's agent can run in the project.
@@ -3155,6 +3162,35 @@ impl Hub {
             bail!("An agent is still working. Switch branches when it has finished.");
         }
         Ok(())
+    }
+
+    /// What a client shows of git where it looks, read at once. The fetch it asks for, unless one
+    /// ran lately, and the pull request run behind the answer, and every client is told what they
+    /// changed.
+    pub async fn git_status_shown(
+        self: &Arc<Self>,
+        project_id: &str,
+        thread_id: Option<&str>,
+        fetch: bool,
+    ) -> anyhow::Result<Message> {
+        let path = self.git_folder(project_id, thread_id).await?;
+        let fetch = fetch && git::in_repository(&path);
+        let problem = match fetch {
+            true => git::fresh_fetch_problem(&path, &self.environment).await,
+            false => None,
+        };
+        let (status, files, look_up) = self.read_git_now(&path).await;
+        if !fetch && !look_up {
+            return Ok(Message::GitStatus { status, files, problem });
+        }
+        let (hub, project_id) = (self.clone(), project_id.to_string());
+        tokio::spawn(async move {
+            if fetch && git::fetch_unless_fresh(&path, &hub.environment).await.1 {
+                hub.pull_default_branch(&project_id).await;
+            }
+            hub.read_git(&path, fetch).await;
+        });
+        Ok(Message::GitStatus { status, files, problem })
     }
 
     /// What git says now about the project's folder, or about the thread's worktree, which every
@@ -3755,6 +3791,38 @@ impl Hub {
         (Some(status), files)
     }
 
+    /// What git says now of the folder, which every client is told when it changed, with the pull
+    /// request last looked up for its branch while that is still open or nothing was committed
+    /// since. Says too whether the pull request is due to be looked up again; until then, the
+    /// threads don't follow it.
+    async fn read_git_now(&self, path: &str) -> (Option<GitStatus>, Vec<ChangedFile>, bool) {
+        let Some((mut status, files, head)) = git::status(path, &self.environment).await else {
+            if self.lock_git().remove(path).is_some() {
+                self.announce_projects(&self.projects.lock().await);
+            }
+            return (None, Vec::new(), false);
+        };
+        let (before, look_up) = {
+            let mut git = self.lock_git();
+            let read = git.get(path).filter(|read| read.status.branch == status.branch);
+            status.pull_request = read
+                .and_then(|read| read.status.pull_request.clone().filter(|found| read.head == head || found.is_open()));
+            let look_up =
+                read.is_none_or(|read| read.head != head || read.pull_request_read.elapsed() >= PULL_REQUEST_FRESH);
+            let (looked_up_at, pull_request_read) =
+                read.map_or((String::new(), Instant::now()), |read| (read.head.clone(), read.pull_request_read));
+            let read = GitRead { status: status.clone(), head: looked_up_at, pull_request_read };
+            (git.insert(path.to_string(), read), look_up)
+        };
+        if let Some(found) = status.pull_request.as_ref().filter(|_| !look_up) {
+            self.follow_pull_request_of(path, found).await;
+        }
+        if before.map(|before| before.status).as_ref() != Some(&status) {
+            self.announce_projects(&self.projects.lock().await);
+        }
+        (Some(status), files, look_up)
+    }
+
     fn lock_git(&self) -> std::sync::MutexGuard<'_, HashMap<String, GitRead>> {
         self.git.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -4226,8 +4294,7 @@ impl Hub {
             let mut list: Vec<Worktree> = own
                 .map(|own| Worktree {
                     path: own.path.clone(),
-                    // The branch it gets is known before the worktree is there.
-                    branch: git::current_branch(&own.path).or_else(|| Some(own.branch.clone())),
+                    branch: status(&own.path).and_then(|git| git.branch).or_else(|| Some(own.branch.clone())),
                     git: status(&own.path),
                 })
                 .collect();

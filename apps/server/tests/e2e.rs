@@ -3518,7 +3518,16 @@ async fn changes_are_committed_pushed_and_opened_as_a_pull_request() {
     git(&other, &["commit", "-q", "-am", "Say hi"]);
     git(&other, &["push", "-q"]);
     assert_eq!(git_status(&connection, &project.id, false).await.0.behind, 0);
-    assert_eq!(git_status(&connection, &project.id, true).await.0.behind, 1);
+    // The fetch runs behind the answer.
+    let mut behind = 0;
+    for _ in 0..100 {
+        behind = git_status(&connection, &project.id, true).await.0.behind;
+        if behind == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(behind, 1);
     let (stages, end) = git_run(&connection, &project.id, run(GitAction::Pull)).await;
     assert_eq!((stages, done(end).0.as_str()), (vec![Pull], "Pulled"));
     assert_eq!(std::fs::read_to_string(repository.join("greet.py")).unwrap(), "print('hi')\n");
@@ -3562,8 +3571,17 @@ async fn changes_are_committed_pushed_and_opened_as_a_pull_request() {
     // A merged pull request stays the branch's until the branch has a commit it doesn't.
     let head = git_says(&repository, &["rev-parse", "HEAD"]);
     change_pull_request(&bin, json!({"state": "MERGED", "headOid": head}));
-    let (status, _) = git_status(&connection, &project.id, true).await;
-    assert_eq!(status.pull_request.map(|merged| (merged.number, merged.merged)), Some((7, true)));
+    // The pull request is looked up again behind the answer.
+    let mut merged = None;
+    for _ in 0..100 {
+        let (status, _) = git_status(&connection, &project.id, true).await;
+        merged = status.pull_request.map(|merged| (merged.number, merged.merged));
+        if merged == Some((7, true)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(merged, Some((7, true)));
     std::fs::write(repository.join("notes.txt"), "now\n").unwrap();
     git(&repository, &["commit", "-q", "-am", "Note it now"]);
     assert_eq!(git_status(&connection, &project.id, false).await.0.pull_request, None);
@@ -3601,8 +3619,15 @@ async fn changes_are_committed_pushed_and_opened_as_a_pull_request() {
         .output()
         .unwrap();
     assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
-    let (status, _) = git_status(&connection, &project.id, false).await;
-    assert_eq!(status.pull_request.as_ref().map(|found| found.number), Some(8));
+    let mut number = None;
+    for _ in 0..100 {
+        number = git_status(&connection, &project.id, false).await.0.pull_request.map(|found| found.number);
+        if number == Some(8) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(number, Some(8));
     assert_eq!(thread_now(&connection, &thread_id).await.pull_request.map(|found| found.number), Some(7));
     let undone = ThreadChange { archived: Some(false), ..Default::default() };
     assert_eq!(update(&connection, &thread_id, undone).await, Message::Ok);
@@ -4155,7 +4180,8 @@ fn git_says(folder: &Path, arguments: &[&str]) -> String {
 
 #[tokio::test]
 async fn the_default_branch_is_pulled_unless_turned_off_and_only_when_nothing_of_its_own_is_there() {
-    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let harness =
+        Harness::start_with("fixtures/read-and-bash.jsonl", "0", &[("MOTILE_FETCH_FRESH_SECONDS", "0")]).await;
     let connection = harness.connect().await;
     let (project, _) = project_with_a_branch(&harness, &connection).await;
     let root = harness.dir.path();
@@ -4170,9 +4196,10 @@ async fn the_default_branch_is_pulled_unless_turned_off_and_only_when_nothing_of
         git(&other, &["push", "-q"]);
     };
     let head = || git_says(&repository, &["log", "-1", "--format=%s"]);
+    // Where a new worktree starts is said once the remote was fetched and the default branch pulled.
     let fetch = async || {
-        let status = Request::GitStatus { project_id: project.id.clone(), thread_id: None, fetch: true };
-        assert!(matches!(connection.request(&status).await.unwrap(), Message::GitStatus { problem: None, .. }));
+        let request = Request::WorktreeStart { project_id: project.id.clone(), base: "main".to_string(), fetch: true };
+        assert!(matches!(connection.request(&request).await.unwrap(), Message::WorktreeStart { problem: None, .. }));
         head()
     };
 
@@ -4216,7 +4243,8 @@ async fn the_default_branch_is_pulled_unless_turned_off_and_only_when_nothing_of
 
 #[tokio::test]
 async fn where_a_new_worktree_starts_is_said_and_so_is_a_remote_that_cannot_be_fetched_from() {
-    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let harness =
+        Harness::start_with("fixtures/read-and-bash.jsonl", "0", &[("MOTILE_FETCH_FRESH_SECONDS", "2")]).await;
     let connection = harness.connect().await;
     let (project, _) = project_with_a_branch(&harness, &connection).await;
     let root = harness.dir.path();
@@ -4227,6 +4255,17 @@ async fn where_a_new_worktree_starts_is_said_and_so_is_a_remote_that_cannot_be_f
             panic!("expected where the worktree starts")
         };
         (start, problem)
+    };
+    // A fetch that ended lately stands for the ones asked for after it.
+    let fetched = async |done: fn(&str, &Option<String>) -> bool| {
+        for _ in 0..100 {
+            let said = start(true).await;
+            if done(&said.0, &said.1) {
+                return said;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        start(true).await
     };
     assert_eq!(start(true).await, ("main".to_string(), None));
     let status = Request::GitStatus { project_id: project.id.clone(), thread_id: None, fetch: true };
@@ -4239,7 +4278,7 @@ async fn where_a_new_worktree_starts_is_said_and_so_is_a_remote_that_cannot_be_f
     git(&root.join("other"), &["commit", "-q", "-am", "Say hi"]);
     git(&root.join("other"), &["push", "-q"]);
     assert_eq!(start(false).await, ("main".to_string(), None));
-    assert_eq!(start(true).await, ("origin/main".to_string(), None));
+    assert_eq!(fetched(|start, _| start == "origin/main").await, ("origin/main".to_string(), None));
     let update = Request::UpdateBase { project_id: project.id.clone(), base: "main".to_string() };
     let Message::WorktreeStart { start: updated, .. } = connection.request(&update).await.unwrap() else {
         panic!("expected where the worktree starts")
@@ -4251,13 +4290,21 @@ async fn where_a_new_worktree_starts_is_said_and_so_is_a_remote_that_cannot_be_f
     // A remote that is gone is said, and the thread shows it before it starts from what was
     // fetched last.
     std::fs::rename(root.join("origin.git"), root.join("gone.git")).unwrap();
-    let (said, problem) = start(true).await;
+    let (said, problem) = fetched(|_, problem| problem.is_some()).await;
     assert_eq!(said, "main");
     assert!(problem.is_some_and(|problem| problem.contains("origin.git")));
     let status = Request::GitStatus { project_id: project.id.clone(), thread_id: None, fetch: true };
-    let Message::GitStatus { problem, .. } = connection.request(&status).await.unwrap() else {
-        panic!("expected the status")
-    };
+    let mut problem = None;
+    for _ in 0..100 {
+        let Message::GitStatus { problem: said, .. } = connection.request(&status).await.unwrap() else {
+            panic!("expected the status")
+        };
+        problem = said;
+        if problem.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     assert!(problem.is_some_and(|problem| problem.contains("origin.git")));
     let new_thread = NewThread {
         id: None,

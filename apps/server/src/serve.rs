@@ -345,7 +345,7 @@ impl Server {
             Request::Skills { project_id } => hub.skills(&project_id).await,
             Request::GitStatus { project_id, thread_id, fetch } => {
                 hub.refresh_icon_soon(&project_id);
-                hub.git_status(&project_id, thread_id.as_deref(), fetch).await
+                hub.git_status_shown(&project_id, thread_id.as_deref(), fetch).await
             }
             Request::Diff { project_id, thread_id, scope } => hub.diff(&project_id, thread_id.as_deref(), scope).await,
             Request::PullRequest { project_id, thread_id, number } => {
