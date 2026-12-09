@@ -521,7 +521,7 @@ struct DictationWave: View {
     static let bar = scaled(3)
     static let dot = scaled(2)
     /// How far the bars stay from the row's top and bottom, more on the Mac, whose row is shorter.
-    static let inset: CGFloat = Platform.name == "macos" ? 8 : scaled(4)
+    static let inset: CGFloat = Platform.name == "macos" ? 6 : scaled(4)
     /// How often a level comes while it records.
     static let interval: TimeInterval = 0.06
     /// The bars shrink to dots over this many places at the left end, and the dots to nothing in the last.

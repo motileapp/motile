@@ -6,6 +6,42 @@ import CoreAudio
 import IOKit
 #endif
 
+/// How tall the wave draws each stretch, by the voice it hears rather than the microphone's own
+/// level: as loud as the loudest of the last few seconds is a full bar, and the room is a dot. The
+/// GPUI app's `WaveScale` and the Android app's are the same.
+struct WaveScale {
+    /// The room's level in decibels, which follows quieter stretches quickly and slightly louder ones slowly.
+    private(set) var floor: Float = -50
+    /// The loudest lately in decibels, which falls back by `fall` each level.
+    private(set) var peak: Float = -30
+
+    static let lowestFloor: Float = -55
+    static let highestFloor: Float = -43
+    /// Up to this far above the room's level is still the room.
+    static let gate: Float = 6
+    /// A full bar is at least this far above the gate, so the room's noise never fills the wave.
+    static let span: Float = 12
+    /// 2.7 dB a second.
+    static let fall: Float = 0.16
+    /// How much of the way the room's level goes each level, to a quieter stretch and to one within the gate.
+    static let floorFalls: Float = 0.28
+    static let floorRises: Float = 0.027
+
+    /// Takes the next stretch, whose loudest is `rms`, and answers with its height from 0 to 1.
+    mutating func level(_ rms: Float) -> Float {
+        let decibels = 20 * log10(max(rms, 1e-6))
+        if decibels < floor {
+            floor += (decibels - floor) * Self.floorFalls
+        } else if decibels < floor + Self.gate {
+            floor += (decibels - floor) * Self.floorRises
+        }
+        floor = min(Self.highestFloor, max(Self.lowestFloor, floor))
+        let gate = floor + Self.gate
+        peak = max(decibels, peak - Self.fall, gate + Self.span)
+        return min(1, max(0, (decibels - gate) / (peak - gate)))
+    }
+}
+
 /// Records the microphone as the recognizers hear it: one channel of floats at 16 kHz, with how
 /// loud it was every 60 milliseconds or so. The first connected microphone of the kinds the user
 /// ranked is used. In the dev apps `MOTILE_DICTATION_INPUT` names an audio file that stands in for
@@ -34,6 +70,7 @@ final class DictationRecorder {
     private var loudest: Float = 0
     private var counted = 0
     private var spoken = 0
+    private var scale = WaveScale()
     /// Where each new stretch goes once a recognizer takes it, on the audio's thread.
     private var feeding: (([Float]) -> Void)?
 
@@ -49,6 +86,7 @@ final class DictationRecorder {
             loudest = 0
             counted = 0
             spoken = 0
+            scale = WaveScale()
             feeding = nil
             generation += 1
             return generation
@@ -253,22 +291,12 @@ final class DictationRecorder {
             loudest = max(loudest, power.squareRoot())
             counted += chunk.count
             guard counted >= 960 else { return nil }
-            let shown = Self.level(loudest)
+            let shown = scale.level(loudest)
             loudest = 0
             counted = 0
             return shown
         }
     }
-
-    /// How tall the wave draws a stretch whose loudest is `rms`: by its decibels, from the room's
-    /// hum at nothing to a raised voice at full.
-    static func level(_ rms: Float) -> Float {
-        let decibels = 20 * log10(max(rms, 1e-6))
-        return min(1, max(0, (decibels - silence) / (raised - silence)))
-    }
-
-    private static let silence: Float = -50
-    private static let raised: Float = -18
 
     /// Hands over the file's samples as fast as they would be spoken, as the microphone would.
     private func play(_ file: URL, generation mine: Int, level: @escaping (Float) -> Void) throws {

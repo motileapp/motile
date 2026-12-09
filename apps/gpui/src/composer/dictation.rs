@@ -25,8 +25,8 @@ const OFFER_WIDTH: f32 = 290.;
 const WAVE_PITCH: f32 = 6.;
 const WAVE_BAR: f32 = 3.;
 const WAVE_DOT: f32 = 2.;
-/// The room the tallest bar leaves above and below it.
-const WAVE_ROOM: f32 = 16.;
+/// The room the tallest bar leaves above and below it, together.
+const WAVE_ROOM: f32 = 12.;
 /// Over how many bars at the left edge they shrink to dots.
 const WAVE_SHRINK: f32 = 3.;
 /// The room between the cross's light and the wave, beside the cross's own margin.

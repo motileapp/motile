@@ -31,6 +31,7 @@ struct Heard {
     levels: VecDeque<f32>,
     loudest: f32,
     counted: usize,
+    scale: WaveScale,
 }
 
 impl Heard {
@@ -48,19 +49,55 @@ impl Heard {
         if self.levels.len() >= LEVEL_COUNT {
             self.levels.pop_front();
         }
-        self.levels.push_back(level(self.loudest));
+        let shown = self.scale.level(self.loudest);
+        self.levels.push_back(shown);
         self.loudest = 0.;
         self.counted = 0;
     }
 }
 
-/// How tall the wave draws a stretch whose loudest is `rms`: by its decibels, from the room's hum
-/// at nothing to a raised voice at full.
-fn level(rms: f32) -> f32 {
-    const SILENCE: f32 = -50.;
-    const RAISED: f32 = -18.;
-    let decibels = 20. * rms.max(1e-6).log10();
-    ((decibels - SILENCE) / (RAISED - SILENCE)).clamp(0., 1.)
+/// How tall the wave draws each stretch, by the voice it hears rather than the microphone's own
+/// level: as loud as the loudest of the last few seconds is a full bar, and the room is a dot.
+/// `WaveScale` in `DictationRecorder.swift` is the same on the Mac.
+struct WaveScale {
+    /// The room's level in decibels, which follows quieter stretches quickly and slightly louder ones slowly.
+    floor: f32,
+    /// The loudest lately in decibels, which falls back by `FALL` each level.
+    peak: f32,
+}
+
+impl Default for WaveScale {
+    fn default() -> Self {
+        Self { floor: -50., peak: -30. }
+    }
+}
+
+impl WaveScale {
+    const LOWEST_FLOOR: f32 = -55.;
+    const HIGHEST_FLOOR: f32 = -43.;
+    /// Up to this far above the room's level is still the room.
+    const GATE: f32 = 6.;
+    /// A full bar is at least this far above the gate, so the room's noise never fills the wave.
+    const SPAN: f32 = 12.;
+    /// 2.7 dB a second.
+    const FALL: f32 = 0.16;
+    /// How much of the way the room's level goes each level, to a quieter stretch and to one within the gate.
+    const FLOOR_FALLS: f32 = 0.28;
+    const FLOOR_RISES: f32 = 0.027;
+
+    /// Takes the next stretch, whose loudest is `rms`, and answers with its height from 0 to 1.
+    fn level(&mut self, rms: f32) -> f32 {
+        let decibels = 20. * rms.max(1e-6).log10();
+        if decibels < self.floor {
+            self.floor += (decibels - self.floor) * Self::FLOOR_FALLS;
+        } else if decibels < self.floor + Self::GATE {
+            self.floor += (decibels - self.floor) * Self::FLOOR_RISES;
+        }
+        self.floor = self.floor.clamp(Self::LOWEST_FLOOR, Self::HIGHEST_FLOOR);
+        let gate = self.floor + Self::GATE;
+        self.peak = decibels.max(self.peak - Self::FALL).max(gate + Self::SPAN);
+        ((decibels - gate) / (self.peak - gate)).clamp(0., 1.)
+    }
 }
 
 /// Takes the samples of one channel from one rate to another, a callback's worth at a time,
@@ -362,6 +399,35 @@ mod tests {
         }
         assert_eq!(heard.levels.len(), LEVEL_COUNT);
         assert_eq!(heard.levels.back(), Some(&0.));
+    }
+
+    fn heights(scale: &mut WaveScale, decibels: &[f32]) -> Vec<f32> {
+        let mut last = Vec::new();
+        for _ in 0..60 {
+            last = decibels.iter().map(|db| scale.level(10f32.powf(db / 20.))).collect();
+        }
+        last
+    }
+
+    #[test]
+    fn a_quiet_microphones_voice_fills_the_wave() {
+        let heard = heights(&mut WaveScale::default(), &[-60., -60., -36., -38.]);
+        assert_eq!(heard[0], 0.);
+        assert!((heard[2] - 1.).abs() < 0.05, "{heard:?}");
+        assert!(heard[3] > 0.8, "{heard:?}");
+    }
+
+    #[test]
+    fn a_loud_microphone_keeps_its_quieter_words_shorter() {
+        let heard = heights(&mut WaveScale::default(), &[-50., -20., -30.]);
+        assert!((heard[1] - 1.).abs() < 0.05, "{heard:?}");
+        assert!(heard[2] < 0.7, "{heard:?}");
+    }
+
+    #[test]
+    fn the_room_stays_quiet() {
+        let heard = heights(&mut WaveScale::default(), &[-50., -47., -49., -46.]);
+        assert!(heard.iter().all(|height| *height <= 0.02), "{heard:?}");
     }
 
     #[test]

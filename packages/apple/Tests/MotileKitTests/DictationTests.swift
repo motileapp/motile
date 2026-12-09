@@ -132,3 +132,35 @@ final class DictationWaveTests: XCTestCase {
         XCTAssertEqual(quiet.1, DictationWave.dot)
     }
 }
+
+/// The wave's height follows the voice, whatever the microphone's own level.
+final class WaveScaleTests: XCTestCase {
+    private func heights(_ decibels: [Float], repeated times: Int, in scale: inout WaveScale) -> [Float] {
+        var last: [Float] = []
+        for _ in 0..<times {
+            last = decibels.map { scale.level(pow(10, $0 / 20)) }
+        }
+        return last
+    }
+
+    func testAQuietMicrophonesVoiceFillsTheWave() {
+        var scale = WaveScale()
+        let heard = heights([-60, -60, -36, -38], repeated: 60, in: &scale)
+        XCTAssertEqual(heard[0], 0)
+        XCTAssertEqual(heard[2], 1, accuracy: 0.05)
+        XCTAssertGreaterThan(heard[3], 0.8)
+    }
+
+    func testALoudMicrophoneKeepsItsQuieterWordsShorter() {
+        var scale = WaveScale()
+        let heard = heights([-50, -20, -30], repeated: 60, in: &scale)
+        XCTAssertEqual(heard[1], 1, accuracy: 0.05)
+        XCTAssertLessThan(heard[2], 0.7)
+    }
+
+    func testTheRoomStaysQuiet() {
+        var scale = WaveScale()
+        let heard = heights([-50, -47, -49, -46], repeated: 60, in: &scale)
+        XCTAssertTrue(heard.allSatisfy { $0 <= DictationWave.quiet }, "\(heard)")
+    }
+}

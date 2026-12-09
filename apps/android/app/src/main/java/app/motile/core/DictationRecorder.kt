@@ -25,6 +25,7 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -65,11 +66,12 @@ class DictationRecorder {
                 return@thread
             }
             val chunk = ShortArray(CHUNK)
+            val scale = WaveScale()
             try {
                 while (session == mine && read(chunk)) {
                     if (session != mine) break
                     take(chunk.copyOf())
-                    val shown = loudness(chunk)
+                    val shown = scale.level(loudness(chunk))
                     main.post { if (session == mine) level(shown) }
                 }
             } finally {
@@ -123,16 +125,12 @@ class DictationRecorder {
         /** 60 milliseconds, a stretch of the wave. */
         const val CHUNK = 960
 
-        /** How loud a stretch was, from 0 to 1, as the wave draws it: by its decibels, from the room's hum to a raised voice. */
+        /** How loud a stretch was: the root of its mean square, from 0 to 1. */
         fun loudness(chunk: ShortArray): Float {
             if (chunk.isEmpty()) return 0f
             val power = chunk.fold(0.0) { sum, sample -> val value = sample / 32768.0; sum + value * value } / chunk.size
-            val decibels = 10 * log10(max(power, 1e-12)).toFloat()
-            return ((decibels - SILENCE) / (RAISED - SILENCE)).coerceIn(0f, 1f)
+            return sqrt(power).toFloat()
         }
-
-        private const val SILENCE = -50f
-        private const val RAISED = -18f
 
         fun sample(value: Float): Short = (value.coerceIn(-1f, 1f) * Short.MAX_VALUE).roundToInt().toShort()
 
@@ -253,5 +251,47 @@ class MicrophoneTest {
 
     companion object {
         const val LENGTH = 10_000L
+    }
+}
+
+/**
+ * How tall the wave draws each stretch, by the voice it hears rather than the microphone's own level: as loud as the
+ * loudest of the last few seconds is a full bar, and the room is a dot. `WaveScale` in the Apple kit's
+ * `DictationRecorder.swift` is the same on iOS.
+ */
+class WaveScale {
+    /** The room's level in decibels, which follows quieter stretches quickly and slightly louder ones slowly. */
+    var floor = -50f
+        private set
+    /** The loudest lately in decibels, which falls back by [FALL] each level. */
+    var peak = -30f
+        private set
+
+    /** Takes the next stretch, as loud as `rms`, and answers with its height from 0 to 1. */
+    fun level(rms: Float): Float {
+        val decibels = 20 * log10(max(rms, 1e-6f))
+        if (decibels < floor) {
+            floor += (decibels - floor) * FLOOR_FALLS
+        } else if (decibels < floor + GATE) {
+            floor += (decibels - floor) * FLOOR_RISES
+        }
+        floor = floor.coerceIn(LOWEST_FLOOR, HIGHEST_FLOOR)
+        val gate = floor + GATE
+        peak = maxOf(decibels, peak - FALL, gate + SPAN)
+        return ((decibels - gate) / (peak - gate)).coerceIn(0f, 1f)
+    }
+
+    private companion object {
+        const val LOWEST_FLOOR = -55f
+        const val HIGHEST_FLOOR = -43f
+        /** Up to this far above the room's level is still the room. */
+        const val GATE = 6f
+        /** A full bar is at least this far above the gate, so the room's noise never fills the wave. */
+        const val SPAN = 12f
+        /** 2.7 dB a second. */
+        const val FALL = 0.16f
+        /** How much of the way the room's level goes each level, to a quieter stretch and to one within the gate. */
+        const val FLOOR_FALLS = 0.28f
+        const val FLOOR_RISES = 0.027f
     }
 }

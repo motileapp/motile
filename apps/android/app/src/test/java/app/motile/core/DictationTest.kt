@@ -9,6 +9,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.pow
 
 class DictationTest {
     @Test
@@ -169,7 +170,34 @@ class DictationTest {
         assertEquals(listOf<Byte>(0x01, 0x02, -1, -1), DictationRecorder.bytes(shortArrayOf(0x0201, -1)).toList())
         assertEquals(Short.MAX_VALUE, DictationRecorder.sample(2f))
         assertEquals(0f, DictationRecorder.loudness(ShortArray(960)), 0f)
-        assertEquals(1f, DictationRecorder.loudness(ShortArray(960) { Short.MAX_VALUE }), 0f)
+        assertEquals(1f, DictationRecorder.loudness(ShortArray(960) { Short.MAX_VALUE }), 0.001f)
+    }
+
+    private fun WaveScale.heights(vararg decibels: Float): List<Float> {
+        var last = emptyList<Float>()
+        repeat(60) { last = decibels.map { level(10f.pow(it / 20)) } }
+        return last
+    }
+
+    @Test
+    fun aQuietMicrophonesVoiceFillsTheWave() {
+        val heard = WaveScale().heights(-60f, -60f, -36f, -38f)
+        assertEquals(0f, heard[0], 0f)
+        assertEquals(1f, heard[2], 0.05f)
+        assertTrue(heard[3] > 0.8f)
+    }
+
+    @Test
+    fun aLoudMicrophoneKeepsItsQuieterWordsShorter() {
+        val heard = WaveScale().heights(-50f, -20f, -30f)
+        assertEquals(1f, heard[1], 0.05f)
+        assertTrue(heard[2] < 0.7f)
+    }
+
+    @Test
+    fun theRoomStaysQuiet() {
+        val heard = WaveScale().heights(-50f, -47f, -49f, -46f)
+        assertTrue(heard.toString(), heard.all { it <= WaveLevels.QUIET })
     }
 
     @Test

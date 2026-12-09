@@ -420,7 +420,7 @@ fun DictationBar() {
             Text(text, Modifier.padding(start = 6.dp), size = TextSize.Xs, color = Theme.colors.mutedForeground, maxLines = 1)
         }
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            DictationWave(dictation.levels, Modifier.fillMaxSize().alpha(waved).padding(vertical = 4.dp))
+            DictationWave(dictation.levels, Modifier.fillMaxSize().alpha(waved).padding(vertical = scaled(4f).dp))
             WorkUnderWay(working, cleaning = phase == DictationModel.Phase.Cleaning) { dictation.skipCleanup() }
         }
         Box(Modifier.alpha(dimmed)) { Elapsed(dictation.startedAt, running = recording) }
