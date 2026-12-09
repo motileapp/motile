@@ -150,10 +150,9 @@ pub const SOCKET_RADIUS: f64 = 3.0;
 pub const LANE: f64 = 4.5;
 /// The bends of a two-way pair's middle, so that its inner lane still bends round.
 const PAIR_BEND: f64 = 10.0;
-/// The handle a line is drawn from: its radius and how far out from its card's side, in view
-/// points.
-/// The radius of the socket a line is drawn from, in view points.
-pub const HANDLE_RADIUS: f64 = 5.0;
+/// The radius of the socket a line is drawn from, in view points at 100%, and how much it grows filled.
+pub const HANDLE_RADIUS: f64 = 6.0;
+pub const HANDLE_GROW: f64 = 0.2;
 /// How near a handle or a socket the pointer takes it, in view points: a 44 point target on touch.
 const HANDLE_REACH: f64 = 18.0;
 const HANDLE_REACH_TOUCH: f64 = 22.0;
@@ -208,6 +207,8 @@ pub struct Card {
     pub lift: Spring,
     /// Ringed as a line snaps to it, 0 to 1.
     pub ring: Spring,
+    /// Its socket filled under the pointer, 0 to 1.
+    pub socket: Spring,
 }
 
 impl Card {
@@ -627,6 +628,7 @@ impl Canvas {
                         at: Spring2::new(at.unwrap_or_default(), spring::PLACE),
                         lift: Spring::new(0.0, spring::LIGHT),
                         ring: Spring::new(0.0, spring::LIGHT),
+                        socket: Spring::new(0.0, spring::LIGHT),
                     }
                 }
             };
@@ -1305,6 +1307,7 @@ impl Canvas {
                 card.at.step(seconds);
                 card.lift.step(seconds);
                 card.ring.step(seconds);
+                card.socket.step(seconds);
             }
             if let Some(Gesture::Connect { end, .. } | Gesture::Reconnect { end, .. }) = &mut self.gesture {
                 end.step(seconds);
@@ -1357,12 +1360,22 @@ impl Canvas {
         nearest.map_or(Side::Bottom, |other| route::facing(rect, other).0)
     }
 
+    /// On touch, a selected card draws a line from anywhere on it; it moves once it isn't selected.
+    fn drawing_from(&self, id: &str, touch: bool) -> bool {
+        touch && self.selected.contains(id) && self.linkable(id)
+    }
+
+    /// How much larger than at 100% a socket and its reach are: they grow as the view zooms in.
+    pub fn socket_scale(&self) -> f64 {
+        self.zoom.value.max(1.0)
+    }
+
     fn drawing_from_selected(&self, touch: bool) -> bool {
         touch && self.selected.iter().any(|id| self.linkable(id))
     }
 
     fn handle_near(&self, world: Point, touch: bool, lines: &[Line]) -> Option<String> {
-        let zoom = self.zoom.value;
+        let zoom = self.zoom.value / self.socket_scale();
         let reach = if touch { HANDLE_REACH_TOUCH } else { HANDLE_REACH } / zoom;
         let mut spots: Vec<(Point, &str)> = Vec::new();
         for card in self.cards.iter().filter(|card| card.linkable()) {
@@ -1676,6 +1689,9 @@ impl Canvas {
                     return;
                 }
                 let begun = match pressed {
+                    Pressed::Card(id) if self.drawing_from(&id, touch) => {
+                        self.connect_from(&id, self.world_of(start), true)
+                    }
                     Pressed::Card(id) => {
                         let ids: Vec<String> = match self.selected.contains(&id) {
                             true => std::iter::once(id.clone())
@@ -1866,8 +1882,15 @@ impl Canvas {
         self.settle_lights();
     }
 
-    /// Lifts the card under the pointer and rings the one a line snaps to.
+    /// Lifts the card under the pointer, fills the socket under it and rings the card a line snaps to.
     fn settle_lights(&mut self) {
+        let socket = match (&self.gesture, &self.hover) {
+            (None, Some(Hit::Handle { card })) => Some(card.clone()),
+            (Some(Gesture::Press { pressed: Pressed::Card(id), touch, .. }), _) if self.drawing_from(id, *touch) => {
+                Some(id.clone())
+            }
+            _ => None,
+        };
         let lifted = match (&self.gesture, &self.hover) {
             (Some(Gesture::Drag { ids, .. }), _) => ids.clone(),
             (None, Some(Hit::Card(id) | Hit::Handle { card: id })) => vec![id.clone()],
@@ -1883,6 +1906,7 @@ impl Canvas {
             let id = &card.server.id;
             card.lift.to(if lifted.contains(id) { 1.0 } else { 0.0 });
             card.ring.to(if ringed.as_ref() == Some(id) { 1.0 } else { 0.0 });
+            card.socket.to(if socket.as_ref() == Some(id) { 1.0 } else { 0.0 });
         }
     }
 
@@ -2584,7 +2608,10 @@ impl Canvas {
     fn animating(&self) -> bool {
         let springs = self.pan.moving()
             || self.zoom.moving()
-            || self.cards.iter().any(|card| card.at.moving() || card.lift.moving() || card.ring.moving());
+            || self
+                .cards
+                .iter()
+                .any(|card| card.at.moving() || card.lift.moving() || card.ring.moving() || card.socket.moving());
         let gesture = match &self.gesture {
             Some(Gesture::Connect { end, .. } | Gesture::Reconnect { end, .. }) => end.moving(),
             Some(Gesture::Press { touch: true, .. }) => true,
