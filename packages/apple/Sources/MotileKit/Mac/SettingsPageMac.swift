@@ -430,26 +430,34 @@ struct SettingsPage: View {
         }
     }
 
-    /// The model that writes thread titles, branch names, commit messages and pull requests, and
-    /// how it names branches, by server.
+    /// The models that write thread titles, branch names, commit messages and pull requests and
+    /// clean up dictations, with their efforts, and how branches are named, by server.
     @ViewBuilder private var textGeneration: some View {
         let servers = store.servers.filter { $0.state == .connected && $0.protocolVersion >= 4 }
         if servers.isEmpty {
             SettingsNote("The model that writes thread titles, branch names, commit messages and pull requests is set on each of your servers, once one is connected.")
         } else {
-            SettingsGroup("text-model", "Model", caption: "The model that writes thread titles, branch names, commit messages and pull requests") {
+            SettingsGroup("text-model", WriterPurpose.text.title, caption: WriterPurpose.text.caption) {
                 ForEach(servers) { server in
                     SettingsRow {
                         serverName(server)
                     } trailing: {
-                        ActionMenu(server.textModelName, variant: .outline, size: .large) {
-                            Button("Automatic") { store.setTextModel(nil, on: server) }
-                            ForEach(server.distinctModels) { model in
-                                Button(model.name) { store.setTextModel(model.id, on: server) }
-                            }
-                        }
+                        writerMenus(.text, on: server)
                     }
                     if server.id != servers.last?.id { ThemeDivider() }
+                }
+            }
+            let dictating = servers.filter(\.picksWriters)
+            if !dictating.isEmpty {
+                SettingsGroup("dictation-model", WriterPurpose.dictation.title, caption: WriterPurpose.dictation.caption) {
+                    ForEach(dictating) { server in
+                        SettingsRow {
+                            serverName(server)
+                        } trailing: {
+                            writerMenus(.dictation, on: server)
+                        }
+                        if server.id != dictating.last?.id { ThemeDivider() }
+                    }
                 }
             }
             let naming = servers.filter { $0.protocolVersion >= 6 }
@@ -597,6 +605,30 @@ struct SettingsPage: View {
         ActionMenu(server.availabilityLabel, help: Server.availabilityCaption, variant: .outline, size: .large, margin: margin) {
             Button("Always On") { store.setSometimesOff(false, on: server) }
             Button("Sometimes On") { store.setSometimesOff(true, on: server) }
+        }
+    }
+
+    /// The writer's model, then its effort, which waits for a model to be picked.
+    private func writerMenus(_ purpose: WriterPurpose, on server: Server) -> some View {
+        let pick = server.writer(purpose)
+        let effort = server.writerEffort(purpose)
+        return HStack(spacing: 8) {
+            ActionMenu(server.writerModelName(purpose), variant: .outline, size: .large) {
+                Button("Automatic") { store.setWriter(purpose, model: nil, effort: nil, on: server) }
+                ForEach(server.writerModels) { model in
+                    Button(model.name) { store.setWriter(purpose, model: model.id, effort: pick.effort, on: server) }
+                }
+            }
+            if server.picksWriters {
+                ActionMenu(Server.writerEffortLabel(effort), icon: Server.writerEffortSymbol(effort), variant: .outline, size: .large) {
+                    ForEach(server.writerEfforts(purpose), id: \.self) { option in
+                        MenuItem(Server.writerEffortLabel(option), symbol: Server.writerEffortSymbol(option)) {
+                            store.setWriter(purpose, model: pick.model, effort: option.isEmpty ? nil : option, on: server)
+                        }
+                    }
+                }
+                .disabled(pick.model == nil)
+            }
         }
     }
 

@@ -143,6 +143,18 @@ class ModelsTest {
     }
 
     @Test
+    fun aServerReadsItsWritersAndAnOlderOnesTextModel() {
+        val writers = mapOf("text" to mapOf("model" to "opus", "effort" to "high"), "dictation" to emptyMap<String, Any>())
+        val server = Server(json("id" to "s", "name" to "studio", "state" to "connected", "info" to mapOf("writers" to writers, "text_model" to "old")))
+        assertTrue(server.picksWriters)
+        assertEquals(WriterPick("opus", "high"), server.textWriter)
+        assertEquals(WriterPick(), server.dictationWriter)
+        val older = Server(json("id" to "s", "name" to "studio", "state" to "connected", "info" to mapOf("text_model" to "opus")))
+        assertFalse(older.picksWriters)
+        assertEquals(WriterPick("opus"), older.textWriter)
+    }
+
+    @Test
     fun aServerReadsTheRoomierAccountsANewThreadStartsOn() {
         val info = mapOf(
             "protocol" to 31,

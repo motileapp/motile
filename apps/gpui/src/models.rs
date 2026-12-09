@@ -16,9 +16,14 @@ use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, server_icon};
 use motile_protocol::screen::ScreenState;
 use motile_protocol::wire::{
     Access, Agent, AgentAccount, Ask, ContinueSettings, GitStatus, Interruption, ModelContext, ModelInfo, PullRequest,
-    PullRequestSettings, Queued, Thread, WorktreeCleanup,
+    PullRequestSettings, Queued, Thread, WorktreeCleanup, WriterPick, WriterPurpose,
 };
 use serde::{Deserialize, Serialize};
+
+/// What a writer can run a model at: its efforts but ultracode, which plans with agents.
+pub fn writer_efforts(model: &ModelInfo) -> Vec<String> {
+    model.efforts.iter().filter(|effort| *effort != "ultracode").cloned().collect()
+}
 
 pub fn agent_name(agent: Agent) -> &'static str {
     match agent {
@@ -65,8 +70,11 @@ pub struct Server {
     pub models: Vec<ModelInfo>,
     /// The shorter names of its models, by model id, for the model picker.
     pub short_model_names: HashMap<String, String>,
-    /// The model picked to write titles, commit messages and pull requests there.
-    pub text_model: Option<String>,
+    /// What its writers run: titles, commit messages and pull requests, and dictations' cleanup.
+    pub text_writer: WriterPick,
+    pub dictation_writer: WriterPick,
+    /// It takes an effort for its writers and a writer for dictations.
+    pub picks_writers: bool,
     /// How the writer there is told to name branches, and what that is until it is changed.
     pub branch_instructions: String,
     pub default_branch_instructions: String,
@@ -154,7 +162,19 @@ impl From<ServerView> for Server {
             screen_setup: view.screen_setup,
             screen: info.as_ref().and_then(|info| info.screen.as_ref()).map(|screen| screen.state.clone()),
             terminals: info.as_ref().is_some_and(|info| info.terminals),
-            text_model: info.as_ref().and_then(|info| info.text_model.clone()),
+            picks_writers: info.as_ref().is_some_and(|info| info.writers.is_some()),
+            text_writer: info
+                .as_ref()
+                .map(|info| match &info.writers {
+                    Some(writers) => writers.text.clone(),
+                    None => WriterPick { model: info.text_model.clone(), effort: None },
+                })
+                .unwrap_or_default(),
+            dictation_writer: info
+                .as_ref()
+                .and_then(|info| info.writers.as_ref())
+                .map(|writers| writers.dictation.clone())
+                .unwrap_or_default(),
             branch_instructions: info.as_ref().map(|info| info.branch_instructions.text.clone()).unwrap_or_default(),
             default_branch_instructions: info
                 .as_ref()
@@ -511,6 +531,38 @@ impl Server {
     pub fn distinct_models(&self) -> Vec<&ModelInfo> {
         let mut seen = std::collections::HashSet::new();
         self.models.iter().filter(|model| seen.insert(model.id.as_str())).collect()
+    }
+
+    /// The models its writer runs: Antigravity only runs the user's own turns.
+    pub fn writer_models(&self) -> Vec<&ModelInfo> {
+        self.distinct_models().into_iter().filter(|model| model.agent != Agent::Antigravity).collect()
+    }
+
+    pub fn writer(&self, purpose: WriterPurpose) -> &WriterPick {
+        match purpose {
+            WriterPurpose::Text => &self.text_writer,
+            WriterPurpose::Dictation => &self.dictation_writer,
+        }
+    }
+
+    pub fn writer_model(&self, purpose: WriterPurpose) -> Option<&ModelInfo> {
+        let id = self.writer(purpose).model.as_deref()?;
+        self.models.iter().find(|model| model.id == id)
+    }
+
+    pub fn writer_model_name(&self, purpose: WriterPurpose) -> String {
+        self.writer_model(purpose).map_or("Automatic".into(), |model| model.name.clone())
+    }
+
+    /// The efforts the picked model writes at, "" for automatic first. Only automatic without a
+    /// picked model, as the server's pick decides what it runs at.
+    pub fn writer_efforts(&self, purpose: WriterPurpose) -> Vec<String> {
+        let efforts = self.writer_model(purpose).map(writer_efforts).unwrap_or_default();
+        std::iter::once(String::new()).chain(efforts).collect()
+    }
+
+    pub fn writer_effort(&self, purpose: WriterPurpose) -> &str {
+        self.writer(purpose).effort.as_deref().unwrap_or_default()
     }
 
     /// The account with that id, or the agent's default one.

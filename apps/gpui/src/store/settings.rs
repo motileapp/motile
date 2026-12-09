@@ -100,7 +100,7 @@ pub const ALERT_CHOICES: &str = "Alert me when an agent";
 const WORKING_SHELF: &str = "sidebar.workingShelf";
 const TURN_CHANGES: &str = "transcript.turnChanges";
 
-const ENTRIES: [(&str, &str, SettingsSection, &str); 42] = [
+const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
     ("updates", "Updates", SettingsSection::General, "version check for updates release"),
     ("appearance", "Theme", SettingsSection::General, "appearance light dark system mode"),
@@ -227,7 +227,13 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 42] = [
         "text-model",
         "Model",
         SettingsSection::TextGeneration,
-        "titles branch names commit messages pull requests writer",
+        "titles branch names commit messages pull requests writer effort reasoning",
+    ),
+    (
+        "dictation-model",
+        "Dictation cleanup",
+        SettingsSection::TextGeneration,
+        "voice dictate clean up model effort reasoning",
     ),
     ("branch-names", "Branch names", SettingsSection::TextGeneration, "instructions prefix naming"),
     ("integration-linear", "Linear", SettingsSection::Integrations, "issues tracker tab connect"),

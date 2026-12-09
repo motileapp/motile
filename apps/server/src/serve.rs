@@ -15,7 +15,9 @@ use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{LINK_ALPN, LinkReply, LinkRequest};
 use motile_protocol::voice::ModelAction;
-use motile_protocol::wire::{Actor, ClientRecord, ConnectionPath, Message, Request, RestartWhen, ServerUpdate};
+use motile_protocol::wire::{
+    Actor, ClientRecord, ConnectionPath, Message, Request, RestartWhen, ServerUpdate, WriterPurpose,
+};
 use motile_protocol::{ALPN, error_text, now};
 use tokio::io::AsyncReadExt;
 use tokio::sync::broadcast::error::RecvError;
@@ -519,7 +521,10 @@ impl Server {
             Request::ListFiles { project_id, thread_id, path } => {
                 hub.list_files(&project_id, thread_id.as_deref(), &path).await
             }
-            Request::SetTextModel { model } => hub.set_text_model(model).map(|_| Message::Ok),
+            Request::SetTextModel { model } => hub.set_writer(WriterPurpose::Text, model, None).map(|_| Message::Ok),
+            Request::SetWriter { purpose, model, effort } => {
+                hub.set_writer(purpose, model, effort).map(|_| Message::Ok)
+            }
             Request::SetContinueSettings { after_limits, after_restarts } => {
                 hub.set_continue_settings(after_limits, after_restarts).map(|_| Message::Ok)
             }

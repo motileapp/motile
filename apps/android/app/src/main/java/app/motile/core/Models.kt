@@ -59,6 +59,16 @@ enum class Agent(val raw: String) {
     }
 }
 
+/** What a server's writer writes. */
+enum class WriterPurpose(val raw: String) {
+    Text("text"), Dictation("dictation")
+}
+
+/** The model and effort a server's writer runs, each automatic when null. */
+data class WriterPick(val model: String? = null, val effort: String? = null) {
+    constructor(json: JSON) : this(json.optionalString("model"), json.optionalString("effort"))
+}
+
 data class ModelInfo(
     val id: String,
     val name: String,
@@ -93,6 +103,10 @@ data class ModelInfo(
     /** What the effort menu offers: the efforts, with the agent's own default as "" ahead of them only when the server couldn't say which one that is. */
     val effortChoices: List<String>
         get() = if (efforts.isEmpty() || defaultEffort != null) efforts else listOf("") + efforts
+
+    /** What a writer can run it at: its efforts but ultracode, which plans with agents. */
+    val writerEfforts: List<String>
+        get() = efforts.filter { it != "ultracode" }
 
     fun runs(under: AgentAccount): Boolean = agent == under.agent && (account.isEmpty() || account == under.id)
 }
@@ -225,8 +239,11 @@ data class Server(
     val version: String,
     val protocolVersion: Int,
     val models: List<ModelInfo>,
-    /** The model picked to write titles, commit messages and pull requests there. */
-    val textModel: String?,
+    /** What its writers run: titles, commit messages and pull requests, and dictations' cleanup. */
+    val textWriter: WriterPick,
+    val dictationWriter: WriterPick,
+    /** It takes an effort for its writers and a writer for dictations. */
+    val picksWriters: Boolean,
     val doneOnMerge: Boolean,
     val cleanMergedWorktrees: WorktreeCleanup,
     val pullDefaultBranch: Boolean,
@@ -350,6 +367,10 @@ data class Server(
             return models.filter { seen.add(it.id) }
         }
 
+    /** The models its writer runs: Antigravity only runs the user's own turns. */
+    val writerModels: List<ModelInfo>
+        get() = distinctModels.filter { it.agent != Agent.Antigravity }
+
     /** The account with that id, or the agent's default one. */
     fun account(id: String?, of: Agent): AgentAccount? =
         agentAccounts.firstOrNull { it.agent == of && it.id == id } ?: accounts(of).firstOrNull()
@@ -396,6 +417,7 @@ data class Server(
             val settings = info?.obj("pull_request_settings")
             val continues = info?.obj("continue_settings")
             val naming = info?.obj("branch_instructions")
+            val writers = info?.obj("writers")
             return Server(
                 id = json.string("id"),
                 name = json.string("name"),
@@ -417,7 +439,9 @@ data class Server(
                 version = version,
                 protocolVersion = info?.int("protocol") ?: 0,
                 models = (info?.objects("models") ?: emptyList()).map { ModelInfo(it, json.obj("short_model_names")) },
-                textModel = info?.optionalString("text_model"),
+                textWriter = writers?.obj("text")?.let(::WriterPick) ?: WriterPick(info?.optionalString("text_model")),
+                dictationWriter = writers?.obj("dictation")?.let(::WriterPick) ?: WriterPick(),
+                picksWriters = writers != null,
                 doneOnMerge = settings?.bool("done_on_merge") ?: false,
                 cleanMergedWorktrees = WorktreeCleanup.of(settings?.optionalString("clean_merged_worktrees")),
                 pullDefaultBranch = settings?.bool("pull_default_branch") ?: false,
