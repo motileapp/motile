@@ -155,8 +155,8 @@ class RowView: FlippedView {
             return ServerNoteRowView.height(label: note.label, width: width)
         case .showScreen:
             return ShowScreenRowView.height
-        case .moved:
-            return MovedRowView.height
+        case .moved(let moved):
+            return NoteLineRowView.height(label: moved.label, width: width)
         case .gap:
             return GapRowView.height
         case .queued(let content):
@@ -2048,10 +2048,10 @@ final class CompactionRowView: RowView {
     }
 }
 
-/// A message the server sent the agent by itself: a line across, broken by what it was, which
-/// opens onto what the agent read. What it was opens and lights as a tool call's line does. Its
-/// label wraps rather than push the line off either side.
-final class ServerNoteRowView: RowView {
+/// A line across, broken by a symbol, a label and a chevron, which light together as a tool call's
+/// line does and take the pointer. A link's stand in a box of its colour, as a thread's chip does,
+/// with an arrow for the chevron. Its label wraps rather than push the line off either side.
+class NoteLineRowView: RowView {
     private static let lineGap = ControlSize.regular.padding
     private static let symbolSize = ControlSize.regular.symbol
     private static let symbolSide = PlatformImage.symbolSide(symbolSize)
@@ -2081,11 +2081,17 @@ final class ServerNoteRowView: RowView {
         return CGSize(width: min(ceil(box.width), room), height: ceil(box.height))
     }
 
-    /// What it was, from its symbol to its chevron, which takes the pointer.
+    /// From its symbol to its chevron, which takes the pointer.
     private let header = FlippedView()
-    private var note: ServerNote?
     private var marks: FoundMarks?
     private var lit = false
+
+    var label: String { "" }
+    var symbol: Symbol { .server }
+    var chevron: Symbol { .chevronRight }
+    var color: PlatformColor { Theme.mutedStrongerForeground }
+    var link: Bool { false }
+    func press() {}
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2095,20 +2101,13 @@ final class ServerNoteRowView: RowView {
             self.lit = point != nil
             self.redraw()
         }
-        header.onPress = { [weak self] _ in
-            guard let self else { return }
-            self.owner?.toggleRow(id: self.rowID)
-        }
+        header.onPress = { [weak self] _ in self?.press() }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func configure(_ row: RowModel) {
-        super.configure(row)
-        guard case .serverNote(let note) = row.kind else { return }
-        self.note = note
-        header.describe("\(note.label). \(note.open ? "Hide" : "Show") what the agent read", button: true)
-        redraw()
+    func describeHeader(_ words: String) {
+        header.describe(words, button: true)
     }
 
     override func recycled() {
@@ -2122,14 +2121,13 @@ final class ServerNoteRowView: RowView {
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        let height = Self.height(label: note?.label ?? "", width: width)
+        let height = Self.height(label: label, width: width)
         header.frame = light(width: width, height: height)
         return height
     }
 
     private var text: NSMutableAttributedString {
-        let color = color
-        let text = Self.label(note?.label ?? "", color: color)
+        let text = Self.label(label, color: color)
         for (range, current) in marks?.split([text.length]).first ?? [] where NSMaxRange(range) <= text.length {
             text.addAttribute(.backgroundColor, value: current ? Theme.findCurrent : Theme.findMatch, range: range)
             if current { text.addAttribute(.foregroundColor, value: Theme.findCurrentForeground, range: range) }
@@ -2138,32 +2136,24 @@ final class ServerNoteRowView: RowView {
     }
 
     /// Where the label starts and how large it is, in a row of the width.
-    private func label(width: CGFloat) -> (x: CGFloat, size: CGSize) {
-        let size = Self.size(of: Self.label(note?.label ?? "", color: Theme.foreground), width: width)
+    private func labelFrame(width: CGFloat) -> (x: CGFloat, size: CGSize) {
+        let size = Self.size(of: Self.label(label, color: Theme.foreground), width: width)
         let fixed = (Self.symbolSide + Self.symbolGap) * 2
         return (((width - fixed - size.width) / 2).rounded(), size)
     }
 
     private func light(width: CGFloat, height: CGFloat) -> CGRect {
-        let (x, size) = label(width: width)
+        let (x, size) = labelFrame(width: width)
         let lightHeight = Self.lightHeight + max(0, size.height - Self.lineHeight)
         let fixed = (Self.symbolSide + Self.symbolGap) * 2
         return CGRect(x: x - Self.bleed, y: ((height - lightHeight) / 2).rounded(), width: fixed + size.width + Self.bleed * 2, height: lightHeight)
     }
 
-    private var color: PlatformColor {
-        switch note?.tone {
-        case .success: Theme.success
-        case .warning: Theme.warning
-        default: Theme.mutedStrongerForeground
-        }
-    }
-
     override func draw(_ dirtyRect: CGRect) {
-        guard let note else { return }
+        guard !label.isEmpty else { return }
         let color = color
         let text = text
-        let (x, size) = label(width: bounds.width)
+        let (x, size) = labelFrame(width: bounds.width)
         let fixed = (Self.symbolSide + Self.symbolGap) * 2
 
         Theme.border.setFill()
@@ -2172,16 +2162,50 @@ final class ServerNoteRowView: RowView {
         let rightLine = x + fixed + size.width + Self.lineGap
         CGRect(x: rightLine, y: lineY, width: max(0, bounds.width - rightLine), height: 1).fillCurrent()
 
-        if lit {
+        let box = light(width: bounds.width, height: bounds.height)
+        if link {
+            Theme.thinned(color, lit ? .colorTintChart : .colorTint).setFill()
+            RoundedBox.fill(box, radius: 6)
+            Theme.thinned(color, .colorTintChart).setStroke()
+            RoundedBox.stroke(box.insetBy(dx: 0.5, dy: 0.5), radius: 5.5)
+        } else if lit {
             Theme.backgroundAccentLarger.setFill()
-            RoundedBox.fill(light(width: bounds.width, height: bounds.height), radius: 6)
+            RoundedBox.fill(box, radius: 6)
         }
-        TintedSymbol.draw(note.symbol, size: Self.symbolSize, color: color, in: CGRect(x: x, y: 0, width: Self.symbolSide, height: bounds.height))
+        TintedSymbol.draw(symbol, size: Self.symbolSize, color: color, in: CGRect(x: x, y: 0, width: Self.symbolSide, height: bounds.height))
         let textX = x + Self.symbolSide + Self.symbolGap
         let textRect = CGRect(x: textX, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
         text.draw(with: textRect, options: [.usesLineFragmentOrigin], context: nil)
-        let chevron = CGRect(x: textX + size.width + Self.symbolGap, y: 0, width: Self.symbolSide, height: bounds.height)
-        TintedSymbol.draw(note.open ? .chevronDown : .chevronRight, size: Self.symbolSize, color: color, in: chevron)
+        let chevronRect = CGRect(x: textX + size.width + Self.symbolGap, y: 0, width: Self.symbolSide, height: bounds.height)
+        TintedSymbol.draw(chevron, size: Self.symbolSize, color: color, in: chevronRect)
+    }
+}
+
+/// A message the server sent the agent by itself, which opens onto what the agent read.
+final class ServerNoteRowView: NoteLineRowView {
+    private var note: ServerNote?
+
+    override var label: String { note?.label ?? "" }
+    override var symbol: Symbol { note?.symbol ?? .server }
+    override var chevron: Symbol { note?.open == true ? .chevronDown : .chevronRight }
+    override var color: PlatformColor {
+        switch note?.tone {
+        case .success: Theme.success
+        case .warning: Theme.warning
+        default: Theme.foreground
+        }
+    }
+
+    override func press() {
+        owner?.toggleRow(id: rowID)
+    }
+
+    override func configure(_ row: RowModel) {
+        super.configure(row)
+        guard case .serverNote(let note) = row.kind else { return }
+        self.note = note
+        describeHeader("\(note.label). \(note.open ? "Hide" : "Show") what the agent read")
+        redraw()
     }
 }
 
@@ -2220,75 +2244,27 @@ final class ShowScreenRowView: RowView {
     }
 }
 
-/// Where the thread went on on another server, or came from: a line across, broken by the place,
-/// which opens the thread there.
-final class MovedRowView: RowView {
-    static let height = CompactionRowView.height
-
-    private static let lineGap = ControlSize.regular.padding
-    private static let symbolSize = ControlSize.regular.symbol
-    private static let symbolGap = ControlSize.regular.gap
-
+/// Where the thread went on on another server, or came from, which opens the thread there.
+final class MovedRowView: NoteLineRowView {
     private var moved: MovedThread?
-    private var marks: FoundMarks?
-    private var lit = false
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        onHover = { [weak self] point in
-            guard let self, self.lit != (point != nil) else { return }
-            self.lit = point != nil
-            self.redraw()
-        }
-        onPress = { [weak self] _ in
-            guard let self, let moved = self.moved else { return }
-            self.owner?.openThread(id: moved.threadID, on: moved.serverID)
-        }
+    override var label: String { moved?.label ?? "" }
+    override var symbol: Symbol { .arrowRightLeft }
+    override var chevron: Symbol { .arrowUpRight }
+    override var color: PlatformColor { Theme.process }
+    override var link: Bool { true }
+
+    override func press() {
+        guard let moved else { return }
+        owner?.openThread(id: moved.threadID, on: moved.serverID)
     }
-
-    required init?(coder: NSCoder) { fatalError("not used") }
 
     override func configure(_ row: RowModel) {
         super.configure(row)
         guard case .moved(let moved) = row.kind else { return }
         self.moved = moved
-        describe("\(moved.label). Open it there", button: true)
+        describeHeader("\(moved.label). Open it there")
         redraw()
-    }
-
-    override func mark(_ marks: FoundMarks?) {
-        guard marks != self.marks else { return }
-        self.marks = marks
-        redraw()
-    }
-
-    override func layout(width: CGFloat) -> CGFloat { Self.height }
-
-    override func draw(_ dirtyRect: CGRect) {
-        guard let moved else { return }
-        let color = lit ? Theme.primary : Theme.mutedForeground
-        let text = NSAttributedString(string: moved.label, attributes: [.font: Theme.smallFont, .foregroundColor: color])
-        let symbolSide = PlatformImage.symbolSide(Self.symbolSize)
-        let fixed = (symbolSide + Self.symbolGap) * 2
-        let room = max(0, bounds.width - Self.lineGap * 4 - fixed)
-        let size = text.size()
-        let width = min(ceil(size.width), room)
-        let height = ceil(size.height)
-        let x = ((bounds.width - fixed - width) / 2).rounded()
-
-        Theme.border.setFill()
-        let lineY = (bounds.height / 2).rounded()
-        CGRect(x: 0, y: lineY, width: max(0, x - Self.lineGap), height: 1).fillCurrent()
-        let rightLine = x + fixed + width + Self.lineGap
-        CGRect(x: rightLine, y: lineY, width: max(0, bounds.width - rightLine), height: 1).fillCurrent()
-
-        let symbol = CGRect(x: x, y: 0, width: symbolSide, height: bounds.height)
-        TintedSymbol.draw(.arrowRightLeft, size: Self.symbolSize, color: color, in: symbol)
-        let textX = x + symbolSide + Self.symbolGap
-        let found = marks?.split([text.length]).first ?? []
-        FoundLabel.draw(text, found: found, in: CGRect(x: textX, y: ((bounds.height - height) / 2).rounded(), width: width, height: height))
-        let chevron = CGRect(x: textX + width + Self.symbolGap, y: 0, width: symbolSide, height: bounds.height)
-        TintedSymbol.draw(.chevronRight, size: Self.symbolSize, color: color, in: chevron)
     }
 }
 

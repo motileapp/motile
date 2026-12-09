@@ -1,6 +1,7 @@
 package app.motile.transcript
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
@@ -86,6 +88,7 @@ import app.motile.theme.Surface
 import app.motile.theme.SurfaceBox
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
+import app.motile.theme.at
 import app.motile.theme.iconSize
 import app.motile.theme.opacity
 import app.motile.theme.symbolSide
@@ -131,7 +134,7 @@ fun TranscriptRow(row: RowModel) {
         is RowModel.Kind.Compaction -> CompactionRow(row, kind.label)
         is RowModel.Kind.ServerNote -> ServerNoteRow(row, kind.note)
         RowModel.Kind.ShowScreen -> ShowScreenRow()
-        is RowModel.Kind.Moved -> MovedRow(kind.moved)
+        is RowModel.Kind.Moved -> MovedRow(row, kind.moved)
         RowModel.Kind.Gap -> GapRow(row)
         RowModel.Kind.Unknown -> {}
     }
@@ -984,44 +987,57 @@ private fun CompactionRow(row: RowModel, label: String) {
     }
 }
 
-/** A message the server sent the agent by itself: a line across, broken by what it was, which opens onto what the agent read. What it was opens and lights as a tool call's line does. Its label wraps rather than push the line off either side. */
+/** A message the server sent the agent by itself, which opens onto what the agent read. */
 @Composable
 private fun ServerNoteRow(row: RowModel, note: ServerNote) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
-    val found = actions.model.found[row.id].within(0, note.label.length)
+    val color = when (note.tone) {
+        "success" -> palette.success
+        "warning" -> palette.warning
+        else -> palette.foreground
+    }
+    val words = "${note.label}. ${if (note.open) "Hide" else "Show"} what the agent read"
+    val chevron = if (note.open) Symbol.ChevronDown else Symbol.ChevronRight
+    NoteLine(row, note.label, note.symbol, chevron, color, words, link = false) { actions.toggleRow(row.id) }
+}
+
+/** A line across, broken by a symbol, a label and a chevron, which light together as a tool call's line does and take the finger. A link's stand in a box of its colour, as a thread's chip does, with an arrow for the chevron. Its label wraps rather than push the line off either side. */
+@Composable
+private fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbol, color: Color, words: String, link: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val actions = LocalTranscript.current
+    val found = actions.model.found[row.id].within(0, label.length)
     val lineGap = ControlSize.Regular.padding
     val symbolGap = ControlSize.Regular.gap
     val symbol = ControlSize.Regular.symbol
     val light = ToolRow.height - 2.dp
     val bleed = (light - symbolSide(symbol)) / 2
-    val color = when (note.tone) {
-        "success" -> palette.success
-        "warning" -> palette.warning
-        else -> palette.mutedStrongerForeground
-    }
-    val words = "${note.label}. ${if (note.open) "Hide" else "Show"} what the agent read"
+    val shape = RoundedCornerShape(Radius.sm)
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = lineRowHeight), contentAlignment = Alignment.Center) {
         val room = maxWidth - (shortestNoteLine + lineGap + symbolSide(symbol) + symbolGap) * 2
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).height(1.dp).background(palette.border))
             Spacer(Modifier.width(lineGap - bleed))
             HighlightButton(
-                onClick = { actions.toggleRow(row.id) },
-                modifier = Modifier.heightIn(min = light).semantics { contentDescription = words },
+                onClick = onClick,
+                modifier = Modifier.heightIn(min = light).semantics { contentDescription = words }.then(
+                    if (link) Modifier.background(color.at(Opacity.ColorTint), shape).border(1.dp, color.at(Opacity.ColorTintChart), shape) else Modifier,
+                ),
                 radius = Radius.sm,
+                fill = if (link) color.at(Opacity.ColorTintChart) else null,
                 contentAlignment = Alignment.Center,
             ) {
                 Row(Modifier.heightIn(min = light).padding(horizontal = bleed), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(note.symbol, symbol, color = color)
+                    Icon(icon, symbol, color = color)
                     Spacer(Modifier.width(symbolGap))
                     MarkedText(
-                        AnnotatedString(note.label), Theme.smallFont.copy(textAlign = TextAlign.Center), found = found,
+                        AnnotatedString(label), Theme.smallFont.copy(textAlign = TextAlign.Center), found = found,
                         onCurrent = { _, window -> actions.currentMatch(row.id, window) },
                         color = color, modifier = Modifier.widthIn(max = room.coerceAtLeast(0.dp)).padding(vertical = noteLightMargin),
                     )
                     Spacer(Modifier.width(symbolGap))
-                    Icon(if (note.open) Symbol.ChevronDown else Symbol.ChevronRight, symbol, color = color)
+                    Icon(chevron, symbol, color = color)
                 }
             }
             Spacer(Modifier.width(lineGap - bleed))
@@ -1045,20 +1061,12 @@ private val shortestNoteLine = scaled(24f).dp
 /** The room above and under a server's note's label inside its light: as a tool call's for one line. */
 private val noteLightMargin = scaled(5f).dp
 
-/** Where the thread moved to another server, or came from one: a line across, broken by the button that opens it there. */
+/** Where the thread moved to another server, or came from one, which opens the thread there. */
 @Composable
-private fun MovedRow(moved: MovedThread) {
-    val palette = LocalPalette.current
+private fun MovedRow(row: RowModel, moved: MovedThread) {
     val actions = LocalTranscript.current
-    val lineGap = ControlSize.Regular.padding
-    Row(Modifier.fillMaxWidth().height(lineRowHeight), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f).height(1.dp).background(palette.border))
-        Spacer(Modifier.width(lineGap))
-        ActionButton(
-            moved.label, Symbol.Server, detail = Symbol.ArrowUpRight, help = "Open the thread on ${moved.server}", variant = ButtonVariant.Ghost,
-        ) { actions.openThread(moved.serverID, moved.threadID) }
-        Spacer(Modifier.width(lineGap))
-        Box(Modifier.weight(1f).height(1.dp).background(palette.border))
+    NoteLine(row, moved.label, Symbol.ArrowRightLeft, Symbol.ArrowUpRight, LocalPalette.current.process, "${moved.label}. Open it there", link = true) {
+        actions.openThread(moved.serverID, moved.threadID)
     }
 }
 

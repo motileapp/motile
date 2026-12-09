@@ -474,6 +474,8 @@ pub enum ServerReason {
     PullRequest,
     /// It told the agent that a system dialog opened on the server's screen.
     Dialog,
+    /// The thread moved here at its agent's ask, and it told the agent to go on.
+    Moved,
     /// Kept before reasons were, or by a newer server.
     #[default]
     #[serde(other)]
@@ -3871,7 +3873,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (7, "192bd055064dd6b1".to_string()),
+            (7, "943dc95fcbe6cb9a".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

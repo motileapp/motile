@@ -14,6 +14,7 @@ enum Symbol: String {
     case arrowRight = "\u{e049}"
     case arrowRightLeft = "\u{e417}"
     case arrowUp = "\u{e04a}"
+    case arrowUpRight = "\u{e04d}"
     case ban = "\u{e051}"
     case bell = "\u{e059}"
     case blocks = "\u{e4fa}"
