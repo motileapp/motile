@@ -239,7 +239,8 @@ impl GatewayListener {
             }
             let names = paused.iter().map(|(stream, _)| stream.clone()).collect();
             // Carrying again what the gateway may have carried already answers the same.
-            match self.way.tunnel.carry(names).await {
+            let carried = tokio::time::timeout_at(deadline, self.way.tunnel.carry(names)).await;
+            match carried.unwrap_or_else(|_| Err(anyhow::anyhow!("Your gateway didn't answer in time."))) {
                 Ok(carried) => {
                     for (stream, decide) in paused.drain(..) {
                         let kept = carried.iter().find(|carried| carried.stream == stream && carried.kept);

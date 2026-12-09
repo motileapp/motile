@@ -300,6 +300,8 @@ impl Connection {
             }
             self.set_status(if partial { Status::Settling } else { Status::Reading });
             match http1::take_request(&self.read, MAX_HTTP_REQUEST) {
+                // The last answer is written out before the next request is taken.
+                Ok(Some(_)) if !self.unwritten.is_empty() => {}
                 Ok(Some((request, used))) => {
                     self.read.drain(..used);
                     self.continued = false;
