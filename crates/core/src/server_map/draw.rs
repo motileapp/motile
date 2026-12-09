@@ -9,8 +9,9 @@ use kurbo::{Affine, Point, Rect, Vec2};
 use serde_json::Value;
 
 use super::canvas::{
-    BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, GRID, GRID_ORIGIN, Gesture, HANDLE_RADIUS, Hit,
-    LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, RETRACT, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
+    BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, GRID, GRID_ORIGIN, Gesture, HANDLE_GROW,
+    HANDLE_RADIUS, Hit, LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, RETRACT, SOCKET_RADIUS, Server,
+    TRAIL_FADE, Target,
 };
 use super::geometry::Side;
 use super::geometry::{self, Route, ease_out};
@@ -637,7 +638,7 @@ impl Painter<'_> {
             let selected =
                 canvas.cards.iter().filter(|card| card.linkable() && canvas.selected.contains(&card.server.id));
             for card in selected {
-                self.socket(card, canvas.touch_side(card), false);
+                self.socket(card, canvas.touch_side(card));
             }
             return;
         }
@@ -645,23 +646,27 @@ impl Painter<'_> {
             return;
         };
         let Some(card) = canvas.card(id).filter(|card| card.linkable()) else { return };
-        let on = matches!(canvas.hover, Some(Hit::Handle { .. }));
-        self.socket(card, card.nearest_side(canvas.world_of(pointer)), on);
+        self.socket(card, card.nearest_side(canvas.world_of(pointer)));
     }
 
     /// A socket to draw a line from, as Blender's nodes have them: on the middle of the card's
-    /// `side`, half over it, a ring a little heavier than a line's, and a larger blue dot ringed in
-    /// the canvas's colour while the pointer is on it.
-    fn socket(&mut self, card: &Card, side: Side, on: bool) {
+    /// `side`, half over it, a ring a little heavier than a line's in the accent, whose hole closes
+    /// as it grows while the pointer is on it.
+    fn socket(&mut self, card: &Card, side: Side) {
         let at = self.view(card.handle(side));
-        let (r, paint) = if on {
-            let stroke = Stroke::new(Color::token("background"), 1.5);
-            (HANDLE_RADIUS + 1.0, Paint { stroke: Some(stroke), ..Paint::fill(Color::token("primary")) })
-        } else {
-            let stroke = Stroke::new(Color::token("muted-foreground"), SOCKET_STROKE);
-            (HANDLE_RADIUS, Paint { stroke: Some(stroke), ..Paint::fill(Color::token("card")) })
-        };
-        self.items.push(Item::Circle { cx: round(at.x), cy: round(at.y), r: round(r), paint });
+        let filled = card.socket.value.max(0.0);
+        let scale = self.canvas.socket_scale();
+        let outer = (HANDLE_RADIUS + SOCKET_STROKE / 2.0) * scale * (1.0 + HANDLE_GROW * filled);
+        let hole = (outer - SOCKET_STROKE * scale) * (1.0 - filled).max(0.0);
+        let (cx, cy) = (round(at.x), round(at.y));
+        if hole < 0.1 {
+            let r = round(outer);
+            self.items.push(Item::Circle { cx, cy, r, paint: Paint::fill(Color::token("primary")) });
+            return;
+        }
+        let stroke = Stroke::new(Color::token("primary"), outer - hole);
+        let paint = Paint { stroke: Some(stroke), ..Paint::fill(Color::token("card")) };
+        self.items.push(Item::Circle { cx, cy, r: round((outer + hole) / 2.0), paint });
     }
 
     /// While a line snaps to a card, its two ways beside the line's end, the one it links

@@ -822,28 +822,36 @@ fn a_line_in_use_says_so_on_hover_and_its_pair_row_too() {
 #[test]
 fn hovering_a_card_shows_a_socket_on_its_side_nearest_the_pointer_over_its_edge_taken_well_beyond_it() {
     let mut board = Board::standard();
-    let socket = |frame: &Value, fill: &str, stroke: &str| {
+    let socket = |frame: &Value, fill: &str| {
         let items = frame["scene"]["items"].as_array().unwrap();
-        let found = items
-            .iter()
-            .find(|item| item["kind"] == "circle" && item["fill"] == fill && item["stroke"]["color"] == stroke)?;
-        Some(p(found["cx"].as_f64().unwrap(), found["cy"].as_f64().unwrap()))
+        let found = items.iter().find(|item| {
+            let ring = item["stroke"]["color"] == "primary" || item["stroke"].is_null();
+            item["kind"] == "circle" && item["fill"] == fill && ring
+        })?;
+        Some((p(found["cx"].as_f64().unwrap(), found["cy"].as_f64().unwrap()), found["r"].as_f64().unwrap()))
     };
     let inside = board.pointer("hover", p(-110.0, 0.0), json!({}));
-    assert_eq!(
-        socket(&inside, "card", "muted-foreground"),
-        Some(board.view(p(-90.0, 0.0))),
-        "a ring on the card's edge"
-    );
+    let (at, ring) = socket(&inside, "card").expect("a ring on the card's edge");
+    assert_eq!(at, board.view(p(-90.0, 0.0)));
     assert_eq!(inside["cursor"], "grab");
 
     let on = board.pointer("hover", p(-90.0, 0.0), json!({}));
     assert_eq!(on["tip"]["text"], "Drag to another server to connect them");
     assert_eq!(on["cursor"], "crosshair");
-    assert!(socket(&on, "primary", "background").is_some(), "a blue dot under the pointer");
+    let (_, dot) = socket(&board.settle(), "primary").expect("filled under the pointer");
+    assert!(dot > ring, "and grown");
     for (at, what) in [(p(-74.0, 6.0), "outside"), (p(-97.0, -6.0), "a little over the card")] {
         assert_eq!(board.pointer("hover", at, json!({}))["cursor"], "crosshair", "taken {what}, well beyond the dot");
     }
+
+    for _ in 0..40 {
+        board.ask(json!({ "op": "scroll", "x": 400, "y": 300, "dx": 0, "dy": 50, "modifiers": { "cmd": true } }));
+    }
+    board.pointer("hover", p(-110.0, 0.0), json!({}));
+    let (_, zoomed) = socket(&board.settle(), "card").unwrap();
+    assert!((zoomed - 2.0 * ring).abs() < 0.1, "twice as large at 200%: {zoomed}");
+    let reach = board.pointer("hover", p(-90.0 + 16.0, 0.0), json!({}));
+    assert_eq!(reach["cursor"], "crosshair", "and taken as far");
 }
 
 #[test]
@@ -915,6 +923,20 @@ fn every_card_and_link_is_an_element_with_actions() {
 }
 
 #[test]
+fn touch_draws_a_line_from_anywhere_on_a_selected_card_and_moves_it_once_deselected() {
+    let (mut board, _) = Board::open(servers(), json!([]), json!({ "touch": true }));
+    let touch = json!({ "touch": true });
+    board.click(p(-200.0, 10.0), touch.clone());
+    let frames = board.drag(p(-200.0, 10.0), &[p(-100.0, 100.0), p(0.0, 210.0)], touch.clone());
+    assert_eq!(links(frames.last().unwrap()), BTreeSet::from([("s".to_owned(), "l".to_owned())]));
+    assert_eq!(board.with(|canvas| canvas.card("s").unwrap().at.target()), p(-200.0, 0.0), "the card stays");
+
+    board.click(p(0.0, -200.0), touch.clone());
+    board.drag(p(-200.0, 10.0), &[p(-200.0, -40.0), p(-200.0, -90.0)], touch);
+    assert_eq!(board.with(|canvas| canvas.card("s").unwrap().at.target()), p(-200.0, -100.0), "moved");
+}
+
+#[test]
 fn touch_shows_a_handle_on_the_selected_card_facing_the_nearest_server_and_the_phone_list_sets_directions() {
     let (mut board, frame) = Board::open(servers(), json!([]), json!({ "touch": true }));
     let handles = |frame: &Value| -> Vec<Point> {
@@ -922,7 +944,7 @@ fn touch_shows_a_handle_on_the_selected_card_facing_the_nearest_server_and_the_p
             .as_array()
             .unwrap()
             .iter()
-            .filter(|item| item["kind"] == "circle" && item["stroke"]["color"] == "muted-foreground")
+            .filter(|item| item["kind"] == "circle" && item["stroke"]["color"] == "primary")
             .map(|item| p(item["cx"].as_f64().unwrap(), item["cy"].as_f64().unwrap()))
             .collect()
     };
