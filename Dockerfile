@@ -16,8 +16,6 @@ RUN cargo chef prepare --recipe-path recipe.json
 # Only motile-auth and its dependencies are compiled; the other workspace members are just resolved.
 FROM chef AS auth
 COPY --from=planner /app/recipe.json recipe.json
-# The recipe leaves out the crates the workspace patches in, which cargo reads to resolve it.
-COPY crates/vendor crates/vendor
 RUN cargo chef cook --release -p motile-auth --recipe-path recipe.json
 COPY . .
 RUN cargo build --release -p motile-auth \
