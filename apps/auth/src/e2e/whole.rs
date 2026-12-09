@@ -28,6 +28,7 @@ use motile_server::store::Store;
 use serde_json::Value;
 use sqlx::PgPool;
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 use super::Auth;
 
@@ -184,11 +185,17 @@ impl Client {
 
     /// Takes events until the client's state is as wanted.
     async fn until(&mut self, what: &str, wanted: impl Fn(&Client) -> bool) {
+        let deadline = Instant::now() + TIMEOUT;
         while !wanted(self) {
-            let event = tokio::time::timeout(TIMEOUT, self.events.recv()).await;
-            let event = event.unwrap_or_else(|_| panic!("timed out waiting until {what}")).expect("the core stopped");
+            let event = self.next_event(deadline, &format!("until {what}")).await;
             self.apply(&event);
         }
+    }
+
+    /// The next event, failing once `deadline` passes, however many other events came meanwhile.
+    async fn next_event(&mut self, deadline: Instant, what: &str) -> Event {
+        let event = tokio::time::timeout_at(deadline, self.events.recv()).await;
+        event.unwrap_or_else(|_| panic!("timed out waiting {what}")).expect("the core stopped")
     }
 
     /// Sends a command and returns its answer, applying the events that arrive before it.
@@ -196,9 +203,9 @@ impl Client {
         self.next_id += 1;
         let id = self.next_id;
         self.handle.send(id, command);
+        let deadline = Instant::now() + TIMEOUT;
         loop {
-            let event =
-                tokio::time::timeout(TIMEOUT, self.events.recv()).await.expect("no answer").expect("the core stopped");
+            let event = self.next_event(deadline, &format!("for the answer to {id}")).await;
             self.apply(&event);
             match event {
                 Event::Reply { id: answered, ok: true, value } if answered == id => return Ok(value),
@@ -530,9 +537,9 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
     client.handle.send(fetch, find());
     client.handle.send(cancel, Command::CancelMedia { media_id: media.clone() });
     let mut answers = HashMap::new();
+    let deadline = Instant::now() + TIMEOUT;
     while answers.len() < 2 {
-        let event =
-            tokio::time::timeout(TIMEOUT, client.events.recv()).await.expect("no answer").expect("the core stopped");
+        let event = client.next_event(deadline, "for the stopped download's answers").await;
         client.apply(&event);
         if let Event::Reply { id, ok, value } = event {
             answers.insert(id, (ok, value["error"].as_str().map(str::to_string)));
@@ -718,14 +725,14 @@ async fn a_removed_servers_threads_stay_readable_from_the_copies_until_it_is_del
     client.ask(Command::CloseThread { thread_id: thread_id.clone() }).await.unwrap();
 
     // The client copies it to the other server by itself.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         let (own, _) = logs(&mut client, &build, &build).await;
         let (_, copy) = logs(&mut client, &spare, &build).await;
         if copy == Some(own) {
             break;
         }
-        assert!(tokio::time::Instant::now() < deadline, "the thread wasn't copied: {own} and {copy:?}");
+        assert!(Instant::now() < deadline, "the thread wasn't copied: {own} and {copy:?}");
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
