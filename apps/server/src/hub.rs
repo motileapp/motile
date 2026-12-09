@@ -1486,7 +1486,7 @@ impl Hub {
         Ok(())
     }
 
-    fn auto_updates(&self) -> bool {
+    pub(crate) fn auto_updates(&self) -> bool {
         self.store.setting(AUTO_UPDATE).is_some_and(|value| value == "true")
     }
 

@@ -853,10 +853,10 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
 /// Updates the server to `version`, as it does by itself or as a client asked while it was off: in
 /// place at once, or else once no agent works. A newer release than one installed and waiting takes
 /// its place, so the server starts once, into the newest. An update under way is waited for when
-/// `wait`, or else refused, as a server's request would hold up a handover. Nothing is done when it
-/// is there already.
-pub(crate) async fn update_to(hub: Arc<Hub>, version: &str, wait: bool) -> anyhow::Result<()> {
-    if wait {
+/// the server updates `by_itself`, or else refused, as a server's request would hold up a handover.
+/// Nothing is done when it is there already, or auto-update was turned off meanwhile.
+pub(crate) async fn update_to(hub: Arc<Hub>, version: &str, by_itself: bool) -> anyhow::Result<()> {
+    if by_itself {
         hold_update(&hub).await;
     } else if hub.updating.swap(true, Ordering::SeqCst) {
         anyhow::bail!("This server is busy updating. The update is tried again.");
@@ -864,7 +864,7 @@ pub(crate) async fn update_to(hub: Arc<Hub>, version: &str, wait: bool) -> anyho
     // Read while the update is held, so that no other request installs one meanwhile.
     let waiting = installed();
     let waiting_version = waiting.as_ref().map(|installed| installed.version.as_deref());
-    if !installs(env!("CARGO_PKG_VERSION"), waiting_version, version) {
+    if by_itself && !hub.auto_updates() || !installs(env!("CARGO_PKG_VERSION"), waiting_version, version) {
         hub.updating.store(false, Ordering::SeqCst);
         return Ok(());
     }
