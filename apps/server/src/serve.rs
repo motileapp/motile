@@ -809,27 +809,32 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
             send.finish()?;
             return Ok(());
         }
-        hub.set_update(Some(ServerUpdate::Installing { percent: None }));
-        let installed = match cutover::program() {
-            Ok(program) => install(Some(&mut send), &hub, None, program).await,
-            Err(error) => Err(error.into()),
-        };
-        let program = match installed {
-            Ok(program) => program,
-            Err(error) => {
-                hub.set_update(None);
-                hub.updating.store(false, Ordering::SeqCst);
-                write_frame(&mut send, &Message::Error { message: error_text(&error) }).await?;
-                send.finish()?;
-                return Ok(());
-            }
-        };
-        // Held until it is known whether the program takes over, which the update then follows.
-        let takes_over = takes_over(&hub, &program).await;
-        *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
-            Some(Installed { program: program.clone(), version: None, takes_over });
-        hub.updating.store(false, Ordering::SeqCst);
-        tokio::spawn(restart_when_idle(hub.clone(), program));
+        // An update by itself may have installed one meanwhile, which this request then follows.
+        if installed().is_some() {
+            hub.updating.store(false, Ordering::SeqCst);
+        } else {
+            hub.set_update(Some(ServerUpdate::Installing { percent: None }));
+            let installed = match cutover::program() {
+                Ok(program) => install(Some(&mut send), &hub, None, program).await,
+                Err(error) => Err(error.into()),
+            };
+            let program = match installed {
+                Ok(program) => program,
+                Err(error) => {
+                    hub.set_update(None);
+                    hub.updating.store(false, Ordering::SeqCst);
+                    write_frame(&mut send, &Message::Error { message: error_text(&error) }).await?;
+                    send.finish()?;
+                    return Ok(());
+                }
+            };
+            // Held until it is known whether the program takes over, which the update then follows.
+            let takes_over = takes_over(&hub, &program).await;
+            *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                Some(Installed { program: program.clone(), version: None, takes_over });
+            hub.updating.store(false, Ordering::SeqCst);
+            tokio::spawn(restart_when_idle(hub.clone(), program));
+        }
     }
     if when == Some(RestartWhen::Now) {
         RESTART_NOW.notify_one();
@@ -850,12 +855,14 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
 /// its place, so the server starts once, into the newest. Nothing to do when it is there already or
 /// an update is under way.
 pub(crate) async fn update_to(hub: Arc<Hub>, version: &str) -> anyhow::Result<()> {
+    if hub.updating.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    // Read while the update is held, so that no other request installs one meanwhile.
     let waiting = installed();
     let waiting_version = waiting.as_ref().map(|installed| installed.version.as_deref());
     if !installs(env!("CARGO_PKG_VERSION"), waiting_version, version) {
-        return Ok(());
-    }
-    if hub.updating.swap(true, Ordering::SeqCst) {
+        hub.updating.store(false, Ordering::SeqCst);
         return Ok(());
     }
     tracing::info!(version, "installing an update");
