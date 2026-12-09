@@ -747,7 +747,6 @@ impl Composer {
             .pt(px(8.))
             .pb(px(8.))
             .pl(px(1.))
-            .pr(px(4.))
             .cursor_default()
             .when(disabled, |button| button.opacity(c.opacity(theme::Opacity::Disabled)))
             // The shortcut opens the open thread's picker, never a side chat's.

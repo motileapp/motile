@@ -82,7 +82,7 @@ impl Sidebar {
             return None;
         }
         let server = store.server(Some(server_id))?;
-        Some(div().min_w_0().child(logos::server_label(server, TextSize::Xs, false, cx)).into_any_element())
+        Some(logos::server_label(server, TextSize::Xs, false, cx).into_any_element())
     }
 
     /// A thread's pull request in its row. A click opens the thread and then the pull request's
@@ -181,7 +181,7 @@ impl Sidebar {
                     .child(div().flex_1().min_w(px(6.)))
                     .child(
                         div()
-                            .min_w_0()
+                            .flex_shrink_0()
                             .flex()
                             .items_center()
                             .gap(px(STATUS_GAP))
@@ -411,7 +411,7 @@ impl Sidebar {
                             .child(div().flex_1().min_w(px(6.)))
                             .child(
                                 div()
-                                    .min_w_0()
+                                    .flex_shrink_0()
                                     .flex()
                                     .items_center()
                                     .gap(px(STATUS_GAP))
