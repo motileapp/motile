@@ -49,6 +49,9 @@ const RESUME_WITHIN: Duration = Duration::from_secs(100);
 const RESUME_AGAIN_AFTER: [Duration; 2] = [Duration::from_millis(250), Duration::from_secs(8)];
 /// How many times in a row a stream that broke off is taken up again.
 const BREAKS_AT_MOST: u32 = 3;
+/// How long a request that started coming may stop coming once the listener fences, before it is
+/// handed over as far as it came.
+const PARTIAL_PARKS_AFTER: Duration = Duration::from_secs(2);
 
 /// A connection the listener hands over, or takes up again.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -279,17 +282,16 @@ impl Connection {
 
     /// Reads the next request, writing what is left of the last answer meanwhile.
     async fn read_request(&mut self) -> Next {
+        let mut came = Instant::now();
         loop {
-            // Only between two requests: one that started coming goes on, so that what is handed
-            // over stays small.
-            if self.read.is_empty() {
-                self.set_status(Status::Reading);
-                if self.stage() != Stage::Open {
-                    return Next::Park(None);
-                }
-            } else {
-                self.set_status(Status::Settling);
+            // Between two requests, or once a request stopped coming: one that comes goes on, so
+            // that what is handed over stays small.
+            let fenced = self.stage() != Stage::Open;
+            let partial = !self.read.is_empty();
+            if fenced && (!partial || came.elapsed() >= PARTIAL_PARKS_AFTER) {
+                return Next::Park(None);
             }
+            self.set_status(if partial { Status::Settling } else { Status::Reading });
             match http1::take_request(&self.read, MAX_HTTP_REQUEST) {
                 Ok(Some((request, used))) => {
                     self.read.drain(..used);
@@ -315,12 +317,13 @@ impl Connection {
             tokio::select! {
                 read = reader.read_buf(&mut self.read), if self.unwritten.is_empty() => match read {
                     Ok(0) | Err(_) => return Next::Close,
-                    Ok(_) => {}
+                    Ok(_) => came = Instant::now(),
                 },
                 written = writer.write(&self.unwritten), if !self.unwritten.is_empty() => match written {
                     Ok(0) | Err(_) => return Next::Close,
                     Ok(written) => drop(self.unwritten.drain(..written)),
                 },
+                () = tokio::time::sleep_until(came + PARTIAL_PARKS_AFTER), if fenced && partial => {}
                 _ = self.stage.changed() => {}
             }
         }
@@ -528,11 +531,16 @@ impl Connection {
         let Some(stream) = stream else { return next };
         let way = self.listener.way.clone();
         tokio::spawn(async move {
-            let told = async {
-                let (mut send, mut recv) = way.tunnel.open(&GatewayRequest::Abandon { stream }).await?;
+            let asked = GatewayRequest::Abandon { stream };
+            let told = retrying(|| async {
+                let (mut send, mut recv) = way.tunnel.open(&asked).await?;
                 send.finish()?;
-                read_head(&mut recv).await
-            };
+                match read_head(&mut recv).await? {
+                    GatewayReply::Ok => Ok(()),
+                    GatewayReply::Error { message } => Err(Refused(message).into()),
+                    other => Err(Refused(format!("Your gateway answered {other:?}.")).into()),
+                }
+            });
             if let Err(error) = told.await {
                 tracing::debug!("couldn't tell the gateway an answer is no longer wanted: {error:#}");
             }
@@ -610,7 +618,7 @@ impl Connection {
                 return self.socket_broke_off(socket, error);
             }
             if socket.closing {
-                return Next::Finish;
+                return self.abandon(socket.stream, Next::Finish);
             }
             if socket.stream.is_some() && carry_again.is_none() && self.stage() == Stage::Pausing {
                 match self.pause(socket.stream.clone().unwrap_or_default()).await {
@@ -675,6 +683,7 @@ impl Connection {
         websocket::close(1011, "The gateway lost the WebSocket.", &mut self.unwritten);
         self.abandon(socket.stream, Next::Finish)
     }
+
     /// Answers the agent's pings and passes its messages on.
     async fn take_agents(&mut self, socket: &mut Socket) -> anyhow::Result<()> {
         while !socket.closing {
