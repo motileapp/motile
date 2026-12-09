@@ -4,7 +4,7 @@
 use anyhow::{Context, bail};
 use axum::http::StatusCode;
 
-const MAX_HEAD: usize = 64 * 1024;
+pub const MAX_HEAD: usize = 64 * 1024;
 const MAX_HEADERS: usize = 128;
 
 pub struct Request {
@@ -41,7 +41,6 @@ pub fn take_request(read: &[u8], max_body: usize) -> anyhow::Result<Option<(Requ
         .iter()
         .map(|header| (header.name.to_ascii_lowercase(), String::from_utf8_lossy(header.value).into_owned()))
         .collect();
-    let find = |name: &str| headers.iter().find(|(header, _)| header == name).map(|(_, value)| value.as_str());
     let says = |name: &str, token: &str| {
         headers.iter().any(|(header, value)| header == name && value.to_ascii_lowercase().contains(token))
     };
@@ -52,8 +51,13 @@ pub fn take_request(read: &[u8], max_body: usize) -> anyhow::Result<Option<(Requ
     let body = if chunked {
         dechunk(rest, max_body)?.map(|(body, used)| (body, head + used))
     } else {
-        let length: usize =
-            find("content-length").map(str::trim).unwrap_or("0").parse().context("A length isn't one.")?;
+        let mut lengths =
+            headers.iter().filter(|(header, _)| header == "content-length").map(|(_, value)| value.trim());
+        let length = lengths.next().unwrap_or("0");
+        if lengths.any(|other| other != length) {
+            bail!("The request has two lengths.");
+        }
+        let length: usize = length.parse().context("A length isn't one.")?;
         if length > max_body {
             bail!("The request is too large.");
         }
@@ -111,6 +115,9 @@ fn dechunk(read: &[u8], max_body: usize) -> anyhow::Result<Option<(Vec<u8>, usiz
         }
         if read.len() < at + size + 2 {
             return Ok(None);
+        }
+        if &read[at + size..at + size + 2] != b"\r\n" {
+            bail!("A chunk doesn't end where its size says.");
         }
         chunks.push((at, size));
         length += size;

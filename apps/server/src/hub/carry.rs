@@ -307,7 +307,7 @@ impl Hub {
     /// What can't be carried that holding new work back doesn't end.
     pub(crate) async fn blocked_besides_work(&self) -> Option<String> {
         if let (_, Some(gateway)) = self.listeners()
-            && gateway.uncarriable() > 0
+            && gateway.lasting() > 0
         {
             return Some("an agent's request to a gateway that can't carry it".to_string());
         }

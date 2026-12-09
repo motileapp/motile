@@ -26,6 +26,8 @@ const MAX_UNDELIVERED: usize = 64 * 1024 * 1024;
 const WRITE_AT_MOST: usize = 64 * 1024;
 /// How often the requests that ended and the carried ones nobody took up are forgotten.
 const SWEEP_EVERY: Duration = Duration::from_secs(10);
+/// How soon after a server took a carried request up its stream breaking off keeps it held.
+const TAKING_UP_SETTLES: Duration = Duration::from_secs(5);
 /// Ends a server's stream that another took over, so that it isn't taken for the answer's end.
 const TAKEN_OVER: u32 = 1;
 
@@ -139,6 +141,8 @@ struct Owner {
     taken: u64,
     /// Carried: nobody owns it, and it goes on until then.
     held_until: Option<Instant>,
+    /// When the owner took it up from being carried, and until when it was held.
+    taken_up: Option<(Instant, Instant)>,
     /// Its stream ended without being carried: the request stops.
     cancelled: bool,
     /// When the upstream request ended. What its server hasn't read yet may still be carried.
@@ -149,6 +153,7 @@ impl Owner {
     fn take(&mut self) -> u64 {
         self.taken += 1;
         self.current = Some(self.taken);
+        self.taken_up = self.held_until.filter(|_| self.held()).map(|until| (Instant::now(), until));
         self.held_until = None;
         self.taken
     }
@@ -165,10 +170,16 @@ impl Owner {
     }
 
     /// The owner `number` let go before the end, without the stream being carried.
+    /// One that took it up from being carried and lost it at once, as the server's new connection
+    /// broke, leaves it held for the server to take up again.
     fn leave(&mut self, number: u64) {
-        if self.owns(number) {
-            self.current = None;
-            self.cancelled = true;
+        if !self.owns(number) {
+            return;
+        }
+        self.current = None;
+        match self.taken_up.take().filter(|(at, _)| at.elapsed() < TAKING_UP_SETTLES) {
+            Some((_, until)) => self.held_until = Some(until),
+            None => self.cancelled = true,
         }
     }
 
@@ -284,7 +295,8 @@ impl Response {
         let wanted = {
             let mut state = self.state();
             state.body.extend_from_slice(bytes);
-            if state.body.len() > MAX_KEPT {
+            // A carried response stays whole: the server it was carried for takes it up.
+            if state.body.len() > MAX_KEPT && state.owner.current.is_some() {
                 state.too_long = true;
             }
             if !self.resumable || state.too_long {
@@ -292,9 +304,7 @@ impl Response {
                 state.body.drain(..written);
                 state.base = state.written;
             }
-            // Carried, it can no longer be taken up.
-            let lost = state.too_long && state.owner.current.is_none();
-            state.owner.wanted() && !lost
+            state.owner.wanted()
         };
         self.notify();
         wanted

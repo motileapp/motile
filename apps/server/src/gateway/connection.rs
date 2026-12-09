@@ -181,11 +181,13 @@ impl Socket {
 
     /// Sends the agent's message on, keeping it until the gateway says it took it.
     async fn forward(&mut self, message: WsMessage) -> anyhow::Result<()> {
-        write_frame(&mut self.send, &message).await?;
-        if self.stream.is_some() {
-            self.unacked.push_back(message);
+        if self.stream.is_none() {
+            return Ok(write_frame(&mut self.send, &message).await?);
         }
-        Ok(())
+        // Kept first: should the stream break off midway, it is sent again once taken up.
+        self.unacked.push_back(message);
+        let message = self.unacked.back().expect("just kept");
+        Ok(write_frame(&mut self.send, message).await?)
     }
 
     fn acknowledged(&mut self, count: u64) {
@@ -244,7 +246,7 @@ impl Connection {
                 Next::Approve { thread, call, keep_alive } => self.approve(thread, call, keep_alive).await,
                 Next::Park(midway) => return self.park(midway),
                 Next::Finish => {
-                    self.set_status(Status::Busy);
+                    self.set_status(Status::Settling);
                     let _ = tokio::time::timeout(FINISHES_WITHIN, self.stream.write_all(&self.unwritten)).await;
                     return None;
                 }
@@ -280,6 +282,10 @@ impl Connection {
                     self.continued = false;
                     return Next::Handle(request);
                 }
+                Ok(None) if self.read.len() > MAX_HTTP_REQUEST + http1::MAX_HEAD => {
+                    self.unwritten.extend(refusal(413, "The request is too large.", false));
+                    return Next::Finish;
+                }
                 Ok(None) => {
                     if !self.continued && http1::expects_continue(&self.read) {
                         self.unwritten.extend_from_slice(b"HTTP/1.1 100 Continue\r\n\r\n");
@@ -307,7 +313,7 @@ impl Connection {
     }
 
     async fn handle(&mut self, request: Request) -> Next {
-        self.set_status(Status::Busy);
+        self.set_status(Status::Settling);
         let keep_alive = request.keep_alive;
         let refuse = |this: &mut Self, status: u16, message: &str| {
             this.unwritten.extend(refusal(status, message, keep_alive));
@@ -362,6 +368,7 @@ impl Connection {
         let call = McpCall { mcp_server, method: request.method, headers, body: request.body };
         let (stream, recv) = ask(way, call.request(&thread), call.body.clone(), false).await?;
         let mut answer = Answer::new(stream, thread, recv, request.keep_alive);
+        answer.bodiless = call.method == "HEAD";
         answer.call = Some(call);
         Ok(Next::Answer(answer))
     }
@@ -377,8 +384,16 @@ impl Connection {
         let arguments = &message["params"]["arguments"];
         let input = if arguments.is_object() { arguments.to_string() } else { "{}".to_string() };
         let name = format!("mcp__{}__{tool}", call.mcp_server);
-        let asked = hub.ask_for_mcp_call(&thread, name, input);
-        let Some(approved) = self.unless_hung_up(asked).await else { return Next::Close };
+        let approved = match hub.ask_for_mcp_call(&thread, name, input).await {
+            Some((id, answered)) => match self.unless_hung_up(answered).await {
+                Some(answer) => answer.is_ok_and(|(allowed, _)| allowed),
+                None => {
+                    hub.withdraw_ask(&thread, &id).await;
+                    return Next::Close;
+                }
+            },
+            None => false,
+        };
         if !approved {
             self.unwritten.extend(refused_call(&message, keep_alive));
             return if keep_alive { Next::Read } else { Next::Finish };
@@ -689,8 +704,14 @@ impl Connection {
 
     /// Takes up what the gateway kept going while the server updated, or while it waited to.
     async fn resume(&mut self, midway: Midway) -> Next {
-        self.set_status(Status::Busy);
+        self.set_status(Status::Settling);
         let way = self.listener.way.clone();
+        if self.breaks > 0 {
+            let wait = RESUME_AGAIN_AFTER[0] * 2u32.pow(self.breaks - 1);
+            if self.unless_hung_up(tokio::time::sleep(wait)).await.is_none() {
+                return Next::Close;
+            }
+        }
         match midway {
             Midway::Response { stream, thread, from, framing, keep_alive, bodiless, call } => {
                 let asked = GatewayRequest::Resume { stream: stream.clone(), from };
@@ -699,7 +720,8 @@ impl Connection {
                     send.finish()?;
                     anyhow::Ok(recv)
                 });
-                match resumed.await {
+                let Some(resumed) = self.unless_hung_up(resumed).await else { return Next::Close };
+                match resumed {
                     Ok(recv) => {
                         let mut answer = Answer::new(Some(stream), thread, recv, keep_alive);
                         answer.framing = framing;
@@ -749,7 +771,8 @@ impl Connection {
                     }
                     anyhow::Ok(socket)
                 };
-                match resumed.await {
+                let Some(resumed) = self.unless_hung_up(resumed).await else { return Next::Close };
+                match resumed {
                     Ok(socket) => Next::Socket(socket),
                     Err(error) => {
                         tracing::warn!("couldn't take up a WebSocket from the gateway: {error:#}");
@@ -901,7 +924,8 @@ where
     let until = Instant::now() + RESUME_WITHIN;
     let [mut wait, longest] = RESUME_AGAIN_AFTER;
     loop {
-        match attempt().await {
+        let tried = tokio::time::timeout_at(until, attempt()).await;
+        match tried.unwrap_or_else(|_| Err(anyhow::anyhow!("Your gateway didn't answer in time."))) {
             Ok(done) => return Ok(done),
             Err(error) if error.is::<Refused>() || Instant::now() + wait >= until => return Err(error),
             Err(error) => tracing::debug!("couldn't reach the gateway to take a stream up again: {error:#}"),

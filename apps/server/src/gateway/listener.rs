@@ -34,8 +34,11 @@ pub(super) enum Stage {
 pub(super) enum Status {
     /// Between two requests, or reading one: parks once fenced.
     Reading,
-    /// Doing what can't be carried, which an update waits for.
+    /// Doing what can't be carried and may go on a while, which an update waits for before it starts.
     Busy,
+    /// Doing what can't be carried but ends soon, as sending a request: an update waits for it once
+    /// no new request is read.
+    Settling,
     /// In the middle of a resumable response or WebSocket: pauses once the listener does.
     Carriable,
     /// Stopped, until the gateway keeps its stream going (`Some`) or can't (`None`).
@@ -191,11 +194,17 @@ impl GatewayListener {
         });
     }
 
-    /// Requests the update waits for: those that can't be carried.
+    /// Requests the update waits for once fenced: those that can't be carried.
     pub fn uncarriable(&self) -> usize {
         let connections = self.connections();
-        let busy = connections.values().filter(|status| matches!(*lock(status), Status::Busy));
+        let busy = connections.values().filter(|status| matches!(*lock(status), Status::Busy | Status::Settling));
         busy.count()
+    }
+
+    /// Requests that can't be carried and may go on a while, which an update waits for before it starts.
+    pub fn lasting(&self) -> usize {
+        let connections = self.connections();
+        connections.values().filter(|status| matches!(*lock(status), Status::Busy)).count()
     }
 
     /// Stops the resumable responses and WebSockets between two of their pieces, then has the

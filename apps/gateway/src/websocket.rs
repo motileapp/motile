@@ -83,6 +83,7 @@ pub async fn serve(
                     WsMessage::Binary { data } => Message::binary(STANDARD.decode(data).unwrap_or_default()),
                     WsMessage::Delivered { .. } => continue,
                     WsMessage::Close { code, reason } => {
+                        socket.close(code, &reason);
                         let frame = CloseFrame { code: code.into(), reason: reason.into() };
                         let _ = to_openai.send(Message::Close(Some(frame))).await;
                         break;
