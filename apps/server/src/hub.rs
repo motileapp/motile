@@ -3727,7 +3727,8 @@ impl Hub {
 
     /// What git says now of the folder, which every client is told when it changed, with the pull
     /// request last looked up for its branch while that is still open or nothing was committed
-    /// since. Says too whether the pull request is due to be looked up again.
+    /// since. Says too whether the pull request is due to be looked up again; until then, the
+    /// threads don't follow it.
     async fn read_git_now(&self, path: &str) -> (Option<GitStatus>, Vec<ChangedFile>, bool) {
         let Some((mut status, files, head)) = git::status(path, &self.environment).await else {
             if self.lock_git().remove(path).is_some() {
@@ -3747,7 +3748,7 @@ impl Hub {
             let read = GitRead { status: status.clone(), head: looked_up_at, pull_request_read };
             (git.insert(path.to_string(), read), look_up)
         };
-        if let Some(found) = &status.pull_request {
+        if let Some(found) = status.pull_request.as_ref().filter(|_| !look_up) {
             self.follow_pull_request_of(path, found).await;
         }
         if before.map(|before| before.status).as_ref() != Some(&status) {
