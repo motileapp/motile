@@ -598,6 +598,7 @@ struct ThreadRow: View, Equatable {
                     ThreadServerLabel(serverID: thread.serverID)
                     AgentIcon(agent: thread.agent, size: .sm)
                 }
+                .fixedSize()
             }
             .foregroundStyle(Color.themeMutedStrongerForeground)
             .frame(height: scaled(16))
@@ -806,6 +807,7 @@ private struct DraftRow: View {
                         AgentIcon(agent: agent, size: .sm)
                     }
                 }
+                .fixedSize()
             }
             .foregroundStyle(Color.themeMutedStrongerForeground)
             .frame(height: scaled(16))

@@ -140,7 +140,7 @@ export function Composer({
           <span className="mx-[3px] flex size-8 cursor-default items-center justify-center rounded-full text-foreground hover:bg-border-composer">
             <PlusIcon className="size-[18px]" />
           </span>
-          <span className="mr-0.5 ml-auto flex h-8 cursor-default items-center rounded-md px-[11px] text-(length:--type-xs) font-medium text-muted-foreground hover:bg-border-composer hover:text-foreground">
+          <span className="mr-1 ml-auto flex h-8 cursor-default items-center rounded-md px-[11px] text-(length:--type-xs) font-medium text-muted-foreground hover:bg-border-composer hover:text-foreground">
             <Setting icon={<AgentIcon agent={thread.agent} size={14} />}>
               <Dotted text={thread.model} />
             </Setting>
@@ -162,7 +162,7 @@ export function Composer({
               {thread.approval ? "Supervised" : "Full access"}
             </Setting>
           </span>
-          <span className="mr-0.5 flex size-8 cursor-default items-center justify-center rounded-full text-foreground hover:bg-border-composer">
+          <span className="mr-1 flex size-8 cursor-default items-center justify-center rounded-full text-foreground hover:bg-border-composer">
             <MicIcon className="size-4" />
           </span>
           <button

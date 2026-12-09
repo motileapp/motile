@@ -18,7 +18,7 @@ struct ComposerSettings: View {
     let fit: ComposerSettingsFit
 
     var body: some View {
-        let reach = ControlReach(size: .regular, wordless: false, margin: ComposerView.margin(trailing: 4))
+        let reach = ControlReach(size: .regular, wordless: false, margin: ComposerView.margin(trailing: 0))
         let open = store.composerPickerScope == scope ? store.composerPicker : nil
         Button { toggle(.model) } label: {
             parts

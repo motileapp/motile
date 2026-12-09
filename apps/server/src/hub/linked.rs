@@ -408,7 +408,7 @@ impl Hub {
                 parent_thread_id: caller.to_string(),
                 tool_id: tool_id.clone(),
             };
-            self.change_link_use(|used| used.agents.push(started));
+            self.change_remote_agents(|agents| agents.push(started));
         }
         if let Some(tool_id) = &tool_id {
             live.change_tool(&self.store, tool_id, |call| {
@@ -533,14 +533,25 @@ impl Hub {
         self.link_use_changed.notify_one();
     }
 
+    /// Changes the agents this server's agents started on other servers, kept at once so that
+    /// their parents still hear how they did after a restart.
+    fn change_remote_agents(&self, change: impl FnOnce(&mut Vec<RemoteAgent>)) {
+        self.change_link_use(|used| change(&mut used.agents));
+        self.keep_link_use();
+    }
+
+    fn keep_link_use(&self) {
+        let kept = serde_json::to_string(&*self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        if let Err(error) = self.store.set_setting(LINK_USE, Some(&kept.unwrap_or_default())) {
+            tracing::warn!("couldn't keep what the agents do on other servers: {error:#}");
+        }
+    }
+
     async fn keep_link_use_told(self: Arc<Self>) {
         loop {
             self.link_use_changed.notified().await;
             tokio::time::sleep(LINK_USE_TOLD_AFTER).await;
-            let kept = serde_json::to_string(&*self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
-            if let Err(error) = self.store.set_setting(LINK_USE, Some(&kept.unwrap_or_default())) {
-                tracing::warn!("couldn't keep what the agents do on other servers: {error:#}");
-            }
+            self.keep_link_use();
             self.announce_server();
         }
     }
@@ -629,8 +640,8 @@ impl Hub {
         if started.is_some()
             && matches!(notice.event, NoticeEvent::Finished | NoticeEvent::Failed | NoticeEvent::Stopped)
         {
-            self.change_link_use(|used| {
-                used.agents.retain(|agent| !(agent.server == from && agent.thread_id == notice.thread_id));
+            self.change_remote_agents(|agents| {
+                agents.retain(|agent| !(agent.server == from && agent.thread_id == notice.thread_id));
             });
         }
         if let Some(tool_id) = started.as_ref().and_then(|started| started.tool_id.as_ref()) {
