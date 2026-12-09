@@ -19,6 +19,9 @@ use crate::agents::environment::Environment;
 
 const QUICK: Duration = Duration::from_secs(30);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
+/// How long a repository's fetch stands for the ones the clients ask for as they open a thread.
+const FETCH_FRESH: Duration = Duration::from_secs(15);
+const FETCH_FRESH_VARIABLE: &str = "MOTILE_FETCH_FRESH_SECONDS";
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 /// A commit runs the repository's hooks, which may run its tests.
 const COMMIT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -409,6 +412,7 @@ type Fetches = Arc<Mutex<Option<Fetched>>>;
 
 struct Fetched {
     started: Instant,
+    ended: Instant,
     problem: Option<String>,
 }
 
@@ -419,6 +423,35 @@ async fn fetches_of(folder: &str, environment: &Environment) -> Fetches {
         .and_then(|common| Path::new(folder).join(common.trim()).canonicalize().ok())
         .unwrap_or_else(|| PathBuf::from(folder));
     FETCHES.lock().unwrap().entry(repository).or_default().clone()
+}
+
+fn fetch_fresh(environment: &Environment) -> Duration {
+    let seconds = environment.variables.get(FETCH_FRESH_VARIABLE).and_then(|seconds| seconds.parse().ok());
+    seconds.map_or(FETCH_FRESH, Duration::from_secs)
+}
+
+/// Fetches the repository unless a fetch ended less than `FETCH_FRESH` ago, waiting for one that
+/// runs. Says what the last fetch said, and whether this one fetched.
+pub async fn fetch_unless_fresh(folder: &str, environment: &Environment) -> (Option<String>, bool) {
+    let fresh = fetch_fresh(environment);
+    let fetches = fetches_of(folder, environment).await;
+    let mut last = fetches.lock().await;
+    if let Some(fetched) = last.as_ref().filter(|fetched| fetched.ended.elapsed() < fresh) {
+        return (fetched.problem.clone(), false);
+    }
+    let started = Instant::now();
+    let problem = fetch_retrying(folder, environment, &[]).await.err().map(|error| format!("{error:#}"));
+    *last = Some(Fetched { started, ended: Instant::now(), problem: problem.clone() });
+    (problem, true)
+}
+
+/// What the repository's last fetch said when it ended less than `FETCH_FRESH` ago, without
+/// waiting for one that runs.
+pub async fn fresh_fetch_problem(folder: &str, environment: &Environment) -> Option<String> {
+    let fetches = fetches_of(folder, environment).await;
+    let last = fetches.try_lock().ok()?;
+    let fetched = last.as_ref().filter(|fetched| fetched.ended.elapsed() < fetch_fresh(environment))?;
+    fetched.problem.clone()
 }
 
 /// Asks the remote for what is new. A remote that can't be reached leaves what was known, and
@@ -433,7 +466,7 @@ pub async fn fetch(folder: &str, environment: &Environment) -> Option<String> {
     }
     let started = Instant::now();
     let problem = fetch_retrying(folder, environment, &[]).await.err().map(|error| format!("{error:#}"));
-    *last = Some(Fetched { started, problem: problem.clone() });
+    *last = Some(Fetched { started, ended: Instant::now(), problem: problem.clone() });
     problem
 }
 
