@@ -817,8 +817,8 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
         let program = match installed {
             Ok(program) => program,
             Err(error) => {
-                hub.updating.store(false, Ordering::SeqCst);
                 hub.set_update(None);
+                hub.updating.store(false, Ordering::SeqCst);
                 write_frame(&mut send, &Message::Error { message: error_text(&error) }).await?;
                 send.finish()?;
                 return Ok(());
@@ -871,23 +871,21 @@ pub(crate) async fn update_to(hub: Arc<Hub>, version: &str) -> anyhow::Result<()
     // An update already installed goes on as it was, in place or once the agents finish.
     let still = waiting.as_ref().map(|waiting| resting(waiting.takes_over));
     let program = installed.inspect_err(|_| {
-        hub.updating.store(false, Ordering::SeqCst);
         hub.set_update(still);
+        hub.updating.store(false, Ordering::SeqCst);
     })?;
     // Held until it is known whether the program takes over, which the update under way follows.
     let takes_over = takes_over(&hub, &program).await;
     *INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
         Some(Installed { program: program.clone(), version: Some(version.to_string()), takes_over });
+    // The update under way goes on with this release, in place or not as it can.
+    if waiting.is_some() {
+        hub.set_update(Some(resting(takes_over)));
+    }
     hub.updating.store(false, Ordering::SeqCst);
     match waiting {
-        // The update under way goes on with this release, in place or not as it can.
-        Some(_) => {
-            hub.set_update(Some(resting(takes_over)));
-            REPLACED.notify_one();
-        }
-        None => {
-            tokio::spawn(restart_when_idle(hub, program));
-        }
+        Some(_) => REPLACED.notify_one(),
+        None => drop(tokio::spawn(restart_when_idle(hub, program))),
     }
     Ok(())
 }
@@ -954,21 +952,15 @@ async fn takes_over(hub: &Hub, program: &Path) -> bool {
 }
 
 /// Hands the server over to the installed program, with everything that runs, trying again a few
-/// times while it is busy with what can't be carried. `false` when it couldn't; `now` once the
-/// client asked to restart at once meanwhile.
+/// times while it is busy with what can't be carried. `false` when it couldn't, with the update
+/// held; `now` once the client asked to restart at once meanwhile.
 async fn hand_over(hub: &Arc<Hub>, program: &Path, now: &mut bool) -> bool {
-    let Some(data) = cutover::data() else { return false };
     let waits = HANDS_OVER_AGAIN_AFTER.iter().copied().map(Some).chain([None]);
     for wait in waits {
         // Held until the handover, so that no other release replaces the program it checked.
-        while hub.updating.swap(true, Ordering::SeqCst) {
-            tokio::time::sleep(IDLE_CHECK).await;
-        }
+        hold_update(hub).await;
         // A newer release that took its place may not take over.
-        if installed_takes_over() != Some(true) {
-            hub.updating.store(false, Ordering::SeqCst);
-            return false;
-        }
+        let Some(data) = cutover::data().filter(|_| installed_takes_over() == Some(true)) else { return false };
         match cutover::freeze::prepare(hub, program, data, &RESTART_NOW).await {
             Ok(prepared) => {
                 RESTARTING.send_replace(true);
@@ -980,29 +972,35 @@ async fn hand_over(hub: &Arc<Hub>, program: &Path, now: &mut bool) -> bool {
                 return true;
             }
             Err(error) if error.is::<cutover::freeze::RestartNow>() => {
-                hub.updating.store(false, Ordering::SeqCst);
                 *now = true;
                 return false;
             }
             // Back from the freeze, the clients use the server again and see it as still updating:
             // nothing is to be stopped while it tries again.
             Err(error) => {
-                hub.updating.store(false, Ordering::SeqCst);
                 tracing::warn!("couldn't hand the server over to the update yet: {error:#}");
                 hub.set_update(Some(resting(true)));
             }
         }
-        let Some(wait) = wait else { break };
+        let Some(wait) = wait else { return false };
+        hub.updating.store(false, Ordering::SeqCst);
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
             _ = REPLACED.notified() => {}
-            _ = RESTART_NOW.notified() => {
-                *now = true;
-                break;
-            }
+            _ = RESTART_NOW.notified() => *now = true,
+        }
+        if *now {
+            hold_update(hub).await;
+            return false;
         }
     }
     false
+}
+
+async fn hold_update(hub: &Hub) {
+    while hub.updating.swap(true, Ordering::SeqCst) {
+        tokio::time::sleep(IDLE_CHECK).await;
+    }
 }
 
 /// Starts the installed program in this one's place: with everything that runs when it can take
@@ -1016,8 +1014,9 @@ async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf) {
             if hand_over(&hub, &program, &mut now).await {
                 return;
             }
-            // From here the update restarts the server, as the clients are to show.
+            // From here the release whose handover failed restarts the server, as the clients are to show.
             set_installed_takes_over(false);
+            hub.updating.store(false, Ordering::SeqCst);
         }
         if hub.any_running().await {
             hub.set_update(Some(ServerUpdate::Waiting));
@@ -1030,9 +1029,7 @@ async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf) {
                 _ = REPLACED.notified() => if installed_takes_over() == Some(true) { continue 'installed },
             }
         }
-        while hub.updating.swap(true, Ordering::SeqCst) {
-            tokio::time::sleep(IDLE_CHECK).await;
-        }
+        hold_update(&hub).await;
         // A newer release that takes over in place may have come meanwhile, or agents started again.
         if installed_takes_over() == Some(true) || !now && hub.any_running().await {
             hub.updating.store(false, Ordering::SeqCst);
