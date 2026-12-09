@@ -46,7 +46,7 @@ const SWEEP_EDGE: f32 = 6.;
 /// The microphone, with what dictation needs over it when it is offered. While it records, the
 /// same button stops it: its microphone turns into a square, `stops` of the way. Held, it records
 /// until it is let go, and the pointer's height says whether that sends, stops or drops what it
-/// heard.
+/// heard. While letting go sends, it is blue and the send button takes its quiet colour.
 #[allow(clippy::too_many_arguments)]
 pub fn mic_button(
     store: &Entity<Store>,
@@ -69,7 +69,11 @@ pub fn mic_button(
         _ => ActionButton::new("dictate", "")
             .picture(mic_glyph(stops, c))
             .help(if phase.is_some() { "Stop and write it out" } else { "Dictate" })
-            .variant(if phase.is_some() { Variant::Stop } else { Variant::Ghost })
+            .variant(match (phase, state.dictation.hold) {
+                (None, _) => Variant::Ghost,
+                (Some(Phase::Recording), Some(Hold::Send)) => Variant::Primary,
+                (Some(_), _) => Variant::Stop,
+            })
             .tint(Some(c.foreground))
             .disabled(phase.is_some_and(|phase| phase != Phase::Recording)),
     };
@@ -122,23 +126,34 @@ pub fn mic_button(
         .children(popover)
 }
 
-/// The microphone, or the square that stops what it records, `stops` of the way from one to the other.
+/// The microphone, or the square that stops what it records, `stops` of the way from one to the
+/// other, each shrinking into the other.
 fn mic_glyph(stops: f32, c: &theme::Colors) -> Div {
-    let side = px(MIC_SYMBOL.side());
+    stacked(
+        MIC_SYMBOL,
+        [
+            (1. - stops, icons::symbol_side("mic", MIC_SYMBOL.side() * grown(1. - stops)).into_any_element()),
+            (stops, stop_square(grown(stops), c.foreground)),
+        ],
+    )
+}
+
+/// Symbols in one place, each faded `t` of the way in, so one shrinks out as another grows in.
+fn stacked(size: IconSize, layers: impl IntoIterator<Item = (f32, AnyElement)>) -> Div {
+    let centred = || div().absolute().inset_0().flex().items_center().justify_center();
     div()
         .relative()
-        .size(side)
-        .child(div().absolute().inset_0().opacity(1. - stops).child(icons::symbol("mic", MIC_SYMBOL)))
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .opacity(stops)
-                .child(div().size(px(11.)).rounded(px(2.5)).bg(c.foreground)),
-        )
+        .size(px(size.side()))
+        .children(layers.into_iter().map(|(t, layer)| centred().opacity(t).child(layer)))
+}
+
+/// The scale of a symbol `t` of the way in.
+fn grown(t: f32) -> f32 {
+    0.4 + 0.6 * t
+}
+
+fn stop_square(scale: f32, ink: Hsla) -> AnyElement {
+    div().size(px(11. * scale)).rounded(px(2.5 * scale)).bg(ink).into_any_element()
 }
 
 /// The composer's first button while the microphone is held says what letting go does by its
@@ -159,17 +174,21 @@ fn release_words(hold: Hold) -> &'static str {
     }
 }
 
-/// The square that stops what the held microphone records, `crossed` of the way to the cross that
-/// drops it, in `ink`.
-pub fn held_glyph(crossed: f32, ink: Hsla) -> Div {
-    let side = px(MIC_SYMBOL.side());
-    let centred = || div().absolute().inset_0().flex().items_center().justify_center();
-    div()
-        .relative()
-        .size(side)
-        .text_color(ink)
-        .child(centred().opacity(1. - crossed).child(div().size(px(11.)).rounded(px(2.5)).bg(ink)))
-        .child(centred().opacity(crossed).child(icons::symbol("x", MIC_SYMBOL)))
+/// The composer's first button's symbol: the plus, turned `turned` of the way into the cross that
+/// drops a dictation, or while the microphone is held, the square that stops it and the cross, each
+/// shrinking into the next. `shown` is how far each of the three is in, in `ink`.
+pub fn first_glyph(turned: f32, shown: [f32; 3], ink: Hsla) -> Div {
+    let [plus, square, cross] = shown;
+    let plus_side = IconSize::Lg.side() * grown(plus);
+    stacked(
+        IconSize::Lg,
+        [
+            (plus, icons::symbol_side("plus", plus_side).rotate(45. * turned).into_any_element()),
+            (square, stop_square(grown(square), ink)),
+            (cross, icons::symbol_side("x", MIC_SYMBOL.side() * grown(cross)).into_any_element()),
+        ],
+    )
+    .text_color(ink)
 }
 
 /// A press that does `run` to the store.
@@ -339,7 +358,7 @@ pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
             .text_size(TextSize::Xs)
             .text_color(c.muted_foreground)
             .child(match keys_held {
-                true => format!("{} · Esc to cancel", release_words(hold)),
+                true => format!("{} · Backspace to cancel", release_words(hold)),
                 false => release_words(hold).to_string(),
             })
     });

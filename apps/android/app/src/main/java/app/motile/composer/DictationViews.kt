@@ -132,14 +132,24 @@ fun ComposerMicButton() {
         )
     } else {
         val haptics = LocalHapticFeedback.current
+        var heldBefore by remember { mutableStateOf<DictationModel.Hold?>(null) }
+        // A keyboard tap as the hold starts, as Telegram does, and a tick each time letting go would do another thing.
         LaunchedEffect(dictation.hold) {
-            if (phase != null && dictation.hold != null) haptics.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+            val hold = dictation.hold
+            if (phase != null && hold != null) {
+                haptics.performHapticFeedback(if (heldBefore == null) HapticFeedbackType.KeyboardTap else HapticFeedbackType.SegmentFrequentTick)
+            }
+            heldBefore = hold
         }
         ActionButton(
             "", picture = { MicGlyph(stops = phase == DictationModel.Phase.Recording && dictation.hold == null && !dictation.pressing) },
             modifier = Modifier.holding(dictation, scope, LocalComposerPlace.current),
             help = if (phase == null) store.shortcuts.help("Dictate", "dictation.toggle") else "Stop and write it out",
-            variant = if (phase == null) ButtonVariant.Ghost else ButtonVariant.Stop,
+            variant = when {
+                phase == null -> ButtonVariant.Ghost
+                dictation.hold == DictationModel.Hold.Send -> ButtonVariant.Primary
+                else -> ButtonVariant.Stop
+            },
             pending = phase == null && need == DictationNeed.Preparing, round = true, tint = Theme.colors.foreground, margin = margin,
             disabled = phase != null && phase != DictationModel.Phase.Recording,
         ) { if (phase == null) press() else dictation.stop() }
@@ -188,18 +198,9 @@ private fun Modifier.holding(dictation: DictationModel, scope: ComposerScope, co
 /** The microphone, or the square that stops what it records, each shrinking into the other. */
 @Composable
 private fun MicGlyph(stops: Boolean) {
-    val shown by animateFloatAsState(if (stops) 1f else 0f, tween(200), label = "stops")
     Box(contentAlignment = Alignment.Center) {
-        Icon(Symbol.Mic, micSymbolSize, Modifier.graphicsLayer {
-            alpha = 1f - shown
-            scaleX = 1f - 0.6f * shown
-            scaleY = scaleX
-        })
-        Box(Modifier.graphicsLayer {
-            alpha = shown
-            scaleX = 0.4f + 0.6f * shown
-            scaleY = scaleX
-        }) { StopMark() }
+        Icon(Symbol.Mic, micSymbolSize, Modifier.swapped(!stops))
+        Box(Modifier.swapped(stops)) { StopMark() }
     }
 }
 
@@ -343,31 +344,40 @@ private fun Offer(
 fun ComposerLeadingButton(dictating: Boolean) {
     val dictation = LocalStore.current.dictation
     val hold = dictation.hold.takeIf { dictating }
-    if (hold != null) {
-        return ActionButton(
-            "", picture = { HoldGlyph(hold) }, help = "Cancel dictation", variant = hold.variant, round = true, tint = hold.tint,
-            margin = ComposerView.margin(leading = ComposerView.edge),
-        ) { dictation.cancel() }
-    }
     val turn by animateFloatAsState(if (dictating) 45f else 0f, tween(250), label = "turn")
-    val turned = Modifier.graphicsLayer {
-        rotationZ = turn
-        transformOrigin = TransformOrigin(1f - (ControlSize.Regular.height / 2 + 1.dp).toPx() / size.width, 0.5f)
+    if (!dictating) {
+        return AttachMenu(Modifier.graphicsLayer {
+            rotationZ = turn
+            transformOrigin = TransformOrigin(1f - (ControlSize.Regular.height / 2 + 1.dp).toPx() / size.width, 0.5f)
+        })
     }
-    if (!dictating) return AttachMenu(turned)
     ActionButton(
-        icon = Symbol.Plus, modifier = turned, help = "Cancel dictation", symbolSize = IconSize.Xl, round = true, tint = Theme.colors.foreground,
-        margin = ComposerView.margin(leading = ComposerView.edge),
+        "", picture = { LeadingGlyph(turn, hold) }, help = "Cancel dictation", variant = hold?.variant ?: ButtonVariant.Ghost, round = true,
+        tint = if (hold == null) Theme.colors.foreground else hold.tint, margin = ComposerView.margin(leading = ComposerView.edge),
     ) { dictation.cancel() }
 }
 
-/** The square that stops, or the cross that drops, on the held microphone's first button. */
+/**
+ * The first button's symbol while it dictates: the plus turned into the cross that drops it, or while
+ * the microphone is held, the square that stops it and the cross, each shrinking into the next.
+ */
 @Composable
-private fun HoldGlyph(hold: DictationModel.Hold) {
-    val cancels by animateFloatAsState(if (hold == DictationModel.Hold.Cancel) 1f else 0f, tween(WAVE_FADE), label = "cancels")
+private fun LeadingGlyph(turn: Float, hold: DictationModel.Hold?) {
     Box(contentAlignment = Alignment.Center) {
-        Box(Modifier.alpha(1f - cancels)) { StopMark() }
-        Icon(Symbol.X, micSymbolSize, Modifier.alpha(cancels))
+        Icon(Symbol.Plus, IconSize.Xl, Modifier.swapped(hold == null).graphicsLayer { rotationZ = turn })
+        Box(Modifier.swapped(hold == DictationModel.Hold.Send || hold == DictationModel.Hold.Stop)) { StopMark() }
+        Icon(Symbol.X, micSymbolSize, Modifier.swapped(hold == DictationModel.Hold.Cancel))
+    }
+}
+
+/** Grows in while `shown`, and shrinks out as another symbol in its place grows in. */
+@Composable
+private fun Modifier.swapped(shown: Boolean): Modifier {
+    val grown by animateFloatAsState(if (shown) 1f else 0f, tween(200), label = "swapped")
+    return graphicsLayer {
+        alpha = grown
+        scaleX = 0.4f + 0.6f * grown
+        scaleY = scaleX
     }
 }
 
@@ -407,7 +417,7 @@ fun DictationBar() {
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         dictation.hold?.takeIf { recording }?.let {
-            val text = if (dictation.keysHeld) "${it.release} · Esc to cancel" else it.release
+            val text = if (dictation.keysHeld) "${it.release} · Backspace to cancel" else it.release
             Text(text, Modifier.padding(start = 6.dp), size = TextSize.Xs, color = Theme.colors.mutedForeground, maxLines = 1)
         }
         Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {

@@ -444,7 +444,7 @@ struct ComposerSendButtons: View {
             if sends || dictating != nil {
                 ActionButton(
                     icon: .arrowUp, help: store.attachmentsHold(scope) ?? (off ? offHelp : running ? whileRunning : "Send"),
-                    variant: connecting || off ? .waiting : .primary,
+                    variant: connecting || off ? .waiting : held == .send ? .stop : .primary,
                     symbolSize: .md, round: true, signals: connecting, glass: true, margin: ComposerView.margin(leading: ComposerView.sendGap, trailing: ComposerView.edge)
                 ) {
                     dictating == nil ? store.send(in: scope) : store.dictation.stop(send: true)

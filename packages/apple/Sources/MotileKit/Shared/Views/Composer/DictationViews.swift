@@ -6,7 +6,8 @@ private let micSymbolSize = IconSize.md
 /// The microphone beside the send button. Until dictation can record it says what it needs, and
 /// while what it needs downloads it shows how far it is. While it records, the same button is the
 /// way to stop and write it out: its microphone turns into a square. Held, it records until it is
-/// let go, and the finger's height says whether that sends, stops or drops what it heard.
+/// let go, and the finger's height says whether that sends, stops or drops what it heard. While letting
+/// go sends, it is blue and the send button takes its quiet colour.
 struct ComposerMicButton: View {
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
@@ -30,7 +31,7 @@ struct ComposerMicButton: View {
                 ActionButton(
                     "", picture: AnyView(MicGlyph(stops: phase == .recording && dictation.hold == nil && !dictation.pressing)),
                     help: phase == nil ? store.shortcuts.help("Dictate", "dictation.toggle") : "Stop and write it out",
-                    variant: phase == nil ? .ghost : .stop, pending: phase == nil && dictation.need() == .preparing,
+                    variant: phase == nil ? .ghost : dictation.hold == .send ? .primary : .stop, pending: phase == nil && dictation.need() == .preparing,
                     round: true, tint: .themeForeground, margin: margin
                 ) {
                     phase == nil ? dictation.pressed(in: scope) : dictation.stop()
@@ -43,7 +44,11 @@ struct ComposerMicButton: View {
                     DispatchQueue.main.async { touching ? dictation.micDrawnHeld() : dictation.micReleased(cancelled: true) }
                 }
                 #if os(iOS)
-                .sensoryFeedback(.selection, trigger: dictation.hold) { _, now in now != nil }
+                // A light tap as the hold starts, as Telegram does, and a tick each time letting go would do another thing.
+                .sensoryFeedback(trigger: dictation.hold) { before, now in
+                    guard now != nil else { return nil }
+                    return before == nil ? .impact(weight: .light) : .selection
+                }
                 #endif
             }
         }
@@ -318,11 +323,18 @@ private struct MicGlyph: View {
     var body: some View {
         ZStack {
             Image(.mic, size: micSymbolSize)
-                .animation(.easeOut(duration: DictationBar.turn)) { $0.scaleEffect(stops ? 0.4 : 1).opacity(stops ? 0 : 1) }
+                .swapped(in: !stops)
             RoundedRectangle(cornerRadius: 2.5)
                 .frame(width: 11, height: 11)
-                .animation(.easeOut(duration: DictationBar.turn)) { $0.scaleEffect(stops ? 1 : 0.4).opacity(stops ? 1 : 0) }
+                .swapped(in: stops)
         }
+    }
+}
+
+extension View {
+    /// Grows in from nothing while `shown`, and shrinks away as another symbol in its place grows in.
+    fileprivate func swapped(in shown: Bool) -> some View {
+        animation(.easeOut(duration: DictationBar.turn)) { $0.scaleEffect(shown ? 1 : 0.01) }
     }
 }
 
@@ -349,24 +361,22 @@ extension DictationModel.Hold {
 }
 
 /// The composer's first button while it dictates: the plus turned into the cross that drops it, or
-/// while the microphone is held, the square that stops it and the cross, on the colour of what
-/// letting go does.
+/// while the microphone is held, the square that stops it and the cross, each shrinking into the
+/// next, on the colour of what letting go does.
 struct DictationFirstGlyph: View {
     let turned: Bool
     let hold: DictationModel.Hold?
     let plusSize: IconSize
 
     var body: some View {
-        if let hold {
-            ZStack {
-                RoundedRectangle(cornerRadius: 2.5)
-                    .frame(width: 11, height: 11)
-                    .animation(.easeOut(duration: DictationBar.turn)) { $0.opacity(hold == .cancel ? 0 : 1) }
-                Image(.x, size: micSymbolSize)
-                    .animation(.easeOut(duration: DictationBar.turn)) { $0.opacity(hold == .cancel ? 1 : 0) }
-            }
-        } else {
+        ZStack {
             TurningPlus(turned: turned, size: plusSize)
+                .swapped(in: hold == nil)
+            RoundedRectangle(cornerRadius: 2.5)
+                .frame(width: 11, height: 11)
+                .swapped(in: hold == .send || hold == .stop)
+            Image(.x, size: micSymbolSize)
+                .swapped(in: hold == .cancel)
         }
     }
 }
@@ -400,7 +410,7 @@ struct DictationBar: View {
         let stopped = phase != .recording
         HStack(spacing: 8) {
             if let hold = dictation.hold, !stopped {
-                Text(dictation.keysHeld ? "\(hold.release) · Esc to cancel" : hold.release)
+                Text(dictation.keysHeld ? "\(hold.release) · Backspace to cancel" : hold.release)
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedForeground)
                     .lineLimit(1)
