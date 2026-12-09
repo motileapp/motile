@@ -31,6 +31,7 @@ enum Symbol: String {
     case chevronLeft = "\u{e06e}"
     case chevronRight = "\u{e06f}"
     case chevronUp = "\u{e070}"
+    case chevronsUpDown = "\u{e211}"
     /// Claude's, OpenAI's, Antigravity's and GitHub's logos, which Lucide doesn't have. Antigravity's
     /// is in its own colours, which nothing tints; its mark is its "A" in one colour.
     case claude = "claude"
