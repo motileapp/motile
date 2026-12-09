@@ -3029,14 +3029,16 @@ impl Core {
         names.collect()
     }
 
-    /// Gives the open thread's transcript the servers' names and where the thread moved.
+    /// Gives the open thread's transcript its folder, the servers' names and where the thread moved.
     fn refresh_places(&mut self, thread_id: &str) {
         let Some(server_id) = self.open.get(thread_id).map(|open| open.server_id.clone()) else { return };
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
         let thread = server.and_then(|server| server.threads.get(thread_id));
+        let cwd = thread.map(|thread| thread.cwd.clone()).unwrap_or_default();
         let places = Places::of(&server_id, thread, self.server_names());
         let Some(open) = self.open.get_mut(thread_id) else { return };
-        if let Some(splice) = open.transcript.set_places(places) {
+        let splices = [open.transcript.set_cwd(&cwd), open.transcript.set_places(places)];
+        for splice in splices.into_iter().flatten() {
             self.emit_rows(thread_id, false, splice);
         }
     }
@@ -4012,6 +4014,15 @@ impl Core {
                 self.schedule_render();
             }
             Message::Activity { activity } => {
+                if !activity.running {
+                    let unrendered: Vec<String> = open.unrendered.drain().collect();
+                    let streamed: Vec<Splice> =
+                        unrendered.iter().filter_map(|id| open.transcript.refresh(id)).collect();
+                    for splice in streamed {
+                        self.emit_rows(thread_id, false, splice);
+                    }
+                }
+                let Some(open) = self.open.get_mut(thread_id) else { return };
                 let settled = if activity.running { None } else { open.transcript.end_streaming() };
                 self.cache.set_activity(thread_id, &activity);
                 let (queued, event) = activity_changed(thread_id, &mut open.transcript, activity, false);

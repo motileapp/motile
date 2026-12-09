@@ -379,6 +379,8 @@ final class RightPanel {
     private(set) var collapsed: Set<String> = []
     /// The file of the diff to bring into view, and a count that goes up with every request.
     private(set) var reveal: (path: String, count: Int)?
+    /// The file whose lines a chip asked to see last, and the lines.
+    private(set) var fileLines: (path: String, lines: CodeLines)?
 
     /// What each folder that was looked into has in it, by its path.
     private(set) var listings: [String: [FileEntry]] = [:]
@@ -719,6 +721,15 @@ final class RightPanel {
         if let scope { choose(scope) }
         if let path { reveal = (path, (reveal?.count ?? 0) + 1) }
         open(.diff)
+    }
+
+    /// Opens the file in its tab, with the lines it points at selected and in view.
+    func showFile(_ link: FileLink) {
+        if let first = link.line {
+            let count = (fileLines?.lines.count ?? 0) + 1
+            fileLines = (link.path, CodeLines(first: first, last: link.endLine ?? first, count: count))
+        }
+        open(.file(link.path))
     }
 
     /// Opens what the turn changed in the file in a tab of its own. A file has one such tab,

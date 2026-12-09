@@ -193,7 +193,7 @@ final class ProgramTextView: FlippedView, ProgramSelectable {
     }
 
     override func cursor(at point: CGPoint) -> NSCursor {
-        guard link(at: point) == nil else { return .pointingHand }
+        guard link(at: point) == nil else { return .arrow }
         return programRow != nil ? .iBeam : .arrow
     }
     #else

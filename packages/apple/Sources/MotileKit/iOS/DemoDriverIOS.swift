@@ -28,6 +28,7 @@ import UserNotifications
 ///     click <x> <y>                     clicks the server's screen there, in parts of its width and height
 ///     note                              opens or closes the last line of the server's in the transcript
 ///     file <path>                       opens a file in the panel
+///     chip <label>                      taps the reply's file chip that says it
 ///     shell <command>|keyboard          runs a command in the terminal shown, or gives it the keyboard
 ///     change <path>                     opens what the latest turn changed in a file
 ///     sheet commands|projects|settings|usage|server|thread|update|close
@@ -222,6 +223,17 @@ enum DemoDriver {
             default: store.rightPanel.isOpen = false
             }
         case "file": store.rightPanel.open(.file(rest))
+        case "chip":
+            for view in views(RowTextView.self) {
+                let text = view.content
+                var tapped: FileLink?
+                text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, stop in
+                    guard let url = value as? URL, let file = FileLink(url: url), (text.string as NSString).substring(with: range).contains(rest) else { return }
+                    tapped = file
+                    stop.pointee = true
+                }
+                if let tapped { return view.onFileLink?(tapped) ?? () }
+            }
         case "shell":
             guard rest != "keyboard" else {
                 _ = views(TerminalView.self).first?.becomeFirstResponder()

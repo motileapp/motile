@@ -345,6 +345,11 @@ class ProseSource(json: JSON) {
         if (moves.isEmpty()) link else TextLink(shown(link.start), shown(link.start + link.length) - shown(link.start), link.url)
     }
 
+    /** The threads' and files' chips where they are in the core's text, which copying gives as they are written. */
+    private val writtenChips: List<SkillSpan> = json.objects("chips").map(::SkillSpan)
+        .filter { it.written != null && it.start >= 0 && it.length > 0 && it.end <= written.length }
+        .sortedBy { it.start }
+
     /** Where a place in the core's text is in [text]: past every chip before it. */
     fun shown(at: Int): Int = at + moves.filter { it.first <= at }.sumOf { it.second }
 
@@ -387,7 +392,19 @@ class ProseSource(json: JSON) {
 
     fun slice(start: Int, end: Int): String = text.substring(start.coerceIn(0, text.length), end.coerceIn(0, text.length))
 
-    private fun writtenSlice(start: Int, end: Int): String = written.substring(start.coerceIn(0, written.length), end.coerceIn(0, written.length))
+    /** The core's text from `start` to `end`, each chip in it as it is written. */
+    private fun writtenSlice(start: Int, end: Int): String {
+        val from = start.coerceIn(0, written.length)
+        val to = end.coerceIn(from, written.length)
+        val out = StringBuilder()
+        var at = from
+        for (chip in writtenChips) {
+            if (chip.start < at || chip.end > to) continue
+            out.append(written, at, chip.start).append(chip.written)
+            at = chip.end
+        }
+        return out.append(written, at, to).toString()
+    }
 }
 
 /** A code row: its highlighting arrives after it, and is typeset off the main thread. */
@@ -754,9 +771,14 @@ object TextMarks {
     const val code = "motile.code"
     const val skill = "motile.skill"
     const val thread = "motile.thread"
+    const val file = "motile.file"
 
     /** The mark a chip of the kind is drawn by. */
-    fun of(kind: ChipKind): String = if (kind == ChipKind.Thread) thread else skill
+    fun of(kind: ChipKind): String = when (kind) {
+        ChipKind.Thread -> thread
+        ChipKind.File -> file
+        else -> skill
+    }
 
     /** How far inline code's box reaches past its glyphs, and the room the text beside it keeps. */
     val codeRoom = 4.sp

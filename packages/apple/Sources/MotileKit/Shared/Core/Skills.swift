@@ -48,15 +48,20 @@ struct SkillSpan {
     let written: String
     /// The address that opens a thread's chip.
     let thread: String?
+    /// The file a file's chip opens.
+    let file: FileLink?
 
     init(json: JSON) {
         range = NSRange(location: json.int("start"), length: json.int("len"))
         label = json.string("label")
         let thread = json.object("thread")
+        let file = json.object("file")
         self.thread = thread?.string("url")
-        kind = thread != nil ? .thread : json.bool("command") ? .command : .skill
+        self.file = file.map(FileLink.init(json:))
+        kind = thread != nil ? .thread : file != nil ? .file : json.bool("command") ? .command : .skill
         switch kind {
         case .thread: written = thread?.string("written") ?? ""
+        case .file: written = file?.string("written") ?? ""
         case .command: written = "/" + json.string("name")
         case .skill: written = "$" + json.string("name")
         }

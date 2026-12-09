@@ -222,7 +222,15 @@ pub fn chips(text: &str, skills: &[Skill], side_chats: bool) -> Vec<SkillChip> {
     let len = utf16_len(&text[range]);
     chips.insert(
         0,
-        SkillChip { start, len, name: name.to_string(), label: name.to_string(), command: true, thread: None },
+        SkillChip {
+            start,
+            len,
+            name: name.to_string(),
+            label: name.to_string(),
+            command: true,
+            thread: None,
+            file: None,
+        },
     );
     chips
 }

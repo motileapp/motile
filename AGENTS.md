@@ -440,6 +440,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "show the screenshot" | Makes an image, reads it (the Read row shows it when opened) and shows it |
 | "send the screenshot along the way" | Makes an image, sends it with `send_to_user`, runs the tests and ends with a short reply |
 | "show the logo" | Writes an SVG and shows it |
+| "point at the files" | Writes `lib/greeting.py` and answers with links to it and its lines, paths in code and a link that opens nothing, which show as file chips and text |
 | "show the icons" | Writes three 24-point SVG icons drawn in `currentColor`, a black one and a white one, and shows them on lines of their own |
 | "show the recording" | Shows a video with its preview image |
 | "send the report" | Sends a file to download |

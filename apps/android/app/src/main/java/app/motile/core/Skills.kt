@@ -29,22 +29,34 @@ data class SkillRow(
     )
 }
 
-/** What a chip stands for: a skill by its `$name`, Motile's own command, or a thread a link names. */
-enum class ChipKind { Skill, Command, Thread }
+/** What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, or a file of the thread's folder a reply points at. */
+enum class ChipKind { Skill, Command, Thread, File }
+
+/** The file a reply's chip opens: its path in the thread's folder, the lines it points at, counted from 1, and the path as the reply writes it. */
+data class ChipFile(val path: String, val line: Int? = null, val endLine: Int? = null, val written: String = path) {
+    constructor(json: JSON) : this(json.string("path"), json.optionalInt("line"), json.optionalInt("end_line"), json.string("written"))
+}
 
 /**
  * A chip of a text, in UTF-16 units as Kotlin's strings count: a skill it starts by its `$name`, the side chat command it starts with,
- * or a thread it links to, with the `url` that opens it.
+ * a thread it links to, with the `url` that opens it, or a file a reply points at. `written` is what a thread's or a file's chip stands
+ * for in the text, which copying gives.
  */
-data class SkillSpan(val start: Int, val length: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val url: String? = null) {
+data class SkillSpan(
+    val start: Int, val length: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val url: String? = null,
+    val file: ChipFile? = null, val written: String? = null,
+) {
     constructor(json: JSON) : this(
         json.int("start"), json.int("len"), json.string("name"), json.string("label"),
         when {
             json.obj("thread") != null -> ChipKind.Thread
+            json.obj("file") != null -> ChipKind.File
             json.bool("command") -> ChipKind.Command
             else -> ChipKind.Skill
         },
         json.obj("thread")?.string("url"),
+        json.obj("file")?.let(::ChipFile),
+        json.obj("thread")?.optionalString("written") ?: json.obj("file")?.optionalString("written"),
     )
 
     val end: Int get() = start + length

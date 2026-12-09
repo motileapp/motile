@@ -154,7 +154,7 @@ object Typesetter {
         return shown
     }
 
-    /** Styles the chip's text from `start`, which shows it, and has a thread's open the thread. */
+    /** Styles the chip's text from `start`, which shows it, and has a thread's open the thread and a file's the file in the panel. */
     private fun styleChip(builder: AnnotatedString.Builder, chip: SkillSpan, start: Int, palette: Palette) {
         val (chipStyle, symbolStyle) = SkillChip.styles(palette, chip.kind)
         val end = start + SkillChip.shown(chip.label, chip.kind).length
@@ -163,6 +163,7 @@ object Typesetter {
         builder.addStyle(SkillChip.leadStyle, start, start + 1)
         builder.addStringAnnotation(TextMarks.of(chip.kind), chip.name, start, end)
         chip.url?.let { url -> builder.addLink(LinkAnnotation.Url(url) { Platform.open(url) }, start, end) }
+        chip.file?.let { file -> builder.addLink(LinkAnnotation.Clickable(TextMarks.file) { Platform.openFile(file) }, start, end) }
     }
 
     private fun addLink(builder: AnnotatedString.Builder, url: String, start: Int, end: Int, palette: Palette) {

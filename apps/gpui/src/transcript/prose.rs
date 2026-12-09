@@ -25,7 +25,8 @@ pub enum ParaStyle {
     Quote(u8),
 }
 
-/// A chip of a text, by bytes of it: what it says, what it stands for, and the thread it opens.
+/// A chip of a text, by bytes of it: what it says, what it stands for, and the thread or the file
+/// it opens.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chip {
     pub range: Range<usize>,
@@ -36,12 +37,18 @@ pub struct Chip {
 
 impl Chip {
     fn of(range: Range<usize>, chip: &SkillChip) -> Self {
-        let kind = match (&chip.thread, chip.command) {
-            (Some(_), _) => Kind::Thread,
-            (None, true) => Kind::Command,
-            (None, false) => Kind::Skill,
+        let kind = match (&chip.thread, &chip.file, chip.command) {
+            (Some(_), _, _) => Kind::Thread,
+            (None, Some(_), _) => Kind::File,
+            (None, None, true) => Kind::Command,
+            (None, None, false) => Kind::Skill,
         };
-        Self { range, label: chip.label.clone(), kind, url: chip.thread.as_ref().map(|thread| thread.url.clone()) }
+        let url = chip
+            .thread
+            .as_ref()
+            .map(|thread| thread.url.clone())
+            .or_else(|| chip.file.as_ref().map(crate::transcript::file_links::address));
+        Self { range, label: chip.label.clone(), kind, url }
     }
 }
 
@@ -395,7 +402,7 @@ pub fn code_spans(code: &str, spans: &[u32]) -> Vec<(Range<usize>, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use motile_core::render::markdown::{Block, parse};
+    use motile_core::render::markdown::{Block, parse, parse_in};
 
     fn prose(markdown: &str) -> PreparedProse {
         let Some(Block::Prose(prose)) = parse(markdown).into_iter().next() else { panic!("no prose") };
@@ -422,6 +429,23 @@ mod tests {
         assert_eq!(&item.text[chip.range.clone()], "\u{a0}Fix the clamp");
         assert_eq!((chip.kind, chip.url.as_deref()), (Kind::Thread, Some("motile://thread/s1/t1")));
         assert!(item.links.is_empty());
+    }
+
+    #[test]
+    fn a_path_to_a_file_of_the_folder_is_a_chip_that_opens_it_at_its_lines() {
+        let Some(Block::Prose(prose)) =
+            parse_in("See [`src/hub.rs`](src/hub.rs#L4) now", &[], "/srv/api").into_iter().next()
+        else {
+            panic!("no prose")
+        };
+        let prepared = prepare(&prose);
+        let ProseBlock::Para(para) = &prepared.blocks[0] else { panic!("not a paragraph") };
+        let chip = &para.chips[0];
+        assert_eq!(&para.text[chip.range.clone()], "\u{a0}hub.rs · L4");
+        assert_eq!(chip.kind, Kind::File);
+        let file = chip.url.as_deref().and_then(crate::transcript::file_links::parse).expect("a file's address");
+        assert_eq!((file.path.as_str(), file.line, file.written.as_str()), ("src/hub.rs", Some(4), "src/hub.rs#L4"));
+        assert!(para.links.is_empty());
     }
 
     #[test]

@@ -111,6 +111,8 @@ private object CodeSheet {
     val NUMBER_FONT = TextSize.Xs
     /** A line is drawn no longer than this, which no screen shows past anyway. */
     const val MOST_COLUMNS = 3000
+    /** How many lines show above the first of the lines a file is opened at. */
+    const val LINES_ABOVE_SHOWN = 3
 }
 
 /** Where each file's items are in the list: its heading, and its first line when it shows any. */
@@ -147,6 +149,9 @@ private class CodeLayout(document: CodeDocument, collapsed: Set<String>) {
     }
 
     fun isHeading(item: Int): Boolean = headed && headings.contains(item)
+
+    /** The item of the file's line, when its lines show. */
+    fun item(file: Int, line: Int): Int? = lineStarts.getOrNull(file)?.takeIf { it >= 0 }?.plus(line)
 }
 
 /** The lines selected, all of them, of one file. */
@@ -163,6 +168,8 @@ private data class CodeSelection(val file: Int, val from: Int, val to: Int) {
  * A pull request's diff passes `marks`, which can show a box to mark each file viewed (`onViewed`)
  * and a bar beside the lines with conversations. Where `marks.commentable`, a tap on a line's
  * number calls `onComment` with the line, whose `CodeFile.commentable` says how GitHub counts it.
+ *
+ * `lines` of the first file are selected and scrolled to, a few lines below the top, and then `onLinesShown` is told.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -171,6 +178,8 @@ fun CodeView(
     modifier: Modifier = Modifier,
     collapsed: Set<String> = emptySet(),
     reveal: Pair<String, Int>? = null,
+    lines: CodeLines? = null,
+    onLinesShown: (CodeLines) -> Unit = {},
     marks: CodeMarks = CodeMarks(),
     onToggle: (String) -> Unit = {},
     onOpenFile: (String) -> Unit = {},
@@ -215,6 +224,18 @@ fun CodeView(
         wanted = null
         x = 0f
         listState.scrollToItem(layout.headings[file])
+    }
+
+    LaunchedEffect(lines, layout) {
+        val lines = lines ?: return@LaunchedEffect
+        val count = document.files.firstOrNull()?.lines?.size ?: 0
+        if (count == 0) return@LaunchedEffect
+        val first = (lines.first - 1).coerceIn(0, count - 1)
+        val item = layout.item(0, first) ?: return@LaunchedEffect
+        selection = CodeSelection(0, first, (lines.last - 1).coerceIn(first, count - 1))
+        x = 0f
+        listState.scrollToItem(max(0, item - CodeSheet.LINES_ABOVE_SHOWN))
+        onLinesShown(lines)
     }
 
     BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {

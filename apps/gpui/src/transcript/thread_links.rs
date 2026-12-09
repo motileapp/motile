@@ -40,10 +40,15 @@ pub fn install(store: &Entity<Store>, cx: &mut App) {
     cx.default_global::<ThreadLinks>().store = Some(store.downgrade());
 }
 
+/// The store the chips open threads and files in.
+pub fn store(cx: &App) -> Option<Entity<Store>> {
+    cx.try_global::<ThreadLinks>()?.store.as_ref()?.upgrade()
+}
+
 /// The project of the thread a chip links to.
 fn project_of(url: &str, cx: &App) -> Option<Project> {
     let (_, thread_id) = motile_protocol::thread_links::parse(url)?;
-    let store = cx.try_global::<ThreadLinks>()?.store.as_ref()?.upgrade()?;
+    let store = store(cx)?;
     let store = store.read(cx);
     let thread = store.threads.get(thread_id)?;
     store.project(Some(&thread.project_id)).cloned()

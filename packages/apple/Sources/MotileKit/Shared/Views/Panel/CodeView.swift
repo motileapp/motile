@@ -144,6 +144,14 @@ final class CodeDocument {
 
 /// What a pull request's diff shows besides its lines: which files the user has viewed, and the
 /// lines that can have comments and those that have some.
+/// The lines of a file to bring into view and select, counted from one, and a count that goes up
+/// with every request.
+struct CodeLines: Equatable {
+    let first: Int
+    let last: Int
+    let count: Int
+}
+
 struct CodeMarks: Equatable {
     /// Each file's heading has a box to mark it viewed.
     var viewable = false
@@ -632,6 +640,13 @@ final class CodeSheet {
         while start > 0, isWord(text.character(at: start - 1)) { start -= 1 }
         while end < text.length, isWord(text.character(at: end)) { end += 1 }
         return (Place(file: place.file, line: place.line, offset: start), Place(file: place.file, line: place.line, offset: end))
+    }
+
+    /// Selects the lines of a document that is one file, and says where the first of them is.
+    func select(_ lines: CodeLines) -> CGFloat? {
+        guard !blocks.isEmpty, let selected = self.lines(lines.first - 1, through: lines.last - 1, of: 0) else { return nil }
+        selection = selected
+        return blocks[0].linesTop + CGFloat(selected.from.line) * Self.lineHeight
     }
 
     /// The whole of the lines from one to another of a file.

@@ -375,6 +375,9 @@ data class TurnChange(
     val files: Int,
 )
 
+/** The lines of a file to show and select when its tab opens from a reply's chip, counted from 1. Each ask has its own `count`. */
+data class CodeLines(val path: String, val first: Int, val last: Int, val count: Int)
+
 /** The symbol a file is shown with, by what its name ends in. */
 object FileSymbol {
     fun symbol(path: String): Symbol = when (path.substringAfterLast('/').let { if ('.' in it) it.substringAfterLast('.') else "" }.lowercase()) {
@@ -508,6 +511,23 @@ class RightPanel {
 
     /** A side chat shown to be written in takes the keyboard for its own composer. */
     private fun takesKeyboard(tab: PanelTab?): Boolean = tab is PanelTab.SideChat && tab.threadID == store?.sideChats?.focusing
+
+    /** The lines a file's tab is asked to show, until it has. */
+    var fileLines by mutableStateOf<CodeLines?>(null)
+        private set
+    private var linesAsked = 0
+
+    /** Opens the file's tab, which shows and selects its lines from `line` to `endLine` when there are any. */
+    fun openFile(path: String, line: Int?, endLine: Int?) {
+        linesAsked += 1
+        fileLines = line?.let { CodeLines(path, it, maxOf(it, endLine ?: it), linesAsked) }
+        open(PanelTab.File(path))
+    }
+
+    /** The file's tab has shown the lines it was asked to. */
+    fun shownLines(lines: CodeLines) {
+        if (fileLines == lines) fileLines = null
+    }
 
     /** Shows the tab, opening it and the panel when they aren't. It takes the place of the blank tab it is opened from. */
     fun open(tab: PanelTab) {

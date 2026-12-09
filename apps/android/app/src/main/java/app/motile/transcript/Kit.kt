@@ -392,7 +392,7 @@ fun MarkedText(
     val palette = LocalPalette.current
     val dark = LocalDark.current
     val marks = remember(text) {
-        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread).flatMap { text.getStringAnnotations(it, 0, text.length) }
+        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread, TextMarks.file).flatMap { text.getStringAnnotations(it, 0, text.length) }
     }
     val shown = remember(text, found, palette) { text.withCurrent(found, palette) }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
@@ -486,12 +486,13 @@ private fun emOf(text: AnnotatedString, style: TextStyle, offset: Int): TextUnit
 private fun chipKind(tag: String): ChipKind? = when (tag) {
     TextMarks.skill -> ChipKind.Skill
     TextMarks.thread -> ChipKind.Thread
+    TextMarks.file -> ChipKind.File
     else -> null
 }
 
 private fun DrawScope.drawMark(layout: TextLayoutResult, start: Int, end: Int, chip: ChipKind?, name: String, palette: Palette, dark: Boolean) {
     if (end <= start || end > layout.layoutInput.text.length) return
-    if (chip != null) return with(SkillChip) { drawBox(layout, start, end, 0f, palette, dark, chip, name.takeIf { chip == ChipKind.Thread }) }
+    if (chip != null) return with(SkillChip) { drawBox(layout, start, end, 0f, palette, dark, chip, name) }
     val fontSize = Theme.inlineCodeFont.fontSize.toPx()
     val pad = TextMarks.codeRoom.toPx()
     for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {
