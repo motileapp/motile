@@ -2048,10 +2048,15 @@ final class AppStore {
         server.protocolVersion >= 14
     }
 
-    /// Whether the user is to be offered the server's update: one that installs each release by
-    /// itself in place needs nothing from them.
+    /// Whether the server installs each release by itself in place, which needs nothing from the
+    /// user until it fails to.
+    func updatesItself(_ server: Server) -> Bool {
+        server.updatesInPlace && server.autoUpdate == true && !server.autoUpdateFailed
+    }
+
+    /// Whether the user is to be offered the server's update.
     func offersUpdate(_ server: Server) -> Bool {
-        isOutdated(server) && !(server.updatesInPlace && server.autoUpdate == true)
+        isOutdated(server) && !updatesItself(server)
     }
 
     /// Whether updating the server asks if it waits for its agents or stops them: only when its
@@ -2087,7 +2092,7 @@ final class AppStore {
     /// Whether the server is out of reach on an older version, which another server of the account
     /// can keep an update for until it is back.
     func canQueueUpdate(_ server: Server) -> Bool {
-        guard server.state == .off || server.state == .disconnected, !server.removed, server.known else { return false }
+        guard server.state == .off || server.state == .disconnected, !server.removed, server.known, !updatesItself(server) else { return false }
         guard server.protocolVersion >= Server.queuedUpdatesProtocol, Version.isOlder(server.version, than: updater.latest) else { return false }
         return servers.contains { $0.id != server.id && $0.state == .connected && $0.protocolVersion >= Server.queuedUpdatesProtocol }
     }

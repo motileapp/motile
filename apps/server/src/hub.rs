@@ -252,6 +252,8 @@ pub struct Hub {
     pub(crate) updating: std::sync::atomic::AtomicBool,
     /// Wakes the task that looks for a new release, as the setting was just turned on.
     auto_update_due: tokio::sync::Notify,
+    /// The server's last update by itself failed, so the clients offer it by hand.
+    auto_update_failed: AtomicBool,
     /// The agents' drivers, by process, which an update in place parks and carries.
     drivers: std::sync::Mutex<HashMap<u32, mpsc::UnboundedSender<driver::Order>>>,
     /// How many drivers end their turns, which an update in place waits for.
@@ -620,6 +622,7 @@ impl Hub {
             servers_back: std::sync::Mutex::default(),
             updating: std::sync::atomic::AtomicBool::new(false),
             auto_update_due: tokio::sync::Notify::new(),
+            auto_update_failed: AtomicBool::new(false),
             drivers: std::sync::Mutex::default(),
             finishing: Arc::default(),
             children_pending: Arc::default(),
@@ -1041,7 +1044,8 @@ impl Hub {
             backup: self.backup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
             computer_use: Some(self.computer_use.info()),
             auto_update: Some(self.auto_updates()),
-            updates_in_place: self.updates_in_place(),
+            updates_in_place: crate::serve::installed_takes_over().unwrap_or_else(|| self.updates_in_place()),
+            auto_update_failed: self.auto_update_failed.load(Ordering::SeqCst),
             screen: self.screen.info(),
             terminals: true,
             all_servers: Some(self.all_servers()),
@@ -1516,8 +1520,12 @@ impl Hub {
                         let latest = crate::update::latest_version().await?;
                         crate::serve::update_to(hub.clone(), &latest).await
                     };
-                    if let Err(error) = installed.await {
-                        tracing::warn!("couldn't update by itself: {error:#}");
+                    let failed = installed
+                        .await
+                        .inspect_err(|error| tracing::warn!("couldn't update by itself: {error:#}"))
+                        .is_err();
+                    if hub.auto_update_failed.swap(failed, Ordering::SeqCst) != failed {
+                        hub.announce_server();
                     }
                 }
                 tokio::select! {

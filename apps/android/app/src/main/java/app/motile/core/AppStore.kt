@@ -2016,8 +2016,11 @@ class AppStore(private val context: Context) {
     /** Whether the server can wait for its agents before it restarts, or stop them and go on with them after. */
     fun canChooseRestart(server: Server): Boolean = server.protocolVersion >= 14
 
-    /** Whether the user is to be offered the server's update: one that installs each release by itself in place needs nothing from them. */
-    fun offersUpdate(server: Server): Boolean = isOutdated(server) && !(server.updatesInPlace && server.autoUpdate == true)
+    /** Whether the server installs each release by itself in place, which needs nothing from the user until it fails to. */
+    fun updatesItself(server: Server): Boolean = server.updatesInPlace && server.autoUpdate == true && !server.autoUpdateFailed
+
+    /** Whether the user is to be offered the server's update. */
+    fun offersUpdate(server: Server): Boolean = isOutdated(server) && !updatesItself(server)
 
     /** Whether updating the server asks if it waits for its agents or stops them: only when its update would stop them. */
     fun asksWhenToUpdate(server: Server): Boolean = !server.updatesInPlace && isBusy(server) && canChooseRestart(server)
@@ -2071,6 +2074,7 @@ class AppStore(private val context: Context) {
     /** Whether the server is out of reach on an older version, which another server of the account can keep an update for until it is back. */
     fun canQueueUpdate(server: Server): Boolean {
         if (server.state != Server.State.Off && server.state != Server.State.Disconnected || server.removed || !server.known) return false
+        if (updatesItself(server)) return false
         if (server.protocolVersion < Server.QUEUED_UPDATES_PROTOCOL || !Version.isOlder(server.version, updater.latest)) return false
         return servers.any { it.id != server.id && it.state == Server.State.Connected && it.protocolVersion >= Server.QUEUED_UPDATES_PROTOCOL }
     }

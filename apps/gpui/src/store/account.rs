@@ -241,10 +241,15 @@ impl Store {
             || server.connected() && is_older(&server.version, self.updater.latest.as_deref())
     }
 
-    /// Whether the user is to be offered the server's update: one that installs each release by
-    /// itself in place needs nothing from them.
+    /// Whether the server installs each release by itself in place, which needs nothing from the
+    /// user until it fails to.
+    pub fn updates_itself(&self, server: &Server) -> bool {
+        server.updates_in_place && server.auto_update == Some(true) && !server.auto_update_failed
+    }
+
+    /// Whether the user is to be offered the server's update.
     pub fn offers_update(&self, server: &Server) -> bool {
-        self.is_outdated(server) && !(server.updates_in_place && server.auto_update == Some(true))
+        self.is_outdated(server) && !self.updates_itself(server)
     }
 
     /// Whether updating the server asks if it waits for its agents or stops them: only when its
@@ -256,7 +261,11 @@ impl Store {
     /// Whether the server is out of reach on an older version, which another server of the account
     /// can keep an update for until it is back.
     pub fn can_queue_update(&self, server: &Server) -> bool {
-        if !matches!(server.state, State::Off | State::Disconnected) || server.removed || !server.known {
+        if !matches!(server.state, State::Off | State::Disconnected)
+            || server.removed
+            || !server.known
+            || self.updates_itself(server)
+        {
             return false;
         }
         if server.protocol_version < Server::QUEUED_UPDATES_PROTOCOL
