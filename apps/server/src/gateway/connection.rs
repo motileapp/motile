@@ -685,6 +685,7 @@ impl Connection {
     /// Waits for the gateway to end its side, so that the Close reaches it, or abandons the socket.
     async fn closed(&mut self, mut socket: Socket) -> Next {
         self.set_status(Status::Settling);
+        let _ = socket.send.finish();
         let ended = tokio::time::timeout(CLOSES_WITHIN, async {
             loop {
                 match socket.recv.read_chunk(CHUNK).await {

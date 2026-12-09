@@ -105,7 +105,7 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
                 bail!("The agents' requests to the gateway that can't be carried didn't end in time.");
             }
             // One still starting holds the others back, so it is given less time.
-            if gateway.uncarriable() > gateway.lasting() && fenced.elapsed() >= SETTLES_WITHIN {
+            if gateway.settling() > 0 && fenced.elapsed() >= SETTLES_WITHIN {
                 bail!("An agent's request to the gateway didn't start in time.");
             }
             tokio::time::sleep(LOOK_EVERY).await;

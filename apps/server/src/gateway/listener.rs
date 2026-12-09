@@ -201,6 +201,12 @@ impl GatewayListener {
         busy.count()
     }
 
+    /// Requests still starting or ending, which an update gives a short while once fenced.
+    pub fn settling(&self) -> usize {
+        let connections = self.connections();
+        connections.values().filter(|status| matches!(*lock(status), Status::Settling)).count()
+    }
+
     /// Requests that can't be carried and may go on a while, which an update waits for before it starts.
     pub fn lasting(&self) -> usize {
         let connections = self.connections();
