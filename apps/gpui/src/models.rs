@@ -585,6 +585,27 @@ impl Server {
             .or(offered.first())
     }
 
+    /// The model and account a draft keeps when it moves here from `other`: the model it shows
+    /// there, when this server runs it too, on the same account if this server has it, or else on
+    /// `remembered`, the one last chosen here.
+    pub fn keeps(
+        &self,
+        model: Option<&str>,
+        account: Option<&str>,
+        other: &Server,
+        remembered: Option<&str>,
+    ) -> Option<(String, String)> {
+        let shown = Server::model(model, account, &other.models)?;
+        let model_id = model.filter(|id| shown.named(Some(id))).unwrap_or(&shown.id);
+        let shown_account = other.account(account, shown.agent).map(|account| account.id.as_str());
+        let same = self.accounts(shown.agent).into_iter().find(|account| Some(account.id.as_str()) == shown_account);
+        let kept = same.or_else(|| self.account(remembered, shown.agent))?;
+        if !self.models.iter().any(|model| model.named(Some(model_id)) && model.runs_under(kept)) {
+            return None;
+        }
+        Some((model_id.to_string(), kept.id.clone()))
+    }
+
     /// The model a new thread with these choices would start with, and the account of its agent
     /// that has used clearly less of its limits and runs it, when there is one.
     pub fn roomier_account(&self, model: Option<&str>, account: Option<&str>) -> Option<(&ModelInfo, &str)> {
@@ -1641,6 +1662,30 @@ mod tests {
         assert_eq!(found(Some("opus"), Some("gone")), Some(("opus", "work")));
         assert_eq!(found(Some("sonnet"), Some("claude")), None);
         assert_eq!(found(Some("opus"), Some("work")), None);
+    }
+
+    #[test]
+    fn a_draft_keeps_its_model_on_another_server_that_runs_it() {
+        let account = |id: &str| AgentAccount { id: id.into(), name: id.into(), ..new_account(Agent::Claude) };
+        let mini = Server {
+            models: vec![model("opus", ""), model("sonnet", "")],
+            agent_accounts: vec![account("claude"), account("work")],
+            ..studio()
+        };
+        let book = Server {
+            models: vec![model("haiku", ""), model("sonnet", "")],
+            agent_accounts: vec![account("claude"), account("home")],
+            ..studio()
+        };
+        let kept = |model, account, remembered| book.keeps(model, account, &mini, remembered);
+        assert_eq!(kept(Some("sonnet"), Some("claude"), None), Some(("sonnet".into(), "claude".into())));
+        assert_eq!(kept(Some("sonnet"), Some("work"), Some("home")), Some(("sonnet".into(), "home".into())));
+        assert_eq!(kept(Some("sonnet"), Some("work"), None), Some(("sonnet".into(), "claude".into())));
+        assert_eq!(kept(Some("opus"), Some("claude"), None), None);
+        assert_eq!(kept(None, None, None), None);
+        assert_eq!(mini.keeps(None, None, &book, None), None);
+        assert_eq!(mini.keeps(Some("gone"), None, &book, None), None);
+        assert_eq!(mini.keeps(Some("sonnet"), None, &book, None), Some(("sonnet".into(), "claude".into())));
     }
 
     #[test]

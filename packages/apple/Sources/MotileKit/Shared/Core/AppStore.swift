@@ -1818,6 +1818,12 @@ final class AppStore {
         draft.model = defaults.string(forKey: "new.model-\(server.id)")
         draft.agentAccount = defaults.string(forKey: "new.agentAccount-\(server.id)")
         draft.effort = defaults.string(forKey: "new.effort-\(server.id)")
+        moveToRoomierAccount(&draft, on: server)
+    }
+
+    /// Starts the draft on the account of its agent that has used the least of its limits and
+    /// runs its model, where the settings say so.
+    private func moveToRoomierAccount(_ draft: inout ThreadDraft, on server: Server) {
         guard defaults.bool(forKey: AppStore.managesNewThreadsKey), let roomier = server.roomier(than: draft.agentAccount, model: draft.model) else { return }
         draft.agentAccount = roomier.account
         if !(server.models.first { $0.id == roomier.model }?.named(draft.model) ?? false) { draft.model = roomier.model }
@@ -1900,18 +1906,33 @@ final class AppStore {
         saveThreadDrafts()
     }
 
-    /// Puts the open draft in a project. On another server, it starts with that server's last
-    /// choices.
+    /// Puts the open draft in a project. On another server, it keeps its model when that server
+    /// runs it too, and starts with that server's last choices when it doesn't.
     private func moveDraft(to projectID: String?) {
-        let from = selectedDraft.flatMap(server(of:))?.id
+        let from = selectedDraft.flatMap(server(of:))
         updateDraft { draft in
             draft.projectID = projectID
             draft.base = nil
         }
-        guard let index = threadDrafts.firstIndex(where: { selection == .draft($0.id) }), server(of: threadDrafts[index])?.id != from else { return }
-        applyLastSettings(to: &threadDrafts[index])
+        guard let index = threadDrafts.firstIndex(where: { selection == .draft($0.id) }), server(of: threadDrafts[index])?.id != from?.id else { return }
+        if !keepChoices(of: &threadDrafts[index], from: from) { applyLastSettings(to: &threadDrafts[index]) }
         saveThreadDrafts()
         refreshComposerModels()
+    }
+
+    /// Keeps the model, account and effort of a draft that moved from `old` to another server
+    /// that runs its model, and has that server's next draft start with them.
+    private func keepChoices(of draft: inout ThreadDraft, from old: Server?) -> Bool {
+        guard let old, draftAwaitingServer != draft.id, let server = server(of: draft),
+              let kept = server.keeps(model: draft.model, account: draft.agentAccount, from: old,
+                                      remembered: defaults.string(forKey: "new.agentAccount-\(server.id)")) else { return false }
+        draft.model = kept.model
+        draft.agentAccount = kept.account
+        defaults.set(draft.model, forKey: "new.model-\(server.id)")
+        defaults.set(draft.agentAccount, forKey: "new.agentAccount-\(server.id)")
+        defaults.set(draft.effort, forKey: "new.effort-\(server.id)")
+        moveToRoomierAccount(&draft, on: server)
+        return true
     }
 
     /// Has the open draft's server ask its agents what models they run, so that its menus offer

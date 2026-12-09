@@ -171,6 +171,29 @@ class ModelsTest {
     }
 
     @Test
+    fun aDraftKeepsItsModelOnAnotherServerThatRunsIt() {
+        fun server(accounts: List<String>, models: List<String>) = Server(
+            json(
+                "id" to "s", "name" to "studio", "state" to "connected",
+                "info" to mapOf(
+                    "protocol" to 31,
+                    "agent_accounts" to accounts.map { mapOf("id" to it, "agent" to "claude", "name" to it) },
+                    "models" to models.map { mapOf("id" to it, "name" to it, "agent" to "claude") },
+                ),
+            ),
+        )
+        val mini = server(listOf("claude", "work"), listOf("opus", "sonnet"))
+        val book = server(listOf("claude", "home"), listOf("haiku", "sonnet"))
+        assertEquals("sonnet" to "claude", book.keeps("sonnet", "claude", mini, null))
+        assertEquals("sonnet" to "home", book.keeps("sonnet", "work", mini, "home"))
+        assertEquals("sonnet" to "claude", book.keeps("sonnet", "work", mini, null))
+        assertNull(book.keeps("opus", "claude", mini, null))
+        assertNull(book.keeps(null, null, mini, null))
+        assertNull(mini.keeps(null, null, book, null))
+        assertEquals("sonnet" to "claude", mini.keeps("sonnet", null, book, null))
+    }
+
+    @Test
     fun anAgentsDefaultAccountIsItsFirstWhateverItsId() {
         val info = mapOf(
             "protocol" to 31,
