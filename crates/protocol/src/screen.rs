@@ -26,7 +26,14 @@ pub enum ScreenState {
         lock_screen: bool,
     },
     /// The server's program needs these macOS permissions, which only someone at it can grant.
-    NeedsPermissions { accessibility: bool, screen_recording: bool },
+    NeedsPermissions {
+        accessibility: bool,
+        screen_recording: bool,
+        /// The major version of its macOS, which names the pages they are on. 0 from a server too
+        /// old to say, which can't open them either.
+        #[serde(default)]
+        macos: u32,
+    },
     /// There is no screen it can show, and why. `no_desktop` on a Linux server without one, whose
     /// screen is the one computer use gives its agents.
     Unavailable {

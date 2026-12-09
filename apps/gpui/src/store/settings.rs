@@ -3,7 +3,7 @@
 
 use motile_core::all_servers::AllServersView;
 use motile_core::api::Command;
-use motile_protocol::wire::{AgentAccount, Bucket, ContinueSettings, PullRequestSettings, Request};
+use motile_protocol::wire::{AgentAccount, Bucket, ContinueSettings, PrivacyPane, PullRequestSettings, Request};
 
 use super::shortcuts::Shortcuts;
 use super::{Store, preferences};
@@ -385,6 +385,16 @@ impl Store {
     /// Lets the server's agents see and use the apps on its screen, from each agent's next start.
     pub fn set_computer_use(&mut self, enabled: bool, server: &Server) {
         let command = Command::SetComputerUse { server_id: server.id.clone(), enabled };
+        self.ask(command, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+    }
+
+    /// Has a Mac server open a page of System Settings → Privacy & Security, for whoever is at it.
+    pub fn open_privacy_settings(&mut self, pane: PrivacyPane, server: &Server) {
+        let command = Command::OpenPrivacySettings { server_id: server.id.clone(), pane };
         self.ask(command, |store, result, _| {
             if let Err(error) = result {
                 store.fail(error);

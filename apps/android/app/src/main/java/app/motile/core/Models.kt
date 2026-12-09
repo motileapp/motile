@@ -278,8 +278,10 @@ data class Server(
     val computerUse: ComputerUseStatus? = null,
     /** Null for a server that can't show its screen. */
     val screen: ScreenAvailability? = null,
-    /** What its Screen tab shows while it has no desktop and computer use gives it no screen yet. */
+    /** What its Screen tab shows in place of the picture: what its screen still needs. */
     val screenSetup: ScreenSetup? = null,
+    /** Null unless it is a Mac whose program lacks Full Disk Access. */
+    val fullDiskAccess: FullDiskAccessNotice? = null,
     /** It keeps terminals for its threads. */
     val terminals: Boolean = false,
 ) {
@@ -474,6 +476,7 @@ data class Server(
                 computerUse = json.obj("computer_use")?.let(::ComputerUseStatus),
                 screen = info?.obj("screen")?.let(ScreenAvailability::of),
                 screenSetup = json.obj("screen_setup")?.let(::ScreenSetup),
+                fullDiskAccess = json.obj("full_disk_access")?.let(FullDiskAccessNotice::of),
                 terminals = info?.bool("terminals") ?: false,
             )
         }
@@ -496,11 +499,28 @@ data class ComputerUseStatus(
     val enabled: Boolean,
     /** What it needs before the agents can use it. */
     val problem: String?,
+    /** The button that opens the page the problem names, on the server. */
+    val opens: OpenSettings? = null,
 ) {
-    constructor(json: JSON) : this(json.bool("enabled"), json.optionalString("problem"))
+    constructor(json: JSON) : this(json.bool("enabled"), json.optionalString("problem"), json.obj("opens")?.let(::OpenSettings))
 }
 
-/** What the Screen tab of a server without a desktop shows, until computer use gives it a screen. */
+/** A button that has a Mac server open a page of System Settings, for whoever is at it. */
+data class OpenSettings(val pane: String, val label: String) {
+    constructor(json: JSON) : this(json.string("pane"), json.string("label"))
+}
+
+/** What a Mac server says while its program lacks Full Disk Access. */
+data class FullDiskAccessNotice(val message: String, val opens: OpenSettings) {
+    companion object {
+        fun of(json: JSON): FullDiskAccessNotice? {
+            val opens = json.obj("opens") ?: return null
+            return FullDiskAccessNotice(json.string("message"), OpenSettings(opens))
+        }
+    }
+}
+
+/** What the Screen tab shows in place of the picture: what the server's screen still needs. */
 data class ScreenSetup(
     val message: String,
     /** What to run on the server, to copy. */
@@ -509,16 +529,24 @@ data class ScreenSetup(
     val turnsOn: Boolean,
     /** Its screen is on its way. */
     val starting: Boolean,
+    /** The button that opens the page the message names, on the server. */
+    val opens: OpenSettings? = null,
 ) {
-    constructor(json: JSON) : this(json.string("message"), json.optionalString("command"), json.bool("turns_on"), json.bool("starting"))
+    constructor(json: JSON) : this(
+        json.string("message"),
+        json.optionalString("command"),
+        json.bool("turns_on"),
+        json.bool("starting"),
+        json.obj("opens")?.let(::OpenSettings),
+    )
 }
 
 /** Whether a server can show its screen, and what keeps it from it. */
 sealed interface ScreenAvailability {
     /** `lockScreen` when a Mac's lock screen can be shown and unlocked too. */
     data class Ready(val lockScreen: Boolean) : ScreenAvailability
-    /** The macOS permissions its program still needs. */
-    data class NeedsPermissions(val accessibility: Boolean, val screenRecording: Boolean) : ScreenAvailability
+    /** The macOS permissions its program still needs, which its `ScreenSetup` names. */
+    data object NeedsPermissions : ScreenAvailability
     data class Unavailable(val message: String) : ScreenAvailability
 
     companion object {
@@ -526,7 +554,7 @@ sealed interface ScreenAvailability {
             val state = json.obj("state") ?: EmptyJSON
             return when (state.string("state")) {
                 "ready" -> Ready(state.bool("lock_screen"))
-                "needs_permissions" -> NeedsPermissions(state.bool("accessibility"), state.bool("screen_recording"))
+                "needs_permissions" -> NeedsPermissions
                 "unavailable" -> Unavailable(state.string("message"))
                 else -> Unavailable("Update Motile to see this server's screen.")
             }

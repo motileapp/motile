@@ -292,16 +292,12 @@ impl Store {
         match &server.screen {
             None => Some(format!("{name} can't show its screen.")),
             Some(ScreenState::Ready { .. }) => None,
-            Some(ScreenState::NeedsPermissions { accessibility, screen_recording }) => {
-                let needed: Vec<&str> = [(*screen_recording, "Screen Recording"), (*accessibility, "Accessibility")]
-                    .into_iter()
-                    .filter_map(|(needed, name)| needed.then_some(name))
-                    .collect();
-                Some(format!(
-                    "Motile needs {} in System Settings > Privacy & Security on {name} to show its screen.",
-                    needed.join(" and ")
-                ))
-            }
+            Some(ScreenState::NeedsPermissions { .. }) => Some(
+                server
+                    .screen_setup
+                    .as_ref()
+                    .map_or_else(|| format!("{name} can't show its screen."), |setup| setup.message.clone()),
+            ),
             Some(ScreenState::Unavailable { message, .. }) => Some(message.clone()),
             Some(ScreenState::Other) => Some("Update Motile to see this server's screen.".into()),
         }

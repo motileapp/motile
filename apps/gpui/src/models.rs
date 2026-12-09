@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use motile_core::api::{Children, Moved, ProjectView, Section, ServerView, SyncState, SyncView, ThreadView};
-use motile_core::computer_use::{ComputerUseView, ScreenSetupView};
+use motile_core::computer_use::{ComputerUseView, FullDiskAccessView, ScreenSetupView};
 use motile_core::connection::PathKind;
 use motile_core::git::Control;
 use motile_core::link::State;
@@ -109,8 +109,10 @@ pub struct Server {
     pub computer_use: Option<ComputerUseView>,
     /// None for a server that can't show its screen.
     pub screen: Option<ScreenState>,
-    /// What its Screen tab shows while it has no desktop and computer use gives it no screen yet.
+    /// What its Screen tab shows in place of the picture: what its screen still needs.
     pub screen_setup: Option<ScreenSetupView>,
+    /// None unless it is a Mac whose program lacks Full Disk Access.
+    pub full_disk_access: Option<FullDiskAccessView>,
     /// It keeps terminals for its threads.
     pub terminals: bool,
 }
@@ -156,6 +158,7 @@ impl From<ServerView> for Server {
             sync: view.sync,
             computer_use: view.computer_use,
             screen_setup: view.screen_setup,
+            full_disk_access: view.full_disk_access,
             screen: info.as_ref().and_then(|info| info.screen.as_ref()).map(|screen| screen.state.clone()),
             terminals: info.as_ref().is_some_and(|info| info.terminals),
             picks_writers: info.as_ref().is_some_and(|info| info.writers.is_some()),
@@ -1647,6 +1650,7 @@ mod tests {
             sync: None,
             computer_use: None,
             screen_setup: None,
+            full_disk_access: None,
         })
     }
 

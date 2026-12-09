@@ -2233,6 +2233,10 @@ impl Core {
                 server.info.as_ref().and_then(|info| info.computer_use.as_ref()),
                 &short_name(&server.device.name),
             ),
+            full_disk_access: crate::computer_use::full_disk_access(
+                server.info.as_ref().and_then(|info| info.full_disk_access.as_ref()),
+                &server.device.name,
+            ),
         };
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
         let mut servers: Vec<ServerView> = self.servers.iter().map(view).collect();
@@ -5546,6 +5550,17 @@ impl Core {
                         let _ = inputs.send(Input::ComputerUseSet { server_id, enabled });
                     }
                     reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
+                });
+            }
+            Command::OpenPrivacySettings { server_id, pane } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let opened = link.request(&Request::OpenPrivacySettings { pane }).await;
+                    reply(&sink, id, opened.map(|_| json!({})).map_err(error_text));
                 });
             }
             Command::SetAutoUpdate { server_id, enabled } => {

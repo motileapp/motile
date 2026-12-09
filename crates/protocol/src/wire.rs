@@ -1380,6 +1380,11 @@ pub enum Request {
     SetComputerUse {
         enabled: bool,
     },
+    /// Opens a page of System Settings → Privacy & Security on a Mac server, for whoever is at it.
+    /// Only sent to a server that says which permissions it lacks.
+    OpenPrivacySettings {
+        pane: PrivacyPane,
+    },
     /// Has the server install each new release by itself, once no agent works there.
     SetAutoUpdate {
         enabled: bool,
@@ -2665,6 +2670,10 @@ pub enum ComputerUseState {
     NeedsPermissions {
         accessibility: bool,
         screen_recording: bool,
+        /// The major version of its macOS, which names the pages they are on. 0 from a server too
+        /// old to say, which can't open them either.
+        #[serde(default)]
+        macos: u32,
     },
     /// A Linux server without a desktop gives its agents a screen of its own, which needs these
     /// packages first. `command` installs them, where the server knows how.
@@ -2679,6 +2688,40 @@ pub enum ComputerUseState {
     /// One a newer server has.
     #[serde(other)]
     Other,
+}
+
+/// A page of System Settings → Privacy & Security.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum PrivacyPane {
+    Accessibility,
+    ScreenRecording,
+    FullDiskAccess,
+}
+
+impl PrivacyPane {
+    pub const ALL: [PrivacyPane; 3] = [Self::Accessibility, Self::ScreenRecording, Self::FullDiskAccess];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Accessibility => "accessibility",
+            Self::ScreenRecording => "screen_recording",
+            Self::FullDiskAccess => "full_disk_access",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|pane| pane.name() == name)
+    }
+}
+
+/// Whether a Mac server's program has Full Disk Access, which its agents need to read what other
+/// apps keep, as Mail does. macOS can't prompt for it, so the user adds the program by hand.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct FullDiskAccess {
+    pub granted: bool,
+    /// The program to add, as `~/.local/bin/motile`.
+    pub program: String,
 }
 
 /// What the server does with pull requests by itself.
@@ -3310,6 +3353,9 @@ pub struct ServerInfo {
     /// Whether it installs each new release by itself. None from a server too old to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<bool>,
+    /// None from a server that isn't on a Mac, or too old to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_disk_access: Option<FullDiskAccess>,
     /// None from a server that can't show its screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<crate::screen::ScreenInfo>,

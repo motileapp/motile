@@ -2140,6 +2140,11 @@ class AppStore(private val context: Context) {
         core.send("set_computer_use", mapOf("server_id" to server.id, "enabled" to enabled)) { alert(it) }
     }
 
+    /** Has the server open the page of System Settings that [opens] names, for whoever is at it. */
+    fun openPrivacySettings(opens: OpenSettings, server: Server) {
+        core.send("open_privacy_settings", mapOf("server_id" to server.id, "pane" to opens.pane)) { alert(it) }
+    }
+
     fun saveAllServers(settings: AllServers) {
         val json = mapOf(
             "continue_after_limits" to settings.continueAfterLimits,
