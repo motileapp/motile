@@ -19,7 +19,6 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 use crate::agents::environment::Environment;
 use crate::hub::Hub;
-use crate::spawn::AsyncStart;
 use crate::{files, git, linear, pull_requests, ricrac};
 
 /// The most of a file, a patch or a command's output a program is given.
@@ -520,8 +519,7 @@ pub async fn run(folder: &Folder<'_>, command: &str, confirmed: bool) -> anyhow:
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
-    let _running = crate::cutover::work_now("a program's command");
-    let mut child = shell.start().context("The command couldn't be started.")?;
+    let mut child = shell.spawn().context("The command couldn't be started.")?;
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let ran = tokio::time::timeout(RUN_TIMEOUT, async {
         let (stdout, stderr, status) = tokio::join!(capped(stdout), capped(stderr), child.wait());
@@ -559,7 +557,6 @@ async fn capped(stream: Option<impl AsyncRead + Unpin>) -> (String, bool) {
 }
 
 #[cfg(test)]
-#[allow(clippy::disallowed_methods)]
 mod tests {
     use motile_protocol::wire::{Agent, CheckStatus, Label, LinearState, LinearStateKind, LinearUser, Tokens};
 

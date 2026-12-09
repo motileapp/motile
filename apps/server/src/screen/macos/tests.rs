@@ -1,4 +1,3 @@
-#![allow(clippy::disallowed_methods)]
 //! The Mac's real screen. These need the Mac unlocked with Screen Recording and Accessibility
 //! granted, so they only run when asked: `cargo test -p motile-server --lib macos -- --ignored`.
 //! They write what they saw to `/tmp/motile-screen-mac`.

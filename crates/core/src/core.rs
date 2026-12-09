@@ -129,10 +129,6 @@ const LIMITS_STALE: Duration = Duration::from_secs(5 * 60);
 const BUSY_AFTER: Duration = Duration::from_secs(1);
 /// How long a message that didn't reach its server waits before it is sent again.
 const OUTBOX_RETRY: Duration = Duration::from_secs(3);
-/// How many times in a row a terminal whose stream was cut is opened again on the next connection
-/// before it shows that it can't be, and how long it waits before each.
-const TERMINAL_REOPENS: u32 = 60;
-const TERMINAL_REOPEN_AFTER: Duration = Duration::from_millis(250);
 /// How long a message waits for its server's answer before it is taken as lost and sent again,
 /// longer than the server takes over one.
 const OUTBOX_ANSWER_WITHIN: Duration = Duration::from_secs(120);
@@ -2494,10 +2490,8 @@ impl Core {
         project_id: Option<String>,
     ) {
         let sink = self.sink.clone();
-        let (inputs, mut received) = mpsc::unbounded_channel();
+        let (inputs, received) = mpsc::unbounded_channel();
         let over = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        // The view goes on with its stream, so that what it typed isn't taken twice.
-        let typed = self.watched_terminals.get(&terminal_id).map(|watched| watched.typed.clone()).unwrap_or_default();
         let task = match self.link(&server_id) {
             Err(error) => {
                 sink(Event::Terminal {
@@ -2506,61 +2500,37 @@ impl Core {
                 tokio::spawn(async {}).abort_handle()
             }
             Ok(link) => {
-                let (id, ended, typed) = (terminal_id.clone(), over.clone(), typed.clone());
-                let thread = thread_id.clone();
+                let (id, ended) = (terminal_id.clone(), over.clone());
+                let request = Request::OpenTerminal {
+                    thread_id: thread_id.clone(),
+                    terminal_id: terminal_id.clone(),
+                    cols: size.0,
+                    rows: size.1,
+                    create,
+                    project_id,
+                };
                 tokio::spawn(async move {
                     sink(Event::Terminal { terminal: TerminalView::status(&id, TerminalStatus::Connecting, None) });
-                    let mut tries = 0;
-                    // Once shown, a terminal opened again is the same one, never a new shell.
-                    let mut create = create;
-                    loop {
-                        let (stream, (cols, rows)) = {
-                            let typed = typed.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                            (typed.stream.clone(), typed.size.unwrap_or(size))
-                        };
-                        let request = Request::OpenTerminal {
-                            thread_id: thread.clone(),
-                            terminal_id: id.clone(),
-                            cols,
-                            rows,
-                            create,
-                            project_id: project_id.clone(),
-                            stream: Some(stream),
-                        };
-                        let events = sink.clone();
-                        let watched = link
-                            .watch_terminal(&request, &mut received, &typed, |update| {
-                                let Some(view) = TerminalView::of(&id, update) else { return };
-                                tries = 0;
-                                create = false;
-                                if view.status == TerminalStatus::Ended {
-                                    ended.store(true, std::sync::atomic::Ordering::Relaxed);
-                                }
-                                events(Event::Terminal { terminal: view });
-                            })
-                            .await;
-                        let Err(error) = watched else { return };
-                        // A stream cut with its connection opens again on the next one by itself,
-                        // as the server restarts, without waiting to hear the link is back.
-                        tries += 1;
-                        let reconnects =
-                            link.status().state == State::Connected || !error.to_string().ends_with(NOT_CONNECTED);
-                        if offline(&error.to_string()) && reconnects && tries <= TERMINAL_REOPENS {
-                            tracing::debug!("opening the terminal {id} again: {error:#}");
-                            tokio::time::sleep(TERMINAL_REOPEN_AFTER).await;
-                            continue;
-                        }
-                        tracing::info!("stopped showing the terminal {id}: {error:#}");
-                        sink(Event::Terminal {
-                            terminal: TerminalView::status(&id, TerminalStatus::Failed, Some(error.to_string())),
-                        });
-                        return;
-                    }
+                    let events = sink.clone();
+                    let watched = link
+                        .watch_terminal(request, received, |update| {
+                            let Some(view) = TerminalView::of(&id, update) else { return };
+                            if view.status == TerminalStatus::Ended {
+                                ended.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                            events(Event::Terminal { terminal: view });
+                        })
+                        .await;
+                    let Err(error) = watched else { return };
+                    tracing::info!("stopped showing the terminal {id}: {error:#}");
+                    sink(Event::Terminal {
+                        terminal: TerminalView::status(&id, TerminalStatus::Failed, Some(error.to_string())),
+                    });
                 })
                 .abort_handle()
             }
         };
-        let watched = terminal::Watched { server_id, thread_id, size, inputs, task, over, typed };
+        let watched = terminal::Watched { server_id, thread_id, size, inputs, task, over };
         if let Some(old) = self.watched_terminals.insert(terminal_id, watched) {
             old.task.abort();
         }

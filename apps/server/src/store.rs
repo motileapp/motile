@@ -13,9 +13,6 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 use crate::agents::ModelUsage;
 
-mod requests;
-pub use requests::{RecordedRun, Reserved};
-
 pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_init.sql"),
     include_str!("../migrations/0002_project_icons.sql"),
@@ -55,20 +52,13 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0036_usage_per_process.sql"),
     include_str!("../migrations/0037_voice_words.sql"),
     include_str!("../migrations/0038_copy_deletions.sql"),
-    include_str!("../migrations/0039_requests_and_runs.sql"),
 ];
 
 pub struct Store {
     connection: Mutex<Connection>,
     /// Reads beside the writes, so that a search waits for none of them and holds none up.
     reader: Mutex<Connection>,
-    /// The migrations of an update in place run in a transaction that is committed once the new
-    /// program has taken over; until then everything goes through that transaction.
-    migrating: std::sync::atomic::AtomicBool,
 }
-
-/// What starts a migration that can't run while agents work: its release waits for them.
-pub const OFFLINE: &str = "-- offline";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TitleSource {
@@ -217,70 +207,14 @@ fn items_media(table: &str) -> String {
 
 impl Store {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
-        let connection = Self::connect(path)?;
-        migrate(&connection)?;
-        Self::with(path, connection, false)
-    }
-
-    /// Opens the store for a program that takes over from the previous one, with every migration
-    /// it needs run in a transaction that `commit_migrations` commits once it has taken over, or
-    /// `roll_back_migrations` drops, leaving the store as the previous program knows it.
-    pub fn open_taking_over(path: &Path) -> anyhow::Result<Self> {
-        let connection = Self::connect(path)?;
-        connection.execute_batch("BEGIN IMMEDIATE")?;
-        let migrated = check_version(&connection).and_then(|applied| {
-            for (index, migration) in MIGRATIONS.iter().enumerate().skip(applied) {
-                connection.execute_batch(&format!("{migration} PRAGMA user_version = {};", index + 1))?;
-            }
-            renumber_agent_accounts(&connection)
-        });
-        if let Err(error) = migrated {
-            let _ = connection.execute_batch("ROLLBACK");
-            return Err(error);
-        }
-        Self::with(path, connection, true)
-    }
-
-    fn connect(path: &Path) -> anyhow::Result<Connection> {
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         connection.pragma_update(None, "foreign_keys", true)?;
-        connection.busy_timeout(std::time::Duration::from_secs(5))?;
-        Ok(connection)
-    }
-
-    fn with(path: &Path, connection: Connection, migrating: bool) -> anyhow::Result<Self> {
+        migrate(&connection)?;
         let reader =
             Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
-        Ok(Self {
-            connection: Mutex::new(connection),
-            reader: Mutex::new(reader),
-            migrating: std::sync::atomic::AtomicBool::new(migrating),
-        })
-    }
-
-    pub fn commit_migrations(&self) -> anyhow::Result<()> {
-        let connection = self.connection();
-        if self.migrating.load(std::sync::atomic::Ordering::SeqCst) {
-            connection.execute_batch("COMMIT")?;
-            self.migrating.store(false, std::sync::atomic::Ordering::SeqCst);
-        }
-        Ok(())
-    }
-
-    pub fn roll_back_migrations(&self) {
-        if self.migrating.swap(false, std::sync::atomic::Ordering::SeqCst) {
-            let _ = self.connection().execute_batch("ROLLBACK");
-        }
-    }
-
-    /// Whether a migration the new program would run must wait for the agents to finish.
-    pub fn offline_pending(path: &Path) -> anyhow::Result<bool> {
-        let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        connection.busy_timeout(std::time::Duration::from_secs(5))?;
-        let applied = check_version(&connection)?;
-        Ok(MIGRATIONS.iter().skip(applied).any(|migration| migration.starts_with(OFFLINE)))
+        Ok(Self { connection: Mutex::new(connection), reader: Mutex::new(reader) })
     }
 
     pub(crate) fn connection(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -288,9 +222,6 @@ impl Store {
     }
 
     pub(crate) fn reader(&self) -> std::sync::MutexGuard<'_, Connection> {
-        if self.migrating.load(std::sync::atomic::Ordering::SeqCst) {
-            return self.connection();
-        }
         self.reader.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
@@ -642,7 +573,7 @@ impl Store {
     /// it added.
     pub fn save_usage(&self, at: f64, thread: &Thread, spent: &[ModelUsage]) -> rusqlite::Result<(Option<f64>, u64)> {
         let mut connection = self.connection();
-        let transaction = connection.savepoint()?;
+        let transaction = connection.transaction()?;
         let (mut cost, mut output) = (None, 0);
         for usage in spent.iter().filter(|usage| usage.tokens != Tokens::default()) {
             output += usage.tokens.output;
@@ -900,7 +831,7 @@ impl Store {
     /// Replaces the messages that wait for the thread's agent with these.
     pub fn save_queued(&self, thread_id: &str, queued: &[Queued]) -> rusqlite::Result<()> {
         let mut connection = self.connection();
-        let transaction = connection.savepoint()?;
+        let transaction = connection.transaction()?;
         transaction.execute("DELETE FROM queued WHERE thread_id = ?1", [thread_id])?;
         for (position, message) in queued.iter().enumerate() {
             transaction.execute(
@@ -1110,30 +1041,11 @@ pub(crate) fn tokens_at(row: &rusqlite::Row, first: usize) -> rusqlite::Result<T
 }
 
 fn migrate(connection: &Connection) -> anyhow::Result<()> {
-    let applied = check_version(connection)?;
-    for (index, migration) in MIGRATIONS.iter().enumerate().skip(applied) {
-        let migrated = connection
-            .execute_batch(&format!("BEGIN IMMEDIATE; {migration} PRAGMA user_version = {}; COMMIT;", index + 1));
-        if let Err(error) = migrated {
-            let _ = connection.execute_batch("ROLLBACK");
-            return Err(error.into());
-        }
+    let applied: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    for (index, migration) in MIGRATIONS.iter().enumerate().skip(applied as usize) {
+        connection.execute_batch(&format!("BEGIN; {migration} PRAGMA user_version = {}; COMMIT;", index + 1))?;
     }
     renumber_agent_accounts(connection)
-}
-
-/// How many migrations the store has had. A store a newer program migrated further than this one
-/// knows is refused, as this program could write what the newer one doesn't expect.
-fn check_version(connection: &Connection) -> anyhow::Result<usize> {
-    let applied: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let applied = applied.max(0) as usize;
-    if applied > MIGRATIONS.len() {
-        anyhow::bail!(
-            "The thread database is from a newer Motile. Update this server again, or restore a backup of the \
-             database from before that version."
-        );
-    }
-    Ok(applied)
 }
 
 /// Accounts were once named after their names. Each gets a UUID, and its threads, usage and
@@ -1168,47 +1080,21 @@ fn renumber_agent_accounts(connection: &Connection) -> anyhow::Result<()> {
         };
         model["account"] = new.clone().into();
     }
-    connection.execute_batch("SAVEPOINT renumber")?;
-    let renumbering = || -> anyhow::Result<()> {
-        for (old, new) in &renumbered {
-            connection.execute("UPDATE threads SET agent_account = ?2 WHERE agent_account = ?1", params![old, new])?;
-            connection.execute("UPDATE usage SET agent_account = ?2 WHERE agent_account = ?1", params![old, new])?;
-        }
-        let keep = "INSERT INTO settings (name, value) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET value = ?2";
-        connection.execute(keep, params!["agent_accounts", serde_json::to_string(&accounts)?])?;
-        connection.execute(keep, params!["models", serde_json::to_string(&models)?])?;
-        Ok(())
-    };
-    if let Err(error) = renumbering() {
-        let _ = connection.execute_batch("ROLLBACK TO renumber; RELEASE renumber");
-        return Err(error);
+    let transaction = connection.unchecked_transaction()?;
+    for (old, new) in &renumbered {
+        transaction.execute("UPDATE threads SET agent_account = ?2 WHERE agent_account = ?1", params![old, new])?;
+        transaction.execute("UPDATE usage SET agent_account = ?2 WHERE agent_account = ?1", params![old, new])?;
     }
-    connection.execute_batch("RELEASE renumber")?;
+    let keep = "INSERT INTO settings (name, value) VALUES (?1, ?2) ON CONFLICT (name) DO UPDATE SET value = ?2";
+    transaction.execute(keep, params!["agent_accounts", serde_json::to_string(&accounts)?])?;
+    transaction.execute(keep, params!["models", serde_json::to_string(&models)?])?;
+    transaction.commit()?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A migration from the first release that hands the server over in place on runs while the new
-    /// program takes over, with the agents waiting: one that goes through the rows of a table runs
-    /// offline instead, while no agent works.
-    #[test]
-    fn a_migration_that_goes_through_rows_runs_offline() {
-        let first_handed_over = 39;
-        for (index, migration) in MIGRATIONS.iter().enumerate().skip(first_handed_over) {
-            let statements = migration.to_ascii_uppercase();
-            let goes_through_rows = ["UPDATE ", "DELETE ", "INSERT ", "CREATE INDEX", "CREATE UNIQUE INDEX"]
-                .iter()
-                .any(|statement| statements.contains(statement));
-            assert!(
-                !goes_through_rows || migration.starts_with(OFFLINE),
-                "migration {} goes through rows; start it with `{OFFLINE}`",
-                index + 1
-            );
-        }
-    }
 
     #[test]
     fn threads_and_usage_from_before_accounts_belong_to_their_agents_default_account() {

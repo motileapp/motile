@@ -32,21 +32,6 @@ const NO_LINKS: &str = "This server can't reach the account's other servers.";
 const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(300);
 const REASON_CHARS: usize = 300;
-/// How long a call that came again waits for the first one with its id, as long as a call waits.
-const CALL_RUNS_WITHIN: Duration = Duration::from_secs(crate::mcp::TOOL_TIMEOUT_SECS);
-/// The tools that change nothing, which are sent again without an id.
-const READ_ONLY_TOOLS: [&str; 10] = [
-    "read_thread",
-    "openui_guide",
-    "check_ui",
-    "list_servers",
-    "list_accounts",
-    "agent_status",
-    "list_threads",
-    "list_projects",
-    "read_pull_request",
-    "git_status",
-];
 const HOW_TO_USE: &str = "Give a motile tool `server`, a server's name or key, to use it on that server. A server \
      this one doesn't link to asks the user to link them first.";
 
@@ -124,7 +109,6 @@ impl Hub {
         tokio::spawn(self.clone().deliver_queued_updates(links.clone()));
         tokio::spawn(Self::say_back(links.clone()));
         tokio::spawn(Self::say_back_on_wake(links));
-        self.finish_moves();
     }
 
     pub fn links(&self) -> Option<Arc<Links>> {
@@ -314,18 +298,8 @@ impl Hub {
             self.wait_for_start_call(&Caller::local(caller), prompt).await;
         }
         self.count_call(server, true);
-        let read_only = READ_ONLY_TOOLS.contains(&tool);
-        let keeps_ids = !read_only && links.keeps_ids(server).await;
-        let request_id = keeps_ids.then(|| uuid::Uuid::now_v7().to_string());
-        let request = LinkRequest::Tool { caller: remote, tool: tool.to_string(), arguments, request_id };
-        // A call that only reads, as one that waits for agents does, is answered early for an update.
-        let reply = tokio::select! {
-            reply = links.request_again(server, &request, read_only || keeps_ids) => reply,
-            () = crate::cutover::closing_out(), if read_only => {
-                self.count_call(server, false);
-                bail!("Your server is updating. Call this again in a moment.");
-            }
-        };
+        let request = LinkRequest::Tool { caller: remote, tool: tool.to_string(), arguments };
+        let reply = links.request(server, &request).await;
         self.count_call(server, false);
         let sometimes_off = links.access.account_servers().await.get(server).is_some_and(|named| named.sometimes_off);
         let reply = reply.map_err(|error| {
@@ -508,9 +482,7 @@ impl Hub {
         };
         for agent in started {
             let hub = self.clone();
-            let stopping = crate::cutover::work_now("stopping an agent on another server");
             tokio::spawn(async move {
-                let _stopping = stopping;
                 let Some(links) = hub.links() else { return };
                 if !links.access.links_to(links.me(), &agent.server).await {
                     return;
@@ -602,8 +574,6 @@ impl Hub {
                 if unreached.contains(&server) {
                     continue;
                 }
-                // Delivered and forgotten in one go, so that an update in place doesn't send it twice.
-                let _telling = crate::cutover::work("telling another server").await;
                 match links.request(&server, &request).await {
                     Ok(LinkReply::Ok) => {}
                     Ok(LinkReply::Error { message }) => tracing::warn!(server, "a notice was refused: {message}"),
@@ -675,9 +645,7 @@ impl Hub {
         let (source, target) = match &request {
             LinkRequest::Tool { .. } | LinkRequest::Move { .. } => (from, me.as_str()),
             LinkRequest::Notice { .. } => (me.as_str(), from),
-            LinkRequest::Ping | LinkRequest::Update { .. } | LinkRequest::Back | LinkRequest::Ids => {
-                return LinkReply::Ok;
-            }
+            LinkRequest::Ping | LinkRequest::Update { .. } | LinkRequest::Back => return LinkReply::Ok,
         };
         if !links.access.links_to(source, target).await {
             // The user may have just drawn it.
@@ -687,18 +655,9 @@ impl Hub {
             return LinkReply::Error { message: "These servers aren't linked that way.".to_string() };
         }
         let answered = match request {
-            LinkRequest::Tool { caller, tool, arguments, request_id } => {
+            LinkRequest::Tool { caller, tool, arguments } => {
                 let caller = Caller { thread_id: caller.thread_id.clone(), remote: Some((from.to_string(), caller)) };
-                let call = async {
-                    match self.run_tool(&caller, &tool, arguments).await {
-                        Ok(result) => LinkReply::Tool { result },
-                        Err(error) => LinkReply::Error { message: error_text(&error) },
-                    }
-                };
-                match request_id {
-                    Some(id) => self.run_once(&format!("server:{from}"), &id, CALL_RUNS_WITHIN, call).await,
-                    None => Ok(call.await),
-                }
+                self.run_tool(&caller, &tool, arguments).await.map(|result| LinkReply::Tool { result })
             }
             LinkRequest::Notice { parent_thread_id, notice, text } => {
                 self.hear_notice(from, &parent_thread_id, notice, text).await.map(|_| LinkReply::Ok)
@@ -706,7 +665,7 @@ impl Hub {
             LinkRequest::Move { moved } => {
                 self.receive_move(from, *moved, recv).await.map(|thread_id| LinkReply::Moved { thread_id })
             }
-            LinkRequest::Ping | LinkRequest::Update { .. } | LinkRequest::Back | LinkRequest::Ids => Ok(LinkReply::Ok),
+            LinkRequest::Ping | LinkRequest::Update { .. } | LinkRequest::Back => Ok(LinkReply::Ok),
         };
         answered.unwrap_or_else(|error| LinkReply::Error { message: error_text(&error) })
     }
