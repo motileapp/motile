@@ -119,8 +119,9 @@ struct ScreenButtons: View {
     }
 }
 
-/// What a server without a desktop needs before computer use gives it a screen: turning it on, or
-/// installing what its screen needs, with the command to copy.
+/// What a server's screen needs before it shows: the macOS permissions to allow, with the button
+/// that opens their page there, or, without a desktop, turning computer use on or installing what
+/// its screen needs, with the command to copy.
 private struct ScreenSetupMessage: View {
     @Environment(AppStore.self) private var store
     let server: Server
@@ -139,6 +140,8 @@ private struct ScreenSetupMessage: View {
             }
             if setup.turnsOn {
                 ActionButton("Turn on computer use", icon: .monitor, variant: .primary) { store.setComputerUse(true, on: server) }
+            } else if let opens = setup.opens {
+                ActionButton(opens.label, icon: .settings, variant: .primary) { store.openPrivacySettings(opens, on: server) }
             } else if setup.starting {
                 Spinner(size: ControlSize.large.symbol)
                     .foregroundStyle(Color.themeMutedStrongerForeground)
@@ -174,9 +177,8 @@ struct ScreenBody: View {
             return "\(server.shortName) can't show its screen."
         case .ready:
             return nil
-        case .needsPermissions(let accessibility, let screenRecording):
-            let needed = [screenRecording ? "Screen Recording" : nil, accessibility ? "Accessibility" : nil].compactMap { $0 }
-            return "Motile needs \(needed.joined(separator: " and ")) in System Settings > Privacy & Security on \(server.shortName) to show its screen."
+        case .needsPermissions:
+            return server.screenSetup?.message ?? "\(server.shortName) can't show its screen."
         case .unavailable(let message):
             return message
         }

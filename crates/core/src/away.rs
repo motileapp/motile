@@ -66,6 +66,10 @@ impl Away {
         self.with(|inner, now| inner.foregrounded(now));
     }
 
+    pub fn in_background(&self) -> bool {
+        self.with(|inner, _| inner.background_since.is_some())
+    }
+
     /// How long the client was away since this was last asked: the longest pause or stay in the
     /// background. Zero when it didn't go anywhere.
     pub fn take(&self) -> Duration {

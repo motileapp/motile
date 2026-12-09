@@ -113,7 +113,7 @@ pub fn with_gateway(mut accounts: Vec<AgentAccount>, gateway: Option<(&Path, &[G
             None => accounts.push(account),
         }
     }
-    accounts
+    in_agent_order(accounts)
 }
 
 /// Whether the account is the CLI's usual one, as the server started with it.
@@ -135,7 +135,13 @@ pub fn with_every_agent(mut kept: Vec<AgentAccount>) -> Vec<AgentAccount> {
             kept.push(usual_account(agent));
         }
     }
-    kept
+    in_agent_order(kept)
+}
+
+/// The accounts grouped by agent in `AGENTS`' order, each agent's in the order they were kept.
+pub fn in_agent_order(mut accounts: Vec<AgentAccount>) -> Vec<AgentAccount> {
+    accounts.sort_by_key(|account| AGENTS.iter().position(|agent| *agent == account.agent));
+    accounts
 }
 
 /// The agent's default account: its first.
@@ -421,15 +427,15 @@ mod tests {
         let folder = Path::new("/data/gateway");
         let work = account("work", Agent::Claude, "Work", "~/.claude-work");
         let accounts = with_gateway(with_every_agent(vec![work]), Some((folder, &[])));
-        assert_eq!(ids(&accounts), ["work", "codex", "antigravity", "gateway-claude", "gateway-codex"]);
-        assert_eq!(accounts[3].folder, "/data/gateway/claude");
-        assert_eq!(accounts[4].folder, "/data/gateway/codex");
-        assert!(accounts[3].gateway && accounts[3].name == "Gateway");
+        assert_eq!(ids(&accounts), ["work", "gateway-claude", "codex", "gateway-codex", "antigravity"]);
+        assert_eq!(accounts[1].folder, "/data/gateway/claude");
+        assert_eq!(accounts[3].folder, "/data/gateway/codex");
+        assert!(accounts[1].gateway && accounts[1].name == "Gateway");
 
         let accounts = made_default(accounts, "gateway-codex").unwrap();
         assert_eq!(
             ids(&with_gateway(accounts.clone(), Some((folder, &[])))),
-            ["work", "gateway-codex", "codex", "antigravity", "gateway-claude"]
+            ["work", "gateway-claude", "gateway-codex", "codex", "antigravity"]
         );
         assert_eq!(ids(&with_gateway(accounts, None)), ["work", "codex", "antigravity"]);
 
@@ -461,21 +467,21 @@ mod tests {
             ids(&accounts),
             [
                 "claude",
-                "codex",
-                "antigravity",
                 "gateway-claude",
                 "gateway-claude:org-1",
                 "gateway-claude:org-2",
+                "codex",
                 "gateway-codex",
-                "gateway-codex:acct-1"
+                "gateway-codex:acct-1",
+                "antigravity"
             ]
         );
-        let pinned = &accounts[4];
+        let pinned = &accounts[2];
         assert_eq!((pinned.name.as_str(), pinned.pin.as_deref(), pinned.gateway), ("org-1@b.c", Some("org-1"), true));
         assert_eq!(pinned.folder, "/data/gateway/claude", "it runs where the Gateway account does");
         assert_eq!(
             ids(&with_gateway(accounts, Some((folder, &pool[..1])))),
-            ["claude", "codex", "antigravity", "gateway-claude", "gateway-claude:org-1", "gateway-codex"]
+            ["claude", "gateway-claude", "gateway-claude:org-1", "codex", "gateway-codex", "antigravity"]
         );
     }
 
@@ -486,9 +492,9 @@ mod tests {
         let accounts = with_gateway(with_every_agent(vec![moved]), Some((folder, &[])));
         let signed_out = ["claude".to_string(), "codex".to_string()];
         let accounts = without_signed_out_usual(accounts, &signed_out);
-        assert_eq!(ids(&accounts), ["codex", "antigravity", "gateway-claude", "gateway-codex"]);
+        assert_eq!(ids(&accounts), ["gateway-claude", "codex", "gateway-codex", "antigravity"]);
         assert_eq!(default_of(&accounts, Agent::Claude).id, "gateway-claude");
-        assert_eq!(ids(&with_gateway(accounts, None)), ["codex", "antigravity", "claude"]);
+        assert_eq!(ids(&with_gateway(accounts, None)), ["claude", "codex", "antigravity"]);
     }
 
     #[test]

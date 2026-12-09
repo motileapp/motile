@@ -45,9 +45,20 @@ pub async fn follow(endpoint: &iroh::Endpoint, from: Option<&str>, to: Option<&s
 /// Has an endpoint opened with iroh's public relays follow the account's relay as it changes,
 /// until the endpoint closes.
 #[cfg(feature = "relay")]
-pub fn keep_following(endpoint: iroh::Endpoint, mut relay: tokio::sync::watch::Receiver<Option<String>>) {
+pub fn keep_following(endpoint: iroh::Endpoint, relay: tokio::sync::watch::Receiver<Option<String>>) {
+    keep_following_from(endpoint, relay, None);
+}
+
+/// Has an endpoint opened with `initial` follow the account's relay as it changes, until the
+/// endpoint closes.
+#[cfg(feature = "relay")]
+pub fn keep_following_from(
+    endpoint: iroh::Endpoint,
+    mut relay: tokio::sync::watch::Receiver<Option<String>>,
+    initial: Option<String>,
+) {
     tokio::spawn(async move {
-        let mut current = None;
+        let mut current = initial;
         loop {
             let wanted = relay.borrow_and_update().clone();
             if endpoint.is_closed() {

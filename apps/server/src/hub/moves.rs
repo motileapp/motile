@@ -199,7 +199,7 @@ impl Hub {
                 "This thread moved here from {} with your work. Go on with your task.",
                 server.unwrap_or_else(|| "another server".to_string())
             );
-            let by = Actor::Server { reason: ServerReason::Unknown };
+            let by = Actor::Server { reason: ServerReason::Moved };
             self.send(Some(thread_id.clone()), None, NewMessage::text(text, by)).await?;
         }
         Ok(thread_id)

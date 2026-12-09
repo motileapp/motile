@@ -263,6 +263,8 @@ pub struct Sidebar {
     stale: bool,
     /// The active thread being moved.
     reorder: Reorder<drag::Moving>,
+    /// The server being moved in the servers' shelf, by its id.
+    server_order: Reorder<String>,
     /// The shelf whose line is being pulled, from where to where.
     pulling: Option<(Shelf, f32, f32)>,
     /// How many rows each shelf has and the most room it may take, as last drawn.
@@ -364,6 +366,7 @@ impl Sidebar {
             plan: None,
             stale: true,
             reorder: Reorder::new(Axis::Vertical).free(),
+            server_order: Reorder::new(Axis::Vertical),
             pulling: None,
             shelf_room: HashMap::new(),
             peek: card::Peek::default(),
@@ -865,9 +868,11 @@ impl Render for Sidebar {
             .child(self.footer.clone())
             .children(self.follow_pulling(cx))
             .children(self.reorder.follow_pointer(cx.entity().downgrade(), drag::THREAD_ORDER))
+            .children(self.server_order.follow_pointer(cx.entity().downgrade(), drag::SERVER_ORDER))
             .children(self.card_layer(cx))
             .children(self.stats_dropdown(window, cx))
             .children(self.lift_layer(window, cx))
+            .children(self.server_lift_layer(window, cx))
     }
 }
 

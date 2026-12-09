@@ -6,14 +6,29 @@ import SwiftUI
 struct ServerStatsButton<Label: View>: View {
     @Environment(AppStore.self) private var store
     let server: Server
+    /// It is a row of a list that takes the click, so that the row can be dragged, and asks for
+    /// the stats through `statsServerID`.
+    var listed = false
     @ViewBuilder let label: () -> Label
     @State private var anchor = ViewAnchor()
     @State private var open = false
 
     var body: some View {
-        label()
-            .background(ViewAnchorView(anchor: anchor))
-            .button(.highlight(radius: 0, lit: open, opaque: true)) { toggle() }
+        if listed {
+            label()
+                .background(ViewAnchorView(anchor: anchor))
+                .contentShape(Rectangle())
+                .hoverHighlight(radius: 0, lit: open, opaque: true)
+                .onChange(of: store.statsServerID) { _, id in
+                    guard id == server.id else { return }
+                    store.statsServerID = nil
+                    toggle()
+                }
+        } else {
+            label()
+                .background(ViewAnchorView(anchor: anchor))
+                .button(.highlight(radius: 0, lit: open, opaque: true)) { toggle() }
+        }
     }
 
     private func toggle() {

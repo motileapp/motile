@@ -550,11 +550,11 @@ fn install_agent(data_dir: &Path) -> anyhow::Result<bool> {
 fn stop_agent(domain: &str) {
     let service = format!("{domain}/{AGENT_LABEL}");
     let _ = launchctl(&["bootout", &service]);
-    for _ in 0..100 {
+    for _ in 0..400 {
         if launchctl(&["print", &service]).is_err() {
             return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(std::time::Duration::from_millis(25));
     }
 }
 

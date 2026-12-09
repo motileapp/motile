@@ -6,8 +6,6 @@ struct SettingsPage: View {
     @Environment(AppStore.self) private var store
     let section: SettingsSection
     @AppStorage("appearance") private var appearance = Appearance.system
-    @AppStorage(AppStore.steersKey) private var steers = AppStore.steersByDefault
-    @AppStorage(AppStore.managesNewThreadsKey) private var managesNewThreads = false
     @State private var setupProject: Project?
     @State private var wordsProject: Project?
     @State private var editedAccount: EditedAccount?
@@ -116,11 +114,11 @@ struct SettingsPage: View {
             SettingsRow {
                 SettingsLabel(
                     "Sent while the agent works",
-                    description: AppStore.steersDescription(steers))
+                    description: AppStore.steersDescription(store.steers))
             } trailing: {
-                ActionMenu(steers ? "Steer" : "Queue", variant: .outline, size: .large) {
-                    Button("Queue") { steers = false }
-                    Button("Steer") { steers = true }
+                ActionMenu(store.steers ? "Steer" : "Queue", variant: .outline, size: .large) {
+                    Button("Queue") { store.steers = false }
+                    Button("Steer") { store.steers = true }
                 }
             }
         }
@@ -137,7 +135,7 @@ struct SettingsPage: View {
             SettingsRow(control: Switch.height) {
                 SettingsLabel("Manage new threads automatically", description: managesNewThreadsDescription)
             } trailing: {
-                Switch(isOn: $managesNewThreads)
+                Switch(isOn: Bindable(store).managesNewThreads)
             }
         }
 
@@ -236,6 +234,7 @@ struct SettingsPage: View {
         autoUpdating
         continuing
         computerUse
+        fullDiskAccess
         removedServers
     }
 
@@ -400,13 +399,47 @@ struct SettingsPage: View {
                 allServersRow(\.computerUse)
                 ForEach(servers) { server in
                     let computerUse = server.computerUse
-                    SettingsRow(control: Switch.height) {
-                        SettingsLabel(server.name, description: computerUse?.problem, icon: .server)
-                    } trailing: {
-                        Switch(isOn: Binding { store.allServers.computerUse || computerUse?.enabled == true } set: {
-                            store.setComputerUse($0, on: server)
-                        })
-                        .disabled(store.allServers.computerUse)
+                    let on = Switch(isOn: Binding { store.allServers.computerUse || computerUse?.enabled == true } set: {
+                        store.setComputerUse($0, on: server)
+                    })
+                    .disabled(store.allServers.computerUse)
+                    if let opens = computerUse?.opens {
+                        SettingsRow(control: Switch.height) {
+                            SettingsLabel(server.name, description: computerUse?.problem, icon: .server)
+                        } controls: { half in
+                            ActionButton(opens.label, variant: .outline, size: .large, margin: .beside(trailing: half)) {
+                                store.openPrivacySettings(opens, on: server)
+                            }
+                            on
+                        }
+                    } else {
+                        SettingsRow(control: Switch.height) {
+                            SettingsLabel(server.name, description: computerUse?.problem, icon: .server)
+                        } trailing: {
+                            on
+                        }
+                    }
+                    if server.id != servers.last?.id { ThemeDivider() }
+                }
+            }
+        }
+    }
+
+    /// The Mac servers whose agents can't read what other apps keep until their program has Full
+    /// Disk Access, which macOS can't prompt for.
+    @ViewBuilder private var fullDiskAccess: some View {
+        let servers = store.servers.filter { $0.state == .connected && $0.fullDiskAccess != nil }
+        if !servers.isEmpty {
+            SettingsGroup("full-disk-access", "Full Disk Access") {
+                ForEach(servers) { server in
+                    if let notice = server.fullDiskAccess {
+                        SettingsRow {
+                            SettingsLabel(server.name, description: notice.message, icon: .server)
+                        } trailing: {
+                            ActionButton(notice.opens.label, variant: .outline, size: .large) {
+                                store.openPrivacySettings(notice.opens, on: server)
+                            }
+                        }
                     }
                     if server.id != servers.last?.id { ThemeDivider() }
                 }

@@ -35,6 +35,10 @@ impl Prefs {
         serde_json::from_value(value).ok()
     }
 
+    pub fn all(&self) -> Map<String, Value> {
+        self.values().clone()
+    }
+
     pub fn string(&self, key: &str) -> Option<String> {
         self.get(key)
     }

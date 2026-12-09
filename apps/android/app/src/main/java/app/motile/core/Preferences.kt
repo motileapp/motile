@@ -27,20 +27,8 @@ object Preferences {
 
     fun remove(key: String) = shared.edit { remove(key) }
 
-    /** Whether a new thread starts on the account of its agent that has used the least of its limits, rather than the one last chosen. */
-    var managesNewThreads: Boolean
-        get() = bool("providerLimits.manageNewThreads")
-        set(on) = set("providerLimits.manageNewThreads", on)
-
-    /** Whether working threads have a shelf of their own, or stay among the active ones. */
-    var workingShelf: Boolean
-        get() = optionalBool("sidebar.workingShelf") ?: true
-        set(on) = set("sidebar.workingShelf", on)
-
-    /** Whether a finished turn ends with the files it changed. */
-    var showsTurnChanges: Boolean
-        get() = optionalBool("transcript.turnChanges") ?: true
-        set(on) = set("transcript.turnChanges", on)
+    /** Everything kept, as it was kept. */
+    fun stored(): Map<String, Any?> = shared.all
 
     /** A map of strings, kept as JSON. */
     fun strings(key: String): Map<String, String> {

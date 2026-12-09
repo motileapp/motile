@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
-use motile_protocol::wire::{ComputerUse as ComputerUseInfo, ComputerUseState};
+use motile_protocol::wire::{ComputerUse as ComputerUseInfo, ComputerUseState, FullDiskAccess, PrivacyPane};
 use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
@@ -79,6 +79,9 @@ const PERMISSIONS_CHECKED_EVERY: Duration = Duration::from_secs(5);
 const PACKAGES_CHECKED_EVERY: Duration = Duration::from_secs(3);
 #[cfg(target_os = "macos")]
 const PERMISSIONS_RECHECKED_EVERY: Duration = Duration::from_secs(30);
+/// How soon taking Full Disk Access away is noticed.
+#[cfg(target_os = "macos")]
+const FULL_DISK_ACCESS_RECHECKED_EVERY: Duration = Duration::from_secs(60);
 /// What the driver last wrote to its error output, to say why it stopped.
 const STDERR_KEPT: usize = 2000;
 /// Numbers each run of the driver for the agents' MCP servers, which stop with the run they reach:
@@ -116,6 +119,8 @@ pub struct ComputerUse {
     login: Vec<(String, String)>,
     enabled: watch::Sender<bool>,
     state: watch::Sender<ComputerUseState>,
+    /// Kept here too, as the other macOS permission the server's program needs, for its agents.
+    full_disk_access: watch::Sender<Option<FullDiskAccess>>,
     access: Mutex<Option<DriverAccess>>,
     runs: AtomicU64,
 }
@@ -129,6 +134,7 @@ impl ComputerUse {
             login,
             enabled: watch::Sender::new(enabled),
             state: watch::Sender::new(ComputerUseState::Off),
+            full_disk_access: watch::Sender::new(None),
             access: Mutex::new(None),
             runs: AtomicU64::new(0),
         })
@@ -154,6 +160,15 @@ impl ComputerUse {
         self.state.subscribe()
     }
 
+    /// None off a Mac, and until it was checked.
+    pub fn full_disk_access(&self) -> Option<FullDiskAccess> {
+        self.full_disk_access.borrow().clone()
+    }
+
+    pub fn full_disk_access_changes(&self) -> watch::Receiver<Option<FullDiskAccess>> {
+        self.full_disk_access.subscribe()
+    }
+
     /// What the agents started now are given, while the driver runs.
     pub fn access(&self) -> Option<DriverAccess> {
         self.access.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
@@ -162,6 +177,10 @@ impl ComputerUse {
     /// Runs the driver while computer use is on, and starts it again when it stops.
     pub fn keep_running(self: &Arc<Self>) {
         stop_leftover_driver(&self.folder);
+        #[cfg(target_os = "macos")]
+        if checks_permissions(stand_in()) {
+            self.keep_full_disk_access_checked();
+        }
         let this = self.clone();
         tokio::spawn(async move {
             let mut enabled = this.enabled.subscribe();
@@ -217,7 +236,7 @@ impl ComputerUse {
             None => release::install(&self.folder).await?,
         };
         #[cfg(target_os = "macos")]
-        if stand_in.is_none() {
+        if checks_permissions(stand_in.is_some()) {
             self.wait_for_permissions().await?;
         }
         let kept = Runtime(runtime_folder(&self.folder)?);
@@ -267,7 +286,7 @@ impl ComputerUse {
 
         #[cfg(target_os = "macos")]
         let taken_away = async {
-            if stand_in.is_some() {
+            if !checks_permissions(stand_in.is_some()) {
                 return std::future::pending().await;
             }
             loop {
@@ -305,9 +324,12 @@ impl ComputerUse {
         Ok(Screen::default())
     }
 
-    /// Waits until the server has the macOS permissions, saying which it lacks meanwhile.
+    /// Waits until the server has the macOS permissions, saying which it lacks meanwhile. macOS
+    /// prompts for each once, the next once the first is granted.
     #[cfg(target_os = "macos")]
     async fn wait_for_permissions(&self) -> anyhow::Result<()> {
+        let macos = macos::version();
+        let mut asked = Vec::new();
         loop {
             let permissions = macos::check().await?;
             if permissions.granted() {
@@ -316,9 +338,42 @@ impl ComputerUse {
             self.state.send_replace(ComputerUseState::NeedsPermissions {
                 accessibility: !permissions.accessibility,
                 screen_recording: !permissions.screen_recording,
+                macos,
             });
+            let lacking =
+                if permissions.accessibility { PrivacyPane::ScreenRecording } else { PrivacyPane::Accessibility };
+            if !asked.contains(&lacking) {
+                asked.push(lacking);
+                if let Err(error) = macos::ask(lacking).await {
+                    tracing::warn!("couldn't ask for {}: {error:#}", lacking.name());
+                }
+            }
             tokio::time::sleep(PERMISSIONS_CHECKED_EVERY).await;
         }
+    }
+
+    /// Keeps whether the server's program has Full Disk Access current, while the server runs.
+    #[cfg(target_os = "macos")]
+    fn keep_full_disk_access_checked(self: &Arc<Self>) {
+        let this = Arc::downgrade(self);
+        let program = macos::program();
+        tokio::spawn(async move {
+            loop {
+                let Some(kept) = this.upgrade() else { return };
+                if let Ok(permissions) = macos::check().await {
+                    let access = FullDiskAccess { granted: permissions.full_disk_access, program: program.clone() };
+                    kept.full_disk_access.send_if_modified(|was| {
+                        let changed = was.as_ref() != Some(&access);
+                        *was = Some(access);
+                        changed
+                    });
+                }
+                let granted = kept.full_disk_access().is_some_and(|access| access.granted);
+                drop(kept);
+                let every = if granted { FULL_DISK_ACCESS_RECHECKED_EVERY } else { PERMISSIONS_CHECKED_EVERY };
+                tokio::time::sleep(every).await;
+            }
+        });
     }
 
     /// Keeps the driver's state in the server's folder and its telemetry and update checks off:
@@ -334,6 +389,28 @@ impl ComputerUse {
         .map(|(name, value)| (name.to_string(), value))
         .into()
     }
+}
+
+/// Opens `pane` of System Settings → Privacy & Security, on a Mac.
+pub async fn open_privacy_settings(pane: PrivacyPane) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    return macos::open(pane).await;
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pane;
+        bail!("Only a Mac has these settings.")
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn stand_in() -> bool {
+    std::env::var_os(STAND_IN).is_some_and(|path| !path.is_empty())
+}
+
+/// A stand-in driver has no permissions to check, unless they stand in too.
+#[cfg(target_os = "macos")]
+fn checks_permissions(stand_in: bool) -> bool {
+    !stand_in || macos::stands_in()
 }
 
 /// What it says once the driver stopped with `error`.

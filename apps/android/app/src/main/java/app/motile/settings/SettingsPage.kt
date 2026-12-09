@@ -31,10 +31,10 @@ import app.motile.core.Agent
 import app.motile.core.AgentAccount
 import app.motile.core.AllServers
 import app.motile.core.AppStore
+import app.motile.core.OpenSettings
 import app.motile.core.Appearance
 import app.motile.core.Integration
 import app.motile.core.LinksCanvas
-import app.motile.core.Preferences
 import app.motile.core.Server
 import app.motile.core.ServerIcon
 import app.motile.core.SettingsSection
@@ -86,19 +86,11 @@ fun SettingsPage(section: SettingsSection) {
     val navigator = LocalSettingsNavigator.current
     var edited by remember { mutableStateOf<EditedAccount?>(null) }
     var removal by remember { mutableStateOf<Removal?>(null) }
-    var steers by remember { mutableStateOf(Preferences.optionalBool(AppStore.STEERS_KEY) ?: AppStore.STEERS_BY_DEFAULT) }
-    var managesNewThreads by remember { mutableStateOf(Preferences.managesNewThreads) }
     val links = if (section == SettingsSection.Servers) rememberLinksCanvas() else null
     LaunchedEffect(Unit) { store.refreshMediaStorage() }
     SettingsList(target = store.settingsTarget, reached = { store.settingsTarget = null }) {
         when (section) {
-            SettingsSection.General -> general(store, steers, managesNewThreads, setSteers = {
-                steers = it
-                Preferences.set(AppStore.STEERS_KEY, it)
-            }) {
-                managesNewThreads = it
-                Preferences.managesNewThreads = it
-            }
+            SettingsSection.General -> general(store)
             SettingsSection.Servers -> servers(store, navigator, links) { removal = it }
             SettingsSection.Accounts -> agentAccounts(store, edit = { server, account, signsIn -> edited = EditedAccount(server, account, signsIn) }) { removal = it }
             SettingsSection.TextGeneration -> textGeneration(store, navigator)
@@ -112,13 +104,7 @@ fun SettingsPage(section: SettingsSection) {
     Modal(edited, onDismiss = { edited = null }) { AgentAccountSheet(it.server, it.account, it.signsIn) }
 }
 
-private fun SettingsGroups.general(
-    store: AppStore,
-    steers: Boolean,
-    managesNewThreads: Boolean,
-    setSteers: (Boolean) -> Unit,
-    setManagesNewThreads: (Boolean) -> Unit,
-) {
+private fun SettingsGroups.general(store: AppStore) {
     group("account", header = "Account") {
         row {
             SettingsLabeled("Signed in as", if (store.account.signedIn) store.account.email else "Not signed in", TextOverflow.MiddleEllipsis)
@@ -128,8 +114,8 @@ private fun SettingsGroups.general(
     group("appearance", header = "Appearance") {
         row { SettingsPicker("Theme", Appearance.entries.map { it.label to it }, Appearance.chosen) { Appearance.choose(it) } }
     }
-    group("messages", header = "Messages", footer = steersDescription(steers)) {
-        row { SettingsPicker("Sent while the agent works", listOf("Queue" to false, "Steer" to true), steers, onSelect = setSteers) }
+    group("messages", header = "Messages", footer = steersDescription(store.steers)) {
+        row { SettingsPicker("Sent while the agent works", listOf("Queue" to false, "Steer" to true), store.steers, onSelect = store::changeSteers) }
     }
     group("working-shelf", header = "Sidebar") {
         row {
@@ -143,7 +129,7 @@ private fun SettingsGroups.general(
         row {
             SettingsRow {
                 SettingsItem("Manage new threads automatically", managesNewThreadsDescription, lines = Int.MAX_VALUE)
-                Switch(managesNewThreads, setManagesNewThreads)
+                Switch(store.managesNewThreads, store::changeManagesNewThreads)
             }
         }
     }
@@ -188,6 +174,7 @@ private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator
     autoUpdating(store)
     continuing(store)
     computerUse(store)
+    fullDiskAccess(store)
     group("removed-servers", header = "Unlinked") {
         for (server in store.removedServers) row {
             SettingsLink({ navigator.push(SettingsRoute.ServerPage(server.id, removed = true)) }) {
@@ -260,8 +247,28 @@ private fun SettingsGroups.computerUse(store: AppStore) {
                     }
                 }
             }
+            computerUse.opens?.let { opens -> row { OpenSettingsButton(opens, server, store) } }
         }
     }
+}
+
+/** The Mac servers whose agents can't read what other apps keep until their program has Full Disk Access, which macOS can't prompt for. */
+private fun SettingsGroups.fullDiskAccess(store: AppStore) {
+    val servers = store.servers.filter { it.state == Server.State.Connected && it.fullDiskAccess != null }
+    if (servers.isEmpty()) return
+    group("full-disk-access", header = "Full Disk Access") {
+        for (server in servers) {
+            val notice = server.fullDiskAccess ?: continue
+            row { SettingsRow { SettingsItem(server.name, notice.message, lines = Int.MAX_VALUE) } }
+            row { OpenSettingsButton(notice.opens, server, store) }
+        }
+    }
+}
+
+/** Has the server open the page of System Settings that [opens] names, for whoever is at it. */
+@Composable
+private fun OpenSettingsButton(opens: OpenSettings, server: Server, store: AppStore) {
+    SettingsPressRow({ store.openPrivacySettings(opens, server) }) { SettingsActionLabel(opens.label, Symbol.Settings) }
 }
 
 /** The account's own iroh relay, which every device uses in place of iroh's public ones. */

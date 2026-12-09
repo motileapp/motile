@@ -474,6 +474,8 @@ pub enum ServerReason {
     PullRequest,
     /// It told the agent that a system dialog opened on the server's screen.
     Dialog,
+    /// The thread moved here at its agent's ask, and it told the agent to go on.
+    Moved,
     /// Kept before reasons were, or by a newer server.
     #[default]
     #[serde(other)]
@@ -765,6 +767,11 @@ pub struct ThreadChange {
 pub enum Request {
     /// Server details, the threads and the projects, then every change to them.
     Subscribe,
+    /// `Subscribe`, with only the threads that changed since the `Welcome` that gave `cursor`
+    /// when the server can tell which, and every thread otherwise.
+    SubscribeAfter {
+        cursor: String,
+    },
     /// The transcript items changed after revision `since`, then every change as it happens.
     /// Without a copy (`since` 0, or a reset) only the last turns come, and `Opened` says where
     /// they start.
@@ -1373,6 +1380,11 @@ pub enum Request {
     SetComputerUse {
         enabled: bool,
     },
+    /// Opens a page of System Settings → Privacy & Security on a Mac server, for whoever is at it.
+    /// Only sent to a server that says which permissions it lacks.
+    OpenPrivacySettings {
+        pane: PrivacyPane,
+    },
     /// Has the server install each new release by itself, once no agent works there.
     SetAutoUpdate {
         enabled: bool,
@@ -1388,6 +1400,10 @@ pub enum Request {
     /// `Ok` answers.
     SetServerMap {
         map: ServerMap,
+    },
+    /// Keeps each of the preferences that is newer than its own. `Ok` answers.
+    SetPreferences {
+        preferences: Preferences,
     },
     /// Asks the auth server again which devices and links the account has, as one just changed.
     /// `Ok` answers once it has.
@@ -2654,6 +2670,10 @@ pub enum ComputerUseState {
     NeedsPermissions {
         accessibility: bool,
         screen_recording: bool,
+        /// The major version of its macOS, which names the pages they are on. 0 from a server too
+        /// old to say, which can't open them either.
+        #[serde(default)]
+        macos: u32,
     },
     /// A Linux server without a desktop gives its agents a screen of its own, which needs these
     /// packages first. `command` installs them, where the server knows how.
@@ -2668,6 +2688,40 @@ pub enum ComputerUseState {
     /// One a newer server has.
     #[serde(other)]
     Other,
+}
+
+/// A page of System Settings → Privacy & Security.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum PrivacyPane {
+    Accessibility,
+    ScreenRecording,
+    FullDiskAccess,
+}
+
+impl PrivacyPane {
+    pub const ALL: [PrivacyPane; 3] = [Self::Accessibility, Self::ScreenRecording, Self::FullDiskAccess];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Accessibility => "accessibility",
+            Self::ScreenRecording => "screen_recording",
+            Self::FullDiskAccess => "full_disk_access",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|pane| pane.name() == name)
+    }
+}
+
+/// Whether a Mac server's program has Full Disk Access, which its agents need to read what other
+/// apps keep, as Mail does. macOS can't prompt for it, so the user adds the program by hand.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct FullDiskAccess {
+    pub granted: bool,
+    /// The program to add, as `~/.local/bin/motile`.
+    pub program: String,
 }
 
 /// What the server does with pull requests by itself.
@@ -3299,6 +3353,9 @@ pub struct ServerInfo {
     /// Whether it installs each new release by itself. None from a server too old to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<bool>,
+    /// None from a server that isn't on a Mac, or too old to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub full_disk_access: Option<FullDiskAccess>,
     /// None from a server that can't show its screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<crate::screen::ScreenInfo>,
@@ -3311,6 +3368,9 @@ pub struct ServerInfo {
     /// None from a server older than `LINKS_PROTOCOL`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_map: Option<ServerMap>,
+    /// None from a server that can't keep them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferences: Option<Preferences>,
     /// What this server's agents do now on each server it links to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub link_activity: Vec<LinkActivity>,
@@ -3383,6 +3443,38 @@ pub struct Machine {
 pub struct ServerMap {
     pub positions: BTreeMap<String, [f64; 2]>,
     pub changed_at: f64,
+}
+
+/// The settings the user has alike on every device, by name. Every server keeps a copy, and the
+/// account's is the newest of each.
+pub type Preferences = BTreeMap<String, Preference>;
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Preference {
+    pub value: Value,
+    pub changed_at: f64,
+}
+
+impl Preference {
+    /// Set later, or at once with a greater value, so that of two set at once, as two devices'
+    /// first values are, the same one wins everywhere.
+    pub fn newer_than(&self, other: &Preference) -> bool {
+        self.changed_at > other.changed_at
+            || self.changed_at == other.changed_at && self.value.to_string().cmp(&other.value.to_string()).is_gt()
+    }
+}
+
+/// Takes each preference of `newer` that is newer than its copy in `kept`. Whether any was.
+pub fn keep_newer(kept: &mut Preferences, newer: &Preferences) -> bool {
+    let mut changed = false;
+    for (name, preference) in newer {
+        if kept.get(name).is_some_and(|own| !preference.newer_than(own)) {
+            continue;
+        }
+        kept.insert(name.clone(), preference.clone());
+        changed = true;
+    }
+    changed
 }
 
 /// What a server's agents do on another server, over their link.
@@ -3515,6 +3607,13 @@ pub enum Message {
         server: ServerInfo,
         threads: Vec<Thread>,
         projects: Vec<Project>,
+        /// What `SubscribeAfter` gives to hear only of the threads that change from here on.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<String>,
+        /// Set when `threads` holds only the threads that changed since the cursor asked with,
+        /// and these were deleted meanwhile.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        removed: Option<Vec<String>>,
     },
     /// The server's details, whenever its update moves on.
     Server {
@@ -3553,6 +3652,15 @@ pub enum Message {
         id: String,
         text: String,
         rev: u64,
+    },
+    /// The assistant item's text is whole: what streamed is all of it.
+    TextDone {
+        id: String,
+        rev: u64,
+        /// The item, for the server to send whole to a client that doesn't speak `PACKED_ALPN`.
+        /// Never sent.
+        #[serde(skip)]
+        whole: Option<Box<Item>>,
     },
     Activity {
         activity: Activity,
@@ -3871,7 +3979,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (7, "192bd055064dd6b1".to_string()),
+            (7, "943dc95fcbe6cb9a".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

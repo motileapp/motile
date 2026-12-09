@@ -1,6 +1,6 @@
 //! What a client says to the core and what the core tells it, as JSON.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use motile_protocol::alerts::Alert;
@@ -611,6 +611,11 @@ pub enum Command {
         server_id: String,
         enabled: bool,
     },
+    /// Has a Mac server open a page of System Settings → Privacy & Security, for whoever is at it.
+    OpenPrivacySettings {
+        server_id: String,
+        pane: motile_protocol::wire::PrivacyPane,
+    },
     /// Has the server install each new release by itself, once no agent works there.
     SetAutoUpdate {
         server_id: String,
@@ -632,6 +637,19 @@ pub enum Command {
     /// and the answer carries the error, when the auth server doesn't keep them.
     SetServerLinks {
         links: Vec<ServerLink>,
+    },
+    /// Lists the servers in this order, by id, on every device: the `servers.order` preference.
+    SetServerOrder {
+        servers: Vec<String>,
+    },
+    /// Sets preferences, by name, on every device. Kept here until a server takes them.
+    SetPreferences {
+        preferences: BTreeMap<String, Value>,
+    },
+    /// This device's values from before preferences were kept on the servers, which count only
+    /// while no device has set one since. Each name is taken once.
+    SeedPreferences {
+        preferences: BTreeMap<String, Value>,
     },
     /// Keeps where the servers sit on the links canvas, on every server.
     SetServerMap {
@@ -834,10 +852,6 @@ pub enum Command {
         allow: bool,
     },
     /// Opens or closes a group of tool calls or a turn's fold.
-    /// Leaves out of every transcript the rows that say what each turn changed, or shows them again.
-    HideChanges {
-        hidden: bool,
-    },
     ToggleRow {
         thread_id: String,
         row_id: String,
@@ -1157,6 +1171,11 @@ pub enum Event {
     Servers {
         servers: Vec<ServerView>,
     },
+    /// The account's preferences by name, the newest of each: before `Restored`, and whenever they
+    /// change.
+    Preferences {
+        preferences: BTreeMap<String, Value>,
+    },
     /// The account's backup, which follows `Servers`.
     Backup {
         backup: BackupView,
@@ -1467,8 +1486,10 @@ pub struct ServerView {
     pub sync: Option<SyncView>,
     /// None for a server that can't give its agents its screen.
     pub computer_use: Option<crate::computer_use::ComputerUseView>,
-    /// What the Screen tab shows of a server without a desktop, until computer use gives it one.
+    /// What the Screen tab shows in place of the picture: what the server's screen still needs.
     pub screen_setup: Option<crate::computer_use::ScreenSetupView>,
+    /// What a Mac server says while its program lacks Full Disk Access.
+    pub full_disk_access: Option<crate::computer_use::FullDiskAccessView>,
 }
 
 /// The account's S3 bucket, which every server backs up to and syncs through.

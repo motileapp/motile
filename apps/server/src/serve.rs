@@ -11,14 +11,14 @@ use anyhow::Context;
 use iroh::endpoint::{Connection, RecvStream, SendStream, presets};
 use iroh::{Endpoint, SecretKey};
 use motile_protocol::activity;
-use motile_protocol::frame::{read_frame, write_frame};
+use motile_protocol::frame::{read_frame, write_frame, write_frame_packed};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{LINK_ALPN, LinkReply, LinkRequest};
 use motile_protocol::voice::ModelAction;
 use motile_protocol::wire::{
     Actor, ClientRecord, ConnectionPath, Message, Request, RestartWhen, ServerUpdate, WriterPurpose,
 };
-use motile_protocol::{ALPN, error_text, now};
+use motile_protocol::{ALPN, PACKED_ALPN, RESTARTING_CLOSE, error_text, now};
 use tokio::io::AsyncReadExt;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, watch};
@@ -27,14 +27,17 @@ use crate::access::Access;
 use crate::activity::{self as kept, Sender};
 use crate::alerts::Alerts;
 use crate::backup::Backup;
-use crate::hub::{GitRun, Hub, ListSubscription, NewMessage, ThreadSubscription};
+use crate::hub::{GitRun, Hub, NewMessage, ThreadSubscription};
 use crate::media::MediaStore;
 use crate::{files, history, linear, ricrac, stats, ui_tools, update};
 
 const NOT_LINKED: u32 = 403;
 const RECHECK_ACCESS_EVERY: Duration = Duration::from_secs(30);
-/// Long enough for the client to hear that the update is installed.
+/// Longest the server waits for the updating client to acknowledge `Ok` before restarting.
 const RESTART_AFTER: Duration = Duration::from_millis(500);
+/// Longest `close_endpoint` waits for QUIC connections to drain so unreachable peers don't hold up
+/// a restart.
+const CLOSE_ENDPOINT_WITHIN: Duration = Duration::from_millis(250);
 /// How often an installed update looks whether the agents have finished.
 const IDLE_CHECK: Duration = Duration::from_secs(2);
 /// A long transcript is sent in pieces so the client can show the first ones while the rest travel.
@@ -47,16 +50,40 @@ pub struct BindOptions {
     /// No relays and no address lookup: reachable only at the addresses it is bound to.
     pub local_only: bool,
     pub port: Option<u16>,
+    /// Preferred IPv4 UDP port to reuse across restarts; falls back to a random port if taken.
+    pub preferred_port: Option<u16>,
+    /// Custom relay URL to start with instead of iroh's public relays.
+    pub relay: Option<String>,
 }
 
 pub async fn bind(key: &DeviceKey, options: &BindOptions) -> anyhow::Result<Endpoint> {
+    if options.port.is_none()
+        && let Some(preferred) = options.preferred_port
+    {
+        match bind_with_port(key, options, Some(preferred)).await {
+            Ok(endpoint) => return Ok(endpoint),
+            Err(error) => tracing::debug!(port = preferred, "couldn't reuse the last UDP port: {error:#}"),
+        }
+    }
+    bind_with_port(key, options, options.port).await
+}
+
+async fn bind_with_port(key: &DeviceKey, options: &BindOptions, port: Option<u16>) -> anyhow::Result<Endpoint> {
     let builder = match options.local_only {
         true => Endpoint::builder(presets::Minimal),
         false => Endpoint::builder(presets::N0),
     };
-    let mut builder =
-        builder.secret_key(SecretKey::from_bytes(&key.to_bytes())).alpns(vec![ALPN.to_vec(), LINK_ALPN.to_vec()]);
-    if let Some(port) = options.port {
+    let mut builder = builder.secret_key(SecretKey::from_bytes(&key.to_bytes())).alpns(vec![
+        PACKED_ALPN.to_vec(),
+        ALPN.to_vec(),
+        LINK_ALPN.to_vec(),
+    ]);
+    if !options.local_only
+        && let Some(relay) = options.relay.as_deref()
+    {
+        builder = builder.relay_mode(iroh::RelayMode::Custom(motile_protocol::relay::relay_map(Some(relay))));
+    }
+    if let Some(port) = port {
         builder = builder.bind_addr(format!("0.0.0.0:{port}"))?;
     }
     builder.bind().await.context("The network endpoint couldn't be opened.")
@@ -66,6 +93,9 @@ pub async fn bind(key: &DeviceKey, options: &BindOptions) -> anyhow::Result<Endp
 struct Caller {
     device: String,
     connection: Connection,
+    /// The client speaks `PACKED_ALPN`, and with it this server's protocol: it reads compressed
+    /// messages and `TextDone`.
+    packed: bool,
 }
 
 impl Caller {
@@ -82,6 +112,39 @@ impl Caller {
     }
 }
 
+/// Active client connections, so a planned restart can close them with `RESTARTING_CLOSE`.
+#[derive(Clone, Default)]
+pub struct Clients(Arc<Mutex<Vec<Connection>>>);
+
+impl Clients {
+    fn add(&self, connection: &Connection) {
+        let mut kept = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        kept.retain(|existing| existing.close_reason().is_none());
+        kept.push(connection.clone());
+    }
+
+    fn remove(&self, connection: &Connection) {
+        let id = connection.stable_id();
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|kept| kept.stable_id() != id);
+    }
+
+    pub fn close_all(&self, restarting: bool) {
+        let connections = std::mem::take(&mut *self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        let (code, reason): (u32, &[u8]) = match restarting {
+            true => (RESTARTING_CLOSE, b"Your server is restarting."),
+            false => (0, b"Your server stopped."),
+        };
+        for connection in connections {
+            connection.close(code.into(), reason);
+        }
+    }
+}
+
+/// Closes the iroh endpoint without stalling on sleeping or unreachable peers draining.
+pub async fn close_endpoint(endpoint: &Endpoint) {
+    let _ = tokio::time::timeout(CLOSE_ENDPOINT_WITHIN, endpoint.close()).await;
+}
+
 #[derive(Clone)]
 pub struct Server {
     pub hub: Arc<Hub>,
@@ -90,6 +153,7 @@ pub struct Server {
     pub attachments: PathBuf,
     pub backup: Arc<Backup>,
     pub voice: Arc<crate::voice::Voice>,
+    pub clients: Clients,
 }
 
 impl Server {
@@ -131,8 +195,10 @@ impl Server {
             return;
         }
         tracing::info!(device, "client connected");
+        self.clients.add(&connection);
         self.hub.client_connected(&device);
-        let caller = Arc::new(Caller { device: device.clone(), connection: connection.clone() });
+        let packed = connection.alpn() == PACKED_ALPN;
+        let caller = Arc::new(Caller { device: device.clone(), connection: connection.clone(), packed });
         let mut recheck = tokio::time::interval(RECHECK_ACCESS_EVERY);
         let reason = loop {
             tokio::select! {
@@ -158,6 +224,7 @@ impl Server {
             }
         };
         tracing::info!(device, reason, "client disconnected");
+        self.clients.remove(&connection);
         self.hub.client_disconnected(&device);
     }
 
@@ -250,13 +317,8 @@ impl Server {
             Request::CloseTerminal { thread_id, terminal_id, force } => {
                 Ok(hub.close_terminal(&thread_id, &terminal_id, force).await)
             }
-            Request::Subscribe => {
-                hub.refresh_models_soon();
-                let asked = Instant::now();
-                let subscription = hub.subscribe().await;
-                tracing::info!(took_ms = asked.elapsed().as_millis() as u64, "sending the thread list");
-                return follow_list(send, subscription).await;
-            }
+            Request::Subscribe => return follow_list(send, hub, None, caller.packed).await,
+            Request::SubscribeAfter { cursor } => return follow_list(send, hub, Some(&cursor), caller.packed).await,
             Request::UpdateServer { when } => return update_server(send, hub.clone(), when).await,
             Request::GitRun { project_id, action, thread_id, message, paths, new_branch } => {
                 let run = GitRun { action, thread_id, message, paths, new_branch };
@@ -275,7 +337,7 @@ impl Server {
                 return send_file(send, hub, &project_id, thread_id.as_deref(), &path, blob.as_deref()).await;
             }
             Request::Open { thread_id, since } => match hub.open(&thread_id, since).await {
-                Ok(subscription) => return follow_thread(send, subscription).await,
+                Ok(subscription) => return follow_thread(send, subscription, caller.packed).await,
                 Err(error) => Err(error),
             },
             Request::History { thread_id, page } => hub.history(&thread_id, &page).await,
@@ -450,7 +512,9 @@ impl Server {
                 let copies = tokio::task::spawn_blocking(move || hub.store().copies(&origin)).await?;
                 copies.map(|(projects, threads)| Message::Copies { projects, threads }).map_err(Into::into)
             }
-            Request::OpenCopy { origin, thread_id } => return open_copy(send, hub.clone(), origin, thread_id).await,
+            Request::OpenCopy { origin, thread_id } => {
+                return open_copy(send, hub.clone(), origin, thread_id, caller.packed).await;
+            }
             Request::DeleteCopy { origin, thread_id } => {
                 if self.access.own_key().as_deref() == Some(origin.as_str()) {
                     Err(anyhow::anyhow!("That thread is this server's own."))
@@ -494,6 +558,9 @@ impl Server {
                 hub.set_continue_settings(after_limits, after_restarts).map(|_| Message::Ok)
             }
             Request::SetComputerUse { enabled } => hub.set_computer_use(enabled).map(|_| Message::Ok),
+            Request::OpenPrivacySettings { pane } => {
+                crate::computer_use::open_privacy_settings(pane).await.map(|_| Message::Ok)
+            }
             Request::SetAutoUpdate { enabled } => hub.set_auto_update(enabled).map(|_| Message::Ok),
             Request::ReleaseFound => {
                 hub.release_found();
@@ -501,6 +568,7 @@ impl Server {
             }
             Request::SetAllServers { settings } => hub.set_all_servers(settings).map(|_| Message::Ok),
             Request::SetServerMap { map } => hub.set_server_map(map).map(|_| Message::Ok),
+            Request::SetPreferences { preferences } => hub.set_preferences(preferences).map(|_| Message::Ok),
             Request::QueueUpdate { server, version } => hub.queue_update(&server, &version).map(|_| Message::Ok),
             Request::CancelQueuedUpdate { server } => hub.cancel_queued_update(&server).map(|_| Message::Ok),
             Request::RefreshAccess => {
@@ -611,7 +679,7 @@ impl Server {
         if asked.elapsed() > SLOW_REQUEST {
             tracing::warn!(kind, took_ms = asked.elapsed().as_millis() as u64, "answered a request slowly");
         }
-        write_frame(&mut send, &reply).await?;
+        write_frame_packed(&mut send, &reply, caller.packed).await?;
         send.finish()?;
         Ok(())
     }
@@ -707,6 +775,8 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
     let _ = restarting.wait_for(|restarting| *restarting).await;
     let _ = write_frame(&mut send, &Message::Ok).await;
     let _ = send.finish();
+    let _ = tokio::time::timeout(RESTART_AFTER, send.stopped()).await;
+    drop(restarting);
     Ok(())
 }
 
@@ -803,7 +873,7 @@ async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf) {
     hub.close(now).await;
     RESTARTING.send_replace(true);
     tracing::info!("updated; starting the new server");
-    tokio::time::sleep(RESTART_AFTER).await;
+    let _ = tokio::time::timeout(RESTART_AFTER, RESTARTING.closed()).await;
     update::request_restart(program);
 }
 
@@ -864,12 +934,18 @@ async fn send_file(
 }
 
 /// Sends the transcript of a removed server's thread from the copy, in pieces, and ends.
-async fn open_copy(mut send: SendStream, hub: Arc<Hub>, origin: String, thread_id: String) -> anyhow::Result<()> {
+async fn open_copy(
+    mut send: SendStream,
+    hub: Arc<Hub>,
+    origin: String,
+    thread_id: String,
+    packed: bool,
+) -> anyhow::Result<()> {
     let pieces = tokio::task::spawn_blocking(move || hub.store().copied_transcript(&origin, &thread_id)).await?;
     match pieces {
         Ok(pieces) => {
             for items in pieces {
-                write_frame(&mut send, &Message::Items { items }).await?;
+                write_frame_packed(&mut send, &Message::Items { items }, packed).await?;
             }
         }
         Err(error) => write_frame(&mut send, &Message::Error { message: error.to_string() }).await?,
@@ -878,21 +954,27 @@ async fn open_copy(mut send: SendStream, hub: Arc<Hub>, origin: String, thread_i
     Ok(())
 }
 
-async fn follow_list(mut send: SendStream, subscription: ListSubscription) -> anyhow::Result<()> {
-    write_frame(&mut send, &subscription.first).await?;
-    follow(send, subscription.updates).await
+async fn follow_list(mut send: SendStream, hub: &Arc<Hub>, cursor: Option<&str>, packed: bool) -> anyhow::Result<()> {
+    hub.refresh_models_soon();
+    let asked = Instant::now();
+    let subscription = hub.subscribe(cursor).await;
+    tracing::info!(took_ms = asked.elapsed().as_millis() as u64, "sending the thread list");
+    write_frame_packed(&mut send, &subscription.first, packed).await?;
+    follow_with(send, subscription.updates, packed, |message| message).await
 }
 
-async fn follow_thread(mut send: SendStream, subscription: ThreadSubscription) -> anyhow::Result<()> {
+async fn follow_thread(mut send: SendStream, subscription: ThreadSubscription, packed: bool) -> anyhow::Result<()> {
     let opened =
         Message::Opened { reset: subscription.reset, activity: subscription.activity, start: subscription.start };
     write_frame(&mut send, &opened).await?;
     for items in subscription.items.chunks(ITEMS_PER_MESSAGE) {
-        write_frame(&mut send, &Message::Items { items: items.to_vec() }).await?;
+        write_frame_packed(&mut send, &Message::Items { items: items.to_vec() }, packed).await?;
     }
     write_frame(&mut send, &Message::Synced { rev: subscription.rev }).await?;
-    follow_with(send, subscription.updates, |message| match std::sync::Arc::unwrap_or_clone(message) {
+    follow_with(send, subscription.updates, packed, move |message| match std::sync::Arc::unwrap_or_clone(message) {
         Message::Items { items } => Message::Items { items: items.into_iter().map(history::for_client).collect() },
+        // A client from before `TextDone` is sent the whole item, as it was before.
+        Message::TextDone { whole: Some(item), .. } if !packed => Message::Items { items: vec![*item] },
         other => other,
     })
     .await
@@ -939,21 +1021,17 @@ async fn follow_alerts(
     Ok(())
 }
 
-/// Sends every update until the client stops listening.
-async fn follow(send: SendStream, updates: tokio::sync::broadcast::Receiver<Message>) -> anyhow::Result<()> {
-    follow_with(send, updates, |message| message).await
-}
-
 /// Sends every update as `prepare` makes it, until the client stops listening.
 async fn follow_with<T: Clone>(
     mut send: SendStream,
     mut updates: tokio::sync::broadcast::Receiver<T>,
+    packed: bool,
     prepare: impl Fn(T) -> Message,
 ) -> anyhow::Result<()> {
     loop {
         tokio::select! {
             update = updates.recv() => match update {
-                Ok(message) => write_frame(&mut send, &prepare(message)).await?,
+                Ok(message) => write_frame_packed(&mut send, &prepare(message), packed).await?,
                 // A client that fell behind opens the stream again and catches up from its revision.
                 Err(RecvError::Lagged(_)) | Err(RecvError::Closed) => break,
             },
@@ -966,7 +1044,9 @@ async fn follow_with<T: Clone>(
 
 #[cfg(test)]
 mod tests {
-    use super::installs;
+    use motile_protocol::identity::DeviceKey;
+
+    use super::{BindOptions, bind, installs};
 
     #[test]
     fn a_newer_release_takes_the_place_of_one_that_waits_and_nothing_older_does() {
@@ -976,5 +1056,34 @@ mod tests {
         assert!(!installs("0.1.10", Some(Some("0.1.12")), "0.1.12"));
         assert!(!installs("0.1.10", Some(Some("0.1.12")), "0.1.11"));
         assert!(!installs("0.1.10", Some(None), "0.1.12"), "the latest asked for by hand waits");
+    }
+
+    #[tokio::test]
+    async fn bind_reuses_the_preferred_port_and_falls_back_when_taken() {
+        let key = DeviceKey::generate();
+        let first = bind(&key, &BindOptions { local_only: true, ..BindOptions::default() }).await.unwrap();
+        let port = first.bound_sockets().iter().find(|addr| addr.is_ipv4()).unwrap().port();
+
+        // While the preferred port is occupied, bind falls back to another free port.
+        let fallback = bind(
+            &DeviceKey::generate(),
+            &BindOptions { local_only: true, preferred_port: Some(port), ..BindOptions::default() },
+        )
+        .await
+        .unwrap();
+        let fallback_port = fallback.bound_sockets().iter().find(|addr| addr.is_ipv4()).unwrap().port();
+        assert_ne!(fallback_port, port);
+        fallback.close().await;
+
+        // Once freed, the preferred port is reused.
+        first.close().await;
+        drop(first);
+        let reused =
+            bind(&key, &BindOptions { local_only: true, preferred_port: Some(port), ..BindOptions::default() })
+                .await
+                .unwrap();
+        let reused_port = reused.bound_sockets().iter().find(|addr| addr.is_ipv4()).unwrap().port();
+        assert_eq!(reused_port, port);
+        reused.close().await;
     }
 }

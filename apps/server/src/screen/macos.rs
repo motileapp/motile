@@ -51,6 +51,7 @@ pub async fn state() -> ScreenState {
         Ok(permissions) => ScreenState::NeedsPermissions {
             accessibility: !permissions.accessibility,
             screen_recording: !permissions.screen_recording,
+            macos: crate::computer_use::macos::version(),
         },
         Err(error) => ScreenState::Unavailable { message: format!("{error:#}"), no_desktop: false },
     }

@@ -164,6 +164,7 @@ impl Client {
             | Event::Reveal { .. }
             | Event::Gateway { .. }
             | Event::AllServers { .. }
+            | Event::Preferences { .. }
             | Event::ServerStats { .. }
             | Event::Screen { .. }
             | Event::Terminal { .. }
@@ -248,7 +249,8 @@ async fn run_server(data: &DataDir, endpoint: iroh::Endpoint, key: DeviceKey) {
     let alerts = Alerts::start(hub.clone(), access.clone(), me.clone()).await;
     let backup = Backup::new(hub.clone(), access.clone(), me, data.media());
     let voice = motile_server::voice::Voice::new(data.voice());
-    let server = Server { hub, access, alerts, attachments: data.attachments(), backup, voice };
+    let server =
+        Server { hub, access, alerts, attachments: data.attachments(), backup, voice, clients: Default::default() };
     tokio::spawn(server.run(endpoint));
 }
 
@@ -286,7 +288,7 @@ async fn a_renamed_server_and_client_take_their_machines_new_names(db: PgPool) {
     let folder = tempfile::tempdir().unwrap();
     let server_data = DataDir::new(Some(folder.path().join("server"))).unwrap();
     let server_key = server_data.device_key().unwrap();
-    let server_endpoint = bind(&server_key, &BindOptions { local_only: true, port: None }).await.unwrap();
+    let server_endpoint = bind(&server_key, &BindOptions { local_only: true, ..BindOptions::default() }).await.unwrap();
     let server_port = server_endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
     let mut client = Client::start(&folder.path().join("app"), &auth.base, server_port);
     client.until("the account is known", |client| !client.account.device_key.is_empty()).await;
@@ -331,7 +333,7 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
     let folder = tempfile::tempdir().unwrap();
     let server_data = DataDir::new(Some(folder.path().join("server"))).unwrap();
     let server_key = server_data.device_key().unwrap();
-    let options = BindOptions { local_only: true, port: None };
+    let options = BindOptions { local_only: true, ..BindOptions::default() };
     let server_endpoint = bind(&server_key, &options).await.unwrap();
     let server_port = server_endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
 
@@ -643,7 +645,7 @@ async fn logs(client: &mut Client, server: &str, origin: &str) -> (u64, Option<u
 async fn a_removed_servers_threads_stay_readable_from_the_copies_until_it_is_deleted_completely(db: PgPool) {
     let auth = Auth::start(db).await;
     let folder = tempfile::tempdir().unwrap();
-    let options = BindOptions { local_only: true, port: None };
+    let options = BindOptions { local_only: true, ..BindOptions::default() };
     let mut servers = Vec::new();
     for name in ["build-box", "spare-box"] {
         let data = DataDir::new(Some(folder.path().join(name))).unwrap();
@@ -851,7 +853,7 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
     let folder = tempfile::tempdir().unwrap();
     let server_data = DataDir::new(Some(folder.path().join("server"))).unwrap();
     let server_key = server_data.device_key().unwrap();
-    let options = BindOptions { local_only: true, port: None };
+    let options = BindOptions { local_only: true, ..BindOptions::default() };
     let endpoint = bind(&server_key, &options).await.unwrap();
     let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
 

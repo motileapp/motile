@@ -9,6 +9,7 @@ use gpui_kit::*;
 use motile_core::alerts::{Mode, Settings as NotificationSettings};
 use motile_core::all_servers::AllServersView;
 use motile_core::api::{SyncState, SyncView};
+use motile_core::computer_use::OpenSettings;
 use motile_core::link::State;
 use motile_protocol::wire::{
     Agent, AgentAccount, ContinueSettings, PullRequestSettings, WorktreeCleanup, WriterPurpose,
@@ -20,7 +21,7 @@ use super::backup_sheet::BackupSheet;
 use super::keybindings::KeybindingsPage;
 use super::layout::{
     Cut, END_ROOM, GROUP_GAP, HALF_GAP, INSET, PAGE_PADDING, Targets, column, group, label, large_outset, more, note,
-    proxied_label, row, switch_row, target,
+    proxied_label, row, row_outset, row_with, switch_row, target,
 };
 use super::links::{LinksCanvas, server_target};
 use super::mcp_gateway::McpGatewayPage;
@@ -325,7 +326,7 @@ impl SettingsPage {
                 let store = store.clone();
                 move |_: &mut Window, cx: &mut App| {
                     store.update(cx, |store, cx| {
-                        store.prefs.set(Store::STEERS_KEY, steers);
+                        store.set_steers(steers);
                         cx.notify();
                     })
                 }
@@ -549,6 +550,7 @@ impl SettingsPage {
         groups.extend(self.auto_updating(cx));
         groups.extend(self.continuing(cx));
         groups.extend(self.computer_use(cx));
+        groups.extend(self.full_disk_access(cx));
         groups.extend(self.removed_servers(&removed, cx));
         groups
     }
@@ -793,13 +795,56 @@ impl SettingsPage {
                 },
             );
             let name = label(server.name.clone(), computer_use.problem.clone(), Some("server"), Cut::Wraps, cx);
-            rows.push(switch_row(vec![name], switch).into_any_element());
+            let row = match &computer_use.opens {
+                Some(opens) => {
+                    let button = self.open_settings_button(("computer-use-open", index), opens, server);
+                    let controls = vec![button.into_any_element(), switch.into_any_element()];
+                    row_with(vec![name], controls, row_outset(Switch::HEIGHT))
+                }
+                None => switch_row(vec![name], switch),
+            };
+            rows.push(row.into_any_element());
             if index + 1 < servers.len() {
                 rows.push(divider_on(Surface::Card, cx).into_any_element());
             }
         }
         let caption = "Agents can see and use the apps on the server's screen.";
         Some(group("computer-use", "Computer use", Some(caption), true, rows, cx))
+    }
+
+    /// The Mac servers whose agents can't read what other apps keep until their program has Full
+    /// Disk Access, which macOS can't prompt for.
+    fn full_disk_access(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let servers: Vec<Server> = self
+            .store
+            .read(cx)
+            .servers
+            .iter()
+            .filter(|server| server.connected() && server.full_disk_access.is_some())
+            .cloned()
+            .collect();
+        let mut rows = Vec::new();
+        for (index, server) in servers.iter().enumerate() {
+            let Some(notice) = &server.full_disk_access else { continue };
+            let name = label(server.name.clone(), Some(notice.message.clone()), Some("server"), Cut::Wraps, cx);
+            let button = self.open_settings_button(("full-disk-access-open", index), &notice.opens, server);
+            rows.push(row(vec![name], vec![button.into_any_element()]).into_any_element());
+            if index + 1 < servers.len() {
+                rows.push(divider_on(Surface::Card, cx).into_any_element());
+            }
+        }
+        if rows.is_empty() {
+            return None;
+        }
+        Some(group("full-disk-access", "Full Disk Access", None, true, rows, cx))
+    }
+
+    /// Has the server open the page of System Settings that `opens` names, for whoever is at it.
+    fn open_settings_button(&self, id: impl Into<ElementId>, opens: &OpenSettings, server: &Server) -> ActionButton {
+        let (store, server, pane) = (self.store.clone(), server.clone(), opens.pane);
+        large(id, opens.label.clone()).on_click(move |_, _, cx| {
+            store.update(cx, |store, _| store.open_privacy_settings(pane, &server));
+        })
     }
 
     /// The row that turns a setting on for every server, those linked later too, and its divider.

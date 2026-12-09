@@ -138,7 +138,11 @@ class RicracPage(json: JSON) {
 
 /** The workspace and team the Ricrac tab lists for a project. */
 data class RicracPick(val workspace: String? = null, val team: String? = null) {
-    val json: Map<String, Any?> get() = mapOf("workspace" to workspace, "team" to team)
+    val json: Map<String, String>
+        get() = buildMap {
+            workspace?.let { put("workspace", it) }
+            team?.let { put("team", it) }
+        }
 
     companion object {
         fun of(json: JSON) = RicracPick(json.optionalString("workspace"), json.optionalString("team"))
@@ -156,12 +160,25 @@ data class RicracFilter(
     val json: Map<String, Any?> get() = mapOf("mine" to mine, "states" to states, "folded" to folded.toList())
 
     companion object {
-        fun of(json: JSON) = RicracFilter(json.bool("mine"), json.strings("states"), json.strings("folded").toSet())
+        /** Each field the JSON lacks, or has of another type, as by default. */
+        fun of(json: JSON): RicracFilter {
+            val defaults = RicracFilter()
+            return RicracFilter(
+                mine = json.optionalBool("mine") ?: defaults.mine,
+                states = if (json["states"] is JsonArray) json.strings("states") else defaults.states,
+                folded = json.strings("folded").toSet(),
+            )
+        }
     }
 }
 
 /** What the Ricrac tab lists for a project. */
 data class RicracChoice(val workspace: String?, val team: String?, val mine: Boolean, val states: List<String>)
+
+// The account's preferences the tab keeps.
+private const val CHOICES = "ricrac.choices"
+private const val LAST = "ricrac.last"
+private const val FILTER = "ricrac.filter"
 
 /** The Ricrac workspaces the servers are connected to, and the issues the tab lists. */
 class Ricrac {
@@ -190,12 +207,9 @@ class Ricrac {
      */
     var working by mutableStateOf(setOf<String>())
         private set
-    /** By project. */
-    private var picks = keptPicks()
     /** What was picked last, which a project that has none of its own starts from. */
-    private var lastPick by mutableStateOf(Preferences.string("ricrac.last")?.let(::parseJSON)?.let(RicracPick::of))
-    var filter by mutableStateOf(Preferences.string("ricrac.filter")?.let(::parseJSON)?.let(RicracFilter::of) ?: RicracFilter())
-        private set
+    private val lastPick: RicracPick? get() = store?.preferences?.obj(LAST)?.let(RicracPick::of)
+    val filter: RicracFilter get() = store?.preferences?.obj(FILTER)?.let(RicracFilter::of) ?: RicracFilter()
     /** What the tab searches for, by project, while the client runs. */
     var searches by mutableStateOf(mapOf<String, String>())
 
@@ -220,11 +234,6 @@ class Ricrac {
             return lists[listed] ?: Loaded.Loading
         }
 
-    private fun keptPicks(): Map<String, RicracPick> {
-        val kept = Preferences.string("ricrac.choices")?.let(::parseJSON) ?: return emptyMap()
-        return kept.mapNotNull { (project, pick) -> (pick as? JsonObject)?.let { project to RicracPick.of(it) } }.toMap()
-    }
-
     /** The workspaces the server is connected to. */
     fun connected(serverID: String): List<RicracConnection> = connections[serverID] ?: emptyList()
 
@@ -236,21 +245,19 @@ class Ricrac {
     /** What was picked for the project last, or else for any project, in a workspace the server is still connected to. */
     private fun pick(target: PanelTarget): RicracPick {
         val connected = connected(target.serverID)
-        val kept = listOfNotNull(picks[target.projectID], lastPick)
+        val kept = listOfNotNull(store?.preferences?.obj(CHOICES)?.obj(target.projectID)?.let(RicracPick::of), lastPick)
         return kept.firstOrNull { pick -> connected.any { it.id == pick.workspace } } ?: RicracPick(connected.firstOrNull()?.id)
     }
 
     fun pick(workspace: String?, team: String? = null, target: PanelTarget) {
-        val pick = RicracPick(workspace, team)
-        picks = picks + (target.projectID to pick)
-        lastPick = pick
-        Preferences.set("ricrac.choices", jsonOf(picks.mapValues { it.value.json }).toString())
-        Preferences.set("ricrac.last", jsonOf(pick.json).toString())
+        val preferences = store?.preferences ?: return
+        val pick = jsonOf(RicracPick(workspace, team).json)
+        preferences.set(CHOICES, JsonObject((preferences.obj(CHOICES) ?: EmptyJSON) + (target.projectID to pick)))
+        preferences.set(LAST, pick)
     }
 
     fun changeFilter(change: (RicracFilter) -> RicracFilter) {
-        filter = change(filter)
-        Preferences.set("ricrac.filter", jsonOf(filter.json).toString())
+        store?.preferences?.set(FILTER, change(filter).json)
     }
 
     fun fold(state: String) = changeFilter { filter ->

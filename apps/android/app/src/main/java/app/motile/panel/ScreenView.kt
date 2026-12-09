@@ -151,7 +151,10 @@ fun ScreenBody(serverID: String, place: ScreenPlace, control: ScreenControl) {
     ScreenStage(serverID, place, control)
 }
 
-/** What a server without a desktop needs before computer use gives it a screen: turning it on, or installing what its screen needs, with the command to copy. */
+/**
+ * What a server's screen needs before it shows: the macOS permissions to allow, with the button that opens their page there, or,
+ * without a desktop, turning computer use on or installing what its screen needs, with the command to copy.
+ */
 @Composable
 private fun ScreenSetupMessage(server: Server, setup: ScreenSetup) {
     val store = LocalStore.current
@@ -165,6 +168,9 @@ private fun ScreenSetupMessage(server: Server, setup: ScreenSetup) {
         setup.command?.let { CommandBox(it, Modifier.widthIn(max = 520.dp).fillMaxWidth()) }
         when {
             setup.turnsOn -> ActionButton("Turn on computer use", Symbol.Monitor, variant = ButtonVariant.Primary) { store.setComputerUse(true, server) }
+            setup.opens != null -> ActionButton(setup.opens.label, Symbol.Settings, variant = ButtonVariant.Primary) {
+                store.openPrivacySettings(setup.opens, server)
+            }
             setup.starting -> Spinner(ControlSize.Large.symbol, color = palette.mutedStrongerForeground)
         }
     }
@@ -177,10 +183,7 @@ object ScreenBody {
         return when (val screen = server.screen) {
             null -> "${server.shortName} can't show its screen."
             is ScreenAvailability.Ready -> null
-            is ScreenAvailability.NeedsPermissions -> {
-                val needed = listOfNotNull("Screen Recording".takeIf { screen.screenRecording }, "Accessibility".takeIf { screen.accessibility })
-                "Motile needs ${needed.joinToString(" and ")} in System Settings > Privacy & Security on ${server.shortName} to show its screen."
-            }
+            is ScreenAvailability.NeedsPermissions -> server.screenSetup?.message ?: "${server.shortName} can't show its screen."
             is ScreenAvailability.Unavailable -> screen.message
         }
     }

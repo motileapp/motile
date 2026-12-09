@@ -84,8 +84,6 @@ struct SettingsPage: View {
     @Environment(PushNotifications.self) private var push
     let section: SettingsSection
     @AppStorage("appearance") private var appearance = Appearance.system
-    @AppStorage(AppStore.steersKey) private var steers = AppStore.steersByDefault
-    @AppStorage(AppStore.managesNewThreadsKey) private var managesNewThreads = false
     @State private var editedAccount: EditedAccount?
     @State private var removal: Removal?
     @State private var projectQuery = ""
@@ -147,14 +145,14 @@ struct SettingsPage: View {
         .id("appearance")
 
         Section {
-            Picker("Sent while the agent works", selection: $steers) {
+            Picker("Sent while the agent works", selection: Bindable(store).steers) {
                 Text("Queue").tag(false)
                 Text("Steer").tag(true)
             }
         } header: {
             Text("Messages")
         } footer: {
-            Text(AppStore.steersDescription(steers))
+            Text(AppStore.steersDescription(store.steers))
                 .foregroundStyle(Color.themeMutedForeground)
         }
         .id("messages")
@@ -170,7 +168,7 @@ struct SettingsPage: View {
         .id("working-shelf")
 
         Section {
-            Toggle("Manage new threads automatically", isOn: $managesNewThreads)
+            Toggle("Manage new threads automatically", isOn: Bindable(store).managesNewThreads)
         } header: {
             Text("Provider Limits")
         } footer: {
@@ -366,6 +364,11 @@ struct SettingsPage: View {
                         }
                     }
                     .disabled(all)
+                    if let opens = server.computerUse?.opens {
+                        Button { store.openPrivacySettings(opens, on: server) } label: {
+                            SettingsActionLabel(opens.label, symbol: .settings)
+                        }
+                    }
                 }
             } header: {
                 Text("Computer use")
@@ -374,6 +377,25 @@ struct SettingsPage: View {
                     .foregroundStyle(Color.themeMutedForeground)
             }
             .id("computer-use")
+        }
+        let lackingFullDiskAccess = store.servers.filter { $0.state == .connected && $0.fullDiskAccess != nil }
+        if !lackingFullDiskAccess.isEmpty {
+            Section("Full Disk Access") {
+                ForEach(lackingFullDiskAccess) { server in
+                    if let notice = server.fullDiskAccess {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(server.name)
+                            Text(notice.message)
+                                .font(.footnote)
+                                .foregroundStyle(Color.themeMutedForeground)
+                        }
+                        Button { store.openPrivacySettings(notice.opens, on: server) } label: {
+                            SettingsActionLabel(notice.opens.label, symbol: .settings)
+                        }
+                    }
+                }
+            }
+            .id("full-disk-access")
         }
         if !store.removedServers.isEmpty {
             Section("Unlinked") {

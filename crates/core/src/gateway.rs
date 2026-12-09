@@ -207,11 +207,17 @@ impl GatewayLink {
 
     async fn connect_until_closed(self: &Arc<Self>, endpoint: &Endpoint, gateway: &ServerAddr) -> Closed {
         let dialed =
-            tokio::time::timeout(DIAL_TIMEOUT, Connection::dial_on(endpoint, gateway, &[], GATEWAY_ALPN)).await;
+            tokio::time::timeout(DIAL_TIMEOUT, Connection::dial_on(endpoint, gateway, &[], &[GATEWAY_ALPN])).await;
         let connection = match dialed {
             Ok(Ok(connection)) => connection,
-            Ok(Err(error)) => return Closed { refused: false, reason: format!("{error:#}") },
-            Err(_) => return Closed { refused: false, reason: "Your gateway didn't answer in time.".to_string() },
+            Ok(Err(error)) => return Closed { refused: false, restarting: false, reason: format!("{error:#}") },
+            Err(_) => {
+                return Closed {
+                    refused: false,
+                    restarting: false,
+                    reason: "Your gateway didn't answer in time.".to_string(),
+                };
+            }
         };
         let poller = tokio::spawn(self.clone().poll(connection.clone()));
         {

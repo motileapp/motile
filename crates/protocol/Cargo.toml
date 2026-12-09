@@ -23,6 +23,7 @@ getrandom = "0.3"
 hpke = { version = "0.15", default-features = false, features = ["x25519", "chacha", "getrandom", "alloc"] }
 base64.workspace = true
 tokio = { version = "1", features = ["io-util"] }
+zstd = "0.13"
 reqwest = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 anyhow = { workspace = true, optional = true }

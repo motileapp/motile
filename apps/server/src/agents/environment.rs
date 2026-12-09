@@ -78,6 +78,7 @@ impl Environment {
     pub async fn refresh(&self) -> bool {
         let known = self.read_installed().clone();
         let mut found = HashMap::new();
+        let mut probes = tokio::task::JoinSet::new();
         for agent in crate::agent_accounts::AGENTS {
             let Some(path) = locate(agent, &self.variables) else { continue };
             let Some(stamp) = Stamp::of(&path) else { continue };
@@ -85,8 +86,16 @@ impl Environment {
                 found.insert(agent, same.clone());
                 continue;
             }
-            let Some(version) = version(&path, &self.variables).await else { continue };
-            found.insert(agent, Installed { path, version, stamp });
+            let variables = self.variables.clone();
+            probes.spawn(async move {
+                let version = version(&path, &variables).await?;
+                Some((agent, Installed { path, version, stamp }))
+            });
+        }
+        while let Some(probed) = probes.join_next().await {
+            if let Ok(Some((agent, installed))) = probed {
+                found.insert(agent, installed);
+            }
         }
         let changed = found != known;
         *self.installed.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = found;

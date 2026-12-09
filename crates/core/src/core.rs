@@ -3,7 +3,7 @@
 //! network runs in a task of its own and reports back through the same channel.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -24,9 +24,9 @@ use motile_protocol::terminal::TerminalInput;
 use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bucket, ComputerUse, ComputerUseState,
-    ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Project,
-    PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadMatch, ToolStatus, Worktree,
-    WorktreeCleanup, WriterPick, WriterPurpose,
+    ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Preference,
+    Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadMatch, ToolStatus,
+    Worktree, WorktreeCleanup, WriterPick, WriterPurpose,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -57,6 +57,7 @@ use crate::link::{Link, LinkEvent, State, Status};
 use crate::mcp_servers;
 use crate::media::{self, MediaCache};
 use crate::outbox::{Outbox, Outgoing};
+use crate::preferences;
 use crate::pull_request;
 use crate::releases;
 use crate::render::agents::{self, AgentView, ThreadState};
@@ -520,6 +521,19 @@ fn regap(open: &mut OpenThread) -> Option<Splice> {
     open.transcript.set_gaps(gaps)
 }
 
+/// The threads the client `had`, with the ones that changed since and without the ones that were
+/// deleted, the latest first.
+fn with_changes(had: Option<&HashMap<String, Thread>>, changed: Vec<Thread>, removed: &[String]) -> Vec<Thread> {
+    let mut threads = had.cloned().unwrap_or_default();
+    for id in removed {
+        threads.remove(id);
+    }
+    threads.extend(changed.into_iter().map(|thread| (thread.id.clone(), thread)));
+    let mut threads: Vec<Thread> = threads.into_values().collect();
+    threads.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
+    threads
+}
+
 /// The item, with the whole input and output of the tool call `shown` already has when it came
 /// cut and is otherwise the same.
 fn keep_whole(mut item: Item, shown: Option<&Item>) -> Item {
@@ -664,6 +678,10 @@ struct Core {
     /// The terminals views show, by terminal.
     watched_terminals: HashMap<String, terminal::Watched>,
     voice: Voice,
+    /// The preferences set on this device, which the servers are given.
+    preferences: Preferences,
+    /// The account's preferences as the client was last told them, once it was.
+    preferences_shown: Option<BTreeMap<String, Value>>,
 }
 
 /// Voice input as the core has it: the device's settings and models, the dictations on their way
@@ -774,8 +792,14 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
 
     // The images of files that were looked at last time.
     let _ = std::fs::remove_dir_all(config.data_dir.join(SHOWN_FILES));
+    let settings: voice::Settings = cache.kept(voice::SETTINGS_KEY).unwrap_or_default();
+    let mut own: Preferences = cache.kept(preferences::CACHE_KEY).unwrap_or_default();
+    let defaults = voice::Settings::default().shared();
+    for (name, value) in settings.shared().into_iter().filter(|shared| !defaults.contains(shared)) {
+        preferences::seed(&mut own, name, value);
+    }
     let voice = Voice {
-        settings: cache.kept(voice::SETTINGS_KEY).unwrap_or_default(),
+        settings,
         device: voice::device_models(&config.data_dir),
         sessions: voice::Sessions::default(),
         project_words: HashMap::new(),
@@ -839,6 +863,8 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         watched_screens: HashMap::new(),
         watched_terminals: HashMap::new(),
         voice,
+        preferences: own,
+        preferences_shown: None,
     };
     // Loading the syntax definitions takes a moment; better now than at the first code block.
     tokio::task::spawn_blocking(|| highlight::highlight("rust", "fn main() {}"));
@@ -1545,6 +1571,7 @@ impl Core {
         self.open.clear();
         self.followed.clear();
         self.cache.clear();
+        self.preferences.clear();
         self.outbox.clear();
         self.emit_outbox();
         self.media.clear();
@@ -2142,7 +2169,9 @@ impl Core {
         }
     }
 
-    fn emit_servers(&self) {
+    fn emit_servers(&mut self) {
+        let account = self.account_preferences();
+        self.show_preferences(&account);
         let view = |server: &Server| ServerView {
             id: server.device.public_key.clone(),
             name: server.device.name.clone(),
@@ -2204,9 +2233,15 @@ impl Core {
                 server.info.as_ref().and_then(|info| info.computer_use.as_ref()),
                 &short_name(&server.device.name),
             ),
+            full_disk_access: crate::computer_use::full_disk_access(
+                server.info.as_ref().and_then(|info| info.full_disk_access.as_ref()),
+                &server.device.name,
+            ),
         };
-        self.emit(Event::Servers { servers: self.servers.iter().map(view).collect() });
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
+        let mut servers: Vec<ServerView> = self.servers.iter().map(view).collect();
+        preferences::arrange(&mut servers, &account, |server| &server.id);
+        self.emit(Event::Servers { servers });
         self.emit(Event::Backup { backup: backup::view(self.backup.saved.bucket.as_ref(), infos.clone()) });
         self.emit(Event::AllServers { all_servers: all_servers::view(infos) });
         self.emit_server_links();
@@ -2299,27 +2334,55 @@ impl Core {
     fn keep_server_map(&mut self) {
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
         let Some(map) = server_links::newest_map(infos) else { return };
-        let mut caught_up = Vec::new();
-        for server in &mut self.servers {
-            let Some(link) = server.link.clone().filter(|_| !server.removed && server.status.state == State::Connected)
-            else {
-                continue;
-            };
-            let Some(info) = server.info.as_mut() else { continue };
-            let Some(request) = server_links::catch_up(info, &map) else { continue };
-            caught_up.push((server.device.public_key.clone(), info.clone()));
-            tokio::spawn(async move {
-                if let Err(error) = link.request(&request).await {
-                    tracing::warn!("couldn't give a server the map of the servers: {error:#}");
-                }
-            });
-        }
-        for (server_id, info) in &caught_up {
-            self.cache.set_server_info(server_id, info);
-        }
-        if !caught_up.is_empty() {
+        if self
+            .catch_up_servers("the map of the servers", |info| server_links::catch_up(info, &map).into_iter().collect())
+        {
             self.emit_server_links();
         }
+    }
+
+    /// Gives every connected server that keeps older copies of some preferences the account's.
+    fn keep_preferences(&mut self) {
+        let account = self.account_preferences();
+        if self.catch_up_servers("the preferences", |info| preferences::catch_up(info, &account).into_iter().collect())
+        {
+            self.emit_servers();
+        }
+    }
+
+    fn account_preferences(&self) -> Preferences {
+        let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
+        preferences::account(&self.preferences, infos)
+    }
+
+    /// Tells the client the account's preferences when they changed, and takes those the core
+    /// follows itself.
+    fn show_preferences(&mut self, account: &Preferences) {
+        let values = preferences::values(account);
+        if self.preferences_shown.as_ref() == Some(&values) {
+            return;
+        }
+        let hidden = values.get(preferences::TURN_CHANGES).and_then(Value::as_bool).is_some_and(|shown| !shown);
+        if hidden != self.changes_hidden {
+            self.hide_changes(hidden);
+        }
+        if self.voice.settings.take_shared(&values) {
+            self.cache.keep(voice::SETTINGS_KEY, &self.voice.settings);
+            self.emit(Event::VoiceSettings { settings: self.voice.settings.clone() });
+        }
+        self.emit(Event::Preferences { preferences: values.clone() });
+        self.preferences_shown = Some(values);
+    }
+
+    /// Sets the preferences on this device, and gives them to every server that keeps them.
+    fn set_preferences(&mut self, set: impl IntoIterator<Item = (String, Value)>) {
+        let changed_at = now();
+        for (name, value) in set {
+            self.preferences.insert(name, Preference { value, changed_at });
+        }
+        self.cache.keep(preferences::CACHE_KEY, &self.preferences);
+        self.keep_preferences();
+        self.emit_servers();
     }
 
     /// Turns the settings every server has on wherever a connected server has them off, and gives
@@ -2327,6 +2390,14 @@ impl Core {
     fn keep_all_servers(&mut self) {
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
         let Some(all) = all_servers::newest(infos) else { return };
+        if self.catch_up_servers("what every server has on", |info| all_servers::catch_up(info, &all)) {
+            self.emit_servers();
+        }
+    }
+
+    /// Sends each connected server the requests `catch_up` makes of what it last said of itself,
+    /// which it changes to what the server keeps once they are done. Whether any server was behind.
+    fn catch_up_servers(&mut self, what: &'static str, catch_up: impl Fn(&mut ServerInfo) -> Vec<Request>) -> bool {
         let mut caught_up = Vec::new();
         for server in &mut self.servers {
             let Some(link) = server.link.clone().filter(|_| !server.removed && server.status.state == State::Connected)
@@ -2334,7 +2405,7 @@ impl Core {
                 continue;
             };
             let Some(info) = server.info.as_mut() else { continue };
-            let requests = all_servers::catch_up(info, &all);
+            let requests = catch_up(info);
             if requests.is_empty() {
                 continue;
             }
@@ -2342,18 +2413,15 @@ impl Core {
             tokio::spawn(async move {
                 for request in requests {
                     if let Err(error) = link.request(&request).await {
-                        tracing::warn!("couldn't turn on what every server has on: {error:#}");
+                        tracing::warn!("couldn't give a server {what}: {error:#}");
                     }
                 }
             });
         }
-        if caught_up.is_empty() {
-            return;
-        }
         for (server_id, info) in &caught_up {
             self.cache.set_server_info(server_id, info);
         }
-        self.emit_servers();
+        !caught_up.is_empty()
     }
 
     /// Tells each connected server that updates itself and is behind the newest release the client
@@ -3573,7 +3641,14 @@ impl Core {
 
     fn list_message(&mut self, server_id: &str, message: Message) {
         match message {
-            Message::Welcome { server: info, threads, projects } => {
+            Message::Welcome { server: info, threads, projects, removed, .. } => {
+                let threads = match removed {
+                    Some(removed) => {
+                        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+                        with_changes(server.map(|server| &server.threads), threads, &removed)
+                    }
+                    None => threads,
+                };
                 self.cache.set_server_info(server_id, &info);
                 self.media.remove(&self.cache.set_threads(server_id, &threads));
                 self.cache.set_projects(server_id, &projects);
@@ -3603,6 +3678,7 @@ impl Core {
                 self.give_backup(server_id);
                 self.keep_all_servers();
                 self.keep_server_map();
+                self.keep_preferences();
                 self.tell_of_release();
             }
             Message::Server { server: info } => {
@@ -3639,6 +3715,7 @@ impl Core {
                 }
                 self.keep_all_servers();
                 self.keep_server_map();
+                self.keep_preferences();
                 self.tell_of_release();
             }
             Message::Projects { projects } => {
@@ -3726,6 +3803,25 @@ impl Core {
         self.cache.kept(&format!("limits:{server_id}"))
     }
 
+    /// Whether active threads no one looks at are kept current, which costs a stream each: not on
+    /// a network that costs by the byte, nor in the background.
+    fn follows_unseen(&self) -> bool {
+        !self.relay.metered && !self.away.in_background()
+    }
+
+    /// Follows or stops following every thread no one looks at, as `follows_unseen` says.
+    fn refollow_all(&mut self) {
+        let mut threads: Vec<(String, String)> = self
+            .servers
+            .iter()
+            .flat_map(|server| server.threads.keys().map(|id| (server.device.public_key.clone(), id.clone())))
+            .collect();
+        threads.extend(self.followed.iter().map(|(id, followed)| (followed.server_id.clone(), id.clone())));
+        for (server_id, thread_id) in threads {
+            self.refollow(&server_id, &thread_id);
+        }
+    }
+
     /// Follows an active thread that isn't open, until its agent is done.
     fn refollow(&mut self, server_id: &str, thread_id: &str) {
         if self.open.contains_key(thread_id) {
@@ -3733,8 +3829,15 @@ impl Core {
         }
         let Ok(link) = self.link(server_id) else { return };
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
-        let active = server.and_then(|server| server.threads.get(thread_id)).is_some_and(follow::is_active);
+        let listed = server.and_then(|server| server.threads.get(thread_id)).is_some_and(follow::is_active);
+        let follows = self.follows_unseen();
+        let active = listed && follows;
         match self.followed.get_mut(thread_id) {
+            Some(followed) if !follows => {
+                followed.save(&self.cache, thread_id);
+                self.followed.remove(thread_id);
+                link.close(thread_id);
+            }
             None if active => {
                 let since = self.cache.synced_rev(thread_id);
                 let followed = Followed::new(server_id.to_string(), since, false, true);
@@ -3891,6 +3994,13 @@ impl Core {
                 if let Some(item_id) = reveal {
                     self.reveal_item(thread_id, &item_id, None);
                 }
+            }
+            Message::TextDone { id, rev, .. } => {
+                if !open.transcript.append_text(&id, "", rev) {
+                    return;
+                }
+                open.rev = rev;
+                open.unsaved.insert(id);
             }
             Message::TextDelta { id, text, rev } => {
                 if !open.transcript.append_text(&id, &text, rev) {
@@ -4525,6 +4635,8 @@ impl Core {
         let rows = transcript.rows().to_vec();
         open.agent = Some((agent_id.to_string(), transcript));
         self.emit_agent_rows(thread_id, true, Splice { start: 0, remove: 0, rows });
+        // A long prompt comes cut, as the rest of a tool call's input does.
+        self.load_tool_call(thread_id, agent_id);
     }
 
     fn schedule_render(&mut self) {
@@ -4582,11 +4694,13 @@ impl Core {
             }
             Command::Background => {
                 self.away.backgrounded();
+                self.refollow_all();
                 self.reply(id, Ok(json!({})));
             }
             Command::Foreground => {
                 tracing::info!("came back");
                 self.away.foregrounded();
+                self.refollow_all();
                 if !self.replace_stale_endpoint() {
                     self.network_changed();
                 }
@@ -4931,6 +5045,9 @@ impl Core {
                 if was && !metered {
                     self.relay.waiting.clear();
                     self.schedule_relay(RELAY_SOON);
+                }
+                if was != metered {
+                    self.refollow_all();
                 }
                 self.reply(id, Ok(json!({})));
             }
@@ -5320,6 +5437,26 @@ impl Core {
                 let sink = self.sink.clone();
                 tokio::spawn(async move { reply(&sink, id, set.await.map(|links| json!({ "links": links }))) });
             }
+            Command::SetServerOrder { servers } => {
+                self.set_preferences([(preferences::SERVER_ORDER.to_string(), json!(servers))]);
+                self.reply(id, Ok(json!({})));
+            }
+            Command::SetPreferences { preferences } => {
+                self.set_preferences(preferences);
+                self.reply(id, Ok(json!({})));
+            }
+            Command::SeedPreferences { preferences } => {
+                let mut seeded = false;
+                for (name, value) in preferences {
+                    seeded |= preferences::seed(&mut self.preferences, name, value);
+                }
+                if seeded {
+                    self.cache.keep(preferences::CACHE_KEY, &self.preferences);
+                    self.keep_preferences();
+                    self.emit_servers();
+                }
+                self.reply(id, Ok(json!({})));
+            }
             Command::SetServerMap { map } => {
                 let map = ServerMap { changed_at: now(), ..map };
                 let links: Vec<Arc<Link>> = self.linking_servers();
@@ -5413,6 +5550,17 @@ impl Core {
                         let _ = inputs.send(Input::ComputerUseSet { server_id, enabled });
                     }
                     reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
+                });
+            }
+            Command::OpenPrivacySettings { server_id, pane } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let opened = link.request(&Request::OpenPrivacySettings { pane }).await;
+                    reply(&sink, id, opened.map(|_| json!({})).map_err(error_text));
                 });
             }
             Command::SetAutoUpdate { server_id, enabled } => {
@@ -6113,9 +6261,15 @@ impl Core {
                 self.reply(id, Ok(json!({})));
             }
             Command::VoiceSet { change } => {
+                let before = self.voice.settings.shared();
                 self.voice.settings.apply(change);
                 self.cache.keep(voice::SETTINGS_KEY, &self.voice.settings);
                 self.emit(Event::VoiceSettings { settings: self.voice.settings.clone() });
+                let changed: Vec<(String, Value)> =
+                    self.voice.settings.shared().into_iter().filter(|shared| !before.contains(shared)).collect();
+                if !changed.is_empty() {
+                    self.set_preferences(changed);
+                }
                 self.reply(id, Ok(json!({})));
             }
             Command::VoiceProjectWords { server, project, words } => {
@@ -6256,10 +6410,6 @@ impl Core {
             }
             Command::UiConfirm { thread_id, row_id, call_id, allow } => {
                 self.with_programs(&thread_id, |programs| programs.confirm(&row_id, call_id, allow));
-                self.reply(id, Ok(json!({})));
-            }
-            Command::HideChanges { hidden } => {
-                self.hide_changes(hidden);
                 self.reply(id, Ok(json!({})));
             }
             Command::ToggleRow { thread_id, row_id } => {
@@ -6626,7 +6776,8 @@ impl Core {
     fn load_tool_call(&mut self, thread_id: &str, item_id: &str) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let agent = open.agent.as_ref().and_then(|(_, transcript)| transcript.item(item_id));
-        let item = open.transcript.item(item_id).or(agent);
+        let starting = open.agents.iter().find(|item| item.id == item_id);
+        let item = open.transcript.item(item_id).or(agent).or(starting);
         if !item.is_some_and(|item| matches!(&item.kind, ItemKind::Tool { call } if call.cut)) {
             return;
         }
@@ -6660,6 +6811,13 @@ impl Core {
             Err(error) => return tracing::debug!(thread_id, item_id, "couldn't fetch a tool call: {error}"),
         };
         self.cache.save_items(thread_id, &[&item], None);
+        if let Some(starting) = open.agents.iter_mut().find(|starting| starting.id == item.id) {
+            *starting = item.clone();
+            if open.agent.as_ref().is_some_and(|(id, _)| *id == item.id) {
+                self.open_agent(thread_id, item_id);
+            }
+        }
+        let Some(open) = self.open.get_mut(thread_id) else { return };
         let of_agent = open.agent.as_mut().filter(|(id, _)| item.parent.as_ref() == Some(id));
         if let Some((_, transcript)) = of_agent {
             let splice = transcript.item(item_id).is_some().then(|| transcript.upsert(item, false)).flatten();
@@ -7435,6 +7593,23 @@ mod tests {
         assert!(runs_no_programs(None));
         assert!(runs_no_programs(Some(&info(UI_PROTOCOL - 1))));
         assert!(!runs_no_programs(Some(&info(UI_PROTOCOL))));
+    }
+
+    #[test]
+    fn a_list_of_changes_updates_the_threads_the_client_had() {
+        let at = |id: &str, title: &str, updated_at: f64| Thread {
+            id: id.into(),
+            title: title.into(),
+            updated_at,
+            ..thread(false, false, false)
+        };
+        let had: HashMap<String, Thread> =
+            [at("a", "A", 1.0), at("b", "B", 2.0), at("c", "C", 3.0)].into_iter().map(|t| (t.id.clone(), t)).collect();
+
+        let threads = with_changes(Some(&had), vec![at("a", "A again", 4.0), at("d", "D", 0.5)], &["b".into()]);
+
+        let listed: Vec<(&str, &str)> = threads.iter().map(|t| (t.id.as_str(), t.title.as_str())).collect();
+        assert_eq!(listed, [("a", "A again"), ("c", "C"), ("d", "D")]);
     }
 
     #[test]

@@ -308,7 +308,8 @@ impl Tools {
     /// Without `wait` this returns at once, and you are told when the agent finishes or asks
     /// something: end your turn then instead of checking on it. With `wait` it returns when the
     /// agent finishes, asks a question, or `timeout_seconds` pass, which never stops the agent.
-    /// With `server` it starts there, in `project` or the project with your repository.
+    /// With `server` it starts there, in `project` or the project with your repository, as a thread
+    /// of its own that the user's sidebar lists, not one under yours; you are still told how it does.
     #[tool(name = "start_agent", annotations(title = "Start an agent"))]
     async fn start_agent(
         &self,
@@ -838,15 +839,22 @@ pub enum View {
 pub fn read_thread(store: &Store, request: &ReadThread) -> anyhow::Result<Value> {
     let thread_id = &request.thread_id;
     let thread = store.thread_summary(thread_id)?.context("No thread on this server has that id.")?;
+    let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let items = match &request.item_id {
         Some(item_id) => vec![store.item(thread_id, item_id)?.context("That thread has no item with that id.")?],
         None => {
-            let after = request.after.unwrap_or(-1);
-            let items = store.items_since(thread_id, 0)?.into_iter();
-            items.filter(|item| item.seq as i64 > after && shown(item, request.view)).collect()
+            let from = u64::try_from(request.after.unwrap_or(-1).saturating_add(1)).unwrap_or(0);
+            // One more than the page, to say whether there are more.
+            let mut items = Vec::new();
+            store.walk_items(thread_id, from, false, |item| {
+                if shown(&item, request.view) {
+                    items.push(item);
+                }
+                items.len() <= limit
+            })?;
+            items
         }
     };
-    let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let max_chars = request.max_chars_per_item.unwrap_or(DEFAULT_CHARS).clamp(1, MAX_CHARS);
     let offset = request.text_offset.unwrap_or(0);
     let page: Vec<&Item> = items.iter().take(limit).collect();

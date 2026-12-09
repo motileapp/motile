@@ -14,7 +14,7 @@ use motile_protocol::wire::{Change, DiffScope, FileKind, Request};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::store::Store;
+use crate::store::{Store, preferences};
 use crate::transcript::model::TurnChange;
 
 pub const WIDTHS: (f32, f32) = (340., 900.);
@@ -617,8 +617,6 @@ fn read_file(answer: Value, path: &str, id: String) -> FileContent {
 pub struct RightPanel {
     pub is_open: bool,
     pub tabs_by_key: BTreeMap<String, PanelTabs>,
-    /// The order of a blank tab's rows on this device, hidden ones too.
-    pub launcher: Vec<PanelTab>,
     /// A count that goes up when the launcher is to take the keyboard.
     pub launcher_focus: u64,
     /// A count that goes up when the tab the panel newly shows takes the keyboard itself: a blank
@@ -654,11 +652,10 @@ pub struct RightPanel {
 }
 
 impl RightPanel {
-    pub fn new(is_open: bool, tabs_by_key: BTreeMap<String, PanelTabs>, launcher: &[String]) -> Self {
+    pub fn new(is_open: bool, tabs_by_key: BTreeMap<String, PanelTabs>) -> Self {
         Self {
             is_open,
             tabs_by_key,
-            launcher: launcher_order(launcher),
             launcher_focus: 0,
             keyboard_asked: 0,
             turns: Vec::new(),
@@ -873,15 +870,23 @@ impl Store {
             PanelTab::Terminal(_) => terminals,
             tab => tab.integration().is_none_or(|integration| self.is_on(integration)),
         };
-        self.right_panel.launcher.iter().filter(|tab| shows(tab)).cloned().collect()
+        self.launcher().into_iter().filter(|tab| shows(tab)).collect()
+    }
+
+    /// The order of a blank tab's rows, hidden ones too.
+    fn launcher(&self) -> Vec<PanelTab> {
+        let saved: Vec<Value> = self.preferences.get(preferences::PANEL_LAUNCHER).unwrap_or_default();
+        let ids: Vec<String> = saved.iter().filter_map(Value::as_str).map(String::from).collect();
+        launcher_order(&ids)
     }
 
     /// Moves the launcher's row to `index` among the rows it shows without it.
     pub fn move_launcher_row(&mut self, row: &PanelTab, index: usize) {
         let shown = self.launcher_rows();
-        place_launcher_row(&mut self.right_panel.launcher, &shown, row, index);
-        let saved: Vec<String> = self.right_panel.launcher.iter().map(PanelTab::id).collect();
-        self.prefs.set("panel.launcher", saved);
+        let mut order = self.launcher();
+        place_launcher_row(&mut order, &shown, row, index);
+        let saved: Vec<String> = order.iter().map(PanelTab::id).collect();
+        self.set_preference(preferences::PANEL_LAUNCHER, saved);
     }
 
     /// Shows the tab `offset` places from the active one, wrapping around the ends.

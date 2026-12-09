@@ -7,12 +7,14 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
-use iroh::endpoint::{ConnectionError, IdleTimeout, QuicTransportConfig, RecvStream, SendStream, presets};
+use iroh::endpoint::{
+    ConnectOptions, ConnectionError, IdleTimeout, QuicTransportConfig, RecvStream, SendStream, presets,
+};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr};
 use motile_protocol::frame::{read_body, read_frame, write_frame};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::{FileKind, Message, Request};
-use motile_protocol::{ALPN, media};
+use motile_protocol::{ALPN, PACKED_ALPN, RESTARTING_CLOSE, media};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -117,6 +119,8 @@ pub const REFUSED: u32 = 403;
 pub struct Closed {
     /// The server turned this device away; dialing again won't help until that changes.
     pub refused: bool,
+    /// The server hung up to restart into a new process.
+    pub restarting: bool,
     pub reason: String,
 }
 
@@ -131,20 +135,24 @@ pub struct Connection {
 
 impl Connection {
     pub async fn dial(endpoint: &Endpoint, server: &ServerAddr) -> anyhow::Result<Self> {
-        Self::dial_on(endpoint, server, &[], ALPN).await
+        Self::dial_on(endpoint, server, &[], &[PACKED_ALPN, ALPN]).await
     }
 
-    /// Dials the device speaking `alpn`, trying the addresses it was last `known` at too, so that a
-    /// new endpoint doesn't have to look them up first.
+    /// Dials the device speaking the first of `alpns` it speaks, trying the addresses it was last
+    /// `known` at too, so that a new endpoint doesn't have to look them up first.
     pub async fn dial_on(
         endpoint: &Endpoint,
         server: &ServerAddr,
         known: &[TransportAddr],
-        alpn: &[u8],
+        alpns: &[&[u8]],
     ) -> anyhow::Result<Self> {
         let dialed = Instant::now();
         let address = server.endpoint_addr()?.with_addrs(known.iter().cloned());
-        let inner = endpoint.connect(address, alpn).await.map_err(|error| anyhow::anyhow!("{error:#}"))?;
+        let (first, others) = alpns.split_first().context("No protocol to speak.")?;
+        let options = ConnectOptions::new().with_additional_alpns(others.iter().map(|alpn| alpn.to_vec()).collect());
+        let connecting = endpoint.connect_with_opts(address, first, options).await;
+        let inner = connecting.map_err(|error| anyhow::anyhow!("{error:#}"))?.await;
+        let inner = inner.map_err(|error| anyhow::anyhow!("{error:#}"))?;
         Ok(Self { inner, _endpoint: endpoint.clone(), dialed, connect_time: dialed.elapsed() })
     }
 
@@ -174,15 +182,16 @@ impl Connection {
             closed = self.inner.closed() => closed,
             () = self.silent_for(IDLE_TIMEOUT) => {
                 self.inner.close(0u32.into(), SILENT.as_bytes());
-                return Closed { refused: false, reason: SILENT.to_string() };
+                return Closed { refused: false, restarting: false, reason: SILENT.to_string() };
             }
         };
         match closed {
             ConnectionError::ApplicationClosed(close) => Closed {
                 refused: close.error_code == REFUSED.into(),
+                restarting: close.error_code == RESTARTING_CLOSE.into(),
                 reason: String::from_utf8_lossy(&close.reason).into_owned(),
             },
-            other => Closed { refused: false, reason: other.to_string() },
+            other => Closed { refused: false, restarting: false, reason: other.to_string() },
         }
     }
 
@@ -421,7 +430,7 @@ mod tests {
         let known = vec![TransportAddr::Ip(address.direct.unwrap())];
         let unlisted = ServerAddr { direct: None, ..address };
 
-        let dialed = client.block_on(Connection::dial_on(&endpoint, &unlisted, &known, ALPN)).unwrap();
+        let dialed = client.block_on(Connection::dial_on(&endpoint, &unlisted, &known, &[ALPN])).unwrap();
 
         assert!(dialed.addresses().contains(&known[0]));
     }

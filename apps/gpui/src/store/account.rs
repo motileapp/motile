@@ -362,6 +362,28 @@ impl Store {
             }
         });
     }
+
+    /// Moves the server to `index` among the others in every list of servers, on every device.
+    pub fn move_server(&mut self, id: &str, index: usize) {
+        let live = self.live_servers().map(|server| server.id.clone()).collect();
+        let Some(order) = moved(live, id, index) else { return };
+        let place: std::collections::HashMap<&str, usize> =
+            order.iter().enumerate().map(|(at, id)| (id.as_str(), at)).collect();
+        self.servers.sort_by_key(|server| place.get(server.id.as_str()).copied().unwrap_or(usize::MAX));
+        self.ask(Command::SetServerOrder { servers: order }, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+    }
+}
+
+/// `ids` with `id` taken out and put back at `index` among the others, or at their end.
+fn moved(mut ids: Vec<String>, id: &str, index: usize) -> Option<Vec<String>> {
+    let from = ids.iter().position(|kept| kept == id)?;
+    let taken = ids.remove(from);
+    ids.insert(index.min(ids.len()), taken);
+    Some(ids)
 }
 
 fn picture_key(url: &str) -> u64 {
@@ -369,4 +391,21 @@ fn picture_key(url: &str) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     url.hash(&mut hasher);
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moved;
+
+    fn ids(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    #[test]
+    fn a_moved_server_lands_at_its_index_among_the_others() {
+        assert_eq!(moved(ids(&["a", "b", "c"]), "a", 2), Some(ids(&["b", "c", "a"])));
+        assert_eq!(moved(ids(&["a", "b", "c"]), "c", 0), Some(ids(&["c", "a", "b"])));
+        assert_eq!(moved(ids(&["a", "b", "c"]), "a", 9), Some(ids(&["b", "c", "a"])));
+        assert_eq!(moved(ids(&["a", "b", "c"]), "gone", 0), None);
+    }
 }

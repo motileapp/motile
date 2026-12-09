@@ -398,11 +398,13 @@ impl ScreenPicture {
 }
 
 impl ScreenPicture {
-    /// What a server without a desktop needs before computer use gives it a screen: turning it on,
-    /// or installing what its screen needs, with the command to copy.
+    /// What a server's screen needs before it shows: the macOS permissions to allow, with the
+    /// button that opens their page there, or, without a desktop, turning computer use on or
+    /// installing what its screen needs, with the command to copy.
     fn setup_message(&self, setup: ScreenSetupView, server: crate::models::Server, cx: &mut Context<Self>) -> Div {
         let c = colors(cx);
         let store = self.store.clone();
+        let opener = (self.store.clone(), server.clone());
         div()
             .size_full()
             .p(px(crate::panel::EMPTY_PADDING))
@@ -428,6 +430,17 @@ impl ScreenPicture {
                                 store.set_computer_use(true, &server);
                                 cx.notify();
                             })
+                        }),
+                )
+            })
+            .when_some(setup.opens.clone().filter(|_| !setup.turns_on), |message, opens| {
+                let (store, server) = opener;
+                message.child(
+                    ActionButton::new("screen-open-settings", opens.label.clone())
+                        .symbol("settings")
+                        .variant(Variant::Primary)
+                        .on_click(move |_, _, cx| {
+                            store.update(cx, |store, _| store.open_privacy_settings(opens.pane, &server))
                         }),
                 )
             })
