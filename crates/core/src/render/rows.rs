@@ -1915,6 +1915,7 @@ fn server_note(text: &str, reason: ServerReason) -> (String, &'static str, NoteT
         ServerReason::Limit => ("Usage limit reset", "limit", NoteTone::Success),
         ServerReason::PullRequest => ("Pull request changed", "pull_request", NoteTone::Muted),
         ServerReason::Dialog => ("A dialog popped up", "dialog", NoteTone::Warning),
+        ServerReason::Moved => ("Told to continue", "continue", NoteTone::Success),
         _ if is_pull_request_news(text) => ("Pull request changed", "pull_request", NoteTone::Muted),
         _ if text == CONTINUE_PROMPT => ("Told to continue", "continue", NoteTone::Success),
         _ => ("Server note", "server", NoteTone::Muted),
@@ -2438,6 +2439,7 @@ mod tests {
         let server = |reason| Actor::Server { reason };
         let dialog =
             "A password dialog opened on this server's screen, which says: “security wants to use your keychain.”";
+        let moved = "This thread moved here from studio with your work. Go on with your task.";
         let mut transcript = Transcript::new("/srv/api");
         transcript.load(vec![
             sent("a", 0, CONTINUE_PROMPT, server(ServerReason::Restart)),
@@ -2447,6 +2449,8 @@ mod tests {
             sent("c", 4, dialog, server(ServerReason::Dialog)),
             item("t3", 5, ItemKind::TurnEnd { summary: summary() }),
             sent("d", 6, CONTINUE_PROMPT, server(ServerReason::Unknown)),
+            item("t4", 7, ItemKind::TurnEnd { summary: summary() }),
+            sent("e", 8, moved, server(ServerReason::Moved)),
         ]);
         let notes = |transcript: &Transcript| -> Vec<(String, String, NoteTone, bool)> {
             let notes = transcript.rows().iter().filter_map(|row| match &row.kind {
@@ -2464,6 +2468,7 @@ mod tests {
                 note("Server restarted", "restart", NoteTone::Warning, false),
                 note("Usage limit reset", "limit", NoteTone::Success, false),
                 note("A dialog popped up", "dialog", NoteTone::Warning, false),
+                note("Told to continue", "continue", NoteTone::Success, false),
                 note("Told to continue", "continue", NoteTone::Success, false),
             ]
         );
