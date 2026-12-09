@@ -52,8 +52,8 @@ const BREAKS_AT_MOST: u32 = 3;
 /// How long a request that started coming may stop coming once the listener fences, before it is
 /// handed over as far as it came.
 const PARTIAL_PARKS_AFTER: Duration = Duration::from_secs(2);
-/// How long a WebSocket that closed gives its Close to reach the gateway before it is abandoned.
-const ABANDONS_CLOSED_AFTER: Duration = Duration::from_secs(5);
+/// How long a WebSocket that closed waits for the gateway to close it too, before it is abandoned.
+const CLOSES_WITHIN: Duration = Duration::from_secs(5);
 /// How long one try to abandon a stream waits for the gateway.
 const ABANDON_TRIED_WITHIN: Duration = Duration::from_secs(10);
 
@@ -535,14 +535,9 @@ impl Connection {
     /// Tells the gateway the server gave up on `stream`, so that its request stops even while
     /// carried or just taken up, then goes on with `next`.
     fn abandon(&self, stream: Option<String>, next: Next) -> Next {
-        self.abandon_after(Duration::ZERO, stream, next)
-    }
-
-    fn abandon_after(&self, wait: Duration, stream: Option<String>, next: Next) -> Next {
         let Some(stream) = stream else { return next };
         let way = self.listener.way.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(wait).await;
             let asked = GatewayRequest::Abandon { stream };
             let told = retrying(|| async {
                 let tried = tokio::time::timeout(ABANDON_TRIED_WITHIN, async {
@@ -633,7 +628,7 @@ impl Connection {
                 return self.socket_broke_off(socket, error);
             }
             if socket.closing {
-                return self.abandon_after(ABANDONS_CLOSED_AFTER, socket.stream, Next::Finish);
+                return self.closed(socket).await;
             }
             if socket.stream.is_some() && carry_again.is_none() && self.stage() == Stage::Pausing {
                 match self.pause(socket.stream.clone().unwrap_or_default()).await {
@@ -685,6 +680,24 @@ impl Connection {
                 _ = self.stage.changed() => {}
             }
         }
+    }
+
+    /// Waits for the gateway to end its side, so that the Close reaches it, or abandons the socket.
+    async fn closed(&mut self, mut socket: Socket) -> Next {
+        self.set_status(Status::Settling);
+        let ended = tokio::time::timeout(CLOSES_WITHIN, async {
+            loop {
+                match socket.recv.read_chunk(CHUNK).await {
+                    Ok(Some(_)) => {}
+                    Ok(None) => return true,
+                    Err(_) => return false,
+                }
+            }
+        });
+        if ended.await.unwrap_or(false) {
+            return Next::Finish;
+        }
+        self.abandon(socket.stream, Next::Finish)
     }
 
     /// The gateway's side broke off: a resumable WebSocket is taken up where it was, as the gateway

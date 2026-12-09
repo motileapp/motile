@@ -99,9 +99,17 @@ async fn freeze(hub: &Arc<Hub>, program: &Path, data: &Path) -> anyhow::Result<P
     let (tools, gateway) = hub.listeners();
     if let Some(gateway) = &gateway {
         gateway.fence();
-        until(Instant::now() + GATEWAY_DRAINS_WITHIN, || gateway.uncarriable() == 0)
-            .await
-            .context("The agents' requests to the gateway that can't be carried didn't end in time.")?;
+        let fenced = Instant::now();
+        while gateway.uncarriable() > 0 {
+            if fenced.elapsed() >= GATEWAY_DRAINS_WITHIN {
+                bail!("The agents' requests to the gateway that can't be carried didn't end in time.");
+            }
+            // One still starting holds the others back, so it is given less time.
+            if gateway.uncarriable() > gateway.lasting() && fenced.elapsed() >= SETTLES_WITHIN {
+                bail!("An agent's request to the gateway didn't start in time.");
+            }
+            tokio::time::sleep(LOOK_EVERY).await;
+        }
     }
     if let Some(tools) = &tools {
         tools.fence();
