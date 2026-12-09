@@ -1795,10 +1795,15 @@ class AppStore(private val context: Context) {
             agentAccount = Preferences.string("new.agentAccount-${server.id}"),
             effort = Preferences.string("new.effort-${server.id}"),
         )
-        if (!Preferences.managesNewThreads) return last
-        val (account, model) = server.roomier(than = last.agentAccount, model = last.model) ?: return last
-        val keepsContext = server.models.firstOrNull { it.id == model }?.named(last.model) ?: false
-        return last.copy(agentAccount = account, model = if (keepsContext) last.model else model)
+        return movedToRoomierAccount(last, server)
+    }
+
+    /** The draft on the account of its agent that has used the least of its limits and runs its model, where the settings say so. */
+    private fun movedToRoomierAccount(draft: ThreadDraft, server: Server): ThreadDraft {
+        if (!Preferences.managesNewThreads) return draft
+        val (account, model) = server.roomier(than = draft.agentAccount, model = draft.model) ?: return draft
+        val keepsContext = server.models.firstOrNull { it.id == model }?.named(draft.model) ?: false
+        return draft.copy(agentAccount = account, model = if (keepsContext) draft.model else model)
     }
 
     /** Has the next draft start with what was just chosen, and only that. */
@@ -1877,15 +1882,28 @@ class AppStore(private val context: Context) {
         saveThreadDrafts()
     }
 
-    /** Puts the open draft in a project. On another server, it starts with that server's last choices. */
+    /** Puts the open draft in a project. On another server, it keeps its model when that server runs it too, and starts with that server's last choices when it doesn't. */
     private fun moveDraft(projectID: String?) {
-        val from = selectedDraft?.let(::serverOf)?.id
+        val from = selectedDraft?.let(::serverOf)
         updateDraft { it.copy(projectID = projectID, base = null) }
         val index = threadDrafts.indexOfFirst { selection == Selection.Draft(it.id) }
-        if (index < 0 || serverOf(threadDrafts[index])?.id == from) return
-        threadDrafts = threadDrafts.toMutableList().also { it[index] = applyLastSettings(it[index]) }
+        if (index < 0 || serverOf(threadDrafts[index])?.id == from?.id) return
+        val moved = keptChoices(threadDrafts[index], from) ?: applyLastSettings(threadDrafts[index])
+        threadDrafts = threadDrafts.toMutableList().also { it[index] = moved }
         saveThreadDrafts()
         refreshComposerModels()
+    }
+
+    /** The draft that moved from [old] to another server that runs its model, with its model, account and effort kept, which that server's next draft starts with. */
+    private fun keptChoices(draft: ThreadDraft, old: Server?): ThreadDraft? {
+        if (old == null || draftAwaitingServer == draft.id) return null
+        val server = serverOf(draft) ?: return null
+        val remembered = Preferences.string("new.agentAccount-${server.id}")
+        val (model, account) = server.keeps(draft.model, draft.agentAccount, old, remembered) ?: return null
+        Preferences.set("new.model-${server.id}", model)
+        Preferences.set("new.agentAccount-${server.id}", account)
+        Preferences.set("new.effort-${server.id}", draft.effort)
+        return movedToRoomierAccount(draft.copy(model = model, agentAccount = account), server)
     }
 
     /** Has the open draft's server ask its agents what models they run, so that its menus offer what the thread would start with. */

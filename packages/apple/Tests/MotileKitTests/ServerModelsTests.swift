@@ -1,0 +1,32 @@
+import XCTest
+
+@testable import MotileKit
+
+/// What a server offers the composer.
+final class ServerModelsTests: XCTestCase {
+    private func server(accounts: [String], models: [String]) -> Server {
+        Server(json: [
+            "id": "s", "name": "studio", "state": "connected",
+            "info": [
+                "protocol": 31,
+                "agent_accounts": accounts.map { ["id": $0, "agent": "claude", "name": $0] },
+                "models": models.map { ["id": $0, "name": $0, "agent": "claude"] },
+            ] as JSON,
+        ])
+    }
+
+    func testADraftKeepsItsModelOnAnotherServerThatRunsIt() {
+        let mini = server(accounts: ["claude", "work"], models: ["opus", "sonnet"])
+        let book = server(accounts: ["claude", "home"], models: ["haiku", "sonnet"])
+        let kept = { (model: String?, account: String?, remembered: String?) in
+            book.keeps(model: model, account: account, from: mini, remembered: remembered).map { "\($0.model) \($0.account)" }
+        }
+        XCTAssertEqual(kept("sonnet", "claude", nil), "sonnet claude")
+        XCTAssertEqual(kept("sonnet", "work", "home"), "sonnet home")
+        XCTAssertEqual(kept("sonnet", "work", nil), "sonnet claude")
+        XCTAssertNil(kept("opus", "claude", nil))
+        XCTAssertNil(kept(nil, nil, nil))
+        XCTAssertNil(mini.keeps(model: nil, account: nil, from: book, remembered: nil))
+        XCTAssertEqual(mini.keeps(model: "sonnet", account: nil, from: book, remembered: nil)?.model, "sonnet")
+    }
+}

@@ -592,6 +592,19 @@ struct Server: Equatable, Identifiable {
         return named.first(where: listedByAccount) ?? named.first ?? offered.first(where: listedByAccount) ?? offered.first
     }
 
+    /// The model and account a draft keeps when it moves here from `other`: the model it shows
+    /// there, when this server runs it too, on the same account if this server has it, or else on
+    /// `remembered`, the one last chosen here.
+    func keeps(model id: String?, account: String?, from other: Server, remembered: String?) -> (model: String, account: String)? {
+        guard let shown = Server.model(id, account: account, among: other.models) else { return nil }
+        let modelID = id.flatMap { shown.named($0) ? $0 : nil } ?? shown.id
+        let shownAccount = other.account(account, of: shown.agent)
+        let same = accounts(of: shown.agent).first { $0.id == shownAccount?.id }
+        guard let kept = same ?? self.account(remembered, of: shown.agent),
+              models.contains(where: { $0.named(modelID) && $0.runs(under: kept) }) else { return nil }
+        return (modelID, kept.id)
+    }
+
     /// The account and model a new thread starts on, when another account of its agent runs the
     /// model and has used clearly less of its limits.
     func roomier(than accountID: String?, model id: String?) -> (account: String, model: String)? {

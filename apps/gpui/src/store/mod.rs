@@ -1664,8 +1664,8 @@ impl Store {
         self.save_thread_drafts();
     }
 
-    /// Puts the open draft in a project. On another server, it starts with that server's last
-    /// choices.
+    /// Puts the open draft in a project. On another server, it keeps its model when that server
+    /// runs it too, and starts with that server's last choices when it doesn't.
     fn move_draft(&mut self, project_id: Option<String>) {
         let Selection::Draft(id) = &self.selection else { return };
         let Some(index) = self.thread_drafts.iter().position(|draft| &draft.id == id) else { return };
@@ -1675,7 +1675,7 @@ impl Store {
         draft.project_id = project_id;
         draft.base = None;
         let to = self.server_of(&draft).map(|server| server.id.clone());
-        if to != from {
+        if to != from && !self.keep_choices(&mut draft, from.as_deref()) {
             self.apply_last_settings(&mut draft);
         }
         self.thread_drafts[index] = draft.clone();
@@ -1684,6 +1684,26 @@ impl Store {
         if to != from {
             self.refresh_composer_models();
         }
+    }
+
+    /// Keeps the model, account and effort of a draft that moved from `old` to another server that
+    /// runs its model, and has that server's next draft start with them.
+    fn keep_choices(&mut self, draft: &mut ThreadDraft, old: Option<&str>) -> bool {
+        if self.draft_awaiting_server.as_ref() == Some(&draft.id) {
+            return false;
+        }
+        let (Some(old), Some(server)) = (self.server(old), self.server_of(draft)) else { return false };
+        let server_id = server.id.clone();
+        let remembered = self.prefs.string(&format!("new.agentAccount-{server_id}"));
+        let kept = server.keeps(draft.model.as_deref(), draft.agent_account.as_deref(), old, remembered.as_deref());
+        let Some((model, account)) = kept else { return false };
+        draft.model = Some(model);
+        draft.agent_account = Some(account);
+        self.prefs.set(&format!("new.model-{server_id}"), draft.model.clone());
+        self.prefs.set(&format!("new.agentAccount-{server_id}"), draft.agent_account.clone());
+        self.prefs.set(&format!("new.effort-{server_id}"), draft.effort.clone());
+        self.move_to_roomier_account(draft);
+        true
     }
 
     /// Has the open draft's server ask its agents what models they run, so that its menus offer

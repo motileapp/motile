@@ -371,6 +371,16 @@ data class Server(
     fun account(id: String?, of: Agent): AgentAccount? =
         agentAccounts.firstOrNull { it.agent == of && it.id == id } ?: accounts(of).firstOrNull()
 
+    /** The model and account a draft keeps when it moves here from [other]: the model it shows there, when this server runs it too, on the same account if this server has it, or else on [remembered], the one last chosen here. */
+    fun keeps(model: String?, account: String?, other: Server, remembered: String?): Pair<String, String>? {
+        val shown = Server.model(model, account = account, among = other.models) ?: return null
+        val modelID = model?.takeIf { shown.named(it) } ?: shown.id
+        val shownAccount = other.account(account, of = shown.agent)
+        val kept = accounts(shown.agent).firstOrNull { it.id == shownAccount?.id } ?: this.account(remembered, of = shown.agent) ?: return null
+        if (models.none { it.named(modelID) && it.runs(under = kept) }) return null
+        return modelID to kept.id
+    }
+
     /** The account and model a new thread starts on, when another account of its agent runs the model and has used clearly less of its limits. */
     fun roomier(than: String?, model: String?): Pair<String, String>? {
         val found = Server.model(model, account = than, among = models) ?: return null
