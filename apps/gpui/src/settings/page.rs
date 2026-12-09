@@ -690,7 +690,7 @@ impl SettingsPage {
             |store, server, on| store.set_auto_update(on, server),
             cx,
         ));
-        let caption = "A server installs each new release as it comes out, and restarts once no agent works there.";
+        let caption = "A server installs each new release as it comes out. Its agents keep working; one that has to restart waits for them.";
         Some(group("auto-update", "Update automatically", Some(caption), true, rows, cx))
     }
 

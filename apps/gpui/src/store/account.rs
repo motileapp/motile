@@ -241,6 +241,18 @@ impl Store {
             || server.connected() && is_older(&server.version, self.updater.latest.as_deref())
     }
 
+    /// Whether the user is to be offered the server's update: one that installs each release by
+    /// itself in place needs nothing from them.
+    pub fn offers_update(&self, server: &Server) -> bool {
+        self.is_outdated(server) && !(server.updates_in_place && server.auto_update == Some(true))
+    }
+
+    /// Whether updating the server asks if it waits for its agents or stops them: only when its
+    /// update would stop them.
+    pub fn asks_when_to_update(&self, server: &Server) -> bool {
+        !server.updates_in_place && self.is_busy(server) && server.can_choose_restart()
+    }
+
     /// Whether the server is out of reach on an older version, which another server of the account
     /// can keep an update for until it is back.
     pub fn can_queue_update(&self, server: &Server) -> bool {

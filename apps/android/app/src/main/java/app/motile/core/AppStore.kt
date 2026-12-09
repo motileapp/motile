@@ -1999,7 +1999,7 @@ class AppStore(private val context: Context) {
     /** Opens the sidebar's servers on an update one of them needs: once for each release, or whenever the user looked for one. */
     private fun showServerUpdates(asked: Boolean = false) {
         val latest = updater.latest ?: return
-        if (servers.none(::isOutdated)) return
+        if (servers.none(::offersUpdate)) return
         if (!asked && Preferences.string("sidebar.serversOpenedFor") == latest) return
         Preferences.set("sidebar.serversOpenedFor", latest)
         Preferences.set("sidebar.serversExpanded", true)
@@ -2015,6 +2015,12 @@ class AppStore(private val context: Context) {
 
     /** Whether the server can wait for its agents before it restarts, or stop them and go on with them after. */
     fun canChooseRestart(server: Server): Boolean = server.protocolVersion >= 14
+
+    /** Whether the user is to be offered the server's update: one that installs each release by itself in place needs nothing from them. */
+    fun offersUpdate(server: Server): Boolean = isOutdated(server) && !(server.updatesInPlace && server.autoUpdate == true)
+
+    /** Whether updating the server asks if it waits for its agents or stops them: only when its update would stop them. */
+    fun asksWhenToUpdate(server: Server): Boolean = !server.updatesInPlace && isBusy(server) && canChooseRestart(server)
 
     /** What the server's sheet shows: its machine, or the rows with nothing in them while it loads or once it can't. */
     fun stats(serverID: String): ServerStats? = when (val shown = serverStats[serverID] ?: ServerStats.Shown.Loading) {

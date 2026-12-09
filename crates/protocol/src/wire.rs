@@ -3306,6 +3306,10 @@ pub struct ServerInfo {
     /// Whether it installs each new release by itself. None from a server too old to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<bool>,
+    /// Its next update takes over in place and stops nothing, so a client neither asks whether to
+    /// wait for the agents nor offers to stop them.
+    #[serde(default)]
+    pub updates_in_place: bool,
     /// None from a server that can't show its screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<crate::screen::ScreenInfo>,

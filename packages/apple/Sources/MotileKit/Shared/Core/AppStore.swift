@@ -2030,7 +2030,7 @@ final class AppStore {
     /// Opens the sidebar's servers on an update one of them needs: once for each release, or
     /// whenever the user looked for one.
     private func showServerUpdates(asked: Bool = false) {
-        guard let latest = updater.latest, servers.contains(where: isOutdated) else { return }
+        guard let latest = updater.latest, servers.contains(where: offersUpdate) else { return }
         guard asked || defaults.string(forKey: "sidebar.serversOpenedFor") != latest else { return }
         defaults.set(latest, forKey: "sidebar.serversOpenedFor")
         defaults.set(true, forKey: "sidebar.serversExpanded")
@@ -2046,6 +2046,18 @@ final class AppStore {
     /// them after.
     func canChooseRestart(_ server: Server) -> Bool {
         server.protocolVersion >= 14
+    }
+
+    /// Whether the user is to be offered the server's update: one that installs each release by
+    /// itself in place needs nothing from them.
+    func offersUpdate(_ server: Server) -> Bool {
+        isOutdated(server) && !(server.updatesInPlace && server.autoUpdate == true)
+    }
+
+    /// Whether updating the server asks if it waits for its agents or stops them: only when its
+    /// update would stop them.
+    func asksWhenToUpdate(_ server: Server) -> Bool {
+        !server.updatesInPlace && isBusy(server) && canChooseRestart(server)
     }
 
     /// What the server's dropdown shows: its machine, or the rows with nothing in them while it

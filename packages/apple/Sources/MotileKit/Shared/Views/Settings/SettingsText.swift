@@ -43,7 +43,7 @@ extension Server {
         sometimesOff ? "Sometimes On" : "Always On"
     }
 
-    static let autoUpdateCaption = "A server installs each new release as it comes out, and restarts once no agent works there."
+    static let autoUpdateCaption = "A server installs each new release as it comes out. Its agents keep working; one that has to restart waits for them."
 
     static let availabilityCaption = "A server that is sometimes on shows as off while it can't be reached, with its threads as they last were."
 

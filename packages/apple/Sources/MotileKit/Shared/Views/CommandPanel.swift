@@ -673,12 +673,13 @@ struct CommandPanel: View {
         return items
     }
 
-    /// The servers that run an older version than the newest release. One whose agents work is
-    /// updated once they finish, or now, with their threads going on after.
+    /// The servers that run an older version than the newest release and don't install it by
+    /// themselves. One whose update would stop its agents is updated once they finish, or now, with
+    /// their threads going on after.
     private var serverUpdates: [PanelItem] {
-        store.servers.filter { store.isOutdated($0) && store.serverUpdate(of: $0) == nil }.flatMap { server in
+        store.servers.filter { store.offersUpdate($0) && store.serverUpdate(of: $0) == nil }.flatMap { server in
             let detail = "From version \(server.version) to \(store.updater.latest ?? "")"
-            guard store.isBusy(server), store.canChooseRestart(server) else {
+            guard store.asksWhenToUpdate(server) else {
                 return [PanelItem(id: "update-\(server.id)", title: "Update \(server.shortName)", detail: detail, icon: .symbol(.circleArrowDown)) { store.update(server) }]
             }
             return [

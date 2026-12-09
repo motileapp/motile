@@ -905,12 +905,8 @@ async fn install(
 /// can't be carried, and runs for as long as computer use is on.
 async fn takes_over(hub: &Hub, program: &Path) -> bool {
     let Some(data) = cutover::data() else { return false };
-    if hub.has_own_screen() {
-        tracing::info!("the server's own screen can't be carried, so the update waits for the agents");
-        return false;
-    }
-    if !cutover::found_again() {
-        tracing::info!("the clients wouldn't find the server at its new port, so the update waits for the agents");
+    if !hub.updates_in_place() {
+        tracing::info!("the server's own screen or port can't be carried, so the update waits for the agents");
         return false;
     }
     let version = match cutover::freeze::takes_over(program, data).await {
@@ -953,10 +949,10 @@ async fn hand_over(hub: &Arc<Hub>, program: &Path, now: &mut bool) -> bool {
                 *now = true;
                 return false;
             }
+            // The clients go on showing it as updating: nothing is to be stopped while it tries again.
             Err(error) => {
                 hub.updating.store(false, Ordering::SeqCst);
                 tracing::warn!("couldn't hand the server over to the update yet: {error:#}");
-                hub.set_update(Some(ServerUpdate::Waiting));
             }
         }
         let Some(wait) = wait else { break };

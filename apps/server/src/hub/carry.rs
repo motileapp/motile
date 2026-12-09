@@ -327,6 +327,12 @@ impl Hub {
         self.computer_use.access().is_some_and(|access| access.own_display.is_some())
     }
 
+    /// Whether an update can take over in place as things stand, which the installed program and
+    /// the work it finds may still refuse.
+    pub(crate) fn updates_in_place(&self) -> bool {
+        crate::cutover::data().is_some() && crate::cutover::found_again() && !self.has_own_screen()
+    }
+
     pub(crate) async fn park_terminals(&self) {
         self.terminals.park_all().await;
     }

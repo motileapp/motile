@@ -1041,6 +1041,7 @@ impl Hub {
             backup: self.backup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
             computer_use: Some(self.computer_use.info()),
             auto_update: Some(self.auto_updates()),
+            updates_in_place: self.updates_in_place(),
             screen: self.screen.info(),
             terminals: true,
             all_servers: Some(self.all_servers()),
