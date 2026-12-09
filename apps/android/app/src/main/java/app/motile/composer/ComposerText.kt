@@ -186,7 +186,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         val written = when (pick.kind) {
             ChipKind.Thread -> pick.link ?: return
             ChipKind.Command -> "/" + pick.name
-            ChipKind.Skill -> "$" + pick.name
+            ChipKind.Skill, ChipKind.File -> "$" + pick.name
         }
         replace(word.first, word.last + 1, "$written ")
         chips = chips + ChipRange(word.first, written, pick.name, pick.label, pick.kind)

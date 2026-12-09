@@ -7,6 +7,7 @@ struct CodeViewRepresentable: NSViewRepresentable {
     let document: CodeDocument
     var collapsed: Set<String> = []
     var reveal: (path: String, count: Int)?
+    var lines: CodeLines?
     var marks = CodeMarks()
     var onToggle: (String) -> Void = { _ in }
     var onOpenFile: (String) -> Void = { _ in }
@@ -28,6 +29,7 @@ struct CodeViewRepresentable: NSViewRepresentable {
         view.mark(marks)
         view.show(document, collapsed: collapsed)
         if let reveal { view.reveal(reveal.path, count: reveal.count) }
+        if let lines { view.reveal(lines) }
     }
 }
 
@@ -46,6 +48,8 @@ final class CodeView: NSView {
     private let pinned = PinnedHeading()
     private var revealed = 0
     private var wanted: String?
+    private var linesRevealed = 0
+    private var wantedLines: CodeLines?
     private var lastX: CGFloat = 0
 
     override init(frame: NSRect) {
@@ -116,7 +120,20 @@ final class CodeView: NSView {
         bringWantedIntoView()
     }
 
+    /// Selects the lines and brings them into view with a few above them, now or once the file is shown.
+    func reveal(_ lines: CodeLines) {
+        guard lines.count != linesRevealed else { return }
+        linesRevealed = lines.count
+        wantedLines = lines
+        bringWantedIntoView()
+    }
+
     private func bringWantedIntoView() {
+        if let lines = wantedLines, let top = sheet.select(lines) {
+            wantedLines = nil
+            canvas.needsDisplay = true
+            scroll(to: NSPoint(x: 0, y: top - CodeSheet.lineHeight * 3))
+        }
         guard let path = wanted, let top = sheet.top(ofFile: path) else { return }
         wanted = nil
         scroll(to: NSPoint(x: 0, y: top))

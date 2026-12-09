@@ -400,6 +400,16 @@ pub struct CodeFile {
     spans: Mutex<Vec<Vec<u32>>>,
 }
 
+/// The lines of a file to bring into view and select, from the first to the last as the file
+/// numbers them, and a count that goes up with every request.
+#[derive(Clone, PartialEq, Debug)]
+pub struct FileLines {
+    pub path: String,
+    pub first: u32,
+    pub last: u32,
+    pub count: u64,
+}
+
 /// A file with more lines than this starts closed in a diff.
 pub const OPEN_UP_TO_LINES: usize = 1500;
 
@@ -632,6 +642,8 @@ pub struct RightPanel {
     pub collapsed: Rc<HashSet<String>>,
     /// The file of the diff to bring into view, and a count that goes up with every request.
     pub reveal: Option<(String, u64)>,
+    /// The lines of a file's tab to bring into view and select.
+    pub file_lines: Option<FileLines>,
 
     /// What each folder that was looked into has in it, by its path.
     pub listings: HashMap<String, Vec<FileEntry>>,
@@ -663,6 +675,7 @@ impl RightPanel {
             diff: Loaded::Loading,
             collapsed: Rc::default(),
             reveal: None,
+            file_lines: None,
             listings: HashMap::new(),
             open_folders: HashSet::new(),
             files_error: None,
@@ -1166,6 +1179,15 @@ impl Store {
             self.right_panel.reveal = Some((path, count));
         }
         self.open_tab(PanelTab::Diff);
+    }
+
+    /// Opens the file in its tab, with its lines from `lines.0` to `lines.1` in view and selected.
+    pub fn show_file(&mut self, path: String, lines: Option<(u32, u32)>) {
+        if let Some((first, last)) = lines {
+            let count = self.right_panel.file_lines.as_ref().map_or(0, |lines| lines.count) + 1;
+            self.right_panel.file_lines = Some(FileLines { path: path.clone(), first, last, count });
+        }
+        self.open_tab(PanelTab::File(path));
     }
 
     /// Opens what the turn changed in the file in a tab of its own. A file has one such tab,

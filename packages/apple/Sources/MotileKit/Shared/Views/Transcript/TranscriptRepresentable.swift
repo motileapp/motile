@@ -52,6 +52,7 @@ struct TranscriptRepresentable {
         view.onOpenThread = { threadID in store.openStartedThread(threadID) }
         view.onOpenThreadOn = { threadID, serverID in store.openThread(threadID, on: serverID) }
         view.onOpenThreadLink = { link in store.openLinked(link) }
+        view.onOpenFileLink = { link in store.openFile(link) }
         view.describeThread = { link in store.summary(of: link) }
         view.onRevealed = { rowID in store.revealed(rowID: rowID) }
         view.makeSenderCard = { avatar, sender in

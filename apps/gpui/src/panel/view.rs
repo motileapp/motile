@@ -1065,6 +1065,7 @@ impl RightPanelView {
                                 document: &document,
                                 collapsed: &collapsed,
                                 reveal: reveal.as_ref(),
+                                lines: None,
                                 marks: &marks,
                                 media: &media,
                             },
@@ -1368,12 +1369,14 @@ impl RightPanelView {
                 } else {
                     let view = self.file_view(&tab, cx);
                     let (collapsed, marks, media) = (Default::default(), CodeMarks::default(), HashMap::new());
+                    let lines = self.store.read(cx).right_panel.file_lines.clone().filter(|lines| lines.path == path);
                     let code = view.update(cx, |view, cx| {
                         view.element(
                             CodeSnapshot {
                                 document: &document,
                                 collapsed: &collapsed,
                                 reveal: None,
+                                lines: lines.as_ref(),
                                 marks: &marks,
                                 media: &media,
                             },
@@ -1476,6 +1479,7 @@ impl RightPanelView {
                             document: &document,
                             collapsed: &collapsed,
                             reveal: None,
+                            lines: None,
                             marks: &marks,
                             media: &media,
                         },

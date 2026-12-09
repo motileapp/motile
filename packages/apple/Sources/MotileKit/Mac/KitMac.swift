@@ -560,15 +560,13 @@ extension NSView {
     }
 }
 
-/// A text view with the I-beam over its text and the hand over its links.
+/// A text view with the I-beam over its text and the arrow over its links and chips.
 class PointerTextView: NSTextView, CursorOwner {
     func cursor(at point: CGPoint) -> NSCursor {
         guard isSelectable || isEditable else { return .arrow }
         guard let index = characterIndex(under: point), let storage = textStorage else { return .iBeam }
         if let cursor = storage.attribute(.cursor, at: index, effectiveRange: nil) as? NSCursor { return cursor }
-        guard storage.attribute(.motileThread, at: index, effectiveRange: nil) == nil else { return .arrow }
-        guard storage.attribute(.link, at: index, effectiveRange: nil) != nil else { return .iBeam }
-        return linkTextAttributes?[.cursor] as? NSCursor ?? .pointingHand
+        return storage.attribute(.link, at: index, effectiveRange: nil) == nil ? .iBeam : .arrow
     }
 
     /// AppKit's text view takes away every tooltip when the pointer comes, moves or goes over it,
@@ -607,6 +605,8 @@ final class RowTextView: PointerTextView {
     var onSelect: (() -> Void)?
     /// Opens the thread a chip links to.
     var onThreadLink: ((ThreadLink) -> Void)?
+    /// Opens the file a chip points at.
+    var onFileLink: ((FileLink) -> Void)?
     /// In a program, its text is selected with the rest of the program's: its clicks go on to the program's row.
     var inProgram = false
     private var shownSelection: NSRange?
@@ -627,7 +627,7 @@ final class RowTextView: PointerTextView {
         view.usesFontPanel = false
         view.usesFindBar = false
         view.isRichText = true
-        view.linkTextAttributes = [.cursor: NSCursor.pointingHand]
+        view.linkTextAttributes = [.cursor: NSCursor.arrow]
         if !wraps { system.unwrap() }
         return view
     }
@@ -693,7 +693,7 @@ final class RowTextView: PointerTextView {
         super.mouseDown(with: event)
     }
 
-    /// Tells it where the pointer goes over it, for its threads' chips to light up.
+    /// Tells it where the pointer goes over it, for its threads' and files' chips to light up.
     private lazy var pointerArea = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
 
     override func updateTrackingAreas() {
@@ -711,22 +711,23 @@ final class RowTextView: PointerTextView {
         light(at: nil)
     }
 
-    /// Lights the thread's chip under the point, and puts out the one lit before.
+    /// Lights the thread's or the file's chip under the point, and puts out the one lit before.
     private func light(at point: CGPoint?) {
         guard let manager = layoutManager as? DecoratingLayoutManager, let storage = textStorage else { return }
         var chip = NSRange()
         let index = point.flatMap(characterIndex(under:))
         let all = NSRange(location: 0, length: storage.length)
-        let over = index.flatMap { storage.attribute(.motileThread, at: $0, longestEffectiveRange: &chip, in: all) } != nil ? chip : nil
+        let opens = index.flatMap { index in [NSAttributedString.Key.motileThread, .motileFile].first { storage.attribute($0, at: index, effectiveRange: nil) != nil } }
+        let over = opens.flatMap { key in index.flatMap { storage.attribute(key, at: $0, longestEffectiveRange: &chip, in: all) } } != nil ? chip : nil
         guard over != manager.litChip else { return }
         manager.litChip = over
         needsDisplay = true
     }
 
     override func clicked(onLink link: Any, at charIndex: Int) {
-        guard let url = link as? URL, let thread = ThreadLink(url: url), let onThreadLink else {
-            return super.clicked(onLink: link, at: charIndex)
-        }
+        guard let url = link as? URL else { return super.clicked(onLink: link, at: charIndex) }
+        if let file = FileLink(url: url) { return onFileLink?(file) ?? () }
+        guard let thread = ThreadLink(url: url), let onThreadLink else { return super.clicked(onLink: link, at: charIndex) }
         onThreadLink(thread)
     }
 

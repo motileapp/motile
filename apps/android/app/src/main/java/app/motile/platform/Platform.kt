@@ -1,6 +1,7 @@
 package app.motile.platform
 
 import app.motile.MotileApplication
+import app.motile.core.ChipFile
 import app.motile.core.ThreadLink
 import androidx.core.net.toUri
 import android.content.ActivityNotFoundException
@@ -75,6 +76,11 @@ object Platform {
             context.startActivity(intent)
         } catch (_: ActivityNotFoundException) {
         }
+    }
+
+    /** Opens a file a reply points at in the panel, at its lines. */
+    fun openFile(file: ChipFile) {
+        (context as? MotileApplication)?.store?.openLinkedFile(file)
     }
 
     fun copy(text: String) {

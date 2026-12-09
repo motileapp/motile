@@ -19,7 +19,7 @@ use gpui_kit::*;
 use motile_protocol::wire::Change;
 
 use super::state::{
-    ADDED, CodeDocument, CodeFile, CodeMarks, CodeMedia, Loaded, NOTE, REMOVED, file_symbol, letter_columns,
+    ADDED, CodeDocument, CodeFile, CodeMarks, CodeMedia, FileLines, Loaded, NOTE, REMOVED, file_symbol, letter_columns,
     tab_columns,
 };
 use crate::media::pictures::{Picture, Pictures, Shown};
@@ -28,6 +28,8 @@ use crate::transcript::rows::font;
 
 pub const HEADING_HEIGHT: f32 = 34.;
 const LINE_HEIGHT: f32 = 18.;
+/// How many lines show above the lines asked for when they are brought into view.
+const LINES_ABOVE: f32 = 3.;
 const FILE_GAP: f32 = 12.;
 const TEXT_INSET: f32 = 8.;
 /// The width of a column of the code font.
@@ -133,6 +135,15 @@ struct LitHeading {
 }
 
 /// A line as it is drawn: a tab becomes the spaces up to the next stop, every four columns.
+/// Where the lines the file numbers `first` to `last` are in it, by their index.
+fn selected_lines(file: &CodeFile, first: u32, last: u32) -> Option<(usize, usize)> {
+    let index = |number: u32| file.new.iter().position(|new| *new == number);
+    let count = file.lines.len();
+    let from = index(first).or_else(|| (first as usize).checked_sub(1).filter(|index| *index < count))?;
+    let to = index(last).or_else(|| (last as usize).checked_sub(1)).unwrap_or(from).clamp(from, count - 1);
+    Some((from, to))
+}
+
 fn shown(line: &str) -> Cow<'_, str> {
     if !line.contains('\t') {
         return Cow::Borrowed(line);
@@ -365,6 +376,9 @@ pub struct CodeView {
     revealed: u64,
     /// The file asked to be brought into view, until a document that has it is shown.
     wanted: Option<String>,
+    lines_revealed: u64,
+    /// The lines of a whole file asked to be brought into view and selected, until it is shown.
+    wanted_lines: Option<(u32, u32)>,
     /// The line under the pointer, which shows that a comment can be written on it.
     hovered: Option<(usize, usize)>,
     lit: Option<LitHeading>,
@@ -378,6 +392,8 @@ pub struct CodeSnapshot<'a> {
     pub document: &'a Arc<CodeDocument>,
     pub collapsed: &'a Rc<HashSet<String>>,
     pub reveal: Option<&'a (String, u64)>,
+    /// The lines of a whole file to bring into view and select.
+    pub lines: Option<&'a FileLines>,
     pub marks: &'a CodeMarks,
     /// Where the images and videos the document shows are on this device, by their blobs.
     pub media: &'a HashMap<String, Loaded<PathBuf>>,
@@ -443,6 +459,8 @@ impl CodeView {
             shown: None,
             revealed: 0,
             wanted: None,
+            lines_revealed: 0,
+            wanted_lines: None,
             hovered: None,
             lit: None,
             dragged_to: None,
@@ -587,6 +605,27 @@ impl CodeView {
         self.scroll.set(point(px(0.), px(layout.blocks[index].top)));
     }
 
+    /// Brings the lines asked for near the top and selects them, now or once the file is shown.
+    fn reveal_lines(&mut self, lines: Option<&FileLines>, document: &CodeDocument, layout: &Layout) {
+        if let Some(lines) = lines
+            && lines.count != self.lines_revealed
+        {
+            self.lines_revealed = lines.count;
+            self.wanted_lines = Some((lines.first, lines.last));
+        }
+        let (Some((first, last)), Some(file), Some(block)) =
+            (self.wanted_lines, document.files.first(), layout.blocks.first())
+        else {
+            return;
+        };
+        self.wanted_lines = None;
+        let Some((from, to)) = selected_lines(file, first, last) else { return };
+        let end = Place { file: 0, line: to, offset: shown(&file.lines[to]).len() };
+        self.selection = Some((Place { file: 0, line: from, offset: 0 }, end));
+        let top = block.lines_top() + (from as f32 - LINES_ABOVE).max(0.) * LINE_HEIGHT;
+        self.scroll.set(point(px(0.), px(top)));
+    }
+
     /// The place in the text nearest to the point, in the file `within` when one is given.
     fn place_at(
         &self,
@@ -728,6 +767,7 @@ impl CodeView {
         let media = Rc::new(Self::media_shown(snapshot.document, snapshot.collapsed, snapshot.media, cx));
         let layout = self.sync(&snapshot, &media, window.scale_factor());
         self.reveal(snapshot.reveal, snapshot.document, &layout);
+        self.reveal_lines(snapshot.lines, snapshot.document, &layout);
         let Some(current) = &self.shown else { return div().into_any_element() };
         let (document, collapsed, marks) = (current.document.clone(), current.collapsed.clone(), current.marks.clone());
         self.scroll.set(self.scroll.get());

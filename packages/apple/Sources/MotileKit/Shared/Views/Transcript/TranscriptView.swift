@@ -49,6 +49,7 @@ final class TranscriptView: FlippedView, RowOwner {
     var onOpenThread: ((String) -> Void)?
     var onOpenThreadOn: ((String, String) -> Void)?
     var onOpenThreadLink: ((ThreadLink) -> Void)?
+    var onOpenFileLink: ((FileLink) -> Void)?
     var describeThread: ((ThreadLink) -> String?)?
     /// A row asked for was brought into sight.
     var onRevealed: ((String) -> Void)?
@@ -1235,6 +1236,8 @@ final class TranscriptView: FlippedView, RowOwner {
 
     func openThread(id: String, on serverID: String) { onOpenThreadOn?(id, serverID) }
     func openThreadLink(_ link: ThreadLink) { onOpenThreadLink?(link) }
+
+    func openFileLink(_ link: FileLink) { onOpenFileLink?(link) }
 
     func summary(of link: ThreadLink) -> String? { describeThread?(link) }
 

@@ -904,6 +904,17 @@ impl Transcript {
         self.show()
     }
 
+    /// Takes the thread's folder once it is known, as a thread opened before its server listed it
+    /// had none, and draws its paths again.
+    pub fn set_cwd(&mut self, cwd: &str) -> Option<Splice> {
+        if cwd.is_empty() || cwd == self.cwd {
+            return None;
+        }
+        self.cwd = cwd.to_string();
+        self.rendered = self.items.iter().map(|item| render(item, &self.cwd, &self.agents, None)).collect();
+        self.show()
+    }
+
     pub fn changes_hidden(&self) -> bool {
         self.changes_hidden
     }
@@ -1819,7 +1830,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
     if let ItemKind::Tool { call } = &item.kind
         && let Some(message) = call.sent_to_user()
     {
-        return render_markdown(item, &message, streaming);
+        return render_markdown(item, &message, cwd, streaming);
     }
     match &item.kind {
         ItemKind::User { text, by: Actor::Server { reason }, .. } => {
@@ -1827,7 +1838,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             let note = RowKind::ServerNote { label, icon, tone, opens_screen: icon == "dialog", open: false };
             let quoted: String = text.lines().map(|line| format!("> {line}\n")).collect();
             let quoted = format!("The server told the agent:\n\n{quoted}");
-            let read = render_markdown(item, &quoted, None).into_iter().enumerate().map(|(index, read)| Row {
+            let read = render_markdown(item, &quoted, cwd, None).into_iter().enumerate().map(|(index, read)| Row {
                 id: format!("{}/read/{index}", item.id),
                 nested: true,
                 ..read
@@ -1846,12 +1857,12 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             let kind = RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender };
             vec![row(0, kind)]
         }
-        ItemKind::Assistant { text } => render_markdown(item, text, streaming),
+        ItemKind::Assistant { text } => render_markdown(item, text, cwd, streaming),
         ItemKind::Thinking { text } => vec![row(0, RowKind::Thinking { text: text.clone() })],
         // A plan is read like a reply, not opened like a tool call.
         ItemKind::Tool { call } if call.name == PLAN_TOOL => {
             let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
-            render_markdown(item, input["plan"].as_str().unwrap_or_default(), streaming)
+            render_markdown(item, input["plan"].as_str().unwrap_or_default(), cwd, streaming)
         }
         ItemKind::Tool { call } => match agents::starting(item, call, &started.threads) {
             Some(view) => {
@@ -1996,7 +2007,8 @@ pub fn searched_text(row: &Row) -> Option<Cow<'_, str>> {
 }
 
 /// A chip in a message, where it is in UTF-16 units: a skill it starts by its `$name`, the side
-/// chat command it starts with, or a thread it links to.
+/// chat command it starts with, a thread it links to, or a file of the thread's folder a reply
+/// points at.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct SkillChip {
     pub start: u32,
@@ -2008,12 +2020,27 @@ pub struct SkillChip {
     /// The thread a thread's chip links to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<ChipThread>,
+    /// The file a file's chip opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<ChipFile>,
 }
 
 /// The thread a chip links to: the address that opens it, and the link as the text writes it.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct ChipThread {
     pub url: String,
+    pub written: String,
+}
+
+/// The file a chip opens: its path in the thread's folder, the lines it points at, and the path
+/// as the reply writes it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ChipFile {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<u32>,
     pub written: String,
 }
 
@@ -2030,6 +2057,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
         label: skill.label.clone(),
         command: false,
         thread: None,
+        file: None,
     });
     let threads = threads.iter().map(|link| SkillChip {
         start: markdown::utf16_len(&text[..link.range.start]),
@@ -2041,6 +2069,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
             url: thread_links::url(link.server, link.thread_id),
             written: text[link.range.clone()].to_string(),
         }),
+        file: None,
     });
     let mut chips: Vec<SkillChip> = skills.chain(threads).collect();
     chips.sort_by_key(|chip| chip.start);
@@ -2072,9 +2101,14 @@ pub fn collapses(text: &str, skills: &[SkillChip]) -> bool {
     length > COLLAPSED_LENGTH || text.trim_end().lines().count() > COLLAPSED_LINES
 }
 
-fn render_markdown(item: &Item, text: &str, mut streaming: Option<&mut HashMap<String, Incremental>>) -> Vec<Row> {
+fn render_markdown(
+    item: &Item,
+    text: &str,
+    cwd: &str,
+    mut streaming: Option<&mut HashMap<String, Incremental>>,
+) -> Vec<Row> {
     let shown: Vec<&str> = item.media.iter().map(|media| media.src.as_str()).collect();
-    let blocks = markdown::parse_showing(text, &shown);
+    let blocks = markdown::parse_in(text, &shown, cwd);
     let mut rows = Vec::with_capacity(blocks.len());
     for (index, block) in blocks.into_iter().enumerate() {
         let id = format!("{}/{index}", item.id);
@@ -2555,7 +2589,7 @@ mod tests {
     }
 
     #[test]
-    fn an_image_the_server_kept_is_a_row_with_its_size_and_any_other_is_a_link() {
+    fn an_image_the_server_kept_is_a_row_with_its_size_and_any_other_is_its_text() {
         use motile_protocol::wire::Media;
         let mut reply = assistant("a", 0, "Done:\n\n![The page](/tmp/shots/page.png)\n\n![Gone](/tmp/gone.png)");
         let kept = Media {
@@ -2588,7 +2622,7 @@ mod tests {
             }
         );
         assert!(
-            matches!(&rows[2].kind, RowKind::Prose { prose, .. } if prose.text == "Gone" && prose.links.len() == 1)
+            matches!(&rows[2].kind, RowKind::Prose { prose, .. } if prose.text == "Gone" && prose.links.is_empty())
         );
         assert_eq!(serde_json::to_value(&rows[1]).unwrap()["kind"], "media");
     }

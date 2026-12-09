@@ -872,7 +872,7 @@ struct FileSurface: View {
                 if document.files.first?.lines.isEmpty == true {
                     PanelMessage(text: "This file is empty.")
                 } else {
-                    CodeViewRepresentable(document: document)
+                    CodeViewRepresentable(document: document, lines: panel.fileLines.flatMap { $0.path == path ? $0.lines : nil })
                 }
             case .ready(.image(let image)):
                 ZoomableImage(image: image, size: image.size, margin: CGSize(width: 16, height: 16), keys: store.viewing == nil && inView)

@@ -1156,7 +1156,14 @@ impl CapturedSheet {
         let (collapsed, marks, media) = (Rc::new(HashSet::new()), CodeMarks::default(), HashMap::new());
         view.update(cx, |view, cx| {
             view.element(
-                CodeSnapshot { document, collapsed: &collapsed, reveal: None, marks: &marks, media: &media },
+                CodeSnapshot {
+                    document,
+                    collapsed: &collapsed,
+                    reveal: None,
+                    lines: None,
+                    marks: &marks,
+                    media: &media,
+                },
                 CodeActions::default(),
                 window,
                 cx,

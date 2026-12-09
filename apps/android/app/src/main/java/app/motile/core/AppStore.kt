@@ -3041,6 +3041,9 @@ class AppStore(private val context: Context) {
         if (Platform.panelCoversThread) rightPanel.isOpen = false
     }
 
+    /** Opens the file a reply's chip points at in the panel, showing its lines. */
+    fun openLinkedFile(file: ChipFile) = rightPanel.openFile(file.path, file.line, file.endLine)
+
     /** Whether the client is in front with the thread on screen, where a notification of it would only repeat it. */
     fun showsThread(id: String): Boolean =
         Platform.isActive && selection == Selection.Thread(id) && settings == null && !showsUsage

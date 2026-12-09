@@ -10,16 +10,17 @@ import UIKit
 /// A skill a message starts, drawn as a chip in the composer and in the transcript: the skill's
 /// symbol and its name in the skill colour, on its wash. The side chat command a message starts
 /// with is one in the working colour, with the side chat's symbol, and so is a thread it links to,
-/// with its project's icon.
+/// with its project's icon, and a file of the thread's folder a reply points at, with the file symbol.
 enum SkillChip {
     enum Kind {
-        case skill, command, thread
+        case skill, command, thread, file
 
         var symbol: Symbol {
             switch self {
             case .skill: .box
             case .command: .messageSquareText
             case .thread: .messageSquare
+            case .file: .fileText
             }
         }
 
@@ -77,7 +78,7 @@ enum SkillChip {
     }
 
     /// The chip's box, its edge and its symbol in `rect`, in a view whose y grows downwards. A
-    /// thread's chip under the pointer is `lit`.
+    /// thread's or a file's chip under the pointer is `lit`.
     static func drawBox(in rect: CGRect, kind: Kind = .skill, thread: String? = nil, lit: Bool = false) {
         kind.wash(lit: lit).drawn.setFill()
         RoundedBox.fill(rect, radius: radius)
@@ -143,7 +144,7 @@ enum SkillChip {
 
     /// A message's text with its skills' `$name`s and its threads' links as chips, which the
     /// transcript draws: the name in the chip's colour after room for the symbol, and the box behind
-    /// it drawn by its layout manager. A thread's chip opens the thread.
+    /// it drawn by its layout manager. A thread's chip opens the thread, a file's the file.
     static func set(_ spans: [SkillSpan], in text: NSMutableAttributedString) {
         for span in spans.sorted(by: { $0.range.location > $1.range.location }) {
             guard span.range.location >= 0, NSMaxRange(span.range) <= text.length else { continue }
@@ -171,7 +172,11 @@ enum SkillChip {
     private static func chipAttributes(_ span: SkillSpan) -> [NSAttributedString.Key: Any] {
         var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: span.kind.color, .motileSkill: span.written]
         attributes[.motileThread] = span.thread
-        attributes[.link] = span.thread.flatMap(URL.init(string:))
+        attributes[.motileFile] = span.file?.path
+        attributes[.link] = span.thread.flatMap(URL.init(string:)) ?? span.file?.url
+        #if os(macOS)
+        attributes[.toolTip] = span.file?.summary
+        #endif
         return attributes
     }
 
@@ -191,6 +196,8 @@ extension NSAttributedString.Key {
     static let motileSkill = NSAttributedString.Key("motile.skill")
     /// A thread's chip in a message, by the address that opens the thread.
     static let motileThread = NSAttributedString.Key("motile.thread")
+    /// A file's chip in a reply, by the file's path in the thread's folder.
+    static let motileFile = NSAttributedString.Key("motile.file")
 }
 
 extension NSString {

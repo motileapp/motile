@@ -32,6 +32,8 @@ reply made up on the spot instead:
 - "send the screenshot along the way": a turn that writes `screenshot.png`, sends it to the user
   with `send_to_user`, runs the tests and ends with a short reply.
 - "show the logo": a turn that writes `logo.svg` in its folder and shows it in the reply.
+- "point at the files": a turn that writes `lib/greeting.py` and `lib/__init__.py`, and answers
+  with links to them and their lines, paths in code and a link that opens nothing.
 - "show the icons": a turn that writes three 24-point SVG icons drawn in `currentColor`, a black
   one and a white one, and shows them in the reply, on lines of their own.
 - "send the report": a turn that writes `signups.csv` in its folder and sends it in the reply.
@@ -634,6 +636,8 @@ def title_answer():
         title = "Screenshot Along the Way"
     if "show the logo" in message:
         title = "The New Logo"
+    if "point at the files" in message:
+        title = "Split Out the Greeting"
     if "show the icons" in message:
         title = "Effort Level Icons"
     if "show the ui html" in message:
@@ -1676,6 +1680,59 @@ def show_the_logo():
     turn.done()
 
 
+GREETING = """\"\"\"Greetings, worded for whoever is greeted.\"\"\"
+
+import os
+
+PUNCTUATION = "!"
+DEFAULT_NAME = "world"
+
+
+def name_from_environment():
+    return os.environ.get("GREET_NAME", DEFAULT_NAME)
+
+
+def greeting(name):
+    name = name.strip() or DEFAULT_NAME
+    return f"Hello {name}{PUNCTUATION}"
+
+
+def shout(name):
+    \"\"\"The greeting in capitals, for the terminal.\"\"\"
+    loud = greeting(name).upper()
+    if not loud.endswith(PUNCTUATION * 3):
+        loud += PUNCTUATION * 2
+    return loud
+
+
+def greet(name=None, loud=False):
+    name = name if name is not None else name_from_environment()
+    print(shout(name) if loud else greeting(name))
+"""
+
+
+def point_at_the_files():
+    turn = Turn("00000000-0000-4000-8000-00000000f17e")
+    folder = os.getcwd()
+    os.makedirs(os.path.join(folder, "lib"), exist_ok=True)
+    for name, content in [("lib/greeting.py", GREETING), ("lib/__init__.py", "from .greeting import greet\n")]:
+        path = os.path.join(folder, name)
+        with open(path, "w") as f:
+            f.write(content)
+        turn.tool("Write", {"file_path": path, "content": content}, f"File created successfully at: {path}", seconds=0.1)
+    greeting = os.path.join(folder, "lib/greeting.py")
+    turn.text(
+        "I split the greeting out of `greet.py`:\n\n"
+        "- [`lib/greeting.py`](lib/greeting.py) words the greeting, and `lib/__init__.py` exports `greet`.\n"
+        f"- [`shout`]({greeting}#L18-L23) puts it in capitals, and [`greeting`]({greeting}:13) falls back on "
+        "`DEFAULT_NAME`.\n"
+        "- `greet.py:4` still calls it the old way; I left it for you.\n\n"
+        "See [Python's f-strings](https://docs.python.org/3/tutorial/inputoutput.html) and [the usage](#usage) "
+        "for more."
+    )
+    turn.done()
+
+
 def use_the_calculator():
     turn = Turn("00000000-0000-4000-8000-0000000ca1c0")
     driver = "mcp__cua-driver__"
@@ -2436,6 +2493,7 @@ SCRIPTED = {
     "show the screenshot": show_screenshot,
     "send the screenshot along the way": send_the_screenshot_along_the_way,
     "show the logo": show_the_logo,
+    "point at the files": point_at_the_files,
     "show the icons": show_the_icons,
     "send the report": send_the_report,
     "use the calculator": use_the_calculator,

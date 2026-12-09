@@ -1,6 +1,7 @@
 //! Markdown to blocks a client can draw without parsing anything: stretches of styled text, and
 //! code blocks. Offsets are in UTF-16 units, which is what the clients' text systems count in.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use linkify::{LinkFinder, LinkKind};
@@ -11,8 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use motile_protocol::thread_links;
 
+use super::file_links;
 use super::highlight::Spans;
-use super::rows::{ChipThread, SkillChip};
+use super::rows::{ChipFile, ChipThread, SkillChip};
 
 /// A prose block is closed at the next top-level boundary once it is this long, so that no
 /// single row of the transcript is expensive to lay out.
@@ -23,7 +25,7 @@ pub const ITALIC: u32 = 2;
 pub const CODE: u32 = 4;
 pub const STRIKE: u32 = 8;
 pub const LINK: u32 = 16;
-/// What a thread's chip starts with: the room for its symbol, so that a client draws the chip on
+/// What a chip starts with: the room for its symbol, so that a client draws the chip on
 /// its text as it is.
 pub const CHIP_ROOM: char = '\u{a0}';
 
@@ -53,7 +55,8 @@ pub struct Prose {
     pub runs: Vec<[u32; 3]>,
     pub links: Vec<Link>,
     pub paras: Vec<Para>,
-    /// The threads it links to, each drawn as a chip in place of its link's text.
+    /// The threads it links to, each drawn as a chip in place of its link's text, and the files of
+    /// the thread's folder it points at.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chips: Vec<SkillChip>,
 }
@@ -130,10 +133,32 @@ struct CodeBlock {
     closed: bool,
 }
 
+/// Where a link goes, which decides how it is drawn.
+enum Target {
+    Web,
+    Thread,
+    File(ChipFile),
+    /// Nowhere a client can open: its text is drawn as text.
+    Nowhere,
+}
+
+struct OpenLink {
+    /// Where it starts, in UTF-16 units and in bytes.
+    start: u32,
+    from: usize,
+    url: String,
+    target: Target,
+}
+
 #[derive(Default)]
 struct Builder<'a> {
     /// The images that become blocks, by where they point. Any other image is a link.
     shown: &'a [&'a str],
+    /// The thread's folder, whose files the text's links and code open. Empty for text that isn't
+    /// a thread's.
+    folder: &'a str,
+    /// What tells the files of the same name apart in their chips.
+    parents: HashMap<String, String>,
     /// The shown image being read: where it points, and its description so far.
     image: Option<(String, String)>,
     /// Shown images waiting for the text around them to end.
@@ -155,28 +180,55 @@ struct Builder<'a> {
     bold: u32,
     italic: u32,
     strike: u32,
-    /// The links open around the text: where each starts, in UTF-16 units and in bytes, and where
-    /// it points.
-    links: Vec<(u32, usize, String)>,
+    /// The links open around the text.
+    links: Vec<OpenLink>,
 }
+
+const OPTIONS: Options = Options::ENABLE_TABLES.union(Options::ENABLE_STRIKETHROUGH).union(Options::ENABLE_TASKLISTS);
 
 pub fn parse(markdown: &str) -> Vec<Block> {
-    parse_showing(markdown, &[])
+    parse_in(markdown, &[], "")
 }
 
-/// Like `parse`, with the images that point at one of `shown` as blocks of their own.
-pub fn parse_showing(markdown: &str, shown: &[&str]) -> Vec<Block> {
-    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+/// Like `parse`, for a thread working in `folder`: the images that point at one of `shown` are
+/// blocks of their own, and the files of the folder it points at are chips.
+pub fn parse_in(markdown: &str, shown: &[&str], folder: &str) -> Vec<Block> {
     let markdown = motile_protocol::media::bracket_spaced_images(markdown);
     let markdown = markdown.as_ref();
-    let mut builder = Builder { shown, ..Builder::default() };
-    for (event, range) in TextMergeWithOffset::new(Parser::new_ext(markdown, options).into_offset_iter()) {
+    let parents = file_links::parents(&files_in(markdown, folder));
+    let mut builder = Builder { shown, folder, parents, ..Builder::default() };
+    for (event, range) in TextMergeWithOffset::new(Parser::new_ext(markdown, OPTIONS).into_offset_iter()) {
         if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) = &event {
             builder.fence_closed = has_closing_fence(&markdown[range]);
         }
         builder.event(event);
     }
     builder.finish()
+}
+
+/// The paths of the files of `folder` the text points at.
+fn files_in(markdown: &str, folder: &str) -> Vec<String> {
+    if folder.is_empty() {
+        return Vec::new();
+    }
+    let mut files = Vec::new();
+    let mut links = 0;
+    for event in Parser::new_ext(markdown, OPTIONS) {
+        let file = match event {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                links += 1;
+                file_links::from_link(&dest_url, folder)
+            }
+            Event::End(TagEnd::Link) => {
+                links -= 1;
+                None
+            }
+            Event::Code(code) if links == 0 => file_links::from_code(&code, folder),
+            _ => None,
+        };
+        files.extend(file.map(|file| file.path));
+    }
+    files
 }
 
 /// Whether a fenced code block, as written, ends with the fence that closes it.
@@ -240,7 +292,7 @@ impl Builder<'_> {
         if self.strike > 0 {
             style |= STRIKE;
         }
-        if !self.links.is_empty() {
+        if self.links.last().is_some_and(|link| matches!(link.target, Target::Web | Target::Thread)) {
             style |= LINK;
         }
         if style == 0 {
@@ -409,7 +461,10 @@ impl Builder<'_> {
             }
             Event::Code(text) => {
                 self.ensure_open();
-                if urls(&text).first().is_some_and(|url| url.len() == text.len()) {
+                let file = if self.links.is_empty() { file_links::from_code(&text, self.folder) } else { None };
+                if let Some(file) = file {
+                    self.push_file(file);
+                } else if urls(&text).first().is_some_and(|url| url.len() == text.len()) {
                     self.push_linked(&text, CODE);
                 } else {
                     self.push_text(&text, CODE);
@@ -516,11 +571,12 @@ impl Builder<'_> {
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
                 self.ensure_open();
                 let start = self.length;
-                if thread_links::parse(&dest_url).is_some() {
+                let target = self.target(&dest_url);
+                if matches!(target, Target::Thread) {
                     self.prose.text.push(CHIP_ROOM);
                     self.length += 1;
                 }
-                self.links.push((start, self.prose.text.len(), dest_url.to_string()));
+                self.links.push(OpenLink { start, from: self.prose.text.len(), url: dest_url.to_string(), target });
             }
             _ => {}
         }
@@ -574,26 +630,80 @@ impl Builder<'_> {
             TagEnd::Strong => self.bold = self.bold.saturating_sub(1),
             TagEnd::Strikethrough => self.strike = self.strike.saturating_sub(1),
             TagEnd::Link | TagEnd::Image => {
-                let Some((start, from, url)) = self.links.pop() else { return };
+                let Some(OpenLink { start, from, url, target }) = self.links.pop() else { return };
                 let len = self.length - start;
-                match thread_links::parse(&url) {
-                    Some(_) if from == self.prose.text.len() => {
+                match target {
+                    Target::Thread if from == self.prose.text.len() => {
                         self.prose.text.pop();
                         self.length -= 1;
                     }
-                    _ if len == 0 => {}
-                    Some((server, thread_id)) => {
+                    Target::Thread => {
+                        let Some((server, thread_id)) = thread_links::parse(&url) else { return };
                         let label = thread_links::label(&self.prose.text[from..]);
                         let written = thread_links::link(server, thread_id, &label);
                         let thread = Some(ChipThread { url: url.clone(), written });
                         let name = thread_id.to_string();
-                        self.prose.chips.push(SkillChip { start, len, name, label, command: false, thread });
+                        self.prose.chips.push(SkillChip {
+                            start,
+                            len,
+                            name,
+                            label,
+                            command: false,
+                            thread,
+                            file: None,
+                        });
                     }
-                    None => self.prose.links.push(Link { start, len, url }),
+                    Target::File(file) => {
+                        if file_links::names(&self.prose.text[from..], &file) {
+                            self.cut(start, from);
+                        } else {
+                            self.push_text(" ", 0);
+                        }
+                        self.push_file(file);
+                    }
+                    Target::Web if len > 0 => self.prose.links.push(Link { start, len, url }),
+                    Target::Web | Target::Nowhere => {}
                 }
             }
             _ => {}
         }
+    }
+
+    fn target(&self, url: &str) -> Target {
+        if thread_links::parse(url).is_some() {
+            return Target::Thread;
+        }
+        if let Some(file) = file_links::from_link(url, self.folder) {
+            return Target::File(file);
+        }
+        let scheme = url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase());
+        let opens = scheme.is_some_and(|scheme| {
+            scheme != "file"
+                && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+        });
+        if opens { Target::Web } else { Target::Nowhere }
+    }
+
+    /// A chip for a file of the thread's folder: its symbol's room, then its label.
+    fn push_file(&mut self, file: ChipFile) {
+        let start = self.length;
+        let label = file_links::label(&file, &self.parents);
+        self.push_plain(&CHIP_ROOM.to_string());
+        self.push_text(&label, 0);
+        let len = self.length - start;
+        let name = file.path.clone();
+        self.prose.chips.push(SkillChip { start, len, name, label, command: false, thread: None, file: Some(file) });
+    }
+
+    /// Takes the text back to where it was at `start`, `from` bytes long.
+    fn cut(&mut self, start: u32, from: usize) {
+        self.prose.text.truncate(from);
+        self.length = start;
+        self.prose.runs.retain_mut(|run| {
+            run[1] = run[1].min(start.saturating_sub(run[0]));
+            run[1] > 0
+        });
     }
 
     fn end_code_block(&mut self) {
@@ -679,6 +789,60 @@ mod tests {
         let thread = chip.thread.as_ref().unwrap();
         assert_eq!(thread.url, "motile://thread/s1/t1");
         assert_eq!(thread.written, "[Fix the clamp](motile://thread/s1/t1)");
+    }
+
+    /// Each chip's text and the file it opens.
+    fn files(markdown: &str) -> (String, Vec<(String, String)>) {
+        let blocks = parse_in(markdown, &[], "/srv/api");
+        let prose = prose(&blocks, 0);
+        let chips = prose
+            .chips
+            .iter()
+            .map(|chip| {
+                let file = chip.file.as_ref().expect("a file's chip");
+                assert_eq!(utf16_slice(&prose.text, chip.start, chip.len), format!("{CHIP_ROOM}{}", chip.label));
+                (chip.label.clone(), file.path.clone())
+            })
+            .collect();
+        (prose.text.clone(), chips)
+    }
+
+    #[test]
+    fn links_to_the_folders_files_and_paths_in_code_are_file_chips() {
+        let (text, chips) = files(
+            "In [`src/hub.rs`](src/hub.rs), [restart_when_idle](/srv/api/src/serve.rs#L88) and `src/a/mod.rs:3`, \
+             with `src/b/mod.rs` and `cargo test`.",
+        );
+        assert_eq!(
+            text,
+            "In \u{a0}hub.rs, restart_when_idle \u{a0}serve.rs · L88 and \u{a0}mod.rs · a · L3, with \u{a0}mod.rs · b and cargo test."
+        );
+        assert_eq!(
+            chips,
+            [
+                ("hub.rs".into(), "src/hub.rs".into()),
+                ("serve.rs · L88".into(), "src/serve.rs".into()),
+                ("mod.rs · a · L3".into(), "src/a/mod.rs".into()),
+                ("mod.rs · b".into(), "src/b/mod.rs".into()),
+            ]
+        );
+        let blocks = parse_in("[`src/hub.rs`](src/hub.rs)", &[], "/srv/api");
+        assert_eq!(prose(&blocks, 0).runs, Vec::<[u32; 3]>::new());
+    }
+
+    #[test]
+    fn links_that_open_nothing_are_their_text() {
+        let blocks =
+            parse_in("[a](/etc/hosts), [b](#usage), [c](../x.rs), [d](src/a.rs) and [e](vscode://x)", &[], "/srv/api");
+        let linked = prose(&blocks, 0);
+        assert_eq!(linked.text, "a, b, c, d \u{a0}a.rs and e");
+        let urls: Vec<&str> = linked.links.iter().map(|link| link.url.as_str()).collect();
+        assert_eq!(urls, ["vscode://x"]);
+        assert_eq!(linked.runs, vec![[21, 1, LINK]]);
+
+        let blocks = parse("[d](src/a.rs) and `src/a.rs`");
+        assert_eq!(prose(&blocks, 0).text, "d and src/a.rs");
+        assert!(prose(&blocks, 0).chips.is_empty());
     }
 
     fn linked(markdown: &str) -> Vec<String> {
@@ -861,12 +1025,12 @@ mod tests {
         let image = |src: &str, alt: &str| Block::Image { src: src.into(), alt: alt.into() };
         let markdown = "Here it is:\n\n![The page](/tmp/a.png)\n\nSee ![inline](b.png) and ![a link](c.png).\n\n\
                         - ![in a list](/tmp/a.png)\n- next\n\n| A |\n|---|\n| ![cell](b.png) |\n\nEnd";
-        let blocks = parse_showing(markdown, &["/tmp/a.png", "b.png"]);
+        let blocks = parse_in(markdown, &["/tmp/a.png", "b.png"], "");
 
         assert_eq!(prose(&blocks, 0).text, "Here it is:");
         assert_eq!(blocks[1], image("/tmp/a.png", "The page"));
         assert_eq!(prose(&blocks, 2).text, "See  and a link.");
-        assert_eq!(prose(&blocks, 2).links, vec![Link { start: 9, len: 6, url: "c.png".into() }]);
+        assert_eq!(prose(&blocks, 2).links, []);
         assert_eq!(blocks[3], image("b.png", "inline"));
         assert_eq!(prose(&blocks, 4).text, "•\t");
         assert_eq!(blocks[5], image("/tmp/a.png", "in a list"));
@@ -880,7 +1044,7 @@ mod tests {
     fn images_on_lines_of_their_own_leave_no_empty_lines() {
         let image = |src: &str| Block::Image { src: src.into(), alt: String::new() };
         let markdown = "Here they are:\n\n![](a.svg)\n![](b.svg) ![](c.svg)\n\nLook:\n![](a.svg)\nDone";
-        let blocks = parse_showing(markdown, &["a.svg", "b.svg", "c.svg"]);
+        let blocks = parse_in(markdown, &["a.svg", "b.svg", "c.svg"], "");
 
         assert_eq!(prose(&blocks, 0).text, "Here they are:");
         assert_eq!(blocks[1..4], [image("a.svg"), image("b.svg"), image("c.svg")]);
@@ -891,7 +1055,7 @@ mod tests {
 
     #[test]
     fn an_image_path_with_spaces_is_shown() {
-        let blocks = parse_showing("Here:\n\n![Book](/out/A b (Dort).epub)", &["/out/A b (Dort).epub"]);
+        let blocks = parse_in("Here:\n\n![Book](/out/A b (Dort).epub)", &["/out/A b (Dort).epub"], "");
 
         assert_eq!(prose(&blocks, 0).text, "Here:");
         assert_eq!(blocks[1], Block::Image { src: "/out/A b (Dort).epub".into(), alt: "Book".into() });

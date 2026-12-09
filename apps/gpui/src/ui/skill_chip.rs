@@ -1,7 +1,8 @@
 //! A skill a message names, drawn as a chip in the composer and in the transcript: the skill's
 //! symbol and its name in the skill colour, on its wash, as the Mac app's `SkillChip` draws it.
 //! The side chat command a message starts with is one in the working colour with the side chat's
-//! symbol, and so is a thread it links to, with its project's icon.
+//! symbol, and so is a thread it links to, with its project's icon, and a file of the thread's
+//! folder a reply points at, with the file's icon.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -17,6 +18,7 @@ pub enum Kind {
     Skill,
     Command,
     Thread,
+    File,
 }
 
 impl Kind {
@@ -25,13 +27,14 @@ impl Kind {
             Self::Skill => SYMBOL,
             Self::Command => "message-square-text",
             Self::Thread => "message-square",
+            Self::File => "file-text",
         }
     }
 
     pub fn color(self, c: &Colors) -> Hsla {
         match self {
             Self::Skill => c.skill,
-            Self::Command | Self::Thread => c.process,
+            Self::Command | Self::Thread | Self::File => c.process,
         }
     }
 }

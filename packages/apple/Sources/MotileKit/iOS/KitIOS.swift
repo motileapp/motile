@@ -541,6 +541,8 @@ final class RowTextView: UITextView, UITextViewDelegate {
     var onSelect: (() -> Void)?
     /// Opens the thread a chip links to.
     var onThreadLink: ((ThreadLink) -> Void)?
+    /// Opens the file a chip points at.
+    var onFileLink: ((FileLink) -> Void)?
     /// In a program, a selection started here makes the program's other texts let go of theirs.
     var inProgram = false {
         didSet {
@@ -625,7 +627,9 @@ final class RowTextView: UITextView, UITextViewDelegate {
     }
 
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
-        guard case .link(let url) = textItem.content, let link = ThreadLink(url: url), let onThreadLink else { return defaultAction }
+        guard case .link(let url) = textItem.content else { return defaultAction }
+        if let file = FileLink(url: url) { return UIAction { [weak self] _ in self?.onFileLink?(file) } }
+        guard let link = ThreadLink(url: url), let onThreadLink else { return defaultAction }
         return UIAction { _ in onThreadLink(link) }
     }
 

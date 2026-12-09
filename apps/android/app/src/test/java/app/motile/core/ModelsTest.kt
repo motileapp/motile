@@ -4,6 +4,7 @@ import app.motile.composer.SkillChip
 import app.motile.transcript.AgentContent
 import app.motile.transcript.ProseSource
 import app.motile.transcript.RowModel
+import app.motile.transcript.TextMarks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -332,6 +333,25 @@ class ModelsTest {
         assertEquals(listOf(11 + extra until 14 + extra), source.shown(FoundMarks(listOf(11 until 14), 0))?.ranges)
         assertEquals(11, source.written(11 + extra))
         assertEquals(4, source.written(6))
+    }
+
+    @Test
+    fun aReplysFileChipOpensItsFileAtItsLinesAndCopiesAsItsPath() {
+        val file = mapOf("path" to "src/serve.rs", "line" to 88, "end_line" to 90, "written" to "src/serve.rs#L88-L90")
+        val chip = mapOf("start" to 4, "len" to 18, "name" to "src/serve.rs", "label" to "serve.rs · L88–90", "file" to file)
+        val source = ProseSource(
+            json(
+                "text" to "See \u00a0serve.rs · L88–90 now.\n", "runs" to emptyList<Any>(), "links" to emptyList<Any>(),
+                "paras" to listOf(mapOf("start" to 0, "len" to 28, "kind" to "body")), "chips" to listOf(chip),
+            ),
+        )
+        val shown = SkillChip.shown("serve.rs · L88–90", ChipKind.File)
+        assertEquals("See ${shown} now.\n", source.text)
+        val span = source.chips.single()
+        assertEquals(ChipKind.File, span.kind)
+        assertEquals(ChipFile("src/serve.rs", 88, 90, "src/serve.rs#L88-L90"), span.file)
+        assertEquals(TextMarks.file, TextMarks.of(span.kind))
+        assertEquals("See src/serve.rs#L88-L90 now.\n", source.plain())
     }
 
     @Test

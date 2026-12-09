@@ -153,7 +153,9 @@ fn with_links(text: &str, range: Range<usize>, links: &[(Range<usize>, String)])
         copied.push_str(&text[at..start]);
         let words = &text[start..end];
         let bare = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
-        if words == url || words == bare {
+        if let Some(file) = crate::transcript::file_links::parse(url) {
+            copied.push_str(&file.written);
+        } else if words == url || words == bare {
             copied.push_str(words);
         } else {
             copied.push_str(&format!("[{words}]({url})"));
@@ -330,12 +332,16 @@ impl RichText {
         self
     }
 
-    /// Says which thread's chip the pointer rests on, for its card.
+    /// Says which chip of a thread or a file the pointer rests on, to light it and show a thread's
+    /// card.
     fn follow_thread_hovers(&self, layout: &TextLayout, hitbox: &Hitbox, window: &mut Window) {
         let threads: Vec<(Range<usize>, String)> = self
             .links
             .iter()
-            .filter(|(_, url)| url.starts_with(motile_protocol::thread_links::SCHEME))
+            .filter(|(_, url)| {
+                url.starts_with(motile_protocol::thread_links::SCHEME)
+                    || crate::transcript::file_links::parse(url).is_some()
+            })
             .cloned()
             .collect();
         if threads.is_empty() {
@@ -552,14 +558,17 @@ impl Element for RichText {
             if start.y != end.y {
                 continue;
             }
-            let thread = (kind == Kind::Thread)
+            let opened = matches!(kind, Kind::Thread | Kind::File)
                 .then(|| self.links.iter().find(|(range, _)| range.contains(&name.start)).map(|(_, url)| url.clone()))
                 .flatten();
-            let (lead, lit) = match &thread {
-                Some(url) => (
-                    crate::transcript::thread_links::lead(url, window, cx),
-                    crate::transcript::thread_links::lit(&self.id, url, cx),
-                ),
+            let (lead, lit) = match &opened {
+                Some(url) => {
+                    let lit = crate::transcript::thread_links::lit(&self.id, url, cx);
+                    match kind {
+                        Kind::File => (skill_chip::Lead::Symbol(kind.symbol()), lit),
+                        _ => (crate::transcript::thread_links::lead(url, window, cx), lit),
+                    }
+                }
                 None => (skill_chip::Lead::Symbol(kind.symbol()), false),
             };
             skill_chip::paint_box(start, end, layout.line_height(), kind, lead, lit, window, cx);
@@ -582,11 +591,8 @@ impl Element for RichText {
                 links.iter().find(|(range, _)| range.contains(&index)).map(|(_, url)| url.clone())
             }
         };
-        if hitbox.is_hovered(window)
-            && let Some(url) = link_at(window.mouse_position())
-        {
-            let thread = url.starts_with(motile_protocol::thread_links::SCHEME);
-            window.set_cursor_style(if thread { CursorStyle::Arrow } else { CursorStyle::PointingHand }, hitbox);
+        if !self.in_control && hitbox.is_hovered(window) && link_at(window.mouse_position()).is_some() {
+            window.set_cursor_style(CursorStyle::Arrow, hitbox);
         }
         self.follow_thread_hovers(&layout, hitbox, window);
         let Some(on_link) = self.on_link.clone() else { return };
@@ -998,6 +1004,20 @@ mod tests {
         assert_eq!(with_links(text, 0..text.len(), &links), "see [docs](https://motile.app/docs) and motile.app now");
         assert_eq!(with_links(text, 6..12, &links), "[cs](https://motile.app/docs) and");
         assert_eq!(with_links(text, 9..12, &links), "and");
+    }
+
+    #[test]
+    fn a_copy_writes_a_files_chip_as_the_reply_wrote_its_path() {
+        let file = motile_core::render::rows::ChipFile {
+            path: "src/hub.rs".into(),
+            line: Some(4),
+            end_line: None,
+            written: "src/hub.rs:4".into(),
+        };
+        let text = "see \u{a0}hub.rs · L4 now";
+        let chip = 4..text.len() - 4;
+        let links = [(chip, crate::transcript::file_links::address(&file))];
+        assert_eq!(with_links(text, 0..text.len(), &links), "see src/hub.rs:4 now");
     }
 
     #[test]

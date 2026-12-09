@@ -46,6 +46,8 @@ protocol RowOwner: AnyObject {
     func openThread(id: String, on serverID: String)
     /// Opens the thread a chip in a message links to.
     func openThreadLink(_ link: ThreadLink)
+    /// Opens the file a chip in a reply points at.
+    func openFileLink(_ link: FileLink)
     /// What a thread's chip says of it on hover.
     func summary(of link: ThreadLink) -> String?
     /// What the avatar beside a message the user didn't write opens.
@@ -305,6 +307,7 @@ final class UserRowView: RowView {
             self.owner?.rowWillSelect(self)
         }
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
+        text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -548,6 +551,7 @@ final class QueuedRowView: RowView {
             self.owner?.rowWillSelect(self)
         }
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
+        text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -621,6 +625,7 @@ final class ProseRowView: RowView {
             self.owner?.rowWillSelect(self)
         }
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
+        text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

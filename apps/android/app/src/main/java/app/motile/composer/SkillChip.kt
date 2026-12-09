@@ -43,7 +43,8 @@ import kotlin.math.roundToInt
  * A skill a message starts, drawn as a chip in the composer: the skill's symbol and its name in the
  * skill colour, on its wash. In the text it stays its `$name`; only what is shown is the chip. The
  * side chat command a message starts with is one in the working colour, with the side chat's symbol,
- * and a thread it links to one in the working colour too, with its project's icon and its title.
+ * and a thread it links to one in the working colour too, with its project's icon and its title. A
+ * file a reply points at is one like a thread's, with the file symbol.
  */
 object SkillChip {
     val symbol = Symbol.Box
@@ -71,6 +72,7 @@ object SkillChip {
         ChipKind.Skill -> symbol
         ChipKind.Command -> Symbol.MessageSquareText
         ChipKind.Thread -> Symbol.MessageSquare
+        ChipKind.File -> Symbol.FileText
     }
 
     private fun Palette.chipColor(kind: ChipKind) = if (kind == ChipKind.Skill) skill else process
@@ -111,11 +113,11 @@ object SkillChip {
     /**
      * Draws the chip's box behind what it shows, from `start` to `end` of the shown text, on each line it lies on: from the
      * ascent of the text's font to its descent, as inline code's box is, with its icon in a square [iconInset] from its left,
-     * top and bottom. A thread's, by its id, has its project's icon.
+     * top and bottom. A thread's, by its id as `name`, has its project's icon.
      */
     fun DrawScope.drawBox(
         layout: TextLayoutResult, start: Int, end: Int, scrolled: Float, palette: Palette, dark: Boolean,
-        kind: ChipKind = ChipKind.Skill, thread: String? = null,
+        kind: ChipKind = ChipKind.Skill, name: String? = null,
     ) {
         if (end <= start || end > layout.layoutInput.text.length) return
         val wash = palette.chipColor(kind).at(Opacity.ColorTint, dark)
@@ -141,7 +143,7 @@ object SkillChip {
             )
             if (line == firstLine && start + 1 < end) {
                 val inset = iconInset.dp.toPx()
-                val icon = thread?.let(threadIcon) ?: ThreadIcon(symbol(kind))
+                val icon = name?.takeIf { kind == ChipKind.Thread }?.let(threadIcon) ?: ThreadIcon(symbol(kind))
                 drawIcon(icon, Offset(left + inset, top + inset), bottom - top - inset * 2, palette.chipColor(kind))
             }
         }

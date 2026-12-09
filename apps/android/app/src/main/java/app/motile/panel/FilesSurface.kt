@@ -161,7 +161,11 @@ fun FileSurface(target: PanelTarget, path: String) {
             is Loaded.Ready -> when (val shown = loaded.value) {
                 is FileContent.Text -> {
                     if (shown.truncated) PanelNote("This file is too long to show in full. This is its start.")
-                    if (shown.document.files.firstOrNull()?.lines?.isEmpty() == true) PanelMessage("This file is empty.") else CodeView(shown.document)
+                    if (shown.document.files.firstOrNull()?.lines?.isEmpty() == true) PanelMessage("This file is empty.") else CodeView(
+                        shown.document,
+                        lines = store.rightPanel.fileLines?.takeIf { it.path == path },
+                        onLinesShown = store.rightPanel::shownLines,
+                    )
                 }
                 is FileContent.Image -> PanelImage(shown.picture)
                 is FileContent.Video -> FileVideo(shown.file)
