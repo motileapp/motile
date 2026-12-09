@@ -993,6 +993,10 @@ async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf, takes_over: bool) {
     if takes_over && hand_over(&hub, &program, &mut now).await {
         return;
     }
+    // From here the update restarts the server, as the clients are to show.
+    if let Some(installed) = INSTALLED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_mut() {
+        installed.takes_over = false;
+    }
     if hub.any_running().await {
         hub.set_update(Some(ServerUpdate::Waiting));
     }

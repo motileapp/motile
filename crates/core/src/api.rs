@@ -302,10 +302,10 @@ pub enum Command {
         key: String,
     },
     /// Has the server install the latest release and start it: in place, or, where that would stop
-    /// the agents, `when` they work, once they have finished or at once. `server_update` events say how far the download is, and that the
-    /// server waits for its agents; the answer comes when the server is about to restart. A server
-    /// that can't update itself fails with `install`, the `command` and `spans` that update it on
-    /// its machine, and says so at once once it has.
+    /// the agents, `when` they work, once they have finished or at once. `server_update` events say
+    /// how far the download is, and that the server waits for its agents; the answer comes when the
+    /// server is about to restart. A server that can't update itself fails with `install`, the
+    /// `command` and `spans` that update it on its machine, and says so at once once it has.
     UpdateServer {
         server_id: String,
         #[serde(default)]
