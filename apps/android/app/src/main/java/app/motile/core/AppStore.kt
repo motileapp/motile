@@ -1354,6 +1354,15 @@ class AppStore(private val context: Context) {
             return copies(project.key).takeIf { it.size > 1 } ?: emptyList()
         }
 
+    /** The open draft's project on the next server that has it, after the last the first. */
+    val nextDraftCopy: Project?
+        get() {
+            val copies = draftProjectCopies
+            val index = copies.indexOfFirst { it.id == selectedDraft?.projectID }
+            if (index < 0) return null
+            return copies[(index + 1) % copies.size]
+        }
+
     /** What Ctrl+Shift+N and Ctrl+Alt+N open: the project on the server picked for it, or the next server that has it while an empty draft is open there, so that pressing again goes through the servers. */
     fun projectToOpen(key: String): Project? {
         val copies = copies(key)

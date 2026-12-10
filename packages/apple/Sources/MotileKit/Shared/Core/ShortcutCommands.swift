@@ -127,11 +127,10 @@ extension AppStore {
         case "composer.sendSideChat":
             guard typingIn == .main, startsSideChats, canSend else { return false }
             sendAsSideChat()
-        case "composer.server":
-            let copies = draftProjectCopies
-            guard let index = copies.firstIndex(where: { $0.id == selectedDraft?.projectID }) else { return false }
-            guard !performOnThisSystem(command) else { return true }
-            setNewThreadProject(copies[(index + 1) % copies.count].id)
+        case "composer.server", "composer.cycleServer":
+            guard let next = nextDraftCopy else { return false }
+            guard command == "composer.cycleServer" || !performOnThisSystem(command) else { return true }
+            setNewThreadProject(next.id)
         case "composer.branch":
             guard let project = composerProject, canSwitchBranches(of: project) else { return false }
             showBranches(of: project)

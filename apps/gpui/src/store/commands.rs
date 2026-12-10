@@ -264,13 +264,8 @@ impl Store {
                 }
                 self.send_as_side_chat();
             }
-            "composer.server" => {
-                let copies = self.draft_project_copies();
-                let current = self.selected_draft().and_then(|draft| draft.project_id.as_deref());
-                let Some(index) = copies.iter().position(|copy| Some(copy.id.as_str()) == current) else {
-                    return false;
-                };
-                let next = copies[(index + 1) % copies.len()].id.clone();
+            "composer.server" | "composer.cycleServer" => {
+                let Some(next) = self.next_draft_copy().map(|copy| copy.id.clone()) else { return false };
                 self.set_new_thread_project(Some(next), cx);
             }
             "composer.branch" => {
