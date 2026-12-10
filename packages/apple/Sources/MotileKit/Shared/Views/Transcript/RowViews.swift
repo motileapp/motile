@@ -115,7 +115,7 @@ class RowView: FlippedView {
             return TextMeasure.height(of: text, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .ui(let content):
             return ProgramRowView.height(content, width: width)
-        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .serverNote, .showScreen, .moved, .queued, .gap, .unknown:
+        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .serverNote, .showScreen, .noteEnd, .moved, .queued, .gap, .unknown:
             return estimatedHeight(row, width: width)
         }
     }
@@ -157,6 +157,8 @@ class RowView: FlippedView {
             return ServerNoteRowView.height(label: note.label, width: width)
         case .showScreen:
             return ShowScreenRowView.height
+        case .noteEnd:
+            return NoteEndRowView.height
         case .moved(let moved):
             return NoteLineRowView.height(label: moved.label, width: width)
         case .gap:
@@ -192,6 +194,7 @@ class RowView: FlippedView {
         case .compaction: return CompactionRowView()
         case .serverNote: return ServerNoteRowView()
         case .showScreen: return ShowScreenRowView()
+        case .noteEnd: return NoteEndRowView()
         case .moved: return MovedRowView()
         case .gap: return GapRowView()
         case .queued: return QueuedRowView()
@@ -217,6 +220,7 @@ class RowView: FlippedView {
         case .compaction: return "compaction"
         case .serverNote: return "serverNote"
         case .showScreen: return "showScreen"
+        case .noteEnd: return "noteEnd"
         case .moved: return "moved"
         case .gap: return "gap"
         case .queued: return "queued"
@@ -2247,6 +2251,13 @@ final class ShowScreenRowView: RowView {
         button.frame = CGRect(x: 0, y: 4, width: button.width, height: RowButton.metrics.height)
         return Self.height
     }
+}
+
+/// The room under an open note, between what the agent read and what follows.
+final class NoteEndRowView: RowView {
+    static let height = scaled(12)
+
+    override func layout(width: CGFloat) -> CGFloat { Self.height }
 }
 
 /// Where the thread went on on another server, or came from, which opens the thread there.

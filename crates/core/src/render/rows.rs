@@ -267,6 +267,8 @@ pub enum RowKind {
     },
     /// The button at the top of an open note of the server's screen, which shows the screen.
     ShowScreen,
+    /// The room under an open note, which keeps what the agent read apart from what follows.
+    NoteEnd,
     /// An agent the thread's agent started, or what it was told of one, which opens from the row.
     Agent {
         #[serde(flatten)]
@@ -1957,9 +1959,17 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
             after: None,
         }));
     }
-    if open {
-        shown.extend(rows[1..].iter().map(Cow::Borrowed));
+    if !open {
+        return;
     }
+    shown.extend(rows[1..].iter().map(Cow::Borrowed));
+    shown.push(Cow::Owned(Row {
+        id: format!("{}/end", rows[0].item),
+        item: rows[0].item.clone(),
+        nested: true,
+        kind: RowKind::NoteEnd,
+        after: None,
+    }));
 }
 
 fn compaction_label(before: Option<u64>, after: Option<u64>) -> String {
@@ -2518,6 +2528,7 @@ mod tests {
             matches!(under[0].kind, RowKind::ShowScreen),
             "the open note starts with the button that shows the screen"
         );
+        assert!(matches!(under.last().map(|row| &row.kind), Some(RowKind::NoteEnd)), "the open note ends with room under it");
         let read: Vec<String> = transcript
             .rows()
             .iter()
