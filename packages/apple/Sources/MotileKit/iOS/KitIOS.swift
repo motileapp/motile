@@ -552,8 +552,8 @@ final class RowTextView: UITextView, UITextViewDelegate {
     private var system: TextSystem!
     private let press = UILongPressGestureRecognizer()
     private let pressAlongside = Alongside()
-    /// Where the finger came down on a link, in the window, and when; nil once it moved away.
-    private var pressedAt: (point: CGPoint, time: TimeInterval)?
+    /// Where the finger came down, in the window, and when; nil once it moved away or lifted.
+    private var touchedAt: (point: CGPoint, time: TimeInterval)?
     /// When a link last opened as the finger lifted, which UIKit's own action for the tap leaves be.
     private var linkOpenedAt: TimeInterval = 0
     /// A press held this long is for the link's menu, not a tap.
@@ -644,6 +644,23 @@ final class RowTextView: UITextView, UITextViewDelegate {
         }
     }
 
+    /// A hold on a file's or a thread's chip opens it from the menu as a tap does; the system's
+    /// Open would hand its address to another app.
+    func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
+        guard case .link(let url) = textItem.content else { return UITextItem.MenuConfiguration(menu: defaultMenu) }
+        let file = FileLink(url: url)
+        guard file != nil || ThreadLink(url: url) != nil else { return UITextItem.MenuConfiguration(menu: defaultMenu) }
+        let open = UIAction(title: "Open", image: .symbol(.arrowUpRight, size: .lg)) { [weak self] _ in self?.open(url) }
+        let copy = UIAction(title: "Copy", image: .symbol(.copy, size: .lg)) { _ in Platform.copy(file?.path ?? url.absoluteString) }
+        return UITextItem.MenuConfiguration(menu: UIMenu(title: file?.summary ?? "", children: [open, copy]))
+    }
+
+    /// The menu leaves its link selected out of sight, which the drawer would take for a selection
+    /// being dragged and keep its swipes from.
+    func textView(_ textView: UITextView, textItemMenuWillEndFor textItem: UITextItem, animator: any UIContextMenuInteractionAnimating) {
+        animator.addCompletion { [weak self] in self?.clearSelection() }
+    }
+
     /// Opens the link or the chip under the lifted finger at once. UIKit holds a tap on a link in
     /// selectable text until no double tap can follow, a third of a second.
     private func openLink(at point: CGPoint) {
@@ -664,7 +681,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
         }
     }
 
-    /// Underlines a link while the finger is down on it or the pointer rests on it.
+    /// Opens a link as the finger lifts, and underlines one the pointer rests on.
     private func underlinesLinks() {
         press.addTarget(self, action: #selector(pressed(_:)))
         press.minimumPressDuration = 0
@@ -680,25 +697,47 @@ final class RowTextView: UITextView, UITextViewDelegate {
         return link(at: point) != nil || chip(at: point) != nil
     }
 
-    /// A finger that moves, as one that scrolls does, lets go of the link.
+    /// Opens the link under the finger as it lifts. The press only begins once the text view's own
+    /// gestures let go of the touch, so it isn't what lights the link.
     @objc private func pressed(_ press: UILongPressGestureRecognizer) {
-        let point = press.location(in: nil)
-        switch press.state {
-        case .began:
-            pressedAt = (point, CACurrentMediaTime())
-            light(at: press.location(in: self))
-        case .changed:
-            guard let pressedAt, hypot(point.x - pressedAt.point.x, point.y - pressedAt.point.y) > 10 else { return }
-            self.pressedAt = nil
-            light(at: nil)
-        case .ended:
-            if let pressedAt, CACurrentMediaTime() - pressedAt.time < Self.longestTap { openLink(at: press.location(in: self)) }
-            pressedAt = nil
-            light(at: nil)
-        default:
-            pressedAt = nil
-            light(at: nil)
-        }
+        guard press.state == .ended else { return }
+        defer { letGo() }
+        guard let touchedAt, CACurrentMediaTime() - touchedAt.time < Self.longestTap else { return }
+        openLink(at: press.location(in: self))
+    }
+
+    /// A finger lights the link or the chip it lands on at once, as the pointer does.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        guard let touch = touches.first else { return }
+        touchedAt = (touch.location(in: nil), CACurrentMediaTime())
+        light(at: touch.location(in: self))
+    }
+
+    /// A finger that moves, as one that scrolls does, lets go of the link.
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesMoved(touches, with: event)
+        guard let point = touches.first?.location(in: nil), let start = touchedAt?.point,
+            hypot(point.x - start.x, point.y - start.y) > 10
+        else { return }
+        letGo()
+    }
+
+    /// UIKit holds back the lift while a double tap may follow; the press lets go as it lifts.
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        letGo()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        letGo()
+    }
+
+    private func letGo() {
+        guard touchedAt != nil else { return }
+        touchedAt = nil
+        light(at: nil)
     }
 
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {

@@ -2528,7 +2528,10 @@ mod tests {
             matches!(under[0].kind, RowKind::ShowScreen),
             "the open note starts with the button that shows the screen"
         );
-        assert!(matches!(under.last().map(|row| &row.kind), Some(RowKind::NoteEnd)), "the open note ends with room under it");
+        assert!(
+            matches!(under.last().map(|row| &row.kind), Some(RowKind::NoteEnd)),
+            "the open note ends with room under it"
+        );
         let read: Vec<String> = transcript
             .rows()
             .iter()
