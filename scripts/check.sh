@@ -84,7 +84,9 @@ if touches "$shared|^packages/apple/|^apps/(macos|ios)/"; then
     ran+=(apple)
     step packages/apple/scripts/check-ui.sh
     if [ "$(uname)" = Darwin ]; then
-        step apps/macos/scripts/build-core.sh
+        # Without LTO, as CI builds it, which only the release needs.
+        step cargo build --profile quick -p motile-core --lib
+        export MOTILE_CORE_LIB_DIR="$PWD/target/quick"
         (cd apps/macos && step swift build --target Motile)
         step swift test --package-path packages/apple
     fi

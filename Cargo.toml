@@ -44,6 +44,14 @@ lto = "thin"
 inherits = "release"
 lto = false
 
+# Line numbers in our own backtraces, and no debug info for dependencies: much less to compile,
+# link and write.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # What the tests and the checks paint, encode and highlight, optimized in debug builds too.
 [profile.dev.package]
 tiny-skia.opt-level = 3

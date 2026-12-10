@@ -93,6 +93,14 @@ gpui-pre-wgpu = "=0.3.9"
 strip = true
 lto = "thin"
 
+# Line numbers in our own backtraces, and no debug info for dependencies: much less to compile,
+# link and write.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # What the tests paint, encode and highlight, optimized in debug builds too.
 [profile.dev.package]
 tiny-skia.opt-level = 3
