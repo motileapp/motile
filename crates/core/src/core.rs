@@ -5852,10 +5852,10 @@ impl Core {
                 tokio::spawn(async move {
                     let request = Request::WorkflowRuns { project_id, thread_id, workflow, this_branch, state };
                     let answer = match link.request(&request).await {
-                        Ok(Message::WorkflowRuns { total, branch, workflows, runs }) => {
-                            serde_json::to_value(actions::list(total, branch, &workflows, &runs))
-                                .map_err(|error| error.to_string())
-                        }
+                        Ok(Message::WorkflowRuns { total, branch, workflows, runs }) => serde_json::to_value(
+                            actions::list(total, branch, &workflows, &runs, motile_protocol::now()),
+                        )
+                        .map_err(|error| error.to_string()),
                         Ok(other) => Err(unexpected(&other)),
                         Err(error) => Err(error_text(error)),
                     };
