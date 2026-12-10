@@ -4375,13 +4375,23 @@ impl Hub {
     /// Makes the folder a thread without a project works in: named after the day and its first
     /// words, so that it can be found among the others.
     fn make_no_project_folder(&self, thread_id: &str, text: &str, created_at: f64) -> anyhow::Result<String> {
-        let day = chrono::DateTime::from_timestamp(created_at as i64, 0).unwrap_or_default().format("%Y-%m-%d");
-        let words = folder_name(&text.split_whitespace().take(5).collect::<Vec<_>>().join(" "));
-        let short_id: String = thread_id.chars().take(8).collect();
-        let name = [Some(day.to_string()), words, Some(short_id)].into_iter().flatten().collect::<Vec<_>>().join("-");
-        let folder = self.no_project_folder.join(name);
-        std::fs::create_dir_all(&folder).with_context(|| format!("{} can't be made.", folder.display()))?;
+        let root = &self.no_project_folder;
+        let folder = claim_no_project_folder(root, thread_id, text, created_at)
+            .with_context(|| format!("A folder in {} can't be made.", root.display()))?;
         Ok(folder.to_string_lossy().into_owned())
+    }
+
+    /// Makes the folder of a thread without a project again when it was deleted, so that its next
+    /// turn starts in it, empty.
+    fn make_missing_no_project_folder(&self, cwd: &str) {
+        let folder = Path::new(cwd);
+        if folder.parent() != Some(self.no_project_folder.as_path()) || folder.is_dir() {
+            return;
+        }
+        tracing::warn!(folder = cwd, "a thread's folder without a project was gone; making it again");
+        if let Err(error) = std::fs::create_dir_all(folder) {
+            tracing::warn!(folder = cwd, "couldn't make a thread's folder again: {error}");
+        }
     }
 
     async fn project_path(&self, project_id: &str) -> anyhow::Result<String> {
@@ -4769,6 +4779,7 @@ impl Hub {
         live.tally.get_or_insert_with(|| Tally::new(TurnStarter::Server, None, now()));
         if !Path::new(&live.stored.thread.cwd).is_dir() {
             live.let_go();
+            self.make_missing_no_project_folder(&live.stored.thread.cwd);
         }
         let thread = &live.stored.thread;
         let preparation = match &live.stored.worktree {
@@ -6963,10 +6974,34 @@ fn tail(text: &str, max_chars: usize) -> &str {
     text.char_indices().nth(skip).map_or("", |(index, _)| &text[index..])
 }
 
-/// The folder a project named `name` gets: its letters and digits in lowercase, with dashes
-/// for everything between them.
+/// Claims a folder of its own in `root` for a thread without a project: `<day>-<first words>-<the
+/// id's start>`, with the whole id when another thread has that, and a random ending after it
+/// when even that is taken. Made with `create_dir`, so that no two threads ever share one.
+fn claim_no_project_folder(root: &Path, thread_id: &str, text: &str, created_at: f64) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(root)?;
+    let day = chrono::DateTime::from_timestamp(created_at as i64, 0).unwrap_or_default().format("%Y-%m-%d");
+    let words = folder_name(&text.split_whitespace().take(5).collect::<Vec<_>>().join(" "));
+    let stem = [Some(day.to_string()), words].into_iter().flatten().collect::<Vec<_>>().join("-");
+    let short_id: String = thread_id.chars().take(8).collect();
+    let random = || format!("{thread_id}-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let endings = [short_id, thread_id.to_string()].into_iter().chain(std::iter::repeat_with(random).take(8));
+    for ending in endings {
+        let folder = root.join(format!("{stem}-{ending}"));
+        match std::fs::create_dir(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "every name for the folder is taken"))
+}
+
+/// The folder a project named `name` gets: its letters and digits in lowercase, with Latin
+/// accents taken off, and dashes for everything between them.
 fn folder_name(name: &str) -> Option<String> {
-    let words = name.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
+    use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+    let plain: String = name.nfkd().filter(|c| !is_combining_mark(*c)).collect();
+    let words = plain.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
     let folder: String = words.collect::<Vec<_>>().join("-").to_lowercase().chars().take(64).collect();
     let folder = folder.trim_end_matches('-');
     (!folder.is_empty()).then(|| folder.to_string())
@@ -7276,6 +7311,25 @@ mod tests {
         assert_eq!(folder_name("  api_v2 / web ").as_deref(), Some("api-v2-web"));
         assert_eq!(folder_name("../.."), None);
         assert_eq!(folder_name(&"a".repeat(80)).map(|folder| folder.len()), Some(64));
+        assert_eq!(folder_name("Café crème à Zürich").as_deref(), Some("cafe-creme-a-zurich"));
+    }
+
+    #[test]
+    fn threads_without_a_project_never_share_a_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let day = 1_796_774_400.0;
+        let (first, second) = ("0d5c3a1e-0000-4000-8000-000000000001", "0d5c3a1e-0000-4000-8000-000000000002");
+        let name = |folder: &Path| folder.file_name().unwrap().to_string_lossy().into_owned();
+        let claim = |id| claim_no_project_folder(root.path(), id, "Fix the café menu bar please", day).unwrap();
+
+        let claimed = claim(first);
+        assert_eq!(name(&claimed), "2026-12-09-fix-the-cafe-menu-bar-0d5c3a1e");
+        let same_start = claim(second);
+        assert_eq!(name(&same_start), format!("2026-12-09-fix-the-cafe-menu-bar-{second}"));
+        let again = claim(second);
+        let random = name(&again).strip_prefix(&format!("2026-12-09-fix-the-cafe-menu-bar-{second}-")).map(str::len);
+        assert_eq!(random, Some(8), "{}", name(&again));
+        assert!([&claimed, &same_start, &again].iter().all(|folder| folder.is_dir()));
     }
 
     #[test]

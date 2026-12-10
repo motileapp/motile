@@ -5216,6 +5216,32 @@ async fn a_thread_without_a_project_works_in_a_folder_of_its_own() {
     assert!(matches!(connection.request(&remove).await.unwrap(), Message::Error { .. }));
 }
 
+#[tokio::test]
+async fn a_thread_without_a_project_whose_folder_was_deleted_goes_on_in_it_made_again() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let no_project = no_project_of(&connection).await;
+    let thread_id = send(&connection, None, new_thread_in(&no_project, AgentAccess::Auto), "Look around").await;
+    finished_transcript(&connection, &thread_id).await;
+    let folder = harness.hub.thread(&thread_id).await.unwrap().cwd;
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let mut transcript = Transcript::default();
+    send(&connection, Some(thread_id.clone()), None, "Look around again").await;
+    while transcript.turn_ends().len() < 2 || transcript.running {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert!(transcript.errors().is_empty(), "{:?}", transcript.errors());
+    assert!(Path::new(&folder).is_dir());
+}
+
+async fn no_project_of(connection: &Connection) -> Project {
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    projects.into_iter().find(|project| project.no_project).expect("every server has No project")
+}
+
 /// Switches the thread to the default account of `agent`.
 async fn switch_to(connection: &Connection, thread_id: &str, agent: Agent) {
     let account = match agent {
