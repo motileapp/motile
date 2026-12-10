@@ -347,9 +347,9 @@ GPUI and wgpu carry patches of ours in `patches/`. `scripts/patch-crates.sh` unp
 - Leave nothing running when your work is done. Before you end, stop what you started: the dev apps
   (`scripts/dev-app.sh --stop`), simulators and emulators, dev servers (`pnpm dev`, `vite`,
   `cargo run`), this tree's Postgres (`docker compose stop postgres`), the Gradle daemons after
-  an Android build (`./gradlew --stop` in `apps/android`), and Colima if you started it and
-  `docker ps -q` lists nothing. A command killed before it ends, as a timed out background command
-  is, skips its cleanup, so check after one with `docker compose ps` and `pgrep -fl "$PWD"`.
+  an Android build (`./gradlew --stop` in `apps/android`), and OrbStack (`orb stop`) if you started
+  it and `docker ps -q` lists nothing. A command killed before it ends, as a timed out background
+  command is, skips its cleanup, so check after one with `docker compose ps` and `pgrep -fl "$PWD"`.
 - Before every push, run `scripts/check.sh` and push only once it passes. It runs what CI runs on
   what the branch changed, however small the change. Never decide a test can't be affected: the
   GPUI app and the Android app have tests of their own that `cargo test --workspace` doesn't reach.
@@ -367,6 +367,7 @@ or later, the iOS app also `rustup target add aarch64-apple-ios aarch64-apple-io
 Android app needs a JDK 21, the Android SDK with platform 37, the NDK, an emulator image,
 `cargo install cargo-ndk` and `rustup target add aarch64-linux-android x86_64-linux-android`.
 
+    orb start                                   # OrbStack on a Mac, which `docker` doesn't start
     docker compose up -d                        # Postgres on localhost:5435
     cargo run -p motile-auth                    # with the variables from .env.example exported
     pnpm install
@@ -386,6 +387,7 @@ which it starts. With `cargo-nextest` installed it runs the tests with it, every
 Each worktree has a compose Postgres of its own. `scripts/check.sh` starts this tree's on a free port
 and stops it again, so several trees' checks run at once; sharing one would not do, as a test's
 database is named after the test. `docker compose up -d` puts it on 5435, for the auth server by hand.
+On a Mac, Docker is OrbStack, and a `docker` command doesn't start it: run `orb start` before either.
 
     scripts/check.sh                 # before every push
     scripts/compare-frames.sh        # after changing how a client lays out a program
