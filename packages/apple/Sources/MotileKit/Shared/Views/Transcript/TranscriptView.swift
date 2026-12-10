@@ -560,6 +560,9 @@ final class TranscriptView: FlippedView, RowOwner {
         loadingStart = false
         trimming = false
         heldAnchor = nil
+        spliced = nil
+        toggled = nil
+        fresh.removeAll()
         stopGlide()
         pin()
         if let place, new.contains(where: { $0.id == place.rowID }) {
@@ -586,7 +589,8 @@ final class TranscriptView: FlippedView, RowOwner {
         let range = start..<(start + remove)
         // The server has the message now: its row takes the place of the copy shown while it
         // travelled, and as a first guess its height.
-        let sentHeight = hasPending && new.contains(where: \.isSentMessage) ? heights.last : nil
+        let inFront = start == 0 && remove == 0 && coreCount > 0
+        let sentHeight = hasPending && !inFront && new.contains(where: \.isSentMessage) ? heights.last : nil
         if sentHeight != nil { removePending() }
 
         // A row that is replaced by one with the same id keeps its view and, as a first guess,
@@ -634,13 +638,16 @@ final class TranscriptView: FlippedView, RowOwner {
             pinned = wasPinned && contentHeight - (scroller.offsetY + viewportHeight) < Self.pinDistance
             updateJumpButton()
             showSpliced(anchor: anchor, start: start)
-        } else if spliced == nil {
+        } else if let waiting = spliced {
+            spliced = (waiting.anchor, min(waiting.start, start))
+        } else {
             // Many splices come at once while a thread streams: the rows are laid out once after them.
             spliced = (anchor, start)
             DispatchQueue.main.async { [weak self] in
                 guard let self, let (anchor, start) = self.spliced else { return }
                 self.spliced = nil
-                self.updateVisible(anchor: anchor)
+                // Rows put in front of the ones shown don't move the viewport, so there is nothing to glide to.
+                self.updateVisible(anchor: anchor, glides: start > 0)
                 self.showSpliced(anchor: anchor, start: start)
             }
         }
@@ -654,18 +661,21 @@ final class TranscriptView: FlippedView, RowOwner {
         fresh.removeAll()
         if start == 0, anchor != nil, scroller.offsetY < -0.5 { heldAnchor = anchor }
         trimEarlierIfFar()
+        loadEarlierIfNear()
     }
 
     func setEarlier(_ earlier: Bool) {
         let shown = topLineage
         hasEarlier = earlier
+        // Rows waiting to be laid out leave the viewport where it was; it is looked at once they are.
+        guard spliced == nil else { return }
         if topLineage != shown { updateVisible() }
         updateJumpButton()
         loadEarlierIfNear()
     }
 
     private func loadEarlierIfNear() {
-        guard hasEarlier, !loadingEarlier, !rows.isEmpty, bounds.width > 0 else { return }
+        guard hasEarlier, !loadingEarlier, spliced == nil, !rows.isEmpty, bounds.width > 0 else { return }
         let y = scroller.offsetY
         // Rows that come in front while the view bounces at the top can't be scrolled past.
         guard y > -0.5, y < earlierDistance else { return }

@@ -251,6 +251,8 @@ pub struct Transcript {
     pub list: ListState,
     /// The viewport glides after a reply that streams, which follows the end as the list does.
     pub gliding: bool,
+    /// How many times the rows were replaced, which stops a glide that followed the ones before.
+    pub resets: u64,
     /// What the list shows, in order.
     pub items: Rc<Vec<Item>>,
     keys: Vec<Key>,
@@ -287,6 +289,7 @@ impl Transcript {
             opened_activity: Activity::default(),
             list,
             gliding: false,
+            resets: 0,
             items: Rc::default(),
             keys: Vec::new(),
             end_of_running_turn: None,
@@ -559,9 +562,15 @@ impl Transcript {
         earlier: bool,
         at: Option<ScrollAt>,
     ) {
+        // A thread opens with a reset: what comes before it was sent while it was last open.
+        if self.keeps_rows && !reset {
+            return;
+        }
         self.earlier = earlier;
-        // The server has the message now, so the copy shown while it travelled goes.
-        let sent = self.pending.is_some() && rows.iter().any(|row| row.is_sent_message());
+        // The server has the message now, so the copy shown while it travelled goes. Rows put in
+        // front are earlier turns.
+        let in_front = !reset && start == 0 && remove == 0 && !self.rows.is_empty();
+        let sent = self.pending.is_some() && !in_front && rows.iter().any(|row| row.is_sent_message());
         if sent {
             self.pending = None;
         }
@@ -571,6 +580,7 @@ impl Transcript {
                 self.activity = std::mem::take(&mut self.opened_activity);
             }
             self.rows = Rc::new(rows);
+            self.resets += 1;
             self.end_of_running_turn = None;
             self.fresh.clear();
             self.grown.clear();

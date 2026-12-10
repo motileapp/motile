@@ -344,6 +344,21 @@ impl Programs {
         outs
     }
 
+    /// Starts the programs that the patches among the rows start from, in the rows' order, before
+    /// the rows are dressed in another order.
+    pub fn host_bases(&mut self, rows: &[Row], saved: &dyn Fn(&str, u32) -> Option<Value>) -> Vec<Out> {
+        let programs = rows.iter().filter_map(|row| match &row.kind {
+            RowKind::Ui { ui } => Some((row.id.as_str(), ui)),
+            _ => None,
+        });
+        let bases: HashSet<&str> = programs.clone().filter_map(|(_, ui)| ui.base.as_deref()).collect();
+        let mut outs = Vec::new();
+        for (row_id, ui) in programs.filter(|(row_id, _)| bases.contains(row_id)) {
+            self.host(row_id, ui, saved, &mut outs);
+        }
+        outs
+    }
+
     fn host(&mut self, row_id: &str, ui: &UiRow, saved: &dyn Fn(&str, u32) -> Option<Value>, outs: &mut Vec<Out>) {
         if !self.programs.contains_key(row_id) {
             let Some((item_id, block)) = row_id.rsplit_once('/') else { return };

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// Where a transcript was left: the row at the top of its viewport, and how far the viewport's
 /// top is below the row's.
@@ -17,6 +18,19 @@ struct TranscriptPlace: Equatable {
     }
 
     var json: [String: Any] { ["row_id": rowID, "delta": Double(delta)] }
+}
+
+/// The threads whose rows a transcript shows, which the events of the others aren't decoded for.
+enum ShownThreads {
+    private static let shown = OSAllocatedUnfairLock<[ObjectIdentifier: String]>(initialState: [:])
+
+    static func set(_ threadID: String?, by transcript: AnyObject) {
+        shown.withLock { $0[ObjectIdentifier(transcript)] = threadID }
+    }
+
+    static func contains(_ threadID: String) -> Bool {
+        shown.withLock { $0.values.contains(threadID) }
+    }
 }
 
 /// The rows of the open thread, kept in step with the core, and passed on to the view that draws
@@ -45,7 +59,9 @@ final class TranscriptModel {
         let reveal: (String, NSRange?) -> Void
     }
 
-    private(set) var threadID: String?
+    private(set) var threadID: String? {
+        didSet { ShownThreads.set(threadID, by: self) }
+    }
     private(set) var rows: [RowModel] = []
     /// Where the rows are shown when a view next shows them.
     private var place: TranscriptPlace?
@@ -64,6 +80,8 @@ final class TranscriptModel {
     private(set) var found: [String: FoundMarks] = [:]
     /// The row to scroll to once a view shows the rows.
     private var revealing: (String, NSRange?)?
+
+    deinit { ShownThreads.set(nil, by: self) }
 
     var isEmpty: Bool { rows.isEmpty && pending == nil }
     var hasPending: Bool { pending != nil }
@@ -144,11 +162,15 @@ final class TranscriptModel {
     }
 
     func apply(reset: Bool, start: Int, remove: Int, rows new: [RowModel], earlier: Bool, at: TranscriptPlace? = nil) {
+        // A thread opens with a reset: what comes before it was sent while it was last open.
+        guard reset || !keepsRows else { return }
         hasEarlier = earlier
         defer { hooks?.earlier(earlier) }
         // The server has the message now, so the copy shown while it travelled goes. The view lets
-        // go of its own with these rows, so that the message doesn't move.
-        let sent = pending != nil && new.contains(where: \.isSentMessage)
+        // go of its own with these rows, so that the message doesn't move. Rows put in front are
+        // earlier turns.
+        let inFront = !reset && start == 0 && remove == 0 && !rows.isEmpty
+        let sent = pending != nil && !inFront && new.contains(where: \.isSentMessage)
         if reset {
             if sent { pending = nil }
             rows = new

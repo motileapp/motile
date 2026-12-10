@@ -77,6 +77,8 @@ pub struct TranscriptView {
     measures_after_layout: bool,
     /// Moves the viewport to the end with every frame while a reply streams.
     glide: Option<Task<()>>,
+    /// The model's resets the glide knows of.
+    resets: u64,
     /// Where the user's last scroll left the viewport's top, and when it last moved it.
     scrolled: (f32, Option<Instant>),
     /// The match of finding in the thread being scrolled to.
@@ -88,6 +90,11 @@ pub struct TranscriptView {
 impl TranscriptView {
     pub fn new(store: Entity<Store>, model: Entity<Transcript>, agent: bool, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![cx.observe(&model, |this, model, cx| {
+            let resets = model.read(cx).resets;
+            if this.resets != resets {
+                this.resets = resets;
+                this.set_glide(None, cx);
+            }
             if model.read(cx).rows.is_empty() {
                 this.expanded.clear();
                 this.fetched.clear();
@@ -137,6 +144,7 @@ impl TranscriptView {
             find_cover: 0.,
             measures_after_layout: false,
             glide: None,
+            resets: 0,
             scrolled: (0., None),
             revealing: None,
             _ticks: ticks,
