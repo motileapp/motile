@@ -143,16 +143,6 @@ impl Hub {
         Ok(Thread { project_id: project.id, cwd: project.path, ..own })
     }
 
-    /// Why the thread can't use this server's links, when it can't: it came over a link.
-    async fn linked_in(&self, thread_id: &str) -> Option<&'static str> {
-        let slot = self.slot(thread_id)?;
-        if slot.parent.as_ref().is_some_and(|parent| parent.server.is_some()) || slot.started_on.is_some() {
-            return Some("An agent of another server started your thread, so it can't use this server's links.");
-        }
-        let moved = self.thread(thread_id).await?.moved_from.is_some();
-        moved.then_some("Your thread moved here from another server, so it can't use this server's links.")
-    }
-
     /// The key of the server `named`, by its name or key, when it is another one.
     pub async fn other_server(&self, named: Option<&str>) -> anyhow::Result<Option<String>> {
         let Some(named) = named.map(str::trim).filter(|named| !named.is_empty()) else { return Ok(None) };
@@ -279,9 +269,6 @@ impl Hub {
         arguments: Value,
     ) -> anyhow::Result<Value> {
         let links = self.links().context(NO_LINKS)?;
-        if let Some(reason) = self.linked_in(caller).await {
-            bail!(reason);
-        }
         let own = self.thread(caller).await.context("Your thread is no longer on your server.")?;
         let name = self.server_name(&links, server).await;
         if !links.access.links_to(links.me(), server).await {
@@ -421,7 +408,7 @@ impl Hub {
     }
 
     /// The account's servers, whether this one links to each, answers and has agents there.
-    pub async fn list_servers(&self, caller: &str) -> anyhow::Result<Value> {
+    pub async fn list_servers(&self) -> anyhow::Result<Value> {
         let links = self.links().context(NO_LINKS)?;
         let me = links.me().to_string();
         let mut servers: Vec<_> = links.access.account_servers().await.into_iter().collect();
@@ -447,16 +434,12 @@ impl Hub {
                        "sometimes_off": server.sometimes_off, "agents": working.get(key).copied().unwrap_or(0)})
             })
             .collect();
-        let note = self.linked_in(caller).await.unwrap_or(HOW_TO_USE);
-        Ok(json!({"servers": listed, "note": note}))
+        Ok(json!({"servers": listed, "note": HOW_TO_USE}))
     }
 
     /// Has the thread wait for the user to move it to `server`; allowed, it moves once its turn ends.
     pub async fn ask_to_move(&self, caller: &str, server: &str, reason: Option<String>) -> anyhow::Result<Value> {
         let links = self.links().context(NO_LINKS)?;
-        if let Some(reason) = self.linked_in(caller).await {
-            bail!(reason);
-        }
         let name = self.server_name(&links, server).await;
         let linked = links.access.links_to(links.me(), server).await;
         let ask = MoveAsk { to: server.to_string(), linked, reason: reason.as_deref().map(cut) };

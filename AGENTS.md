@@ -144,7 +144,7 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server.
 - `mcp.rs`: the `motile` MCP server the agents call.
 - `links.rs`: dialing the account's other servers. The account's links, on the auth server, say
-  which may command which; a link goes one way and doesn't chain.
+  which may command which; a link goes one way.
 - `alerts.rs`: which changes of a thread alert the user, sent to the connected clients and pushed
   to the phones, and what its agents do, for the Live Activities.
 - `agents/`: running Claude Code, Codex and Antigravity (`agy acp`) and parsing what they say.

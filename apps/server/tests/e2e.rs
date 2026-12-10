@@ -7441,7 +7441,7 @@ async fn project_of(harness: &Harness, connection: &Connection) -> Project {
 }
 
 #[tokio::test]
-async fn a_thread_started_over_a_link_cant_use_the_links_of_its_server() {
+async fn a_thread_started_over_a_link_uses_the_links_of_its_server() {
     let (studio, workshop, _connection, project) = linked_servers(&[(0, 1), (1, 0)]).await;
     let start = tool_call(
         remote_caller(AgentAccess::Full, project.origin.clone()),
@@ -7453,10 +7453,8 @@ async fn a_thread_started_over_a_link_cant_use_the_links_of_its_server() {
     };
     let child = result["id"].as_str().unwrap();
 
-    let refused = workshop.hub.forward_tool(child, &studio.key(), "list_projects", json!({})).await.unwrap_err();
-    assert!(refused.to_string().contains("can't use this server's links"), "{refused:#}");
-    let listed = workshop.hub.list_servers(child).await.unwrap();
-    assert!(listed["note"].as_str().unwrap().contains("can't use this server's links"));
+    let listed = workshop.hub.forward_tool(child, &studio.key(), "list_projects", json!({})).await.unwrap();
+    assert!(listed["projects"].as_array().unwrap().iter().any(|project| project["name"] == "project"), "{listed}");
 }
 
 #[tokio::test]

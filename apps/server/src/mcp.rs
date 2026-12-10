@@ -251,8 +251,8 @@ impl Tools {
     /// `server` on the other tools, whether it answers, whether it is only on some of the time, and
     /// how many of your server's agents work there now.
     #[tool(name = "list_servers", annotations(title = "List servers", read_only_hint = true))]
-    async fn list_servers(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
-        let listed = async { self.hub()?.list_servers(&caller(&parts)?).await };
+    async fn list_servers(&self) -> CallToolResult {
+        let listed = async { self.hub()?.list_servers().await };
         answered(listed.await)
     }
 
