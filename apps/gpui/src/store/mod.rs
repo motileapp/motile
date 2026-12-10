@@ -875,6 +875,9 @@ impl Store {
                 if self.right_panel.turns != turns {
                     self.right_panel.turns = turns;
                 }
+                if !self.outbox.is_empty() {
+                    self.show_outbox_message(cx);
+                }
             }
             Prepared::AgentRows { thread_id, agent_id, reset, start, remove, rows, at } => {
                 if self.transcript.read(cx).thread_id.as_deref() != Some(&thread_id)

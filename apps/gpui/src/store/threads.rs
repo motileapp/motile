@@ -519,7 +519,7 @@ impl Store {
 
     /// Shows the open thread's message that is still in the outbox, as after a restart, unless
     /// the transcript shows it already.
-    fn show_outbox_message(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn show_outbox_message(&mut self, cx: &mut Context<Self>) {
         let Selection::Thread(thread_id) = &self.selection else { return };
         let outgoing =
             self.outbox.iter().rev().find(|message| &message.thread_id == thread_id && message.new_thread.is_none());
