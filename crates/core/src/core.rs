@@ -43,7 +43,7 @@ use crate::away::{Away, STALE_AFTER};
 use crate::backup::{self, BACKUP_PROTOCOL};
 use crate::browse;
 use crate::cache::{self, Cache, Held, Page};
-use crate::connection::{NOT_CONNECTED, ServerAddr, bind, leave_relays, offline};
+use crate::connection::{MAX_FILE_BYTES, NOT_CONNECTED, ServerAddr, bind, leave_relays, offline};
 use crate::engaged::{self, Engagement};
 use crate::find::{self, Find};
 use crate::follow::{self, Followed};
@@ -59,6 +59,7 @@ use crate::media::{self, MediaCache};
 use crate::outbox::{Outbox, Outgoing};
 use crate::preferences;
 use crate::pull_request;
+use crate::read_ahead::{self, ReadAhead};
 use crate::releases;
 use crate::render::agents::{self, AgentView, ThreadState};
 use crate::render::diff;
@@ -439,6 +440,8 @@ struct OpenThread {
     saved_at: Instant,
     /// The programs its rows show, running.
     programs: Programs,
+    /// The rows the client shows now.
+    in_view: HashSet<String>,
     /// The timers of its programs, which stop with it.
     ui_timers: UiTimers,
     /// When the client left it. It stays open and current until it is one too many, but the client
@@ -631,6 +634,7 @@ struct Core {
     /// The servers being deleted completely, until they leave the account's.
     deleting_servers: HashSet<String>,
     media: Arc<MediaCache>,
+    read_ahead: Arc<std::sync::Mutex<ReadAhead>>,
     /// How many bytes the fetched images and videos may take.
     media_limit: u64,
     /// The commands waiting for each image, video or file that is being fetched, and what stops it.
@@ -810,6 +814,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         links_given: None,
         links_changes: 0,
         media,
+        read_ahead: Arc::default(),
         media_limit: config.media_limit.unwrap_or(media::LIMIT),
         media_waiting: HashMap::new(),
         photos: HashMap::new(),
@@ -2731,7 +2736,7 @@ impl Core {
             let fetched = async {
                 std::fs::create_dir_all(&folder)?;
                 let request = Request::ReadFile { project_id, thread_id: None, path, blob: None };
-                let (kind, ..) = link.file(&request, &unfinished).await?;
+                let (kind, ..) = link.file(&request, &unfinished, MAX_FILE_BYTES).await?;
                 anyhow::ensure!(kind == FileKind::Image, "That image is too big to show.");
                 std::fs::rename(&unfinished, &kept)?;
                 Ok(())
@@ -4051,6 +4056,9 @@ impl Core {
             return;
         }
         self.dress(thread_id, &mut splice.rows);
+        if self.open.get(thread_id).is_some_and(|open| splice.rows.iter().any(|row| open.in_view.contains(&row.id))) {
+            self.read_ahead(thread_id);
+        }
         let finds = self.open.get_mut(thread_id).is_some_and(|open| {
             let Some(find) = open.find.as_mut() else { return false };
             for row in &splice.rows {
@@ -4077,6 +4085,53 @@ impl Core {
         }
         if gallery_grew {
             self.emit_gallery(thread_id, false);
+        }
+    }
+
+    /// Reads the text files the replies on screen name, so that their chips open them at once.
+    fn read_ahead(&self, thread_id: &str) {
+        let Some(open) = self.open.get(thread_id) else { return };
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == open.server_id) else {
+            return;
+        };
+        let (Some(thread), Some(link)) = (server.threads.get(thread_id), server.link.clone()) else { return };
+        let mut keys: Vec<read_ahead::Key> = Vec::new();
+        let shown = open.transcript.rows().iter().rev().filter(|row| open.in_view.contains(&row.id));
+        let named = shown.filter_map(|row| open.transcript.item(&row.item)).flat_map(|item| &item.files);
+        for file in named.filter(|file| FileKind::shown(&file.path).is_none()) {
+            if keys.len() == read_ahead::MAX_FILES || keys.iter().any(|key| key.path == file.path) {
+                continue;
+            }
+            keys.push(read_ahead::Key {
+                server_id: open.server_id.clone(),
+                project_id: thread.project_id.clone(),
+                thread_id: Some(thread_id.to_string()),
+                path: file.path.clone(),
+            });
+        }
+        let asked = Instant::now();
+        let Ok(mut read_ahead) = self.read_ahead.lock() else { return };
+        for key in read_ahead.want(thread_id, keys, |thread| self.open.contains_key(thread), asked) {
+            let (link, kept) = (link.clone(), self.read_ahead.clone());
+            let shown = shown_file(&self.config.data_dir.join(SHOWN_FILES), &key.server_id, &key.path, None);
+            tokio::spawn(async move {
+                let request = Request::ReadFile {
+                    project_id: key.project_id.clone(),
+                    thread_id: key.thread_id.clone(),
+                    path: key.path.clone(),
+                    blob: None,
+                };
+                let read = match link.file(&request, &shown, read_ahead::MAX_BYTES).await {
+                    Ok((FileKind::Text, size, bytes)) => {
+                        let path = key.path.clone();
+                        tokio::task::spawn_blocking(move || read_text(&path, size, &bytes)).await.ok()
+                    }
+                    _ => None,
+                };
+                if let Ok(mut kept) = kept.lock() {
+                    kept.keep(&key, read, asked);
+                }
+            });
         }
     }
 
@@ -6201,7 +6256,21 @@ impl Core {
                 let prompt = pull_request::line_prompt(number, &url, &head, &path, line, &code, &note);
                 self.reply(id, Ok(json!({ "prompt": prompt })));
             }
-            Command::File { server_id, project_id, thread_id, path, blob } => {
+            Command::File { server_id, project_id, thread_id, path, cached: true, .. } => {
+                let key = read_ahead::Key { server_id, project_id, thread_id, path };
+                let kept = self.read_ahead.lock().ok().and_then(|kept| kept.get(&key).cloned());
+                let answer = kept.map(|read| {
+                    json!({
+                        "kind": FileKind::Text,
+                        "size": read.size,
+                        "lines": read.lines,
+                        "truncated": read.truncated,
+                        "spans": read.spans,
+                    })
+                });
+                self.reply(id, answer.ok_or_else(|| "The file wasn't read ahead.".to_string()));
+            }
+            Command::File { server_id, project_id, thread_id, path, blob, cached: false } => {
                 let shown = shown_file(&self.config.data_dir.join(SHOWN_FILES), &server_id, &path, blob.as_deref());
                 // A blob is the same file whenever it is asked for.
                 if let Some(kind) = blob.as_ref().and_then(|_| FileKind::shown(&path))
@@ -6219,7 +6288,7 @@ impl Core {
                     let unfinished = shown.with_added_extension(format!("{id}.part"));
                     let read = async {
                         std::fs::create_dir_all(shown.parent().context("Files are kept in a folder.")?)?;
-                        link.file(&request, &unfinished).await
+                        link.file(&request, &unfinished, MAX_FILE_BYTES).await
                     };
                     let (kind, size, bytes) = match read.await {
                         Ok(file) => file,
@@ -6410,6 +6479,13 @@ impl Core {
             Command::KeybindingsFile => {
                 let path = self.keybindings.file().map(|path| json!({ "path": path }));
                 self.reply(id, path);
+            }
+            Command::InView { thread_id, row_ids } => {
+                if let Some(open) = self.open.get_mut(&thread_id) {
+                    open.in_view = row_ids.into_iter().collect();
+                    self.read_ahead(&thread_id);
+                }
+                self.reply(id, Ok(json!({})));
             }
             Command::Highlight { thread_id, row_ids } => {
                 self.highlight(&thread_id, &row_ids);
@@ -6974,6 +7050,7 @@ impl Core {
             unsaved: HashSet::new(),
             saved_at: Instant::now(),
             programs: Programs::with_photos(self.photos.get(server_id).unwrap_or(&HashMap::new())),
+            in_view: HashSet::new(),
             ui_timers: UiTimers::default(),
             left: None,
             find: None,
@@ -7100,6 +7177,14 @@ fn activity_changed(
 /// Writes an image among a server's files where the client can read it, and answers with where
 /// that is. The same file is written to the same place.
 /// Where this device keeps a file it shows of a server's folder, or of one of its blobs.
+/// A text file as read ahead: its lines and their highlighting.
+fn read_text(path: &str, size: u64, bytes: &[u8]) -> read_ahead::Read {
+    let truncated = (bytes.len() as u64) < size;
+    let lines = diff::lines_of(&String::from_utf8_lossy(bytes), truncated);
+    let spans = diff::highlight_lines(path, &lines);
+    read_ahead::Read { size, lines, truncated, spans }
+}
+
 fn shown_file(folder: &std::path::Path, server_id: &str, path: &str, blob: Option<&str>) -> PathBuf {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();

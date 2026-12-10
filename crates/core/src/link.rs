@@ -975,8 +975,8 @@ impl Link {
         }
     }
 
-    pub async fn file(&self, request: &Request, shown: &Path) -> anyhow::Result<(FileKind, u64, Vec<u8>)> {
-        self.connection().await?.file(request, shown).await
+    pub async fn file(&self, request: &Request, shown: &Path, limit: u64) -> anyhow::Result<(FileKind, u64, Vec<u8>)> {
+        self.connection().await?.file(request, shown, limit).await
     }
 
     /// The transcript of a removed server's thread, from this server's copy of it.

@@ -9,7 +9,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use motile_core::away::Away;
 use motile_core::cache::Cache;
-use motile_core::connection::{Connection, Follow, ServerAddr, bind};
+use motile_core::connection::{Connection, Follow, MAX_FILE_BYTES, ServerAddr, bind};
 use motile_core::link::{Link, LinkEvent, State};
 use motile_core::outbox::{Outbox, Outgoing};
 use motile_core::sync::{self as relay, Origin};
@@ -4649,7 +4649,7 @@ async fn what_a_turn_changed_is_listed_with_the_turn_and_shown_as_a_diff() {
             path: path.into(),
             blob: blob.map(str::to_string),
         };
-        connection.file(&request, &shown).await
+        connection.file(&request, &shown, MAX_FILE_BYTES).await
     };
     let read = async |path: &str| read_blob(path, None).await;
     let (kind, size, bytes) = read("docs/greeting.md").await.unwrap();
@@ -4918,7 +4918,7 @@ async fn a_reply_holds_the_files_it_points_at_where_they_are_and_a_client_reads_
             path: path.into(),
             blob: None,
         };
-        connection.file(&request, &shown).await
+        connection.file(&request, &shown, MAX_FILE_BYTES).await
     };
     let (kind, _, bytes) = read(guide).await.unwrap();
     assert_eq!(kind, FileKind::Text);

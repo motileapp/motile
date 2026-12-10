@@ -19,6 +19,8 @@ import UIKit
 final class TranscriptView: FlippedView, RowOwner {
     /// Rows that came into view with code that isn't highlighted.
     var onNeedHighlight: (([String]) -> Void)?
+    /// The rows in and near the viewport, whenever they change.
+    var onRowsInView: (([String]) -> Void)?
     var onToggleRow: ((String) -> Void)?
     /// A row needs the file of an image or a video; it is called back with it.
     var onNeedMedia: ((String, @escaping (URL?) -> Void) -> Void)?
@@ -789,6 +791,7 @@ final class TranscriptView: FlippedView, RowOwner {
     }
 
     private var pendingHighlight: [String] = []
+    private var rowsInView: Set<String> = []
 
     /// Gives the views of the rows that left the screen back first, so that the rows that came
     /// into it take those instead of new ones.
@@ -967,6 +970,11 @@ final class TranscriptView: FlippedView, RowOwner {
             let ids = pendingHighlight
             pendingHighlight.removeAll()
             onNeedHighlight?(ids)
+        }
+        let inView = Set(views.keys)
+        if inView != rowsInView {
+            rowsInView = inView
+            onRowsInView?(Array(inView))
         }
         if let revealing, viewportHeight > 0, rows.contains(where: { $0.id == revealing.rowID }) {
             self.revealing = nil

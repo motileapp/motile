@@ -552,8 +552,12 @@ final class RowTextView: UITextView, UITextViewDelegate {
     private var system: TextSystem!
     private let press = UILongPressGestureRecognizer()
     private let pressAlongside = Alongside()
-    /// Where the finger came down on a link, in the window.
-    private var pressedAt: CGPoint?
+    /// Where the finger came down on a link, in the window, and when; nil once it moved away.
+    private var pressedAt: (point: CGPoint, time: TimeInterval)?
+    /// When a link last opened as the finger lifted, which UIKit's own action for the tap leaves be.
+    private var linkOpenedAt: TimeInterval = 0
+    /// A press held this long is for the link's menu, not a tap.
+    private static let longestTap: TimeInterval = 0.5
 
     static func make(wraps: Bool = true, trimsLineRoom: Bool = true) -> RowTextView {
         let system = TextSystem(trimsLineRoom: trimsLineRoom)
@@ -631,11 +635,33 @@ final class RowTextView: UITextView, UITextViewDelegate {
         selectedTextRange = nil
     }
 
+    /// A tap has opened the link already; this one still opens it from the keyboard or VoiceOver.
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
         guard case .link(let url) = textItem.content else { return defaultAction }
-        if let file = FileLink(url: url) { return UIAction { [weak self] _ in self?.onFileLink?(file) } }
-        guard let link = ThreadLink(url: url), let onThreadLink else { return defaultAction }
-        return UIAction { _ in onThreadLink(link) }
+        return UIAction { [weak self] _ in
+            guard let self, CACurrentMediaTime() - self.linkOpenedAt > 1 else { return }
+            self.open(url)
+        }
+    }
+
+    /// Opens the link or the chip under the lifted finger at once. UIKit holds a tap on a link in
+    /// selectable text until no double tap can follow, a third of a second.
+    private func openLink(at point: CGPoint) {
+        guard let index = character(at: point), link(at: point) != nil || chip(at: point) != nil,
+            let url = system.storage.attribute(.link, at: index, effectiveRange: nil) as? URL
+        else { return }
+        linkOpenedAt = CACurrentMediaTime()
+        open(url)
+    }
+
+    private func open(_ url: URL) {
+        if let file = FileLink(url: url) {
+            onFileLink?(file)
+        } else if let link = ThreadLink(url: url), let onThreadLink {
+            onThreadLink(link)
+        } else {
+            Platform.open(url)
+        }
     }
 
     /// Underlines a link while the finger is down on it or the pointer rests on it.
@@ -659,10 +685,15 @@ final class RowTextView: UITextView, UITextViewDelegate {
         let point = press.location(in: nil)
         switch press.state {
         case .began:
-            pressedAt = point
+            pressedAt = (point, CACurrentMediaTime())
             light(at: press.location(in: self))
         case .changed:
-            guard let pressedAt, hypot(point.x - pressedAt.x, point.y - pressedAt.y) > 10 else { return }
+            guard let pressedAt, hypot(point.x - pressedAt.point.x, point.y - pressedAt.point.y) > 10 else { return }
+            self.pressedAt = nil
+            light(at: nil)
+        case .ended:
+            if let pressedAt, CACurrentMediaTime() - pressedAt.time < Self.longestTap { openLink(at: press.location(in: self)) }
+            pressedAt = nil
             light(at: nil)
         default:
             pressedAt = nil

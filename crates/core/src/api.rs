@@ -552,7 +552,8 @@ pub enum Command {
     /// The file at `path` in that folder, or with `blob` the image or the video a diff calls so.
     /// Answers with its `kind` and `size`, and for a text with its `lines` and `truncated` when
     /// they are only its start, for an image or a video with the `file` it is in on this device.
-    /// A `code_spans` event follows with a text's highlighting.
+    /// A `code_spans` event follows with a text's highlighting. With `cached`, answers at once
+    /// with the text as it was read ahead for a reply on screen, its `spans` with it, or fails.
     File {
         server_id: String,
         project_id: String,
@@ -561,6 +562,8 @@ pub enum Command {
         path: String,
         #[serde(default)]
         blob: Option<String>,
+        #[serde(default)]
+        cached: bool,
     },
     /// Picks the model and effort a writer of the server runs, each automatic without. A server
     /// without `writers` in its info takes only the text model.
@@ -831,6 +834,12 @@ pub enum Command {
     VoiceHints {
         #[serde(default)]
         project: Option<crate::voice::ProjectRef>,
+    },
+    /// The rows of the thread the client shows now. The text files their replies name are read
+    /// ahead, for `file` with `cached`.
+    InView {
+        thread_id: String,
+        row_ids: Vec<String>,
     },
     /// Asks for the highlighting of the code in rows that came without it.
     Highlight {
