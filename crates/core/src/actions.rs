@@ -39,7 +39,7 @@ pub struct RunRow {
     /// "Release #951: Commit c935c61 pushed by yekta".
     pub byline: String,
     pub at: f64,
-    /// How long it took, or "In progress" while it runs.
+    /// How long it took or has run so far, or "Queued" before it starts.
     pub duration: String,
     pub url: String,
     pub can_cancel: bool,
@@ -142,7 +142,7 @@ pub enum LineKind {
     Debug,
 }
 
-pub fn list(total: u64, branch: Option<String>, workflows: &[ActionsWorkflow], runs: &[WorkflowRun]) -> List {
+pub fn list(total: u64, branch: Option<String>, workflows: &[ActionsWorkflow], runs: &[WorkflowRun], now: f64) -> List {
     List {
         total: format!("{} workflow {}", thousands(total), if total == 1 { "run" } else { "runs" }),
         branch,
@@ -150,11 +150,11 @@ pub fn list(total: u64, branch: Option<String>, workflows: &[ActionsWorkflow], r
             .iter()
             .map(|workflow| WorkflowChoice { id: workflow.id, name: workflow.name.clone() })
             .collect(),
-        rows: runs.iter().map(row).collect(),
+        rows: runs.iter().map(|run| row(run, now)).collect(),
     }
 }
 
-fn row(run: &WorkflowRun) -> RunRow {
+fn row(run: &WorkflowRun, now: f64) -> RunRow {
     RunRow {
         id: run.id,
         number: run.number,
@@ -166,9 +166,10 @@ fn row(run: &WorkflowRun) -> RunRow {
         branch: run.branch.clone(),
         byline: format!("{} #{}: {}", run.workflow, run.number, cause(run)),
         at: run.created_at,
-        duration: match run.state.finished() {
-            true => length(run.updated_at - run.started_at.unwrap_or(run.created_at)),
-            false => label(run.state).to_string(),
+        duration: match (run.state, run.started_at) {
+            (state, started) if state.finished() => length(run.updated_at - started.unwrap_or(run.created_at)),
+            (RunState::Running, Some(started)) => length(now - started),
+            (state, _) => label(state).to_string(),
         },
         url: run.url.clone(),
         can_cancel: !run.state.finished(),
@@ -530,11 +531,14 @@ mod tests {
 
     #[test]
     fn a_row_says_what_started_the_run_and_how_long_it_took() {
-        let row = row(&run(RunState::Success));
+        let row = row(&run(RunState::Success), 0.0);
         assert_eq!(row.byline, "Release #951: Commit c935c61 pushed by yekta");
         assert_eq!((row.duration.as_str(), row.can_rerun, row.can_cancel), ("16m 52s", true, false));
-        let running = super::row(&run(RunState::Running));
-        assert_eq!((running.duration.as_str(), running.can_cancel), ("In progress", true));
+        let started = run(RunState::Running).started_at.unwrap();
+        let running = super::row(&run(RunState::Running), started + 125.0);
+        assert_eq!((running.duration.as_str(), running.can_cancel), ("2m 5s", true));
+        let queued = WorkflowRun { started_at: None, ..run(RunState::Queued) };
+        assert_eq!(super::row(&queued, started + 125.0).duration, "Queued");
     }
 
     #[test]

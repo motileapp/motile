@@ -30,54 +30,75 @@ static STATUS_IN_FLIGHT: LazyLock<InFlight<StatusResult>> = LazyLock::new(InFlig
 static BRANCHES_IN_FLIGHT: LazyLock<InFlight<BranchesResult>> = LazyLock::new(InFlight::default);
 
 struct InFlight<V> {
-    running: std::sync::Mutex<HashMap<String, watch::Receiver<Option<V>>>>,
+    runs: std::sync::Mutex<HashMap<String, Run<V>>>,
+    serial: std::sync::atomic::AtomicU64,
+}
+
+/// The newest run for a key. Until it starts, callers join it.
+struct Run<V> {
+    serial: u64,
+    started: bool,
+    value: watch::Receiver<Option<V>>,
+}
+
+impl<V> InFlight<V> {
+    fn runs(&self) -> std::sync::MutexGuard<'_, HashMap<String, Run<V>>> {
+        self.runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
 }
 
 impl<V> Default for InFlight<V> {
     fn default() -> Self {
-        Self { running: std::sync::Mutex::default() }
+        Self { runs: std::sync::Mutex::default(), serial: std::sync::atomic::AtomicU64::new(0) }
     }
 }
 
 struct RemoveOnDrop<V: 'static> {
     map: &'static InFlight<V>,
     key: String,
+    serial: u64,
 }
 
 impl<V: 'static> Drop for RemoveOnDrop<V> {
     fn drop(&mut self) {
-        self.map.running.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&self.key);
+        let mut runs = self.map.runs();
+        if runs.get(&self.key).is_some_and(|run| run.serial == self.serial) {
+            runs.remove(&self.key);
+        }
     }
 }
 
 impl<V: Clone + Send + Sync + 'static> InFlight<V> {
-    /// Shares one in-flight run among concurrent callers for `key`, never caching after it finishes.
+    /// Shares a run among the callers for `key` that asked before it started, so that each gets
+    /// what was there when it asked. Callers that come while a run works share the one after it.
     async fn run(&'static self, key: String, work: impl Future<Output = V> + Send + 'static) -> Option<V> {
-        let mut rx = {
-            let mut running = self.running.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(rx) = running.get(&key) {
-                rx.clone()
-            } else {
-                let (tx, rx) = watch::channel(None);
-                running.insert(key.clone(), rx.clone());
-                tokio::spawn(async move {
-                    let _guard = RemoveOnDrop { map: self, key };
-                    let _permit = READ_LIMIT.acquire().await;
-                    let value = work.await;
-                    drop(_guard);
-                    let _ = tx.send(Some(value));
-                });
-                rx
+        let mut value = {
+            let mut runs = self.runs();
+            match runs.get(&key) {
+                Some(run) if !run.started => run.value.clone(),
+                working => {
+                    let before = working.map(|run| run.value.clone());
+                    let serial = self.serial.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let (tx, value) = watch::channel(None);
+                    runs.insert(key.clone(), Run { serial, started: false, value: value.clone() });
+                    tokio::spawn(async move {
+                        let guard = RemoveOnDrop { map: self, key, serial };
+                        if let Some(mut before) = before {
+                            let _ = before.wait_for(Option::is_some).await;
+                        }
+                        let _permit = READ_LIMIT.acquire().await;
+                        if let Some(run) = self.runs().get_mut(&guard.key).filter(|run| run.serial == serial) {
+                            run.started = true;
+                        }
+                        let done = work.await;
+                        drop(guard);
+                        let _ = tx.send(Some(done));
+                    });
+                    value
+                }
             }
         };
-        loop {
-            if let Some(value) = rx.borrow().clone() {
-                return Some(value);
-            }
-            if rx.changed().await.is_err() {
-                return None;
-            }
-        }
+        value.wait_for(Option::is_some).await.ok().and_then(|done| done.clone())
     }
 }
 const FETCH_TIMEOUT: Duration = Duration::from_secs(15);
@@ -1819,29 +1840,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn concurrent_reads_for_one_folder_share_one_run_and_then_run_again() {
+    async fn reads_asked_while_one_works_share_the_next_and_none_gets_one_from_before_it_asked() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         static IN_FLIGHT: LazyLock<InFlight<usize>> = LazyLock::new(InFlight::default);
         let runs = Arc::new(AtomicUsize::new(0));
-        let release = Arc::new(tokio::sync::Notify::new());
-
-        let work = |runs: Arc<AtomicUsize>, release: Arc<tokio::sync::Notify>| async move {
+        let release = Arc::new(tokio::sync::Semaphore::new(0));
+        let work = |runs: Arc<AtomicUsize>, release: Arc<tokio::sync::Semaphore>| async move {
             let number = runs.fetch_add(1, Ordering::SeqCst) + 1;
-            release.notified().await;
+            release.acquire().await.unwrap().forget();
             number
         };
+        let ran = |count: usize| {
+            let runs = runs.clone();
+            async move {
+                while runs.load(Ordering::SeqCst) < count {
+                    tokio::task::yield_now().await;
+                }
+            }
+        };
+
         let first = tokio::spawn(IN_FLIGHT.run("repo".to_string(), work(runs.clone(), release.clone())));
-        tokio::task::yield_now().await;
+        ran(1).await;
         let second = tokio::spawn(IN_FLIGHT.run("repo".to_string(), work(runs.clone(), release.clone())));
-        tokio::task::yield_now().await;
-        release.notify_waiters();
-
+        let third = tokio::spawn(IN_FLIGHT.run("repo".to_string(), work(runs.clone(), release.clone())));
+        release.add_permits(1);
         assert_eq!(first.await.unwrap(), Some(1));
-        assert_eq!(second.await.unwrap(), Some(1));
-        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        ran(2).await;
+        release.add_permits(1);
 
-        let after = IN_FLIGHT.run("repo".to_string(), async move { runs.fetch_add(1, Ordering::SeqCst) + 1 }).await;
-        assert_eq!(after, Some(2));
+        assert_eq!((second.await.unwrap(), third.await.unwrap()), (Some(2), Some(2)));
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
     }
 }
