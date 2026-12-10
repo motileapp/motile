@@ -931,4 +931,38 @@ final class GestureTests: XCTestCase {
         text.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -5)).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
     }
+
+    /// A tap on a file's chip in a reply shows the file in the panel, and so does Open in the menu a
+    /// hold brings up. A swipe across the reply after the menu still shows the sidebar.
+    func testAFilesChipOpensFromATapAndItsMenuAndTheSidebarStillSwipesIn() {
+        addTeardownBlock { [self] in deleteThread("Split Out the Greeting") }
+        app.buttons["Threads"].tap()
+        XCTAssertTrue(shown(newThread))
+        newThread.tap()
+        send("point at the files")
+        guard let chip = lastShown(app.links.matching(NSPredicate(format: "label CONTAINS %@", "greeting.py"))) else {
+            return XCTFail("no chip")
+        }
+        let back = app.navigationBars.buttons["Back"]
+        chip.tap()
+        XCTAssertTrue(shown(back))
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 3))
+        chip.press(forDuration: 1.2)
+        let open = app.buttons["Open"].firstMatch
+        XCTAssertTrue(shown(open))
+        open.tap()
+        XCTAssertTrue(shown(back))
+        back.tap()
+        XCTAssertTrue(back.waitForNonExistence(timeout: 3))
+        chip.press(forDuration: 1.2)
+        XCTAssertTrue(shown(open))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.6)).tap()
+        XCTAssertTrue(open.waitForNonExistence(timeout: 3))
+        let start = chip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 250, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(shown(newThread))
+        app.swipeLeft()
+        XCTAssertTrue(newThread.waitForNonExistence(timeout: 3) || !newThread.isHittable)
+    }
 }
