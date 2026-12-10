@@ -174,15 +174,11 @@ impl Painter<'_> {
     /// `route` on the screen: its points through the camera onto the pixel grid, its bends scaled,
     /// so that a lane, its ends and its dots all sit on the same line.
     fn on_screen(&self, route: &Route) -> Route {
-        let points = route
-            .points
-            .iter()
-            .map(|point| {
-                let at = self.view(*point);
-                Point::new(self.snap(at.x), self.snap(at.y))
-            })
-            .collect();
-        Route { points, radii: route.radii.iter().map(|radius| radius * self.zoom).collect() }
+        let snap = |point: Point| {
+            let at = self.view(point);
+            Point::new(self.snap(at.x), self.snap(at.y))
+        };
+        route.mapped(snap, self.zoom)
     }
 
     fn route(&mut self, route: &Route, look: &Look) {

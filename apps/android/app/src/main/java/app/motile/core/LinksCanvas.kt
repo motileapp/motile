@@ -3,6 +3,7 @@ package app.motile.core
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -146,8 +147,14 @@ class LinksCanvas(private val text: CanvasText) {
 
     private fun ask(fields: Map<String, Any?>): JSON? {
         if (fields["op"] != "open" && fields["id"] == null) return null
-        val answer = parseJSON(Native.serverMap(jsonOf(fields).toString())) ?: return null
-        return answer.takeIf { it.optionalString("error") == null }
+        val text = Native.serverMap(jsonOf(fields).toString())
+        val answer = parseJSON(text)
+        val error = answer?.optionalString("error")
+        if (answer == null || error != null) {
+            Log.w("MotileLinks", "The links canvas's answer to ${fields["op"]} can't be used: ${error ?: text.take(1000)}")
+            return null
+        }
+        return answer
     }
 
     private fun present(frame: LinksFrame, prepared: CanvasScene) {

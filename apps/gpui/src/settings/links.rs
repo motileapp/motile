@@ -278,7 +278,14 @@ impl LinksCanvas {
             op["id"] = json!(id);
         }
         let answer = server_map_json(&op.to_string());
-        serde_json::from_str::<Frame>(&answer).ok().filter(|frame| frame.id != 0)
+        match serde_json::from_str::<Frame>(&answer) {
+            Ok(frame) => Some(frame).filter(|frame| frame.id != 0),
+            Err(error) => {
+                let start: String = answer.chars().take(1000).collect();
+                tracing::warn!("the links canvas's frame can't be read: {error}: {start}");
+                None
+            }
+        }
     }
 
     /// Asks the engine and shows what it answers.
