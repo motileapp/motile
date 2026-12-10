@@ -282,6 +282,7 @@ fn kinds(client: &Client) -> Vec<&'static str> {
         RowKind::Compaction { .. } => "compaction",
         RowKind::ServerNote { .. } => "server_note",
         RowKind::ShowScreen => "show_screen",
+        RowKind::NoteEnd => "note_end",
         RowKind::Agent { .. } => "agent",
         RowKind::Agents { .. } => "agents",
         RowKind::Moved { .. } => "moved",
