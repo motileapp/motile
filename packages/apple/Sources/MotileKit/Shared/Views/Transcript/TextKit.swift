@@ -313,12 +313,21 @@ extension NSLayoutManager {
     }
 }
 
+/// A text container that is never shorter than its text. A text view on iOS makes its container
+/// as tall as itself, and a last line that is a rounding error taller would not be laid out.
+final class UnboundedHeightContainer: NSTextContainer {
+    override var size: CGSize {
+        get { super.size }
+        set { super.size = CGSize(width: newValue.width, height: .greatestFiniteMagnitude) }
+    }
+}
+
 /// The text system of a row's text: TextKit 1, whose layout can be asked for directly. A row's
 /// view and `TextMeasure` use the same one, so both lay text out alike.
 final class TextSystem {
     let storage = NSTextStorage()
     let layout: NSLayoutManager = DecoratingLayoutManager()
-    let container = NSTextContainer(size: CGSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
+    let container = UnboundedHeightContainer(size: CGSize(width: 100, height: CGFloat.greatestFiniteMagnitude))
 
     init(trimsLineRoom: Bool = true) {
         (layout as? DecoratingLayoutManager)?.trimsLineRoom = trimsLineRoom
@@ -396,8 +405,6 @@ final class TextSystem {
 
     func height(forWidth width: CGFloat) -> CGFloat {
         guard storage.length > 0 else { return 0 }
-        // A text view on iOS makes its container as tall as itself, which would cut off what a
-        // reused view's new text has more.
         let size = CGSize(width: width + 2 * container.lineFragmentPadding, height: CGFloat.greatestFiniteMagnitude)
         if container.size != size { container.size = size }
         layout.ensureLayout(for: container)
