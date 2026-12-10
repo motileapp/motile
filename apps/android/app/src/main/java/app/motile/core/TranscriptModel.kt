@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.Dp
 import app.motile.panel.TurnChange
 import app.motile.transcript.RowModel
+import java.util.concurrent.ConcurrentHashMap
 
 /** Where a transcript was left: the row at the top of its viewport, and how far the viewport's top is below the row's, in dp. */
 data class TranscriptPlace(val rowID: String, val delta: Float) {
@@ -22,13 +23,27 @@ data class TranscriptPlace(val rowID: String, val delta: Float) {
     }
 }
 
+/** The threads whose rows a transcript shows, which the events of the others aren't decoded for. */
+object ShownThreads {
+    private val shown = ConcurrentHashMap<TranscriptModel, String>()
+
+    fun set(threadID: String?, by: TranscriptModel) {
+        if (threadID == null) shown.remove(by) else shown[by] = threadID
+    }
+
+    fun contains(threadID: String): Boolean = shown.containsValue(threadID)
+}
+
 /**
  * The rows of the open thread, kept in step with the core, as the transcript draws them. Rows
  * arrive as splices; the list only changes where they say.
  */
 class TranscriptModel {
     var threadID: String? = null
-        private set
+        private set(value) {
+            field = value
+            ShownThreads.set(value, this)
+        }
 
     /** What the transcript draws. While `keepsRows` it still shows the rows of the thread open before. */
     val rows = mutableStateListOf<RowModel>()
@@ -149,8 +164,10 @@ class TranscriptModel {
     fun apply(reset: Boolean, start: Int, remove: Int, new: List<RowModel>, earlier: Boolean, at: TranscriptPlace? = null) {
         if (keepsRows && !reset) return
         this.earlier = earlier
-        // The server has the message now, so the copy shown while it travelled goes.
-        val sent = pending != null && new.any { it.isSentMessage }
+        // The server has the message now, so the copy shown while it travelled goes. Rows put in
+        // front are earlier turns.
+        val inFront = !reset && start == 0 && remove == 0 && rows.isNotEmpty()
+        val sent = pending != null && !inFront && new.any { it.isSentMessage }
         if (reset) {
             if (sent) pending = null
             if (keepsRows) {

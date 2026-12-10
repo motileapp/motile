@@ -80,8 +80,12 @@ use crate::voice;
 use crate::{activity, usage};
 use motile_protocol::alerts::{ENDED_WORK_STAYS_SECS, ServerWork, WorkState};
 
-/// The newest items are rendered and sent first, so a long thread opens at once.
-const FIRST_ITEMS: usize = 30;
+/// The rows a thread's first event carries: those before its end, or from a little above where the
+/// client left it, which fill the tallest viewport. The others follow in pieces of `ROWS_AT_ONCE`, so
+/// that the client shows the thread before it has made them ready.
+const OPENING_ROWS: usize = 100;
+const OPENING_ROWS_ABOVE: usize = 20;
+const ROWS_AT_ONCE: usize = 100;
 /// How many threads the client left stay open and current, so that going back to one is instant.
 const LEFT_OPEN: usize = 10;
 /// Streamed text is rendered at most this often.
@@ -487,13 +491,18 @@ impl Place {
 /// Puts the cache's earlier pages in front of the transcript until it has the item at `seq`, or
 /// the cache has no more before a gap.
 fn load_back_to(cache: &Cache, thread_id: &str, transcript: &mut Transcript, earlier: &mut bool, seq: u64) {
-    while *earlier && transcript.first_seq().is_some_and(|first| first > seq) {
-        let page = cache.page(thread_id, transcript.first_seq());
+    let mut first = transcript.first_seq();
+    let mut pages = Vec::new();
+    while *earlier && first.is_some_and(|first| first > seq) {
+        let page = cache.page(thread_id, first);
         *earlier = page.earlier;
-        if page.items.is_empty() {
-            return;
-        }
-        transcript.prepend(page.items);
+        let Some(start) = page.items.first().map(|item| item.seq) else { break };
+        first = Some(start);
+        pages.push(page.items);
+    }
+    let items: Vec<Item> = pages.into_iter().rev().flatten().collect();
+    if !items.is_empty() {
+        transcript.prepend(items);
     }
 }
 
@@ -505,14 +514,47 @@ fn load_run_to(cache: &Cache, thread_id: &str, transcript: &mut Transcript, held
     }
     let range = held.range_of(seq)?;
     let (mut before, mut earlier) = (range.end, range.start > 0);
+    let mut pages = Vec::new();
     while before > seq {
         let page = cache.page(thread_id, Some(before));
         let Some(first) = page.items.first().map(|item| item.seq) else { break };
         earlier = page.earlier;
-        transcript.insert(page.items);
+        pages.push(page.items);
         before = first;
     }
+    if !pages.is_empty() {
+        transcript.insert(pages.into_iter().rev().flatten().collect());
+    }
     Some(earlier)
+}
+
+fn has_programs(rows: &[Row]) -> bool {
+    rows.iter().any(|row| matches!(row.kind, RowKind::Ui { .. }))
+}
+
+/// The rows of a thread that opens as the splices that send them: first those at its end, or from
+/// a little above the row at `anchor`, then the others in pieces, the ones after them first.
+fn opening(mut rows: Vec<Row>, anchor: Option<usize>) -> Vec<Splice> {
+    let start = match anchor {
+        Some(anchor) => anchor.saturating_sub(OPENING_ROWS_ABOVE),
+        None => rows.len().saturating_sub(OPENING_ROWS),
+    };
+    let after = rows.split_off((start + OPENING_ROWS).min(rows.len()));
+    let shown = rows.split_off(start.min(rows.len()));
+    let mut count = shown.len();
+    let mut splices = vec![Splice { start: 0, remove: 0, rows: shown }];
+    let mut after = after.into_iter().peekable();
+    while after.peek().is_some() {
+        let piece: Vec<Row> = after.by_ref().take(ROWS_AT_ONCE).collect();
+        let len = piece.len();
+        splices.push(Splice { start: count, remove: 0, rows: piece });
+        count += len;
+    }
+    while !rows.is_empty() {
+        let piece = rows.split_off(rows.len().saturating_sub(ROWS_AT_ONCE));
+        splices.push(Splice { start: 0, remove: 0, rows: piece });
+    }
+    splices
 }
 
 /// Shows the gaps between the transcript's items, as the cache has them.
@@ -875,6 +917,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
     tokio::task::spawn_blocking(|| highlight::highlight("rust", "fn main() {}"));
     tokio::spawn(async move {
         core.begin();
+        core.cache.add_item_indexes();
         while let Some(input) = received.recv().await {
             if matches!(input, Input::Stop) {
                 break;
@@ -3924,6 +3967,7 @@ impl Core {
                 let mut splices = Vec::new();
                 let mut agent_splices = Vec::new();
                 let mut agents_changed = false;
+                let mut own = Vec::new();
                 for item in &items {
                     open.rev = if live { open.rev.max(item.rev) } else { open.rev };
                     open.unrendered.remove(&item.id);
@@ -3953,8 +3997,9 @@ impl Core {
                     if !loaded {
                         continue;
                     }
-                    splices.extend(open.transcript.upsert(item.clone(), live));
+                    own.push(item.clone());
                 }
+                splices.extend(open.transcript.upsert_all(own, live));
                 if agents_changed {
                     splices.extend(open.transcript.set_agents(&open.agents, &open.threads));
                 }
@@ -4051,7 +4096,13 @@ impl Core {
         }
     }
 
-    fn emit_rows(&mut self, thread_id: &str, reset: bool, mut splice: Splice) {
+    fn emit_rows(&mut self, thread_id: &str, reset: bool, splice: Splice) {
+        let earlier = self.open.get(thread_id).is_some_and(|open| open.earlier);
+        self.emit_rows_telling(thread_id, reset, splice, earlier);
+    }
+
+    /// Sends the rows. `earlier` tells the client whether to ask for the turns before them.
+    fn emit_rows_telling(&mut self, thread_id: &str, reset: bool, mut splice: Splice, earlier: bool) {
         if self.is_left(thread_id) {
             return;
         }
@@ -4070,7 +4121,7 @@ impl Core {
         let gallery_grew = self.open.get(thread_id).and_then(|open| open.gallery.as_ref()).is_some_and(|shown| {
             splice.rows.iter().any(|row| gallery::shows_media(row) && !shown.iter().any(|shown| shown.row == row.id))
         });
-        let place = self.places.get(&(thread_id.to_string(), None)).filter(|_| reset);
+        let place = self.opening_place(thread_id).filter(|_| reset);
         self.emit(Event::Rows {
             thread_id: thread_id.to_string(),
             reset,
@@ -4078,7 +4129,7 @@ impl Core {
             remove: splice.remove,
             at: place.and_then(|place| place.among(&splice.rows)),
             rows: splice.rows,
-            earlier: self.open.get(thread_id).is_some_and(|open| open.earlier),
+            earlier,
         });
         if finds {
             self.emit_found(thread_id);
@@ -4312,9 +4363,25 @@ impl Core {
 
     /// Runs the programs among the rows about to be sent, and puts their trees in them.
     fn dress(&mut self, thread_id: &str, rows: &mut [Row]) {
-        if !rows.iter().any(|row| matches!(row.kind, RowKind::Ui { .. })) {
+        if !has_programs(rows) {
             return;
         }
+        self.with_saved_programs(thread_id, |programs, saved| programs.dress(rows, saved));
+    }
+
+    /// Starts the programs that patches among the rows start from, in their order.
+    fn host_bases(&mut self, thread_id: &str, rows: &[Row]) {
+        if !has_programs(rows) {
+            return;
+        }
+        self.with_saved_programs(thread_id, |programs, saved| programs.host_bases(rows, saved));
+    }
+
+    fn with_saved_programs(
+        &mut self,
+        thread_id: &str,
+        run: impl FnOnce(&mut Programs, &dyn Fn(&str, u32) -> Option<Value>) -> Vec<Out>,
+    ) {
         self.refresh_programs(thread_id);
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let (transcript, agent) = (&open.transcript, open.agent.as_ref().map(|(_, transcript)| transcript));
@@ -4322,7 +4389,7 @@ impl Core {
             let item = transcript.item(item_id).or_else(|| agent.and_then(|agent| agent.item(item_id)));
             item.and_then(|item| item.ui.get(&block).cloned())
         };
-        let outs = open.programs.dress(rows, &saved);
+        let outs = run(&mut open.programs, &saved);
         self.carry_out(thread_id, outs);
     }
 
@@ -6964,7 +7031,7 @@ impl Core {
     /// Opens the thread's rows with what the agent does and the agents it started, which come
     /// first so that the client shows them with the rows, not a moment after.
     fn open_thread(&mut self, server_id: &str, thread_id: &str) -> Result<(), String> {
-        let place = self.places.get(&(thread_id.to_string(), None)).map(|place| place.seq);
+        let place = self.opening_place(thread_id).map(|place| place.seq);
         let out_of_reach = self.out_of_reach(server_id);
         if let Some(streamed) = self.open.get(thread_id).map(|open| open.live) {
             let activity = self.last_activity(server_id, thread_id, streamed);
@@ -6987,7 +7054,7 @@ impl Core {
                 self.emit(activity);
             }
             self.emit(agents);
-            self.emit_rows(thread_id, true, Splice { start: 0, remove: 0, rows });
+            self.emit_opened(thread_id, rows);
             self.emit(Event::Live { thread_id: thread_id.to_string(), live });
             return Ok(());
         }
@@ -7006,12 +7073,8 @@ impl Core {
         let link = server.link.clone();
         let removed = server.removed;
 
-        let Page { mut items, mut earlier } = self.cache.page(thread_id, None);
+        let Page { items, mut earlier } = self.cache.page(thread_id, None);
         let since = self.cache.synced_rev(thread_id);
-        let first_shown = items.len().saturating_sub(FIRST_ITEMS);
-        let first_shown =
-            place.map_or(first_shown, |seq| first_shown.min(items.partition_point(|item| item.seq < seq)));
-        let newest = items.split_off(first_shown);
         let agents = self.cache.agents(thread_id);
         let threads = self.children_states(server_id, thread_id);
         let places = Places::of(server_id, thread.as_ref(), self.server_names());
@@ -7019,7 +7082,7 @@ impl Core {
         transcript.hide_changes(self.changes_hidden);
         transcript.set_places(places);
         transcript.set_agents(&agents, &threads);
-        transcript.load(newest);
+        transcript.load(items);
         transcript.freeze(out_of_reach);
         let held = self.cache.held(thread_id);
         if let Some(seq) = place {
@@ -7064,13 +7127,7 @@ impl Core {
         }
         let open = self.open.get(thread_id).ok_or("The thread closed.")?;
         self.emit(agents_event(thread_id, &agents, &threads, open.transcript.places()));
-        self.emit_rows(thread_id, true, Splice { start: 0, remove: 0, rows });
-        let open = self.open.get_mut(thread_id).ok_or("The thread closed.")?;
-        if let Some(rest) =
-            Some(items).filter(|items| !items.is_empty()).and_then(|items| open.transcript.prepend(items))
-        {
-            self.emit_rows(thread_id, false, rest);
-        }
+        self.emit_opened(thread_id, rows);
         if live {
             self.emit(Event::Live { thread_id: thread_id.to_string(), live });
         }
@@ -7082,6 +7139,31 @@ impl Core {
             self.open_copy(server_id, thread_id);
         }
         Ok(())
+    }
+
+    /// Where the client left the thread. A message still on its way shows at the end, so a thread
+    /// with one opens there.
+    fn opening_place(&self, thread_id: &str) -> Option<&Place> {
+        if self.outbox.messages().iter().any(|message| message.thread_id == thread_id) {
+            return None;
+        }
+        self.places.get(&(thread_id.to_string(), None))
+    }
+
+    /// Sends the rows of a thread that opens, those where the client left it first. The programs
+    /// that patches build on start first, in the thread's order. Until the rows before the first
+    /// piece have come, the client isn't told of turns before them, so that it doesn't ask for those.
+    fn emit_opened(&mut self, thread_id: &str, rows: Vec<Row>) {
+        self.host_bases(thread_id, &rows);
+        let place = self.opening_place(thread_id).and_then(|place| place.among(&rows));
+        let anchor = place.and_then(|at| rows.iter().position(|row| row.id == at.row_id));
+        let earlier = self.open.get(thread_id).is_some_and(|open| open.earlier);
+        let pieces = opening(rows, anchor);
+        let last = pieces.len() - 1;
+        let before_follow = last > 0 && pieces[last].start == 0;
+        for (index, splice) in pieces.into_iter().enumerate() {
+            self.emit_rows_telling(thread_id, index == 0, splice, earlier && (index == last || !before_follow));
+        }
     }
 
     /// Keeps the thread open without showing it, and closes the one left longest ago when too many are.
@@ -7916,6 +7998,42 @@ mod tests {
         assert_eq!(gone.among(transcript.rows()), Some(ScrollAt { row_id, delta: 0.0 }));
         assert!(earlier);
         assert_eq!(row_of(&transcript, "i99"), None);
+    }
+
+    #[test]
+    fn an_opening_thread_sends_the_rows_where_it_was_left_first_and_the_others_around_them() {
+        let row = |index: usize| Row {
+            id: format!("r{index}"),
+            item: format!("i{index}"),
+            nested: false,
+            kind: RowKind::Gap,
+            after: None,
+        };
+        let rows: Vec<Row> = (0..500).map(row).collect();
+        let ids = |rows: &[Row]| rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+
+        for anchor in [None, Some(300), Some(495), Some(10), Some(0)] {
+            let splices = opening(rows.clone(), anchor);
+
+            let first = ids(&splices[0].rows);
+            assert_eq!(
+                first.len(),
+                OPENING_ROWS.min(rows.len() - anchor.map_or(0, |at| at.saturating_sub(OPENING_ROWS_ABOVE)))
+            );
+            match anchor {
+                Some(anchor) => {
+                    assert!(first.iter().take(OPENING_ROWS_ABOVE + 1).any(|id| *id == format!("r{anchor}")))
+                }
+                None => assert_eq!(first.last(), Some(&"r499".to_string())),
+            }
+            let mut shown: Vec<Row> = Vec::new();
+            for Splice { start, remove, rows } in splices {
+                assert!(rows.len() <= ROWS_AT_ONCE.max(OPENING_ROWS));
+                shown.splice(start..start + remove, rows);
+            }
+            assert_eq!(ids(&shown), ids(&rows));
+        }
+        assert_eq!(opening(Vec::new(), None).len(), 1);
     }
 
     #[test]

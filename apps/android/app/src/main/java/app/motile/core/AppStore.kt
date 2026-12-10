@@ -853,6 +853,7 @@ class AppStore(private val context: Context) {
             "gallery" -> return takeGallery(event)
             "rows" -> {
                 val threadID = event.string("thread_id")
+                if (!ShownThreads.contains(threadID)) return null
                 val reset = event.bool("reset")
                 val start = event.int("start")
                 val remove = event.int("remove")
@@ -885,6 +886,7 @@ class AppStore(private val context: Context) {
             }
             "agent_rows" -> {
                 val threadID = event.string("thread_id")
+                if (!ShownThreads.contains(threadID)) return null
                 val agentID = event.string("agent_id")
                 val reset = event.bool("reset")
                 val start = event.int("start")

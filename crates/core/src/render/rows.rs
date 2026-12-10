@@ -794,6 +794,9 @@ impl Choice {
 
 const RECOMMENDED: &str = "(recommended)";
 
+/// How many items apart two upserted together are shown in splices of their own.
+const APART: usize = 20;
+
 pub struct Splice {
     pub start: usize,
     pub remove: usize,
@@ -1024,19 +1027,24 @@ impl Transcript {
     /// Puts the items among the loaded ones by their place in the thread, in place of those with
     /// the same ids.
     pub fn insert(&mut self, items: Vec<Item>) -> Option<Splice> {
-        let mut loaded: HashMap<String, usize> =
+        let loaded: HashMap<String, usize> =
             self.items.iter().enumerate().map(|(index, item)| (item.id.clone(), index)).collect();
+        let mut added: Vec<(Item, Vec<Row>)> = Vec::new();
         for item in items {
             let rows = render(&item, &self.cwd, &self.agents, None);
-            if let Some(&index) = loaded.get(&item.id) {
-                self.items[index] = item;
-                self.rendered[index] = rows;
-                continue;
+            match loaded.get(&item.id) {
+                Some(&index) => {
+                    self.items[index] = item;
+                    self.rendered[index] = rows;
+                }
+                None => added.push((item, rows)),
             }
-            let index = self.items.partition_point(|existing| existing.seq <= item.seq);
-            self.items.insert(index, item);
-            self.rendered.insert(index, rows);
-            loaded = self.items.iter().enumerate().map(|(index, item)| (item.id.clone(), index)).collect();
+        }
+        if !added.is_empty() {
+            let items = std::mem::take(&mut self.items).into_iter().zip(std::mem::take(&mut self.rendered));
+            let mut merged: Vec<(Item, Vec<Row>)> = items.chain(added).collect();
+            merged.sort_by_key(|(item, _)| item.seq);
+            (self.items, self.rendered) = merged.into_iter().unzip();
         }
         self.show()
     }
@@ -1063,20 +1071,56 @@ impl Transcript {
     /// Adds the item or replaces the one with its id. `live` items are highlighted as they grow.
     /// A queued message that joins the transcript leaves the queue in the same splice.
     pub fn upsert(&mut self, item: Item, live: bool) -> Option<Splice> {
+        self.put(item, live);
+        self.show()
+    }
+
+    /// Upserts the items, and works out the rows to show once for those that lie close together,
+    /// so that the rows between items far apart aren't sent again.
+    pub fn upsert_all(&mut self, items: Vec<Item>, live: bool) -> Vec<Splice> {
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let mut splices = Vec::new();
+        let mut last: Option<usize> = None;
+        for item in items {
+            let at = self.place_of(&item);
+            let index = at.unwrap_or_else(|index| index);
+            if last.is_some_and(|last| last.abs_diff(index) > APART) {
+                splices.extend(self.show());
+            }
+            self.put_at(at, item, live);
+            last = Some(index);
+        }
+        splices.extend(self.show());
+        splices
+    }
+
+    fn put(&mut self, item: Item, live: bool) {
+        let at = self.place_of(&item);
+        self.put_at(at, item, live);
+    }
+
+    /// The index of the item with the same id, or else where the item goes.
+    fn place_of(&self, item: &Item) -> Result<usize, usize> {
+        let same = self.items.iter().rposition(|existing| existing.id == item.id);
+        same.ok_or_else(|| self.items.partition_point(|existing| existing.seq <= item.seq))
+    }
+
+    fn put_at(&mut self, at: Result<usize, usize>, item: Item, live: bool) {
         self.queued.retain(|queued| queued.id != item.id);
-        let index = match self.items.iter().rposition(|existing| existing.id == item.id) {
-            Some(index) => {
+        let index = match at {
+            Ok(index) => {
                 self.items[index] = item;
                 index
             }
-            None => {
-                let index = self.items.partition_point(|existing| existing.seq <= item.seq);
+            Err(index) => {
                 self.items.insert(index, item);
                 self.rendered.insert(index, Vec::new());
                 index
             }
         };
-        self.rerender(index, live)
+        self.render_at(index, live);
     }
 
     /// Appends streamed text to an assistant item. The rows are rendered by `refresh`.
@@ -1131,9 +1175,13 @@ impl Transcript {
     }
 
     fn rerender(&mut self, index: usize, live: bool) -> Option<Splice> {
+        self.render_at(index, live);
+        self.show()
+    }
+
+    fn render_at(&mut self, index: usize, live: bool) {
         let streaming = live.then_some(&mut self.streaming);
         self.rendered[index] = render(&self.items[index], &self.cwd, &self.agents, streaming);
-        self.show()
     }
 
     /// Works out the rows to show and returns how they differ from the ones shown before.
@@ -3962,6 +4010,33 @@ mod tests {
 
         transcript.set_gaps(Vec::new());
         assert!(!transcript.rows().iter().any(|row| matches!(row.kind, RowKind::Gap)));
+    }
+
+    #[test]
+    fn items_upserted_together_show_as_they_do_one_by_one_in_one_splice() {
+        let items =
+            || vec![assistant("b", 2, "Second"), assistant("a", 1, "First"), assistant("b", 2, "Second, longer")];
+        let mut one_by_one = Transcript::new("/srv");
+        one_by_one.load(vec![assistant("z", 0, "Before")]);
+        let mut together = Transcript::new("/srv");
+        together.load(vec![assistant("z", 0, "Before")]);
+
+        for item in items() {
+            one_by_one.upsert(item, false);
+        }
+        let splices = together.upsert_all(items(), false);
+
+        assert_eq!(together.rows(), one_by_one.rows());
+        let ids = |rows: &[Row]| rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+        assert_eq!(splices.len(), 1);
+        assert_eq!((splices[0].start, splices[0].remove), (1, 0));
+        assert_eq!(ids(&splices[0].rows), ids(&together.rows()[1..]));
+        assert!(together.upsert_all(Vec::new(), false).is_empty());
+
+        let mut far = Transcript::new("/srv");
+        far.load((0..100).map(|seq| assistant(&format!("i{seq}"), seq, "Said")).collect());
+        let splices = far.upsert_all(vec![assistant("i1", 1, "Said again"), assistant("new", 200, "New")], false);
+        assert_eq!(splices.iter().map(|splice| splice.rows.len()).sum::<usize>(), 2);
     }
 
     #[test]

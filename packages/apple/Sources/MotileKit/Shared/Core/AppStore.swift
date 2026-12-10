@@ -852,6 +852,7 @@ final class AppStore {
             }
         case "rows":
             let threadID = event.string("thread_id")
+            guard ShownThreads.contains(threadID) else { return nil }
             let (reset, start, remove) = (event.bool("reset"), event.int("start"), event.int("remove"))
             let rows = event.objects("rows").compactMap { RowModel(json: $0) }
             let earlier = event.bool("earlier")
@@ -888,6 +889,7 @@ final class AppStore {
             }
         case "agent_rows":
             let (threadID, agentID) = (event.string("thread_id"), event.string("agent_id"))
+            guard ShownThreads.contains(threadID) else { return nil }
             let (reset, start, remove) = (event.bool("reset"), event.int("start"), event.int("remove"))
             let rows = event.objects("rows").compactMap { RowModel(json: $0) }
             let at = TranscriptPlace(json: event["at"] as? [String: Any])

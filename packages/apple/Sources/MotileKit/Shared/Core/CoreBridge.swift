@@ -86,16 +86,18 @@ final class CoreBridge {
                 return
             }
             guard let apply = self.decode?(event) else { return }
-            self.hand(apply)
+            // The rows a thread opens with are shown at once, not a frame after what came before them.
+            let opens = event["type"] as? String == "rows" && event["reset"] as? Bool == true
+            self.hand(apply, now: opens)
         }
     }
 
-    private func hand(_ work: @escaping () -> Void) {
+    private func hand(_ work: @escaping () -> Void, now: Bool = false) {
         let delay: TimeInterval? = decodedLock.withLock {
             decoded.append(work)
-            guard !takesDecoded else { return nil }
+            guard !takesDecoded else { return now ? 0 : nil }
             takesDecoded = true
-            return max(0, tookDecoded + Self.frame - ProcessInfo.processInfo.systemUptime)
+            return now ? 0 : max(0, tookDecoded + Self.frame - ProcessInfo.processInfo.systemUptime)
         }
         guard let delay else { return }
         guard delay > 0 else { return DispatchQueue.main.async { [weak self] in self?.takeDecoded() } }

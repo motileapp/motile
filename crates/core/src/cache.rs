@@ -415,6 +415,15 @@ impl Cache {
         };
     }
 
+    /// Builds the indexes a cache from before them lacks, which reads all of its items once. It is
+    /// done on the cache's own connection, so that no write waits on it and fails; a cache without
+    /// them still works.
+    pub fn add_item_indexes(&self) {
+        if let Err(error) = self.connection().execute_batch(ITEM_INDEXES) {
+            tracing::warn!("couldn't index the cache's items: {error}");
+        }
+    }
+
     /// What of the thread the copy has every item of.
     pub fn held(&self, thread_id: &str) -> Held {
         let connection = self.connection();
@@ -552,6 +561,16 @@ fn refresh_older_items(connection: &Connection) -> rusqlite::Result<()> {
     )?;
     Ok(())
 }
+
+/// Finds a thread's own items, the calls that started agents and what each agent did without
+/// reading every item the thread ever had.
+const ITEM_INDEXES: &str = "
+CREATE INDEX IF NOT EXISTS items_of_threads ON items(thread_id, seq) WHERE json_extract(payload, '$.parent') IS NULL;
+CREATE INDEX IF NOT EXISTS items_starting_agents ON items(thread_id, seq)
+    WHERE json_extract(payload, '$.call.agent') IS NOT NULL;
+CREATE INDEX IF NOT EXISTS items_by_parent ON items(thread_id, json_extract(payload, '$.parent'), seq)
+    WHERE json_extract(payload, '$.parent') IS NOT NULL;
+";
 
 /// Runs `sweep` with the files the cached items show, once per cache: before a thread that went
 /// took its files with it, they stayed.
