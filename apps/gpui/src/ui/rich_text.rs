@@ -114,7 +114,7 @@ fn scope_of(row: Option<u64>, cx: &App) -> TextSelectionScopeId {
 }
 
 /// What a `RichText` keeps between frames: its part in the selection, the text it said it has,
-/// what a copy of it takes and where a press on a link fell.
+/// what a copy of it takes, where a press on a link fell and where the link it underlines starts.
 #[derive(Clone)]
 pub struct Kept {
     handle: TextSelectionHandle,
@@ -122,6 +122,7 @@ pub struct Kept {
     copied: Rc<std::cell::RefCell<Copied>>,
     _redraws: Rc<Subscription>,
     link_press: LinkPress,
+    underlined: Rc<std::cell::Cell<Option<usize>>>,
 }
 
 /// The text a copy takes from, with its links, and the part of it selected when it last painted.
@@ -285,40 +286,21 @@ impl RichText {
         color: Hsla,
         window: &mut Window,
     ) {
+        let inset = (layout.line_height() - height) / 2.;
+        for (from_x, to_x, top) in line_spans(text, layout, range, room) {
+            let tint = Bounds::from_corners(point(from_x - pad, top + inset), point(to_x + pad, top + inset + height));
+            window.paint_quad(fill(tint, color).corner_radii(px(4.)));
+        }
+    }
+
+    /// The line under a link on each line it reaches, where the text's own underline would be.
+    fn paint_underline(text: &str, layout: &TextLayout, range: Range<usize>, color: Hsla, window: &mut Window) {
         let Some(line) = layout.line_layout_for_index(range.start) else { return };
-        let line_start = text[..range.start.min(text.len())].rfind('\n').map_or(0, |at| at + 1);
-        let breaks: Vec<usize> = line
-            .wrap_boundaries
-            .iter()
-            .filter_map(|wrap| line.unwrapped_layout.runs.get(wrap.run_ix)?.glyphs.get(wrap.glyph_ix))
-            .map(|glyph| line_start + glyph.index)
-            .filter(|at| *at > range.start && *at < range.end)
-            .collect();
-        let line_height = layout.line_height();
-        let inset = (line_height - height) / 2.;
-        let left = layout.bounds().left();
-        let starts = std::iter::once(range.start).chain(breaks.iter().copied());
-        let ends = breaks.iter().copied().chain(std::iter::once(range.end));
-        for (index, (from, to)) in starts.zip(ends).enumerate() {
-            // An index where a line wraps is placed at the end of the line before it.
-            let Some(mut end) = layout.position_for_index(to) else { continue };
-            if to == range.end {
-                end.x -= room;
-            }
-            let from_x = match index {
-                0 => match layout.position_for_index(from) {
-                    Some(start) if start.y == end.y => start.x,
-                    _ => left,
-                },
-                _ => left,
-            };
-            if end.x > from_x {
-                let tint = Bounds::from_corners(
-                    point(from_x - pad, end.y + inset),
-                    point(end.x + pad, end.y + inset + height),
-                );
-                window.paint_quad(fill(tint, color).corner_radii(px(4.)));
-            }
+        let below =
+            underline_y_offset(layout.line_height(), line.unwrapped_layout.ascent, line.unwrapped_layout.descent);
+        let style = UnderlineStyle { thickness: px(1.), color: Some(color), wavy: false };
+        for (from_x, to_x, top) in line_spans(text, layout, range, px(0.)) {
+            window.paint_underline(point(from_x, top + below), to_x - from_x, &style);
         }
     }
 
@@ -330,6 +312,56 @@ impl RichText {
         self.links = Rc::new(links);
         self.on_link = Some(Rc::new(on_link));
         self
+    }
+
+    /// Underlines the link the pointer rests on, unless it is a chip, and draws again when the
+    /// pointer goes onto another or off it.
+    fn underline_hovered_link(
+        &self,
+        layout: &TextLayout,
+        hitbox: &Hitbox,
+        underlined: &Rc<std::cell::Cell<Option<usize>>>,
+        window: &mut Window,
+        cx: &App,
+    ) {
+        let plain: Vec<Range<usize>> = self
+            .links
+            .iter()
+            .filter(|(_, url)| {
+                !url.starts_with(motile_protocol::thread_links::SCHEME)
+                    && crate::transcript::file_links::parse(url).is_none()
+            })
+            .map(|(range, _)| range.clone())
+            .collect();
+        if plain.is_empty() {
+            return;
+        }
+        let under = {
+            let (layout, hitbox) = (layout.clone(), hitbox.clone());
+            move |position: Point<Pixels>, window: &Window| -> Option<Range<usize>> {
+                if !hitbox.is_hovered(window) {
+                    return None;
+                }
+                let index = layout.index_for_position(position).ok()?;
+                plain.iter().find(|range| range.contains(&index)).cloned()
+            }
+        };
+        let now = under(window.mouse_position(), window);
+        if let Some(range) = now.clone() {
+            let color = self
+                .runs
+                .as_ref()
+                .and_then(|runs| run_at(runs, range.start))
+                .map_or(crate::theme::colors(cx).primary, |run| run.color);
+            Self::paint_underline(&self.text, layout, range, color, window);
+        }
+        underlined.set(now.map(|range| range.start));
+        let underlined = underlined.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+            if phase.bubble() && under(event.position, window).map(|range| range.start) != underlined.get() {
+                window.refresh();
+            }
+        });
     }
 
     /// Says which chip of a thread or a file the pointer rests on, to light it and show a thread's
@@ -471,7 +503,14 @@ impl Element for RichText {
                     let source = copied.clone();
                     handle.copy_with(move |_| source.borrow().markdown(), cx);
                     let redraws = Rc::new(handle.refresh_window_on_change(window, cx));
-                    Kept { handle, text: self.text.clone(), copied, _redraws: redraws, link_press: Rc::default() }
+                    Kept {
+                        handle,
+                        text: self.text.clone(),
+                        copied,
+                        _redraws: redraws,
+                        link_press: Rc::default(),
+                        underlined: Rc::default(),
+                    }
                 });
                 let changed = kept.text != self.text;
                 let kept = Kept { text: self.text.clone(), ..kept };
@@ -594,6 +633,7 @@ impl Element for RichText {
         if !self.in_control && hitbox.is_hovered(window) && link_at(window.mouse_position()).is_some() {
             window.set_cursor_style(CursorStyle::Arrow, hitbox);
         }
+        self.underline_hovered_link(&layout, hitbox, &kept.underlined, window, cx);
         self.follow_thread_hovers(&layout, hitbox, window);
         let Some(on_link) = self.on_link.clone() else { return };
         let hitbox = hitbox.clone();
@@ -624,6 +664,39 @@ impl Element for RichText {
             }
         });
     }
+}
+
+/// Where a stretch of the text is on each line it reaches: from, to and the line's top. The room
+/// after its end, kept past its glyphs, is left out.
+fn line_spans(text: &str, layout: &TextLayout, range: Range<usize>, room: Pixels) -> Vec<(Pixels, Pixels, Pixels)> {
+    let Some(line) = layout.line_layout_for_index(range.start) else { return Vec::new() };
+    let line_start = text[..range.start.min(text.len())].rfind('\n').map_or(0, |at| at + 1);
+    let breaks: Vec<usize> = line
+        .wrap_boundaries
+        .iter()
+        .filter_map(|wrap| line.unwrapped_layout.runs.get(wrap.run_ix)?.glyphs.get(wrap.glyph_ix))
+        .map(|glyph| line_start + glyph.index)
+        .filter(|at| *at > range.start && *at < range.end)
+        .collect();
+    let left = layout.bounds().left();
+    let starts = std::iter::once(range.start).chain(breaks.iter().copied());
+    let ends = breaks.iter().copied().chain(std::iter::once(range.end));
+    starts
+        .zip(ends)
+        .enumerate()
+        .filter_map(|(index, (from, to))| {
+            // An index where a line wraps is placed at the end of the line before it.
+            let mut end = layout.position_for_index(to)?;
+            if to == range.end {
+                end.x -= room;
+            }
+            let from_x = match layout.position_for_index(from) {
+                Some(start) if index == 0 && start.y == end.y => start.x,
+                _ => left,
+            };
+            (end.x > from_x).then_some((from_x, end.x, end.y))
+        })
+        .collect()
 }
 
 /// The thread whose chip is at `position`, and where the chip is.
@@ -1101,6 +1174,15 @@ mod tests {
         let starts = [15, 20, 25];
         assert!(first_line_below(7, px(11.)).is_some_and(|offset| starts.contains(&offset)));
     }
+}
+
+/// The run the byte at `index` is drawn in.
+fn run_at(runs: &[TextRun], index: usize) -> Option<&TextRun> {
+    let mut end = 0;
+    runs.iter().find(|run| {
+        end += run.len;
+        index < end
+    })
 }
 
 /// The runs with the text in `range` in `color`, split where it starts and ends.

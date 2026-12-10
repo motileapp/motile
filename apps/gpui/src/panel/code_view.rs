@@ -31,6 +31,8 @@ const LINE_HEIGHT: f32 = 18.;
 /// How many lines show above the lines asked for when they are brought into view.
 const LINES_ABOVE: f32 = 3.;
 const FILE_GAP: f32 = 12.;
+/// The room over the lines of a file shown without its heading.
+const TOP_ROOM: f32 = 8.;
 const TEXT_INSET: f32 = 8.;
 /// The width of a column of the code font.
 const ADVANCE: f32 = 7.6;
@@ -529,7 +531,7 @@ impl CodeView {
         let mut y = 0.;
         for (index, file) in document.files.iter().enumerate() {
             let closed = document.headed && collapsed.contains(&file.path);
-            let heading = if document.headed { HEADING_HEIGHT } else { 0. };
+            let heading = if document.headed { HEADING_HEIGHT } else { TOP_ROOM };
             let media = media_heights.iter().find(|(file, _)| *file == index).map_or(0., |(_, height)| *height);
             let rows = if closed { 0 } else { file.lines.len() };
             let block = Block { file: index, top: y, rows, heading, media };

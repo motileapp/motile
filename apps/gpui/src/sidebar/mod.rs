@@ -28,7 +28,7 @@ use motile_core::api::Section;
 
 pub use self::footer::SidebarFooter;
 use self::list::{Layout, RecycledList, place};
-use self::rows::{EMPTY_LINE_HEIGHT, LIST_DIVIDER, THREAD_ROW_HEIGHT, list_divider};
+use self::rows::{EMPTY_LINE_HEIGHT, LIST_DIVIDER, THREAD_ROW_HEIGHT};
 use self::search::RESULT_ROW_HEIGHT;
 pub use self::stats::{mark_symbol, show_stats};
 pub use self::update_by_hand::UpdateByHandSheet;
@@ -53,11 +53,8 @@ const SIDEBAR_EDGE: f32 = ROW_INSET + ROW_PADDING;
 const BUTTON_OUTSET: f32 = 4.;
 /// The height of a row of one line.
 pub const DONE_ROW_HEIGHT: f32 = ControlSize::Regular.height();
-/// The least the gap over the sections takes, when the list is fuller than its room: the divider
-/// it draws then.
+/// The least the gap over the sections takes, when the list is fuller than its room.
 const GAP_LEAST: f32 = LIST_DIVIDER;
-/// How close the sections may come under the rows above them before the gap draws a divider.
-const GAP_DIVIDED: f32 = 80.;
 /// How far a row's lines stand from its highlight's top and bottom.
 const TOP_PADDING: f32 = 5.;
 const BOTTOM_PADDING: f32 = 7.;
@@ -215,7 +212,6 @@ enum Item {
     Section(Shelf),
     Shelved(Shelf, usize),
     Starting(usize),
-    SectionEnd(Shelf),
 }
 
 /// What the lists are made of, worked out again only once the store changed, so that a frame that
@@ -556,7 +552,6 @@ impl Sidebar {
             Item::Empty => EMPTY_LINE_HEIGHT + 2. * (6. + ROW_GAP / 2.),
             Item::NewThread | Item::Section(_) | Item::Shelved(..) | Item::Starting(_) => DONE_ROW_HEIGHT + ROW_GAP,
             Item::Gap => GAP_LEAST,
-            Item::SectionEnd(_) => LIST_DIVIDER,
         }
     }
 
@@ -617,7 +612,7 @@ impl Sidebar {
                 .filter(|(shelf, count)| *count > 0 || (*shelf == Shelf::Working && !starting.is_empty()))
                 .collect()
         };
-        for (index, (shelf, count)) in shown.iter().enumerate() {
+        for (shelf, count) in shown.iter() {
             sections.push(Item::Section(*shelf));
             if !shelf.expanded(&store.prefs) {
                 continue;
@@ -626,9 +621,6 @@ impl Sidebar {
                 sections.extend((0..starting.len()).map(Item::Starting));
             }
             sections.extend((0..*count).map(|at| Item::Shelved(*shelf, at)));
-            if index < shown.len() - 1 {
-                sections.push(Item::SectionEnd(*shelf));
-            }
         }
         let gap = (!sections.is_empty()).then(|| {
             items.push(Item::Gap);
@@ -698,7 +690,6 @@ impl Sidebar {
             Item::Empty => "empty".into(),
             Item::NewThread => "new-thread".into(),
             Item::Gap => "gap".into(),
-            Item::SectionEnd(shelf) => format!("end-{}", shelf.group()),
             Item::Section(shelf) => shelf.group().into(),
             Item::Shelved(shelf, at) => {
                 shelf.threads(self.store.read(cx)).get(at).map(|thread| thread.id.clone()).unwrap_or_default()
@@ -767,11 +758,7 @@ impl Sidebar {
                 }
                 Item::Empty => self.empty_line(cx),
                 Item::NewThread => self.new_thread_row(cx),
-                Item::Gap if layout.heights[index] <= GAP_DIVIDED => {
-                    div().size_full().flex().flex_col().justify_end().child(list_divider(cx)).into_any_element()
-                }
                 Item::Gap => div().into_any_element(),
-                Item::SectionEnd(_) => list_divider(cx),
                 Item::Section(shelf) => self.section_row(shelf, cx),
                 Item::Shelved(shelf, at) => {
                     let Some(thread) = shelf.threads(self.store.read(cx)).get(at).cloned() else { continue };

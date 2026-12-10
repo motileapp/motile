@@ -47,7 +47,6 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -126,7 +125,7 @@ fun UiRich.annotated(color: Color, palette: Palette, inlines: Int = 0): Annotate
         if (link.start < 0 || link.len <= 0 || end > length) continue
         val style = SpanStyle(color = palette.primary)
         builder.addStyle(style, link.start, end)
-        builder.addLink(LinkAnnotation.Url(link.url, TextLinkStyles(style)) { Platform.open(link.url) }, link.start, end)
+        builder.addLink(LinkAnnotation.Url(link.url, Typesetter.linkStyles(style)) { Platform.open(link.url) }, link.start, end)
     }
     return builder.toAnnotatedString()
 }

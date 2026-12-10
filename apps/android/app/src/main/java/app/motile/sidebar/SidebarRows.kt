@@ -360,10 +360,7 @@ fun DraftRows(
 /** How tall the list's divider is, with the room around it. */
 val listDividerHeight = 1.dp + (4.dp + rowGap / 2) * 2
 
-/** How close the sections may come under the rows above them before a divider sets them apart. */
-val closestSections = 80.dp
-
-/** The line that sets a group of the list's rows off from the rows under it: the drafts, or an open section. */
+/** The line under the drafts. Its height is also the least room over the sections. */
 @Composable
 fun ListDivider() {
     ThemeDivider(Modifier.padding(horizontal = sidebarEdge, vertical = 4.dp + rowGap / 2), dashed = true)
@@ -645,7 +642,7 @@ fun SectionLine(section: ThreadSection, count: Int, expanded: Boolean, modifier:
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(section.title, size = TextSize.Xs, weight = FontWeight.Medium, color = color, maxLines = 1)
         Text("$count", style = Theme.uiDigits(TextSize.Xs), color = palette.mutedStrongestForeground)
-        Spacer(Modifier.weight(1f))
+        ThemeDivider(Modifier.weight(1f).padding(horizontal = 3.dp))
         SidebarChevron(expanded, lit)
     }
 }

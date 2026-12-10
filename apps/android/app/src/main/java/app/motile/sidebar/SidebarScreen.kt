@@ -45,7 +45,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
@@ -149,10 +148,6 @@ private sealed interface SidebarItem {
         override val id = "gap"
     }
 
-    /** The line under an open section that has another below it. */
-    data class SectionEnd(val section: ThreadSection) : SidebarItem {
-        override val id: String get() = "end:${section.raw}"
-    }
 
     /** The thread of an active row or a shelf's, which can be moved among the others of its list. */
     val listedThread: ThreadInfo?
@@ -427,13 +422,7 @@ fun SidebarScreen(underThread: Boolean) {
                             }
                         }
                         SidebarItem.NewThread -> NewThreadRow(Modifier.fillMaxWidth().height(lineHeight))
-                        SidebarItem.Gap -> {
-                            val room = with(LocalDensity.current) { gap.room.toDp() }
-                            Box(Modifier.fillMaxWidth().height(listDividerHeight)) {
-                                if (room + listDividerHeight <= closestSections) ListDivider()
-                            }
-                        }
-                        is SidebarItem.SectionEnd -> ListDivider()
+                        SidebarItem.Gap -> Box(Modifier.fillMaxWidth().height(listDividerHeight))
                         is SidebarItem.Header -> SectionHeader(item.section, item.count, expanded(item.section)) {
                             setExpanded(item.section, !expanded(item.section))
                         }
@@ -503,26 +492,20 @@ private fun items(
     if (store.offersNewThread(store.listedDrafts, active)) add(SidebarItem.NewThread)
     val shown = sections.filter { (section, threads) -> threads.isNotEmpty() || (section == ThreadSection.Working && starting.isNotEmpty()) }
     if (shown.isNotEmpty()) add(SidebarItem.Gap)
-    shown.forEachIndexed { index, (section, threads) ->
+    shown.forEach { (section, threads) ->
         val drafts = if (section == ThreadSection.Working) starting else emptyList()
         add(SidebarItem.Header(section, drafts.size + threads.size))
-        if (!expanded(section)) return@forEachIndexed
+        if (!expanded(section)) return@forEach
         drafts.forEach { add(SidebarItem.Starting(it)) }
         threads.forEach { add(SidebarItem.Slim(it)) }
-        if (index < shown.size - 1) add(SidebarItem.SectionEnd(section))
     }
 }
 
 /**
  * Lays the list out top down, but while all of it fits, with the room it leaves above the gap's
- * row, so that the sections rest at the bottom. The list only arranges its rows while they all fit,
- * so the room can't outlast that and leave the list longer than its rows.
+ * row, so that the sections rest at the bottom.
  */
 private class SectionsGap(private val index: () -> Int) : Arrangement.Vertical {
-    /** The room above the gap's row, in pixels, as the list was last arranged. */
-    var room by mutableIntStateOf(0)
-        private set
-
     override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
         val at = index()
         val spare = if (at in sizes.indices) maxOf(0, totalSize - sizes.sum()) else 0
@@ -532,7 +515,6 @@ private class SectionsGap(private val index: () -> Int) : Arrangement.Vertical {
             outPositions[i] = y
             y += size
         }
-        if (room != spare) room = spare
     }
 }
 

@@ -6,7 +6,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -32,6 +31,7 @@ import app.motile.theme.Palette
 import app.motile.theme.TextSize
 import app.motile.theme.fontSize
 import app.motile.theme.Theme
+import app.motile.transcript.Typesetter
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -527,7 +527,7 @@ private object ProseSetter {
             val len = link.int("len")
             val url = link.string("url")
             if (!inRange(start, len) || url.isEmpty()) continue
-            addLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = palette.primary))), start, start + len)
+            addLink(LinkAnnotation.Url(url, Typesetter.linkStyles(SpanStyle(color = palette.primary))), start, start + len)
         }
     }
 

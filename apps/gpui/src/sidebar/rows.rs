@@ -836,8 +836,7 @@ pub fn quieted(element: AnyElement, quiet: bool, cx: &App) -> AnyElement {
     div().opacity(colors(cx).opacity(Opacity::Disabled)).child(element).into_any_element()
 }
 
-/// The line that sets a group of the list's rows off from the rows under it: the drafts, or an
-/// open section.
+/// The line under the drafts.
 pub fn list_divider(cx: &App) -> AnyElement {
     div().mx(px(SIDEBAR_EDGE)).my(px(4. + ROW_GAP / 2.)).child(dashed_divider(cx)).into_any_element()
 }
