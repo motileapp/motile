@@ -32,11 +32,18 @@ pub fn find(readable: &Readable, named: &str, folder: &str, worked_in: &[PathBuf
     };
     candidates.iter().find_map(|candidate| {
         let candidate = file_links::normal(candidate.to_str()?)?;
-        match file_links::within(&candidate, folder) {
+        match file_links::within(&candidate, folder).or_else(|| within_really(&candidate, folder)) {
             Some(inside) => files::inside(folder, &inside).is_ok_and(|found| found.is_file()).then_some(inside),
             None => readable.file(&candidate).is_ok().then_some(candidate),
         }
     })
+}
+
+/// Where the path is inside the folder once both are resolved, as `/tmp` is `/private/tmp` on a Mac.
+fn within_really(path: &str, folder: &str) -> Option<String> {
+    let path = std::fs::canonicalize(path).ok()?;
+    let folder = std::fs::canonicalize(folder).ok()?;
+    file_links::within(path.to_str()?, folder.to_str()?)
 }
 
 /// The folders a shell command changes into with `cd`, the last first, from `cwd`. A folder the

@@ -4886,7 +4886,7 @@ async fn a_reply_holds_the_files_it_points_at_where_they_are_and_a_client_reads_
     for _ in 0..50 {
         let transcript = finished_transcript(&connection, &thread_id).await;
         let found = transcript.items.into_iter().find(|item| matches!(item.kind, ItemKind::Assistant { .. }));
-        if found.as_ref().is_some_and(|reply| reply.files.len() == 5) {
+        if found.as_ref().is_some_and(|reply| reply.files.iter().any(|file| file.named == "style.py")) {
             reply = found;
             break;
         }
@@ -4897,10 +4897,16 @@ async fn a_reply_holds_the_files_it_points_at_where_they_are_and_a_client_reads_
     let [inside @ .., ("src/greeting/style.py", guide), ("style.py", searched)] = &files[..] else {
         panic!("the style guide is found: {files:?}")
     };
-    assert_eq!(
-        inside,
-        [("lib/greeting.py", "lib/greeting.py"), ("lib/__init__.py", "lib/__init__.py"), ("greet.py", "greet.py")]
-    );
+    let [
+        ("lib/greeting.py", "lib/greeting.py"),
+        ("lib/__init__.py", "lib/__init__.py"),
+        (absolute, "lib/greeting.py"),
+        ("greet.py", "greet.py"),
+    ] = inside
+    else {
+        panic!("the files of the project are found where they are: {inside:?}")
+    };
+    assert!(absolute.starts_with('/') && absolute.ends_with("/project/lib/greeting.py"));
     assert!(guide.starts_with('/') && guide.ends_with("/fake-agent-style-guide/src/greeting/style.py"));
     assert_eq!(searched, guide);
 
