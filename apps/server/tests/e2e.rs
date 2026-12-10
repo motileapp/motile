@@ -7458,6 +7458,28 @@ async fn a_thread_started_over_a_link_uses_the_links_of_its_server() {
 }
 
 #[tokio::test]
+async fn an_agent_of_another_server_starts_a_thread_without_a_project_in_a_folder_of_its_own() {
+    let (studio, workshop, _connection, project) = linked_servers(&[(0, 1)]).await;
+    let start = tool_call(
+        remote_caller(AgentAccess::Full, project.origin.clone()),
+        "start_agent",
+        json!({"prompt": "Say hello.", "project": "No project"}),
+    );
+    let links = studio.hub.links().unwrap();
+    let mut folders = Vec::new();
+    for _ in 0..2 {
+        let LinkReply::Tool { result } = links.request(&workshop.key(), &start).await.unwrap() else {
+            panic!("the agent starts")
+        };
+        let child = workshop.hub.thread(result["id"].as_str().unwrap()).await.unwrap();
+        folders.push(PathBuf::from(child.cwd));
+    }
+    let root = workshop.dir.path().join("no-project");
+    assert!(folders.iter().all(|folder| folder.parent() == Some(root.as_path()) && folder.is_dir()), "{folders:?}");
+    assert_ne!(folders[0], folders[1]);
+}
+
+#[tokio::test]
 async fn an_agent_starts_an_agent_on_a_linked_server_and_waits_for_its_reply() {
     let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
     let parent = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Ask another server").await;

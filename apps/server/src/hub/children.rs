@@ -393,7 +393,8 @@ impl Hub {
         }
         let agent = start.agent.as_deref().map(parse_agent).transpose()?;
         self.wait_for_start_call(caller, &text).await;
-        let own = match start.project.as_deref().filter(|_| caller.remote.is_some()) {
+        let named = start.project.as_deref().filter(|_| caller.remote.is_some());
+        let own = match named {
             Some(named) => {
                 let project = self.project_named(named).await?;
                 Thread { project_id: project.id, cwd: project.path, ..self.own_thread(caller).await? }
@@ -433,7 +434,9 @@ impl Hub {
             from: None,
             side_chat_of: None,
         };
-        let folder = (!start.worktree).then(|| own.cwd.clone());
+        // A project named from another server is started in as the user starts one there: in its
+        // folder, or a folder of its own without a project.
+        let folder = (!start.worktree && named.is_none()).then(|| own.cwd.clone());
         let mut stored = self.new_thread(new_thread, &prompt, &[], folder).await?;
         let child_id = stored.thread.id.clone();
         let model = stored.thread.model.clone().map(|model| self.model_name(account.agent, &model).unwrap_or(model));
