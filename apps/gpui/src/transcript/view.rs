@@ -49,6 +49,9 @@ pub struct TranscriptView {
     requested_highlight: HashSet<String>,
     /// The rows that came into view needing highlighting, to ask for after the frame.
     needs_highlight: Rc<RefCell<Vec<String>>>,
+    /// The rows the list drew in the frame, told to the core after it when they changed.
+    drawn: Rc<RefCell<Drawn>>,
+    in_view: HashSet<String>,
     copied: Option<String>,
     copied_task: Option<Task<()>>,
     /// The item of the list the pointer is over, whose message or reply shows its time and copy
@@ -119,6 +122,8 @@ impl TranscriptView {
             fetched: HashSet::new(),
             requested_highlight: HashSet::new(),
             needs_highlight: Rc::default(),
+            drawn: Rc::default(),
+            in_view: HashSet::new(),
             copied: None,
             copied_task: None,
             hovered: None,
@@ -665,6 +670,23 @@ impl TranscriptView {
         self.store.update(cx, |store, _| store.send(Command::Highlight { thread_id, row_ids: fresh }));
     }
 
+    /// Tells the core the rows on screen when they changed, so that it reads ahead the files their
+    /// replies name.
+    fn tell_in_view(&mut self, cx: &mut Context<Self>) {
+        let drawn = {
+            let mut drawn = self.drawn.borrow_mut();
+            drawn.pending = false;
+            std::mem::take(&mut drawn.rows)
+        };
+        if self.agent || drawn == self.in_view {
+            return;
+        }
+        let Some(thread_id) = self.model.read(cx).thread_id.clone() else { return };
+        let row_ids = drawn.iter().cloned().collect();
+        self.in_view = drawn;
+        self.store.update(cx, |store, _| store.send(Command::InView { thread_id, row_ids }));
+    }
+
     /// The time and copy button of each row that is fading them in or out: whether they show,
     /// and when they set out.
     fn meta_fades(&self) -> Rc<HashMap<String, (bool, Instant)>> {
@@ -676,6 +698,13 @@ impl TranscriptView {
                 .collect(),
         )
     }
+}
+
+#[derive(Default)]
+struct Drawn {
+    rows: HashSet<String>,
+    /// Whether the core is told after this frame.
+    pending: bool,
 }
 
 impl Render for TranscriptView {
@@ -744,6 +773,7 @@ impl Render for TranscriptView {
             found: model.found.clone(),
         };
         let needs_highlight = self.needs_highlight.clone();
+        let drawn = self.drawn.clone();
         let requested = self.requested_highlight.clone();
         let entity = cx.entity().downgrade();
         let bottom = self.bottom_inset;
@@ -760,6 +790,15 @@ impl Render for TranscriptView {
                 Item::Bottom => return div().h(px(bottom)).into_any_element(),
                 Item::Row(row) => match rows.get(*row) {
                     Some(model) => {
+                        let mut shown = drawn.borrow_mut();
+                        shown.rows.insert(model.row.id.clone());
+                        if !std::mem::replace(&mut shown.pending, true) {
+                            let entity = entity.clone();
+                            cx.defer(move |cx| {
+                                let _ = entity.update(cx, |view, cx| view.tell_in_view(cx));
+                            });
+                        }
+                        drop(shown);
                         if model.needs_highlight() && !requested.contains(&model.row.id) {
                             needs_highlight.borrow_mut().push(model.row.id.clone());
                             let entity = entity.clone();

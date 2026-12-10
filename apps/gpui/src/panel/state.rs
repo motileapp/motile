@@ -607,11 +607,28 @@ pub enum FileContent {
     Binary(u64),
 }
 
+/// Whether the answer is the text already shown, which then stays with its highlighting.
+fn same(shown: Option<&Loaded<FileContent>>, answer: &FileContent) -> bool {
+    let (Some(Loaded::Ready(FileContent::Text(old, old_cut))), FileContent::Text(new, new_cut)) = (shown, answer)
+    else {
+        return false;
+    };
+    let text = |document: &CodeDocument| {
+        document.files.iter().map(|file| (file.kinds.clone(), file.lines.clone())).collect::<Vec<_>>()
+    };
+    old_cut == new_cut && text(old) == text(new)
+}
+
 fn read_file(answer: Value, path: &str, id: String) -> FileContent {
     match answer["kind"].as_str() {
         Some("text") => {
             let lines: Vec<String> = serde_json::from_value(answer["lines"].clone()).unwrap_or_default();
-            let document = CodeDocument::new(id, vec![CodeFile::whole(path.to_string(), lines)], false, false);
+            let file = CodeFile::whole(path.to_string(), lines);
+            let spans: Vec<Vec<u32>> = serde_json::from_value(answer["spans"].clone()).unwrap_or_default();
+            if spans.len() == file.lines.len() {
+                *file.spans() = spans;
+            }
+            let document = CodeDocument::new(id, vec![file], false, false);
             FileContent::Text(Arc::new(document), answer["truncated"].as_bool().unwrap_or(false))
         }
         Some(kind @ ("image" | "video")) => match answer["file"].as_str().filter(|file| !file.is_empty()) {
@@ -1370,21 +1387,36 @@ impl Store {
         });
     }
 
-    /// Asks the server for the file. What is shown of it stays until the answer is there.
+    /// Asks the server for the file. What is shown of it stays until the answer is there, and a
+    /// file that isn't shown yet shows as it was read ahead meanwhile.
     pub fn load_file(&mut self, path: &str, target: &PanelTarget) {
         let (project_id, thread_id) = target_request(target);
-        let id = format!("{}/{path}", target.key);
-        let command = Command::File {
+        let command = |cached| Command::File {
             server_id: target.server_id.clone(),
-            project_id,
-            thread_id,
+            project_id: project_id.clone(),
+            thread_id: thread_id.clone(),
             path: path.to_string(),
             blob: None,
+            cached,
         };
-        let read_path = path.to_string();
-        self.load_content(PanelTab::File(path.to_string()), command, target, move |value| {
-            read_file(value, &read_path, id)
-        });
+        let read = |path: &str| {
+            let (path, id) = (path.to_string(), format!("{}/{path}", target.key));
+            move |value| read_file(value, &path, id)
+        };
+        let tab = PanelTab::File(path.to_string());
+        self.look_into(target);
+        if !self.right_panel.contents.contains_key(&tab) {
+            let (shown, tab) = (target.clone(), tab.clone());
+            self.ask_read(command(true), read(path), move |store, result, _| {
+                let Ok(content) = result else { return };
+                let panel = &mut store.right_panel;
+                if panel.shown.as_ref() != Some(&shown) || !matches!(panel.contents.get(&tab), Some(Loaded::Loading)) {
+                    return;
+                }
+                panel.contents.insert(tab, Loaded::Ready(content));
+            });
+        }
+        self.load_content(tab, command(false), target, read(path));
     }
 
     /// Fetches the image or the video a diff shows in place of the file's lines; its picture is
@@ -1401,6 +1433,7 @@ impl Store {
             thread_id,
             path: path.to_string(),
             blob: Some(media.blob.clone()),
+            cached: false,
         };
         let blob = media.blob.clone();
         self.ask(command, move |store, result, _| {
@@ -1465,6 +1498,7 @@ impl Store {
                 }
                 store.right_panel.reading.remove(&answered);
                 let loaded = match result {
+                    Ok(content) if same(store.right_panel.contents.get(&answered), &content) => return,
                     Ok(content) => Loaded::Ready(content),
                     Err(error) => Loaded::Failed(error.into()),
                 };

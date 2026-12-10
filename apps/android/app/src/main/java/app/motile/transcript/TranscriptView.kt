@@ -102,6 +102,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /** What a row needs from the transcript around it. */
@@ -479,6 +480,17 @@ fun TranscriptView(
             if (wanted.isEmpty()) return@collect
             follower.highlighted += wanted
             store.core.send("highlight", mapOf("thread_id" to threadID, "row_ids" to wanted))
+        }
+    }
+    // The core reads ahead the files that the replies on screen name.
+    if (model !== store.agentTranscript) {
+        LaunchedEffect(state) {
+            snapshotFlow { state.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet() to model.threadID }
+                .distinctUntilChanged()
+                .collect { (rowIDs, threadID) ->
+                    threadID ?: return@collect
+                    store.core.send("in_view", mapOf("thread_id" to threadID, "row_ids" to rowIDs.toList()))
+                }
         }
     }
     // More room under the rows, as for the keyboard, is followed from near the end too.

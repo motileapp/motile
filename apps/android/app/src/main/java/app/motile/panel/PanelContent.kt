@@ -11,6 +11,7 @@ import app.motile.core.Pictures
 import app.motile.core.ViewedMedia
 import app.motile.core.bool
 import app.motile.core.coreError
+import app.motile.core.intLists
 import app.motile.core.long
 import app.motile.core.objects
 import app.motile.core.string
@@ -179,10 +180,24 @@ class PanelContent(val panel: RightPanel) {
         }
     }
 
-    /** Asks the server for the file. What is shown of it stays until the answer is there. */
+    /** Asks the server for the file. What is shown of it stays until the answer is there, and a file that isn't shown yet shows as it was read ahead meanwhile. */
     fun loadFile(path: String, target: PanelTarget) {
         val id = "${target.key}/$path"
-        load(PanelTab.File(path), "file", mapOf("path" to path), target) { readFile(it, path, id) }
+        val read = { answer: JSON -> readFile(answer, path, id) }
+        look(target)
+        if (contents[PanelTab.File(path)] == null) showReadAhead(path, target, read)
+        load(PanelTab.File(path), "file", mapOf("path" to path), target, read)
+    }
+
+    private fun showReadAhead(path: String, target: PanelTarget, read: (JSON) -> FileContent) {
+        val store = store ?: return
+        val tab = PanelTab.File(path)
+        val command = target.request + mapOf("server_id" to target.serverID, "path" to path, "cached" to true)
+        store.core.send("file", command, read = read) { result ->
+            val content = result.getOrNull() ?: return@send
+            if (shown != target || contents[tab] != Loaded.Loading) return@send
+            contents = contents + (tab to Loaded.Ready(content))
+        }
     }
 
     /** Fetches the image or the video a diff shows in place of the file's lines, and decodes its picture off the main thread. */
@@ -243,6 +258,7 @@ class PanelContent(val panel: RightPanel) {
             if (shown != target) return@send
             reading = reading - tab
             val content = result.getOrNull()
+            if (content != null && same(contents[tab]?.value, content)) return@send
             val loaded = if (content != null) Loaded.Ready(content) else Loaded.Failed(result.coreError?.message ?: "Something went wrong.")
             contents = contents + (tab to loaded)
         }
@@ -298,9 +314,18 @@ class PanelContent(val panel: RightPanel) {
         /** An image a file tab shows is decoded no larger than this on a side. */
         const val IMAGE_PIXELS = 4096
 
+        /** Whether the answer is the text already shown, which then stays with its highlighting. */
+        fun same(shown: FileContent?, answer: FileContent): Boolean {
+            if (shown !is FileContent.Text || answer !is FileContent.Text || shown.truncated != answer.truncated) return false
+            val (old, new) = shown.document.files to answer.document.files
+            return old.size == new.size && old.zip(new).all { (before, after) -> before.sameText(after) }
+        }
+
         fun readFile(answer: JSON, path: String, id: String): FileContent = when (answer.string("kind")) {
             "text" -> {
                 val file = CodeFile.whole(path, answer.strings("lines"))
+                val spans = answer.intLists("spans")
+                if (spans.size == file.lines.size) file.spans = spans
                 FileContent.Text(CodeDocument(id, listOf(file), truncated = false, headed = false), answer.bool("truncated"))
             }
             "image" -> Pictures.decode(File(answer.string("file")), IMAGE_PIXELS)?.let { FileContent.Image(it.asImageBitmap()) }

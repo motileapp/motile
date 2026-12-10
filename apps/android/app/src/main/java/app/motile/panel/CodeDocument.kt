@@ -63,6 +63,8 @@ class CodeFile(
 
     fun kind(line: Int): Kind = Kind.entries.getOrNull(kinds.getOrElse(line) { 0 }) ?: Kind.Unchanged
 
+    fun sameText(other: CodeFile) = lines == other.lines && kinds.contentEquals(other.kinds)
+
     /** The line as GitHub counts it, and on which side, for a comment on it. */
     fun commentable(line: Int): CommentableLine? {
         if (line !in lines.indices) return null

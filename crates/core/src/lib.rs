@@ -32,6 +32,7 @@ pub mod model_search;
 pub mod outbox;
 pub mod preferences;
 pub mod pull_request;
+pub mod read_ahead;
 pub mod releases;
 pub mod render;
 pub mod ricrac;

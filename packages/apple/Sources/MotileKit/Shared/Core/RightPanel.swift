@@ -855,10 +855,25 @@ final class RightPanel {
         }
     }
 
-    /// Asks the server for the file. What is shown of it stays until the answer is there.
+    /// Asks the server for the file. What is shown of it stays until the answer is there, and a
+    /// file that isn't shown yet shows as it was read ahead meanwhile.
     func loadFile(_ path: String, of target: PanelTarget) {
         let id = "\(target.key)/\(path)"
-        load(.file(path), "file", ["path": path], of: target) { Self.read(file: $0, path: path, id: id) }
+        let read = { (answer: JSON) in Self.read(file: answer, path: path, id: id) }
+        look(into: target)
+        if contents[.file(path)] == nil { showReadAhead(path, of: target, read: read) }
+        load(.file(path), "file", ["path": path], of: target, read: read)
+    }
+
+    private func showReadAhead(_ path: String, of target: PanelTarget, read: @escaping (JSON) -> FileContent) {
+        var command = target.request
+        command["server_id"] = target.serverID
+        command["path"] = path
+        command["cached"] = true
+        store?.core.send("file", command, read: read) { [weak self] result in
+            guard let self, self.shown == target, case .success(let content) = result, case .loading? = self.contents[.file(path)] else { return }
+            self.contents[.file(path)] = .ready(content)
+        }
     }
 
     /// Fetches the image or the video a diff shows in place of the file's lines, and decodes its
@@ -912,6 +927,7 @@ final class RightPanel {
             guard let self, self.shown == target else { return }
             self.reading.remove(tab)
             switch result {
+            case .success(let content) where Self.same(self.contents[tab]?.value, content): break
             case .success(let content): self.contents[tab] = .ready(content)
             case .failure(let error): self.contents[tab] = .failed(error.message)
             }
@@ -920,10 +936,18 @@ final class RightPanel {
         if let request { fileRequests[request] = tab }
     }
 
+    /// Whether the answer is the text already shown, which then stays with its highlighting.
+    private static func same(_ shown: FileContent?, _ answer: FileContent) -> Bool {
+        guard case .text(let old, let oldCut)? = shown, case .text(let new, let newCut) = answer else { return false }
+        return oldCut == newCut && old.files.map(\.kinds) == new.files.map(\.kinds) && old.files.map(\.lines) == new.files.map(\.lines)
+    }
+
     private static func read(file answer: JSON, path: String, id: String) -> FileContent {
         switch answer.string("kind") {
         case "text":
             let file = CodeFile(path: path, lines: answer.strings("lines"))
+            let spans = (answer["spans"] as? [[NSNumber]] ?? []).map { $0.map(\.int32Value) }
+            if spans.count == file.lines.count { file.spans = spans }
             return .text(CodeDocument(id: id, files: [file], truncated: false, headed: false), truncated: answer.bool("truncated"))
         case "image":
             let image = (try? Data(contentsOf: URL(fileURLWithPath: answer.string("file")))).flatMap(PlatformImage.decoded)

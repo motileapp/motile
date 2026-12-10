@@ -20,7 +20,7 @@ use serde::de::DeserializeOwned;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// More than a server sends of any file.
-const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// A connection that hears nothing for this long is given up, within a few seconds of it. Both
 /// sides keep it alive every 5s, and QUIC's default of 30s left a dead connection looking
 /// connected for half a minute.
@@ -316,8 +316,9 @@ impl Connection {
     }
 
     /// A file in a folder threads work in: what kind it is, its size, and the bytes the server
-    /// sends of a text. Those of an image or a video are written to `shown`.
-    pub async fn file(&self, request: &Request, shown: &Path) -> anyhow::Result<(FileKind, u64, Vec<u8>)> {
+    /// sends of a text, which fails beyond `limit` bytes. Those of an image or a video are written
+    /// to `shown`.
+    pub async fn file(&self, request: &Request, shown: &Path, limit: u64) -> anyhow::Result<(FileKind, u64, Vec<u8>)> {
         let (mut send, mut recv) = self.inner.open_bi().await.map_err(lost)?;
         write_frame(&mut send, request).await.map_err(lost_on_the_way)?;
         send.finish().map_err(lost)?;
@@ -334,7 +335,7 @@ impl Connection {
             receive(&mut recv, shown, sent, |_, _| {}).await?;
             return Ok((kind, size, Vec::new()));
         }
-        if sent > MAX_FILE_BYTES {
+        if sent > limit {
             bail!("The file is too large to show.");
         }
         let mut bytes = vec![0; sent as usize];

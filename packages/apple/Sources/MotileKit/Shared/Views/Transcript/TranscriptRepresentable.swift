@@ -33,6 +33,10 @@ struct TranscriptRepresentable {
             guard let threadID = model.threadID else { return }
             store.core.send("highlight", ["thread_id": threadID, "row_ids": rowIDs])
         }
+        view.onRowsInView = ofAgent ? nil : { rowIDs in
+            guard let threadID = model.threadID else { return }
+            store.core.send("in_view", ["thread_id": threadID, "row_ids": rowIDs])
+        }
         view.onToggleRow = { rowID in
             guard let threadID = model.threadID else { return }
             store.core.send("toggle_row", ["thread_id": threadID, "row_id": rowID])
