@@ -96,7 +96,7 @@ async fn main() -> anyhow::Result<()> {
         }
         CliCommand::Run { allow_keys, local, port } => {
             let options = BindOptions { local_only: local, port, ..BindOptions::default() };
-            run(&DataDir::new(cli.data_dir)?, allow_keys, options).await
+            run(&DataDir::for_server(cli.data_dir)?, allow_keys, options).await
         }
         CliCommand::Status => status(&DataDir::new(cli.data_dir)?).await,
         CliCommand::Logs => service::logs(),

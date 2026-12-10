@@ -55,7 +55,7 @@ use serde_json::Value;
 
 pub use self::alerts::AlertToast;
 pub use self::composer::ComposerScope;
-pub use self::git::{PendingGit, Toast, stage_label};
+pub use self::git::{CloneAs, PendingGit, Toast, stage_label};
 pub use self::projects::RepoListing;
 pub use self::pull_requests::PullRequests;
 pub use self::settings::{SettingsState, ThreadSignIn};
@@ -244,6 +244,16 @@ pub struct AddingProject {
     pub name: String,
 }
 
+/// The folder a new project or a clone would have, which its server says is taken: by the project
+/// `project_id` says, or by something else. `free_name` is the first name beside it that isn't.
+#[derive(Clone, PartialEq, Debug)]
+pub struct TakenFolder {
+    pub server_id: String,
+    pub path: String,
+    pub project_id: Option<String>,
+    pub free_name: String,
+}
+
 /// What to do with a project that was just made or cloned, once its server has told about it.
 type AwaitedProject = Box<dyn FnOnce(&mut Store, Project, &mut Context<Store>)>;
 
@@ -355,6 +365,8 @@ pub struct Store {
     pub repos: HashMap<String, Vec<Repo>>,
     pub repo_errors: HashMap<String, String>,
     pub adding_project: Option<AddingProject>,
+    /// The folder the panel's new project would have, taken, while the panel offers what to do.
+    pub project_taken: Option<TakenFolder>,
     /// Counts up when a project has been made or cloned.
     pub projects_added: u64,
     /// The project just made or cloned, and what to do with it once the server has told about it.
@@ -571,6 +583,7 @@ impl Store {
             repos: HashMap::new(),
             repo_errors: HashMap::new(),
             adding_project: None,
+            project_taken: None,
             projects_added: 0,
             awaited_project: None,
             awaited_folder: None,

@@ -137,7 +137,7 @@ fn alert_view(store: &Entity<Store>, toast: &Toast, alert: &AlertToast, c: &Colo
 }
 
 /// What follows is one click away: the push after a commit, the pull request after a push, the
-/// thread in a project that was cloned, the thread an alert is of.
+/// thread in a project that was cloned, the clone into a free folder, the thread an alert is of.
 pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoElement {
     let c = colors(cx);
     if let Some(alert) = &toast.alert {
@@ -147,18 +147,21 @@ pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoEl
     let view = store.clone();
     let open = store.clone();
     let updates = store.clone();
+    let clones = store.clone();
     let url = toast.url.clone();
     let next_label = toast.next_label();
     let opens_project = toast.project_id.is_some();
     let incompatible =
         store.read(cx).server(toast.server_id.as_deref()).filter(|server| server.is_incompatible()).cloned();
-    let count = [url.is_some(), next_label.is_some(), opens_project, incompatible.is_some()]
+    let clone_label = toast.clone_as.as_ref().map(|clone_as| format!("Clone as {}", clone_as.folder));
+    let count = [url.is_some(), next_label.is_some(), opens_project, incompatible.is_some(), clone_label.is_some()]
         .into_iter()
         .filter(|shown| *shown)
         .count();
     let next_index = usize::from(url.is_some());
     let project_index = next_index + usize::from(next_label.is_some());
     let update_index = project_index + usize::from(opens_project);
+    let clone_index = update_index + usize::from(incompatible.is_some());
     let title_color = if incompatible.is_some() { c.warning } else { c.foreground };
     let (symbol, symbol_color) = if incompatible.is_some() {
         ("triangle-alert", c.warning)
@@ -172,7 +175,7 @@ pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoEl
         if incompatible.is_some() {
             return div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(text);
         }
-        if !toast.failed {
+        if !toast.failed || toast.clone_as.is_some() {
             return div().text_size(TextSize::Xs).text_color(c.muted_foreground).line_clamp(2).child(text);
         }
         // The end is where a hook says what it found.
@@ -290,6 +293,20 @@ pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoEl
                                                 } else {
                                                     store.update_server(&server, RestartWhen::Idle);
                                                 }
+                                                cx.notify();
+                                            })
+                                        }),
+                                )
+                            })
+                            .when_some(clone_label, |row, label| {
+                                row.child(
+                                    ActionButton::new("toast-clone-as", label)
+                                        .primary()
+                                        .surface(Surface::Popover)
+                                        .margin(sharing(BUTTON_GAP, clone_index, count))
+                                        .on_click(move |_, _, cx| {
+                                            clones.update(cx, |store, cx| {
+                                                store.clone_toast_repo_again(cx);
                                                 cx.notify();
                                             })
                                         }),

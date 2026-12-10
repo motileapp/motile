@@ -64,6 +64,8 @@ pub struct Server {
     /// Since when this client has lost its connection to it, in seconds since 1970.
     pub offline_since: Option<f64>,
     pub home: String,
+    /// Where it makes new projects and clones; None from a server that makes them in `~/projects`.
+    pub projects_folder: Option<String>,
     /// The version of the server's program.
     pub version: String,
     pub protocol_version: u32,
@@ -145,6 +147,7 @@ impl From<ServerView> for Server {
             offline_since: view.offline_since,
             known: info.is_some(),
             home: info.as_ref().map(|info| info.home.clone()).unwrap_or_default(),
+            projects_folder: info.as_ref().and_then(|info| info.projects_folder.clone()),
             update: info.as_ref().and_then(|info| info.update).map(|update| ServerUpdate::reported(update, &version)),
             version,
             protocol_version: info.as_ref().map_or(0, |info| info.protocol),
@@ -404,6 +407,12 @@ impl Server {
 
     pub fn connected(&self) -> bool {
         self.state == State::Connected
+    }
+
+    /// Where it makes new projects and clones, with its home as `~`.
+    pub fn projects_folder_label(&self) -> String {
+        let Some(folder) = &self.projects_folder else { return "~/projects".into() };
+        shortened(folder, &self.home)
     }
 
     /// It and this client can't read each other until one of them is updated.
@@ -1721,6 +1730,16 @@ mod tests {
         assert_eq!(shortened("/home/me", "/home/me"), "~");
         assert_eq!(shortened("/home/meg/api", "/home/me"), "/home/meg/api");
         assert_eq!(shortened("/srv/api", ""), "/srv/api");
+    }
+
+    #[test]
+    fn new_projects_go_to_the_servers_projects_folder() {
+        let home = "/home/me".to_string();
+        let server =
+            |folder: Option<&str>| Server { home: home.clone(), projects_folder: folder.map(String::from), ..studio() };
+        assert_eq!(server(Some("/home/me/.motile/projects")).projects_folder_label(), "~/.motile/projects");
+        assert_eq!(server(Some("/srv/motile/projects")).projects_folder_label(), "/srv/motile/projects");
+        assert_eq!(server(None).projects_folder_label(), "~/projects");
     }
 
     #[test]

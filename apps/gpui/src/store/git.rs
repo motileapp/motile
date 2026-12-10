@@ -31,6 +31,8 @@ pub struct Toast {
     pub project_id: Option<String>,
     /// The server that can't be reached.
     pub server_id: Option<String>,
+    /// The clone to try again into another folder, when the one it would have is taken.
+    pub clone_as: Option<CloneAs>,
     /// The alert of a thread, which the toast opens.
     pub alert: Option<super::AlertToast>,
     /// Tells two toasts with the same words apart, so that the older one's timer leaves the
@@ -58,6 +60,14 @@ impl Toast {
             _ => None,
         }
     }
+}
+
+/// A repository to clone on a server into the folder of another name.
+#[derive(Clone, PartialEq, Debug)]
+pub struct CloneAs {
+    pub repo: String,
+    pub server_id: String,
+    pub folder: String,
 }
 
 /// An action that waits for the user to say where it should happen.

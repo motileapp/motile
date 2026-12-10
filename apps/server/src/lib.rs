@@ -27,6 +27,7 @@ pub mod media;
 pub mod pacing;
 pub mod pricing;
 pub mod pull_requests;
+pub mod relocate;
 pub mod reply_files;
 pub mod resets;
 pub mod ricrac;

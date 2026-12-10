@@ -114,7 +114,7 @@ fun ToastView(toast: Toast, modifier: Modifier = Modifier) {
                         )
                     }
                     toast.description?.let { description ->
-                        if (toast.failed && incompatible == null) {
+                        if (toast.failed && incompatible == null && toast.cloneAgain == null) {
                             Output(description)
                         } else {
                             SelectionContainer {
@@ -170,7 +170,7 @@ private fun AlertContent(title: String, alert: AlertToast, modifier: Modifier) {
 @Composable
 private fun incompatible(toast: Toast): Server? = LocalStore.current.server(toast.serverID)?.takeIf { it.isIncompatible }
 
-/** What follows from the toast: its pull request, the next git action, the project it added, the update its server needs. */
+/** What follows from the toast: its pull request, the next git action, the project it added, the clone again into a free folder, the update its server needs. */
 @Composable
 private fun Actions(toast: Toast, incompatible: Server?) {
     val store = LocalStore.current
@@ -180,6 +180,7 @@ private fun Actions(toast: Toast, incompatible: Server?) {
         if (url != null) add(Triple("View PR", next == null) { store.showPullRequest(url) })
         if (next != null) add(Triple(next, true) { store.runNextGit() })
         if (toast.projectID != null) add(Triple("Open project", true) { store.openToastProject() })
+        toast.cloneAgain?.let { add(Triple("Clone as ${it.folder}", true) { store.cloneAgain() }) }
         if (incompatible != null) {
             val app = incompatible.state == Server.State.ClientOutdated
             add(Triple(if (app) "Update App" else "Update", true) { if (app) store.updater.update() else store.update(incompatible) })

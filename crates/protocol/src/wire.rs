@@ -990,6 +990,9 @@ pub enum Request {
     /// repository in it and adds it as a project. `ProjectAdded` answers.
     NewProject {
         name: String,
+        /// When the folder is taken, `ProjectTaken` answers instead of an error.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ask_when_taken: bool,
     },
     /// Whether GitHub's `gh` can be used on the server. `Github` answers.
     GithubStatus,
@@ -1000,6 +1003,12 @@ pub enum Request {
     /// project. `ProjectAdded` answers.
     CloneRepo {
         repo: String,
+        /// The folder's name among the projects, instead of the repository's.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+        /// When the folder is taken by something else, `ProjectTaken` answers instead of an error.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ask_when_taken: bool,
     },
     /// The Linear workspaces the server is connected to. `Linear` answers.
     LinearStatus,
@@ -3350,6 +3359,10 @@ pub struct ServerInfo {
     pub protocol: u32,
     pub hostname: String,
     pub home: String,
+    /// Where new projects and clones go. None from a server older than `ProjectTaken`, which
+    /// puts them in `~/projects`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects_folder: Option<String>,
     pub agents: Vec<AgentInfo>,
     /// The models of the installed agents, in the order to offer them.
     pub models: Vec<ModelInfo>,
@@ -3721,6 +3734,14 @@ pub enum Message {
     },
     ProjectAdded {
         project_id: String,
+    },
+    /// The folder a new project or a clone would have is taken, by a project when `project_id`
+    /// says which, and `free_name` is the first name beside it that isn't.
+    ProjectTaken {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_id: Option<String>,
+        free_name: String,
     },
     Github {
         state: GitHubState,

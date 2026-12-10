@@ -12,7 +12,8 @@ use gpui_kit::*;
 use motile_protocol::wire::{GitHubState, Repo, RestartWhen};
 
 use crate::models::{
-    FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, interruption_label, last_component, waiting_phrase,
+    FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, interruption_label, last_component, shortened,
+    waiting_phrase,
 };
 use crate::store::settings::SettingsSection;
 use crate::store::{AddingProject, ComposerScope, PanelPage, Store};
@@ -240,7 +241,10 @@ impl CommandPanel {
 
     /// What is offered starts over from the first, and the folders under a typed path are asked for.
     fn query_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, _| store.panel_notice = None);
+        self.store.update(cx, |store, _| {
+            store.panel_notice = None;
+            store.project_taken = None;
+        });
         self.browse(window, cx);
         self.refresh(cx);
         self.highlighted = self.start_index(cx);
@@ -314,7 +318,10 @@ impl CommandPanel {
             }
             PanelPage::NewProject(id) => {
                 narrows = false;
-                vec![section("New project", vec![self.new_project(&id, cx)])]
+                match self.taken_items(&id, cx) {
+                    Some((title, items)) => vec![section(&title, items)],
+                    None => vec![section("New project", vec![self.new_project(&id, cx)])],
+                }
             }
             PanelPage::Github(id) => {
                 narrows = false;
@@ -548,7 +555,7 @@ impl CommandPanel {
     fn new_project(&self, id: &str, cx: &App) -> Item {
         let name = self.query_text(cx).trim().to_string();
         let title = if name.is_empty() { "Name the project".to_string() } else { format!("Create {name}") };
-        let detail = format!("A new Git repository in ~/projects on {}", self.server_name(id, cx));
+        let detail = self.new_repository_detail(id, cx);
         let server = id.to_string();
         let typed = name.clone();
         let mut item = Item::new("create", title, detail, ItemIcon::Symbol("square-plus"), move |this, _, cx| {
@@ -559,6 +566,63 @@ impl CommandPanel {
         item.off = name.is_empty();
         item.busy = self.store.read(cx).adding_project == Some(AddingProject { server_id: id.to_string(), name });
         item
+    }
+
+    fn new_repository_detail(&self, id: &str, cx: &App) -> String {
+        let folder = self.store.read(cx).server(Some(id)).map_or("~/projects".into(), Server::projects_folder_label);
+        format!("A new Git repository in {folder} on {}", self.server_name(id, cx))
+    }
+
+    /// What the server said is in the new project's folder, and what can be done instead: open
+    /// the project that is there or add the folder as one, or make the project under a free name.
+    fn taken_items(&self, id: &str, cx: &App) -> Option<(String, Vec<Item>)> {
+        let store = self.store.read(cx);
+        let taken = store.project_taken.clone().filter(|taken| taken.server_id == id)?;
+        let home = store.server(Some(id)).map(|server| server.home.clone()).unwrap_or_default();
+        let name = taken.name();
+        let path = shortened(&taken.path, &home);
+        let there = match taken.project_id.clone() {
+            Some(project_id) => {
+                let project = store.project(Some(&project_id)).cloned();
+                Item::new(
+                    "open-taken",
+                    format!("Open {name}"),
+                    path,
+                    ItemIcon::Project(Box::new(project)),
+                    move |this, _, cx| {
+                        let project_id = project_id.clone();
+                        this.store.update(cx, |store, cx| store.open_taken_project(&project_id, cx));
+                    },
+                )
+            }
+            None => {
+                let (server, folder) = (id.to_string(), taken.path.clone());
+                Item::new(
+                    "add-taken",
+                    format!("Add {name}"),
+                    path,
+                    ItemIcon::Symbol("folder-plus"),
+                    move |this, _, cx| {
+                        let (server, folder) = (server.clone(), folder.clone());
+                        this.store.update(cx, |store, cx| store.add_project_at(&server, folder, cx));
+                    },
+                )
+            }
+        };
+        let (server, free_name) = (id.to_string(), taken.free_name.clone());
+        let create = Item::new(
+            "create-free",
+            format!("Create {free_name}"),
+            self.new_repository_detail(id, cx),
+            ItemIcon::Symbol("square-plus"),
+            move |this, window, cx| {
+                let (name, server) = (free_name.clone(), server.clone());
+                this.set_query(name.clone(), window, cx);
+                this.store.update(cx, |store, _| store.new_project_named(name, &server));
+            },
+        )
+        .keeps_open();
+        Some((taken.new_project_message(&home), vec![there, create]))
     }
 
     fn repo_items(&self, id: &str, cx: &App) -> Vec<Item> {
@@ -573,7 +637,7 @@ impl CommandPanel {
             let (repo, server) = (name.to_string(), id.to_string());
             Item::new(format!("repo-{name}"), title, detail, ItemIcon::Symbol(symbol), move |this, _, cx| {
                 let (repo, server) = (repo.clone(), server.clone());
-                this.store.update(cx, |store, cx| store.clone_repo(repo, &server, cx));
+                this.store.update(cx, |store, cx| store.clone_repo(repo, None, &server, cx));
             })
         };
         let typed = self.query_text(cx).trim().to_string();

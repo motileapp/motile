@@ -64,6 +64,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         query = new
         highlighted = startIndex
         if (store.panelNotice != null) store.panelNotice = null
+        if (store.projectTaken != null) store.projectTaken = null
         browse()
     }
 
@@ -108,6 +109,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         if (!inStack) store.goToPanelPage(page)
         highlighted = startIndex
         store.panelNotice = null
+        store.projectTaken = null
         copied = false
         listing = null
         images = null
@@ -254,7 +256,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             }
             is PanelPage.NewProject -> {
                 narrows = false
-                listOf(PanelSection("New project", listOf(newProject(page.serverID))))
+                listOfNotNull(PanelSection("New project", listOf(newProject(page.serverID))), takenSection(page.serverID))
             }
             is PanelPage.GitHub -> {
                 narrows = false
@@ -372,12 +374,29 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     private fun newProject(id: String): PanelItem {
         val name = query.trim()
         val title = if (name.isEmpty()) "Name the project" else "Create $name"
-        return PanelItem("create", title, "A new Git repository in ~/projects on ${serverName(id)}", PanelIcon.Glyph(Symbol.SquarePlus), keepsOpen = true) {
+        val folder = store.server(id)?.shownProjectsFolder ?: "~/projects"
+        return PanelItem("create", title, "A new Git repository in $folder on ${serverName(id)}", PanelIcon.Glyph(Symbol.SquarePlus), keepsOpen = true) {
             store.newProject(name, id)
         }.apply {
             off = name.isEmpty()
             busy = store.addingProject == app.motile.core.AddingProject(id, name)
         }
+    }
+
+    /** What can be done about the folder the new project would have had, which is taken. */
+    private fun takenSection(id: String): PanelSection? {
+        val taken = store.projectTaken?.takeIf { it.serverID == id } ?: return null
+        val message = taken.message(store.server(id)?.home ?: "")
+        val use = if (taken.projectID != null) {
+            PanelItem("taken-open", "Open ${taken.name}", "Start a thread in the project", PanelIcon.Glyph(Symbol.Folder)) { store.openTakenProject() }
+        } else {
+            PanelItem("taken-add", "Add ${taken.name}", "Add the folder as a project", PanelIcon.Glyph(Symbol.FolderPlus)) { store.addTakenFolder() }
+        }
+        val create = PanelItem("taken-create", "Create ${taken.freeName}", "A new Git repository beside it", PanelIcon.Glyph(Symbol.SquarePlus), keepsOpen = true) {
+            type(taken.freeName)
+            store.newProject(taken.freeName, id)
+        }
+        return PanelSection(message, listOf(use, create))
     }
 
     private fun repoItems(id: String): List<PanelItem> {

@@ -2,6 +2,7 @@ package app.motile.core
 
 import android.webkit.MimeTypeMap
 import app.motile.platform.Symbol
+import app.motile.sidebar.shortenedFolder
 import app.motile.usage.cost
 import java.io.File
 import java.text.NumberFormat
@@ -284,7 +285,12 @@ data class Server(
     val fullDiskAccess: FullDiskAccessNotice? = null,
     /** It keeps terminals for its threads. */
     val terminals: Boolean = false,
+    /** Where new projects and clones go; none from a server that puts them in ~/projects. */
+    val projectsFolder: String? = null,
 ) {
+    /** Where new projects and clones go, with its home as `~`. */
+    val shownProjectsFolder: String get() = projectsFolder?.let { shortenedFolder(it, home) } ?: "~/projects"
+
     /** What a server's machine has, a fact each. */
     data class Machine(
         /** "macOS 27.2". */
@@ -478,6 +484,7 @@ data class Server(
                 screenSetup = json.obj("screen_setup")?.let(::ScreenSetup),
                 fullDiskAccess = json.obj("full_disk_access")?.let(FullDiskAccessNotice::of),
                 terminals = info?.bool("terminals") ?: false,
+                projectsFolder = info?.optionalString("projects_folder"),
             )
         }
 
@@ -852,6 +859,8 @@ data class Toast(
     val next: String? = null,
     /** The project to open a thread in. */
     val projectID: String? = null,
+    /** The repository to clone again into a free folder. */
+    val cloneAgain: CloneAgain? = null,
     /** The alert whose thread it opens. */
     val alert: AlertToast? = null,
     /** Tells apart two toasts that read alike, so that one going away by itself leaves the other. */
@@ -863,6 +872,27 @@ data class Toast(
             "create_pr" -> "Create PR"
             else -> null
         }
+}
+
+/** The repository a toast offers to clone again, into the folder named. */
+data class CloneAgain(val repo: String, val serverID: String, val folder: String)
+
+/** A new project's or a clone's folder that is taken: by the project `projectID` when it says, and `freeName` is free beside it. */
+data class ProjectTaken(val serverID: String, val path: String, val projectID: String?, val freeName: String) {
+    val name: String get() = path.trimEnd('/').substringAfterLast('/')
+
+    fun message(home: String): String {
+        val shown = shortenedFolder(path, home)
+        return if (projectID == null) "$shown already exists." else "$shown is already a project."
+    }
+
+    companion object {
+        /** The server's answer, when it says the folder is taken. */
+        fun of(answer: JSON, serverID: String): ProjectTaken? {
+            if (answer.string("type") != "project_taken") return null
+            return ProjectTaken(serverID, answer.string("path"), answer.optionalString("project_id"), answer.string("free_name"))
+        }
+    }
 }
 
 /** The thread an alert's toast is about, and where it is. */

@@ -6,6 +6,8 @@ use anyhow::Context;
 use motile_protocol::identity::DeviceKey;
 use serde::{Deserialize, Serialize};
 
+use crate::relocate;
+
 #[derive(Clone)]
 pub struct DataDir(PathBuf);
 
@@ -20,12 +22,38 @@ pub struct Account {
 }
 
 impl DataDir {
+    /// The server's folder. The one from before `~/.motile` is used where it is until the server
+    /// runs and moves it.
     pub fn new(explicit: Option<PathBuf>) -> anyhow::Result<Self> {
+        Self::open(explicit, false)
+    }
+
+    /// The server's folder for the server to run in, moved to `~/.motile` first when it was in the
+    /// place from before.
+    pub fn for_server(explicit: Option<PathBuf>) -> anyhow::Result<Self> {
+        Self::open(explicit, true)
+    }
+
+    fn open(explicit: Option<PathBuf>, moves: bool) -> anyhow::Result<Self> {
         let path = match explicit {
-            Some(path) => path,
-            None => default_data_dir().context("HOME isn't set; pass --data-dir.")?,
+            Some(path) if !relocate::is_former(&path) => path,
+            _ => {
+                let target = relocate::default_folder().context("HOME isn't set; pass --data-dir.")?;
+                match relocate::waiting(&target) {
+                    Some(former) if !moves => former,
+                    Some(former) => {
+                        relocate::move_folders(&former, &target)?;
+                        target
+                    }
+                    None => target,
+                }
+            }
         };
         std::fs::create_dir_all(&path).with_context(|| format!("{} can't be created.", path.display()))?;
+        let path = path.canonicalize().with_context(|| format!("{} can't be opened.", path.display()))?;
+        if let Some(former) = moves.then(|| relocate::finish(&path, &home()?)).transpose()?.flatten() {
+            relocate::point_service(&former, &path);
+        }
         Ok(Self(path))
     }
 
@@ -114,10 +142,6 @@ impl DataDir {
     }
 }
 
-fn default_data_dir() -> Option<PathBuf> {
-    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|value| !value.is_empty()) {
-        return Some(PathBuf::from(data_home).join("motile"));
-    }
-    let home = std::env::var_os("HOME").filter(|value| !value.is_empty())?;
-    Some(PathBuf::from(home).join(".local/share/motile"))
+fn home() -> anyhow::Result<PathBuf> {
+    relocate::home().context("HOME isn't set; pass --data-dir.")
 }

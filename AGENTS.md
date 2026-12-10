@@ -182,6 +182,10 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `dialogs.rs`, `dialogs/`, `hub/dialogs.rs`: the system dialogs on a Mac's screen, such as the
   keychain asking for a password, read from its windows, and the threads whose commands they hold
   up, which show them and whose agents are told.
+- `config.rs`, `relocate.rs`: the server's folder, `~/.motile` (`MOTILE_HOME`, `--data-dir`), with the
+  projects in its `projects`, and moving a server's folder there from `~/.local/share/motile` and its
+  projects from `~/projects`, with what names them: the database, the worktrees, the agents' sessions
+  and settings, and the service.
 - `pacing.rs`, `setup.rs`, `service.rs`, `update.rs`.
 - `tests/e2e.rs`: the server against `scripts/fake-agent` over real iroh connections.
 

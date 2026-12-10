@@ -40,7 +40,7 @@ struct CommandPanel: View {
         panel
             .onChange(of: query) {
                 highlighted.key(startIndex(page))
-                if store.panelNotice != nil { store.panelNotice = nil }
+                if store.panelNotice != nil || store.projectTaken != nil { store.clearPanelNotice() }
                 browse()
             }
             .onChange(of: store.github) { followGitHub() }
@@ -298,8 +298,12 @@ struct CommandPanel: View {
         }
     }
 
-    /// What a server refused, or why it couldn't list the repositories again.
+    /// What a server refused, what has the new project's folder, or why it couldn't list the
+    /// repositories again.
     private func notice(_ page: PanelPage) -> String? {
+        if case .newProject(let id) = page, let taken = store.projectTaken, taken.serverID == id {
+            return store.takenNotice(taken)
+        }
         guard case .github(let id) = page, store.repos[id] != nil else { return store.panelNotice }
         return store.panelNotice ?? store.repoErrors[id]
     }
@@ -380,7 +384,7 @@ struct CommandPanel: View {
             let title = store.servers.count > 1 ? "Add a project on \(serverName(id))" : "Add a project"
             sections = [PanelSection(title: title, items: sourceItems(id))]
         case .newProject(let id):
-            sections = [PanelSection(title: "New project", items: [newProject(on: id)])]
+            sections = [PanelSection(title: "New project", items: newProjectItems(on: id))]
             narrows = false
         case .github(let id):
             sections = [PanelSection(title: "Your GitHub", items: repoItems(id))]
@@ -503,14 +507,32 @@ struct CommandPanel: View {
         return [new, folder, github]
     }
 
-    private func newProject(on id: String) -> PanelItem {
-        let name = query.trimmingCharacters(in: .whitespaces)
-        var item = PanelItem(id: "create", title: name.isEmpty ? "Name the project" : "Create \(name)", detail: "A new Git repository in ~/projects on \(serverName(id))", icon: .symbol(.squarePlus), keepsOpen: true) {
+    private func newProjectItems(on id: String) -> [PanelItem] {
+        guard let taken = store.projectTaken, taken.serverID == id else { return [newProject(named: query.trimmingCharacters(in: .whitespaces), on: id)] }
+        return [takenItem(taken), newProject(named: taken.freeName, on: id)]
+    }
+
+    private func newProject(named name: String, on id: String) -> PanelItem {
+        let folder = store.server(id)?.projectsFolderShown ?? "~/projects"
+        var item = PanelItem(id: "create", title: name.isEmpty ? "Name the project" : "Create \(name)", detail: "A new Git repository in \(folder) on \(serverName(id))", icon: .symbol(.squarePlus), keepsOpen: true) {
             store.newProject(named: name, on: id)
         }
         item.off = name.isEmpty
         item.busy = store.addingProject == AddingProject(serverID: id, name: name)
         return item
+    }
+
+    /// Opens the project that has the folder, or adds the folder as one.
+    private func takenItem(_ taken: ProjectTaken) -> PanelItem {
+        let path = store.server(taken.serverID)?.shown(taken.path) ?? taken.path
+        guard let project = store.project(taken.projectID) else {
+            return PanelItem(id: "taken", title: "Add \(taken.name)", detail: "Add \(path) as a project", icon: .symbol(.folder)) {
+                store.addProject(serverID: taken.serverID, path: taken.path)
+            }
+        }
+        return PanelItem(id: "taken", title: "Open \(taken.name)", detail: "Start a thread in \(path)", icon: .project(project)) {
+            store.openTaken(taken)
+        }
     }
 
     private func repoItems(_ id: String) -> [PanelItem] {
@@ -794,7 +816,7 @@ struct CommandPanel: View {
 
     private func arrive() {
         highlighted.key(startIndex(page))
-        store.panelNotice = nil
+        store.clearPanelNotice()
         copied = false
         listing = nil
         images = nil

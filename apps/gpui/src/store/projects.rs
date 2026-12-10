@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Command;
-use motile_protocol::wire::{GitHubState, Repo, Request, WriterPurpose};
+use motile_protocol::wire::{GitHubState, Message, Repo, Request, WriterPurpose};
 
-use super::{AddingProject, PanelPage, Selection, Store, Toast};
+use super::{AddingProject, CloneAs, PanelPage, Selection, Store, TakenFolder, Toast};
 use crate::bridge::CoreError;
-use crate::models::{FolderListing, Project, ProjectImage, Server, writer_efforts};
+use crate::models::{FolderListing, Project, ProjectImage, Server, last_component, shortened, writer_efforts};
 
 /// Which servers are listing their GitHub repositories now, and when each last did.
 #[derive(Default)]
@@ -30,6 +30,37 @@ impl RepoListing {
 
 fn github_state(value: &serde_json::Value) -> Option<GitHubState> {
     serde_json::from_value(value["state"].clone()).ok()
+}
+
+impl TakenFolder {
+    /// The server's answer to a new project or a clone, when it says the folder is taken.
+    fn from_answer(answer: &serde_json::Value, server_id: String) -> Option<Self> {
+        if answer["type"] != "project_taken" {
+            return None;
+        }
+        let Ok(Message::ProjectTaken { path, project_id, free_name }) = serde_json::from_value(answer.clone()) else {
+            return None;
+        };
+        Some(Self { server_id, path, project_id, free_name })
+    }
+
+    /// The folder's name, which a project in it has.
+    pub fn name(&self) -> String {
+        last_component(&self.path)
+    }
+
+    /// What is in the folder a new project would have, its path read from the server's home.
+    pub fn new_project_message(&self, home: &str) -> String {
+        let path = shortened(&self.path, home);
+        if self.project_id.is_some() {
+            return format!("{path} is already a project.");
+        }
+        format!("{path} already exists.")
+    }
+
+    pub fn clone_message(&self, home: &str) -> String {
+        format!("{} is another repository.", shortened(&self.path, home))
+    }
 }
 
 impl Store {
@@ -228,18 +259,29 @@ impl Store {
     }
 
     /// Makes the project and opens a thread in it. The panel waits, so that a name that is taken
-    /// can be changed.
+    /// can be changed, or the folder that has it opened.
     pub fn new_project_named(&mut self, name: String, server_id: &str) {
         if self.adding_project.is_some() {
             return;
         }
         self.adding_project = Some(AddingProject { server_id: server_id.to_string(), name: name.clone() });
         self.panel_notice = None;
+        self.project_taken = None;
         let arrived = |store: &mut Store, project: Project, cx: &mut Context<Store>| {
             store.adding_project = None;
             store.open_thread_in(&project, cx);
         };
-        self.add(Request::NewProject { name }, server_id, arrived, |store, error, _| {
+        let taken = |store: &mut Store, taken: TakenFolder, _: &mut Context<Store>| {
+            store.adding_project = None;
+            if store.panel.is_none() {
+                let home = store.server(Some(&taken.server_id)).map(|server| server.home.clone()).unwrap_or_default();
+                store.error_message = Some(taken.new_project_message(&home));
+                return;
+            }
+            store.project_taken = Some(taken);
+        };
+        let request = Request::NewProject { name, ask_when_taken: true };
+        self.add(request, server_id, arrived, taken, |store, error, _| {
             store.adding_project = None;
             if store.panel.is_none() {
                 return store.fail(error);
@@ -248,14 +290,30 @@ impl Store {
         });
     }
 
-    /// Clones the repository while the toast says so, and opens a thread in it once it is there.
-    /// Someone who has gone elsewhere meanwhile is offered the thread instead.
-    pub fn clone_repo(&mut self, repo: String, server_id: &str, cx: &mut Context<Self>) {
-        let into = self.server(Some(server_id)).map(|server| format!(" on {}", server.short_name)).unwrap_or_default();
-        let cloning = Toast::new(format!("Cloning {repo}"), Some(format!("Into ~/projects{into}")));
+    /// Opens a thread in the project whose folder a new one would have had.
+    pub fn open_taken_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
+        let Some(project) = self.project(Some(project_id)).cloned() else { return };
+        self.open_thread_in(&project, cx);
+    }
+
+    /// Clones the repository while the toast says so, into the folder of its name or `folder`,
+    /// and opens a thread in it once it is there. Someone who has gone elsewhere meanwhile is
+    /// offered the thread instead.
+    pub fn clone_repo(&mut self, repo: String, folder: Option<String>, server_id: &str, cx: &mut Context<Self>) {
+        let server = self.server(Some(server_id));
+        let mut into = server.map_or("~/projects".into(), Server::projects_folder_label);
+        if let Some(folder) = &folder {
+            into = format!("{into}/{folder}");
+        }
+        if let Some(server) = server {
+            into = format!("{into} on {}", server.short_name);
+        }
+        let home = server.map(|server| server.home.clone()).unwrap_or_default();
+        let cloning = Toast::new(format!("Cloning {repo}"), Some(format!("Into {into}")));
         self.show_toast(Toast { pending: true, ..cloning }, cx);
         let from = self.selection.clone();
         let failed_repo = repo.clone();
+        let taken_repo = repo.clone();
         let arrived = move |store: &mut Store, project: Project, cx: &mut Context<Store>| {
             let cloned = Toast::new(format!("Cloned {repo}"), Some(project.path.clone()));
             if store.selection != from {
@@ -264,9 +322,27 @@ impl Store {
             store.show_toast(cloned, cx);
             store.open_thread_in(&project, cx);
         };
-        self.add(Request::CloneRepo { repo: failed_repo.clone() }, server_id, arrived, move |store, error, cx| {
+        let taken = move |store: &mut Store, taken: TakenFolder, cx: &mut Context<Store>| {
+            let clone_as = CloneAs {
+                repo: taken_repo.clone(),
+                server_id: taken.server_id.clone(),
+                folder: taken.free_name.clone(),
+            };
+            let message = taken.clone_message(&home);
+            let toast = Toast::failure(format!("Couldn't clone {taken_repo}"), message);
+            store.show_toast(Toast { clone_as: Some(clone_as), ..toast }, cx);
+        };
+        let request = Request::CloneRepo { repo: failed_repo.clone(), folder, ask_when_taken: true };
+        self.add(request, server_id, arrived, taken, move |store, error, cx| {
             store.show_toast(Toast::failure(format!("Couldn't clone {failed_repo}"), error.into()), cx);
         });
+    }
+
+    /// Clones the toast's repository again, into the folder it offers.
+    pub fn clone_toast_repo_again(&mut self, cx: &mut Context<Self>) {
+        let Some(clone_as) = self.toast.as_ref().and_then(|toast| toast.clone_as.clone()) else { return };
+        self.toast = None;
+        self.clone_repo(clone_as.repo, Some(clone_as.folder), &clone_as.server_id, cx);
     }
 
     fn add(
@@ -274,16 +350,22 @@ impl Store {
         request: Request,
         server_id: &str,
         arrived: impl FnOnce(&mut Store, Project, &mut Context<Store>) + 'static,
+        taken: impl FnOnce(&mut Store, TakenFolder, &mut Context<Store>) + 'static,
         failed: impl FnOnce(&mut Store, CoreError, &mut Context<Store>) + 'static,
     ) {
-        self.request_then(server_id, request, |store, result, cx| match result {
-            Ok(answer) => {
-                store.projects_added += 1;
-                let id = answer["project_id"].as_str().unwrap_or_default().to_string();
-                store.awaited_project = Some((id, Box::new(arrived)));
-                store.open_awaited_project(cx);
+        let server = server_id.to_string();
+        self.request_then(server_id, request, move |store, result, cx| {
+            let answer = match result {
+                Ok(answer) => answer,
+                Err(error) => return failed(store, error, cx),
+            };
+            if let Some(folder) = TakenFolder::from_answer(&answer, server) {
+                return taken(store, folder, cx);
             }
-            Err(error) => failed(store, error, cx),
+            store.projects_added += 1;
+            let id = answer["project_id"].as_str().unwrap_or_default().to_string();
+            store.awaited_project = Some((id, Box::new(arrived)));
+            store.open_awaited_project(cx);
         });
     }
 
@@ -380,6 +462,39 @@ impl Store {
             return;
         }
         self.panel_notice = None;
+        self.project_taken = None;
         self.composer_focus += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TakenFolder;
+
+    fn taken(answer: serde_json::Value) -> Option<TakenFolder> {
+        TakenFolder::from_answer(&answer, "studio".into())
+    }
+
+    #[test]
+    fn a_taken_folder_says_what_is_in_it() {
+        let project = taken(serde_json::json!({
+            "type": "project_taken",
+            "path": "/home/me/.motile/projects/api",
+            "project_id": "p1",
+            "free_name": "api-2",
+        }))
+        .unwrap();
+        assert_eq!(project.name(), "api");
+        assert_eq!(project.free_name, "api-2");
+        assert_eq!(project.new_project_message("/home/me"), "~/.motile/projects/api is already a project.");
+
+        let folder = TakenFolder { project_id: None, ..project };
+        assert_eq!(folder.new_project_message("/home/me"), "~/.motile/projects/api already exists.");
+        assert_eq!(folder.clone_message("/home/you"), "/home/me/.motile/projects/api is another repository.");
+    }
+
+    #[test]
+    fn an_added_project_is_not_a_taken_folder() {
+        assert_eq!(taken(serde_json::json!({ "type": "project_added", "project_id": "p1" })), None);
     }
 }

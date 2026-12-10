@@ -306,7 +306,7 @@ final class AppStore {
     private(set) var worktreeStarts: [String: String] = [:]
     private(set) var panel: PanelPage?
     /// What a server refused while the panel was adding a project.
-    var panelNotice: String?
+    private(set) var panelNotice: String?
     /// Whether GitHub can be used on each server, as last heard.
     private(set) var github: [String: GitHubState] = [:]
     /// The GitHub repositories each server last listed, and why one couldn't.
@@ -316,6 +316,8 @@ final class AppStore {
     private(set) var listingRepos: Set<String> = []
     @ObservationIgnored private var reposListed: [String: Date] = [:]
     private(set) var addingProject: AddingProject?
+    /// The folder the panel's new project would have, which is taken.
+    private(set) var projectTaken: ProjectTaken?
     /// Counts up when a project has been made or cloned.
     private(set) var projectsAdded = 0
     /// The project just made or cloned, and what to do with it once the server has told about it.
@@ -2411,45 +2413,92 @@ final class AppStore {
     }
 
     /// Makes the project and opens a thread in it. The panel waits, so that a name that is taken
-    /// can be changed.
+    /// can be changed, or what has the name opened.
     func newProject(named name: String, on serverID: String) {
         guard addingProject == nil else { return }
         addingProject = AddingProject(serverID: serverID, name: name)
         panelNotice = nil
-        add(["type": "new_project", "name": name], on: serverID, arrived: { [weak self] project in
+        add(["type": "new_project", "name": name, "ask_when_taken": true], on: serverID, arrived: { [weak self] project in
             self?.addingProject = nil
+            self?.projectTaken = nil
             self?.openThread(in: project)
+        }, taken: { [weak self] taken in
+            guard let self else { return }
+            addingProject = nil
+            guard panel != nil else { return errorMessage = takenNotice(taken) }
+            projectTaken = taken
         }, failed: { [weak self] error in
             guard let self else { return }
             addingProject = nil
+            projectTaken = nil
             guard panel != nil else { return alert(error) }
             panelNotice = error.message
         })
     }
 
+    /// What has the folder a new project would have.
+    func takenNotice(_ taken: ProjectTaken) -> String {
+        let path = server(taken.serverID)?.shown(taken.path) ?? taken.path
+        return taken.projectID == nil ? "\(path) already exists." : "\(path) is already a project."
+    }
+
+    /// Opens a thread in the project that has the folder a new project would have.
+    func openTaken(_ taken: ProjectTaken) {
+        guard let project = project(taken.projectID) else { return }
+        projectTaken = nil
+        openThread(in: project)
+    }
+
+    func clearPanelNotice() {
+        panelNotice = nil
+        projectTaken = nil
+    }
+
     /// Clones the repository while the toast over the thread says so, and opens a thread in it
     /// once it is there. Someone who has gone elsewhere meanwhile is offered the thread instead.
-    func clone(_ repo: String, on serverID: String) {
-        let into = server(serverID).map { " on \($0.shortName)" } ?? ""
-        show(Toast(title: "Cloning \(repo)", description: "Into ~/projects\(into)", pending: true))
+    /// `folder` names its folder instead of the repository.
+    func clone(_ repo: String, on serverID: String, folder: String? = nil) {
+        let server = server(serverID)
+        let into = [server?.projectsFolderShown ?? "~/projects", folder].compactMap { $0 }.joined(separator: "/")
+        let on = server.map { " on \($0.shortName)" } ?? ""
+        show(Toast(title: "Cloning \(repo)", description: "Into \(into)\(on)", pending: true))
         threadsShown += 1
         let from = selection
-        add(["type": "clone_repo", "repo": repo], on: serverID, arrived: { [weak self] project in
+        var request: JSON = ["type": "clone_repo", "repo": repo, "ask_when_taken": true]
+        if let folder { request["folder"] = folder }
+        add(request, on: serverID, arrived: { [weak self] project in
             guard let self else { return }
             guard selection == from else {
                 return show(Toast(title: "Cloned \(repo)", description: project.path, projectID: project.id))
             }
             show(Toast(title: "Cloned \(repo)", description: project.path))
             openThread(in: project)
+        }, taken: { [weak self] taken in
+            guard let self else { return }
+            let path = self.server(serverID)?.shown(taken.path) ?? taken.path
+            let retry = CloneRetry(repo: repo, serverID: serverID, folder: taken.freeName)
+            show(Toast(title: "Couldn't clone \(repo)", description: "\(path) is another repository.", failed: true, cloneAs: retry))
         }, failed: { [weak self] error in
             self?.show(Toast(title: "Couldn't clone \(repo)", description: error.message, failed: true))
         })
     }
 
-    private func add(_ request: JSON, on serverID: String, arrived: @escaping (Project) -> Void, failed: @escaping (CoreBridge.CoreError) -> Void) {
+    /// Clones the toast's repository again, into the folder it offers.
+    func cloneAgain() {
+        guard let retry = toast?.cloneAs else { return }
+        toast = nil
+        clone(retry.repo, on: retry.serverID, folder: retry.folder)
+    }
+
+    private func add(
+        _ request: JSON, on serverID: String, arrived: @escaping (Project) -> Void,
+        taken: @escaping (ProjectTaken) -> Void, failed: @escaping (CoreBridge.CoreError) -> Void
+    ) {
         core.send("request", ["server_id": serverID, "request": request]) { [weak self] result in
             guard let self else { return }
             switch result {
+            case .success(let answer) where answer.string("type") == "project_taken":
+                taken(ProjectTaken(serverID: serverID, json: answer))
             case .success(let answer):
                 projectsAdded += 1
                 awaitedProject = (answer.string("project_id"), arrived)
@@ -2917,7 +2966,7 @@ final class AppStore {
     func closePanel() {
         guard panel != nil else { return }
         panel = nil
-        panelNotice = nil
+        clearPanelNotice()
         composerFocus += 1
     }
 

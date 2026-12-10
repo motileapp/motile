@@ -19,6 +19,7 @@ use super::linked::refuse_if_moved;
 use super::{Caller, Hub, Live, NewMessage, TitleSource, file_name, thread_worktree};
 use crate::git;
 use crate::links::Links;
+use crate::relocate;
 use crate::store::StoredWorktree;
 
 const NO_LINKS: &str = "This server can't reach the account's other servers.";
@@ -103,8 +104,9 @@ impl Hub {
         Ok(())
     }
 
-    /// Adds the folder of the idle thread without a project as a project, and moves the thread into
-    /// it, where it goes on in the same session. Answers with the project's id.
+    /// Moves the folder of the idle thread without a project among the projects, named after its
+    /// words, adds it as a project and moves the thread into it, where it goes on in the same
+    /// session. Answers with the project's id.
     pub async fn turn_into_project(&self, thread_id: &str) -> anyhow::Result<String> {
         let cwd = {
             let live = self.live_or(thread_id, "That thread no longer exists.").await?;
@@ -114,9 +116,36 @@ impl Hub {
         if Path::new(&cwd).parent() != Some(self.no_project_folder.as_path()) {
             bail!("Only a thread without a project, in a folder of its own, can become a project.");
         }
-        let project_id = self.add_project(&cwd).await?;
+        let working = self
+            .each_thread(|live| (live.busy() && Path::new(&live.stored.thread.cwd).starts_with(&cwd)).then_some(()));
+        if !working.await.is_empty() {
+            bail!("Another thread is working in its folder. Try again once it stops.");
+        }
+        let root = self.projects_root()?;
+        let name = relocate::free_name(&root, &relocate::project_name(file_name(&cwd)), |_| false);
+        let folder = root.join(name).to_string_lossy().into_owned();
+        std::fs::rename(&cwd, &folder).with_context(|| format!("{cwd} can't be moved to {folder}."))?;
+        self.follow_folder(&cwd, &folder).await?;
+        let project_id = self.add_project(&folder).await?;
         self.move_to_project(thread_id, &project_id).await?;
         Ok(project_id)
+    }
+
+    /// Has every thread that worked in `from` work where it moved to.
+    async fn follow_folder(&self, from: &str, to: &str) -> anyhow::Result<()> {
+        let moves = relocate::Moves::new(vec![(from.to_string(), to.to_string())]);
+        let moved = self
+            .each_thread(|live| {
+                let cwd = moves.path(&live.stored.thread.cwd)?;
+                live.stored.thread.cwd = cwd;
+                Some((self.store.save_thread(&live.stored), live.stored.thread.clone()))
+            })
+            .await;
+        for (saved, thread) in moved {
+            saved?;
+            self.announce(&thread);
+        }
+        Ok(())
     }
 
     /// Moves the thread its agent asked to move, now that its turn has ended, or says why it couldn't.
@@ -289,7 +318,7 @@ impl Hub {
             return Ok(found);
         }
         let project_id = match origin.strip_prefix("github.com/") {
-            Some(repo) => self.clone_repo(repo).await?,
+            Some(repo) => self.clone_repo(repo, None).await?,
             None if origin.starts_with('/') => {
                 let path = self.projects_root()?.join(file_name(origin));
                 let folder = path.to_string_lossy().into_owned();
