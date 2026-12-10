@@ -2,12 +2,12 @@
 //! that is named most like an icon.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, bail};
 
 use crate::agents::environment::Environment;
-use crate::git;
+use crate::files;
 
 const MAX_ICON: u64 = 1024 * 1024;
 const EXTENSIONS: [&str; 7] = ["svg", "png", "ico", "jpg", "jpeg", "webp", "gif"];
@@ -30,11 +30,6 @@ const FOLDERS: [&str; 10] =
 const WORKSPACES: [&str; 2] = ["apps", "packages"];
 const MAX_WORKSPACE_MEMBERS: usize = 24;
 const MAX_LISTED: usize = 5000;
-/// How many entries a folder that isn't a repository is walked through at most.
-const MAX_WALKED: usize = 50_000;
-/// Folders a walk skips, which git would mostly ignore.
-const SKIPPED: [&str; 4] = ["node_modules", "target", "build", "dist"];
-const LISTING: Duration = Duration::from_secs(1);
 
 fn named_like_image(path: &Path) -> bool {
     let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_lowercase();
@@ -48,7 +43,7 @@ pub fn is_icon(path: &Path) -> bool {
 
 /// Every image in the project's folder that can be its icon, by its path inside the folder.
 pub async fn all(project: &str, environment: &Environment) -> Vec<String> {
-    let paths = files(project, environment).await;
+    let paths = files::listed(project, environment).await;
     let project = PathBuf::from(project);
     let images = tokio::task::spawn_blocking(move || {
         let mut images: Vec<String> = paths
@@ -61,46 +56,6 @@ pub async fn all(project: &str, environment: &Environment) -> Vec<String> {
         images
     });
     images.await.unwrap_or_default()
-}
-
-/// The files in the project's folder, by their paths inside it: what git tracks or doesn't
-/// ignore, or in a folder that isn't a repository, what isn't hidden.
-async fn files(project: &str, environment: &Environment) -> Vec<String> {
-    let arguments = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"];
-    let listed = git::run(git::command("git", project, environment, &arguments), None, LISTING).await;
-    if let Ok(listed) = listed {
-        return listed.split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect();
-    }
-    let project = PathBuf::from(project);
-    tokio::task::spawn_blocking(move || walk(&project)).await.unwrap_or_default()
-}
-
-/// The files under `root`, by their paths inside it, but for hidden ones and those in `SKIPPED`.
-fn walk(root: &Path) -> Vec<String> {
-    let mut files = Vec::new();
-    let mut folders = vec![PathBuf::new()];
-    let mut walked = 0;
-    while let Some(folder) = folders.pop() {
-        let Ok(entries) = std::fs::read_dir(root.join(&folder)) else { continue };
-        for entry in entries.flatten() {
-            walked += 1;
-            if walked > MAX_WALKED {
-                return files;
-            }
-            let Ok(name) = entry.file_name().into_string() else { continue };
-            if name.starts_with('.') {
-                continue;
-            }
-            let Ok(kind) = entry.file_type() else { continue };
-            let path = folder.join(&name);
-            if kind.is_dir() && !SKIPPED.contains(&name.as_str()) {
-                folders.push(path);
-            } else if kind.is_file() {
-                files.push(path.to_string_lossy().into_owned());
-            }
-        }
-    }
-    files
 }
 
 fn workspace_members(project: &Path) -> Vec<PathBuf> {
@@ -122,7 +77,7 @@ pub async fn find(project: &str, environment: &Environment) -> Option<String> {
     if let Some(found) = tokio::task::spawn_blocking(move || in_usual_places(&folder)).await.ok().flatten() {
         return Some(found);
     }
-    let paths = files(project, environment).await;
+    let paths = files::listed(project, environment).await;
     let project = PathBuf::from(project);
     tokio::task::spawn_blocking(move || anywhere(&project, paths)).await.ok().flatten()
 }

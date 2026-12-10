@@ -132,7 +132,17 @@ mod tests {
 
     fn reply(id: &str, seq: u64, rev: u64, text: &str) -> Item {
         let kind = ItemKind::Assistant { text: text.into() };
-        Item { id: id.into(), seq, rev, created_at: 0.0, media: Vec::new(), parent: None, ui: Default::default(), kind }
+        Item {
+            id: id.into(),
+            seq,
+            rev,
+            created_at: 0.0,
+            media: Vec::new(),
+            files: Vec::new(),
+            parent: None,
+            ui: Default::default(),
+            kind,
+        }
     }
 
     fn working() -> Activity {
@@ -219,7 +229,17 @@ mod tests {
             cut: false,
         };
         let kind = ItemKind::Tool { call };
-        Item { id: id.into(), seq, rev, created_at: 0.0, media: Vec::new(), parent: None, ui: Default::default(), kind }
+        Item {
+            id: id.into(),
+            seq,
+            rev,
+            created_at: 0.0,
+            media: Vec::new(),
+            files: Vec::new(),
+            parent: None,
+            ui: Default::default(),
+            kind,
+        }
     }
 
     fn agent_statuses(cache: &Cache) -> Vec<(String, ToolStatus)> {

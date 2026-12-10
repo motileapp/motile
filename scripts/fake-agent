@@ -32,8 +32,10 @@ reply made up on the spot instead:
 - "send the screenshot along the way": a turn that writes `screenshot.png`, sends it to the user
   with `send_to_user`, runs the tests and ends with a short reply.
 - "show the logo": a turn that writes `logo.svg` in its folder and shows it in the reply.
-- "point at the files": a turn that writes `lib/greeting.py` and `lib/__init__.py`, and answers
-  with links to them and their lines, paths in code and a link that opens nothing.
+- "point at the files": a turn that writes `lib/greeting.py` and `lib/__init__.py` and reads a
+  style guide it keeps in the system's temporary folder, and answers with links to them and their
+  lines, paths in code, a path and a bare file name of the style guide's, a path of no file and a
+  link that opens nothing.
 - "show the icons": a turn that writes three 24-point SVG icons drawn in `currentColor`, a black
   one and a white one, and shows them in the reply, on lines of their own.
 - "send the report": a turn that writes `signups.csv` in its folder and sends it in the reply.
@@ -165,6 +167,7 @@ import queue
 import re
 import struct
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -1711,6 +1714,9 @@ def greet(name=None, loud=False):
 """
 
 
+STYLE = "".join(f"# Rule {number}.\n" for number in range(1, 11)) + "\ndef shout(text):\n    return text.upper()\n"
+
+
 def point_at_the_files():
     turn = Turn("00000000-0000-4000-8000-00000000f17e")
     folder = os.getcwd()
@@ -1720,13 +1726,21 @@ def point_at_the_files():
         with open(path, "w") as f:
             f.write(content)
         turn.tool("Write", {"file_path": path, "content": content}, f"File created successfully at: {path}", seconds=0.1)
+    guide = os.path.join(tempfile.gettempdir(), "fake-agent-style-guide")
+    os.makedirs(os.path.join(guide, "src/greeting"), exist_ok=True)
+    with open(os.path.join(guide, "src/greeting/style.py"), "w") as f:
+        f.write(STYLE)
+    command = f"cd {guide} && grep -n upper src/greeting/style.py"
+    turn.tool("Bash", {"command": command, "description": "Read the style guide"}, "13:    return text.upper()", seconds=0.1)
     greeting = os.path.join(folder, "lib/greeting.py")
     turn.text(
         "I split the greeting out of `greet.py`:\n\n"
         "- [`lib/greeting.py`](lib/greeting.py) words the greeting, and `lib/__init__.py` exports `greet`.\n"
         f"- [`shout`]({greeting}#L18-L23) puts it in capitals, and [`greeting`]({greeting}:13) falls back on "
         "`DEFAULT_NAME`.\n"
-        "- `greet.py:4` still calls it the old way; I left it for you.\n\n"
+        "- `greet.py:4` still calls it the old way; I left it for you.\n"
+        "- I followed `src/greeting/style.py:12` of the style guide I cloned, whose `shout` is at `style.py:13`; "
+        "its `src/greeting/legacy.py` is gone.\n\n"
         "See [Python's f-strings](https://docs.python.org/3/tutorial/inputoutput.html) and [the usage](#usage) "
         "for more."
     )

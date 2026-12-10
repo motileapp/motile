@@ -457,7 +457,7 @@ impl Hub {
         if let Some((thread_id, worktree)) = thread_worktree(&stored) {
             self.lock_worktrees().insert(thread_id, worktree);
         }
-        self.add_thread(Live::new(stored, self.media.clone()));
+        self.add_thread(Live::new(stored, self.media.clone(), self.readable.clone()));
         let by = self.agent_actor(caller).await;
         let mut live = self.live_or(&child_id, "The agent's thread is gone.").await?;
         live.append_queued(&self.store, plain_message(prompt.clone(), by))?;

@@ -911,7 +911,8 @@ fn lengthen(store: &Store, thread_id: &str, turns: u64) -> u64 {
         for kind in kinds {
             let id = format!("long-{seq}");
             let (media, ui) = (Vec::new(), Default::default());
-            let item = Item { id, seq, rev: rev + seq, created_at: 0.0, media, parent: None, ui, kind };
+            let item =
+                Item { id, seq, rev: rev + seq, created_at: 0.0, media, files: Vec::new(), parent: None, ui, kind };
             store.save_item(thread_id, &item).unwrap();
             seq += 1;
         }
@@ -4668,8 +4669,11 @@ async fn what_a_turn_changed_is_listed_with_the_turn_and_shown_as_a_diff() {
     assert_eq!((kind, std::fs::read(&shown).unwrap()), (FileKind::Image, screenshot));
     assert!(read_blob("screenshot.png", Some("--output=x")).await.is_err());
     for refused in ["../motile.sqlite", ".git/config", "/etc/hosts", "docs"] {
-        assert!(read(refused).await.is_err(), "{refused}");
         assert!(matches!(list(&format!("{refused}/..")).await, Message::Error { .. }), "{refused}");
+    }
+    let database = harness.dir.path().join("motile.sqlite").to_string_lossy().into_owned();
+    for refused in ["../motile.sqlite", ".git/config", "docs", &database] {
+        assert!(read(refused).await.is_err(), "{refused}");
     }
 
     // The snapshots go with their thread.
@@ -4867,6 +4871,60 @@ async fn a_file_the_agent_sends_is_kept_to_download() {
     let fetched = harness.dir.path().join("fetched.csv");
     connection.media(&media.id, &fetched, |_, _| {}).await.unwrap();
     assert_eq!(std::fs::read(&fetched).unwrap(), report);
+}
+
+#[tokio::test]
+async fn a_reply_holds_the_files_it_points_at_where_they_are_and_a_client_reads_them() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    std::fs::write(Path::new(&harness.folder("project")).join("greet.py"), "print('hi')\n").unwrap();
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let project_id = new_thread.as_ref().unwrap().project_id.clone();
+    let thread_id = send(&connection, None, new_thread, "Point at the files").await;
+    // The bare name is searched for once the turn has ended.
+    let mut reply = None;
+    for _ in 0..50 {
+        let transcript = finished_transcript(&connection, &thread_id).await;
+        let found = transcript.items.into_iter().find(|item| matches!(item.kind, ItemKind::Assistant { .. }));
+        if found.as_ref().is_some_and(|reply| reply.files.iter().any(|file| file.named == "style.py")) {
+            reply = found;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let reply = reply.expect("the reply holds the files it points at");
+    let files: Vec<(&str, &str)> = reply.files.iter().map(|file| (file.named.as_str(), file.path.as_str())).collect();
+    let [inside @ .., ("src/greeting/style.py", guide), ("style.py", searched)] = &files[..] else {
+        panic!("the style guide is found: {files:?}")
+    };
+    let [
+        ("lib/greeting.py", "lib/greeting.py"),
+        ("lib/__init__.py", "lib/__init__.py"),
+        (absolute, "lib/greeting.py"),
+        ("greet.py", "greet.py"),
+    ] = inside
+    else {
+        panic!("the files of the project are found where they are: {inside:?}")
+    };
+    assert!(absolute.starts_with('/') && absolute.ends_with("/project/lib/greeting.py"));
+    assert!(guide.starts_with('/') && guide.ends_with("/fake-agent-style-guide/src/greeting/style.py"));
+    assert_eq!(searched, guide);
+
+    let shown = harness.dir.path().join("shown.py");
+    let read = async |path: &str| {
+        let request = Request::ReadFile {
+            project_id: project_id.clone(),
+            thread_id: Some(thread_id.clone()),
+            path: path.into(),
+            blob: None,
+        };
+        connection.file(&request, &shown).await
+    };
+    let (kind, _, bytes) = read(guide).await.unwrap();
+    assert_eq!(kind, FileKind::Text);
+    assert!(String::from_utf8(bytes).unwrap().contains("def shout"));
+    let database = harness.dir.path().join("motile.sqlite");
+    assert!(read(&database.to_string_lossy()).await.is_err());
 }
 
 #[tokio::test]

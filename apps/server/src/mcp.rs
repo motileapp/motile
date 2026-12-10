@@ -1026,6 +1026,7 @@ mod tests {
                 rev: 1,
                 created_at: 0.0,
                 media: vec![],
+                files: Vec::new(),
                 parent: None,
                 ui: Default::default(),
                 kind,
