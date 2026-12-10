@@ -156,9 +156,14 @@ extension AppStore {
         focusComposer()
     }
 
-    /// Deletes the side chat and closes its tab.
+    /// Deletes the side chat. Its tab shows the other side chats in its place when it is the one
+    /// shown, and closes when it isn't.
     func deleteSideChat(_ threadID: String) {
-        rightPanel.close(.sideChat(threadID))
+        if rightPanel.tabs.active == .sideChat(threadID) {
+            showSideChats(from: threadID)
+        } else {
+            rightPanel.close(.sideChat(threadID))
+        }
         guard let thread = anyThread(threadID), !onRemovedServer(thread) else { return }
         request(thread.serverID, ["type": "delete", "thread_id": thread.id])
     }

@@ -71,6 +71,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -396,11 +402,16 @@ fun MarkedText(
     }
     val shown = remember(text, found, palette) { text.withCurrent(found, palette) }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    var lit by remember(text) { mutableStateOf<Int?>(null) }
     val density = LocalDensity.current
-    val drawn = if (marks.isEmpty() && found.isEmpty()) modifier else modifier.drawBehind {
+    val opens = remember(marks) { marks.filter { it.tag == TextMarks.thread || it.tag == TextMarks.file } }
+    val lights = if (opens.isEmpty()) modifier else modifier.lightsChip { at ->
+        lit = at?.let { point -> layout?.let { laid -> opens.firstOrNull { laid.holds(it.start, it.end, point) }?.start } }
+    }
+    val drawn = if (marks.isEmpty() && found.isEmpty()) lights else lights.drawBehind {
         val laid = layout ?: return@drawBehind
         drawFound(laid, found, style, palette)
-        for (mark in marks) drawMark(laid, mark.start, mark.end, chipKind(mark.tag), mark.item, palette, dark)
+        for (mark in marks) drawMark(laid, mark.start, mark.end, chipKind(mark.tag), mark.item, palette, dark, mark.start == lit)
     }
     Text(
         shown, drawn.reportsCurrent(found, style, density, { layout }, onCurrent).placesPiece(piece), style = style,
@@ -410,6 +421,41 @@ fun MarkedText(
             piece?.layout = it
         },
     )
+}
+
+/**
+ * Says where the finger is down or the pointer rests, or `null` once the finger lifts, moves as one that scrolls does, or the pointer
+ * leaves. It only watches, so the text's links and the scrolling still take the touches.
+ */
+private fun Modifier.lightsChip(at: (Offset?) -> Unit): Modifier = pointerInput(Unit) {
+    val slop = viewConfiguration.touchSlop
+    awaitPointerEventScope {
+        var down: Offset? = null
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            val change = event.changes.firstOrNull() ?: continue
+            val from = down
+            when {
+                event.type == PointerEventType.Exit -> { down = null; at(null) }
+                change.changedToDown() -> { down = change.position; at(change.position) }
+                change.changedToUp() -> { down = null; at(change.position.takeIf { change.type == PointerType.Mouse }) }
+                from != null && (change.position - from).getDistance() > slop -> { down = null; at(null) }
+                from == null && !change.pressed -> at(change.position)
+            }
+        }
+    }
+}
+
+/** Whether the text from `start` to `end` is drawn under `point`, on any of its lines. */
+private fun TextLayoutResult.holds(start: Int, end: Int, point: Offset): Boolean {
+    if (end <= start || end > layoutInput.text.length) return false
+    val firstLine = getLineForOffset(start)
+    val lastLine = getLineForOffset(end - 1)
+    return (firstLine..lastLine).any { line ->
+        val left = if (line == firstLine) getBoundingBox(start).left else getLineLeft(line)
+        val right = if (line == lastLine) getBoundingBox(end - 1).right else getLineRight(line)
+        point.y in getLineTop(line)..getLineBottom(line) && point.x in left..right
+    }
 }
 
 /** The matches moved `by` characters along, to where their piece starts in the text shown. */
@@ -490,9 +536,11 @@ private fun chipKind(tag: String): ChipKind? = when (tag) {
     else -> null
 }
 
-private fun DrawScope.drawMark(layout: TextLayoutResult, start: Int, end: Int, chip: ChipKind?, name: String, palette: Palette, dark: Boolean) {
+private fun DrawScope.drawMark(
+    layout: TextLayoutResult, start: Int, end: Int, chip: ChipKind?, name: String, palette: Palette, dark: Boolean, lit: Boolean,
+) {
     if (end <= start || end > layout.layoutInput.text.length) return
-    if (chip != null) return with(SkillChip) { drawBox(layout, start, end, 0f, palette, dark, chip, name) }
+    if (chip != null) return with(SkillChip) { drawBox(layout, start, end, 0f, palette, dark, chip, name, lit) }
     val fontSize = Theme.inlineCodeFont.fontSize.toPx()
     val pad = TextMarks.codeRoom.toPx()
     for (line in layout.getLineForOffset(start)..layout.getLineForOffset(end - 1)) {

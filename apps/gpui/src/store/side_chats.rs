@@ -112,13 +112,16 @@ impl Store {
         self.open_started_thread(thread_id, cx);
     }
 
-    /// Opens the thread a message's chip links to, as `open_child` does.
+    /// Opens the thread a message's chip links to, as `open_child` does, from behind the maximized panel.
     pub fn open_thread_link(&mut self, url: &str, cx: &mut Context<Self>) {
         let known = thread_links::parse(url).map(|(_, id)| id).filter(|id| self.threads.contains_key(*id));
         let Some(thread_id) = known else {
             return self.fail("That thread isn't on any of your servers.");
         };
         self.open_child(thread_id, cx);
+        if self.panel_maximized() {
+            self.set_panel_open(false);
+        }
     }
 
     /// The side chat the panel shows: its active tab's, of the open thread.
@@ -373,10 +376,16 @@ impl Store {
         self.composer_focus += 1;
     }
 
-    /// Deletes the side chat, or drops the draft of one, and closes its tab.
+    /// Deletes the side chat, or drops the draft of one. Its tab shows the other side chats in its
+    /// place when it is the one shown, and closes when it isn't.
     pub fn delete_side_chat(&mut self, thread_id: &str, cx: &mut Context<Self>) {
-        self.close_tab(&PanelTab::SideChat(thread_id.to_string()));
-        self.follow_side_chat(cx);
+        let tab = PanelTab::SideChat(thread_id.to_string());
+        if self.panel_tabs().active.as_ref() == Some(&tab) {
+            self.show_side_chats(thread_id, cx);
+        } else {
+            self.close_tab(&tab);
+            self.follow_side_chat(cx);
+        }
         self.set_text(String::new(), thread_id);
         self.attachments_by_key.remove(thread_id);
         let Some(thread) = self.threads.get(thread_id).filter(|thread| !self.on_removed_server(thread)) else { return };

@@ -33,6 +33,7 @@ extension AppStore {
         if thread.isSideChat, thread.parentID == selectedThread?.id, startsSideChats { return openSideChat(thread.id) }
         closeSettings()
         reveal(thread.id)
+        if rightPanel.coversThread || rightPanel.isMaximized { rightPanel.isOpen = false }
     }
 
     /// What a thread's chip says of it on hover: its title, its project and server, its agent and
