@@ -402,7 +402,7 @@ impl Sidebar {
                             .font_features(tabular_numbers())
                             .child(count.to_string()),
                     )
-                    .child(div().flex_1().min_w(px(4.)))
+                    .child(div().flex_1().min_w(px(4.)).mx(px(3.)).child(divider(cx)))
                     .child(shelf_chevron(expanded, lit, cx)),
             )
             .on_hover(self.row_hover(key.into(), None, cx))

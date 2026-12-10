@@ -169,6 +169,8 @@ final class CodeSheet {
     /// Lines are as small on iOS as on the Mac, so that as much of one fits.
     static let lineHeight: CGFloat = 18
     private static let fileGap: CGFloat = 12
+    /// The room over the lines of a file shown without its heading.
+    private static let topRoom: CGFloat = 8
     private static let mediaInset: CGFloat = 12
     private static let mediaMaxHeight: CGFloat = 320
     /// The height of an image or a video until its picture is there.
@@ -266,7 +268,7 @@ final class CodeSheet {
         var columns = 0
         for (index, file) in document.files.enumerated() {
             let closed = document.headed && collapsed.contains(file.path)
-            let heading = document.headed ? Self.headingHeight : 0
+            let heading = document.headed ? Self.headingHeight : Self.topRoom
             var block = Block(file: index, top: y, rows: closed ? 0 : file.lines.count, headingHeight: heading)
             if let media = file.media, !closed { block.mediaHeight = Self.height(of: media, width: width) }
             blocks.append(block)

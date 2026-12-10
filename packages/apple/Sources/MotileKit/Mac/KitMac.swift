@@ -693,7 +693,8 @@ final class RowTextView: PointerTextView {
         super.mouseDown(with: event)
     }
 
-    /// Tells it where the pointer goes over it, for its threads' and files' chips to light up.
+    /// Tells it where the pointer goes over it, for its threads' and files' chips to light up and
+    /// its links to underline.
     private lazy var pointerArea = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
 
     override func updateTrackingAreas() {
@@ -711,11 +712,13 @@ final class RowTextView: PointerTextView {
         light(at: nil)
     }
 
-    /// Lights the thread's or the file's chip under the point, and puts out the one lit before.
+    /// Lights the thread's or the file's chip under the point, or underlines the link there, and
+    /// puts out the one lit before.
     private func light(at point: CGPoint?) {
         guard let manager = layoutManager as? DecoratingLayoutManager, let storage = textStorage else { return }
         var chip = NSRange()
         let index = point.flatMap(characterIndex(under:))
+        manager.litLink = index.flatMap(storage.linkRange(at:))
         let all = NSRange(location: 0, length: storage.length)
         let opens = index.flatMap { index in [NSAttributedString.Key.motileThread, .motileFile].first { storage.attribute($0, at: index, effectiveRange: nil) != nil } }
         let over = opens.flatMap { key in index.flatMap { storage.attribute(key, at: $0, longestEffectiveRange: &chip, in: all) } } != nil ? chip : nil

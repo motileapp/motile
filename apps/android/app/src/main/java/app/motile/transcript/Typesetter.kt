@@ -169,7 +169,13 @@ object Typesetter {
     private fun addLink(builder: AnnotatedString.Builder, url: String, start: Int, end: Int, palette: Palette) {
         val style = SpanStyle(color = palette.primary)
         builder.addStyle(style, start, end)
-        builder.addLink(LinkAnnotation.Url(url, TextLinkStyles(style)) { Platform.open(url) }, start, end)
+        builder.addLink(LinkAnnotation.Url(url, linkStyles(style)) { Platform.open(url) }, start, end)
+    }
+
+    /** A link in `style`, underlined while the pointer rests on it or the finger is down on it. */
+    fun linkStyles(style: SpanStyle): TextLinkStyles {
+        val underlined = style.merge(SpanStyle(textDecoration = TextDecoration.Underline))
+        return TextLinkStyles(style, hoveredStyle = underlined, pressedStyle = underlined)
     }
 
     /** Code in the colours of its highlighting. */

@@ -165,18 +165,13 @@ export function Sidebar({
           ))}
         {!query && (working.length > 0 || snoozedThreads.length > 0 || archivedThreads.length > 0) && (
           <>
-          <div className="flex min-h-[11px] flex-1 flex-col justify-end [container-type:size]">
-            <div className="hidden [@container(max-height:80px)]:block">
-              <ListDivider />
-            </div>
-          </div>
+          <div className="min-h-[11px] flex-1" />
           <div className="pt-px pb-0.5">
           {!query && working.length > 0 && (
             <Section
               title="Working"
               count={working.length}
               open={workingOpen}
-              divided
               onToggle={() => setWorkingOpen(!workingOpen)}
             >
               {working.map((thread) => (
@@ -201,7 +196,6 @@ export function Sidebar({
               title="Snoozed"
               count={snoozedThreads.length}
               open={snoozedOpen}
-              divided
               onToggle={() => setSnoozedOpen(!snoozedOpen)}
             >
               {snoozedThreads.map((thread) => (
@@ -482,20 +476,17 @@ const isWorking = (thread: Thread) =>
   thread.status.kind === "agents"
 
 /** A part of the list at its bottom: its line, laid out as a row, with its name lit only under the pointer, how
- * many threads it holds, always the quietest, and its chevron, then its rows, with a line under them when
- * another part follows. */
+ * many threads it holds, always the quietest, a line and its chevron, then its rows. */
 function Section({
   title,
   count,
   open,
-  divided = false,
   onToggle,
   children,
 }: {
   title: string
   count: number
   open: boolean
-  divided?: boolean
   onToggle: () => void
   children: ReactNode
 }) {
@@ -510,18 +501,11 @@ function Section({
         <span className="text-(length:--type-xs) text-muted-strongest-foreground tabular-nums">
           {count}
         </span>
-        <span className="ml-auto" />
+        <span className="mx-[3px] h-px flex-1 bg-border" />
         <Chevron open={open} />
       </button>
       {open && children}
-      {open && divided && <ListDivider />}
     </>
-  )
-}
-
-function ListDivider() {
-  return (
-    <div className="mx-4 my-[5px] h-px bg-[repeating-linear-gradient(to_right,var(--color-border)_0_4px,transparent_4px_7px)]" />
   )
 }
 

@@ -135,6 +135,26 @@ final class DecoratingLayoutManager: NSLayoutManager {
     var trimsLineRoom = true
     /// The thread's or the file's chip under the pointer, which lights up.
     var litChip: NSRange?
+    /// The link under the pointer or the finger, which is underlined.
+    var litLink: NSRange? {
+        didSet {
+            guard litLink != oldValue, let length = textStorage?.length else { return }
+            for range in [oldValue, litLink].compactMap({ $0 }) where NSMaxRange(range) <= length {
+                invalidateDisplay(forCharacterRange: range)
+            }
+        }
+    }
+
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
+        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        guard let litLink, let storage = textStorage, NSMaxRange(litLink) <= storage.length else { return }
+        let glyphs = glyphRange(forCharacterRange: litLink, actualCharacterRange: nil)
+        guard let shown = glyphs.intersection(glyphsToShow), shown.length > 0 else { return }
+        enumerateLineFragments(forGlyphRange: shown) { line, _, _, lineGlyphs, _ in
+            guard let onLine = lineGlyphs.intersection(shown), onLine.length > 0 else { return }
+            self.underlineGlyphRange(onLine, underlineType: .single, lineFragmentRect: line, lineFragmentGlyphRange: lineGlyphs, containerOrigin: origin)
+        }
+    }
 
     override func fillBackgroundRectArray(
         _ rectArray: UnsafePointer<CGRect>,
@@ -237,6 +257,16 @@ final class DecoratingLayoutManager: NSLayoutManager {
             Theme.border.setStroke()
             RoundedBox.stroke(frame, radius: Radius.lg)
         }
+    }
+}
+
+extension NSAttributedString {
+    /// The whole of the link at the index, unless it is a chip's.
+    func linkRange(at index: Int) -> NSRange? {
+        guard index < length, attribute(.motileSkill, at: index, effectiveRange: nil) == nil else { return nil }
+        var range = NSRange()
+        guard attribute(.link, at: index, longestEffectiveRange: &range, in: NSRange(location: 0, length: length)) != nil else { return nil }
+        return range
     }
 }
 

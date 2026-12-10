@@ -162,15 +162,8 @@ struct SidebarView: View {
                     .padding(.vertical, 6 + rowGap / 2)
                 case .newThread:
                     NewThreadRow()
-                case .gap(let height):
-                    if height <= ListDivider.closest {
-                        ListDivider()
-                            .frame(maxHeight: .infinity, alignment: .bottom)
-                    } else {
-                        Color.clear
-                    }
-                case .sectionEnd:
-                    ListDivider()
+                case .gap:
+                    Color.clear
                 case .header(let section, let count):
                     SectionHeaderRow(section: section, count: count, expanded: expanded(section).wrappedValue)
                 case .shelved(let thread):
@@ -216,12 +209,11 @@ struct SidebarView: View {
         if store.offersNewThread(drafts: drafts, active: lists.active) { items.append(.newThread) }
         var shelved: [SidebarItem] = []
         let shelves = lists.shelves
-        for (index, (section, threads)) in shelves.enumerated() {
+        for (section, threads) in shelves {
             let starting = section == .working ? lists.starting : []
             shelved.append(.header(section, starting.count + threads.count))
             guard expanded(section).wrappedValue else { continue }
             shelved += starting.map(SidebarItem.starting) + threads.map(SidebarItem.shelved)
-            if index < shelves.count - 1 { shelved.append(.sectionEnd(section)) }
         }
         guard !shelved.isEmpty else { return items }
         let insets = 4 - rowGap / 2 + 4 - rowGap / 2 + 2
@@ -257,7 +249,6 @@ struct SidebarView: View {
         case .active: ThreadRow.height + rowGap
         case .gap(let height): height
         case .header: SectionHeaderRow.height
-        case .sectionEnd: ListDivider.height
         case .shelved, .starting: doneRowHeight + rowGap
         case .result: SearchResultRow.height + rowGap
         case .empty: Self.emptyLineHeight + 2 * (6 + rowGap / 2)
@@ -318,8 +309,6 @@ private enum SidebarItem: Identifiable {
     case shelved(ThreadInfo)
     /// A draft being sent, whose thread takes its row once it is there.
     case starting(ListedDraft)
-    /// The line under an open section that has another below it.
-    case sectionEnd(ThreadSection)
 
     var id: String {
         switch self {
@@ -331,7 +320,6 @@ private enum SidebarItem: Identifiable {
         case .newThread: "newThread"
         case .gap: "gap"
         case .header(let section, _): "header-\(section.rawValue)"
-        case .sectionEnd(let section): "end-\(section.rawValue)"
         }
     }
 
@@ -727,13 +715,9 @@ struct DraftRows: View {
     }
 }
 
-/// The line that sets a group of the list's rows off from the rows under it: the drafts, or an
-/// open section.
-/// The line under the drafts or an open section, and over the sections while they come within
-/// `closest` of the rows above them.
+/// The line under the drafts. Its height is also the least room over the sections.
 struct ListDivider: View {
     static let height = 1 + 2 * (4 + rowGap / 2)
-    static let closest: CGFloat = 80
 
     var body: some View {
         ThemeDivider(dashed: true)
@@ -1295,7 +1279,8 @@ struct SectionLine: View {
                 .font(.ui(.xs))
                 .foregroundStyle(Color.themeMutedStrongestForeground)
                 .monospacedDigit()
-            Spacer(minLength: 4)
+            ThemeDivider()
+                .padding(.horizontal, 3)
             SidebarChevron(expanded: expanded, lit: lit)
         }
     }

@@ -148,12 +148,11 @@ struct SidebarScreen: View {
         guard !shown.isEmpty else { return items }
         // The gap holds the sections at the bottom while everything fits.
         items.append(.gap)
-        for (index, (section, threads)) in shown.enumerated() {
+        for (section, threads) in shown {
             let starting = section == .working ? starting : []
             items.append(.header(section, starting.count + threads.count))
             guard expanded(section).wrappedValue else { continue }
             items += starting.map(SidebarItem.starting) + threads.map(SidebarItem.slim)
-            if index < shown.count - 1 { items.append(.sectionEnd(section)) }
         }
         return items
     }
@@ -218,14 +217,7 @@ struct SidebarScreen: View {
             NewThreadRow()
                 .frame(height: slimRowHeight)
         case .gap:
-            GeometryReader { geometry in
-                if geometry.size.height <= ListDivider.closest {
-                    ListDivider()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                }
-            }
-        case .sectionEnd:
-            ListDivider()
+            Color.clear
         case .header(let section, let count):
             sectionHeader(section, count: count)
         case .slim(let thread):
@@ -478,8 +470,6 @@ private enum SidebarItem: Identifiable {
     case slim(ThreadInfo)
     /// A draft being sent, whose thread takes its row once it is there.
     case starting(ListedDraft)
-    /// The line under an open section that has another below it.
-    case sectionEnd(ThreadSection)
 
     var id: String {
         switch self {
@@ -490,7 +480,6 @@ private enum SidebarItem: Identifiable {
         case .newThread: "newThread"
         case .gap: "gap"
         case .header(let section, _): "header:\(section.rawValue)"
-        case .sectionEnd(let section): "end:\(section.rawValue)"
         // A slim row has an id of its own, or the list keeps the thread's active row for it.
         case .slim(let thread): "slim:\(thread.id)"
         case .starting(let listed): "slim:\(listed.id)"

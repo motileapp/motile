@@ -861,7 +861,7 @@ enum Typesetter {
         for link in json.objects("links") {
             let range = NSRange(location: link.int("start"), length: link.int("len"))
             guard range.location >= 0, range.length > 0, NSMaxRange(range) <= text.length, let url = URL(string: link.string("url")) else { continue }
-            text.addAttributes([.link: url, .foregroundColor: Theme.primary], range: range)
+            text.addAttributes([.link: url, .foregroundColor: Theme.primary, .underlineColor: Theme.primary], range: range)
         }
     }
 

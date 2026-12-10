@@ -550,10 +550,15 @@ final class RowTextView: UITextView, UITextViewDelegate {
         }
     }
     private var system: TextSystem!
+    private let press = UILongPressGestureRecognizer()
+    private let pressAlongside = Alongside()
+    /// Where the finger came down on a link, in the window.
+    private var pressedAt: CGPoint?
 
     static func make(wraps: Bool = true, trimsLineRoom: Bool = true) -> RowTextView {
         let system = TextSystem(trimsLineRoom: trimsLineRoom)
         let view = RowTextView(frame: .zero, textContainer: system.container)
+        view.underlinesLinks()
         view.system = system
         view.isEditable = false
         view.isSelectable = true
@@ -631,6 +636,57 @@ final class RowTextView: UITextView, UITextViewDelegate {
         if let file = FileLink(url: url) { return UIAction { [weak self] _ in self?.onFileLink?(file) } }
         guard let link = ThreadLink(url: url), let onThreadLink else { return defaultAction }
         return UIAction { _ in onThreadLink(link) }
+    }
+
+    /// Underlines a link while the finger is down on it or the pointer rests on it.
+    private func underlinesLinks() {
+        press.addTarget(self, action: #selector(pressed(_:)))
+        press.minimumPressDuration = 0
+        press.cancelsTouchesInView = false
+        press.delegate = pressAlongside
+        addGestureRecognizer(press)
+        addGestureRecognizer(UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:))))
+    }
+
+    override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        guard recognizer === press else { return super.gestureRecognizerShouldBegin(recognizer) }
+        return link(at: recognizer.location(in: self)) != nil
+    }
+
+    /// A finger that moves, as one that scrolls does, lets go of the link.
+    @objc private func pressed(_ press: UILongPressGestureRecognizer) {
+        let point = press.location(in: nil)
+        switch press.state {
+        case .began:
+            pressedAt = point
+            underline(link(at: press.location(in: self)))
+        case .changed:
+            guard let pressedAt, hypot(point.x - pressedAt.x, point.y - pressedAt.y) > 10 else { return }
+            underline(nil)
+        default:
+            pressedAt = nil
+            underline(nil)
+        }
+    }
+
+    @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
+        let over = hover.state == .began || hover.state == .changed
+        underline(over ? link(at: hover.location(in: self)) : nil)
+    }
+
+    private func underline(_ link: NSRange?) {
+        (system.layout as? DecoratingLayoutManager)?.litLink = link
+    }
+
+    /// The link drawn under the point, if any.
+    private func link(at point: CGPoint) -> NSRange? {
+        let layout = system.layout
+        let inContainer = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
+        let glyph = layout.glyphIndex(for: inContainer, in: system.container)
+        guard glyph < layout.numberOfGlyphs,
+            layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: system.container).contains(inContainer)
+        else { return nil }
+        return system.storage.linkRange(at: layout.characterIndexForGlyph(at: glyph))
     }
 
     /// A phone has no pointer to rest on a chip: a tap opens its thread.
@@ -858,4 +914,11 @@ private final class PreviewSource: NSObject, QLPreviewControllerDataSource {
         file as NSURL
     }
 }
+/// Lets a gesture go on beside the others on the view and the scrolling around it.
+private final class Alongside: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+}
+
 #endif

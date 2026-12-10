@@ -102,6 +102,8 @@ private object CodeSheet {
     val headingHeight = scaled(34f).dp
     val lineHeight = 18.dp
     val fileGap = 12.dp
+    /** The room over the lines of a file shown without its heading. */
+    val topRoom = 8.dp
     val mediaInset = 12.dp
     val mediaMaxHeight = 320.dp
     /** The height of an image or a video until its picture is there. */
@@ -258,7 +260,10 @@ fun CodeView(
 
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(bottom = (if (document.headed) CodeSheet.fileGap else 0.dp) + panelEndRoom),
+            contentPadding = PaddingValues(
+                top = if (document.headed) 0.dp else CodeSheet.topRoom,
+                bottom = (if (document.headed) CodeSheet.fileGap else 0.dp) + panelEndRoom,
+            ),
             modifier = Modifier
                 .fillMaxSize()
                 .scrollable(sideways, Orientation.Horizontal)
