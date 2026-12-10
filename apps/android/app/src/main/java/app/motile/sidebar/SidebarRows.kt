@@ -200,8 +200,23 @@ fun MenuBuilder.threadMenu(store: AppStore, thread: ThreadInfo, rename: (ThreadI
     }
     item("Rename") { rename(thread) }
     if (store.canMove(thread)) item("Move to Server") { store.chooseMove(thread) }
+    projectItems(store, thread)
     divider()
     item("Delete", destructive = true) { delete(thread) }
+}
+
+/** For a thread without a project, making its folder a project or moving it to one; for a project's, going on without one. */
+private fun MenuBuilder.projectItems(store: AppStore, thread: ThreadInfo) {
+    if (!store.movesBetweenProjects(thread)) return
+    val project = store.project(thread.projectID) ?: return
+    val busy = thread.unfinished
+    if (!project.noProject) return item("Continue Without Project", disabled = busy) { store.continueWithoutProject(thread) }
+    if (store.turnsIntoProject(thread)) item("Turn into Project", disabled = busy) { store.turnIntoProject(thread) }
+    val targets = store.projectTargets(thread)
+    if (targets.isEmpty()) return
+    submenu("Move to Project") {
+        for (target in targets) item(target.name, disabled = busy) { store.moveToProject(thread, target) }
+    }
 }
 
 /** Motile's mark, as the app icon draws it, in a square of 24. */

@@ -166,6 +166,12 @@ impl Hub {
         let thread_id = self.own_or_reached(caller, update.thread_id).await?;
         let own = self.own_thread(caller).await?;
         let thread = self.thread(&thread_id).await.context("That thread is no longer on your server.")?;
+        if let Some(named) = update.project.as_deref() {
+            let project = self.project_named(named).await?;
+            if project.id != thread.project_id {
+                self.move_to_project(&thread_id, &project.id).await?;
+            }
+        }
         let mut change = ThreadChange { title: update.title, archived: update.archived, ..ThreadChange::default() };
         if let Some(access) = update.access.as_deref() {
             change.access = Some(pick_access(own.access, Some(access))?);

@@ -525,7 +525,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             val thread = store.selectedThread
             val find = if (thread == null || store.shownAgent != null) emptyList() else listOf(
                 PanelItem("find", "Search in thread", thread.title, PanelIcon.Glyph(Symbol.Search)) { store.openFind() }.keyed("find.open"),
-            ) + moveItems(thread)
+            ) + moveItems(thread) + projectItems(thread)
             return find + serverUpdates + always + settings + usage
         }
 
@@ -537,6 +537,21 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             PanelItem("move-${server.id}", "Move to ${server.shortName}", if (reached) thread.title else server.offlineWord, PanelIcon.Glyph(Symbol.ArrowRightLeft)) {
                 store.chooseMove(thread, server.id)
             }.apply { off = !reached }
+        }
+    }
+
+    /** Moving the open, idle thread between its server's projects and No project. */
+    private fun projectItems(thread: ThreadInfo): List<PanelItem> {
+        if (thread.unfinished || !store.movesBetweenProjects(thread)) return emptyList()
+        val project = store.project(thread.projectID) ?: return emptyList()
+        if (!project.noProject) {
+            return listOf(PanelItem("no-project", "Continue without project", thread.title, PanelIcon.Glyph(Symbol.Folder)) { store.continueWithoutProject(thread) })
+        }
+        val turn = if (!store.turnsIntoProject(thread)) emptyList() else listOf(
+            PanelItem("turn-into-project", "Turn into project", thread.title, PanelIcon.Glyph(Symbol.FolderPlus)) { store.turnIntoProject(thread) },
+        )
+        return turn + store.projectTargets(thread).map { target ->
+            PanelItem("move-project-${target.id}", "Move to project ${target.name}", thread.title, PanelIcon.Glyph(Symbol.Folder)) { store.moveToProject(thread, target) }
         }
     }
 

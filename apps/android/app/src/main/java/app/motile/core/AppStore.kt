@@ -2205,6 +2205,40 @@ class AppStore(private val context: Context) {
         }
     }
 
+    /** Whether the thread can move to another project of its server: one of its server's own that doesn't work in a worktree, on a server new enough. */
+    fun movesBetweenProjects(thread: ThreadInfo): Boolean {
+        if (onRemovedServer(thread) || thread.deleting || thread.readOnly || thread.side) return false
+        if ((server(thread.serverID)?.protocolVersion ?: 0) < 54) return false
+        val project = project(thread.projectID) ?: return false
+        return project.worktrees.none { it.path == thread.cwd }
+    }
+
+    /** The projects the thread can move to: its server's others, without No project. */
+    fun projectTargets(thread: ThreadInfo): List<Project> =
+        projects.filter { it.serverID == thread.serverID && it.id != thread.projectID }
+
+    /** Whether the thread works without a project, in a folder of its own that can become a project. */
+    fun turnsIntoProject(thread: ThreadInfo): Boolean {
+        val project = project(thread.projectID)?.takeIf { it.noProject } ?: return false
+        return File(thread.cwd).parent == project.path
+    }
+
+    /** Moves the idle thread into the project's folder, where its next message runs. Its files stay. */
+    fun moveToProject(thread: ThreadInfo, project: Project) {
+        request(thread.serverID, mapOf("type" to "move_to_project", "thread_id" to thread.id, "project_id" to project.id))
+    }
+
+    /** Moves the idle thread out of its project, into a new empty folder of its own. */
+    fun continueWithoutProject(thread: ThreadInfo) {
+        val none = noProjects.firstOrNull { it.serverID == thread.serverID } ?: return
+        moveToProject(thread, none)
+    }
+
+    /** Adds the folder of the idle thread without a project as a project, with the thread in it. */
+    fun turnIntoProject(thread: ThreadInfo) {
+        request(thread.serverID, mapOf("type" to "turn_into_project", "thread_id" to thread.id))
+    }
+
     /** Answers an agent's ask to link its server to another: links them `direction`, "both" or "one_way", then allows it; none refuses it. */
     fun answerLink(approval: Approval, direction: String?) {
         val thread = asker(approval) ?: return

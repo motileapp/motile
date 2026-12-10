@@ -5216,6 +5216,95 @@ async fn a_thread_without_a_project_works_in_a_folder_of_its_own() {
     assert!(matches!(connection.request(&remove).await.unwrap(), Message::Error { .. }));
 }
 
+#[tokio::test]
+async fn a_thread_without_a_project_whose_folder_was_deleted_goes_on_in_it_made_again() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let no_project = no_project_of(&connection).await;
+    let thread_id = send(&connection, None, new_thread_in(&no_project, AgentAccess::Auto), "Look around").await;
+    finished_transcript(&connection, &thread_id).await;
+    let folder = harness.hub.thread(&thread_id).await.unwrap().cwd;
+    std::fs::remove_dir_all(&folder).unwrap();
+
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let mut transcript = Transcript::default();
+    send(&connection, Some(thread_id.clone()), None, "Look around again").await;
+    while transcript.turn_ends().len() < 2 || transcript.running {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert!(transcript.errors().is_empty(), "{:?}", transcript.errors());
+    assert!(Path::new(&folder).is_dir());
+}
+
+#[tokio::test]
+async fn a_thread_moves_between_a_project_and_no_project_and_its_folder_becomes_a_project() {
+    let harness = Harness::with_sessions("fixtures/read-and-bash.jsonl", &[]).await;
+    let in_git = std::process::Command::new("git").arg("init").arg("-q").arg(harness.dir.path()).status().unwrap();
+    assert!(in_git.success());
+    let connection = harness.connect().await;
+    let project = harness.project(&connection).await;
+    let no_project = no_project_of(&connection).await;
+    let thread_id = send(&connection, None, new_thread_in(&project, AgentAccess::Auto), "Look around").await;
+    finished_transcript(&connection, &thread_id).await;
+
+    let to_no_project = Request::MoveToProject { thread_id: thread_id.clone(), project_id: no_project.id.clone() };
+    assert_eq!(connection.request(&to_no_project).await.unwrap(), Message::Ok);
+    let moved = harness.hub.thread(&thread_id).await.unwrap();
+    assert_eq!(moved.project_id, no_project.id);
+    assert_eq!(Path::new(&moved.cwd).parent().unwrap(), Path::new(&no_project.path), "in a folder of its own");
+    assert_eq!(std::fs::read_dir(&moved.cwd).unwrap().count(), 0, "which starts empty");
+    let again = connection.request(&to_no_project).await.unwrap();
+    assert!(matches!(again, Message::Error { message } if message.contains("in that project already")));
+
+    // Its agent goes on in the new folder, told the conversation so far.
+    another_turn(&connection, &thread_id, "Look around here").await;
+    let told = harness.recorded_prompts().pop().unwrap();
+    assert!(told.contains("Look around") && told.contains("Look around here"), "{told}");
+    assert_ne!(told, "Look around here");
+
+    std::fs::write(Path::new(&moved.cwd).join("notes.md"), "kept").unwrap();
+    let turned = connection.request(&Request::TurnIntoProject { thread_id: thread_id.clone() }).await.unwrap();
+    let Message::ProjectAdded { project_id } = turned else { panic!("the folder is added as a project: {turned:?}") };
+    let thread = harness.hub.thread(&thread_id).await.unwrap();
+    assert_eq!((thread.project_id.as_str(), thread.cwd.as_str()), (project_id.as_str(), moved.cwd.as_str()));
+    assert!(Path::new(&moved.cwd).join("notes.md").is_file());
+    let prompts = harness.recorded_prompts().len();
+    another_turn(&connection, &thread_id, "Go on").await;
+    assert_eq!(harness.recorded_prompts()[prompts..], ["Go on"], "it resumes its session");
+
+    // Git starts there, though the server's folder is in a repository of its own.
+    let init = connection.request(&Request::InitRepository { project_id: project_id.clone() }).await.unwrap();
+    assert_eq!(init, Message::Ok);
+    assert!(Path::new(&moved.cwd).join(".git").is_dir());
+
+    let back = Request::MoveToProject { thread_id: thread_id.clone(), project_id: project.id.clone() };
+    assert_eq!(connection.request(&back).await.unwrap(), Message::Ok);
+    let thread = harness.hub.thread(&thread_id).await.unwrap();
+    assert_eq!((thread.project_id.as_str(), thread.cwd.as_str()), (project.id.as_str(), project.path.as_str()));
+    assert!(Path::new(&moved.cwd).join("notes.md").is_file(), "its files stay where they were");
+    let turned = connection.request(&Request::TurnIntoProject { thread_id }).await.unwrap();
+    assert!(matches!(turned, Message::Error { .. }), "a project's thread is in a project already");
+}
+
+/// Sends the thread another message and waits for its turn to end.
+async fn another_turn(connection: &Connection, thread_id: &str, text: &str) -> Transcript {
+    let mut follow = open(connection, thread_id, 0).await;
+    let mut transcript = Transcript::default();
+    transcript.follow_until_idle(&mut follow).await;
+    let ended = transcript.turn_ends().len();
+    send(connection, Some(thread_id.to_string()), None, text).await;
+    while transcript.turn_ends().len() == ended || transcript.running {
+        transcript.apply(next(&mut follow).await);
+    }
+    transcript
+}
+
+async fn no_project_of(connection: &Connection) -> Project {
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    projects.into_iter().find(|project| project.no_project).expect("every server has No project")
+}
+
 /// Switches the thread to the default account of `agent`.
 async fn switch_to(connection: &Connection, thread_id: &str, agent: Agent) {
     let account = match agent {
@@ -5848,6 +5937,8 @@ async fn an_agent_drives_other_threads_only_within_its_own_access() {
     assert!(!failed && said.contains("\"title\":\"Say Hello\""), "{said}");
     let found = listed(call_tool(url, token, "list_threads", json!({"query": "hello"})).await.0);
     assert_eq!(found, [greeter]);
+    let (said, failed) = call_tool(url, token, "update_thread", json!({"project": "No project"})).await;
+    assert!(failed && said.contains("Move it once its turn has ended"), "{said}");
 }
 
 #[tokio::test]
@@ -7455,6 +7546,28 @@ async fn a_thread_started_over_a_link_uses_the_links_of_its_server() {
 
     let listed = workshop.hub.forward_tool(child, &studio.key(), "list_projects", json!({})).await.unwrap();
     assert!(listed["projects"].as_array().unwrap().iter().any(|project| project["name"] == "project"), "{listed}");
+}
+
+#[tokio::test]
+async fn an_agent_of_another_server_starts_a_thread_without_a_project_in_a_folder_of_its_own() {
+    let (studio, workshop, _connection, project) = linked_servers(&[(0, 1)]).await;
+    let start = tool_call(
+        remote_caller(AgentAccess::Full, project.origin.clone()),
+        "start_agent",
+        json!({"prompt": "Say hello.", "project": "No project"}),
+    );
+    let links = studio.hub.links().unwrap();
+    let mut folders = Vec::new();
+    for _ in 0..2 {
+        let LinkReply::Tool { result } = links.request(&workshop.key(), &start).await.unwrap() else {
+            panic!("the agent starts")
+        };
+        let child = workshop.hub.thread(result["id"].as_str().unwrap()).await.unwrap();
+        folders.push(PathBuf::from(child.cwd));
+    }
+    let root = workshop.dir.path().join("no-project");
+    assert!(folders.iter().all(|folder| folder.parent() == Some(root.as_path()) && folder.is_dir()), "{folders:?}");
+    assert_ne!(folders[0], folders[1]);
 }
 
 #[tokio::test]

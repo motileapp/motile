@@ -1,6 +1,9 @@
 //! Moving a thread to another server it links to: its conversation, its commits the remote doesn't
 //! have, its uncommitted changes and its new files go over the link, and it goes on there in a
 //! worktree of its own on its branch, while it stays here to read. Ignored files stay.
+//!
+//! And moving one to another project of its own server, between a project and No project, where
+//! its files stay.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -70,6 +73,52 @@ impl Hub {
         Ok(moved_id)
     }
 
+    /// Moves the idle thread to another project of this server: into the project's folder, or a new
+    /// empty folder of its own for No project. Its files stay where they were. Unless its folder
+    /// stays the same, its agent goes on in a new session that is told the conversation so far.
+    pub async fn move_to_project(&self, thread_id: &str, project_id: &str) -> anyhow::Result<()> {
+        let projects = self.projects_of(&self.projects.lock().await);
+        let project = projects.into_iter().find(|project| project.id == project_id);
+        let project = project.context("That project is no longer on your server.")?;
+        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
+        refuse_project_move(&live)?;
+        if live.stored.thread.project_id == project.id {
+            bail!("The thread is in that project already.");
+        }
+        let thread = &live.stored.thread;
+        let cwd = match project.no_project {
+            true => self.make_no_project_folder(&thread.id, &thread.title, super::now())?,
+            false => project.path,
+        };
+        live.let_go();
+        if cwd != live.stored.thread.cwd {
+            self.store.forget_sessions(thread_id)?;
+            live.stored.session_id = None;
+        }
+        live.stored.thread.project_id = project.id;
+        live.stored.thread.cwd = cwd;
+        self.store.save_thread(&live.stored)?;
+        self.refresh_context(&mut live)?;
+        self.announce(&live.stored.thread);
+        Ok(())
+    }
+
+    /// Adds the folder of the idle thread without a project as a project, and moves the thread into
+    /// it, where it goes on in the same session. Answers with the project's id.
+    pub async fn turn_into_project(&self, thread_id: &str) -> anyhow::Result<String> {
+        let cwd = {
+            let live = self.live_or(thread_id, "That thread no longer exists.").await?;
+            refuse_project_move(&live)?;
+            live.stored.thread.cwd.clone()
+        };
+        if Path::new(&cwd).parent() != Some(self.no_project_folder.as_path()) {
+            bail!("Only a thread without a project, in a folder of its own, can become a project.");
+        }
+        let project_id = self.add_project(&cwd).await?;
+        self.move_to_project(thread_id, &project_id).await?;
+        Ok(project_id)
+    }
+
     /// Moves the thread its agent asked to move, now that its turn has ended, or says why it couldn't.
     pub(super) async fn move_once_idle(self: Arc<Self>, thread_id: String, to: String) {
         let by = self.agent_actor(&Caller::local(&thread_id)).await;
@@ -89,7 +138,7 @@ impl Hub {
         let scratch = Scratch::new()?;
         let work = scratch.0.join("work");
         std::fs::create_dir_all(&work)?;
-        let in_repository = !project.no_project && git::in_repository(&thread.cwd);
+        let in_repository = !project.no_project && self.in_repository(&thread.cwd);
         if in_repository {
             git::pack_work(&thread.cwd, &self.environment, &work).await?;
         } else if project.no_project {
@@ -309,6 +358,21 @@ impl Hub {
         }
         Ok((folder, branch))
     }
+}
+
+/// Why the thread can't move to another project now, if it can't.
+fn refuse_project_move(live: &Live) -> anyhow::Result<()> {
+    refuse_if_moved(live)?;
+    if live.stored.thread.side_chat_of().is_some() {
+        bail!("A side chat stays in the folder of its thread.");
+    }
+    if live.stored.worktree.is_some() {
+        bail!("A thread in a worktree stays in its project, with its branch.");
+    }
+    if !idle(live) {
+        bail!("The thread is working. Move it once its turn has ended.");
+    }
+    Ok(())
 }
 
 /// Whether the thread's agent has nothing left to do or ask.

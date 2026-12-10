@@ -830,6 +830,7 @@ impl CommandPanel {
             items.push(stop.keys(store.shortcuts.label("thread.stop")));
             return items;
         }
+        items.extend(Self::project_moves(store, thread));
         if thread.interruption.is_some() {
             items.push(Item::new(
                 "continue",
@@ -869,6 +870,40 @@ impl CommandPanel {
             |this, _, cx| this.store.update(cx, |store, cx| store.toggle_archived(cx)),
         );
         items.push(mark.keys(store.shortcuts.label("thread.done")));
+        items
+    }
+
+    /// Moving the open, idle thread between its server's projects and No project.
+    fn project_moves(store: &Store, thread: &ThreadInfo) -> Vec<Item> {
+        if !store.moves_between_projects(thread) {
+            return Vec::new();
+        }
+        let Some(project) = store.project(Some(&thread.project_id)) else { return Vec::new() };
+        let action = |id: String, title: String, icon, act: Box<dyn Fn(&mut Store)>| {
+            Item::new(id, title, thread.title.clone(), ItemIcon::Symbol(icon), move |this, _, cx| {
+                this.store.update(cx, |store, cx| {
+                    act(store);
+                    cx.notify();
+                })
+            })
+        };
+        let thread_id = thread.id.clone();
+        if !project.no_project {
+            let act = Box::new(move |store: &mut Store| store.continue_without_project(&thread_id));
+            return vec![action("no-project".into(), "Continue without project".into(), "folder", act)];
+        }
+        let mut items = Vec::new();
+        if store.turns_into_project(thread) {
+            let id = thread_id.clone();
+            let act = Box::new(move |store: &mut Store| store.turn_into_project(&id));
+            items.push(action("turn-into-project".into(), "Turn into project".into(), "folder-plus", act));
+        }
+        for target in store.project_targets(thread) {
+            let (id, project_id) = (thread_id.clone(), target.id.clone());
+            let act = Box::new(move |store: &mut Store| store.move_to_project(&id, &project_id));
+            let title = format!("Move to project {}", target.name);
+            items.push(action(format!("move-project-{}", target.id), title, "folder", act));
+        }
         items
     }
 

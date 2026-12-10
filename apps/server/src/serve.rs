@@ -579,6 +579,12 @@ impl Server {
                 let by = Actor::device(&caller.device);
                 hub.move_thread(&thread_id, &to, by).await.map(|thread_id| Message::Sent { thread_id })
             }
+            Request::MoveToProject { thread_id, project_id } => {
+                hub.move_to_project(&thread_id, &project_id).await.map(|_| Message::Ok)
+            }
+            Request::TurnIntoProject { thread_id } => {
+                hub.turn_into_project(&thread_id).await.map(|project_id| Message::ProjectAdded { project_id })
+            }
             Request::SetBranchInstructions { instructions } => {
                 hub.set_branch_instructions(instructions).map(|_| Message::Ok)
             }
