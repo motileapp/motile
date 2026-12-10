@@ -412,7 +412,10 @@ private struct ServerLines: View {
             VStack(spacing: 0) {
                 ForEach(reorder.arranged(servers, by: \.id)) { server in
                     line(server)
-                        .button(.highlight(radius: 0, lit: store.statsServerID == server.id)) { store.statsServerID = server.id }
+                        .button(.highlight(radius: 0, lit: store.statsServerID == server.id)) {
+                            guard !reorder.isMoving else { return }
+                            store.statsServerID = server.id
+                        }
                         .reorderable(server.id, in: reorder)
                 }
             }
