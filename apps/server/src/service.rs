@@ -402,18 +402,25 @@ fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// Adds `ProcessType = Interactive` to an older Mac launch agent plist for `data_dir` and reloads
-/// the agent when this process is the one running under it. When it says yes, this process is
-/// about to be stopped and started again by launchd.
+/// Reloads the Mac launch agent when this process runs under it and launchd's copy of the plist is
+/// out of date: an older plist gains `ProcessType = Interactive`, or the plist names a folder other
+/// than the one this process was started with, as after the server's folder moved. When it says
+/// yes, this process is about to be stopped and started again by launchd.
 pub fn refresh_agent_plist(data_dir: &Path) -> bool {
     if !is_mac() {
         return false;
     }
     let Ok(path) = agent_plist_path() else { return false };
     let Ok(contents) = std::fs::read_to_string(&path) else { return false };
-    let Some(updated) = with_interactive_process_type(&contents, data_dir) else { return false };
-    if let Err(error) = write_plist(&path, &updated) {
+    let updated = with_interactive_process_type(&contents, data_dir);
+    if let Some(updated) = &updated
+        && let Err(error) = write_plist(&path, updated)
+    {
         tracing::warn!(path = %path.display(), "couldn't update the launch agent plist: {error}");
+        return false;
+    }
+    let arguments: Vec<String> = std::env::args().collect();
+    if updated.is_none() && !started_for_another_folder(&arguments, &contents, data_dir) {
         return false;
     }
     let domain = gui_domain();
@@ -522,6 +529,15 @@ fn with_interactive_process_type(plist: &str, data_dir: &Path) -> Option<String>
     Some(updated)
 }
 
+/// The plist names `data_dir`, but this process was started with another `--data-dir`, so the job
+/// launchd holds still has the old arguments.
+fn started_for_another_folder(arguments: &[String], plist: &str, data_dir: &Path) -> bool {
+    let Some(started) = arguments.iter().skip_while(|argument| *argument != "--data-dir").nth(1) else {
+        return false;
+    };
+    Path::new(started) != data_dir && plist.contains(&format!("<string>{}</string>", xml_text(data_dir)))
+}
+
 fn install_agent(data_dir: &Path) -> anyhow::Result<bool> {
     if is_root() {
         bail!("On a Mac, run the install command as the user whose desktop the agents should use, not as root.");
@@ -606,7 +622,8 @@ pub fn definitions() -> Vec<PathBuf> {
     files.into_iter().flatten().filter(|file| file.is_file()).collect()
 }
 
-/// Has systemd read the units again after they changed. launchd reads the plist when it next loads it.
+/// Has systemd read the units again after they changed. launchd can't, so `refresh_agent_plist`
+/// reloads the launch agent when the server starts.
 pub fn reread_definitions() {
     if is_mac() {
         return;
@@ -685,6 +702,19 @@ mod tests {
         assert!(updated.contains("<string>--port</string>"));
         assert_eq!(with_interactive_process_type(&updated, Path::new("/data")), None);
         assert_eq!(with_interactive_process_type(old, Path::new("/other")), None);
+    }
+
+    #[test]
+    fn agent_started_for_the_folder_from_before_is_reloaded_once_its_plist_names_the_new_one() {
+        let arguments = |data: &str| ["motile", "run", "--data-dir", data].map(String::from);
+        let moved = "<dict>\n\t\t<string>--data-dir</string>\n\t\t<string>/Users/a/.motile</string>\n</dict>\n";
+        let before =
+            "<dict>\n\t\t<string>--data-dir</string>\n\t\t<string>/Users/a/.local/share/motile</string>\n</dict>\n";
+        let data = Path::new("/Users/a/.motile");
+        assert!(started_for_another_folder(&arguments("/Users/a/.local/share/motile"), moved, data));
+        assert!(!started_for_another_folder(&arguments("/Users/a/.motile"), moved, data));
+        assert!(!started_for_another_folder(&arguments("/Users/a/.local/share/motile"), before, data));
+        assert!(!started_for_another_folder(&["motile".into(), "run".into()], moved, data));
     }
 
     #[test]
