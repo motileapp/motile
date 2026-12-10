@@ -83,6 +83,8 @@ class RowModel(
         class ServerNote(val note: app.motile.transcript.ServerNote) : Kind
         /** The button at the top of an open note of the server's screen, which shows the screen. */
         object ShowScreen : Kind
+        /** The room under an open note. */
+        object NoteEnd : Kind
         /** An agent the thread's agent started, or what it was told of one. */
         class Agent(val content: AgentContent) : Kind
         /** Agents started one after the other, as one row that opens into a card of them. */
@@ -159,6 +161,7 @@ class RowModel(
                 "compaction" -> Kind.Compaction(json.string("label"))
                 "server_note" -> Kind.ServerNote(ServerNote(json))
                 "show_screen" -> Kind.ShowScreen
+                "note_end" -> Kind.NoteEnd
                 "agent" -> Kind.Agent(AgentContent(json))
                 "agents" -> Kind.Agents(AgentsContent(json))
                 "queued" -> Kind.Queued(QueuedContent(MessageText(json, muted = true), attached(json), json.string("status")))

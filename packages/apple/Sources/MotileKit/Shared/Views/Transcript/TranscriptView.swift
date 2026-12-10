@@ -836,6 +836,7 @@ final class TranscriptView: FlippedView, RowOwner {
         case is CompactionRowView: "compaction"
         case is ServerNoteRowView: "serverNote"
         case is ShowScreenRowView: "showScreen"
+        case is NoteEndRowView: "noteEnd"
         case is MovedRowView: "moved"
         case is AgentRowView: "agent"
         case is AgentsRowView: "agents"

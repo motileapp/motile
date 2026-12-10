@@ -134,6 +134,7 @@ fun TranscriptRow(row: RowModel) {
         is RowModel.Kind.Compaction -> CompactionRow(row, kind.label)
         is RowModel.Kind.ServerNote -> ServerNoteRow(row, kind.note)
         RowModel.Kind.ShowScreen -> ShowScreenRow()
+        RowModel.Kind.NoteEnd -> Spacer(Modifier.height(noteEndHeight))
         is RowModel.Kind.Moved -> MovedRow(row, kind.moved)
         RowModel.Kind.Gap -> GapRow(row)
         RowModel.Kind.Unknown -> {}
@@ -1054,6 +1055,9 @@ private fun ShowScreenRow() {
         RowButton("Show", "Show it on the server's screen", solid = true, fill = ButtonVariant.Warning) { actions.openScreen() }
     }
 }
+
+/** The room under an open note, between what the agent read and what follows. */
+private val noteEndHeight = scaled(12f).dp
 
 /** The shortest the line gets on each side of a server's note before its label wraps. */
 private val shortestNoteLine = scaled(24f).dp
