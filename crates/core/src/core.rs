@@ -7807,6 +7807,7 @@ mod tests {
                 rev: seq + 1,
                 created_at: 0.0,
                 media: Vec::new(),
+                files: Vec::new(),
                 parent: None,
                 ui: Default::default(),
                 kind: kind(seq),

@@ -54,6 +54,8 @@ What the programs agree on.
 - `search.rs`: how a search through the messages matches, alike on servers and clients.
 - `select.rs`: which account a new thread starts on.
 - `media.rs`, `skills.rs`: naming an agent's files by their contents; `$name` skills in a message.
+- `file_links.rs`: the files a reply names, by a link or as a path in code. The server finds each
+  (`apps/server/src/reply_files.rs`) and the clients show those it found as chips that open them.
 - `thread_links.rs`: a thread named in a message, `[title](motile://thread/<server>/<thread>)`,
   which the clients show as a chip that opens it and the server tells the agent to read.
 - `screen.rs`: the server's screen on a stream of its own: H.264 frames one way, the client's pointer
@@ -164,7 +166,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   for them.
 - `ui.rs`, `ui_tools.rs`, `ui_lookups.rs`: the programs agents show, the tools they call, their
   photos and routes.
-- `files.rs`, `media.rs`, `icons.rs`: files, media and project icons.
+- `files.rs`, `media.rs`, `icons.rs`: files, media and project icons. `reply_files.rs` finds the
+  files a reply names: where it says as it is written, by name in the projects once its turn ends.
 - `title.rs`, `drafts.rs`, `generate.rs`: titles, commit messages, pull request texts, branch names.
 - `access.rs`, `backup.rs`, `gateway.rs`: the account, the S3 backup, the gateway.
 - `computer_use.rs`, `computer_use/`: Cua Driver, which lets the agents see and use the apps on the
@@ -440,7 +443,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "show the screenshot" | Makes an image, reads it (the Read row shows it when opened) and shows it |
 | "send the screenshot along the way" | Makes an image, sends it with `send_to_user`, runs the tests and ends with a short reply |
 | "show the logo" | Writes an SVG and shows it |
-| "point at the files" | Writes `lib/greeting.py` and answers with links to it and its lines, paths in code and a link that opens nothing, which show as file chips and text |
+| "point at the files" | Writes `lib/greeting.py`, `cd`s into a style guide outside its folder, and answers with links to them and their lines, paths in code, a bare file name found by searching, a path of no file and a link that opens nothing, which show as file chips and text |
 | "show the icons" | Writes three 24-point SVG icons drawn in `currentColor`, a black one and a white one, and shows them on lines of their own |
 | "show the recording" | Shows a video with its preview image |
 | "send the report" | Sends a file to download |

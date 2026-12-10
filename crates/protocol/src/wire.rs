@@ -243,8 +243,8 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// before would drop as it caches them, so that clients read their threads again. 1: who took each
 /// action. 2: compactions. 3: what each agent spent. 4: the account an error has to sign in. 5: the
 /// side chats a message points at. 6: the server of an agent that acts from or runs on another one.
-/// 7: a dialog the server told the agent of.
-pub const ITEMS_FORMAT: u32 = 7;
+/// 7: a dialog the server told the agent of. 8: the files of the thread's folder a reply points at.
+pub const ITEMS_FORMAT: u32 = 8;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -257,6 +257,10 @@ pub struct Item {
     /// The images, videos and other files the item shows.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub media: Vec<Media>,
+    /// The files the item's text points at that were there as it was written. Only these show as
+    /// chips that open them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PointedFile>,
     /// The tool call that started the agent which said or did this. Such an item belongs to
     /// that agent's transcript, not to the thread's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -306,6 +310,16 @@ pub struct Media {
     /// The image that stands for a video until it plays, which the client that attached it made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poster: Option<String>,
+}
+
+/// A file a reply points at, which was there as it was written.
+/// Part of an item: a change a client of the format before would drop raises `ITEMS_FORMAT`.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct PointedFile {
+    /// The path as the reply wrote it, without its lines.
+    pub named: String,
+    /// Where the file is: inside the thread's folder by its path there, elsewhere absolute.
+    pub path: String,
 }
 
 /// Part of an item: a change a client of the format before would drop raises `ITEMS_FORMAT`.
@@ -3973,13 +3987,19 @@ mod tests {
     fn items_keep_their_shape_until_items_format_is_raised() {
         let shape = item_shape();
         assert!(
-            ["pub struct Item ", "pub enum ItemKind ", "pub struct Subagent ", "pub enum Actor "]
-                .iter()
-                .all(|name| shape.contains(name))
+            [
+                "pub struct Item ",
+                "pub struct PointedFile ",
+                "pub enum ItemKind ",
+                "pub struct Subagent ",
+                "pub enum Actor "
+            ]
+            .iter()
+            .all(|name| shape.contains(name))
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (7, "943dc95fcbe6cb9a".to_string()),
+            (8, "a1820ab885a9c8bc".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );
@@ -4008,6 +4028,7 @@ mod tests {
             rev: 7,
             created_at: 1.0,
             media: Vec::new(),
+            files: Vec::new(),
             parent: None,
             ui: BTreeMap::new(),
             kind: ItemKind::Assistant { text: "hi".into() },

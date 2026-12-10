@@ -16,6 +16,11 @@ use crate::git;
 use crate::media::POSTER;
 
 const MAX_UPLOAD: u64 = 500 * 1024 * 1024;
+/// How many entries a folder that isn't a repository is walked through at most.
+const MAX_WALKED: usize = 50_000;
+/// Folders a walk skips, which git would mostly ignore.
+const SKIPPED: [&str; 4] = ["node_modules", "target", "build", "dist"];
+const LISTING: Duration = Duration::from_secs(1);
 /// A text is sent up to here; nobody reads more of it in a client.
 const MAX_TEXT: u64 = 1024 * 1024;
 const MAX_IMAGE: u64 = 20 * 1024 * 1024;
@@ -41,6 +46,89 @@ pub(crate) fn plain(path: &str) -> anyhow::Result<()> {
         bail!("{path} isn't a path inside the folder.");
     }
     Ok(())
+}
+
+/// Which files outside a thread's folder the clients may read: any of the machine's, but what the
+/// server keeps for itself outside the folders its threads work in.
+#[derive(Clone)]
+pub struct Readable {
+    home: PathBuf,
+    data: PathBuf,
+    /// The folders inside `data` the threads work in.
+    worked_in: Vec<PathBuf>,
+}
+
+impl Readable {
+    pub fn new(home: &str, data: &Path, worked_in: &[&Path]) -> Self {
+        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        Self {
+            home: PathBuf::from(home),
+            data: real(data),
+            worked_in: worked_in.iter().map(|path| real(path)).collect(),
+        }
+    }
+
+    /// `path`, absolute or from `~/`, as an absolute path.
+    pub fn absolute(&self, path: &str) -> Option<PathBuf> {
+        if let Some(rest) = path.strip_prefix("~/") {
+            return Some(self.home.join(rest));
+        }
+        Path::new(path).is_absolute().then(|| PathBuf::from(path))
+    }
+
+    /// The file at `path`, absolute or from `~/`, when the clients may read it.
+    pub fn file(&self, path: &str) -> anyhow::Result<PathBuf> {
+        let absolute = self.absolute(path).with_context(|| format!("{path} isn't an absolute path."))?;
+        let found = absolute.canonicalize().with_context(|| format!("{path} can't be opened."))?;
+        let kept = found.starts_with(&self.data) && !self.worked_in.iter().any(|folder| found.starts_with(folder));
+        if kept {
+            bail!("{path} is the server's own.");
+        }
+        if !found.is_file() {
+            bail!("{path} isn't a file.");
+        }
+        Ok(found)
+    }
+}
+
+/// The files in the project's folder, by their paths inside it: what git tracks or doesn't
+/// ignore, or in a folder that isn't a repository, what isn't hidden.
+pub async fn listed(project: &str, environment: &Environment) -> Vec<String> {
+    let arguments = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"];
+    let listed = git::run(git::command("git", project, environment, &arguments), None, LISTING).await;
+    if let Ok(listed) = listed {
+        return listed.split('\0').filter(|path| !path.is_empty()).map(str::to_string).collect();
+    }
+    let project = PathBuf::from(project);
+    tokio::task::spawn_blocking(move || walk(&project)).await.unwrap_or_default()
+}
+
+/// The files under `root`, by their paths inside it, but for hidden ones and those in `SKIPPED`.
+fn walk(root: &Path) -> Vec<String> {
+    let mut files = Vec::new();
+    let mut folders = vec![PathBuf::new()];
+    let mut walked = 0;
+    while let Some(folder) = folders.pop() {
+        let Ok(entries) = std::fs::read_dir(root.join(&folder)) else { continue };
+        for entry in entries.flatten() {
+            walked += 1;
+            if walked > MAX_WALKED {
+                return files;
+            }
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            if name.starts_with('.') {
+                continue;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            let path = folder.join(&name);
+            if kind.is_dir() && !SKIPPED.contains(&name.as_str()) {
+                folders.push(path);
+            } else if kind.is_file() {
+                files.push(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+    files
 }
 
 /// What is in the folder at `path` inside `root`: folders first, each kind by name.
@@ -73,6 +161,11 @@ pub async fn open_file(root: &str, path: &str) -> anyhow::Result<(FileBytes, Fil
     if !found.is_file() {
         bail!("{path} isn't a file.");
     }
+    open_found(&found, path).await
+}
+
+/// The file found at `path`, as `open_file` answers.
+pub async fn open_found(found: &Path, path: &str) -> anyhow::Result<(FileBytes, FileKind, u64, u64)> {
     let mut file = tokio::fs::File::open(&found).await.with_context(|| format!("{path} can't be opened."))?;
     let size = file.metadata().await?.len();
     if let Some(kind) = FileKind::shown(path) {
@@ -230,6 +323,34 @@ mod tests {
         assert!(inside(&root, "").unwrap().ends_with("project"));
         for refused in ["../secret", "src/../../secret", "/etc/hosts", "link", ".git", ".git/config", "missing"] {
             assert!(inside(&root, refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn files_outside_the_folders_threads_work_in_are_read_but_the_servers_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let worktrees = data.join("worktrees");
+        let home = dir.path().join("home");
+        for (path, text) in [
+            (data.join("device.key"), "key"),
+            (worktrees.join("a/notes.md"), "notes"),
+            (home.join("clone/src/keys.ts"), "keys"),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        std::os::unix::fs::symlink(data.join("device.key"), home.join("key")).unwrap();
+        let readable = Readable::new(&home.to_string_lossy(), &data, &[&worktrees]);
+        let at = |path: &Path| path.to_string_lossy().into_owned();
+
+        assert!(readable.file(&at(&home.join("clone/src/keys.ts"))).is_ok());
+        assert!(readable.file("~/clone/src/keys.ts").is_ok());
+        assert!(readable.file(&at(&worktrees.join("a/notes.md"))).is_ok());
+        for refused in
+            [at(&data.join("device.key")), at(&home.join("key")), at(&home.join("clone")), "clone/src/keys.ts".into()]
+        {
+            assert!(readable.file(&refused).is_err(), "{refused}");
         }
     }
 

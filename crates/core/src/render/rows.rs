@@ -1830,7 +1830,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
     if let ItemKind::Tool { call } = &item.kind
         && let Some(message) = call.sent_to_user()
     {
-        return render_markdown(item, &message, cwd, streaming);
+        return render_markdown(item, &message, streaming);
     }
     match &item.kind {
         ItemKind::User { text, by: Actor::Server { reason }, .. } => {
@@ -1838,7 +1838,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             let note = RowKind::ServerNote { label, icon, tone, opens_screen: icon == "dialog", open: false };
             let quoted: String = text.lines().map(|line| format!("> {line}\n")).collect();
             let quoted = format!("The server told the agent:\n\n{quoted}");
-            let read = render_markdown(item, &quoted, cwd, None).into_iter().enumerate().map(|(index, read)| Row {
+            let read = render_markdown(item, &quoted, None).into_iter().enumerate().map(|(index, read)| Row {
                 id: format!("{}/read/{index}", item.id),
                 nested: true,
                 ..read
@@ -1857,12 +1857,12 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             let kind = RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender };
             vec![row(0, kind)]
         }
-        ItemKind::Assistant { text } => render_markdown(item, text, cwd, streaming),
+        ItemKind::Assistant { text } => render_markdown(item, text, streaming),
         ItemKind::Thinking { text } => vec![row(0, RowKind::Thinking { text: text.clone() })],
         // A plan is read like a reply, not opened like a tool call.
         ItemKind::Tool { call } if call.name == PLAN_TOOL => {
             let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
-            render_markdown(item, input["plan"].as_str().unwrap_or_default(), cwd, streaming)
+            render_markdown(item, input["plan"].as_str().unwrap_or_default(), streaming)
         }
         ItemKind::Tool { call } => match agents::starting(item, call, &started.threads) {
             Some(view) => {
@@ -2101,14 +2101,9 @@ pub fn collapses(text: &str, skills: &[SkillChip]) -> bool {
     length > COLLAPSED_LENGTH || text.trim_end().lines().count() > COLLAPSED_LINES
 }
 
-fn render_markdown(
-    item: &Item,
-    text: &str,
-    cwd: &str,
-    mut streaming: Option<&mut HashMap<String, Incremental>>,
-) -> Vec<Row> {
+fn render_markdown(item: &Item, text: &str, mut streaming: Option<&mut HashMap<String, Incremental>>) -> Vec<Row> {
     let shown: Vec<&str> = item.media.iter().map(|media| media.src.as_str()).collect();
-    let blocks = markdown::parse_in(text, &shown, cwd);
+    let blocks = markdown::parse_in(text, &shown, &item.files);
     let mut rows = Vec::with_capacity(blocks.len());
     for (index, block) in blocks.into_iter().enumerate() {
         let id = format!("{}/{index}", item.id);
@@ -2386,6 +2381,7 @@ mod tests {
             rev: seq + 1,
             created_at: 0.0,
             media: Vec::new(),
+            files: Vec::new(),
             parent: None,
             ui: Default::default(),
             kind,

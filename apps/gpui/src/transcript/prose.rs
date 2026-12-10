@@ -403,6 +403,7 @@ pub fn code_spans(code: &str, spans: &[u32]) -> Vec<(Range<usize>, u32)> {
 mod tests {
     use super::*;
     use motile_core::render::markdown::{Block, parse, parse_in};
+    use motile_protocol::wire::PointedFile;
 
     fn prose(markdown: &str) -> PreparedProse {
         let Some(Block::Prose(prose)) = parse(markdown).into_iter().next() else { panic!("no prose") };
@@ -433,9 +434,13 @@ mod tests {
 
     #[test]
     fn a_path_to_a_file_of_the_folder_is_a_chip_that_opens_it_at_its_lines() {
-        let Some(Block::Prose(prose)) =
-            parse_in("See [`src/hub.rs`](src/hub.rs#L4) now", &[], "/srv/api").into_iter().next()
-        else {
+        let Some(Block::Prose(prose)) = parse_in(
+            "See [`src/hub.rs`](src/hub.rs#L4) now",
+            &[],
+            &[PointedFile { named: "src/hub.rs".into(), path: "src/hub.rs".into() }],
+        )
+        .into_iter()
+        .next() else {
             panic!("no prose")
         };
         let prepared = prepare(&prose);

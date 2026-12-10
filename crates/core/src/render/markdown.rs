@@ -11,6 +11,7 @@ use pulldown_cmark::{
 use serde::{Deserialize, Serialize};
 
 use motile_protocol::thread_links;
+use motile_protocol::wire::PointedFile;
 
 use super::file_links;
 use super::highlight::Spans;
@@ -55,8 +56,8 @@ pub struct Prose {
     pub runs: Vec<[u32; 3]>,
     pub links: Vec<Link>,
     pub paras: Vec<Para>,
-    /// The threads it links to, each drawn as a chip in place of its link's text, and the files of
-    /// the thread's folder it points at.
+    /// The threads it links to, each drawn as a chip in place of its link's text, and the files it
+    /// points at.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chips: Vec<SkillChip>,
 }
@@ -154,9 +155,8 @@ struct OpenLink {
 struct Builder<'a> {
     /// The images that become blocks, by where they point. Any other image is a link.
     shown: &'a [&'a str],
-    /// The thread's folder, whose files the text's links and code open. Empty for text that isn't
-    /// a thread's.
-    folder: &'a str,
+    /// The files the server found the text points at, which show as chips.
+    files: &'a [PointedFile],
     /// What tells the files of the same name apart in their chips.
     parents: HashMap<String, String>,
     /// The shown image being read: where it points, and its description so far.
@@ -187,16 +187,17 @@ struct Builder<'a> {
 const OPTIONS: Options = Options::ENABLE_TABLES.union(Options::ENABLE_STRIKETHROUGH).union(Options::ENABLE_TASKLISTS);
 
 pub fn parse(markdown: &str) -> Vec<Block> {
-    parse_in(markdown, &[], "")
+    parse_in(markdown, &[], &[])
 }
 
-/// Like `parse`, for a thread working in `folder`: the images that point at one of `shown` are
-/// blocks of their own, and the files of the folder it points at are chips.
-pub fn parse_in(markdown: &str, shown: &[&str], folder: &str) -> Vec<Block> {
+/// Like `parse`, for a thread's reply: the images that point at one of `shown` are blocks of their
+/// own, and the links and code that point at one of the `files` the server found are chips.
+pub fn parse_in(markdown: &str, shown: &[&str], files: &[PointedFile]) -> Vec<Block> {
+    let paths: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
+    let parents = file_links::parents(&paths);
     let markdown = motile_protocol::media::bracket_spaced_images(markdown);
     let markdown = markdown.as_ref();
-    let parents = file_links::parents(&files_in(markdown, folder));
-    let mut builder = Builder { shown, folder, parents, ..Builder::default() };
+    let mut builder = Builder { shown, files, parents, ..Builder::default() };
     for (event, range) in TextMergeWithOffset::new(Parser::new_ext(markdown, OPTIONS).into_offset_iter()) {
         if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) = &event {
             builder.fence_closed = has_closing_fence(&markdown[range]);
@@ -204,31 +205,6 @@ pub fn parse_in(markdown: &str, shown: &[&str], folder: &str) -> Vec<Block> {
         builder.event(event);
     }
     builder.finish()
-}
-
-/// The paths of the files of `folder` the text points at.
-fn files_in(markdown: &str, folder: &str) -> Vec<String> {
-    if folder.is_empty() {
-        return Vec::new();
-    }
-    let mut files = Vec::new();
-    let mut links = 0;
-    for event in Parser::new_ext(markdown, OPTIONS) {
-        let file = match event {
-            Event::Start(Tag::Link { dest_url, .. }) => {
-                links += 1;
-                file_links::from_link(&dest_url, folder)
-            }
-            Event::End(TagEnd::Link) => {
-                links -= 1;
-                None
-            }
-            Event::Code(code) if links == 0 => file_links::from_code(&code, folder),
-            _ => None,
-        };
-        files.extend(file.map(|file| file.path));
-    }
-    files
 }
 
 /// Whether a fenced code block, as written, ends with the fence that closes it.
@@ -461,7 +437,7 @@ impl Builder<'_> {
             }
             Event::Code(text) => {
                 self.ensure_open();
-                let file = if self.links.is_empty() { file_links::from_code(&text, self.folder) } else { None };
+                let file = if self.links.is_empty() { file_links::from_code(&text, self.files) } else { None };
                 if let Some(file) = file {
                     self.push_file(file);
                 } else if urls(&text).first().is_some_and(|url| url.len() == text.len()) {
@@ -673,7 +649,7 @@ impl Builder<'_> {
         if thread_links::parse(url).is_some() {
             return Target::Thread;
         }
-        if let Some(file) = file_links::from_link(url, self.folder) {
+        if let Some(file) = file_links::from_link(url, self.files) {
             return Target::File(file);
         }
         let scheme = url.split_once(':').map(|(scheme, _)| scheme.to_ascii_lowercase());
@@ -685,7 +661,7 @@ impl Builder<'_> {
         if opens { Target::Web } else { Target::Nowhere }
     }
 
-    /// A chip for a file of the thread's folder: its symbol's room, then its label.
+    /// A chip for a file: its symbol's room, then its label.
     fn push_file(&mut self, file: ChipFile) {
         let start = self.length;
         let label = file_links::label(&file, &self.parents);
@@ -791,9 +767,23 @@ mod tests {
         assert_eq!(thread.written, "[Fix the clamp](motile://thread/s1/t1)");
     }
 
+    /// The files the server found, in its thread's folder `/srv/api` and in a clone the agent worked in.
+    fn found() -> Vec<PointedFile> {
+        [
+            ("src/hub.rs", "src/hub.rs"),
+            ("/srv/api/src/serve.rs", "src/serve.rs"),
+            ("src/a/mod.rs", "src/a/mod.rs"),
+            ("src/b/mod.rs", "src/b/mod.rs"),
+            ("src/a.rs", "src/a.rs"),
+            ("packages/keys.ts", "/tmp/t3code/packages/keys.ts"),
+        ]
+        .map(|(named, path)| PointedFile { named: named.into(), path: path.into() })
+        .into()
+    }
+
     /// Each chip's text and the file it opens.
     fn files(markdown: &str) -> (String, Vec<(String, String)>) {
-        let blocks = parse_in(markdown, &[], "/srv/api");
+        let blocks = parse_in(markdown, &[], &found());
         let prose = prose(&blocks, 0);
         let chips = prose
             .chips
@@ -808,14 +798,15 @@ mod tests {
     }
 
     #[test]
-    fn links_to_the_folders_files_and_paths_in_code_are_file_chips() {
+    fn links_and_paths_in_code_to_files_the_server_found_are_file_chips() {
         let (text, chips) = files(
             "In [`src/hub.rs`](src/hub.rs), [restart_when_idle](/srv/api/src/serve.rs#L88) and `src/a/mod.rs:3`, \
-             with `src/b/mod.rs` and `cargo test`.",
+             with `src/b/mod.rs`, `cargo test`, `packages/keys.ts:99-100` and `src/c/mod.rs`.",
         );
         assert_eq!(
             text,
-            "In \u{a0}hub.rs, restart_when_idle \u{a0}serve.rs · L88 and \u{a0}mod.rs · a · L3, with \u{a0}mod.rs · b and cargo test."
+            "In \u{a0}hub.rs, restart_when_idle \u{a0}serve.rs · L88 and \u{a0}mod.rs · a · L3, with \u{a0}mod.rs · b, \
+             cargo test, \u{a0}keys.ts · L99–100 and src/c/mod.rs."
         );
         assert_eq!(
             chips,
@@ -824,21 +815,23 @@ mod tests {
                 ("serve.rs · L88".into(), "src/serve.rs".into()),
                 ("mod.rs · a · L3".into(), "src/a/mod.rs".into()),
                 ("mod.rs · b".into(), "src/b/mod.rs".into()),
+                ("keys.ts · L99–100".into(), "/tmp/t3code/packages/keys.ts".into()),
             ]
         );
-        let blocks = parse_in("[`src/hub.rs`](src/hub.rs)", &[], "/srv/api");
+        let blocks = parse_in("[`src/hub.rs`](src/hub.rs)", &[], &found());
         assert_eq!(prose(&blocks, 0).runs, Vec::<[u32; 3]>::new());
     }
 
     #[test]
     fn links_that_open_nothing_are_their_text() {
-        let blocks =
-            parse_in("[a](/etc/hosts), [b](#usage), [c](../x.rs), [d](src/a.rs) and [e](vscode://x)", &[], "/srv/api");
+        let markdown =
+            "[a](/etc/hosts), [b](#usage), [c](../x.rs), [d](src/a.rs), [f](src/gone.rs) and [e](vscode://x)";
+        let blocks = parse_in(markdown, &[], &found());
         let linked = prose(&blocks, 0);
-        assert_eq!(linked.text, "a, b, c, d \u{a0}a.rs and e");
+        assert_eq!(linked.text, "a, b, c, d \u{a0}a.rs, f and e");
         let urls: Vec<&str> = linked.links.iter().map(|link| link.url.as_str()).collect();
         assert_eq!(urls, ["vscode://x"]);
-        assert_eq!(linked.runs, vec![[21, 1, LINK]]);
+        assert_eq!(linked.runs, vec![[24, 1, LINK]]);
 
         let blocks = parse("[d](src/a.rs) and `src/a.rs`");
         assert_eq!(prose(&blocks, 0).text, "d and src/a.rs");
@@ -1025,7 +1018,7 @@ mod tests {
         let image = |src: &str, alt: &str| Block::Image { src: src.into(), alt: alt.into() };
         let markdown = "Here it is:\n\n![The page](/tmp/a.png)\n\nSee ![inline](b.png) and ![a link](c.png).\n\n\
                         - ![in a list](/tmp/a.png)\n- next\n\n| A |\n|---|\n| ![cell](b.png) |\n\nEnd";
-        let blocks = parse_in(markdown, &["/tmp/a.png", "b.png"], "");
+        let blocks = parse_in(markdown, &["/tmp/a.png", "b.png"], &[]);
 
         assert_eq!(prose(&blocks, 0).text, "Here it is:");
         assert_eq!(blocks[1], image("/tmp/a.png", "The page"));
@@ -1044,7 +1037,7 @@ mod tests {
     fn images_on_lines_of_their_own_leave_no_empty_lines() {
         let image = |src: &str| Block::Image { src: src.into(), alt: String::new() };
         let markdown = "Here they are:\n\n![](a.svg)\n![](b.svg) ![](c.svg)\n\nLook:\n![](a.svg)\nDone";
-        let blocks = parse_in(markdown, &["a.svg", "b.svg", "c.svg"], "");
+        let blocks = parse_in(markdown, &["a.svg", "b.svg", "c.svg"], &[]);
 
         assert_eq!(prose(&blocks, 0).text, "Here they are:");
         assert_eq!(blocks[1..4], [image("a.svg"), image("b.svg"), image("c.svg")]);
@@ -1055,7 +1048,7 @@ mod tests {
 
     #[test]
     fn an_image_path_with_spaces_is_shown() {
-        let blocks = parse_in("Here:\n\n![Book](/out/A b (Dort).epub)", &["/out/A b (Dort).epub"], "");
+        let blocks = parse_in("Here:\n\n![Book](/out/A b (Dort).epub)", &["/out/A b (Dort).epub"], &[]);
 
         assert_eq!(prose(&blocks, 0).text, "Here:");
         assert_eq!(blocks[1], Block::Image { src: "/out/A b (Dort).epub".into(), alt: "Book".into() });

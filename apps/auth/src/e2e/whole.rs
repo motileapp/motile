@@ -834,7 +834,8 @@ fn lengthen(store: &Store, thread_id: &str, turns: u64) -> Vec<u64> {
         kinds.push(ItemKind::TurnEnd { summary: TurnSummary::default() });
         for kind in kinds {
             let (id, media, ui) = (format!("long-{seq}"), Vec::new(), Default::default());
-            let item = Item { id, seq, rev: rev + seq, created_at: 0.0, media, parent: None, ui, kind };
+            let item =
+                Item { id, seq, rev: rev + seq, created_at: 0.0, media, files: Vec::new(), parent: None, ui, kind };
             store.save_item(thread_id, &item).unwrap();
             seq += 1;
         }

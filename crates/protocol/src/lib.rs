@@ -6,6 +6,7 @@ pub mod alerts;
 pub mod auth_api;
 #[cfg(feature = "auth-client")]
 pub mod auth_client;
+pub mod file_links;
 pub mod frame;
 pub mod gateway_wire;
 pub mod identity;

@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use motile_protocol::file_links;
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount};
 use motile_protocol::voice::VoiceWord;
 use motile_protocol::wire::{
@@ -25,9 +26,9 @@ use motile_protocol::wire::{
     Approval, BackupState, BranchInstructions, CONTINUE_PROMPT, ChangedFile, ContextUsed, ContinueSettings,
     CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage, GitStatus, HandoffEnd, Interruption, Item,
     ItemKind, Media, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL,
-    PageAt, Preferences, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate, Request, RunsOn,
-    ServerInfo, ServerMap, ServerReason, ServerUpdate, SkillMention, Subagent, Thread, ThreadChange, ThreadParent,
-    ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, keep_newer,
+    PageAt, PointedFile, Preferences, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate,
+    Request, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, SkillMention, Subagent, Thread, ThreadChange,
+    ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, keep_newer,
 };
 use motile_protocol::{error_text, now};
 use serde_json::Value;
@@ -43,7 +44,7 @@ use crate::agents::{
     self, AgentEvent, Background, Parser, Settings, ToolImage, Turn, claude, executable_name, models, skills,
 };
 use crate::computer_use::ComputerUse;
-use crate::files::FileBytes;
+use crate::files::{FileBytes, Readable};
 use crate::generate::{self, Writer};
 use crate::handoff::{self, Range};
 use crate::history;
@@ -58,7 +59,8 @@ use crate::store::{Continuation, Purpose, Session, Store, StoredProject, StoredT
 use crate::terminal::{Session as TerminalSession, Terminals};
 use crate::ui_lookups::Lookups;
 use crate::{
-    agent_accounts, drafts, files, gateway, git, github, icons, limits, pacing, pull_requests, resets, title, ui,
+    agent_accounts, drafts, files, gateway, git, github, icons, limits, pacing, pull_requests, reply_files, resets,
+    title, ui,
 };
 
 mod children;
@@ -187,6 +189,10 @@ pub struct Hub {
     worktrees_folder: PathBuf,
     /// The folder of the "No project" project, which has a folder for each of its threads.
     no_project_folder: PathBuf,
+    /// Which files outside a thread's folder the clients may read.
+    readable: Readable,
+    /// The folders' lists of their files the replies' files are searched for in.
+    listings: reply_files::Listings,
     /// The worktrees of the threads that work in one of their own, by thread.
     worktrees: std::sync::Mutex<HashMap<String, ThreadWorktree>>,
     /// The agents' accounts, the default ones first.
@@ -371,6 +377,7 @@ type UserAnswer = (bool, HashMap<String, String>);
 struct Live {
     stored: StoredThread,
     media: MediaStore,
+    readable: Readable,
     /// Items the running turn may still change, by id. Everything else is only on disk.
     open: HashMap<String, Item>,
     /// Open items whose latest text isn't on disk yet.
@@ -522,6 +529,8 @@ impl Hub {
         let environment = stop_git_above(environment, &no_project_folder);
         let home = environment.variables.get("HOME").map(String::as_str).unwrap_or_default();
         let media = MediaStore::new(media_folder, home);
+        let data_folder = no_project_folder.parent().unwrap_or(&no_project_folder);
+        let readable = Readable::new(home, data_folder, &[&worktrees_folder, &no_project_folder]);
         let threads = store.load_threads()?;
         let worktrees = threads.iter().filter_map(thread_worktree).collect();
         let mut queued = store.load_queued()?;
@@ -541,7 +550,7 @@ impl Hub {
                 store.adopt_session(&thread.id, &continuation, &kept, stored.next_seq.saturating_sub(1))?;
             }
             stored.session_id = store.session(&thread.id, &continuation)?.and_then(|session| session.session_id);
-            let mut live = Live::new(stored, media.clone());
+            let mut live = Live::new(stored, media.clone(), readable.clone());
             live.queued = queued.remove(&live.stored.thread.id).unwrap_or_default();
             let cut_off = live.recover(&store)?;
             // No turn survives a restart, so what waited for one goes when the user sends it, unless
@@ -648,6 +657,8 @@ impl Hub {
             attachments_folder,
             worktrees_folder,
             no_project_folder,
+            readable,
+            listings: reply_files::Listings::default(),
             list_updates,
             list_changes: std::sync::Mutex::new(list::ListChanges::new()),
             mcp_tokens: Arc::default(),
@@ -1926,7 +1937,7 @@ impl Hub {
                 if let Some((thread_id, worktree)) = thread_worktree(&stored) {
                     self.lock_worktrees().insert(thread_id, worktree);
                 }
-                let mut live = Live::new(stored, self.media.clone());
+                let mut live = Live::new(stored, self.media.clone(), self.readable.clone());
                 live.fork_from = side_chat.and_then(|start| start.fork_from);
                 let slot = Slot::new(live);
                 // Held until its history is copied, which needn't hold up the projects.
@@ -3862,6 +3873,9 @@ impl Hub {
         blob: Option<&str>,
     ) -> anyhow::Result<(FileBytes, FileKind, u64, u64)> {
         let Some(blob) = blob else {
+            if path.starts_with('/') || path.starts_with("~/") {
+                return files::open_found(&self.readable.file(path)?, path).await;
+            }
             let folder = self.git_folder(project_id, thread_id).await?;
             return files::open_file(&folder, path).await;
         };
@@ -5658,6 +5672,7 @@ impl Hub {
     }
 
     fn after_turn(self: &Arc<Self>, live: &mut Live) {
+        self.search_files_soon(live);
         if let Some(to) = live.move_after_turn.take() {
             tokio::spawn(self.clone().move_once_idle(live.stored.thread.id.clone(), to));
         }
@@ -5684,6 +5699,62 @@ impl Hub {
         });
     }
 
+    /// Searches by name, apart, for the files the turn's replies name that weren't where they said.
+    fn search_files_soon(self: &Arc<Self>, live: &Live) {
+        let unfound = live.unfound_files();
+        if unfound.is_empty() {
+            return;
+        }
+        let worked_in = live.worked_in();
+        let thread = &live.stored.thread;
+        let (hub, thread_id, project_id, folder) =
+            (self.clone(), thread.id.clone(), thread.project_id.clone(), thread.cwd.clone());
+        tokio::spawn(async move {
+            if let Err(error) = hub.search_files(&thread_id, &project_id, &folder, &worked_in, unfound).await {
+                tracing::warn!(thread_id, "couldn't search for the files a reply names: {error:#}");
+            }
+        });
+    }
+
+    async fn search_files(
+        &self,
+        thread_id: &str,
+        project_id: &str,
+        folder: &str,
+        worked_in: &[PathBuf],
+        unfound: Vec<(String, Vec<String>)>,
+    ) -> anyhow::Result<()> {
+        let projects = self.projects.lock().await;
+        let others = projects.iter().filter(|project| {
+            project.id != project_id && project.path != folder && Path::new(&project.path) != self.no_project_folder
+        });
+        let projects: Vec<String> = others.map(|project| project.path.clone()).collect();
+        let search = reply_files::Search {
+            folder,
+            projects,
+            worked_in,
+            readable: &self.readable,
+            listings: &self.listings,
+            environment: &self.environment,
+        };
+        let names: Vec<String> = unfound.iter().flat_map(|(_, names)| names.iter().cloned()).collect();
+        let found = search.find(&names).await;
+        if found.is_empty() {
+            return Ok(());
+        }
+        let Some(mut live) = self.live(thread_id).await else { return Ok(()) };
+        for (item_id, names) in unfound {
+            let files: Vec<PointedFile> = names
+                .into_iter()
+                .filter_map(|named| Some(PointedFile { path: found.get(&named)?.clone(), named }))
+                .collect();
+            if !files.is_empty() {
+                live.add_files(&self.store, &item_id, files)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Asks the agent to fix the programs of the turn that just ended that the clients can't draw
     /// whole, unless the usage limit ended it.
     fn send_back_programs(self: &Arc<Self>, live: &mut Live) -> anyhow::Result<()> {
@@ -5707,10 +5778,11 @@ impl Hub {
 }
 
 impl Live {
-    fn new(stored: StoredThread, media: MediaStore) -> Self {
+    fn new(stored: StoredThread, media: MediaStore, readable: Readable) -> Self {
         Self {
             stored,
             media,
+            readable,
             open: HashMap::new(),
             unsaved: HashSet::new(),
             last_flush: Instant::now(),
@@ -6307,6 +6379,7 @@ impl Live {
             rev: self.next_rev(),
             created_at: now(),
             media: Vec::new(),
+            files: Vec::new(),
             parent,
             ui: Default::default(),
             kind,
@@ -6330,7 +6403,8 @@ impl Live {
                 item
             }
         };
-        if self.keep_media(store, &id)? {
+        let kept_media = self.keep_media(store, &id)?;
+        if self.keep_files(&id) || kept_media {
             item = self.open[&id].clone();
         }
         self.unsaved.remove(&id);
@@ -6360,6 +6434,92 @@ impl Live {
         }
         item.media.extend(kept);
         Ok(true)
+    }
+
+    /// Notes where the files are that a reply, a message sent to the user or a plan names and its
+    /// item doesn't hold yet, of those that are there now. `true` when the item holds more now.
+    fn keep_files(&mut self, id: &str) -> bool {
+        let Some(item) = self.open.get(id) else { return false };
+        let Some(text) = pointing_text(&item.kind) else { return false };
+        let named: Vec<String> = file_links::names_in(&text)
+            .into_iter()
+            .filter(|named| !item.files.iter().any(|file| &file.named == named))
+            .collect();
+        if named.is_empty() {
+            return false;
+        }
+        let cwd = &self.stored.thread.cwd;
+        let worked_in = self.worked_in();
+        let found: Vec<PointedFile> = named
+            .into_iter()
+            .filter_map(|named| {
+                Some(PointedFile { path: reply_files::find(&self.readable, &named, cwd, &worked_in)?, named })
+            })
+            .collect();
+        let Some(item) = self.open.get_mut(id).filter(|_| !found.is_empty()) else { return false };
+        item.files.extend(found);
+        true
+    }
+
+    /// The names of the files the running turn's replies name that weren't where they said, by
+    /// reply, of those that can be searched for.
+    fn unfound_files(&self) -> Vec<(String, Vec<String>)> {
+        let since = self.last_message_seq.unwrap_or_default();
+        let replies = self.open.values().filter(|item| item.seq > since);
+        let unfound = replies.filter_map(|item| {
+            let text = pointing_text(&item.kind)?;
+            let names: Vec<String> = file_links::names_in(&text)
+                .into_iter()
+                .filter(|named| reply_files::searchable(named) && !item.files.iter().any(|file| &file.named == named))
+                .collect();
+            (!names.is_empty()).then(|| (item.id.clone(), names))
+        });
+        unfound.collect()
+    }
+
+    /// Adds the files found since the item was written to those it points at.
+    fn add_files(&mut self, store: &Store, item_id: &str, files: Vec<PointedFile>) -> anyhow::Result<()> {
+        let found = match self.open.get(item_id) {
+            Some(item) => Some(item.clone()),
+            None => store.item(&self.stored.thread.id, item_id)?,
+        };
+        let Some(mut item) = found else { return Ok(()) };
+        let new: Vec<PointedFile> =
+            files.into_iter().filter(|file| !item.files.iter().any(|held| held.named == file.named)).collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        item.files.extend(new);
+        item.rev = self.next_rev();
+        if let Some(open) = self.open.get_mut(item_id) {
+            open.clone_from(&item);
+            self.unsaved.remove(item_id);
+        }
+        self.save(store, item)
+    }
+
+    /// The folders the running turn's commands changed into, the last first.
+    fn worked_in(&self) -> Vec<PathBuf> {
+        let mut commands: Vec<(u64, String)> = self
+            .open
+            .values()
+            .filter_map(|item| match &item.kind {
+                ItemKind::Tool { call } if call.name == "Bash" => {
+                    let input: Value = serde_json::from_str(&call.input).ok()?;
+                    Some((item.seq, input["command"].as_str()?.to_string()))
+                }
+                _ => None,
+            })
+            .collect();
+        commands.sort_by_key(|(seq, _)| std::cmp::Reverse(*seq));
+        let mut folders: Vec<PathBuf> = Vec::new();
+        let cwd = Path::new(&self.stored.thread.cwd);
+        for folder in commands.iter().flat_map(|(_, command)| reply_files::changed_into(command, cwd)) {
+            if !folders.contains(&folder) {
+                folders.push(folder);
+            }
+        }
+        folders
     }
 
     /// Takes streamed text and passes on the blocks it finishes.
@@ -6407,8 +6567,9 @@ impl Live {
         if let Some(item) = self.open.get_mut(&id) {
             item.rev = rev;
         }
-        // An item that shows something new is sent whole, with what it shows.
-        if self.keep_media(store, &id)? {
+        // An item that shows or points at something new is sent whole, with what it shows.
+        let kept_media = self.keep_media(store, &id)?;
+        if self.keep_files(&id) || kept_media {
             let item = self.open[&id].clone();
             self.unsaved.remove(&id);
             store.save_item(&self.stored.thread.id, &item)?;
@@ -6626,6 +6787,19 @@ fn ensure_no_project(store: &Store, projects: &mut Vec<StoredProject>, folder: &
 
 /// Has git stop looking for a repository at the server's own folder, so that a thread without a
 /// project never works in one its folder happens to be inside, like a home folder kept in git.
+/// The text of a reply, a message sent to the user or a plan, which may point at files.
+fn pointing_text(kind: &ItemKind) -> Option<String> {
+    match kind {
+        ItemKind::Assistant { text } => Some(text.clone()),
+        ItemKind::Tool { call } if call.name == PLAN_TOOL => {
+            let input: Value = serde_json::from_str(&call.input).ok()?;
+            input["plan"].as_str().map(str::to_string)
+        }
+        ItemKind::Tool { call } => call.sent_to_user(),
+        _ => None,
+    }
+}
+
 fn stop_git_above(environment: Environment, no_project_folder: &Path) -> Environment {
     let Some(data_folder) = no_project_folder.parent() else { return environment };
     let data_folder = data_folder.to_string_lossy();
