@@ -1429,6 +1429,18 @@ pub enum Request {
         thread_id: String,
         to: String,
     },
+    /// Moves an idle thread to another project of this server. It goes on in the project's folder,
+    /// or in a new empty folder of its own for No project; its files stay where they were. `Ok`
+    /// answers.
+    MoveToProject {
+        thread_id: String,
+        project_id: String,
+    },
+    /// Adds the folder of an idle thread without a project as a project and moves the thread into
+    /// it, where it goes on as it was. `ProjectAdded` answers.
+    TurnIntoProject {
+        thread_id: String,
+    },
     /// What the agents spent between `since` and `until`, in buckets of `bucket_secs` that start
     /// where the hours and days of a clock `utc_offset_secs` ahead of UTC do. `Usage` answers.
     Usage {

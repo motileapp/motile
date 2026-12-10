@@ -145,12 +145,50 @@ pub fn thread_menu(store: &Entity<Store>, prompts: &Entity<ThreadPrompts>, threa
         .item("Rename", move |window, cx| {
             let _ = rename.update(cx, |prompts, cx| prompts.rename(rename_id.clone(), window, cx));
         })
-        .when(!targets.is_empty(), |menu| menu.submenu("Move to Server", move_menu(store, thread_id, &targets, idle)))
-        .separator()
-        .danger_item("Delete", move |_, cx| {
-            let _ = delete.update(cx, |prompts, cx| prompts.delete(delete_id.clone(), cx));
-        });
+        .when(!targets.is_empty(), |menu| menu.submenu("Move to Server", move_menu(store, thread_id, &targets, idle)));
+    let menu = project_moves(menu, store, state, thread).separator().danger_item("Delete", move |_, cx| {
+        let _ = delete.update(cx, |prompts, cx| prompts.delete(delete_id.clone(), cx));
+    });
     Some(menu)
+}
+
+/// Moving a thread between its server's projects: for one without a project, making its folder a
+/// project or moving it to one; for a project's, going on without one. Only while its agents rest.
+fn project_moves(menu: Menu, store: &Entity<Store>, state: &Store, thread: &ThreadInfo) -> Menu {
+    if !state.moves_between_projects(thread) {
+        return menu;
+    }
+    let Some(project) = state.project(Some(&thread.project_id)) else { return menu };
+    let idle = !thread.unfinished();
+    let act = |action: fn(&mut Store, &str)| {
+        let (store, id) = (store.clone(), thread.id.clone());
+        move |_: &mut Window, cx: &mut App| {
+            store.update(cx, |store, cx| {
+                action(store, &id);
+                cx.notify();
+            })
+        }
+    };
+    if !project.no_project {
+        return menu.item_if(idle, "Continue Without Project", act(Store::continue_without_project));
+    }
+    let menu = menu.when(state.turns_into_project(thread), |menu| {
+        menu.item_if(idle, "Turn into Project", act(Store::turn_into_project))
+    });
+    let targets = state.project_targets(thread);
+    if targets.is_empty() {
+        return menu;
+    }
+    let projects = targets.into_iter().fold(Menu::new(), |projects, target| {
+        let (store, id) = (store.clone(), thread.id.clone());
+        projects.item_if(idle, target.name, move |_, cx| {
+            store.update(cx, |store, cx| {
+                store.move_to_project(&id, &target.id);
+                cx.notify();
+            })
+        })
+    });
+    menu.submenu("Move to Project", projects)
 }
 
 /// The servers a thread can move to, each asking first. A thread moves only while its agents rest,

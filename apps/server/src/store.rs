@@ -396,6 +396,16 @@ impl Store {
         Ok(())
     }
 
+    /// Forgets the thread's sessions, so that its next turn starts a new one, told everything.
+    pub fn forget_sessions(&self, thread_id: &str) -> rusqlite::Result<()> {
+        self.connection().execute(
+            "UPDATE thread_sessions SET session_id = NULL, pending_through_seq = NULL, context_used = NULL
+             WHERE thread_id = ?1",
+            [thread_id],
+        )?;
+        Ok(())
+    }
+
     /// Moves the session a thread kept from before continuations into the one it works in, as
     /// having seen everything up to `seen_through`.
     pub fn adopt_session(

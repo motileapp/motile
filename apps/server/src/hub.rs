@@ -3275,7 +3275,7 @@ impl Hub {
         if Path::new(&path) == self.no_project_folder {
             bail!("A thread without a project has no repository.");
         }
-        if git::in_repository(&path) {
+        if self.in_repository(&path) {
             bail!("This folder is already in a git repository.");
         }
         git::init(&path, &self.environment).await?;
@@ -4372,6 +4372,14 @@ impl Hub {
         Path::new(&project.path) == self.no_project_folder
     }
 
+    /// Whether git finds a repository for the folder, which `stop_git_above` keeps it from looking
+    /// for above the server's own folder.
+    fn in_repository(&self, folder: &str) -> bool {
+        let data_folder = self.no_project_folder.parent();
+        let mut below = Path::new(folder).ancestors().take_while(|above| Some(*above) != data_folder);
+        below.any(|above| above.join(".git").exists())
+    }
+
     /// Makes the folder a thread without a project works in: named after the day and its first
     /// words, so that it can be found among the others.
     fn make_no_project_folder(&self, thread_id: &str, text: &str, created_at: f64) -> anyhow::Result<String> {
@@ -4796,7 +4804,7 @@ impl Hub {
         }
         let thread = &live.stored.thread;
         // A side chat keeps no snapshots: they would hold what its parent does in the same folder.
-        let snapshots = git::in_repository(&thread.cwd) && thread.side_chat_of().is_none();
+        let snapshots = self.in_repository(&thread.cwd) && thread.side_chat_of().is_none();
         if preparation == Preparation::Snapshot && !snapshots {
             return self.start_agent(live, prompt, false);
         }

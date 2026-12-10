@@ -636,6 +636,27 @@ struct CommandPanel: View {
         return find
     }
 
+    /// Moving the open, idle thread between its server's projects and No project.
+    private func projectCommands(for thread: ThreadInfo) -> [PanelItem] {
+        guard !thread.unfinished, store.movesBetweenProjects(thread), let project = store.project(thread.projectID) else { return [] }
+        guard project.noProject else {
+            return [PanelItem(id: "no-project", title: "Continue without project", detail: thread.title, icon: .symbol(.folder)) {
+                store.continueWithoutProject(thread)
+            }]
+        }
+        var items: [PanelItem] = []
+        if store.turnsIntoProject(thread) {
+            items.append(PanelItem(id: "turn-into-project", title: "Turn into project", detail: thread.title, icon: .symbol(.folderPlus)) {
+                store.turnIntoProject(thread)
+            })
+        }
+        return items + store.projectTargets(for: thread).map { target in
+            PanelItem(id: "move-project-\(target.id)", title: "Move to project \(target.name)", detail: thread.title, icon: .symbol(.folder)) {
+                store.moveToProject(thread, project: target)
+            }
+        }
+    }
+
     /// What can be done with the open thread.
     private var threadCommands: [PanelItem] {
         guard let thread = store.selectedThread, !store.onRemovedServer(thread), !thread.deleting else { return [] }
@@ -657,6 +678,7 @@ struct CommandPanel: View {
                     }
                 }
             }
+            items += projectCommands(for: thread)
             if thread.interruption != nil {
                 items.append(PanelItem(id: "continue", title: "Continue the agent", detail: thread.title, icon: .symbol(.play)) { store.continueThread() })
             }

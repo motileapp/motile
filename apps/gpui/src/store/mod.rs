@@ -19,6 +19,7 @@ pub mod linear;
 pub mod links;
 pub mod mcp_servers;
 pub mod preferences;
+mod project_moves;
 mod projects;
 pub mod pull_requests;
 mod questions;

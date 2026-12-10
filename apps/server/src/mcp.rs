@@ -416,8 +416,8 @@ impl Tools {
         answered(self.call(&parts, "list_threads", request.server.clone(), &request).await)
     }
 
-    /// Changes a thread's title, model, effort, account, access, archive or snooze: yours, or one of
-    /// your server's with no more access than you. A field not given stays as it is.
+    /// Changes a thread's title, model, effort, account, access, archive, snooze or project: yours,
+    /// or one of your server's with no more access than you. A field not given stays as it is.
     #[tool(name = "update_thread", annotations(title = "Update a thread"))]
     async fn update_thread(
         &self,
@@ -728,6 +728,11 @@ pub struct UpdateThread {
     pub archived: Option<bool>,
     /// Snoozes it until then, an RFC 3339 time. A time that has passed wakes it.
     pub snoozed_until: Option<String>,
+    /// Moves it, idle, to another project of its server, by its name or id from list_projects: into
+    /// the project's folder, or a new empty folder of its own for "No project". Its files stay
+    /// where they were.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, PartialEq, Eq, Clone, Copy)]
