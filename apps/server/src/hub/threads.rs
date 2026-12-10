@@ -234,7 +234,7 @@ impl Hub {
         let project_id = match (given(add.path), given(add.name), given(add.repo)) {
             (Some(path), None, None) => self.add_project(&path).await?,
             (None, Some(name), None) => self.new_project(&name).await?,
-            (None, None, Some(repo)) => self.clone_repo(&repo).await?,
+            (None, None, Some(repo)) => self.clone_repo(&repo, None).await?,
             _ => bail!("Give one of path, name or repo."),
         };
         Ok(project_json(&self.project_named(&project_id).await?))

@@ -27,7 +27,7 @@ use crate::access::Access;
 use crate::activity::{self as kept, Sender};
 use crate::alerts::Alerts;
 use crate::backup::Backup;
-use crate::hub::{GitRun, Hub, NewMessage, ThreadSubscription};
+use crate::hub::{FolderTaken, GitRun, Hub, NewMessage, ThreadSubscription};
 use crate::media::MediaStore;
 use crate::{files, history, linear, ricrac, stats, ui_tools, update};
 
@@ -591,14 +591,17 @@ impl Server {
             Request::SetProjectSetup { project_id, script } => {
                 hub.set_project_setup(&project_id, script).await.map(|_| Message::Ok)
             }
-            Request::NewProject { name } => {
-                hub.new_project(&name).await.map(|project_id| Message::ProjectAdded { project_id })
-            }
+            Request::NewProject { name, ask_when_taken } => match hub.new_project(&name).await {
+                Ok(project_id) => Ok(Message::ProjectAdded { project_id }),
+                Err(error) => FolderTaken::answer(error, ask_when_taken),
+            },
             Request::GithubStatus => Ok(Message::Github { state: hub.github().await }),
             Request::GithubRepos => hub.github_repos().await,
-            Request::CloneRepo { repo } => {
-                hub.clone_repo(&repo).await.map(|project_id| Message::ProjectAdded { project_id })
-            }
+            Request::CloneRepo { repo, folder, ask_when_taken } => match hub.clone_repo(&repo, folder.as_deref()).await
+            {
+                Ok(project_id) => Ok(Message::ProjectAdded { project_id }),
+                Err(error) => FolderTaken::answer(error, ask_when_taken),
+            },
             Request::LinearStatus => Ok(Message::Linear { connections: hub.linear.connections(hub.store()) }),
             Request::LinearConnect => hub.linear.connect().map(|url| Message::LinearAuthorize { url }),
             Request::LinearFinish { code, state } => {

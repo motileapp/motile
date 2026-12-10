@@ -3,7 +3,7 @@ import SwiftUI
 /// What the last git action or project add did, what was refused, or an alert of another thread,
 /// at the top of the thread, whose shadow `ThreadCorner` casts.
 /// What follows is one click away: the push after a commit, the pull request after a push, the
-/// thread in a project that was cloned, the thread an alert is about.
+/// thread in a project that was cloned, the clone into a free folder, the thread an alert is about.
 struct ToastView: View {
     @Environment(AppStore.self) private var store
     let toast: Toast
@@ -104,7 +104,7 @@ struct ToastView: View {
                     .foregroundStyle(incompatible == nil ? Color.themeForeground : Color.themeWarning)
                     .frame(minHeight: Self.titleHeight)
                 if let description = toast.description {
-                    if toast.failed, incompatible == nil {
+                    if toast.failed, incompatible == nil, toast.cloneAs == nil {
                         output(description)
                     } else {
                         Text(description)
@@ -145,6 +145,9 @@ struct ToastView: View {
         }
         if toast.projectID != nil {
             actions.append(("Open project", true, { store.openToastProject() }))
+        }
+        if let retry = toast.cloneAs {
+            actions.append(("Clone as \(retry.folder)", true, { store.cloneAgain() }))
         }
         if let server = incompatible {
             let app = server.state == .clientOutdated

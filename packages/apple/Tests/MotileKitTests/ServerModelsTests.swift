@@ -29,4 +29,12 @@ final class ServerModelsTests: XCTestCase {
         XCTAssertNil(mini.keeps(model: nil, account: nil, from: book, remembered: nil))
         XCTAssertEqual(mini.keeps(model: "sonnet", account: nil, from: book, remembered: nil)?.model, "sonnet")
     }
+
+    func testTheProjectsFolderIsShownFromTheHomeFolder() {
+        let folder = { (info: JSON) in Server(json: ["id": "s", "name": "studio", "state": "connected", "info": info]).projectsFolderShown }
+        XCTAssertEqual(folder(["home": "/Users/ada", "projects_folder": "/Users/ada/.motile/projects"]), "~/.motile/projects")
+        XCTAssertEqual(folder(["home": "/Users/ada", "projects_folder": "/srv/projects"]), "/srv/projects")
+        XCTAssertEqual(folder(["home": "/Users/ada", "projects_folder": "/Users/adam/projects"]), "/Users/adam/projects")
+        XCTAssertEqual(folder(["home": "/Users/ada"]), "~/projects")
+    }
 }

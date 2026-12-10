@@ -3136,7 +3136,7 @@ async fn projects_are_added_and_removed_and_show_their_branch() {
         };
         // macOS's python3, which runs the fake agent, caches under ~/Library.
         let folders: Vec<_> = folders.into_iter().filter(|folder| folder != "Library").collect();
-        assert_eq!(folders, vec!["no-project", "repository"]);
+        assert_eq!(folders, vec!["no-project", "projects", "repository"]);
         assert_eq!(files, images);
     }
 
@@ -3181,7 +3181,9 @@ async fn a_project_is_started_from_a_name_or_cloned_from_github() {
         |projects: Vec<Project>, id: &str| projects.into_iter().find(|project| project.id == id).unwrap().path;
     let projects = harness.dir.path().join("projects");
 
-    let named = added(connection.request(&Request::NewProject { name: "My App!".to_string() }).await.unwrap());
+    let named = added(
+        connection.request(&Request::NewProject { name: "My App!".to_string(), ask_when_taken: false }).await.unwrap(),
+    );
     let folder = projects.join("my-app");
     let listed = projects_now(&connection).await;
     assert_eq!(path_of(listed.clone(), &named), folder.to_string_lossy());
@@ -3206,8 +3208,30 @@ async fn a_project_is_started_from_a_name_or_cloned_from_github() {
     finished_transcript(&connection, &thread_id).await;
     assert_eq!(thread_now(&connection, &thread_id).await.cwd, folder.to_string_lossy());
     assert!(folder.join("greet.py").is_file());
-    let again = connection.request(&Request::NewProject { name: "my app".to_string() }).await.unwrap();
+    let again =
+        connection.request(&Request::NewProject { name: "my app".to_string(), ask_when_taken: false }).await.unwrap();
     assert!(matches!(again, Message::Error { message } if message.contains("already exists")));
+    // A client that asks is told what has the folder and the name beside it that is free.
+    let asked = Request::NewProject { name: "my app".to_string(), ask_when_taken: true };
+    let taken = Message::ProjectTaken {
+        path: folder.to_string_lossy().into_owned(),
+        project_id: Some(named.clone()),
+        free_name: "my-app-2".to_string(),
+    };
+    assert_eq!(connection.request(&asked).await.unwrap(), taken);
+    std::fs::create_dir_all(projects.join("plain")).unwrap();
+    let plain =
+        connection.request(&Request::NewProject { name: "Plain".to_string(), ask_when_taken: true }).await.unwrap();
+    let taken = Message::ProjectTaken {
+        path: projects.join("plain").to_string_lossy().into_owned(),
+        project_id: None,
+        free_name: "plain-2".to_string(),
+    };
+    assert_eq!(plain, taken);
+    let beside = added(
+        connection.request(&Request::NewProject { name: "plain-2".to_string(), ask_when_taken: true }).await.unwrap(),
+    );
+    assert_eq!(path_of(projects_now(&connection).await, &beside), projects.join("plain-2").to_string_lossy());
 
     // Nobody is signed in to gh yet.
     let signed_out = Message::Github { state: GitHubState::SignedOut };
@@ -3223,14 +3247,29 @@ async fn a_project_is_started_from_a_name_or_cloned_from_github() {
     let listed: Vec<_> = repos.iter().map(|repo| (repo.name.as_str(), repo.private)).collect();
     assert_eq!(listed, vec![("acme/app", true), ("me/notes", false)]);
 
-    let clone = Request::CloneRepo { repo: "acme/app".to_string() };
+    let clone = Request::CloneRepo { repo: "acme/app".to_string(), folder: None, ask_when_taken: true };
     let cloned = added(connection.request(&clone).await.unwrap());
     assert_eq!(path_of(projects_now(&connection).await, &cloned), projects.join("app").to_string_lossy());
     // A folder that is the repository already is the same project.
     assert_eq!(added(connection.request(&clone).await.unwrap()), cloned);
     // One that is something else is left alone.
-    let other = connection.request(&Request::CloneRepo { repo: "acme/my-app".to_string() }).await.unwrap();
-    assert!(matches!(other, Message::Error { message } if message.contains("isn't acme/my-app")));
+    let other = Request::CloneRepo { repo: "acme/my-app".to_string(), folder: None, ask_when_taken: false };
+    let refused = connection.request(&other).await.unwrap();
+    assert!(matches!(refused, Message::Error { message } if message.contains("isn't acme/my-app")));
+    let other = Request::CloneRepo { repo: "acme/my-app".to_string(), folder: None, ask_when_taken: true };
+    let taken = Message::ProjectTaken {
+        path: folder.to_string_lossy().into_owned(),
+        project_id: None,
+        free_name: "my-app-2".to_string(),
+    };
+    assert_eq!(connection.request(&other).await.unwrap(), taken);
+    let beside = Request::CloneRepo {
+        repo: "acme/my-app".to_string(),
+        folder: Some("my-app-2".to_string()),
+        ask_when_taken: true,
+    };
+    let cloned = added(connection.request(&beside).await.unwrap());
+    assert_eq!(path_of(projects_now(&connection).await, &cloned), projects.join("my-app-2").to_string_lossy());
 }
 
 fn git(folder: &Path, arguments: &[&str]) {
@@ -5265,9 +5304,13 @@ async fn a_thread_moves_between_a_project_and_no_project_and_its_folder_becomes_
     std::fs::write(Path::new(&moved.cwd).join("notes.md"), "kept").unwrap();
     let turned = connection.request(&Request::TurnIntoProject { thread_id: thread_id.clone() }).await.unwrap();
     let Message::ProjectAdded { project_id } = turned else { panic!("the folder is added as a project: {turned:?}") };
+    // Its folder moves among the projects, named after its words.
     let thread = harness.hub.thread(&thread_id).await.unwrap();
-    assert_eq!((thread.project_id.as_str(), thread.cwd.as_str()), (project_id.as_str(), moved.cwd.as_str()));
-    assert!(Path::new(&moved.cwd).join("notes.md").is_file());
+    let words = motile_server::relocate::project_name(Path::new(&moved.cwd).file_name().unwrap().to_str().unwrap());
+    let turned_folder = harness.dir.path().join("projects").join(words).to_string_lossy().into_owned();
+    assert_eq!((thread.project_id.as_str(), thread.cwd.as_str()), (project_id.as_str(), turned_folder.as_str()));
+    assert!(Path::new(&turned_folder).join("notes.md").is_file());
+    assert!(!Path::new(&moved.cwd).exists());
     let prompts = harness.recorded_prompts().len();
     another_turn(&connection, &thread_id, "Go on").await;
     assert_eq!(harness.recorded_prompts()[prompts..], ["Go on"], "it resumes its session");
@@ -5275,13 +5318,13 @@ async fn a_thread_moves_between_a_project_and_no_project_and_its_folder_becomes_
     // Git starts there, though the server's folder is in a repository of its own.
     let init = connection.request(&Request::InitRepository { project_id: project_id.clone() }).await.unwrap();
     assert_eq!(init, Message::Ok);
-    assert!(Path::new(&moved.cwd).join(".git").is_dir());
+    assert!(Path::new(&turned_folder).join(".git").is_dir());
 
     let back = Request::MoveToProject { thread_id: thread_id.clone(), project_id: project.id.clone() };
     assert_eq!(connection.request(&back).await.unwrap(), Message::Ok);
     let thread = harness.hub.thread(&thread_id).await.unwrap();
     assert_eq!((thread.project_id.as_str(), thread.cwd.as_str()), (project.id.as_str(), project.path.as_str()));
-    assert!(Path::new(&moved.cwd).join("notes.md").is_file(), "its files stay where they were");
+    assert!(Path::new(&turned_folder).join("notes.md").is_file(), "its files stay where they were");
     let turned = connection.request(&Request::TurnIntoProject { thread_id }).await.unwrap();
     assert!(matches!(turned, Message::Error { .. }), "a project's thread is in a project already");
 }

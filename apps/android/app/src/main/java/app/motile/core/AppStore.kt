@@ -19,6 +19,7 @@ import app.motile.panel.PanelTarget
 import app.motile.panel.RightPanel
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
+import app.motile.sidebar.shortenedFolder
 import app.motile.transcript.RowModel
 import app.motile.transcript.openui.ExpandedPage
 import app.motile.ui.menuSymbol
@@ -282,6 +283,8 @@ class AppStore(private val context: Context) {
     private val reposListed = HashMap<String, Double>()
     var addingProject by mutableStateOf<AddingProject?>(null)
         private set
+    /** The folder a new project would have had, which the panel offers to open, add or go around. */
+    var projectTaken by mutableStateOf<ProjectTaken?>(null)
     /** Counts up when a project has been made or cloned. */
     var projectsAdded by mutableIntStateOf(0)
         private set
@@ -2442,38 +2445,72 @@ class AppStore(private val context: Context) {
         }
     }
 
-    /** Makes the project and opens a thread in it. The panel waits, so that a name that is taken can be changed. */
+    /** Makes the project and opens a thread in it. The panel waits, so that a name that is taken can be changed or its folder taken up. */
     fun newProject(name: String, serverID: String) {
         if (addingProject != null) return
         addingProject = AddingProject(serverID, name)
         panelNotice = null
-        add(mapOf("type" to "new_project", "name" to name), serverID, arrived = { project ->
+        projectTaken = null
+        val request = mapOf("type" to "new_project", "name" to name, "ask_when_taken" to true)
+        add(request, serverID, arrived = { project ->
             addingProject = null
             openThread(project)
+        }, taken = { taken ->
+            addingProject = null
+            if (panel == null) errorMessage = taken.message(server(serverID)?.home ?: "") else projectTaken = taken
         }, failed = { error ->
             addingProject = null
             if (panel == null) alert(error) else panelNotice = error.message
         })
     }
 
-    /** Clones the repository while the toast over the thread says so, and opens a thread in it once it is there. Someone who has gone elsewhere meanwhile is offered the thread instead. */
-    fun clone(repo: String, serverID: String) {
-        val into = server(serverID)?.let { " on ${it.shortName}" } ?: ""
-        show(Toast(title = "Cloning $repo", description = "Into ~/projects$into", pending = true))
+    /** Opens a thread in the project that has the name a new one would have had. */
+    fun openTakenProject() {
+        val project = project(projectTaken?.projectID) ?: return
+        projectTaken = null
+        openThread(project)
+    }
+
+    /** Adds the folder a new project would have had as a project, and opens a thread in it. */
+    fun addTakenFolder() {
+        val taken = projectTaken ?: return
+        projectTaken = null
+        addProject(taken.serverID, taken.path)
+    }
+
+    /** Clones the repository, into `folder` when it says, while the toast over the thread says so, and opens a thread in it once it is there. Someone who has gone elsewhere meanwhile is offered the thread instead. */
+    fun clone(repo: String, serverID: String, folder: String? = null) {
+        val server = server(serverID)
+        val place = server?.shownProjectsFolder ?: "~/projects"
+        val into = if (folder == null) place else "$place/$folder"
+        val on = server?.let { " on ${it.shortName}" } ?: ""
+        show(Toast(title = "Cloning $repo", description = "Into $into$on", pending = true))
         threadsShown += 1
         val from = selection
-        add(mapOf("type" to "clone_repo", "repo" to repo), serverID, arrived = { project ->
+        val request = mapOf("type" to "clone_repo", "repo" to repo, "folder" to folder, "ask_when_taken" to true).filterValues { it != null }
+        add(request, serverID, arrived = { project ->
             if (selection != from) return@add show(Toast(title = "Cloned $repo", description = project.path, projectID = project.id))
             show(Toast(title = "Cloned $repo", description = project.path))
             openThread(project)
+        }, taken = { taken ->
+            val description = "${shortenedFolder(taken.path, server?.home ?: "")} is another repository."
+            show(Toast(title = "Couldn't clone $repo", description = description, failed = true, cloneAgain = CloneAgain(repo, serverID, taken.freeName)))
         }, failed = { error ->
             show(Toast(title = "Couldn't clone $repo", description = error.message, failed = true))
         })
     }
 
-    private fun add(request: Map<String, Any?>, serverID: String, arrived: (Project) -> Unit, failed: (CoreError) -> Unit) {
+    /** Clones the repository a toast offers again, into the free folder it names. */
+    fun cloneAgain() {
+        val again = toast?.cloneAgain ?: return
+        toast = null
+        clone(again.repo, again.serverID, again.folder)
+    }
+
+    private fun add(request: Map<String, Any?>, serverID: String, arrived: (Project) -> Unit, taken: (ProjectTaken) -> Unit, failed: (CoreError) -> Unit) {
         core.send("request", mapOf("server_id" to serverID, "request" to request)) { result ->
             val answer = result.getOrNull() ?: return@send failed(result.coreError!!)
+            ProjectTaken.of(answer, serverID)?.let { return@send taken(it) }
             projectsAdded += 1
             awaitedProject = answer.string("project_id") to arrived
             openAwaitedProject()
@@ -2919,6 +2956,7 @@ class AppStore(private val context: Context) {
         if (panel == null) return
         panel = null
         panelNotice = null
+        projectTaken = null
         composerFocus += 1
     }
 

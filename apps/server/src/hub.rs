@@ -52,6 +52,7 @@ use crate::linear::Linear;
 use crate::mcp::{self, McpAccess};
 use crate::media::{self, MediaStore};
 use crate::pricing::{self, Prices};
+use crate::relocate;
 use crate::ricrac::Ricrac;
 use crate::screen::Screen;
 use crate::sign_in::SignIns;
@@ -530,7 +531,9 @@ impl Hub {
         let home = environment.variables.get("HOME").map(String::as_str).unwrap_or_default();
         let media = MediaStore::new(media_folder, home);
         let data_folder = no_project_folder.parent().unwrap_or(&no_project_folder);
-        let readable = Readable::new(home, data_folder, &[&worktrees_folder, &no_project_folder]);
+        let projects_folder = data_folder.join("projects");
+        let _ = std::fs::create_dir_all(&projects_folder);
+        let readable = Readable::new(home, data_folder, &[&worktrees_folder, &no_project_folder, &projects_folder]);
         let threads = store.load_threads()?;
         let worktrees = threads.iter().filter_map(thread_worktree).collect();
         let mut queued = store.load_queued()?;
@@ -1003,6 +1006,7 @@ impl Hub {
             protocol: motile_protocol::PROTOCOL_VERSION,
             hostname: Environment::hostname(),
             home: self.environment.variables.get("HOME").cloned().unwrap_or_default(),
+            projects_folder: Some(self.projects_folder().to_string_lossy().into_owned()),
             agents: self.environment.agents(),
             models: self.models(),
             agent_accounts: self.agent_accounts().into_iter().map(agent_accounts::redacted).collect(),
@@ -2949,21 +2953,37 @@ impl Hub {
         Ok(id)
     }
 
-    /// Where new projects and clones go: `projects` in the home folder.
+    /// Where new projects and clones go: `projects` in the server's folder.
+    fn projects_folder(&self) -> PathBuf {
+        self.no_project_folder.parent().unwrap_or(&self.no_project_folder).join("projects")
+    }
+
     fn projects_root(&self) -> anyhow::Result<PathBuf> {
-        let home = self.environment.variables.get("HOME").context("Your server doesn't know its home folder.")?;
-        let root = Path::new(home).join("projects");
+        let root = self.projects_folder();
         std::fs::create_dir_all(&root).with_context(|| format!("{} can't be made.", root.display()))?;
         Ok(root)
+    }
+
+    /// What has the folder `name` would have among the projects, and the first free name beside it.
+    async fn folder_taken(&self, root: &Path, name: &str, message: String) -> FolderTaken {
+        let path = root.join(name).to_string_lossy().into_owned();
+        let projects = self.projects.lock().await;
+        let project_id =
+            projects.iter().find(|project| same_folder(&project.path, &path)).map(|project| project.id.clone());
+        let free_name = relocate::free_name(root, name, |_| false);
+        FolderTaken { path, project_id, free_name, message }
     }
 
     /// Starts a git repository in a new folder named after `name` and adds it as a project.
     pub async fn new_project(&self, name: &str) -> anyhow::Result<String> {
         let folder = folder_name(name).context("A project needs a name with a letter or a digit in it.")?;
-        let path = self.projects_root()?.join(folder);
+        let root = self.projects_root()?;
+        let path = root.join(&folder);
         if let Err(error) = std::fs::create_dir(&path) {
             if error.kind() == std::io::ErrorKind::AlreadyExists {
-                bail!("{} already exists. Pick another name, or add it as a local folder.", path.display());
+                let message =
+                    format!("{} already exists. Pick another name, or add it as a local folder.", path.display());
+                return Err(self.folder_taken(&root, &folder, message).await.into());
             }
             return Err(error).with_context(|| format!("{} can't be made.", path.display()));
         }
@@ -2983,10 +3003,15 @@ impl Hub {
         github::repos(&self.environment).await
     }
 
-    /// Clones `owner/name` from GitHub and adds it as a project. A folder that is that
-    /// repository already is only added.
-    pub async fn clone_repo(&self, repo: &str) -> anyhow::Result<String> {
-        let path = self.projects_root()?.join(github::repo_name(repo)?);
+    /// Clones `owner/name` from GitHub into a folder named `folder`, or after the repository, and
+    /// adds it as a project. A folder that is that repository already is only added.
+    pub async fn clone_repo(&self, repo: &str, folder: Option<&str>) -> anyhow::Result<String> {
+        let root = self.projects_root()?;
+        let name = match folder {
+            Some(folder) => folder_name(folder).context("The folder needs a name with a letter or a digit in it.")?,
+            None => github::repo_name(repo)?.to_string(),
+        };
+        let path = root.join(&name);
         let folder = path.to_string_lossy().into_owned();
         if !path.exists() {
             github::clone(repo, &folder, &self.environment).await?;
@@ -2996,7 +3021,8 @@ impl Hub {
         let origin = origin.trim_end_matches('/').trim_end_matches(".git");
         let repo = repo.to_lowercase();
         if !origin.ends_with(&format!("/{repo}")) && !origin.ends_with(&format!(":{repo}")) {
-            bail!("{folder} is already there and isn't {repo}.");
+            let taken = self.folder_taken(&root, &name, format!("{folder} is already there and isn't {repo}.")).await;
+            return Err(FolderTaken { project_id: None, ..taken }.into());
         }
         self.add_project(&folder).await
     }
@@ -7006,6 +7032,37 @@ fn claim_no_project_folder(root: &Path, thread_id: &str, text: &str, created_at:
 
 /// The folder a project named `name` gets: its letters and digits in lowercase, with Latin
 /// accents taken off, and dashes for everything between them.
+/// The folder a new project or a clone would have is taken: by a project when `project_id` says
+/// which. `free_name` is the first name beside it that isn't.
+#[derive(Debug)]
+pub struct FolderTaken {
+    pub path: String,
+    pub project_id: Option<String>,
+    pub free_name: String,
+    message: String,
+}
+
+impl std::fmt::Display for FolderTaken {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for FolderTaken {}
+
+impl FolderTaken {
+    /// What a client that asked to hear of a taken folder is answered with.
+    pub fn answer(error: anyhow::Error, asked: bool) -> anyhow::Result<Message> {
+        match error.downcast::<FolderTaken>() {
+            Ok(taken) if asked => {
+                Ok(Message::ProjectTaken { path: taken.path, project_id: taken.project_id, free_name: taken.free_name })
+            }
+            Ok(taken) => Err(taken.into()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 fn folder_name(name: &str) -> Option<String> {
     use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
     let plain: String = name.nfkd().filter(|c| !is_combining_mark(*c)).collect();

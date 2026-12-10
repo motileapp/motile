@@ -597,6 +597,29 @@ fn gui_domain() -> String {
     format!("gui/{}", unsafe { libc::getuid() })
 }
 
+/// The files that say how the service runs the server, those of them that are there.
+pub fn definitions() -> Vec<PathBuf> {
+    let files = match is_mac() {
+        true => vec![agent_plist_path().ok()],
+        false => vec![user_unit_file().ok(), Some(PathBuf::from(UNIT_FILE))],
+    };
+    files.into_iter().flatten().filter(|file| file.is_file()).collect()
+}
+
+/// Has systemd read the units again after they changed. launchd reads the plist when it next loads it.
+pub fn reread_definitions() {
+    if is_mac() {
+        return;
+    }
+    let reread = match is_root() {
+        true => systemctl(&["daemon-reload"]),
+        false => user_systemctl(&["daemon-reload"]),
+    };
+    if let Err(error) = reread {
+        tracing::warn!("systemd didn't read the server's unit again: {error:#}");
+    }
+}
+
 fn agent_plist_path() -> anyhow::Result<PathBuf> {
     Ok(home_dir()?.join("Library/LaunchAgents").join(format!("{AGENT_LABEL}.plist")))
 }

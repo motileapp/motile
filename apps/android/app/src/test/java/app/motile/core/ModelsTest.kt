@@ -144,6 +144,25 @@ class ModelsTest {
     }
 
     @Test
+    fun aServerSaysWhereItsNewProjectsGoWithItsHomeAsTilde() {
+        val server = { info: Map<String, Any?> -> Server(json("id" to "s", "name" to "studio", "state" to "connected", "info" to info)) }
+        assertEquals("~/.motile/projects", server(mapOf("home" to "/home/me", "projects_folder" to "/home/me/.motile/projects")).shownProjectsFolder)
+        assertEquals("/srv/projects", server(mapOf("home" to "/home/me", "projects_folder" to "/srv/projects")).shownProjectsFolder)
+        assertEquals("~/projects", server(mapOf("home" to "/home/me")).shownProjectsFolder)
+    }
+
+    @Test
+    fun aTakenFolderSaysWhetherItIsAProject() {
+        val answer = { projectID: String? -> json("type" to "project_taken", "path" to "/home/me/.motile/projects/app", "project_id" to projectID, "free_name" to "app-2") }
+        val project = ProjectTaken.of(answer("p1"), "s")!!
+        assertEquals(ProjectTaken("s", "/home/me/.motile/projects/app", "p1", "app-2"), project)
+        assertEquals("app", project.name)
+        assertEquals("~/.motile/projects/app is already a project.", project.message("/home/me"))
+        assertEquals("~/.motile/projects/app already exists.", ProjectTaken.of(answer(null), "s")!!.message("/home/me"))
+        assertNull(ProjectTaken.of(json("type" to "project_added", "project_id" to "p1"), "s"))
+    }
+
+    @Test
     fun aServerReadsItsWritersAndAnOlderOnesTextModel() {
         val writers = mapOf("text" to mapOf("model" to "opus", "effort" to "high"), "dictation" to emptyMap<String, Any>())
         val server = Server(json("id" to "s", "name" to "studio", "state" to "connected", "info" to mapOf("writers" to writers, "text_model" to "old")))

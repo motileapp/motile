@@ -431,6 +431,8 @@ struct Server: Equatable, Identifiable {
     let path: String?
     let rttMs: Int?
     let home: String
+    /// Where new projects and clones go. Older servers don't say, and put them in `~/projects`.
+    let projectsFolder: String?
     /// The version of the server's program.
     let version: String
     let protocolVersion: Int
@@ -515,6 +517,7 @@ struct Server: Equatable, Identifiable {
         let info = json.object("info")
         known = info != nil
         home = info?.string("home") ?? ""
+        projectsFolder = info?.optionalString("projects_folder")
         let version = info?.string("version") ?? ""
         self.version = version
         update = info?.object("update").map { ServerUpdate(json: $0, from: version) }
@@ -589,6 +592,16 @@ struct Server: Equatable, Identifiable {
 
     /// What the server can do with a worktree once its pull request merges.
     var worktreeCleanups: [WorktreeCleanup] { protocolVersion >= 47 ? WorktreeCleanup.allCases : [.off, .delete] }
+
+    /// The path with its home folder as `~`.
+    func shown(_ path: String) -> String {
+        ThreadFolderLabel.shortened(path, home: home)
+    }
+
+    /// Where new projects and clones go, as the user reads it.
+    var projectsFolderShown: String {
+        projectsFolder.map(shown) ?? "~/projects"
+    }
 
     /// The agent's accounts a person picks from: all but those pinned to one of the gateway's
     /// accounts, which only agents pick.
@@ -888,6 +901,8 @@ struct Toast: Equatable {
     var serverID: String?
     /// The alert whose thread it opens.
     var alert: AlertToast?
+    /// The clone to try again into a folder that is free.
+    var cloneAs: CloneRetry?
 
     var nextLabel: String? {
         switch next {
@@ -895,6 +910,33 @@ struct Toast: Equatable {
         case "create_pr": "Create PR"
         default: nil
         }
+    }
+}
+
+/// A repository to clone again, into a folder of another name.
+struct CloneRetry: Equatable {
+    let repo: String
+    let serverID: String
+    let folder: String
+}
+
+/// The folder a new project or a clone would have, which is taken: by a project when
+/// `projectID` says which, else by a folder. `freeName` is the first name beside it that isn't.
+struct ProjectTaken: Equatable {
+    let serverID: String
+    let path: String
+    let projectID: String?
+    let freeName: String
+
+    init(serverID: String, json: JSON) {
+        self.serverID = serverID
+        path = json.string("path")
+        projectID = json.optionalString("project_id")
+        freeName = json.string("free_name")
+    }
+
+    var name: String {
+        URL(fileURLWithPath: path).lastPathComponent
     }
 }
 
