@@ -96,8 +96,11 @@ struct MotileCommands: Commands {
             Button("New Thread in This Project") { _ = store.perform("chat.newLocal") }
                 .shortcut("chat.newLocal", in: keys)
                 .disabled(store.composerProject == nil)
-            Button("Next Server") { _ = store.perform("composer.server") }
+            Button("Choose the Server") { _ = store.perform("composer.server") }
                 .shortcut("composer.server", in: keys)
+                .disabled(store.draftProjectCopies.isEmpty)
+            Button("Next Server") { _ = store.perform("composer.cycleServer") }
+                .shortcut("composer.cycleServer", in: keys)
                 .disabled(store.draftProjectCopies.isEmpty)
             Button("Go to Thread") { store.openPanel(.threads) }
                 .shortcut("threadPicker.toggle", in: keys)
@@ -215,7 +218,11 @@ struct MotileCommands: Commands {
 extension AppStore {
     /// An iPad's menus run the commands of its keys themselves.
     func performOnThisSystem(_ command: String) -> Bool {
-        guard command == "modelPicker.toggle", !composerModels.isEmpty else { return false }
+        switch command {
+        case "modelPicker.toggle": guard !composerModels.isEmpty else { return false }
+        case "composer.server": guard !draftProjectCopies.isEmpty else { return false }
+        default: return false
+        }
         showsThreadSettings.toggle()
         return true
     }

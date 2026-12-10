@@ -129,11 +129,10 @@ fun AppStore.perform(command: String): Boolean {
             sendAsSideChat()
         }
         "composer.server" -> {
-            val copies = draftProjectCopies
-            val index = copies.indexOfFirst { it.id == selectedDraft?.projectID }
-            if (index < 0) return false
-            setNewThreadProject(copies[(index + 1) % copies.size].id)
+            if (draftProjectCopies.isEmpty()) return false
+            showsThreadSettings = !showsThreadSettings
         }
+        "composer.cycleServer" -> setNewThreadProject(nextDraftCopy?.id ?: return false)
         "dictation.toggle", "dictation.send" -> {
             if (!dictation.available && !dictation.busy) return false
             if (dictation.busy) dictation.stop(send = command == "dictation.send") else dictation.pressed(ComposerScope.Main)

@@ -1311,6 +1311,14 @@ impl Store {
         if copies.len() > 1 { copies } else { Vec::new() }
     }
 
+    /// The open draft's project on the next server that has it, after the last the first.
+    pub fn next_draft_copy(&self) -> Option<&Project> {
+        let copies = self.draft_project_copies();
+        let current = self.selected_draft().and_then(|draft| draft.project_id.as_deref());
+        let index = copies.iter().position(|copy| Some(copy.id.as_str()) == current)?;
+        Some(copies[(index + 1) % copies.len()])
+    }
+
     /// What ⌘⇧N and ⌘⌥N open: the project on the server picked for it, or the next server that has
     /// it while an empty draft is open there, so that pressing again goes through the servers.
     fn project_to_open(&self, key: &str) -> Option<&Project> {

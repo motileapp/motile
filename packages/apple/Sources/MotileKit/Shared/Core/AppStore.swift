@@ -1332,6 +1332,13 @@ final class AppStore {
         return copies.count > 1 ? copies : []
     }
 
+    /// The open draft's project on the next server that has it, after the last the first.
+    var nextDraftCopy: Project? {
+        let copies = draftProjectCopies
+        guard let index = copies.firstIndex(where: { $0.id == selectedDraft?.projectID }) else { return nil }
+        return copies[(index + 1) % copies.count]
+    }
+
     /// What ⌘⇧N and ⌘⌥N open: the project on the server picked for it, or the next server that has
     /// it while an empty draft is open there, so that pressing again goes through the servers.
     func projectToOpen(_ key: String) -> Project? {
