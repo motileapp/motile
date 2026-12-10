@@ -196,15 +196,26 @@ final class UncoveredHostingView<Content: View>: NSHostingView<Content> {
         super.mouseExited(with: event)
     }
 
-    /// It is laid out by its frame, so a change inside it only lays it out again. Asking for its
-    /// constraints would go up to the window's SwiftUI, which then lays out the whole window on
-    /// every change of a row, as on every frame of a scroll.
+    /// It is laid out by its frame, so a change inside it, as a spinner's turn, only updates it
+    /// in its own layout. Asking AppKit for its constraints would go up to the window's SwiftUI,
+    /// which then lays out the whole window on every change of a row, as on every frame of a scroll.
+    private var changed = false
+
     override var needsUpdateConstraints: Bool {
-        get { false }
+        get { changed }
         set {
+            changed = newValue
             guard newValue else { return }
             needsLayout = true
         }
+    }
+
+    override func layout() {
+        if changed {
+            updateConstraintsForSubtreeIfNeeded()
+            changed = false
+        }
+        super.layout()
     }
 }
 

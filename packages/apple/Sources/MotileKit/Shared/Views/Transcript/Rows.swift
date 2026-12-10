@@ -137,6 +137,8 @@ final class RowModel {
         case serverNote(ServerNote)
         /// The button at the top of an open note of the server's screen.
         case showScreen
+        /// The room under an open note.
+        case noteEnd
         /// The thread went on on another server, or came from one; the row opens it there.
         case moved(MovedThread)
         /// An agent the thread's agent started, or what it was told of one.
@@ -223,6 +225,8 @@ final class RowModel {
             kind = .serverNote(ServerNote(json: json))
         case "show_screen":
             kind = .showScreen
+        case "note_end":
+            kind = .noteEnd
         case "moved":
             kind = .moved(MovedThread(json: json))
         case "agent":
