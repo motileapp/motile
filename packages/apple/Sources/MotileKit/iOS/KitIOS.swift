@@ -650,7 +650,8 @@ final class RowTextView: UITextView, UITextViewDelegate {
 
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         guard recognizer === press else { return super.gestureRecognizerShouldBegin(recognizer) }
-        return link(at: recognizer.location(in: self)) != nil
+        let point = recognizer.location(in: self)
+        return link(at: point) != nil || chip(at: point) != nil
     }
 
     /// A finger that moves, as one that scrolls does, lets go of the link.
@@ -659,34 +660,48 @@ final class RowTextView: UITextView, UITextViewDelegate {
         switch press.state {
         case .began:
             pressedAt = point
-            underline(link(at: press.location(in: self)))
+            light(at: press.location(in: self))
         case .changed:
             guard let pressedAt, hypot(point.x - pressedAt.x, point.y - pressedAt.y) > 10 else { return }
-            underline(nil)
+            light(at: nil)
         default:
             pressedAt = nil
-            underline(nil)
+            light(at: nil)
         }
     }
 
     @objc private func hovered(_ hover: UIHoverGestureRecognizer) {
         let over = hover.state == .began || hover.state == .changed
-        underline(over ? link(at: hover.location(in: self)) : nil)
+        light(at: over ? hover.location(in: self) : nil)
     }
 
-    private func underline(_ link: NSRange?) {
-        (system.layout as? DecoratingLayoutManager)?.litLink = link
+    /// Lights the thread's or the file's chip under the point, or underlines the link there, and
+    /// puts out the one lit before.
+    private func light(at point: CGPoint?) {
+        guard let manager = system.layout as? DecoratingLayoutManager else { return }
+        manager.litLink = point.flatMap(link(at:))
+        manager.litChip = point.flatMap(chip(at:))
     }
 
     /// The link drawn under the point, if any.
     private func link(at point: CGPoint) -> NSRange? {
+        character(at: point).flatMap(system.storage.linkRange(at:))
+    }
+
+    /// The thread's or the file's chip drawn under the point, if any.
+    private func chip(at point: CGPoint) -> NSRange? {
+        character(at: point).flatMap(system.storage.chipRange(at:))
+    }
+
+    /// The character drawn under the point, if any.
+    private func character(at point: CGPoint) -> Int? {
         let layout = system.layout
         let inContainer = CGPoint(x: point.x - textContainerInset.left, y: point.y - textContainerInset.top)
         let glyph = layout.glyphIndex(for: inContainer, in: system.container)
         guard glyph < layout.numberOfGlyphs,
             layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: system.container).contains(inContainer)
         else { return nil }
-        return system.storage.linkRange(at: layout.characterIndexForGlyph(at: glyph))
+        return layout.characterIndexForGlyph(at: glyph)
     }
 
     /// A phone has no pointer to rest on a chip: a tap opens its thread.

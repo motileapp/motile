@@ -113,14 +113,15 @@ object SkillChip {
     /**
      * Draws the chip's box behind what it shows, from `start` to `end` of the shown text, on each line it lies on: from the
      * ascent of the text's font to its descent, as inline code's box is, with its icon in a square [iconInset] from its left,
-     * top and bottom. A thread's, by its id as `name`, has its project's icon.
+     * top and bottom. A thread's, by its id as `name`, has its project's icon. A thread's or a file's chip under the finger or
+     * the pointer is `lit`.
      */
     fun DrawScope.drawBox(
         layout: TextLayoutResult, start: Int, end: Int, scrolled: Float, palette: Palette, dark: Boolean,
-        kind: ChipKind = ChipKind.Skill, name: String? = null,
+        kind: ChipKind = ChipKind.Skill, name: String? = null, lit: Boolean = false,
     ) {
         if (end <= start || end > layout.layoutInput.text.length) return
-        val wash = palette.chipColor(kind).at(Opacity.ColorTint, dark)
+        val wash = palette.chipColor(kind).at(if (lit) Opacity.ColorTintChart else Opacity.ColorTint, dark)
         val edge = palette.chipColor(kind).at(Opacity.ColorTintChart, dark)
         measure.textSize = (layout.layoutInput.style.fontSize.takeIf { it.isSpecified } ?: Theme.proseSize).toPx()
         val font = measure.fontMetrics

@@ -716,12 +716,9 @@ final class RowTextView: PointerTextView {
     /// puts out the one lit before.
     private func light(at point: CGPoint?) {
         guard let manager = layoutManager as? DecoratingLayoutManager, let storage = textStorage else { return }
-        var chip = NSRange()
         let index = point.flatMap(characterIndex(under:))
         manager.litLink = index.flatMap(storage.linkRange(at:))
-        let all = NSRange(location: 0, length: storage.length)
-        let opens = index.flatMap { index in [NSAttributedString.Key.motileThread, .motileFile].first { storage.attribute($0, at: index, effectiveRange: nil) != nil } }
-        let over = opens.flatMap { key in index.flatMap { storage.attribute(key, at: $0, longestEffectiveRange: &chip, in: all) } } != nil ? chip : nil
+        let over = index.flatMap(storage.chipRange(at:))
         guard over != manager.litChip else { return }
         manager.litChip = over
         needsDisplay = true

@@ -3047,7 +3047,7 @@ class AppStore(private val context: Context) {
         closeRoute()
         if (thread.sideChatOf != null) return openSideChat(thread.id)
         reveal(thread.id)
-        if (Platform.panelCoversThread) rightPanel.isOpen = false
+        if (Platform.panelCoversThread || rightPanel.isMaximized) rightPanel.isOpen = false
     }
 
     /** Opens the file a reply's chip points at in the panel, showing its lines. */
@@ -3517,9 +3517,9 @@ class AppStore(private val context: Context) {
         update(thread, mapOf("title" to trimmed)) { it.copy(title = trimmed) }
     }
 
-    /** Deletes the side chat and closes its tab. */
+    /** Deletes the side chat. Its tab shows the other side chats in its place when it is the one shown, and closes when it isn't. */
     fun deleteSideChat(id: String) {
-        rightPanel.close(PanelTab.SideChat(id))
+        if (rightPanel.tabs.active == PanelTab.SideChat(id)) sideChats.showAll(id) else rightPanel.close(PanelTab.SideChat(id))
         val thread = anyThread(id) ?: return
         if (onRemovedServer(thread)) return
         request(thread.serverID, mapOf("type" to "delete", "thread_id" to id))

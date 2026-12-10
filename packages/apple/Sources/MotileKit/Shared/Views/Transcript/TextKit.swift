@@ -133,8 +133,15 @@ final class DecoratingLayoutManager: NSLayoutManager {
     /// Whether a run of fixed-height lines loses the room over its first line and under its last.
     /// A program's code keeps it, as every client lays programs out.
     var trimsLineRoom = true
-    /// The thread's or the file's chip under the pointer, which lights up.
-    var litChip: NSRange?
+    /// The thread's or the file's chip under the pointer or the finger, which lights up.
+    var litChip: NSRange? {
+        didSet {
+            guard litChip != oldValue, let length = textStorage?.length else { return }
+            for range in [oldValue, litChip].compactMap({ $0 }) where NSMaxRange(range) <= length {
+                invalidateDisplay(forCharacterRange: range)
+            }
+        }
+    }
     /// The link under the pointer or the finger, which is underlined.
     var litLink: NSRange? {
         didSet {
@@ -266,6 +273,16 @@ extension NSAttributedString {
         guard index < length, attribute(.motileSkill, at: index, effectiveRange: nil) == nil else { return nil }
         var range = NSRange()
         guard attribute(.link, at: index, longestEffectiveRange: &range, in: NSRange(location: 0, length: length)) != nil else { return nil }
+        return range
+    }
+
+    /// The whole of the thread's or the file's chip at the index, which opens it.
+    func chipRange(at index: Int) -> NSRange? {
+        guard index < length else { return nil }
+        var range = NSRange()
+        let all = NSRange(location: 0, length: length)
+        let opens = [NSAttributedString.Key.motileThread, .motileFile].first { attribute($0, at: index, effectiveRange: nil) != nil }
+        guard let opens, attribute(opens, at: index, longestEffectiveRange: &range, in: all) != nil else { return nil }
         return range
     }
 }
