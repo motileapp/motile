@@ -115,7 +115,7 @@ impl Route {
 
     /// The left of the way it goes, on screen.
     fn left(a: Point, b: Point) -> Vec2 {
-        let way = (b - a).normalize();
+        let way = way(a, b);
         Vec2::new(way.y, -way.x)
     }
 
@@ -132,7 +132,7 @@ impl Route {
             let (a, v, b) = (window[0], window[1], window[2]);
             points.push(v + lefts[i] * by + lefts[i + 1] * by);
             let bend = self.radii[i].min((v - a).hypot() / 2.0).min((b - v).hypot() / 2.0);
-            let turn = (b - v).normalize().dot(lefts[i]);
+            let turn = way(v, b).dot(lefts[i]);
             radii.push((bend - by * turn).max(0.5));
         }
         points.push(self.end() + lefts[lefts.len() - 1] * by);
@@ -189,6 +189,25 @@ impl Route {
         Route { points, radii }
     }
 
+    /// Through `map` of each point, its bends scaled by `scale`. Points that land on one another are
+    /// one, as a run of no length has no way to bend from.
+    pub fn mapped(&self, map: impl Fn(Point) -> Point, scale: f64) -> Route {
+        let mut kept: Vec<(Point, f64)> = Vec::with_capacity(self.points.len());
+        for (i, point) in self.points.iter().enumerate() {
+            let at = map(*point);
+            if kept.last().is_some_and(|(last, _)| *last == at) {
+                continue;
+            }
+            let radius = i.checked_sub(1).and_then(|bend| self.radii.get(bend)).copied().unwrap_or(CORNER);
+            kept.push((at, radius * scale));
+        }
+        if kept.len() == 1 {
+            kept.push(kept[0]);
+        }
+        let radii = kept[1..kept.len() - 1].iter().map(|(_, radius)| *radius).collect();
+        Route { points: kept.into_iter().map(|(point, _)| point).collect(), radii }
+    }
+
     pub fn reversed(&self) -> Route {
         Route { points: self.points.iter().rev().copied().collect(), radii: self.radii.iter().rev().copied().collect() }
     }
@@ -240,8 +259,8 @@ impl Route {
         let mut from = self.start();
         for (i, window) in self.points.windows(3).enumerate() {
             let (a, v, b) = (window[0], window[1], window[2]);
-            let (into, out) = ((v - a).normalize(), (b - v).normalize());
-            let r = self.bend(i);
+            let (into, out) = (way(a, v), way(v, b));
+            let r = if into.cross(out).abs() > 1e-9 { self.bend(i) } else { 0.0 };
             let (enter, leave) = (v - into * r, v + out * r);
             pieces.push(Piece::Run(from, enter));
             if r > 1e-9 {
@@ -283,7 +302,7 @@ impl Route {
         for (i, window) in self.points.windows(3).enumerate() {
             let (a, v, b) = (window[0], window[1], window[2]);
             let r = self.bend(i);
-            let (into, out) = ((v - a).normalize(), (b - v).normalize());
+            let (into, out) = (way(a, v), way(v, b));
             let (enter, leave) = (v - into * r, v + out * r);
             path.line_to(enter.x, enter.y);
             let (c1, c2) = (enter + into * r * KAPPA, leave - out * r * KAPPA);
@@ -313,7 +332,7 @@ impl Piece {
     /// The point `t` of the way along it, and the way it goes there.
     pub fn at(&self, t: f64) -> (Point, Vec2) {
         match *self {
-            Piece::Run(a, b) => (a.lerp(b, t), (b - a).normalize()),
+            Piece::Run(a, b) => (a.lerp(b, t), way(a, b)),
             Piece::Bend { center, radius, start, sweep } => {
                 let angle = start + sweep * t;
                 let (sin, cos) = angle.sin_cos();
@@ -321,6 +340,16 @@ impl Piece {
             }
         }
     }
+}
+
+/// The way from `a` to `b`, a unit long; none between points that are one, which have no way.
+fn way(a: Point, b: Point) -> Vec2 {
+    let run = b - a;
+    let length = run.hypot();
+    if length < 1e-9 {
+        return Vec2::ZERO;
+    }
+    run / length
 }
 
 pub fn segment_distance(p: Point, a: Point, b: Point) -> f64 {

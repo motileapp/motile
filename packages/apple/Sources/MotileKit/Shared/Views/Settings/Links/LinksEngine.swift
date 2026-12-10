@@ -1,6 +1,7 @@
 import CMotileCore
 import Foundation
 import QuartzCore
+import os
 
 /// A value of JSON kept as it came, to be sent back as it was: the commands the canvas's toolbar,
 /// menus, link bar and accessibility actions carry.
@@ -235,9 +236,20 @@ final class LinksEngine {
         _ = Self.answer(["op": "close", "id": id])
     }
 
+    private static let log = Logger(subsystem: "app.motile", category: "links")
+
     private static func call(_ input: JSON) -> LinksFrame? {
-        guard let data = answer(input) else { return nil }
-        return try? decoder.decode(LinksFrame.self, from: data)
+        guard let data = answer(input) else {
+            log.error("The links canvas gave no answer to \(input["op"] as? String ?? "?", privacy: .public)")
+            return nil
+        }
+        do {
+            return try decoder.decode(LinksFrame.self, from: data)
+        } catch {
+            let answer = String(decoding: data.prefix(1000), as: UTF8.self)
+            log.error("The links canvas's frame can't be read: \(error, privacy: .public) \(answer, privacy: .public)")
+            return nil
+        }
     }
 
     private static func answer(_ input: JSON) -> Data? {
