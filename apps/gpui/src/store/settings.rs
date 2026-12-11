@@ -33,7 +33,6 @@ impl SettingsSection {
     pub const ALL: [SettingsSection; 12] = [
         SettingsSection::General,
         SettingsSection::Notifications,
-        SettingsSection::Voice,
         SettingsSection::Accounts,
         SettingsSection::Servers,
         SettingsSection::AgentGateway,
@@ -41,6 +40,7 @@ impl SettingsSection {
         SettingsSection::Projects,
         SettingsSection::PullRequests,
         SettingsSection::TextGeneration,
+        SettingsSection::Voice,
         SettingsSection::Integrations,
         SettingsSection::Keyboard,
     ];

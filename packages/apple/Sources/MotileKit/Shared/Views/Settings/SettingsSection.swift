@@ -4,7 +4,7 @@ import Foundation
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     /// In the order they are reached for: what the client is, then what it works with, and the
     /// keys last.
-    case general, notifications, voice, accounts, servers, agentGateway, mcpGateway, projects, pullRequests, textGeneration, integrations, keyboard
+    case general, notifications, accounts, servers, agentGateway, mcpGateway, projects, pullRequests, textGeneration, voice, integrations, keyboard
 
     var id: String { rawValue }
 

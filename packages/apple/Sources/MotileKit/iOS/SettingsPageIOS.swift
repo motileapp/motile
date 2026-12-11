@@ -4,7 +4,7 @@ import SwiftUI
 /// The settings' sections in groups, each pushing its page, or selected beside it on a wide
 /// sheet. While a search is typed, the groups it finds take their place.
 struct SettingsSections: View {
-    private static let groups: [[SettingsSection]] = [[.general, .notifications, .voice], [.accounts, .servers, .agentGateway, .mcpGateway, .projects], [.pullRequests, .textGeneration], [.integrations]]
+    private static let groups: [[SettingsSection]] = [[.general, .notifications], [.accounts, .servers, .agentGateway, .mcpGateway, .projects], [.pullRequests, .textGeneration, .voice], [.integrations]]
 
     @Environment(AppStore.self) private var store
     /// The section shown beside the list, on a wide sheet, lit in it. Without one, each pushes.
