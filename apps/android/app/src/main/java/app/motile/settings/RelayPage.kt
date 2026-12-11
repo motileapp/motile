@@ -36,7 +36,12 @@ fun RelayPage() {
                     footer = "Every device of your account uses this iroh relay in place of Motile's. Leave it empty to go back to it.",
                     failure = error,
                 ) {
-                    row { SettingsField("https://relay.example.com", address, { address = it }, monospaced = true, keyboardOptions = urlKeyboard) }
+                    row {
+                        SettingsField(
+                            "https://relay.example.com", address, { address = it }, monospaced = true, keyboardOptions = urlKeyboard,
+                            onSubmit = ::save, ready = !saving,
+                        )
+                    }
                 }
             }
             SettingsBottomButton("Save", pending = saving, onClick = ::save)

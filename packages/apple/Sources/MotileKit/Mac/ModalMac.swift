@@ -127,21 +127,33 @@ private struct ModalCard: View {
             .padding(32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .appearing(.opacity.combined(with: .offset(y: 8)))
-            .onAppear { FirstField.focus() }
+            .onAppear { ReachedFields.focusFirst() }
     }
 }
 
-/// Puts the keys in the top modal's first field, as the system does in a sheet: the highest field
-/// a click can reach, which only the top modal's are. Its fields are made a moment after it
-/// appears, so it looks again a few times.
-private enum FirstField {
-    static func focus(tries: Int = 10) {
-        guard tries > 0, let window = NSApp.keyWindow, let root = window.contentView else { return }
-        let fields = editable(in: root).filter { reached($0, in: root) }
-        guard let first = fields.min(by: { topLeft(of: $0, in: root) < topLeft(of: $1, in: root) }) else {
-            return DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focus(tries: tries - 1) }
+/// The fields a click can reach, in reading order, which over a modal are only the top modal's.
+enum ReachedFields {
+    /// Puts the keys in the top modal's first field, as the system does in a sheet. Its fields are
+    /// made a moment after it appears, so it looks again a few times.
+    static func focusFirst(tries: Int = 10) {
+        guard tries > 0, let window = NSApp.keyWindow else { return }
+        guard let first = fields(in: window).first else {
+            return DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focusFirst(tries: tries - 1) }
         }
         window.makeFirstResponder(first)
+    }
+
+    /// Puts the keys in the field after `field`, the first again after the last.
+    static func focus(after field: NSView) {
+        guard let window = field.window else { return }
+        let fields = fields(in: window)
+        guard let index = fields.firstIndex(of: field) else { return }
+        window.makeFirstResponder(fields[(index + 1) % fields.count])
+    }
+
+    private static func fields(in window: NSWindow) -> [NSView] {
+        guard let root = window.contentView else { return [] }
+        return editable(in: root).filter { reached($0, in: root) }.sorted { topLeft(of: $0, in: root) < topLeft(of: $1, in: root) }
     }
 
     private static func editable(in view: NSView) -> [NSView] {

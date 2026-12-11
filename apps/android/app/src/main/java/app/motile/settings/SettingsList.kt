@@ -384,7 +384,7 @@ fun <T> SettingsPicker(title: String, options: List<Pair<String, T>>, selection:
     }
 }
 
-/** A line to type in, in a row of its own. */
+/** A line to type in, in a row of its own, whose action key submits its form as `InputField`'s does. */
 @Composable
 fun SettingsField(
     placeholder: String,
@@ -393,12 +393,15 @@ fun SettingsField(
     monospaced: Boolean = false,
     secure: Boolean = false,
     keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = plainKeyboard,
+    onSubmit: (() -> Unit)? = null,
+    ready: Boolean = true,
+    last: Boolean = true,
 ) {
     SettingsRow {
         Box(Modifier.weight(1f).height(ControlSize.Large.height)) {
             InputField(
                 placeholder, text, onTextChange, variant = InputVariant.Bare, size = ControlSize.Large, monospaced = monospaced, secure = secure,
-                keyboardOptions = keyboardOptions,
+                keyboardOptions = keyboardOptions, onSubmit = onSubmit, ready = ready, last = last,
             )
         }
     }

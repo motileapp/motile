@@ -293,6 +293,10 @@ internal fun VoiceModelsPage(machine: String?) {
     val title = machine?.let(dictation::serverName) ?: "This ${Platform.device}"
     var language by remember { mutableStateOf(dictation.settings.language) }
     var path by remember { mutableStateOf("") }
+    fun useExisting() {
+        dictation.modelCommand("voice_model_use_existing", machine, mapOf("path" to path.trim()))
+        path = ""
+    }
     SettingsScreen(title) {
         SettingsList {
             if (models == null || !models.supported) return@SettingsList note("$title doesn’t run Whisper.")
@@ -302,13 +306,13 @@ internal fun VoiceModelsPage(machine: String?) {
                 for (model in models.models.filter { it.speaks(language) }) row { ModelRow(model, machine, dictation) }
             }
             group("existing", header = "Use Existing", footer = "A ggml or gguf model file on $title.") {
-                row { SettingsField("/path/to/model.bin", path, { path = it }, monospaced = true, keyboardOptions = plainKeyboard) }
                 row {
-                    SettingsButton("Use This File", enabled = path.isNotBlank()) {
-                        dictation.modelCommand("voice_model_use_existing", machine, mapOf("path" to path.trim()))
-                        path = ""
-                    }
+                    SettingsField(
+                        "/path/to/model.bin", path, { path = it }, monospaced = true, keyboardOptions = plainKeyboard,
+                        onSubmit = ::useExisting, ready = path.isNotBlank(),
+                    )
                 }
+                row { SettingsButton("Use This File", enabled = path.isNotBlank(), onClick = ::useExisting) }
             }
             group(
                 "advanced", header = "Advanced",
@@ -403,23 +407,22 @@ internal fun VoiceProviderPage(server: String?, provider: String) {
     val entry = server?.let { id -> dictation.providers(id).firstOrNull { it.id == provider } }
     val name = VoiceProvider.name(provider)
     var key by remember { mutableStateOf("") }
-    val save: @Composable () -> Unit = {
-        SheetBarButton("Save", disabled = key.isBlank()) {
-            for (id in servers) dictation.setProvider(id, provider, key = key.trim())
-            navigator.pop()
-        }
+    fun save() {
+        for (id in servers) dictation.setProvider(id, provider, key = key.trim())
+        navigator.pop()
     }
+    val trailing: @Composable () -> Unit = { SheetBarButton("Save", disabled = key.isBlank(), onClick = ::save) }
     val footer = if (server == null) {
         "Every server keeps it and sends your recordings to $name with it. It never comes back to this ${Platform.device}."
     } else {
         val kept = if (entry?.configured == true) "A key is set; a new one replaces it." else "No key is set yet."
         "$kept ${dictation.serverName(server)} keeps it and sends your recordings to $name with it. It never comes back to this ${Platform.device}."
     }
-    SettingsScreen(name, trailing = save) {
+    SettingsScreen(name, trailing = trailing) {
         SettingsList {
             group("for") { row { KeyFor(provider, servers, dictation) } }
             group("key", header = "API Key", footer = footer) {
-                row { SettingsField("Key", key, { key = it }, monospaced = true, secure = true) }
+                row { SettingsField("Key", key, { key = it }, monospaced = true, secure = true, onSubmit = ::save, ready = key.isNotBlank()) }
             }
             if (server == null || entry == null) return@SettingsList
             if (entry.configured) group {
@@ -461,6 +464,12 @@ internal fun VoiceWordsPage(projectID: String?) {
     var aliases by remember { mutableStateOf("") }
     val save = { changed: List<VoiceWord> -> if (project != null) dictation.setWords(changed, project) else dictation.setWords(changed) }
     val replaces = words.any { it.term.equals(term.trim(), ignoreCase = true) }
+    val canAdd = term.isNotBlank() && (room > 0 || replaces)
+    fun add() {
+        save(VoiceWord.replacing(words, VoiceWord(term.trim(), VoiceWord.aliases(aliases))))
+        term = ""
+        aliases = ""
+    }
     LaunchedEffect(project?.id) { project?.let(dictation::readWords) }
     val footer = listOfNotNull(
         "Dictation writes Motile wherever it hears motel or mo tile.",
@@ -470,18 +479,14 @@ internal fun VoiceWordsPage(projectID: String?) {
     SettingsScreen(if (project == null) "Dictionary" else "Dictation Dictionary") {
         SettingsList {
             group("term", header = "Correct Spelling") {
-                row { SettingsField("Motile", term, { term = it }) }
+                row { SettingsField("Motile", term, { term = it }, onSubmit = ::add, ready = canAdd, last = false) }
             }
             group("aliases", header = "Heard As", footer = footer) {
-                row { SettingsField("motel, mo tile", aliases, { aliases = it }) }
+                row { SettingsField("motel, mo tile", aliases, { aliases = it }, onSubmit = ::add, ready = canAdd) }
             }
             group("add") {
                 row {
-                    SettingsButton(if (replaces) "Change" else "Add", enabled = term.isNotBlank() && (room > 0 || replaces)) {
-                        save(VoiceWord.replacing(words, VoiceWord(term.trim(), VoiceWord.aliases(aliases))))
-                        term = ""
-                        aliases = ""
-                    }
+                    SettingsButton(if (replaces) "Change" else "Add", enabled = canAdd, onClick = ::add)
                 }
             }
             group("words", header = "Words") {

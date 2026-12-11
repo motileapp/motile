@@ -31,6 +31,7 @@ struct BackupSheet: View {
             Text(title)
                 .font(.ui(.lg, weight: .semibold))
             form
+                .onReturn(submitting: canSave, save)
             HStack(spacing: 0) {
                 Spacer()
                 ActionButton("Cancel", variant: .ghost, margin: .beside(trailing: 4)) { close() }
@@ -68,6 +69,8 @@ struct BackupSheet: View {
         dismiss()
         #endif
     }
+
+    private var canSave: Bool { bucket.isComplete && !saving }
 
     private func save() {
         saving = true
@@ -123,6 +126,7 @@ struct BackupSheet: View {
                 .font(.system(.body, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .onReturn(submitting: canSave, save)
         } header: {
             Text("Keys")
         } footer: {
@@ -137,6 +141,7 @@ struct BackupSheet: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .keyboardType(.asciiCapable)
+            .onReturn(submitting: canSave, last: false, save)
     }
     #endif
 }

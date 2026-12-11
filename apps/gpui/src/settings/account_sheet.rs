@@ -508,6 +508,7 @@ impl Render for AccountSheet {
         .on_return(move |window, cx| {
             save.update(cx, |this, cx| this.press_return(window, cx)).ok();
         })
+        .can_return(can_save || self.saved_as_is(cx))
         .width(460.)
         .leaving(self.leaving)
     }

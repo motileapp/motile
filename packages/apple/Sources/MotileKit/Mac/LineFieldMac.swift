@@ -156,7 +156,7 @@ private struct LineFieldRepresentable: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var parent: LineFieldRepresentable
         var autocorrects = true
-        var onReturn: (() -> Void)?
+        var onReturn: (() -> Bool)?
         var onKey: ((KeyEquivalent) -> KeyPress.Result)?
         var onNavigate: ((NavKey, NavMode) -> Bool)?
 
@@ -206,7 +206,7 @@ private struct LineFieldRepresentable: NSViewRepresentable {
             if let key = Self.keys[selector], onKey?(key) == .handled { return true }
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
-                onReturn?()
+                if onReturn?() == false { ReachedFields.focus(after: control) }
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
                 // Esc goes on to what lies behind the field, never to the editor, which would
