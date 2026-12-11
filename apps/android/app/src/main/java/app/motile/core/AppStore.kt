@@ -2283,7 +2283,7 @@ class AppStore(private val context: Context) {
         core.send("set_backup", mapOf("bucket" to bucket?.json)) { done(it.coreError?.message) }
     }
 
-    /** Has every device of the account use the relay; null goes back to iroh's public ones. `done` gets the error, or null. */
+    /** Has every device of the account use the relay; null goes back to Motile's. `done` gets the error, or null. */
     fun setRelay(url: String?, done: (String?) -> Unit) {
         core.send("set_relay", mapOf("url" to url)) { done(it.coreError?.message) }
     }

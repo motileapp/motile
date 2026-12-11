@@ -61,7 +61,7 @@ enum Removal: Identifiable {
         case .backup:
             "Your servers stop backing up to the bucket and sync through your clients again. What is in the bucket stays there."
         case .relay:
-            "Every device of your account goes back to iroh's public relays when it can't connect directly."
+            "Every device of your account goes back to Motile's relay when it can't connect directly."
         }
     }
 

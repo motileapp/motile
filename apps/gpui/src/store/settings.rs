@@ -445,7 +445,7 @@ impl Store {
         });
     }
 
-    /// Has every device of the account go back to iroh's public relays.
+    /// Has every device of the account go back to Motile's relay.
     pub fn use_iroh_relays(&mut self) {
         self.ask(Command::SetRelay { url: None }, |store, result, _| {
             if let Err(error) = result {
@@ -454,7 +454,7 @@ impl Store {
         });
     }
 
-    /// Has every device of the account use this iroh relay; `None` goes back to iroh's public ones.
+    /// Has every device of the account use this iroh relay; `None` goes back to Motile's.
     /// `done` hears why it couldn't, if it couldn't.
     pub fn set_relay(&mut self, url: Option<String>, done: impl FnOnce(Option<String>, &mut gpui_kit::App) + 'static) {
         self.ask(Command::SetRelay { url }, move |_, result, cx| done(result.err().map(|error| error.message), cx));

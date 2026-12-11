@@ -333,7 +333,7 @@ pub async fn set_server(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Sets the account's relay, or goes back to iroh's public relays. Only someone signed in can, in a
+/// Sets the account's relay, or goes back to Motile's relay. Only someone signed in can, in a
 /// client or on the web.
 pub async fn set_relay(
     State(state): State<AppState>,
