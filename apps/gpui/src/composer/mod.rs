@@ -1374,7 +1374,7 @@ impl Render for Composer {
         } else if let Some((text, first, count)) = waiting_children {
             Some(children::children_strip(&self.store, text, &first, count, cx))
         } else if let Some(interruption) = interrupted {
-            Some(interruption_strip(&self.store, interruption, cx))
+            Some(interruption_strip(&self.store, interruption, self.width, window, cx))
         } else if let Some(thread) = parent.filter(|_| monitoring) {
             Some(monitoring_strip(&self.store, thread, self.width, window, cx))
         } else {

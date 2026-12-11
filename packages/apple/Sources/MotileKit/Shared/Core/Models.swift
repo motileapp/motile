@@ -1464,7 +1464,7 @@ enum Interruption: Equatable {
     /// When the thread goes on, or what it waits for to be continued.
     func detail(now: Double = Date().timeIntervalSince1970) -> String {
         switch self {
-        case .restart: "Your server restarted before the agent finished"
+        case .restart: "Server restarted before agent finished"
         case .limit(let resetsAt?, let continues) where resetsAt > now:
             continues ? "Continues at \(Time.stamp(resetsAt))" : "Resets at \(Time.stamp(resetsAt))"
         case .limit(_?, true): "Continues in a moment"

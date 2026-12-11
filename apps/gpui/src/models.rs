@@ -1018,7 +1018,7 @@ pub fn interruption_title(interruption: Interruption) -> &'static str {
 /// When the thread goes on, or what it waits for to be continued.
 pub fn interruption_detail(interruption: Interruption, at: f64) -> String {
     match interruption {
-        Interruption::Restart => "Your server restarted before the agent finished".into(),
+        Interruption::Restart => "Server restarted before agent finished".into(),
         Interruption::Limit { resets_at: Some(resets_at), continues } if resets_at > at => {
             let stamp = crate::transcript::rows::stamp(resets_at);
             if continues { format!("Continues at {stamp}") } else { format!("Resets at {stamp}") }

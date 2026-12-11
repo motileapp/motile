@@ -119,6 +119,9 @@ const AUTO_UPDATE: &str = "auto_update";
 const AUTO_UPDATE_EVERY: Duration = Duration::from_secs(30 * 60);
 /// Set while the server restarts after its agents were stopped for it, whatever the settings say.
 const CONTINUE_AFTER_THIS_RESTART: &str = "continue_after_this_restart";
+/// The threads a start of the server is to continue, kept until a later start finds them continued,
+/// so that a restart before they are doesn't drop them.
+const TO_CONTINUE: &str = "to_continue";
 /// How long a stopped agent has to save its session before it is killed.
 const AGENTS_STOP_WITHIN: Duration = Duration::from_secs(2);
 const AGENTS_STOP_POLL: Duration = Duration::from_millis(25);
@@ -545,6 +548,8 @@ impl Hub {
         };
         let continues = continue_settings.after_restarts || store.setting(CONTINUE_AFTER_THIS_RESTART).is_some();
         store.set_setting(CONTINUE_AFTER_THIS_RESTART, None)?;
+        let mut kept_to_continue: Vec<String> =
+            store.setting(TO_CONTINUE).and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default();
         let mut to_continue = Vec::new();
         let mut live = |mut stored: StoredThread| -> anyhow::Result<(String, Live)> {
             let thread = &stored.thread;
@@ -553,12 +558,20 @@ impl Hub {
                 store.adopt_session(&thread.id, &continuation, &kept, stored.next_seq.saturating_sub(1))?;
             }
             stored.session_id = store.session(&thread.id, &continuation)?.and_then(|session| session.session_id);
-            let mut live = Live::new(stored, media.clone(), readable.clone());
-            live.queued = queued.remove(&live.stored.thread.id).unwrap_or_default();
-            let cut_off = live.recover(&store)?;
+            let thread = &stored.thread;
+            let cut_off = thread.running || thread.monitoring;
+            let still_to_continue =
+                kept_to_continue.contains(&thread.id) && matches!(thread.interruption, Some(Interruption::Restart));
             // No turn survives a restart, so what waited for one goes when the user sends it, unless
             // the thread goes on by itself. What waits for the usage limit still follows the thread.
-            let goes_on = cut_off && continues && live.stored.session_id.is_some();
+            let goes_on = (cut_off && continues || still_to_continue) && stored.session_id.is_some();
+            if goes_on && !kept_to_continue.contains(&thread.id) {
+                kept_to_continue.push(thread.id.clone());
+                store.set_setting(TO_CONTINUE, Some(&serde_json::to_string(&kept_to_continue)?))?;
+            }
+            let mut live = Live::new(stored, media.clone(), readable.clone());
+            live.queued = queued.remove(&live.stored.thread.id).unwrap_or_default();
+            live.recover(&store)?;
             let waits = goes_on || live.limited();
             for queued in &mut live.queued {
                 queued.held = !waits;
@@ -572,6 +585,7 @@ impl Hub {
             .into_iter()
             .map(|stored| live(stored).map(|(id, live)| (id, Slot::new(live))))
             .collect::<anyhow::Result<_>>()?;
+        store.set_setting(TO_CONTINUE, Some(&serde_json::to_string(&to_continue)?))?;
         let mut projects = store.load_projects()?;
         ensure_no_project(&store, &mut projects, &no_project_folder)?;
         let projects = Mutex::new(projects);
@@ -1557,17 +1571,18 @@ impl Hub {
         Ok(())
     }
 
-    /// Has the agents the last restart cut off go on, where the settings or the update say so.
+    /// Has the agents the last restart cut off go on, where the settings or the update say so, each
+    /// apart, so that a slow one holds up none of the others.
     pub fn continue_interrupted(self: &Arc<Self>) {
         let threads = std::mem::take(&mut *self.to_continue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
-        let hub = self.clone();
-        tokio::spawn(async move {
-            for thread_id in threads {
+        for thread_id in threads {
+            let hub = self.clone();
+            tokio::spawn(async move {
                 if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::Restart)).await {
                     tracing::warn!(thread_id, "couldn't continue a thread the restart cut off: {error:#}");
                 }
-            }
-        });
+            });
+        }
     }
 
     /// Has the thread's agent go on with what it was doing: for the client of `by`, or by itself
@@ -5989,12 +6004,12 @@ impl Live {
     }
 
     /// Ends what the agent was doing when the server stopped, as the transcript shows it: a turn
-    /// it was in the middle of, or a watch. `true` when the restart cut something off.
-    fn recover(&mut self, store: &Store) -> anyhow::Result<bool> {
+    /// it was in the middle of, or a watch.
+    fn recover(&mut self, store: &Store) -> anyhow::Result<()> {
         let thread = &self.stored.thread;
         let (running, monitoring) = (thread.running, thread.monitoring);
         if !running && !monitoring {
-            return Ok(false);
+            return Ok(());
         }
         if running {
             let items = store.items_since(&thread.id, 0)?;
@@ -6023,7 +6038,7 @@ impl Live {
         }
         finish(thread, true);
         store.save_thread(&self.stored)?;
-        Ok(true)
+        Ok(())
     }
 
     /// A message was sent now to the turn that runs, and the agent hasn't taken it yet.

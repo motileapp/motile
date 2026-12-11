@@ -127,19 +127,28 @@ impl Harness {
             variables.insert(name.to_string(), value);
         }
         let server_key = DeviceKey::generate();
-        let (endpoint, address, hub, access) = serve(&dir, &server_key, &app_key, &variables, None, None).await;
+        let (endpoint, address, hub, access) = serve(&dir, &server_key, &app_key, &variables, None, None, true).await;
         Self { dir, server_key, app_key, address, endpoint: Some(endpoint), hub, access, variables, account: None }
     }
 
     /// Stops the server and starts it again on the same data and the same address.
     async fn restart(&mut self) {
+        self.restart_and(true).await;
+    }
+
+    /// As `restart`, for a server that stops again before it continues the threads it cut off.
+    async fn restart_before_continuing(&mut self) {
+        self.restart_and(false).await;
+    }
+
+    async fn restart_and(&mut self, continues: bool) {
         if let Some(endpoint) = self.endpoint.take() {
             endpoint.close().await;
         }
         let port = self.address.direct.map(|address| address.port());
         let account = self.account.as_ref();
         let (endpoint, address, hub, access) =
-            serve(&self.dir, &self.server_key, &self.app_key, &self.variables, port, account).await;
+            serve(&self.dir, &self.server_key, &self.app_key, &self.variables, port, account, continues).await;
         self.endpoint = Some(endpoint);
         self.address = address;
         self.hub = hub;
@@ -242,6 +251,7 @@ async fn serve(
     variables: &HashMap<String, String>,
     port: Option<u16>,
     account: Option<&AccountLinks>,
+    continues: bool,
 ) -> (iroh::Endpoint, ServerAddr, Arc<Hub>, Arc<Access>) {
     let fake_agent = repo_file("scripts/fake-agent");
     let executables = HashMap::from([
@@ -270,7 +280,9 @@ async fn serve(
     hub.watch_pull_requests(Duration::from_millis(300));
     hub.keep_limits_continued(Duration::from_millis(200));
     hub.keep_snoozes_woken(Duration::from_millis(100));
-    hub.continue_interrupted();
+    if continues {
+        hub.continue_interrupted();
+    }
     hub.keep_parents_told();
     // SAFETY: every test's server stands in the same driver.
     unsafe { std::env::set_var("MOTILE_CUA_DRIVER", repo_file("scripts/fake-cua-driver")) };
@@ -2332,6 +2344,29 @@ async fn a_turn_a_restart_cuts_off_says_so_and_continues_once_the_server_is_back
     assert_eq!(transcript.errors(), vec!["Your server restarted before the agent finished."]);
     assert_eq!(transcript.senders().last(), Some(&&Actor::Server { reason: ServerReason::Restart }));
     assert_eq!(transcript.tools()[0], ("Edit", ToolStatus::Failed), "the call the restart cut off failed");
+    assert_eq!(messages_and_turn_ends(&transcript), vec!["Run greet.py", "(turn end)", CONTINUE_PROMPT, "(turn end)"]);
+}
+
+#[tokio::test]
+async fn a_turn_a_restart_cuts_off_continues_after_another_restart_comes_first() {
+    let mut harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "Run greet.py").await;
+    let mut transcript = Transcript::default();
+    first_approval(&mut transcript, &mut open(&connection, &thread_id, 0).await).await;
+
+    harness.restart_before_continuing().await;
+    harness.restart().await;
+    let connection = harness.connect().await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    while !transcript.user_texts().contains(&CONTINUE_PROMPT) {
+        transcript.apply(next(&mut follow).await);
+    }
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(transcript.errors(), vec!["Your server restarted before the agent finished."]);
     assert_eq!(messages_and_turn_ends(&transcript), vec!["Run greet.py", "(turn end)", CONTINUE_PROMPT, "(turn end)"]);
 }
 
