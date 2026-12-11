@@ -349,6 +349,8 @@ final class AppStore {
     /// The chips of a draft the store wrote, read before it was put in, so that the composer shows
     /// them with the text and never its links as they are written.
     @ObservationIgnored var chippedDraft: (text: String, spans: [SkillSpan])?
+    /// The main composer's text and the chips it shows, which the message sent from it shows at once.
+    @ObservationIgnored var shownChips: (text: String, spans: [SkillSpan])?
     let skillHighlight = Highlight()
     /// The skill the composer's text puts in place of the word typed, once.
     var skillPick: SkillPick?
@@ -3188,7 +3190,8 @@ final class AppStore {
     func send(alternate: Bool = false) {
         if let asking { return goOn(asking) }
         guard canSend else { return }
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let written = draft
+        let text = written.trimmingCharacters(in: .whitespacesAndNewlines)
         let attached = attachments
         let key = draftKey
         let (paths, shown) = (attached.compactMap(\.path), attached.map(\.attached))
@@ -3237,9 +3240,12 @@ final class AppStore {
         attachmentsByKey[key] = nil
         // The server queues what is sent while the agent works, unless the message steers it.
         let queued = existing != nil && activity.running && !steers
-        transcript.setPending(text, attachments: attached.map(\.attached), queued: queued)
-        readSkillSpans(in: text) { [weak self] spans in
-            self?.transcript.setPendingSkills(spans, of: text, attachments: attached.map(\.attached), queued: queued)
+        let known = shownSpans(of: text, in: written)
+        transcript.setPending(text, attachments: attached.map(\.attached), queued: queued, skills: known ?? [])
+        if known == nil {
+            readSkillSpans(in: text) { [weak self] spans in
+                self?.transcript.setPendingSkills(spans, of: text, attachments: attached.map(\.attached), queued: queued)
+            }
         }
         if !queued {
             core.send("collapses", ["text": text]) { [weak self] result in

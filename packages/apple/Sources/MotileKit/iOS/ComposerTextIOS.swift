@@ -165,6 +165,7 @@ struct ComposerTextView: UIViewRepresentable {
         func textViewDidChange(_ textView: UITextView) {
             guard let view = self.textView else { return }
             parent.text = view.written
+            parent.skills?.shown(view.written, view.attributedText.skillSpans)
             view.showPlaceholder()
             measure(deferred: false)
             let cursor = view.selectedRange.location

@@ -26,6 +26,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import app.motile.R
 import app.motile.core.ChipKind
+import app.motile.core.ChipQuote
+import app.motile.core.SkillSpan
+import app.motile.core.linkAddress
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.IconSize
@@ -205,6 +208,14 @@ data class ChipRange(val start: Int, val written: String, val name: String, val 
     val threadID: String? get() = name.takeIf { kind == ChipKind.Thread }
 
     fun holds(text: CharSequence): Boolean = end <= text.length && text.regionMatches(start, written, 0, written.length, ignoreCase = false)
+
+    /** The chip as a message shows it, where it stands in the text as written. */
+    val span: SkillSpan get() = SkillSpan(
+        start, written.length, name, label, kind,
+        url = if (kind == ChipKind.Thread) linkAddress(written) else null,
+        written = written.takeIf { kind.isLink },
+        quote = ChipQuote.of(written),
+    )
 }
 
 /**

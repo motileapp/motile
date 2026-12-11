@@ -258,6 +258,21 @@ extension NSAttributedString {
         }
         return text as String
     }
+
+    /// The composer's chips, where they stand in `withSkillNames`.
+    var skillSpans: [SkillSpan] {
+        var chips: [(NSRange, SkillChipAttachment)] = []
+        enumerateAttribute(.attachment, in: NSRange(location: 0, length: length)) { value, range, _ in
+            guard let chip = value as? SkillChipAttachment else { return }
+            chips.append((range, chip))
+        }
+        var moved = 0
+        return chips.map { range, chip in
+            let length = (chip.written as NSString).length
+            defer { moved += length - range.length }
+            return SkillSpan(range: NSRange(location: range.location + moved, length: length), chip: chip)
+        }
+    }
 }
 
 /// A skill's chip in the composer, the side chat command's or a thread's: one character, which the

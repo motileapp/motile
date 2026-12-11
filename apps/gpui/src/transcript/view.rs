@@ -588,13 +588,16 @@ impl TranscriptView {
 
     /// Scrolls to the row, and to the current match in it, a frame at a time: the row into the
     /// viewport first, then the match to its middle unless it is in sight already, between the
-    /// find bar and what floats over the end. A long message that hides the match opens.
+    /// top's fade and the find bar and what floats over the end. A reply's chip brings the whole
+    /// reply into sight, or its top when it is taller. A long message that hides the match opens.
     fn advance_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut reveal) = self.revealing.take() else { return };
         reveal.frames += 1;
         let viewport = self.viewport_height(cx);
         let model = self.model.read(cx);
         let item = model.item_of(&reveal.row_id);
+        let reply = reveal.lit == Some(Lit::Reply);
+        let reply_end = model.reply_items(&reveal.row_id).filter(|_| reply).map(|(_, last)| last);
         let collapsible = model
             .row_index(&reveal.row_id)
             .is_some_and(|row| matches!(model.rows[row].row.kind, RowKind::User { collapsible: true, .. }));
@@ -615,10 +618,11 @@ impl TranscriptView {
         }
         let list = self.list(cx);
         let area = list.viewport_bounds();
-        // The find bar floats over the top of the rows; a match is scrolled clear of it.
-        let cover = self.find_cover_now(cx);
-        let shown_top = area.top() + px(cover);
-        let shown_bottom = area.bottom() - px(self.bottom_inset);
+        // The rows are scrolled clear of the top's fade, the find bar and a reply's outline.
+        let reach = if reply { OUTLINE_REACH } else { 0. };
+        let covered = self.top_padding() + self.find_cover_now(cx) + reach;
+        let shown_top = area.top() + px(covered);
+        let shown_bottom = area.bottom() - px(self.bottom_inset + reach);
         let row = list.bounds_for_item(item);
         let row_in_sight = row.is_some_and(|row| row.bottom() > shown_top && row.top() < shown_bottom);
         if !reveal.placed {
@@ -626,7 +630,7 @@ impl TranscriptView {
             reveal.placed = true;
             if !row_in_sight {
                 list.scroll_to(ListOffset { item_ix: item, offset_in_item: px(0.) });
-                list.scroll_by(px(-(cover + (viewport - cover - self.bottom_inset) * 0.4)));
+                list.scroll_by(px(-(covered + (viewport - covered - self.bottom_inset - reach) * 0.4)));
                 // Rows above that were never measured count as no height, which lands past them.
                 if list.logical_scroll_top().item_ix > item {
                     list.scroll_to(ListOffset { item_ix: item, offset_in_item: px(0.) });
@@ -663,8 +667,15 @@ impl TranscriptView {
             cx.on_next_frame(window, |this, window, cx| this.advance_reveal(window, cx));
             return;
         }
-        let target = painted.unwrap_or(row);
         let visible = shown_bottom - shown_top;
+        let target = match (painted, reply_end) {
+            (Some(painted), _) => painted,
+            (None, Some(end)) => {
+                let height = list.bounds_for_item(end).map_or(visible, |end| end.bottom() - row.top());
+                Bounds::new(row.origin, size(row.size.width, height.min(visible)))
+            }
+            (None, None) => row,
+        };
         if target.top() >= shown_top && target.bottom() <= shown_bottom {
             return;
         }
@@ -789,16 +800,8 @@ impl Render for TranscriptView {
         };
         self.outlined = self.outlined.take().filter(|(_, at)| at.elapsed() < OUTLINE_HOLD + OUTLINE_FADE);
         let outline = self.outlined.as_ref().and_then(|(row_id, at)| {
-            let first = rows.iter().position(|model| model.row.id == *row_id)?;
-            let item = &rows[first].row.item;
-            let run = first..first + rows[first..].iter().take_while(|model| model.row.item == *item).count();
-            let shown: Vec<usize> = items
-                .iter()
-                .enumerate()
-                .filter(|(_, shown)| matches!(shown, Item::Row(row) if run.contains(row)))
-                .map(|(index, _)| index)
-                .collect();
-            Some((*shown.first()?, *shown.last()?, row_id.clone(), *at))
+            let (first, last) = model.reply_items(row_id)?;
+            Some((first, last, row_id.clone(), *at))
         });
         let needs_highlight = self.needs_highlight.clone();
         let drawn = self.drawn.clone();

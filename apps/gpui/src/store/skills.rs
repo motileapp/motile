@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use motile_core::api::Command;
-use motile_core::render::rows::{ChipQuote, ChipThread};
+use motile_core::render::markdown::utf16_len;
+use motile_core::render::rows::{ChipQuote, ChipThread, SkillChip};
 use serde::Deserialize;
 
 use super::{ComposerScope, Store};
@@ -131,6 +132,9 @@ pub struct Skills {
     /// A draft the store wrote with its chips, read before it was put in, so that the composer
     /// shows them with the text and never its links as they are written.
     pub chipped: Option<(String, Vec<Spanned>)>,
+    /// The main composer's text and the chips of the skills and the command it shows, which the
+    /// message sent from it shows at once.
+    pub shown: Option<(String, Vec<SkillChip>)>,
 }
 
 impl Store {
@@ -283,6 +287,12 @@ impl Store {
         cx.notify();
     }
 
+    /// The chips the main composer shows of `draft`, where they are in `text`, what is sent of it.
+    pub fn shown_chips(&self, text: &str, draft: &str) -> Option<Vec<SkillChip>> {
+        let (_, chips) = self.skills.shown.as_ref().filter(|(shown, _)| shown == draft)?;
+        chips_in(text, draft, chips)
+    }
+
     /// The skills of the composer's agent that `text` names by their `$name`s, the threads it links
     /// to, and in the open thread's composer the side chat command it starts with, as byte ranges
     /// of it with their names and labels.
@@ -328,6 +338,12 @@ pub fn may_have_chips(text: &str) -> bool {
         || [thread_links::SCHEME, quotes::QUOTE, quotes::REPLY].iter().any(|scheme| text.contains(scheme))
 }
 
+/// The chips of `draft` where they are in `text`, the draft without the space around it.
+fn chips_in(text: &str, draft: &str, chips: &[SkillChip]) -> Option<Vec<SkillChip>> {
+    let lead = utf16_len(&draft[..draft.find(text)?]);
+    Some(chips.iter().map(|chip| SkillChip { start: chip.start.saturating_sub(lead), ..chip.clone() }).collect())
+}
+
 /// The bytes of `text` that `len` UTF-16 units from `start` cover.
 pub fn utf16_range(text: &str, start: usize, len: usize) -> Option<Range<usize>> {
     let mut units = 0;
@@ -357,7 +373,9 @@ pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{may_have_chips, skill_word, utf16_range};
+    use motile_core::render::rows::SkillChip;
+
+    use super::{chips_in, may_have_chips, skill_word, utf16_range};
 
     #[test]
     fn a_text_may_have_chips_with_a_dollar_a_leading_slash_or_a_link_to_a_thread_or_a_reply() {
@@ -377,6 +395,23 @@ mod tests {
         assert_eq!(skill_word("é\n$r", 5), Some(3..5));
         assert_eq!(skill_word("use $re", 3), None);
         assert_eq!(skill_word("use $re ", 8), None, "the word has ended");
+    }
+
+    #[test]
+    fn the_chips_shown_move_with_the_space_trimmed_off_the_draft() {
+        let chip = |start| SkillChip {
+            start,
+            len: 7,
+            name: "review".into(),
+            label: "Review".into(),
+            command: false,
+            thread: None,
+            file: None,
+            quote: None,
+        };
+        assert_eq!(chips_in("run $review", "\n  run $review\n", &[chip(7)]), Some(vec![chip(4)]));
+        assert_eq!(chips_in("run $review", "\u{3000}run $review", &[chip(5)]), Some(vec![chip(4)]), "in UTF-16 units");
+        assert_eq!(chips_in("other", "run $review", &[chip(4)]), None);
     }
 
     #[test]

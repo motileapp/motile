@@ -176,6 +176,7 @@ struct ComposerTextView: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let view = textView else { return }
             parent.text = view.text
+            parent.skills?.shown(view.text, view.textStorage?.skillSpans ?? [])
             measure(deferred: false)
             let cursor = view.selectedRange().location
             let before = cursor > 0 ? (view.string as NSString).character(at: cursor - 1) : 0

@@ -161,7 +161,7 @@ impl Store {
         };
         self.activity = sending.activity();
         let activity = self.activity.clone();
-        let pending = RowModel::pending(sending.text, sending.attachments, false);
+        let pending = RowModel::pending(sending.text, sending.attachments, false, Vec::new());
         self.transcript.update(cx, |transcript, cx| {
             transcript.set_activity(activity);
             transcript.set_pending(Some(pending));
@@ -314,7 +314,9 @@ impl Store {
         if !self.can_send(&main) {
             return;
         }
-        let text = self.draft(&main).trim().to_string();
+        let written = self.draft(&main);
+        let text = written.trim().to_string();
+        let shown = self.shown_chips(&text, &written).unwrap_or_default();
         let attached = self.attachments(&main);
         let key = self.draft_key();
         let paths: Vec<String> = attached.iter().filter_map(|attachment| attachment.path.clone()).collect();
@@ -400,7 +402,8 @@ impl Store {
         }
         // The server queues what is sent while the agent works, unless the message steers it.
         let queued = existing.is_some() && self.activity.running && !steers;
-        let pending = RowModel::pending(text.clone(), attached.iter().map(Attachment::attached).collect(), queued);
+        let files = attached.iter().map(Attachment::attached).collect();
+        let pending = RowModel::pending(text.clone(), files, queued, shown);
         self.transcript.update(cx, |transcript, cx| {
             transcript.set_pending(Some(pending));
             cx.notify();
@@ -529,7 +532,7 @@ impl Store {
         if shown || transcript.thread_id.as_deref() != Some(thread_id) {
             return;
         }
-        let pending = RowModel::pending(message.text.clone(), shown_files(&message.shown), false);
+        let pending = RowModel::pending(message.text.clone(), shown_files(&message.shown), false, Vec::new());
         self.transcript.update(cx, |transcript, cx| {
             transcript.set_pending(Some(pending));
             cx.notify();

@@ -14,8 +14,28 @@ data class ChipQuote(val reply: Boolean, val serverID: String, val threadID: Str
             return ChipQuote(json.string("kind") == "reply", json.string("server_id"), json.string("thread_id"), json.string("item_id"), written)
         }
 
-        fun mayBeIn(text: String): Boolean = text.contains("](motile://quote/") || text.contains("](motile://reply/")
+        /** The quote or the answer a link written in a message makes. */
+        fun of(written: String): ChipQuote? {
+            val address = linkAddress(written) ?: return null
+            val reply = address.startsWith(REPLY)
+            if (!reply && !address.startsWith(QUOTE)) return null
+            val parts = address.removePrefix(if (reply) REPLY else QUOTE).split('/').map { java.net.URLDecoder.decode(it, "UTF-8") }
+            if (parts.size != 3 || parts.any { it.isEmpty() }) return null
+            return ChipQuote(reply, parts[0], parts[1], parts[2], written)
+        }
+
+        fun mayBeIn(text: String): Boolean = text.contains("]($QUOTE") || text.contains("]($REPLY")
+
+        private const val QUOTE = "motile://quote/"
+        private const val REPLY = "motile://reply/"
     }
+}
+
+/** The address a Markdown link written in a message goes to: `motile://…` of `[words](motile://…)`. */
+fun linkAddress(written: String): String? {
+    if (!written.endsWith(")")) return null
+    val open = written.lastIndexOf("](motile://").takeIf { it >= 0 } ?: return null
+    return written.substring(open + 2, written.length - 1)
 }
 
 /** Brings the reply a quote's or an answer's chip points at into sight, its thread opened first, with the words quoted or the reply lit for a while. */

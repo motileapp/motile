@@ -94,6 +94,7 @@ import app.motile.core.AppStore
 import app.motile.core.FindFrom
 import app.motile.core.TranscriptModel
 import app.motile.core.TranscriptPlace
+import app.motile.core.RevealLight
 import app.motile.core.revealed
 import app.motile.panel.DiffScope
 import app.motile.platform.Platform
@@ -524,7 +525,7 @@ fun TranscriptView(
         follower.hold = null
         if (revealIndex < 0) return@LaunchedEffect
         actions.revealing = request.rowID
-        reveal(state, shownEntries, request, actions, listTop[0], with(density) { (top + findCover).toPx() })
+        reveal(state, shownEntries, request, actions, listTop[0], with(density) { ReplyOutline.reach.toPx() })
         actions.revealing = null
         model.light(request)
         model.revealed(request.serial)
@@ -785,6 +786,16 @@ private class RowHeights {
     }
 }
 
+/** How tall the rows of the reply that starts at the entry are together: past what is laid out, too tall to fit. */
+private fun replyHeight(entries: List<Any>, index: Int, info: LazyListLayoutInfo): Float {
+    val itemID = (entries[index] as? RowModel)?.itemID ?: return Float.MAX_VALUE
+    var end = index
+    while ((entries.getOrNull(end + 1) as? RowModel)?.itemID == itemID) end += 1
+    val first = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return Float.MAX_VALUE
+    val last = info.visibleItemsInfo.firstOrNull { it.index == end } ?: return Float.MAX_VALUE
+    return (last.offset + last.size - first.offset).toFloat()
+}
+
 /** About how far the viewport's top is below the first row, from the rows on screen, and how tall the viewport is. */
 private fun LazyListState.distanceAbove(): Pair<Float, Float>? {
     val info = layoutInfo
@@ -911,8 +922,9 @@ private fun ContextFromLine(title: String) {
 
 /**
  * Scrolls to the row, and to the current match in it in the middle of what shows, unless it is in
- * sight already between the bars, the find bar too, which cover `covered` from the list's top.
- * Without a range, the row's top comes into sight.
+ * sight already below the room the first row has above it at rest, under the bars and the find bar.
+ * Without a range, the row's top comes into sight, and a reply it outlines, `reach` around it, whole
+ * when it fits.
  */
 private suspend fun reveal(
     state: LazyListState,
@@ -920,7 +932,7 @@ private suspend fun reveal(
     request: TranscriptModel.Revealing,
     actions: TranscriptActions,
     listTop: Float,
-    covered: Float,
+    outlineReach: Float,
 ) {
     val index = entries.indexOfFirst { (it as? RowModel)?.id == request.rowID }.takeIf { it >= 0 } ?: return
     if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) {
@@ -929,13 +941,18 @@ private suspend fun reveal(
     }
     repeat(3) { withFrameNanos {} }
     val info = state.layoutInfo
-    val shownTop = covered + info.viewportStartOffset
-    val shownBottom = (info.viewportEndOffset - info.afterContentPadding).toFloat()
+    val outlines = request.lit == RevealLight.Reply
+    val reach = if (outlines) outlineReach else 0f
+    val shownTop = info.viewportStartOffset + info.beforeContentPadding + reach
+    val shownBottom = info.viewportEndOffset - info.afterContentPadding - reach
     val match = actions.matchAt?.takeIf { request.range != null && it.first == request.rowID }?.second
     val row = info.visibleItemsInfo.firstOrNull { it.index == index }
     val (top, bottom) = when {
         match != null -> match.top - listTop + info.viewportStartOffset to match.bottom - listTop + info.viewportStartOffset
-        row != null -> row.offset.toFloat() to row.offset + min(row.size.toFloat(), shownBottom - shownTop)
+        row != null -> {
+            val height = if (outlines) replyHeight(entries, index, info) else row.size.toFloat()
+            row.offset.toFloat() to row.offset + min(height, shownBottom - shownTop)
+        }
         else -> return
     }
     if (top >= shownTop && bottom <= shownBottom) return

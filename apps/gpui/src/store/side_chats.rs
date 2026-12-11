@@ -307,7 +307,7 @@ impl Store {
         activity: Activity,
         cx: &mut Context<Self>,
     ) {
-        let pending = RowModel::pending(text.to_string(), files, queued);
+        let pending = RowModel::pending(text.to_string(), files, queued, Vec::new());
         self.side_transcript.update(cx, |transcript, cx| {
             transcript.set_activity(activity);
             transcript.set_pending(Some(pending));

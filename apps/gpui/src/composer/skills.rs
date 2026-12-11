@@ -11,8 +11,11 @@ use std::rc::Rc;
 use gpui_kit::component::input::{InlineToken, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use motile_core::render::markdown::utf16_len;
+use motile_core::render::rows::SkillChip;
 
 use super::{Composer, strips};
+use crate::store::ComposerScope;
 use crate::store::skills::{PickKind, SkillPick, SkillRow, SkillSpan, skill_word};
 use crate::theme::{self, IconSize, Layer, Radius, Surface, colors};
 use crate::ui::parts::{hidden_edges, with_edge_fades};
@@ -113,6 +116,18 @@ impl Composer {
                 let _ = handle.update(cx, |_, window, cx| put_chips(&text, &asked, spans, at_end, window, cx));
             })
         });
+    }
+
+    /// Tells the store the chips of the skills and the command the main composer shows, which the
+    /// message sent from it shows at once. The links it chips the text says itself.
+    pub(super) fn report_chips(&self, cx: &mut Context<Self>) {
+        if self.scope != ComposerScope::Main {
+            return;
+        }
+        let text = self.text.read(cx);
+        let value = text.value().to_string();
+        let chips = text.tokens().iter().filter_map(|kept| skill_chip(&value, kept.range(), kept.token())).collect();
+        self.store.update(cx, |store, _| store.skills.shown = Some((value, chips)));
     }
 
     /// Puts what the store says in the text: the skill picked, and keeps the lit row in sight.
@@ -308,6 +323,25 @@ fn span_token(span: SkillSpan) -> InlineToken {
         (None, Some(thread)) => token(thread.written, span.label),
         (None, None) => skill_token(&span.name, span.label, span.command),
     }
+}
+
+/// The chip of a skill or of the command, as a message shows it, where it stands in `text`.
+fn skill_chip(text: &str, range: Range<usize>, token: &InlineToken) -> Option<SkillChip> {
+    let command = match kind_of(token) {
+        skill_chip::Kind::Skill => false,
+        skill_chip::Kind::Command => true,
+        _ => return None,
+    };
+    Some(SkillChip {
+        start: utf16_len(text.get(..range.start)?),
+        len: utf16_len(token.text()),
+        name: token.text().get(1..)?.to_string(),
+        label: token.label().to_string(),
+        command,
+        thread: None,
+        file: None,
+        quote: None,
+    })
 }
 
 /// The address in a thread's link, as written in a message.
