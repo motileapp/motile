@@ -749,8 +749,8 @@ impl Hub {
     }
 
     /// Serves the way the Gateway accounts' agents reach the account's gateway over `endpoint`, and
-    /// offers those accounts, which keep their folders in `folder`, while `key` says the account
-    /// has a gateway.
+    /// offers those accounts, which keep their folders in `folder` with the usual folders' skills,
+    /// while `key` says the account has a gateway.
     pub async fn serve_gateway(
         self: &Arc<Self>,
         endpoint: iroh::Endpoint,
@@ -762,6 +762,12 @@ impl Hub {
         let port = gateway::serve(tunnel.clone(), self.mcp_tokens.clone(), token.clone(), Arc::downgrade(self)).await?;
         std::fs::create_dir_all(folder.join(agent_accounts::usual_id(Agent::Claude)))?;
         gateway::write_codex_config(&folder.join(agent_accounts::usual_id(Agent::Codex)), port)?;
+        for agent in agent_accounts::GATEWAY_AGENTS {
+            let own = folder.join(agent_accounts::usual_id(agent));
+            if let Err(error) = agent_accounts::share_skills(agent, &own, &self.environment) {
+                tracing::warn!("couldn't share the skills with the Gateway account: {error:#}");
+            }
+        }
         let way = GatewayWay {
             tunnel,
             port,
