@@ -17,7 +17,7 @@ use motile_core::render::rows::RowKind;
 
 use super::model::{FADE, Item, RowModel, Transcript};
 use super::rows::{self, META_FADE, RowContext};
-use super::selection_bar::WithSelectionBar;
+use super::selection_bar::{Release, WithSelectionBar};
 use crate::store::Store;
 use crate::theme::{self, ControlSize, Radius, colors};
 use crate::ui::selection_bar::{SelectionAction, SelectionBar};
@@ -700,7 +700,7 @@ impl TranscriptView {
 
     /// The pointer let go of a selection in the row `key`: the selection bar shows over a reply's
     /// words, until a press elsewhere, Esc, or the selection or the thread goes.
-    fn selection_released(&mut self, key: u64, cx: &mut Context<Self>) {
+    fn selection_released(&mut self, key: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
         let model = self.model.read(cx);
         let reply = model
             .rows
@@ -719,7 +719,9 @@ impl TranscriptView {
                 cx.stop_propagation();
             }
         });
-        self.selection_bar = Some(Selected { row_id, item_id, thread_id, words: String::new(), _escape: escape });
+        let release = Rc::new(Cell::new(Release::InWindow(at)));
+        self.selection_bar =
+            Some(Selected { row_id, release, item_id, thread_id, words: String::new(), _escape: escape });
         cx.notify();
     }
 
@@ -755,7 +757,11 @@ impl TranscriptView {
 
     /// The selection bar this frame, with the words selected now, once the selection is still there
     /// and of the thread shown.
-    fn follow_selection_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<(String, SelectionBar)> {
+    fn follow_selection_bar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, SelectionBar, Rc<Cell<Release>>)> {
         let thread_id = self.model.read(cx).thread_id.clone();
         let selected = self.selection_bar.as_ref()?;
         if selected.thread_id != thread_id || !TextSelection::has_selection(window, cx) {
@@ -776,7 +782,7 @@ impl TranscriptView {
         if self.store.read(cx).starts_side_chats() {
             actions.push(SelectionAction::new("messages-square", "Side Chat", press(true)));
         }
-        Some((selected.row_id.clone(), SelectionBar::new("selection-bar", actions)))
+        Some((selected.row_id.clone(), SelectionBar::new("selection-bar", actions), selected.release.clone()))
     }
 
     /// A press anywhere but on the selection bar puts it away, and a release that ends a selection
@@ -801,7 +807,7 @@ impl TranscriptView {
                         return;
                     }
                     let Some(key) = crate::ui::rich_text::pressed_row(cx) else { return };
-                    let _ = released.update(cx, |view, cx| view.selection_released(key, cx));
+                    let _ = released.update(cx, |view, cx| view.selection_released(key, event.position, cx));
                 });
             },
         )
@@ -854,6 +860,7 @@ impl TranscriptView {
 /// thread they are of, and Esc, which puts the bar away.
 struct Selected {
     row_id: String,
+    release: Rc<Cell<Release>>,
     item_id: String,
     thread_id: Option<String>,
     words: String,
@@ -995,10 +1002,14 @@ impl Render for TranscriptView {
                         );
                         let row = rows::render_row(model, &ctx, window, cx);
                         let row = match &selection_bar {
-                            Some((row_id, bar)) if *row_id == model.row.id => {
-                                WithSelectionBar::new(row, bar.clone(), shown_area.clone(), placed.clone())
-                                    .into_any_element()
-                            }
+                            Some((row_id, bar, release)) if *row_id == model.row.id => WithSelectionBar::new(
+                                row,
+                                bar.clone(),
+                                release.clone(),
+                                shown_area.clone(),
+                                placed.clone(),
+                            )
+                            .into_any_element(),
                             _ => row,
                         };
                         (row, key(model))

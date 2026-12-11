@@ -1,7 +1,7 @@
-//! The selection bar over the words selected in a reply: above the selection's first line, or
-//! under its last one when the top of the transcript leaves no room above, inside the reply's
-//! column. It goes while the selection is out of sight. `placeSelectionBar` in the Mac's
-//! `TranscriptView.swift`.
+//! The selection bar over the words selected in a reply, by where the pointer let go: above the
+//! first line when the selection was drawn up or is one line, under the last one when it was drawn
+//! down, on the other side when there is no room, inside the reply's column. It goes while the
+//! selection is out of sight. `placeSelectionBar` in the Mac's `TranscriptView.swift`.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -16,14 +16,23 @@ const GAP: f32 = 6.;
 /// How far it keeps inside the shown part of the transcript.
 const MARGIN: f32 = 8.;
 
-/// Where the bar goes, `size` large, by the selection's first and last lines in the window: in
-/// the middle above the first line, or under the last one when there is no room above it in
-/// `area`, the part of the transcript in sight, or else at the top of `area`. It stays inside the
-/// reply's `column`. None while the selection is out of sight.
+/// Where the pointer let go of the selection: in the window as it was let go, then in its row
+/// once the row is laid out, so that it scrolls with the row.
+#[derive(Clone, Copy)]
+pub enum Release {
+    InWindow(Point<Pixels>),
+    InRow(Point<Pixels>),
+}
+
+/// Where the bar goes, `size` large, by the selection's first and last lines and `focus`, where
+/// the pointer let go, in the window. `area` is the part of the transcript in sight; when neither
+/// side has room the bar keeps beside the line the pointer let go on, inside it. It stays inside
+/// the reply's `column`. None while the selection is out of sight.
 pub fn place(
     size: Size<Pixels>,
     first: Bounds<Pixels>,
     last: Bounds<Pixels>,
+    focus: Point<Pixels>,
     area: Bounds<Pixels>,
     column: Bounds<Pixels>,
 ) -> Option<Point<Pixels>> {
@@ -31,26 +40,31 @@ pub fn place(
         return None;
     }
     let (gap, margin) = (px(GAP), px(MARGIN));
+    let drawn_down = last.top() > first.top() && focus.y >= last.top();
+    let line = if drawn_down { last } else { first };
     let above = first.top() - gap - size.height;
     let below = last.bottom() + gap;
-    let (line, y) = if above >= area.top() + margin {
-        (first, above)
-    } else if below + size.height <= area.bottom() - margin {
-        (last, below)
-    } else {
-        (first, area.top() + margin)
-    };
+    let on_line = if drawn_down { last.top() - gap - size.height } else { first.bottom() + gap };
+    let (highest_y, lowest_y) = (area.top() + margin, area.bottom() - margin - size.height);
+    let sides = if drawn_down { [below, above] } else { [above, below] };
+    let y = sides
+        .into_iter()
+        .find(|y| *y >= highest_y && *y <= lowest_y)
+        .unwrap_or_else(|| on_line.min(lowest_y).max(highest_y));
+    let anchor = focus.x.max(line.left()).min(line.right());
     let lowest = (area.left() + margin).max(column.left());
     let highest = (area.right() - margin).min(column.right()) - size.width;
-    let x = (line.center().x - size.width / 2.).min(highest).max(lowest);
+    let x = (anchor - size.width / 2.).min(highest).max(lowest);
     Some(point(x.round(), y.round()))
 }
 
 /// A reply's row with the selection bar over the words selected in it, drawn above the rows
-/// around it. `area` says where the transcript is in sight, and `placed` where the bar went.
+/// around it. `area` says where the transcript is in sight, `release` where the pointer let go,
+/// and `placed` where the bar went.
 pub struct WithSelectionBar {
     row: AnyElement,
     bar: SelectionBar,
+    release: Rc<Cell<Release>>,
     area: Rc<dyn Fn() -> Bounds<Pixels>>,
     placed: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
@@ -59,10 +73,11 @@ impl WithSelectionBar {
     pub fn new(
         row: AnyElement,
         bar: SelectionBar,
+        release: Rc<Cell<Release>>,
         area: Rc<dyn Fn() -> Bounds<Pixels>>,
         placed: Rc<Cell<Option<Bounds<Pixels>>>>,
     ) -> Self {
-        Self { row, bar, area, placed }
+        Self { row, bar, release, area, placed }
     }
 }
 
@@ -109,8 +124,15 @@ impl Element for WithSelectionBar {
         self.row.prepaint(window, cx);
         let lines = crate::ui::rich_text::selected_lines(cx);
         let (Some(first), Some(last)) = (lines.first(), lines.last()) else { return };
+        let focus = match self.release.get() {
+            Release::InWindow(at) => {
+                self.release.set(Release::InRow(at - bounds.origin));
+                at
+            }
+            Release::InRow(at) => bounds.origin + at,
+        };
         let size = self.bar.size(window);
-        let Some(origin) = place(size, *first, *last, (self.area)(), bounds) else { return };
+        let Some(origin) = place(size, *first, *last, focus, (self.area)(), bounds) else { return };
         self.placed.set(Some(Bounds::new(origin, size)));
         window.defer_draw(self.bar.clone().into_any_element(), origin, 0, None);
     }
@@ -140,34 +162,48 @@ mod tests {
 
     const BAR: Size<Pixels> = Size { width: px(160.), height: px(40.) };
 
-    fn placed(first: Bounds<Pixels>, last: Bounds<Pixels>) -> Option<(f32, f32)> {
+    fn placed(first: Bounds<Pixels>, last: Bounds<Pixels>, focus: (f32, f32)) -> Option<(f32, f32)> {
         let (area, column) = (rect(0., 100., 800., 600.), rect(100., 0., 600., 4000.));
-        place(BAR, first, last, area, column).map(|at| (f32::from(at.x), f32::from(at.y)))
+        let focus = point(px(focus.0), px(focus.1));
+        place(BAR, first, last, focus, area, column).map(|at| (f32::from(at.x), f32::from(at.y)))
     }
 
     #[test]
-    fn the_bar_stands_in_the_middle_above_the_first_line() {
-        assert_eq!(placed(rect(300., 400., 200., 20.), rect(100., 440., 50., 20.)), Some((320., 354.)));
+    fn drawn_up_it_stands_above_the_first_line_by_the_pointer() {
+        assert_eq!(placed(rect(300., 400., 400., 20.), rect(100., 440., 50., 20.), (300., 410.)), Some((220., 354.)));
     }
 
     #[test]
-    fn without_room_above_it_stands_under_the_last_line_in_its_middle() {
-        assert_eq!(placed(rect(300., 120., 200., 20.), rect(100., 160., 100., 20.)), Some((100., 186.)));
+    fn drawn_down_it_stands_under_the_last_line_by_the_pointer() {
+        assert_eq!(placed(rect(300., 400., 400., 20.), rect(100., 440., 300., 20.), (420., 450.)), Some((320., 466.)));
     }
 
     #[test]
-    fn without_room_above_or_below_it_keeps_to_the_top() {
-        assert_eq!(placed(rect(300., 120., 200., 20.), rect(100., 680., 100., 20.)), Some((320., 108.)));
+    fn on_one_line_it_stands_above_it_by_the_pointer() {
+        assert_eq!(placed(rect(300., 400., 200., 20.), rect(300., 400., 200., 20.), (380., 410.)), Some((300., 354.)));
+    }
+
+    #[test]
+    fn without_room_on_its_side_it_stands_on_the_other() {
+        assert_eq!(placed(rect(300., 400., 400., 20.), rect(100., 660., 300., 20.), (400., 670.)), Some((320., 354.)));
+        assert_eq!(placed(rect(300., 120., 400., 20.), rect(100., 160., 300., 20.), (300., 130.)), Some((220., 186.)));
+    }
+
+    #[test]
+    fn without_room_on_either_side_it_keeps_beside_the_line_let_go_on() {
+        assert_eq!(placed(rect(300., 120., 400., 20.), rect(100., 660., 300., 20.), (400., 670.)), Some((320., 614.)));
+        assert_eq!(placed(rect(300., 120., 400., 20.), rect(100., 660., 300., 20.), (300., 130.)), Some((220., 146.)));
     }
 
     #[test]
     fn it_keeps_inside_the_column() {
-        assert_eq!(placed(rect(640., 400., 60., 20.), rect(640., 400., 60., 20.)), Some((540., 354.)));
+        assert_eq!(placed(rect(300., 400., 400., 20.), rect(100., 440., 50., 20.), (690., 410.)), Some((540., 354.)));
+        assert_eq!(placed(rect(100., 400., 400., 20.), rect(100., 440., 50., 20.), (90., 410.)), Some((100., 354.)));
     }
 
     #[test]
     fn it_goes_while_the_selection_is_out_of_sight() {
-        assert_eq!(placed(rect(300., 20., 200., 20.), rect(300., 60., 200., 20.)), None);
-        assert_eq!(placed(rect(300., 720., 200., 20.), rect(300., 760., 200., 20.)), None);
+        assert_eq!(placed(rect(300., 20., 200., 20.), rect(300., 60., 200., 20.), (300., 70.)), None);
+        assert_eq!(placed(rect(300., 720., 200., 20.), rect(300., 760., 200., 20.), (300., 770.)), None);
     }
 }

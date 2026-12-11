@@ -1222,8 +1222,9 @@ final class TranscriptView: FlippedView, RowOwner {
     private static let selectionBarGap: CGFloat = 6
     private static let selectionBarMargin: CGFloat = 8
 
-    /// Puts the selection bar in the middle above the selection's first line, or under its last
-    /// one when the top bar leaves no room above, inside the reply's column. It goes while the
+    /// Puts the selection bar by where the pointer let go: above the first line when the
+    /// selection was drawn up or is one line, under the last one when it was drawn down, on the
+    /// other side when there is no room, and inside the reply's column. It goes while the
     /// selection is out of sight.
     private func placeSelectionBar() {
         guard let id = selectedRowID else { return }
@@ -1231,28 +1232,28 @@ final class TranscriptView: FlippedView, RowOwner {
         let size = selectionBar.frame.size
         let first = convert(selection.first, from: view)
         let last = convert(selection.last, from: view)
+        let focus = selection.focus.map { convert($0, from: view) }
         let top = topInset + findCover
         let bottom = bounds.height - bottomInset
         guard last.maxY > top, first.minY < bottom else {
             selectionBar.isHidden = true
             return
         }
+        let gap = Self.selectionBarGap
         let margin = Self.selectionBarMargin
-        let above = first.minY - Self.selectionBarGap - size.height
-        let below = last.maxY + Self.selectionBarGap
-        let line: CGRect
-        let y: CGFloat
-        if above >= top + margin {
-            (line, y) = (first, above)
-        } else if below + size.height <= bottom - margin {
-            (line, y) = (last, below)
-        } else {
-            (line, y) = (first, top + margin)
-        }
+        let drawnDown = last.minY > first.minY && (focus.map { $0.y >= last.minY } ?? false)
+        let line = drawnDown ? last : first
+        let above = first.minY - gap - size.height
+        let below = last.maxY + gap
+        let onLine = drawnDown ? last.minY - gap - size.height : first.maxY + gap
+        let fits = { (y: CGFloat) in y >= top + margin && y + size.height <= bottom - margin }
+        let y = (drawnDown ? [below, above] : [above, below]).first(where: fits)
+            ?? max(top + margin, min(onLine, bottom - margin - size.height))
+        let anchor = focus.map { max(line.minX, min($0.x, line.maxX)) } ?? line.midX
         let text = convert(view.shownFrame, from: view).insetBy(dx: RowTextView.overhang, dy: 0)
         let lowest = max(margin, text.minX)
         let highest = min(bounds.width - margin, text.maxX) - size.width
-        let x = max(lowest, min(line.midX - size.width / 2, highest))
+        let x = max(lowest, min(anchor - size.width / 2, highest))
         selectionBar.frame.origin = CGPoint(x: x.rounded(), y: y.rounded())
         selectionBar.isHidden = false
     }

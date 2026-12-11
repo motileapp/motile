@@ -84,6 +84,8 @@ struct TextSelection {
     let words: String
     let first: CGRect
     let last: CGRect
+    /// Where the pointer let go of it.
+    let focus: CGPoint?
 }
 
 class RowView: FlippedView {
@@ -696,7 +698,8 @@ final class ProseRowView: RowView {
         let range = text.selectedRange()
         let lines = text.lineRects(of: range).map { convert($0, from: text) }
         guard let first = lines.first, let last = lines.last else { return nil }
-        return TextSelection(words: TextSystem.withLineBreaks((text.string as NSString).substring(with: range)), first: first, last: last)
+        let words = TextSystem.withLineBreaks((text.string as NSString).substring(with: range))
+        return TextSelection(words: words, first: first, last: last, focus: text.releasePoint.map { convert($0, from: text) })
     }
     #endif
 

@@ -615,6 +615,8 @@ final class RowTextView: PointerTextView {
     /// The pointer let go of a selection here, and the selection went.
     var onSelected: (() -> Void)?
     var onDeselected: (() -> Void)?
+    /// Where the pointer let go of the last selection made here, in the view.
+    private(set) var releasePoint: CGPoint?
     /// In a program, its text is selected with the rest of the program's: its clicks go on to the program's row.
     var inProgram = false
     private var shownSelection: NSRange?
@@ -714,6 +716,8 @@ final class RowTextView: PointerTextView {
         // The text view follows the pointer inside `mouseDown` until it is let go.
         super.mouseDown(with: event)
         guard selectedRange().length > 0 else { return }
+        let release = NSApp.currentEvent.flatMap { $0.type == .leftMouseUp && $0.window === window ? $0.locationInWindow : nil }
+        releasePoint = (release ?? window?.mouseLocationOutsideOfEventStream).map { convert($0, from: nil) }
         onSelected?()
     }
 
