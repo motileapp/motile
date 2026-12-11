@@ -42,6 +42,14 @@ pub const STRIP_RADIUS: f32 = Radius::LG;
 const INSET: f32 = 3.;
 /// A regular control and the room around it.
 pub const HEIGHT: f32 = ControlSize::Regular.height() + INSET * 2.;
+/// The lines of an interruption strip's words, the first of which sits in the middle of its buttons.
+const INTERRUPTION_LINE: f32 = 16.;
+const INTERRUPTION_ICON_GAP: f32 = 7.;
+/// Between an interruption's title and what happens next, side by side and one under the other.
+const DETAIL_GAP: f32 = 10.;
+const STACKED_DETAIL_GAP: f32 = 4.;
+/// The room before a strip's words.
+const WORDS_START: f32 = 14.;
 /// What is drawn between two controls side by side. Each takes its half to click.
 pub const GAP: f32 = 8.;
 /// How far the top strip's open edge goes under the composer, which is drawn after it and
@@ -224,8 +232,15 @@ fn agents_button(store: &Entity<Store>, children: &Children, room: f32, window: 
 
 /// Why the agent stopped before it finished: the usage limit, with when the thread goes on by
 /// itself and the account's resets to go on now, or a restart of the server. The agent is
-/// continued from here.
-pub fn interruption_strip(store: &Entity<Store>, interruption: Interruption, cx: &App) -> Div {
+/// continued from here. Where its words don't fit on one line beside its buttons, the buttons go
+/// under them.
+pub fn interruption_strip(
+    store: &Entity<Store>,
+    interruption: Interruption,
+    width: f32,
+    window: &mut Window,
+    cx: &App,
+) -> Div {
     let c = colors(cx);
     let at = now();
     let title = interruption_title(interruption);
@@ -265,26 +280,61 @@ pub fn interruption_strip(store: &Entity<Store>, interruption: Interruption, cx:
         let menu = crate::usage::limits::reset_menu(0, &resets, store, Variant::Ghost, Some(thread_id), |_| {}, cx);
         menu.button(|button| button.surface(Surface::Composer)).margin(ghost_margin()).up()
     });
-    let help = format!("{title}. {detail}.");
-    strip(true, Some(HEIGHT), cx)
+    let title_width = text_width(title, TextSize::Xs, FontWeight::MEDIUM, window);
+    let detail_width = text_width(&detail, TextSize::Xs, FontWeight::NORMAL, window);
+    let lead = WORDS_START + IconSize::Sm.side() + INTERRUPTION_ICON_GAP;
+    let controls_width = action.as_ref().map_or(0., |action| action.natural_width(window, cx))
+        + reset.as_ref().map_or(0., |reset| reset.natural_width(window, cx));
+    let room = width - strip_sides() - SPACER - controls_width;
+    // The title and what happens next side by side; where they don't fit, one under the other; where
+    // even the title doesn't fit beside the buttons, the buttons under them.
+    let side_by_side = lead + title_width + DETAIL_GAP + detail_width <= room;
+    let buttons_beside = lead + title_width <= room;
+    let inset = (HEIGHT - INTERRUPTION_LINE) / 2.;
+    let title = div()
+        .flex_shrink_0()
+        .whitespace_nowrap()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(c.warning)
+        .child(title.to_string());
+    let detail = div().min_w_0().text_color(c.muted_foreground).child(detail);
+    let words = div()
+        .min_w_0()
+        .flex()
+        .items_start()
+        .gap(px(INTERRUPTION_ICON_GAP))
+        .ml(px(WORDS_START))
+        .pt(px(inset))
+        .text_size(TextSize::Xs)
+        .line_height(px(INTERRUPTION_LINE))
         .child(
             div()
-                .ml(px(14.))
-                .mr(px(7.))
+                .h(px(INTERRUPTION_LINE))
+                .flex()
+                .items_center()
                 .flex_shrink_0()
                 .child(icons::symbol(symbol, IconSize::Sm).text_color(c.warning)),
         )
         .child(
             div()
-                .id("interruption")
                 .min_w_0()
-                .text_size(TextSize::Xs)
-                .tooltip(crate::ui::tooltip(help))
-                .child(NarrowFallback::new(title, detail)),
-        )
-        .child(div().flex_1().min_w(px(8.)))
-        .children(action)
-        .children(reset)
+                .flex()
+                .when(side_by_side, |words| words.gap(px(DETAIL_GAP)).whitespace_nowrap())
+                .when(!side_by_side, |words| words.flex_col().gap(px(STACKED_DETAIL_GAP)))
+                .child(title)
+                .child(detail),
+        );
+    if buttons_beside {
+        return strip(true, None, cx)
+            .child(words.flex_1().mr(px(SPACER)).pb(px(inset)))
+            .children(action)
+            .children(reset);
+    }
+    strip(true, None, cx)
+        .flex_col()
+        .items_start()
+        .child(words.w_full().pr(px(WORDS_START)))
+        .child(div().w_full().flex().justify_end().children(action).children(reset))
 }
 
 /// A system dialog open on the thread's server's screen, until it closes or the user says it isn't
@@ -402,66 +452,6 @@ fn limit_resets(store: &Entity<Store>, interruption: Interruption, cx: &App) -> 
     let thread = store.selected_thread()?;
     let resets = store.thread_resets(&thread.server_id, thread.thread.agent, &thread.thread.agent_account)?;
     resets.options.iter().any(|option| option.usable || option.at_limit).then(|| (thread.thread.id.clone(), resets))
-}
-
-/// The interruption's title and detail where both fit; only the detail, in the warning colour
-/// and cut in its middle, where they don't.
-#[derive(IntoElement)]
-struct NarrowFallback {
-    title: SharedString,
-    detail: SharedString,
-}
-
-impl NarrowFallback {
-    fn new(title: &str, detail: String) -> Self {
-        Self { title: title.to_string().into(), detail: detail.into() }
-    }
-}
-
-impl RenderOnce for NarrowFallback {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = colors(cx);
-        let width = window.use_state(cx, |_, _| std::rc::Rc::new(std::cell::Cell::new(f32::MAX)));
-        let room = width.read(cx).clone();
-        let measure =
-            |text: &str, weight: FontWeight, window: &mut Window| text_width(text, TextSize::Xs, weight, window);
-        let full =
-            measure(&self.title, FontWeight::MEDIUM, window) + 8. + measure(&self.detail, FontWeight::NORMAL, window);
-        let fits = full <= room.get();
-        let kept = room.clone();
-        div()
-            .relative()
-            .w_full()
-            .min_w_0()
-            .child(
-                canvas(
-                    move |bounds, window, _| {
-                        let width = f32::from(bounds.size.width);
-                        if (kept.get() - width).abs() > 0.5 {
-                            kept.set(width);
-                            window.refresh();
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
-            .when(fits, |text| {
-                text.flex()
-                    .gap(px(8.))
-                    .whitespace_nowrap()
-                    .child(div().font_weight(FontWeight::MEDIUM).text_color(c.warning).child(self.title))
-                    .child(div().text_color(c.muted_foreground).child(self.detail.clone()))
-            })
-            .when(!fits, |text| {
-                text.text_color(c.warning)
-                    .whitespace_nowrap()
-                    .overflow_hidden()
-                    .text_ellipsis_middle()
-                    .child(self.detail)
-            })
-    }
 }
 
 /// What a waiting strip is about, and which of several it is.

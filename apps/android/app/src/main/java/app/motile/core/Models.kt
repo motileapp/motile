@@ -1356,7 +1356,7 @@ sealed interface Interruption {
 
     /** When the thread goes on, or what it waits for to be continued. */
     fun detail(now: Double = Time.now()): String = when (this) {
-        Restart -> "Your server restarted before the agent finished"
+        Restart -> "Server restarted before agent finished"
         is Limit -> when {
             resetsAt == null -> "Reset time unknown"
             resetsAt > now -> if (continues) "Continues at ${Time.stamp(resetsAt)}" else "Resets at ${Time.stamp(resetsAt)}"

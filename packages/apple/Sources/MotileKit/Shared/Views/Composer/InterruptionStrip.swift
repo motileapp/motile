@@ -7,40 +7,81 @@ struct InterruptionStrip: View {
     @Environment(AppStore.self) private var store
     let interruption: Interruption
 
+    private static let font = PlatformFont.ui(.xs)
+    private static let lineHeight = scaled(16)
+    /// Above and below the words, so that a single line sits in the middle of the strip's buttons.
+    private static let wordsInset = (ComposerStrip.height - lineHeight) / 2
+    /// Between the title and what happens next, side by side and one under the other.
+    private static let sideGap: CGFloat = 10
+    private static let stackedGap: CGFloat = 4
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = context.date.timeIntervalSince1970
-            HStack(spacing: 0) {
-                Image(interruption.symbol, size: .sm)
-                    .foregroundStyle(Color.themeWarning)
-                    .padding(.leading, 14)
-                    .padding(.trailing, 7)
-                // A narrow composer keeps what happens next and leaves out the title.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        Text(interruption.title)
-                            .font(.ui(.xs, weight: .medium))
-                            .foregroundStyle(Color.themeWarning)
-                        Text(interruption.detail(now: now))
-                            .foregroundStyle(Color.themeMutedForeground)
-                    }
-                    Text(interruption.detail(now: now))
-                        .foregroundStyle(Color.themeWarning)
-                        .truncationMode(.middle)
+            // The title and what happens next side by side; where they don't fit, one under the other;
+            // where even the title doesn't fit beside the buttons, the buttons under them.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    words(now: now, stacked: false)
+                        .fixedSize()
+                        .padding(.leading, 14)
+                        .padding(.vertical, Self.wordsInset)
+                    Spacer(minLength: 8)
+                    controls(now: now)
                 }
-                .font(.ui(.xs))
-                .lineLimit(1)
-                .tooltip("\(interruption.title). \(interruption.detail(now: now)).")
-                Spacer(minLength: 8)
-                let thread = store.selectedThread
-                let resets = thread.flatMap(limitResets)
-                action(now: now, last: resets == nil)
-                if let thread, let resets {
-                    ResetMenu(resets: resets, variant: .ghost, margin: ComposerStrip.ghostMargin, thread: thread, up: true)
+                HStack(spacing: 0) {
+                    words(now: now, stacked: true)
+                        .padding(.leading, 14)
+                        .padding(.vertical, Self.wordsInset)
+                    Spacer(minLength: 8)
+                    controls(now: now)
+                }
+                VStack(alignment: .trailing, spacing: 0) {
+                    words(now: now, stacked: true)
+                        .padding(.horizontal, 14)
+                        .padding(.top, Self.wordsInset)
+                    HStack(spacing: 0) {
+                        controls(now: now)
+                    }
                 }
             }
         }
-        .modifier(ComposerStrip(edge: .top))
+        .modifier(ComposerStrip(edge: .top, height: nil))
+    }
+
+    /// The icon on the title's line, then what happens next beside the title or under it. Under it,
+    /// it wraps in whatever room the title leaves, so that only the title has to fit.
+    private func words(now: Double, stacked: Bool) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Image(interruption.symbol, size: .sm)
+                .foregroundStyle(Color.themeWarning)
+                .frame(height: Self.lineHeight)
+            let title = Text(interruption.title).fontWeight(.medium).foregroundStyle(Color.themeWarning)
+            let detail = Text(interruption.detail(now: now)).foregroundStyle(Color.themeMutedForeground)
+            if stacked {
+                VStack(alignment: .leading, spacing: Self.stackedGap) {
+                    title.lines(Self.lineHeight, font: Self.font)
+                        .fixedSize()
+                    detail.lines(Self.lineHeight, font: Self.font)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                HStack(spacing: Self.sideGap) {
+                    title.lines(Self.lineHeight, font: Self.font)
+                    detail.lines(Self.lineHeight, font: Self.font)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func controls(now: Double) -> some View {
+        let thread = store.selectedThread
+        let resets = thread.flatMap(limitResets)
+        action(now: now, last: resets == nil)
+        if let thread, let resets {
+            ResetMenu(resets: resets, variant: .ghost, margin: ComposerStrip.ghostMargin, thread: thread, up: true)
+        }
     }
 
     @ViewBuilder private func action(now: Double, last: Bool) -> some View {
