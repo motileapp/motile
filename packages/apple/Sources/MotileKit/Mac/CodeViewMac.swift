@@ -9,6 +9,8 @@ struct CodeViewRepresentable: NSViewRepresentable {
     var reveal: (path: String, count: Int)?
     var lines: CodeLines?
     var marks = CodeMarks()
+    let find: CodeFind
+    let findRequest: CodeFindRequest
     var onToggle: (String) -> Void = { _ in }
     var onOpenFile: (String) -> Void = { _ in }
     var onViewed: (String) -> Void = { _ in }
@@ -30,6 +32,7 @@ struct CodeViewRepresentable: NSViewRepresentable {
         view.show(document, collapsed: collapsed)
         if let reveal { view.reveal(reveal.path, count: reveal.count) }
         if let lines { view.reveal(lines) }
+        view.find(find, findRequest)
     }
 }
 
@@ -46,6 +49,7 @@ final class CodeView: NSView {
     private let scrollView = NSScrollView()
     private let canvas = CodeCanvas()
     private let pinned = PinnedHeading()
+    fileprivate lazy var finder = CodeFinder(sheet: canvas.sheet)
     private var revealed = 0
     private var wanted: String?
     private var linesRevealed = 0
@@ -74,6 +78,14 @@ final class CodeView: NSView {
         NotificationCenter.default.addObserver(self, selector: #selector(coloured(_:)), name: .codeColoured, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(pictured(_:)), name: .codeMedia, object: nil)
         sheet.wantsMedia = { [weak self] file in self?.onMedia(file) }
+        finder.visible = { [weak self] in self?.scrollView.contentView.bounds ?? .zero }
+        finder.scroll = { [weak self] point in self?.scroll(to: point) }
+        finder.redraw = { [weak self] in self?.canvas.needsDisplay = true }
+        finder.openFile = { [weak self] path in self?.onToggle(path) }
+        finder.takeKeys = { [weak self] in
+            guard let self else { return }
+            window?.makeFirstResponder(canvas)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -110,6 +122,13 @@ final class CodeView: NSView {
         let x = same ? scrollView.contentView.bounds.minX : 0
         scroll(to: NSPoint(x: x, y: y))
         bringWantedIntoView()
+        finder.laidOut()
+    }
+
+    func find(_ find: CodeFind, _ request: CodeFindRequest) {
+        finder.find = find
+        find.selectedText = { [weak self] in self?.sheet.selectedText }
+        finder.update(request)
     }
 
     /// Brings the file's heading to the top, now or once the document that has it is shown.
@@ -305,7 +324,8 @@ private final class CodeCanvas: NSView, NSMenuItemValidation, CursorOwner {
     }
 
     func cursor(at point: CGPoint) -> NSCursor {
-        sheet.hovered != nil ? .pointingHand : .arrow
+        if sheet.hovered != nil { return .pointingHand }
+        return sheet.selectsText(at: point, x: point.x - visibleRect.minX) ? .iBeam : .arrow
     }
 
     override func mouseExited(with event: NSEvent) {
@@ -334,15 +354,36 @@ private final class CodeCanvas: NSView, NSMenuItemValidation, CursorOwner {
             return
         }
         guard let start = sheet.place(at: point) else { return }
-        sheet.selection = event.clickCount == 2 ? sheet.word(at: start) : nil
+        // A press on the numbers selects whole lines, as a third click does.
+        let reach: CodeSheet.Reach =
+            event.clickCount >= 3 || sheet.inGutter(point.x - visibleRect.minX) ? .line : event.clickCount == 2 ? .word : .letter
+        let shifted = event.modifierFlags.contains(.shift) ? sheet.extending(to: start) : nil
+        let anchor = shifted ?? sheet.span(at: start, by: reach)
+        sheet.selection = sheet.selected(from: anchor, to: start, by: reach)
         needsDisplay = true
-        guard event.clickCount == 1 else { return }
         while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]), next.type == .leftMouseDragged {
             autoscroll(with: next)
             guard let end = sheet.place(at: convert(next.locationInWindow, from: nil), within: start.file) else { continue }
-            sheet.selection = (min(start, end), max(start, end))
+            sheet.selection = sheet.selected(from: anchor, to: end, by: reach)
             needsDisplay = true
         }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        window?.makeFirstResponder(self)
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Copy", action: #selector(copy(_:)), keyEquivalent: "")
+        menu.addItem(withTitle: "Select All", action: #selector(selectAll(_:)), keyEquivalent: "")
+        return menu
+    }
+
+    /// The file Select All selects: the one with the selection, else the one under the pointer or
+    /// at the top of the view.
+    private var fileToSelect: Int? {
+        if let selection = sheet.selection { return selection.from.file }
+        let pointer = window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) }
+        let y = pointer.flatMap { visibleRect.contains($0) ? $0.y : nil } ?? visibleRect.minY
+        return sheet.block(at: y)?.file
     }
 
     @objc func copy(_ sender: Any?) {
@@ -351,18 +392,40 @@ private final class CodeCanvas: NSView, NSMenuItemValidation, CursorOwner {
     }
 
     override func selectAll(_ sender: Any?) {
-        sheet.selectAll()
+        guard let file = fileToSelect else { return }
+        sheet.selectAll(file: file)
         needsDisplay = true
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action == #selector(copy(_:)) ? sheet.selectedText != nil : true
+        switch item.action {
+        case #selector(copy(_:)): sheet.selectedText != nil
+        case #selector(selectAll(_:)): fileToSelect.map { sheet.blocks[$0].rows > 0 } ?? false
+        default: true
+        }
     }
 
+    override func becomeFirstResponder() -> Bool {
+        owner?.finder.find?.codeFocused = true
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        owner?.finder.find?.codeFocused = false
+        return true
+    }
+
+    /// Esc drops the selection, else closes the find bar.
     override func keyDown(with event: NSEvent) {
-        guard event.keyCode == 53, sheet.selection != nil else { return super.keyDown(with: event) }
-        sheet.selection = nil
-        needsDisplay = true
+        guard event.keyCode == 53 else { return super.keyDown(with: event) }
+        if sheet.selection != nil {
+            sheet.selection = nil
+            needsDisplay = true
+        } else if let find = owner?.finder.find, find.shown {
+            find.close()
+        } else {
+            super.keyDown(with: event)
+        }
     }
 }
 #endif

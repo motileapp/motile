@@ -9,6 +9,8 @@ struct CodeViewRepresentable: UIViewRepresentable {
     var reveal: (path: String, count: Int)?
     var lines: CodeLines?
     var marks = CodeMarks()
+    let find: CodeFind
+    let findRequest: CodeFindRequest
     var onToggle: (String) -> Void = { _ in }
     var onOpenFile: (String) -> Void = { _ in }
     var onViewed: (String) -> Void = { _ in }
@@ -29,6 +31,7 @@ struct CodeViewRepresentable: UIViewRepresentable {
         view.show(document, collapsed: collapsed)
         if let reveal { view.reveal(reveal.path, count: reveal.count) }
         if let lines { view.reveal(lines) }
+        view.find(find, findRequest)
     }
 }
 
@@ -56,6 +59,8 @@ final class CodeView: UIView, UIScrollViewDelegate, UIEditMenuInteractionDelegat
     private var held: CodeSheet.Place?
     private lazy var editMenu = UIEditMenuInteraction(delegate: self)
     private let touch = UILongPressGestureRecognizer()
+    private lazy var finder = CodeFinder(sheet: sheet)
+    var shownFind: CodeFind? { finder.find }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -82,6 +87,16 @@ final class CodeView: UIView, UIScrollViewDelegate, UIEditMenuInteractionDelegat
         NotificationCenter.default.addObserver(self, selector: #selector(coloured(_:)), name: .codeColoured, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(pictured(_:)), name: .codeMedia, object: nil)
         sheet.wantsMedia = { [weak self] file in self?.onMedia(file) }
+        finder.visible = { [weak self] in
+            guard let self else { return .zero }
+            let aboveKeyboard = min(bounds.height, max(0, keyboardLayoutGuide.layoutFrame.minY))
+            return CGRect(origin: scrollView.contentOffset, size: CGSize(width: bounds.width, height: aboveKeyboard))
+        }
+        keyboardLayoutGuide.usesBottomSafeArea = false
+        finder.scroll = { [weak self] point in self?.scroll(to: point) }
+        finder.redraw = { [weak self] in self?.canvas.setNeedsDisplay() }
+        finder.openFile = { [weak self] path in self?.onToggle(path) }
+        finder.takeKeys = { [weak self] in _ = self?.becomeFirstResponder() }
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: Self, _: UITraitCollection) in
             view.sheet.forgetLines()
             view.canvas.setNeedsDisplay()
@@ -129,6 +144,28 @@ final class CodeView: UIView, UIScrollViewDelegate, UIEditMenuInteractionDelegat
         scroll(to: CGPoint(x: same ? scrollView.contentOffset.x : 0, y: y))
         bringWantedIntoView()
         canvas.setNeedsDisplay()
+        finder.laidOut()
+    }
+
+    func find(_ find: CodeFind, _ request: CodeFindRequest) {
+        finder.find = find
+        find.selectedText = { [weak self] in self?.sheet.selectedText }
+        finder.update(request)
+    }
+
+    /// The code takes the keys once it is touched, so that ⌘F on a keyboard finds in it.
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        guard super.becomeFirstResponder() else { return false }
+        finder.find?.codeFocused = true
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        finder.find?.codeFocused = false
+        return true
     }
 
     /// Brings the file's heading to the top, now or once the document that has it is shown.
@@ -207,6 +244,7 @@ final class CodeView: UIView, UIScrollViewDelegate, UIEditMenuInteractionDelegat
 
     @objc private func tapped(_ recognizer: UITapGestureRecognizer) {
         Platform.endEditing()
+        _ = becomeFirstResponder()
         let point = recognizer.location(in: scrollView)
         let left = scrollView.contentOffset.x
         if let pinned = pinnedHeading, pinned.frame.contains(point) {
@@ -282,6 +320,7 @@ final class CodeView: UIView, UIScrollViewDelegate, UIEditMenuInteractionDelegat
         switch recognizer.state {
         case .began:
             guard let block = sheet.block(at: point.y), point.y >= block.linesTop, let place = sheet.place(at: point) else { return }
+            _ = becomeFirstResponder()
             held = place
             sheet.selection = sheet.lines(place.line, through: place.line, of: place.file)
             UISelectionFeedbackGenerator().selectionChanged()

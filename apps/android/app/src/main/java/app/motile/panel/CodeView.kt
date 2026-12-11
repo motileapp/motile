@@ -1,16 +1,20 @@
 package app.motile.panel
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -42,11 +47,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -57,6 +71,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -68,7 +84,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
+import app.motile.DemoHooks
+import app.motile.LocalStore
+import app.motile.core.FoundSpan
+import app.motile.layout.keyboard
 import app.motile.platform.Platform
+import app.motile.thread.FindBar
+import app.motile.thread.FindCard
+import app.motile.transcript.drawFound
+import app.motile.transcript.withCurrent
 import app.motile.platform.Symbol
 import app.motile.platform.scaled
 import app.motile.theme.TextSize
@@ -92,7 +116,9 @@ import app.motile.ui.MenuPopup
 import app.motile.transcript.Typesetter
 import app.motile.ui.Text
 import app.motile.ui.rememberMenuState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -172,6 +198,9 @@ private data class CodeSelection(val file: Int, val from: Int, val to: Int) {
  * number calls `onComment` with the line, whose `CodeFile.commentable` says how GitHub counts it.
  *
  * `lines` of the first file are selected and scrolled to, a few lines below the top, and then `onLinesShown` is told.
+ *
+ * `find`'s card shows above the code while it is open. What it finds is lit, and the current match
+ * is brought into view, its file opened when it is closed.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -189,6 +218,7 @@ fun CodeView(
     onComment: (CodePlace) -> Unit = {},
     onMedia: (CodeFile) -> Unit = {},
     onOpenMedia: (CodeFile) -> Unit = {},
+    find: CodeFind? = null,
 ) {
     val palette = LocalPalette.current
     val density = LocalDensity.current
@@ -211,6 +241,8 @@ fun CodeView(
     val menu = rememberMenuState()
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val codeFocus = remember { FocusRequester() }
+    val takeKeys = { runCatching { codeFocus.requestFocus() } }
 
     LaunchedEffect(reveal) {
         val reveal = reveal ?: return@LaunchedEffect
@@ -240,116 +272,288 @@ fun CodeView(
         onLinesShown(lines)
     }
 
-    BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
-        val columns = min(document.files.maxOfOrNull { it.columns } ?: 0, CodeSheet.MOST_COLUMNS)
-        val contentWidth = with(density) { (gutter + CodeSheet.textInset + 24.dp).toPx() } + columns * advance
-        val most by rememberUpdatedState(max(0f, contentWidth - constraints.maxWidth))
-        val sideways = rememberScrollableState { delta ->
-            val before = x
-            x = (x - delta).coerceIn(0f, most)
-            before - x
+    if (find != null) FindKeys(find)
+    Column(modifier.fillMaxSize()) {
+        if (find != null && find.shown) {
+            FindCard(
+                if (document.headed) "Search in changes" else "Search in file", find.query, { find.query = it },
+                label = find.label, count = find.count, focusRequests = find.focusRequests,
+                step = { find.step(back = it) }, close = { find.close() },
+                modifier = Modifier.padding(FindBar.gap), onFocus = { find.fieldFocused = it },
+            )
         }
-        val shownX = { x.coerceIn(0f, most) }
-        val gutterPx = with(density) { gutter.toPx() }
+        val placed = remember { arrayOfNulls<LayoutCoordinates>(1) }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds().onGloballyPositioned { placed[0] = it }) {
+            val columns = min(document.files.maxOfOrNull { it.columns } ?: 0, CodeSheet.MOST_COLUMNS)
+            val contentWidth = with(density) { (gutter + CodeSheet.textInset + 24.dp).toPx() } + columns * advance
+            val most by rememberUpdatedState(max(0f, contentWidth - constraints.maxWidth))
+            val sideways = rememberScrollableState { delta ->
+                val before = x
+                x = (x - delta).coerceIn(0f, most)
+                before - x
+            }
+            val shownX = { x.coerceIn(0f, most) }
+            val gutterPx = with(density) { gutter.toPx() }
 
-        fun placeAt(point: Offset): CodePlace? {
-            val items = listState.layoutInfo.visibleItemsInfo.filter { point.y >= it.offset && point.y < it.offset + it.size }
-            if (items.any { layout.isHeading(it.index) }) return null
-            return items.firstNotNullOfOrNull { layout.line(it.index) }
-        }
+            if (find != null) {
+                FindingInCode(
+                    find, document, layout, collapsed, listState, measurer, codeStyle, onToggle, constraints.maxWidth.toFloat(), gutterPx,
+                    placed = { placed[0] }, x = { x },
+                ) {
+                    x = it.coerceIn(0f, most)
+                }
+                var closes by remember(find) { mutableIntStateOf(find.closes) }
+                LaunchedEffect(find, find.closes) {
+                    if (find.closes == closes) return@LaunchedEffect
+                    closes = find.closes
+                    takeKeys()
+                }
+            }
 
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(
-                top = if (document.headed) 0.dp else CodeSheet.topRoom,
-                bottom = (if (document.headed) CodeSheet.fileGap else 0.dp) + panelEndRoom,
-            ),
-            modifier = Modifier
-                .fillMaxSize()
-                .scrollable(sideways, Orientation.Horizontal)
-                .pointerInput(layout) {
-                    var anchor: CodePlace? = null
-                    var last = Offset.Zero
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { point ->
-                            val place = placeAt(point) ?: return@detectDragGesturesAfterLongPress
-                            anchor = place
-                            last = point
-                            selection = CodeSelection(place.file, place.line, place.line)
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        },
-                        onDrag = { change, _ ->
-                            val start = anchor ?: return@detectDragGesturesAfterLongPress
-                            last = change.position
-                            val place = placeAt(change.position) ?: return@detectDragGesturesAfterLongPress
-                            if (place.file != start.file) return@detectDragGesturesAfterLongPress
-                            val next = CodeSelection(start.file, min(start.line, place.line), max(start.line, place.line))
-                            if (next != selection) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            selection = next
-                        },
-                        onDragEnd = {
-                            if (anchor != null) menu.open(last.round())
-                            anchor = null
-                        },
-                        onDragCancel = { anchor = null },
-                    )
-                },
-        ) {
-            document.files.forEachIndexed { index, file ->
-                val closed = document.headed && file.path in collapsed
-                if (document.headed) {
-                    if (index > 0) item(key = "gap:${file.path}", contentType = "gap") { FileGap() }
-                    stickyHeader(key = "heading:${file.path}", contentType = "heading") {
-                        CodeHeading(
-                            file, closed, marks,
-                            onToggle = {
-                                // A file that is closed from under its pinned heading leaves the view at its heading.
-                                val heading = layout.headings[index]
-                                if (!closed && listState.firstVisibleItemIndex > heading) scope.launch { listState.scrollToItem(heading) }
-                                onToggle(file.path)
+            fun placeAt(point: Offset): CodePlace? {
+                val items = listState.layoutInfo.visibleItemsInfo.filter { point.y >= it.offset && point.y < it.offset + it.size }
+                if (items.any { layout.isHeading(it.index) }) return null
+                return items.firstNotNullOfOrNull { layout.line(it.index) }
+            }
+
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(
+                    top = if (document.headed) 0.dp else CodeSheet.topRoom,
+                    bottom = (if (document.headed) CodeSheet.fileGap else 0.dp) + panelEndRoom,
+                ),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusRequester(codeFocus)
+                    .onFocusChanged { find?.codeFocused = it.isFocused }
+                    .focusable()
+                    .scrollable(sideways, Orientation.Horizontal)
+                    .pointerInput(layout) {
+                        var anchor: CodePlace? = null
+                        var last = Offset.Zero
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { point ->
+                                val place = placeAt(point) ?: return@detectDragGesturesAfterLongPress
+                                takeKeys()
+                                anchor = place
+                                last = point
+                                selection = CodeSelection(place.file, place.line, place.line)
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             },
-                            onOpen = { onOpenFile(file.path) },
-                            onViewed = { onViewed(file.path) },
+                            onDrag = { change, _ ->
+                                val start = anchor ?: return@detectDragGesturesAfterLongPress
+                                last = change.position
+                                val place = placeAt(change.position) ?: return@detectDragGesturesAfterLongPress
+                                if (place.file != start.file) return@detectDragGesturesAfterLongPress
+                                val next = CodeSelection(start.file, min(start.line, place.line), max(start.line, place.line))
+                                if (next != selection) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                selection = next
+                            },
+                            onDragEnd = {
+                                if (anchor != null) menu.open(last.round())
+                                anchor = null
+                            },
+                            onDragCancel = { anchor = null },
+                        )
+                    },
+            ) {
+                val found = find?.let { matchesByLine(it.matches) }
+                val currentMatch = find?.currentMatch
+                document.files.forEachIndexed { index, file ->
+                    val closed = document.headed && file.path in collapsed
+                    if (document.headed) {
+                        if (index > 0) item(key = "gap:${file.path}", contentType = "gap") { FileGap() }
+                        stickyHeader(key = "heading:${file.path}", contentType = "heading") {
+                            CodeHeading(
+                                file, closed, marks,
+                                onToggle = {
+                                    // A file that is closed from under its pinned heading leaves the view at its heading.
+                                    val heading = layout.headings[index]
+                                    if (!closed && listState.firstVisibleItemIndex > heading) scope.launch { listState.scrollToItem(heading) }
+                                    onToggle(file.path)
+                                },
+                                onOpen = { onOpenFile(file.path) },
+                                onViewed = { onViewed(file.path) },
+                            )
+                        }
+                    }
+                    if (closed) return@forEachIndexed
+                    val media = file.media
+                    if (media != null) {
+                        item(key = "media:${file.path}", contentType = "media") {
+                            CodeMediaBlock(file, media, onMedia = { onMedia(file) }, onOpen = { onOpenMedia(file) })
+                        }
+                        return@forEachIndexed
+                    }
+                    items(file.lines.size, key = { "line:${file.path}:$it" }, contentType = { "line" }) { line ->
+                        CodeLine(
+                            file = file,
+                            line = line,
+                            headed = document.headed,
+                            numberWidth = numberWidth,
+                            gutter = gutter,
+                            codeStyle = codeStyle,
+                            numberStyle = numberStyle,
+                            advance = advance,
+                            marked = marks.marked[file.path]?.contains(line) == true,
+                            selected = selection?.contains(index, line) == true,
+                            found = found?.get(lineKey(index, line))?.map { FoundSpan(it.start, it.end, it === currentMatch) } ?: emptyList(),
+                            x = shownX,
+                            onTap = { point ->
+                                Platform.endEditing()
+                                takeKeys()
+                                if (marks.commentable && point.x < gutterPx && file.commentable(line) != null) {
+                                    onComment(CodePlace(index, line))
+                                    return@CodeLine
+                                }
+                                selection = null
+                            },
                         )
                     }
                 }
-                if (closed) return@forEachIndexed
-                val media = file.media
-                if (media != null) {
-                    item(key = "media:${file.path}", contentType = "media") {
-                        CodeMediaBlock(file, media, onMedia = { onMedia(file) }, onOpen = { onOpenMedia(file) })
-                    }
-                    return@forEachIndexed
-                }
-                items(file.lines.size, key = { "line:${file.path}:$it" }, contentType = { "line" }) { line ->
-                    CodeLine(
-                        file = file,
-                        line = line,
-                        headed = document.headed,
-                        numberWidth = numberWidth,
-                        gutter = gutter,
-                        codeStyle = codeStyle,
-                        numberStyle = numberStyle,
-                        advance = advance,
-                        marked = marks.marked[file.path]?.contains(line) == true,
-                        selected = selection?.contains(index, line) == true,
-                        x = shownX,
-                        onTap = { point ->
-                            Platform.endEditing()
-                            if (marks.commentable && point.x < gutterPx && file.commentable(line) != null) {
-                                onComment(CodePlace(index, line))
-                                return@CodeLine
-                            }
-                            selection = null
-                        },
-                    )
-                }
+            }
+            MenuPopup(menu) {
+                item("Copy", Symbol.Copy) { selection?.let { selectedText(document, it) }?.let(Platform::copy) }
             }
         }
-        MenuPopup(menu) {
-            item("Copy", Symbol.Copy) { selection?.let { selectedText(document, it) }?.let(Platform::copy) }
+    }
+}
+
+/** Lets a keyboard's find shortcut find in the code while it or the card's field has the keys, and back close the card then. */
+@Composable
+private fun FindKeys(find: CodeFind) {
+    val store = LocalStore.current
+    LaunchedEffect(find, find.hasKeys) {
+        if (find.hasKeys) {
+            store.codeFindWithKeys = find
+        } else if (store.codeFindWithKeys === find) {
+            store.codeFindWithKeys = null
         }
     }
+    DisposableEffect(find) {
+        DemoHooks.codeFind = find
+        onDispose {
+            find.codeFocused = false
+            find.fieldFocused = false
+            if (store.codeFindWithKeys === find) store.codeFindWithKeys = null
+            if (DemoHooks.codeFind === find) DemoHooks.codeFind = null
+        }
+    }
+    BackHandler(enabled = find.shown && find.hasKeys) { find.close() }
+}
+
+private fun lineKey(file: Int, line: Int): Long = file.toLong() shl 32 or line.toLong()
+
+private fun matchesByLine(matches: List<CodeMatch>): Map<Long, List<CodeMatch>> = matches.groupBy { lineKey(it.file, it.line) }
+
+private val CodeFind.currentMatch: CodeMatch? get() = current?.let { matches.getOrNull(it) }
+
+/**
+ * Searches the document off the main thread whenever the query or the document changes, the
+ * current match the first at or under the top of what shows; brings the current match into view
+ * each time it moves, a little under the top and right of the numbers, and opens its file first
+ * when it is closed.
+ */
+@Composable
+private fun FindingInCode(
+    find: CodeFind,
+    document: CodeDocument,
+    layout: CodeLayout,
+    collapsed: Set<String>,
+    listState: LazyListState,
+    measurer: TextMeasurer,
+    codeStyle: TextStyle,
+    onToggle: (String) -> Unit,
+    width: Float,
+    gutter: Float,
+    placed: () -> LayoutCoordinates?,
+    x: () -> Float,
+    scrollX: (Float) -> Unit,
+) {
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.keyboard
+
+    /** How much of the bottom of the code the on-screen keyboard covers. */
+    fun covered(): Float {
+        val code = placed()?.takeIf { it.isAttached } ?: return 0f
+        val keyboardTop = code.findRootCoordinates().size.height - keyboard.getBottom(density)
+        return max(0f, code.boundsInRoot().bottom - keyboardTop)
+    }
+
+    val palette = LocalPalette.current
+    val heading = if (document.headed) with(density) { CodeSheet.headingHeight.toPx() } else 0f
+    val lineHeight = with(density) { CodeSheet.lineHeight.toPx() }
+    val inset = with(density) { CodeSheet.textInset.toPx() }
+    val margin = with(density) { 8.dp.toPx() }
+    var waitsForFile by remember(find) { mutableStateOf(false) }
+    val current by rememberUpdatedState(layout)
+
+    fun firstUnderTop(matches: List<CodeMatch>): Int? {
+        if (matches.isEmpty()) return null
+        val info = listState.layoutInfo
+        val top = info.viewportStartOffset + heading
+        val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+        val under = matches.indexOfFirst { match ->
+            val item = current.item(match.file, match.line) ?: return@indexOfFirst false
+            if (item > last) return@indexOfFirst true
+            val shown = info.visibleItemsInfo.firstOrNull { it.index == item } ?: return@indexOfFirst false
+            shown.offset >= top
+        }
+        return if (under < 0) 0 else under
+    }
+
+    suspend fun reveal() {
+        val match = find.currentMatch ?: return
+        val item = current.item(match.file, match.line)
+        if (item == null) {
+            val path = document.files.getOrNull(match.file)?.path ?: return
+            if (!document.headed || path !in collapsed) return
+            waitsForFile = true
+            onToggle(path)
+            return
+        }
+        waitsForFile = false
+        val info = listState.layoutInfo
+        val shown = info.visibleItemsInfo.firstOrNull { it.index == item }
+        val top = info.viewportStartOffset + heading
+        val bottom = info.viewportEndOffset - covered()
+        if (shown == null || shown.offset < top || shown.offset + shown.size > bottom - lineHeight) {
+            listState.scrollToItem(item)
+            listState.scrollBy(-(heading + (bottom - info.viewportStartOffset - heading) / 4f))
+        }
+        val text = document.files[match.file].lines[match.line]
+        val drawn = lineText(text, null, palette).text
+        fun at(offset: Int): Float {
+            val prefix = drawn.substring(0, drawnOffset(text, offset).coerceAtMost(drawn.length))
+            return inset + if (prefix.isEmpty()) 0f else measurer.measure(prefix, codeStyle, softWrap = false, maxLines = 1).size.width.toFloat()
+        }
+        val start = at(match.start)
+        val end = at(match.end)
+        val shownWidth = width - gutter
+        if (start < x() + margin || end > x() + shownWidth - margin) scrollX(max(0f, start - width / 3))
+    }
+
+    LaunchedEffect(find, find.shown, find.query, document) {
+        if (!find.shown || find.query.isBlank()) return@LaunchedEffect find.found(find.query, emptyList(), null)
+        val query = find.query
+        val matches = withContext(Dispatchers.Default) { findInCode(query, document) }
+        find.found(query, matches, firstUnderTop(matches))
+    }
+    LaunchedEffect(find, find.moves) { reveal() }
+    LaunchedEffect(layout) {
+        if (!waitsForFile) return@LaunchedEffect
+        withFrameNanos {}
+        reveal()
+    }
+}
+
+/** Where the unit at `offset` of the line is in the text drawn of it, whose tabs are spaces and which is cut where no screen shows. */
+private fun drawnOffset(line: String, offset: Int): Int {
+    val cut = min(offset, min(line.length, CodeSheet.MOST_COLUMNS))
+    if (line.indexOf('\t').let { it !in 0 until cut }) return cut
+    var length = 0
+    for (index in 0 until cut) length += if (line[index] == '\t') 4 - length % 4 else 1
+    return length
 }
 
 /** How wide the column of each line's numbers is, for the largest number of the document. */
@@ -499,6 +703,7 @@ private fun CodeLine(
     advance: Float,
     marked: Boolean,
     selected: Boolean,
+    found: List<FoundSpan>,
     x: () -> Float,
     onTap: (Offset) -> Unit,
 ) {
@@ -531,6 +736,10 @@ private fun CodeLine(
         }
         val density = LocalDensity.current
         val inset = with(density) { CodeSheet.textInset.toPx() }
+        val lit = remember(found, file, line) {
+            found.map { FoundSpan(drawnOffset(file.lines[line], it.start), drawnOffset(file.lines[line], it.end), it.current) }.filter { it.end > it.start }
+        }
+        var laid by remember { mutableStateOf<TextLayoutResult?>(null) }
         Box(Modifier.padding(start = gutter).fillMaxSize().clipToBounds()) {
             if (selected) {
                 // A line that is selected is lit a little past its end, as its line break.
@@ -543,15 +752,18 @@ private fun CodeLine(
                         .background(palette.primary.at(Opacity.ColorTintStronger)),
                 )
             }
+            val style = codeStyle.copy(color = palette.foreground)
             BasicText(
-                text,
+                if (lit.isEmpty()) text else text.withCurrent(lit, palette),
                 Modifier
                     .align(Alignment.CenterStart)
                     .wrapContentWidth(Alignment.Start, unbounded = true)
-                    .offset { IntOffset((inset - x()).roundToInt(), 0) },
-                style = codeStyle.copy(color = palette.foreground),
+                    .offset { IntOffset((inset - x()).roundToInt(), 0) }
+                    .drawBehind { if (lit.isNotEmpty()) laid?.let { drawFound(it, lit, style, palette) } },
+                style = style,
                 softWrap = false,
                 maxLines = 1,
+                onTextLayout = { laid = it },
             )
         }
         if (headed) LineNumber(file.old[line], numberWidth, numberStyle)

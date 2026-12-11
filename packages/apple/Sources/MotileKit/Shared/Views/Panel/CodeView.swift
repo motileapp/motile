@@ -162,6 +162,13 @@ struct CodeMarks: Equatable {
     var marked: [String: Set<Int>] = [:]
 }
 
+/// A match of finding in the code: a line of a file and where it is in the line, in UTF-16 units.
+struct CodeMatch: Equatable {
+    let file: Int
+    let line: Int
+    let range: NSRange
+}
+
 /// A document as the code view shows it: where every file's heading and lines are, how they
 /// are drawn, and what is selected. The view around it scrolls it and takes the clicks.
 final class CodeSheet {
@@ -251,6 +258,10 @@ final class CodeSheet {
     private(set) var contentSize = CGSize.zero
     private var typeset: [Int: CTLine] = [:]
     var selection: (from: Place, to: Place)?
+    /// What finding in the code found, in the document's order, and which of them is current.
+    private(set) var matches: [CodeMatch] = []
+    private var matchesOnLine: [Int: [Int]] = [:]
+    var currentMatch: Int?
 
     // MARK: Layout
 
@@ -258,6 +269,7 @@ final class CodeSheet {
         if self.document !== document {
             typeset.removeAll()
             selection = nil
+            setMatches([])
         }
         self.document = document
         self.collapsed = collapsed
@@ -389,9 +401,10 @@ final class CodeSheet {
                 let y = block.linesTop + CGFloat(line) * Self.lineHeight
                 let typeset = self.line(line, of: block.file, in: file)
                 drawSelection(file: block.file, line: line, typeset: typeset, y: y)
+                let current = drawMatches(file: block.file, line: line, typeset: typeset, y: y)
                 context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
                 context.textPosition = CGPoint(x: gutter + Self.textInset, y: y + Self.baseline)
-                CTLineDraw(typeset, context)
+                CTLineDraw(current.map { self.line(line, in: file, lighting: $0) } ?? typeset, context)
             }
             context.restoreGState()
 
@@ -489,6 +502,22 @@ final class CodeSheet {
     private func line(_ line: Int, of index: Int, in file: CodeFile) -> CTLine {
         let key = index << 32 | line
         if let cached = typeset[key] { return cached }
+        let made = CTLineCreateWithAttributedString(text(of: line, in: file))
+        if typeset.count > 4000 { typeset.removeAll() }
+        typeset[key] = made
+        return made
+    }
+
+    /// The line with the current match in the colour that reads on its light.
+    private func line(_ line: Int, in file: CodeFile, lighting range: NSRange) -> CTLine {
+        let text = text(of: line, in: file)
+        if NSMaxRange(range) <= text.length {
+            text.addAttribute(.foregroundColor, value: Theme.findCurrentForeground.drawn, range: range)
+        }
+        return CTLineCreateWithAttributedString(text)
+    }
+
+    private func text(of line: Int, in file: CodeFile) -> NSMutableAttributedString {
         let note = file.kind(line) == .note
         let text = NSMutableAttributedString(
             string: file.lines[line],
@@ -506,10 +535,7 @@ final class CodeSheet {
                 text.addAttribute(.foregroundColor, value: Theme.syntax[colour].drawn, range: range)
             }
         }
-        let made = CTLineCreateWithAttributedString(text)
-        if typeset.count > 4000 { typeset.removeAll() }
-        typeset[key] = made
-        return made
+        return text
     }
 
     /// The name of the file with what happened to it and how many lines changed, and the
@@ -692,10 +718,126 @@ final class CodeSheet {
         return text.isEmpty ? nil : text
     }
 
-    /// Selects all of a document that is one file.
-    func selectAll() {
-        guard let document, document.files.count == 1, let file = document.files.first, let last = file.lines.last else { return }
-        selection = (Place(file: 0, line: 0, offset: 0), Place(file: 0, line: file.lines.count - 1, offset: (last as NSString).length))
+    /// Selects all of a file that is open.
+    func selectAll(file index: Int) {
+        guard let document, index < document.files.count, index < blocks.count, blocks[index].rows > 0,
+            let selected = lines(0, through: blocks[index].rows - 1, of: index)
+        else { return }
+        selection = selected
+    }
+
+    // MARK: Finding
+
+    /// Where the phrase is in the lines of the document, as it is written but whatever its case
+    /// and accents, as finding in the thread matches.
+    static func find(_ query: String, in document: CodeDocument) -> [CodeMatch] {
+        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
+        var found: [CodeMatch] = []
+        for (index, file) in document.files.enumerated() {
+            for (line, text) in file.lines.enumerated() where file.kind(line) != .note {
+                let text = text as NSString
+                var from = 0
+                while from < text.length {
+                    let range = text.range(
+                        of: query, options: [.caseInsensitive, .diacriticInsensitive], range: NSRange(location: from, length: text.length - from))
+                    guard range.location != NSNotFound, range.length > 0 else { break }
+                    found.append(CodeMatch(file: index, line: line, range: range))
+                    from = NSMaxRange(range)
+                }
+            }
+        }
+        return found
+    }
+
+    func setMatches(_ matches: [CodeMatch]) {
+        self.matches = matches
+        matchesOnLine = Dictionary(grouping: matches.indices) { matches[$0].file << 32 | matches[$0].line }
+        currentMatch = nil
+    }
+
+    /// The first match at `y` or under it in a file that is open, or else the first of all.
+    func firstMatch(from y: CGFloat) -> Int? {
+        guard !matches.isEmpty else { return nil }
+        let under = matches.indices.first { index in
+            let match = matches[index]
+            guard match.file < blocks.count, blocks[match.file].rows > match.line else { return false }
+            return blocks[match.file].linesTop + CGFloat(match.line) * Self.lineHeight >= y
+        }
+        return under ?? 0
+    }
+
+    /// Where the match is in the sheet, while its file is open.
+    func frame(of match: CodeMatch) -> CGRect? {
+        guard let document, match.file < blocks.count, blocks[match.file].rows > match.line else { return nil }
+        let typeset = line(match.line, of: match.file, in: document.files[match.file])
+        let start = CTLineGetOffsetForStringIndex(typeset, match.range.location, nil)
+        let end = CTLineGetOffsetForStringIndex(typeset, NSMaxRange(match.range), nil)
+        let y = blocks[match.file].linesTop + CGFloat(match.line) * Self.lineHeight
+        return CGRect(x: gutter + Self.textInset + start, y: y, width: max(1, end - start), height: Self.lineHeight)
+    }
+
+    /// Selects the current match, as finding leaves it once it closes.
+    func selectCurrentMatch() {
+        guard let currentMatch, currentMatch < matches.count else { return }
+        let match = matches[currentMatch]
+        selection = (
+            Place(file: match.file, line: match.line, offset: match.range.location),
+            Place(file: match.file, line: match.line, offset: NSMaxRange(match.range))
+        )
+    }
+
+    /// Lights what finding found on the line, and says where the current match is on it.
+    private func drawMatches(file: Int, line: Int, typeset: CTLine, y: CGFloat) -> NSRange? {
+        guard let found = matchesOnLine[file << 32 | line] else { return nil }
+        var current: NSRange?
+        for index in found {
+            let range = matches[index].range
+            let start = CTLineGetOffsetForStringIndex(typeset, range.location, nil)
+            let end = CTLineGetOffsetForStringIndex(typeset, NSMaxRange(range), nil)
+            (index == currentMatch ? Theme.findCurrent : Theme.findMatch).setFill()
+            let box = CGRect(x: gutter + Self.textInset + start - 1, y: y + 1, width: end - start + 2, height: Self.lineHeight - 2)
+            RoundedBox.fill(box, radius: Radius.xs)
+            if index == currentMatch { current = range }
+        }
+        return current
+    }
+
+    /// What a press and a drag from it select by: letters, words, or whole lines.
+    enum Reach {
+        case letter, word, line
+    }
+
+    /// Whether a press at the point selects text: it is on a file's lines, right of their numbers,
+    /// `x` from the view's left edge.
+    func selectsText(at point: CGPoint, x: CGFloat) -> Bool {
+        guard let block = block(at: point.y), block.rows > 0, point.y >= block.linesTop, point.y < block.bottom else { return false }
+        return !inGutter(x)
+    }
+
+    /// What a press at the place selects by itself: nothing, its word, or its line with its break.
+    func span(at place: Place, by reach: Reach) -> (from: Place, to: Place) {
+        switch reach {
+        case .letter: return (place, place)
+        case .word: return word(at: place) ?? (place, place)
+        case .line:
+            let start = Place(file: place.file, line: place.line, offset: 0)
+            guard place.line + 1 < blocks[place.file].rows else { return lines(place.line, through: place.line, of: place.file) ?? (start, start) }
+            return (start, Place(file: place.file, line: place.line + 1, offset: 0))
+        }
+    }
+
+    /// The selection from what a press selected to the place, which grows by the same reach.
+    func selected(from anchor: (from: Place, to: Place), to place: Place, by reach: Reach) -> (from: Place, to: Place)? {
+        let end = span(at: place, by: reach)
+        let selected = (from: min(anchor.from, end.from), to: max(anchor.to, end.to))
+        return selected.from == selected.to ? nil : selected
+    }
+
+    /// Where a shift-click on the place selects from: the end of the selection away from it.
+    func extending(to place: Place) -> (from: Place, to: Place)? {
+        guard let selection, selection.from.file == place.file else { return nil }
+        let fixed = place < selection.from ? selection.to : selection.from
+        return (fixed, fixed)
     }
 }
 

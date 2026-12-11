@@ -66,6 +66,7 @@ import java.util.concurrent.Executors
  *     stats <server>                    opens the sheet of what the server with that short name does
  *     update by hand                    fails the first server's update as one that can't install it itself
  *     change <path>                     opens what the latest turn changed in a file
+ *     code find [text]|next|previous|close   opens the code view's find with the text, or moves through what it found, or closes it
  *     sheet commands|projects|settings|usage|server|thread|close
  *     settings <section>|search <text>|pick <group>|close
  *     appearance light|dark|system
@@ -346,6 +347,18 @@ object DemoDriver {
                 val named = rest.split(' ')
                 if (named.size != 3) return
                 store.rightPanel.open(PanelTab.RicracIssue(named[0], named[1], named[2]))
+            }
+            "code" -> {
+                val find = DemoHooks.codeFind ?: return
+                when (rest.substringBefore(' ')) {
+                    "find" -> {
+                        find.open()
+                        rest.substringAfter(' ', "").takeIf { it.isNotEmpty() }?.let { find.query = it }
+                    }
+                    "next" -> find.step(back = false)
+                    "previous" -> find.step(back = true)
+                    "close" -> find.close()
+                }
             }
             "change" -> {
                 val turn = store.rightPanel.turns.lastOrNull() ?: return

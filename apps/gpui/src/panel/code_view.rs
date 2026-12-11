@@ -4,7 +4,7 @@
 //! sideways.
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -18,13 +18,16 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_protocol::wire::Change;
 
+use super::code_find::{self, CodeFind};
 use super::state::{
     ADDED, CodeDocument, CodeFile, CodeMarks, CodeMedia, FileLines, Loaded, NOTE, REMOVED, file_symbol, letter_columns,
     tab_columns,
 };
 use crate::media::pictures::{Picture, Pictures, Shown};
 use crate::theme::{self, IconSize, TextSize, colors};
+use crate::thread::find_bar::{self, FindCallbacks, FindCard, FindHelp, FindShown};
 use crate::transcript::rows::font;
+use crate::ui::menu::Menu;
 
 pub const HEADING_HEIGHT: f32 = 34.;
 const LINE_HEIGHT: f32 = 18.;
@@ -51,6 +54,31 @@ const MEDIA_PIXELS: u32 = 1600;
 const AUTOSCROLL: f32 = 0.5;
 
 actions!(code_view, [ClearSelection]);
+
+thread_local! {
+    /// Every code view, to find the one whose code or find field has the keys.
+    static VIEWS: RefCell<Vec<WeakEntity<CodeView>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The code view whose code or find field has the keys, where ⌘F finds instead of in the thread.
+pub fn with_keys(window: &Window, cx: &App) -> Option<Entity<CodeView>> {
+    let stack = window.context_stack();
+    let shown = |context: &str| stack.iter().any(|key| key.contains(context));
+    let (code, field) = (shown("CodeView"), shown("CodeFind"));
+    if !code && !field {
+        return None;
+    }
+    VIEWS.with_borrow_mut(|views| {
+        views.retain(|view| view.upgrade().is_some());
+        views.iter().filter_map(WeakEntity::upgrade).find(|view| {
+            let view = view.read(cx);
+            (code && view.focus.is_focused(window))
+                || (field
+                    && view.find.shown
+                    && view.find.card.as_ref().is_some_and(|card| card.read(cx).has_keys(window, cx)))
+        })
+    })
+}
 
 /// Copy and Select All are the Edit menu's own, so the menu bar's items reach the view too.
 pub fn bind_keys(cx: &mut App) {
@@ -109,6 +137,21 @@ pub struct Place {
     pub file: usize,
     pub line: usize,
     pub offset: usize,
+}
+
+/// What a press and a drag from it select by: letters, words, or whole lines.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Reach {
+    Letter,
+    Word,
+    Line,
+}
+
+/// A drag that selects: what its press selected, and what the selection grows by.
+#[derive(Clone, Copy, Debug)]
+struct Selecting {
+    anchor: (Place, Place),
+    reach: Reach,
 }
 
 /// The line of a file a comment goes on, as GitHub counts it, and on which side.
@@ -373,7 +416,9 @@ pub struct CodeView {
     focus: FocusHandle,
     scroll: Scroll,
     selection: Option<(Place, Place)>,
-    selecting: Option<Place>,
+    selecting: Option<Selecting>,
+    /// The pointer is on the text, where a press selects.
+    over_text: bool,
     shown: Option<Laid>,
     revealed: u64,
     /// The file asked to be brought into view, until a document that has it is shown.
@@ -387,6 +432,7 @@ pub struct CodeView {
     /// Where the pointer is while it selects, to scroll on past the top or the bottom.
     dragged_to: Option<Point<Pixels>>,
     autoscroll: Option<Task<()>>,
+    find: CodeFind,
 }
 
 /// What the view shows, read from the store each time it is drawn.
@@ -449,15 +495,47 @@ impl Layout {
     fn line_at(&self, block: &Block, y: f32) -> usize {
         (((y - block.lines_top()) / LINE_HEIGHT).floor().max(0.) as usize).min(block.rows.saturating_sub(1))
     }
+
+    /// Whether a press `y` down the document, `x` from the view's left edge, selects text: it is
+    /// on a file's lines, right of their numbers.
+    fn selects_text(&self, x: f32, y: f32) -> bool {
+        x >= self.gutter
+            && self.block_at(y).is_some_and(|block| block.rows > 0 && y >= block.lines_top() && y < block.bottom())
+    }
+
+    /// What a press at the place selects by itself: nothing, its word, or its line with its break.
+    fn span(&self, document: &CodeDocument, place: Place, reach: Reach) -> (Place, Place) {
+        match reach {
+            Reach::Letter => (place, place),
+            Reach::Word => CodeView::word_at(document, place).unwrap_or((place, place)),
+            Reach::Line => {
+                let start = Place { offset: 0, ..place };
+                if self.blocks.get(place.file).is_some_and(|block| place.line + 1 < block.rows) {
+                    return (start, Place { line: place.line + 1, offset: 0, ..place });
+                }
+                let end = document.files[place.file].lines.get(place.line).map_or(0, |line| shown(line).len());
+                (start, Place { offset: end, ..place })
+            }
+        }
+    }
+
+    /// The selection from what a press selected to the place, which grows by the same reach.
+    fn selected(&self, document: &CodeDocument, selecting: Selecting, place: Place) -> Option<(Place, Place)> {
+        let (from, to) = self.span(document, place, selecting.reach);
+        let (from, to) = (selecting.anchor.0.min(from), selecting.anchor.1.max(to));
+        (from != to).then_some((from, to))
+    }
 }
 
 impl CodeView {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        VIEWS.with_borrow_mut(|views| views.push(cx.weak_entity()));
         Self {
             focus: cx.focus_handle(),
             scroll: Scroll::default(),
             selection: None,
             selecting: None,
+            over_text: false,
             shown: None,
             revealed: 0,
             wanted: None,
@@ -467,6 +545,7 @@ impl CodeView {
             lit: None,
             dragged_to: None,
             autoscroll: None,
+            find: CodeFind::default(),
         }
     }
 
@@ -571,6 +650,7 @@ impl CodeView {
             self.selecting = None;
             self.hovered = None;
             self.lit = None;
+            self.find.set_matches(Vec::new());
         }
         self.shown = Some(Laid {
             document: snapshot.document.clone(),
@@ -679,13 +759,25 @@ impl CodeView {
         (!text.is_empty()).then_some(text)
     }
 
-    /// Selects all of a document that is one file.
-    fn select_all(&mut self) {
-        let Some(document) = self.shown.as_ref().map(|shown| shown.document.clone()) else { return };
-        let Some(file) = document.files.first().filter(|_| document.files.len() == 1) else { return };
-        let Some(last) = file.lines.last() else { return };
-        let end = Place { file: 0, line: file.lines.len() - 1, offset: shown(last).len() };
-        self.selection = Some((Place { file: 0, line: 0, offset: 0 }, end));
+    /// Selects all of a file that is open.
+    fn select_all(&mut self, file: usize) {
+        let Some(laid) = &self.shown else { return };
+        let Some(rows) = laid.layout.blocks.get(file).map(|block| block.rows).filter(|rows| *rows > 0) else { return };
+        let Some(last) = laid.document.files[file].lines.get(rows - 1) else { return };
+        let end = Place { file, line: rows - 1, offset: shown(last).len() };
+        self.selection = Some((Place { file, line: 0, offset: 0 }, end));
+    }
+
+    /// The file Select All selects: the one with the selection, else the one at the point in the
+    /// window or at the top of the view, when it is open.
+    fn file_to_select(&self, position: Point<Pixels>) -> Option<usize> {
+        if let Some((from, _)) = self.selection {
+            return Some(from.file);
+        }
+        let layout = &self.shown.as_ref()?.layout;
+        let viewport = self.scroll.viewport.get();
+        let under = if viewport.contains(&position) { f32::from(position.y - viewport.origin.y) } else { 0. };
+        layout.block_at(under + self.scroll.y()).filter(|block| block.rows > 0).map(|block| block.file)
     }
 
     fn word_at(document: &CodeDocument, place: Place) -> Option<(Place, Place)> {
@@ -770,6 +862,8 @@ impl CodeView {
         let layout = self.sync(&snapshot, &media, window.scale_factor());
         self.reveal(snapshot.reveal, snapshot.document, &layout);
         self.reveal_lines(snapshot.lines, snapshot.document, &layout);
+        self.follow_find(cx);
+        self.reveal_match(snapshot.document, &layout, snapshot.collapsed, &actions, window, cx);
         let Some(current) = &self.shown else { return div().into_any_element() };
         let (document, collapsed, marks) = (current.document.clone(), current.collapsed.clone(), current.marks.clone());
         self.scroll.set(self.scroll.get());
@@ -777,6 +871,7 @@ impl CodeView {
         let selection = self.selection;
         let hovered = self.hovered;
         let lit = self.lit;
+        let (found, current_match) = (self.find.found.clone(), self.find.current);
         let viewport = self.scroll.viewport.clone();
         let c = *colors(cx);
 
@@ -790,7 +885,8 @@ impl CodeView {
         let paint_actions = Rc::new(actions);
         let wanted_actions = paint_actions.clone();
         // A drag that selects goes on wherever the pointer goes, in the window or out of it.
-        let dragging = self.selecting.map(|start| (start, cx.entity().downgrade(), document.clone(), layout.clone()));
+        let dragging =
+            self.selecting.map(|selecting| (selecting, cx.entity().downgrade(), document.clone(), layout.clone()));
         let canvas = canvas(
             move |bounds, window, _| {
                 viewport.set(bounds);
@@ -874,11 +970,16 @@ impl CodeView {
                             }
                             let text = shown(&file.lines[line]).into_owned();
                             let note = kind == NOTE;
-                            let runs = if note {
+                            let on_line = found.on_line(block.file, line);
+                            let mut runs = if note {
                                 vec![run(text.len(), mono.clone(), c.muted_foreground)]
                             } else {
                                 line_runs(&file.lines[line], spans.get(line), c.foreground, &c)
                             };
+                            if let Some(index) = current_match.filter(|index| on_line.contains(index)) {
+                                let range = &found.matches[index].range;
+                                runs = code_find::recolor(runs, range, c.find_current_foreground);
+                            }
                             let shaped = window.text_system().shape_line(
                                 text.clone().into(),
                                 theme::CODE_SIZE.into(),
@@ -917,6 +1018,19 @@ impl CodeView {
                                             selection_fill,
                                         ));
                                     }
+                                }
+                                for index in on_line {
+                                    let range = &found.matches[*index].range;
+                                    let start = shaped.x_for_index(range.start.min(text.len()));
+                                    let end = shaped.x_for_index(range.end.min(text.len()));
+                                    let lit = Bounds::new(
+                                        point(text_x + start - px(1.), y + px(1.)),
+                                        size(end - start + px(2.), px(LINE_HEIGHT - 2.)),
+                                    );
+                                    let color =
+                                        if Some(*index) == current_match { c.find_current } else { c.find_match };
+                                    window
+                                        .paint_quad(fill(lit, color).corner_radii(Corners::all(px(theme::Radius::XS))));
                                 }
                                 let _ =
                                     shaped.paint(point(text_x, y), px(LINE_HEIGHT), TextAlign::Left, None, window, cx);
@@ -974,13 +1088,13 @@ impl CodeView {
                         );
                     }
                 });
-                let Some((start, view, document, layout)) = dragging else { return };
+                let Some((selecting, view, document, layout)) = dragging else { return };
                 let moved = view.clone();
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble {
                         return;
                     }
-                    let _ = moved.update(cx, |this, cx| this.drag_to(event, start, &document, &layout, window, cx));
+                    let _ = moved.update(cx, |this, cx| this.drag_to(event, selecting, &document, &layout, window, cx));
                 });
                 window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                     if phase != DispatchPhase::Bubble {
@@ -994,16 +1108,21 @@ impl CodeView {
 
         let down_actions = paint_actions;
         let pointing = self.hovered.is_some();
+        let over_text = !pointing && (self.over_text || self.selecting.is_some());
         let selected = self.selection.is_some();
-        div()
+        let menu_layout = layout.clone();
+        let code = div()
             .id("code-view")
             .key_context("CodeView")
             .track_focus(&self.focus)
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .relative()
             .overflow_hidden()
             .bg(c.background)
             .when(pointing, |view| view.cursor_pointer())
+            .when(over_text, |view| view.cursor_text())
             .on_scroll_wheel(cx.listener(move |this, event: &ScrollWheelEvent, window, cx| {
                 let delta = event.delta.pixel_delta(px(LINE_HEIGHT));
                 this.scroll.set(this.scroll.get() - delta);
@@ -1016,21 +1135,26 @@ impl CodeView {
                     return;
                 }
                 this.light_heading(None, cx);
-                if this.hovered.take().is_some() {
+                if this.hovered.take().is_some() || std::mem::take(&mut this.over_text) {
                     cx.notify();
                 }
             }))
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
                 let lit = this.heading_at(event.position, &move_document, &move_layout, &move_marks, &c, window);
+                let origin = this.scroll.viewport.get().origin;
+                let x = f32::from(event.position.x - origin.x);
+                let y = f32::from(event.position.y - origin.y) + this.scroll.y();
+                let over_text = lit.is_none() && move_layout.selects_text(x, y);
                 this.light_heading(lit, cx);
+                if over_text != this.over_text {
+                    this.over_text = over_text;
+                    cx.notify();
+                }
                 // The line under the pointer shows that it can be commented on, while the pointer
                 // is on the numbers.
                 if !move_marks.commentable {
                     return;
                 }
-                let origin = this.scroll.viewport.get().origin;
-                let x = f32::from(event.position.x - origin.x);
-                let y = f32::from(event.position.y - origin.y) + this.scroll.y();
                 let hovered = move_layout
                     .block_at(y)
                     .filter(|block| x < move_layout.gutter && y >= block.lines_top())
@@ -1090,14 +1214,50 @@ impl CodeView {
                         (down_actions.on_comment)(line, window, cx);
                         return;
                     }
-                    if event.click_count == 2 {
-                        this.selection = Self::word_at(&down_document, start);
-                        this.selecting = None;
-                    } else {
-                        this.selection = None;
-                        this.selecting = Some(start);
-                    }
+                    // A press on the numbers selects whole lines, as a third click does.
+                    let reach = match event.click_count {
+                        _ if x < down_layout.gutter => Reach::Line,
+                        1 => Reach::Letter,
+                        2 => Reach::Word,
+                        _ => Reach::Line,
+                    };
+                    let shifted = this
+                        .selection
+                        .filter(|(from, _)| event.modifiers.shift && from.file == start.file)
+                        .map(|(from, to)| if start < from { (to, to) } else { (from, from) });
+                    let anchor = shifted.unwrap_or_else(|| down_layout.span(&down_document, start, reach));
+                    let selecting = Selecting { anchor, reach };
+                    this.selection = down_layout.selected(&down_document, selecting, start);
+                    this.selecting = Some(selecting);
                     cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.focus.focus(window, cx);
+                    let to_select = this.file_to_select(event.position);
+                    let (copied, all) = (cx.entity(), cx.entity());
+                    let layout = menu_layout.clone();
+                    Menu::new()
+                        .item_if(this.selected_text().is_some(), "Copy", move |_, cx| {
+                            if let Some(text) = copied.read(cx).selected_text() {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            }
+                        })
+                        .item_if(
+                            to_select.is_some_and(|file| layout.blocks[file].rows > 0),
+                            "Select All",
+                            move |_, cx| {
+                                let Some(file) = to_select else { return };
+                                all.update(cx, |this, cx| {
+                                    this.select_all(file);
+                                    cx.notify();
+                                });
+                            },
+                        )
+                        .show(event.position, window, cx);
+                    cx.stop_propagation();
                 }),
             )
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.end_drag()))
@@ -1108,15 +1268,19 @@ impl CodeView {
                     }
                 }))
             })
-            .on_action(cx.listener(|this, _: &SelectAll, _, cx| {
-                this.select_all();
+            .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
+                let Some(file) = this.file_to_select(window.mouse_position()) else { return };
+                this.select_all(file);
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &ClearSelection, _, cx| {
-                if this.selection.take().is_none() {
+            .on_action(cx.listener(|this, _: &ClearSelection, window, cx| {
+                if this.selection.take().is_some() {
+                    return cx.notify();
+                }
+                if !this.find.shown {
                     return cx.propagate();
                 }
-                cx.notify();
+                this.close_find(window, cx);
             }))
             .child(canvas)
             .child(
@@ -1124,7 +1288,13 @@ impl CodeView {
                     .absolute()
                     .inset_0()
                     .child(Scrollbar::new(&self.scroll).id("code-scroller").viewport_from_layout()),
-            )
+            );
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .children(self.find_strip(document.headed, window, cx))
+            .child(code)
             .into_any_element()
     }
 }
@@ -1134,7 +1304,7 @@ impl CodeView {
     fn drag_to(
         &mut self,
         event: &MouseMoveEvent,
-        start: Place,
+        selecting: Selecting,
         document: &Arc<CodeDocument>,
         layout: &Rc<Layout>,
         window: &mut Window,
@@ -1144,11 +1314,11 @@ impl CodeView {
             return self.end_drag();
         }
         self.dragged_to = Some(event.position);
-        if let Some(end) = self.place_at(document, layout, event.position, Some(start.file), window) {
-            self.selection = Some((start.min(end), start.max(end)));
+        if let Some(end) = self.place_at(document, layout, event.position, Some(selecting.anchor.0.file), window) {
+            self.selection = layout.selected(document, selecting, end);
             cx.notify();
         }
-        self.keep_scrolling(document.clone(), layout.clone(), start, cx);
+        self.keep_scrolling(document.clone(), layout.clone(), selecting, cx);
     }
 
     fn end_drag(&mut self) {
@@ -1163,7 +1333,7 @@ impl CodeView {
         &mut self,
         document: Arc<CodeDocument>,
         layout: Rc<Layout>,
-        start: Place,
+        selecting: Selecting,
         cx: &mut Context<Self>,
     ) {
         if self.autoscroll.is_some() {
@@ -1185,15 +1355,12 @@ impl CodeView {
                     this.scroll.set_y(this.scroll.y() + f32::from(past) * AUTOSCROLL);
                     let inside = point(pointer.x, pointer.y.clamp(viewport.top(), viewport.bottom() - px(1.)));
                     let y = f32::from(inside.y - viewport.origin.y) + this.scroll.y();
-                    if let Some(block) = layout.blocks.get(start.file).filter(|block| block.rows > 0) {
+                    let file = selecting.anchor.0.file;
+                    if let Some(block) = layout.blocks.get(file).filter(|block| block.rows > 0) {
                         let line = layout.line_at(block, y);
-                        let offset = if pointer.y < viewport.top() {
-                            0
-                        } else {
-                            shown(&document.files[start.file].lines[line]).len()
-                        };
-                        let end = Place { file: start.file, line, offset };
-                        this.selection = Some((start.min(end), start.max(end)));
+                        let offset =
+                            if pointer.y < viewport.top() { 0 } else { shown(&document.files[file].lines[line]).len() };
+                        this.selection = layout.selected(&document, selecting, Place { file, line, offset });
                     }
                     cx.notify();
                     true
@@ -1204,6 +1371,225 @@ impl CodeView {
             }
             let _ = this.update(cx, |this, _| this.autoscroll = None);
         }));
+    }
+}
+
+/// Finding in the code: the card above it, the search, the current match.
+impl CodeView {
+    /// Whether the find card shows.
+    pub fn finds(&self) -> bool {
+        self.find.shown
+    }
+
+    /// Runs ⌘F, ⌘G and ⇧⌘G while the code or its find field has the keys.
+    pub fn find_command(&mut self, command: &str, help: FindHelp, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            "find.open" => self.open_find(help, window, cx),
+            _ if !self.find.shown => self.open_find(help, window, cx),
+            _ => self.step_find(command == "find.previous", cx),
+        }
+    }
+
+    /// Shows the card with the text selected in the code, or with what it had, and gives its field
+    /// the keys.
+    pub fn open_find(&mut self, help: FindHelp, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(query) = code_find::query_from(self.selected_text()) {
+            self.find.query = query;
+        }
+        let headed = self.shown.as_ref().is_some_and(|shown| shown.document.headed);
+        let placeholder = if headed { "Search in changes" } else { "Search in file" };
+        let card = self.find_card(placeholder, window, cx);
+        card.update(cx, |card, _| card.help = help);
+        self.find.shown = true;
+        self.find.focus_requests += 1;
+        cx.notify();
+    }
+
+    /// Hides the card, leaves the current match selected and gives the code the keys back.
+    pub fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.find.shown {
+            return;
+        }
+        self.find.shown = false;
+        if let Some(found) = self.find.current_match() {
+            let at = |offset| Place { file: found.file, line: found.line, offset };
+            self.selection = Some((at(found.range.start), at(found.range.end)));
+        }
+        self.find.forget();
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn step_find(&mut self, back: bool, cx: &mut Context<Self>) {
+        self.find.step(back);
+        cx.notify();
+    }
+
+    fn set_find_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if query == self.find.query {
+            return;
+        }
+        self.find.query = query;
+        cx.notify();
+    }
+
+    fn find_card(
+        &mut self,
+        placeholder: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FindCard> {
+        if let Some(card) = &self.find.card {
+            return card.clone();
+        }
+        let (queried, stepped, closed) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
+        let callbacks = FindCallbacks {
+            query: Rc::new(move |query, _, cx| {
+                let _ = queried.update(cx, |view, cx| view.set_find_query(query, cx));
+            }),
+            step: Rc::new(move |back, _, cx| {
+                let _ = stepped.update(cx, |view, cx| view.step_find(back, cx));
+            }),
+            close: Rc::new(move |window, cx| {
+                let _ = closed.update(cx, |view, cx| view.close_find(window, cx));
+            }),
+        };
+        let card = cx.new(|cx| FindCard::new("code-find", placeholder, FindHelp::default(), callbacks, window, cx));
+        self.find.card = Some(card.clone());
+        card
+    }
+
+    /// Searches the document off the main thread when the query or the document changed since the
+    /// last search.
+    fn follow_find(&mut self, cx: &mut Context<Self>) {
+        let Some(document) = self.shown.as_ref().map(|shown| shown.document.clone()).filter(|_| self.find.shown) else {
+            return;
+        };
+        let query = self.find.query.clone();
+        let asked = self.find.asked.as_ref();
+        if asked.is_some_and(|(asked, searched)| *asked == query && Arc::ptr_eq(searched, &document)) {
+            return;
+        }
+        self.find.asked = Some((query.clone(), document.clone()));
+        self.find.generation += 1;
+        let generation = self.find.generation;
+        let search = cx.background_spawn(async move { code_find::find(&document, &query) });
+        self.find.searching = true;
+        self.find.search = Some(cx.spawn(async move |this, cx| {
+            let matches = search.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.find.generation != generation {
+                    return;
+                }
+                this.find.set_matches(matches);
+                this.find.searching = false;
+                this.find.current = this.first_match();
+                this.find.reveal = true;
+                this.find.take_held_steps();
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The first match at the top of what shows or under it, under the heading pinned there in a
+    /// diff, in a file that is open; else the first of all.
+    fn first_match(&self) -> Option<usize> {
+        let matches = &self.find.found.matches;
+        if matches.is_empty() {
+            return None;
+        }
+        let Some(laid) = &self.shown else { return Some(0) };
+        let top = self.scroll.y() + if laid.document.headed { HEADING_HEIGHT } else { 0. };
+        let under = matches.iter().position(|found| {
+            laid.layout.blocks.get(found.file).is_some_and(|block| {
+                block.rows > found.line && block.lines_top() + found.line as f32 * LINE_HEIGHT >= top
+            })
+        });
+        Some(under.unwrap_or(0))
+    }
+
+    /// Brings the current match into view a quarter down, unless it shows, and right of the
+    /// numbers. A match in a closed file opens it first, and comes into view once it is laid out.
+    fn reveal_match(
+        &mut self,
+        document: &CodeDocument,
+        layout: &Layout,
+        collapsed: &HashSet<String>,
+        actions: &CodeActions,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.find.reveal {
+            return;
+        }
+        let Some(found) = self.find.current_match().cloned() else {
+            self.find.reveal = false;
+            return;
+        };
+        let Some(block) = layout.blocks.get(found.file).filter(|block| block.rows > found.line) else {
+            let path = document.files.get(found.file).map(|file| file.path.clone()).unwrap_or_default();
+            if self.find.opening || !document.headed || !collapsed.contains(&path) {
+                self.find.reveal = self.find.opening;
+                return;
+            }
+            self.find.opening = true;
+            let toggle = actions.on_toggle.clone();
+            window.defer(cx, move |window, cx| toggle(&path, window, cx));
+            return;
+        };
+        self.find.reveal = false;
+        self.find.opening = false;
+        let text = shown(&document.files[found.file].lines[found.line]).into_owned();
+        let mono = font(theme::MONO_FONT, FontWeight::NORMAL, false);
+        let shaped = window.text_system().shape_line(
+            text.clone().into(),
+            theme::CODE_SIZE.into(),
+            &[run(text.len(), mono, transparent_black())],
+            None,
+        );
+        let left = layout.gutter + TEXT_INSET + f32::from(shaped.x_for_index(found.range.start.min(text.len())));
+        let right = layout.gutter + TEXT_INSET + f32::from(shaped.x_for_index(found.range.end.min(text.len())));
+        let line_top = block.lines_top() + found.line as f32 * LINE_HEIGHT;
+        let shown_size = self.scroll.viewport.get().size;
+        let (width, height) = (f32::from(shown_size.width), f32::from(shown_size.height));
+        let at = self.scroll.get();
+        let (x, y) = (f32::from(at.x), f32::from(at.y));
+        let heading = if document.headed { HEADING_HEIGHT } else { 0. };
+        let (mut to_x, mut to_y) = (x, y);
+        if line_top < y + heading || line_top + LINE_HEIGHT > y + height - LINE_HEIGHT {
+            to_y = line_top - heading - height / 4.;
+        }
+        if left < x + layout.gutter + 8. || right > x + width - 8. {
+            to_x = (left - layout.gutter - width / 3.).max(0.);
+        }
+        if (to_x, to_y) != (x, y) {
+            self.scroll.set(point(px(to_x), px(to_y)));
+        }
+    }
+
+    /// The card finding shows above the code, at its right, while it shows.
+    fn find_strip(&mut self, headed: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let card = self.find.card.clone().filter(|_| self.find.shown)?;
+        let shown = FindShown {
+            query: self.find.query.clone(),
+            label: self.find.label(),
+            count: self.find.found.matches.len(),
+            focus_requests: self.find.focus_requests,
+        };
+        card.update(cx, |card, cx| {
+            card.set_placeholder(if headed { "Search in changes" } else { "Search in file" }, window, cx);
+            card.show(shown, window, cx);
+        });
+        let strip = div()
+            .key_context("CodeFind")
+            .flex_none()
+            .w_full()
+            .p(px(find_bar::GAP))
+            .flex()
+            .justify_end()
+            .bg(colors(cx).background)
+            .child(card);
+        Some(strip)
     }
 }
 
@@ -1445,7 +1831,46 @@ pub fn counts_text(added: u32, removed: u32, c: &theme::Colors) -> (String, Vec<
 
 #[cfg(test)]
 mod tests {
-    use super::{original_offset, shown};
+    use std::collections::HashSet;
+
+    use super::{CodeView, Place, Reach, Selecting, original_offset, shown};
+    use crate::panel::state::{CodeDocument, CodeFile};
+
+    fn document(lines: &[&str]) -> CodeDocument {
+        let file = CodeFile::whole("a.rs".into(), lines.iter().map(|line| line.to_string()).collect());
+        CodeDocument::new("a".into(), vec![file], false, false)
+    }
+
+    fn at(line: usize, offset: usize) -> Place {
+        Place { file: 0, line, offset }
+    }
+
+    #[test]
+    fn a_third_click_selects_its_line_with_the_break() {
+        let document = document(&["let a = 1;", "let b = 2;"]);
+        let layout = CodeView::layout(&document, &HashSet::new(), Vec::new());
+        assert_eq!(layout.span(&document, at(0, 4), Reach::Line), (at(0, 0), at(1, 0)));
+        assert_eq!(layout.span(&document, at(1, 4), Reach::Line), (at(1, 0), at(1, 10)));
+    }
+
+    #[test]
+    fn a_drag_from_a_double_click_selects_whole_words() {
+        let document = document(&["alpha beta gamma"]);
+        let layout = CodeView::layout(&document, &HashSet::new(), Vec::new());
+        let anchor = layout.span(&document, at(0, 7), Reach::Word);
+        assert_eq!(anchor, (at(0, 6), at(0, 10)));
+        let selecting = Selecting { anchor, reach: Reach::Word };
+        assert_eq!(layout.selected(&document, selecting, at(0, 12)), Some((at(0, 6), at(0, 16))));
+        assert_eq!(layout.selected(&document, selecting, at(0, 1)), Some((at(0, 0), at(0, 10))));
+    }
+
+    #[test]
+    fn a_click_without_a_drag_selects_nothing() {
+        let document = document(&["alpha"]);
+        let layout = CodeView::layout(&document, &HashSet::new(), Vec::new());
+        let selecting = Selecting { anchor: (at(0, 2), at(0, 2)), reach: Reach::Letter };
+        assert_eq!(layout.selected(&document, selecting, at(0, 2)), None);
+    }
 
     #[test]
     fn a_tab_reaches_the_next_stop_of_four_columns() {

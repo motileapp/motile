@@ -580,6 +580,8 @@ final class AppStore {
     @ObservationIgnored let core = CoreBridge()
     @ObservationIgnored let transcript = TranscriptModel()
     let find = FindState()
+    /// The code view whose code or find bar has the keys, which ⌘F finds in instead of the thread.
+    @ObservationIgnored weak var codeFindWithKeys: CodeFind?
     /// What the agent did that the right panel shows.
     @ObservationIgnored let agentTranscript = TranscriptModel()
     /// The side chat the right panel shows.
@@ -2941,6 +2943,7 @@ final class AppStore {
         guard panel == nil, viewing == nil, expandedPage == nil, !showsBranches else { return nil }
         if dictation.shown { return { [self] in dictation.cancel() } }
         if settings != nil || showsUsage { return { [self] in closeRoute() } }
+        if let code = codeFindWithKeys, code.shown { return { code.close() } }
         if find.active { return { [self] in closeFind() } }
         if rightPanel.isMaximized { return { [self] in rightPanel.toggleMaximized() } }
         if rightPanel.isOpen, rightPanel.tabs.isBlank { return { [self] in rightPanel.isOpen = false } }

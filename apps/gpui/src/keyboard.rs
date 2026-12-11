@@ -14,6 +14,7 @@ use crate::panel::state::PanelTab;
 use crate::store::shortcuts::KeyPress;
 use crate::store::skills::SkillKey;
 use crate::store::{ComposerScope, Store};
+use crate::thread::find_bar::FindHelp;
 
 /// The commands that run again while their keys are held.
 const REPEATING: [&str; 4] = ["thread.previous", "thread.next", "rightPanel.nextTab", "rightPanel.previousTab"];
@@ -96,6 +97,9 @@ fn handle(store: &Entity<Store>, event: &KeystrokeEvent, window: &mut Window, cx
     if state.right_panel.is_open && matches!(state.panel_tabs().active, Some(PanelTab::File(_))) {
         context.push("imageShown");
     }
+    if crate::panel::code_view::with_keys(window, cx).is_some_and(|view| view.read(cx).finds()) {
+        context.push("findOpen");
+    }
     let Some(command) = state.shortcuts.command_for(&press, &context).map(String::from) else { return false };
     // The command panel takes its own keys, the digits of its rows among them.
     if state.panel.is_some() && command != "commandPalette.toggle" && command != "threadPicker.toggle" {
@@ -121,6 +125,13 @@ fn record(store: &Entity<Store>, keystroke: &Keystroke, cx: &mut App) {
 /// Runs the command: what the window does itself here, the rest in the store. Whether there was
 /// anything to do.
 pub fn perform(store: &Entity<Store>, command: &str, window: &mut Window, cx: &mut App) -> bool {
+    if matches!(command, "find.open" | "find.next" | "find.previous")
+        && let Some(view) = crate::panel::code_view::with_keys(window, cx)
+    {
+        let help = FindHelp::new(&store.read(cx).shortcuts);
+        view.update(cx, |view, cx| view.find_command(command, help, window, cx));
+        return true;
+    }
     match command {
         "rightPanel.close" => {
             close(store, window.window_handle(), cx);

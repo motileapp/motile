@@ -48,6 +48,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import app.motile.LocalStore
+import app.motile.core.shortcutHelp
 import app.motile.core.Loaded
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
@@ -142,6 +143,7 @@ fun FileSurface(target: PanelTarget, path: String) {
     val palette = LocalPalette.current
     val tab = PanelTab.File(path)
     var asked by remember { mutableIntStateOf(0) }
+    val find = remember(path) { CodeFind() }
     Column(Modifier.fillMaxSize()) {
         PanelBar {
             val folder = path.substringBeforeLast('/', "")
@@ -151,6 +153,9 @@ fun FileSurface(target: PanelTarget, path: String) {
             }
             Text(title, Modifier.weight(1f), size = TextSize.Xs, weight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.StartEllipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if ((content.contents[tab] as? Loaded.Ready)?.value is FileContent.Text) {
+                    ActionButton(icon = Symbol.Search, help = store.shortcutHelp("Search in file", "find.open"), margin = beside(end = panelBarGap)) { find.open() }
+                }
                 CopyButton("Copy the path", margin = beside(end = panelBarGap)) { Platform.copy(path) }
                 ActionButton(icon = Symbol.RotateCw, help = "Read the file again", pending = tab in content.reading) { asked += 1 }
             }
@@ -165,6 +170,7 @@ fun FileSurface(target: PanelTarget, path: String) {
                         shown.document,
                         lines = store.rightPanel.fileLines?.takeIf { it.path == path },
                         onLinesShown = store.rightPanel::shownLines,
+                        find = find,
                     )
                 }
                 is FileContent.Image -> PanelImage(shown.picture)
@@ -244,13 +250,19 @@ fun ChangeSurface(target: PanelTarget, turn: String, path: String) {
     val panel = store.rightPanel
     val content = panel.content
     var closed by remember { mutableStateOf(false) }
+    val find = remember { CodeFind() }
+    val loaded = content.contents[PanelTab.Change(turn, path)]
+    val text = (loaded?.value as? FileContent.Text)?.takeIf { it.document.files.isNotEmpty() }
     Column(Modifier.fillMaxSize()) {
         PanelBar {
             Text(panel.nameOfTurn(turn), Modifier.weight(1f), size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.foreground, maxLines = 1)
-            ActionButton(icon = Symbol.Diff, help = "Show everything this turn changed") { panel.showDiff(DiffScope.Turn(turn), revealing = path) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (text != null) {
+                    ActionButton(icon = Symbol.Search, help = store.shortcutHelp("Search in changes", "find.open"), margin = beside(end = panelBarGap)) { find.open() }
+                }
+                ActionButton(icon = Symbol.Diff, help = "Show everything this turn changed") { panel.showDiff(DiffScope.Turn(turn), revealing = path) }
+            }
         }
-        val loaded = content.contents[PanelTab.Change(turn, path)]
-        val text = (loaded?.value as? FileContent.Text)?.takeIf { it.document.files.isNotEmpty() }
         when {
             loaded == null || loaded == Loaded.Loading -> PanelLoading()
             loaded is Loaded.Failed -> PanelMessage(loaded.message, failed = true)
@@ -264,6 +276,7 @@ fun ChangeSurface(target: PanelTarget, turn: String, path: String) {
                     onOpenFile = { panel.open(PanelTab.File(it)) },
                     onMedia = { content.loadMedia(it, target) },
                     onOpenMedia = content::viewMedia,
+                    find = find,
                 )
             }
         }

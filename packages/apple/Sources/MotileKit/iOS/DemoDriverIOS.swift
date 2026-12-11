@@ -34,6 +34,7 @@ import UserNotifications
 ///     chip <label>                      taps the reply's file chip that says it
 ///     shell <command>|keyboard          runs a command in the terminal shown, or gives it the keyboard
 ///     change <path>                     opens what the latest turn changed in a file
+///     code find [text]|next|previous|close  opens the code view's find with the text, or moves through what it found, or closes it
 ///     sheet commands|projects|settings|usage|server|thread|update|close
 ///     relay <url>|off                   sets the account's relay, or goes back to iroh's
 ///     settings <section>|search <text>|pick <group>|close
@@ -258,6 +259,18 @@ enum DemoDriver {
             default: store.rightPanel.isOpen = false
             }
         case "file": store.rightPanel.open(.file(rest))
+        case "code":
+            guard let find = views(CodeView.self).last?.shownFind else { return }
+            let words = rest.split(separator: " ", maxSplits: 1).map(String.init)
+            switch words.first {
+            case "find":
+                find.open()
+                if words.count > 1 { find.query = words[1] }
+            case "next": find.step(back: false)
+            case "previous": find.step(back: true)
+            case "close": find.close()
+            default: break
+            }
         case "chip":
             for view in views(RowTextView.self) {
                 let text = view.content

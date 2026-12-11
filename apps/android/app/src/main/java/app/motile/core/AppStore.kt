@@ -14,6 +14,7 @@ import app.motile.composer.SkillChip
 import app.motile.notifications.AlertNotifications
 import app.motile.notifications.KeptWork
 import app.motile.notifications.Pushes
+import app.motile.panel.CodeFind
 import app.motile.panel.PanelTab
 import app.motile.panel.PanelTarget
 import app.motile.panel.RightPanel
@@ -580,6 +581,8 @@ class AppStore(private val context: Context) {
     val preferences = AccountPreferences(core) { alert(it) }
     val transcript = TranscriptModel()
     val find = FindState()
+    /** The code view whose code or find card has the keys, which a keyboard's find shortcut finds in instead of the thread. */
+    var codeFindWithKeys: CodeFind? = null
     /** Asks the sidebar's search field to take the keys with what it has selected. */
     var searchFocusRequests by mutableIntStateOf(0)
     /** What the agent did that the right panel shows. */
