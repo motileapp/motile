@@ -6,6 +6,7 @@ pub mod find;
 pub mod kit;
 pub mod map;
 pub mod model;
+pub mod model_cards;
 pub mod openui;
 pub mod prose;
 pub mod quotes;

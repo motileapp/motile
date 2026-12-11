@@ -25,6 +25,8 @@ struct ThreadLinks {
     store: Option<WeakEntity<Store>>,
     hovered: Option<Hovered>,
     hovers: u64,
+    /// The text and the place of the chip the pointer was last on, which a press keeps.
+    pointed: Option<(ElementId, String, Bounds<Pixels>)>,
 }
 
 impl Global for ThreadLinks {}
@@ -79,6 +81,12 @@ pub fn lit(owner: &ElementId, url: &str, cx: &App) -> bool {
     hovered.is_some_and(|hovered| &hovered.owner == owner && hovered.url == url)
 }
 
+/// The text and the place of the chip of `url` the pointer was last on.
+pub fn pointed(url: &str, cx: &App) -> Option<(ElementId, Bounds<Pixels>)> {
+    let (owner, _, bounds) = cx.try_global::<ThreadLinks>()?.pointed.as_ref().filter(|(_, at, _)| at == url)?;
+    Some((owner.clone(), *bounds))
+}
+
 /// Opens the thread the chip links to, or says it isn't on any of the account's servers.
 pub fn open(url: &str, _window: &mut Window, cx: &mut App) {
     leave(cx);
@@ -104,6 +112,7 @@ pub fn hover(owner: &ElementId, under: Option<(String, Bounds<Pixels>)>, cx: &mu
     }
     links.hovers += 1;
     let hovers = links.hovers;
+    links.pointed = Some((owner.clone(), url.clone(), bounds));
     links.hovered = Some(Hovered { owner: owner.clone(), url, bounds, shown: false });
     cx.refresh_windows();
     cx.spawn(async move |cx| {

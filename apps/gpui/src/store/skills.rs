@@ -1,14 +1,16 @@
 //! The skills that fit the word typed before the composer's cursor, as the Mac app's
 //! `Core/Skills.swift` keeps them: the menu, the row lit in it, and the skill picked from it. A
-//! word that starts with `@` lists threads, whose links the composer shows as chips too.
+//! word that starts with `@` lists models and threads, whose mentions and links the composer shows
+//! as chips too.
 
 use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::*;
 use motile_core::api::Command;
+use motile_core::model_mentions::MenuModel;
 use motile_core::render::markdown::utf16_len;
-use motile_core::render::rows::{ChipQuote, ChipThread, SkillChip};
+use motile_core::render::rows::{ChipModel, ChipQuote, ChipThread, SkillChip};
 use serde::Deserialize;
 
 use super::{ComposerScope, Store};
@@ -38,6 +40,9 @@ pub struct SkillRow {
     /// The link to the thread it is, which picking it writes in place of the word typed.
     #[serde(default)]
     pub link: Option<String>,
+    /// The model it is, whose mention picking it writes in place of the word typed.
+    #[serde(default)]
+    pub model: Option<MenuModel>,
 }
 
 /// A skill a text names by its `$name`, the side chat command it starts with, a thread it links
@@ -54,6 +59,8 @@ pub struct SkillSpan {
     pub thread: Option<ChipThread>,
     #[serde(default)]
     pub quote: Option<ChipQuote>,
+    #[serde(default)]
+    pub model: Option<ChipModel>,
 }
 
 #[derive(Deserialize, Default)]
@@ -79,6 +86,8 @@ pub enum PickKind {
     Command,
     /// A thread, by the link that names it.
     Thread(String),
+    /// A model, by the mention that names it.
+    Model(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -276,10 +285,11 @@ impl Store {
         let Some(menu) = &self.skills.menu else { return };
         let Some(row) = menu.rows.get(index.unwrap_or(self.skills.highlight)) else { return };
         let id = self.skills.pick.as_ref().map_or(0, |pick| pick.id) + 1;
-        let kind = match (&row.link, row.source.as_str()) {
-            (Some(link), _) => PickKind::Thread(link.clone()),
-            (None, "Motile") => PickKind::Command,
-            (None, _) => PickKind::Skill,
+        let kind = match (&row.model, &row.link, row.source.as_str()) {
+            (Some(model), _, _) => PickKind::Model(model.written.clone()),
+            (None, Some(link), _) => PickKind::Thread(link.clone()),
+            (None, None, "Motile") => PickKind::Command,
+            (None, None, _) => PickKind::Skill,
         };
         let (name, label, scope) = (row.name.clone(), row.label.clone(), self.skills.scope.clone());
         self.skills.pick = Some(SkillPick { id, name, label, kind, scope });
@@ -329,11 +339,12 @@ impl Store {
     }
 }
 
-/// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, or a
-/// quote's or an answer's.
+/// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's
+/// or an answer's, or a model's mention.
 pub fn may_have_chips(text: &str) -> bool {
     use motile_protocol::{quotes, thread_links};
     text.contains('$')
+        || text.contains("model:")
         || text.trim_start().starts_with('/')
         || [thread_links::SCHEME, quotes::QUOTE, quotes::REPLY].iter().any(|scheme| text.contains(scheme))
 }
@@ -384,6 +395,7 @@ mod tests {
         assert!(may_have_chips("see [Fix](motile://thread/s1/t1)"));
         assert!(may_have_chips("as [it said](motile://quote/s1/t1/i1)"));
         assert!(may_have_chips("[Fixed it](motile://reply/s1/t1/i1) why?"));
+        assert!(may_have_chips("ask model:claude-code/claude-opus-5-5"));
         assert!(!may_have_chips("see https://motile.app and a/b"));
     }
 
@@ -408,6 +420,7 @@ mod tests {
             thread: None,
             file: None,
             quote: None,
+            model: None,
         };
         assert_eq!(chips_in("run $review", "\n  run $review\n", &[chip(7)]), Some(vec![chip(4)]));
         assert_eq!(chips_in("run $review", "\u{3000}run $review", &[chip(5)]), Some(vec![chip(4)]), "in UTF-16 units");

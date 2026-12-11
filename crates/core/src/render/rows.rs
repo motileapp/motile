@@ -20,6 +20,8 @@ use motile_protocol::wire::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::model_mentions::{self, KnownModel};
+
 use super::agents::{self, AgentState, AgentView, ThreadState, workflow_name};
 use super::computer_use;
 use super::highlight::{self, Incremental, Spans};
@@ -471,6 +473,8 @@ pub struct Places {
     pub moved_to: Option<Moved>,
     /// Where it came from, and when: its rows from then on follow the row that says so.
     pub moved_from: Option<(Moved, f64)>,
+    /// The models the servers run, which name the chips of the models the messages name.
+    pub models: Vec<KnownModel>,
 }
 
 impl Places {
@@ -483,6 +487,7 @@ impl Places {
             moved_to: moved_to.map(|at| Moved::new(true, at, name(at))),
             moved_from: moved_from.map(|(at, since)| (Moved::new(false, at, name(at)), since)),
             names,
+            models: Vec::new(),
         }
     }
 
@@ -1201,6 +1206,7 @@ impl Transcript {
             shown.push(Cow::Owned(Row { id: "moved/to".to_string(), item, nested: false, kind, after: None }));
         }
         name_servers(&mut shown, &self.places);
+        name_models(&mut shown, &self.places.models);
         if self.frozen {
             shown.iter_mut().for_each(stop_clock);
         }
@@ -1387,6 +1393,23 @@ fn name_servers(rows: &mut [Cow<'_, Row>], places: &Places) {
             RowKind::User { sender, .. } => sender.server = places.name(&sender.server_id),
             RowKind::Agent { agent } => agent.server = agent.server_id.as_deref().map(|id| places.name(id)),
             _ => {}
+        }
+    }
+}
+
+/// Names the models the messages name by the servers' names for them.
+fn name_models(rows: &mut [Cow<'_, Row>], models: &[KnownModel]) {
+    for row in rows {
+        let (RowKind::User { skills, .. } | RowKind::Queued { skills, .. }) = &row.kind else { continue };
+        if !skills.iter().any(|chip| chip.model.is_some()) {
+            continue;
+        }
+        let mut named = skills.clone();
+        if !model_mentions::name(&mut named, models) {
+            continue;
+        }
+        if let RowKind::User { skills, .. } | RowKind::Queued { skills, .. } = &mut row.to_mut().kind {
+            *skills = named;
         }
     }
 }
@@ -2085,6 +2108,19 @@ pub struct SkillChip {
     /// The reply a quote's or an answer's chip brings into sight.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<ChipQuote>,
+    /// The model a model's chip names, whose card it opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<ChipModel>,
+}
+
+/// The model a chip names: its agent and its id, the address that opens its card, and the mention
+/// as the text writes it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ChipModel {
+    pub agent: Agent,
+    pub id: String,
+    pub url: String,
+    pub written: String,
 }
 
 /// The reply a chip quotes or answers, and the link as the text writes it, which `reveal_quote`
@@ -2117,8 +2153,8 @@ pub struct ChipFile {
     pub written: String,
 }
 
-/// The chips of a message: the skills it starts by their `$name`s, the threads it links to, and
-/// the replies it quotes or answers.
+/// The chips of a message: the skills it starts by their `$name`s, the threads it links to, the
+/// replies it quotes or answers, and the models it names, by their ids until `name_models`.
 pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
     let threads = thread_links::links(text);
     let pointers = quotes::pointers(text);
@@ -2137,6 +2173,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
         thread: None,
         file: None,
         quote: None,
+        model: None,
     });
     let threads =
         threads.iter().filter(|link| !pointers.iter().any(|pointer| pointer.range.contains(&link.range.start)));
@@ -2152,6 +2189,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
         }),
         file: None,
         quote: None,
+        model: None,
     });
     let quoted = pointers.iter().map(|pointer| SkillChip {
         start: markdown::utf16_len(&text[..pointer.range.start]),
@@ -2168,8 +2206,12 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
             item_id: pointer.item_id.clone(),
             written: text[pointer.range.clone()].to_string(),
         }),
+        model: None,
     });
-    let mut chips: Vec<SkillChip> = skills.chain(threads).chain(quoted).collect();
+    let mentions = motile_protocol::model_mentions::mentions(text);
+    let models = mentions.iter().filter(|mention| !in_link(mention.range.start));
+    let models = models.map(|mention| crate::model_mentions::chip(text, mention));
+    let mut chips: Vec<SkillChip> = skills.chain(threads).chain(quoted).chain(models).collect();
     chips.sort_by_key(|chip| chip.start);
     chips
 }
@@ -3877,6 +3919,7 @@ mod tests {
             names: names.into_iter().collect(),
             moved_to: moved_to.map(|server| Moved::new(true, &at(server), "workshop".into())),
             moved_from: moved_from.map(|(server, since)| (Moved::new(false, &at(server), "studio".into()), since)),
+            models: Vec::new(),
         }
     }
 
@@ -3915,6 +3958,27 @@ mod tests {
         let [(index, row)] = &moved_rows(&transcript)[..] else { panic!("one moved row") };
         assert_eq!((*index, &row["label"]), (transcript.rows().len() - 1, &"Moved to workshop".into()));
         assert!(transcript.set_places(places(Some("w"), None)).is_none());
+    }
+
+    #[test]
+    fn a_model_a_message_names_is_a_chip_named_by_the_servers_once_they_run_it() {
+        let mut transcript = Transcript::new("/srv/api");
+        transcript.load(vec![item("a", 0, said("Have model:claude-code/claude-opus-5-5 review it"))]);
+        let chip = |transcript: &Transcript| serde_json::to_value(&transcript.rows()[0]).unwrap()["skills"][0].clone();
+        assert_eq!(
+            (chip(&transcript)["label"].as_str(), chip(&transcript)["start"].as_u64()),
+            (Some("claude-opus-5-5"), Some(5))
+        );
+        assert_eq!(chip(&transcript)["model"]["written"], "model:claude-code/claude-opus-5-5");
+
+        let opus = KnownModel {
+            agent: Agent::Claude,
+            id: "claude-opus-5-5".into(),
+            name: "Claude Opus 5.5".into(),
+            contexts: Vec::new(),
+        };
+        assert!(transcript.set_places(Places { models: vec![opus], ..places(None, None) }).is_some());
+        assert_eq!(chip(&transcript)["label"], "Claude Opus 5.5");
     }
 
     #[test]

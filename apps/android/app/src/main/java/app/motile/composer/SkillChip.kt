@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.SpanStyle
@@ -25,8 +26,10 @@ import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import androidx.core.content.res.ResourcesCompat
 import app.motile.R
+import app.motile.core.Agent
 import app.motile.core.ChipKind
 import app.motile.core.ChipQuote
+import app.motile.core.ModelMention
 import app.motile.core.SkillSpan
 import app.motile.core.linkAddress
 import app.motile.platform.Platform
@@ -41,6 +44,9 @@ import app.motile.theme.at
 import app.motile.theme.fontSize
 import app.motile.theme.symbolSide
 import app.motile.ui.ImageFiles
+import app.motile.ui.color
+import app.motile.ui.drawSymbol
+import app.motile.ui.symbol
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -50,8 +56,9 @@ import kotlin.math.roundToInt
  * skill colour, on its wash. In the text it stays its `$name`; only what is shown is the chip. The
  * side chat command a message starts with is one in the working colour, with the side chat's symbol,
  * and a thread it links to one in the working colour too, with its project's icon and its title. A
- * reply it quotes or answers is one like a thread's, with the quote's or the reply's symbol, and a
- * file a reply points at one with the file symbol.
+ * reply it quotes or answers is one like a thread's, with the quote's or the reply's symbol, a
+ * file a reply points at one with the file symbol, and a model a message names one in the text's
+ * colour, with its agent's logo.
  */
 object SkillChip {
     val symbol = Symbol.Box
@@ -82,9 +89,22 @@ object SkillChip {
         ChipKind.Quote -> Symbol.Quote
         ChipKind.Reply -> Symbol.Reply
         ChipKind.File -> Symbol.FileText
+        ChipKind.Model -> symbol
     }
 
-    private fun Palette.chipColor(kind: ChipKind) = if (kind == ChipKind.Skill) skill else process
+    private fun Palette.chipColor(kind: ChipKind) = when (kind) {
+        ChipKind.Skill -> skill
+        ChipKind.Model -> foreground
+        else -> process
+    }
+
+    /** A model's chip is in the text's colour, which the coloured kinds' opacities leave too strong. */
+    private fun wash(kind: ChipKind, lit: Boolean): Opacity = when {
+        kind == ChipKind.Model -> if (lit) Opacity.ChipTintLit else Opacity.ChipTint
+        else -> if (lit) Opacity.ColorTintChart else Opacity.ColorTint
+    }
+
+    private fun edge(kind: ChipKind): Opacity = if (kind == ChipKind.Model) Opacity.ChipEdge else Opacity.ColorTintChart
 
     /** What a thread's chip shows before its title: its project's icon file, or else the project's symbol. */
     data class ThreadIcon(val symbol: Symbol, val path: String? = null)
@@ -139,15 +159,15 @@ object SkillChip {
      * Draws the chip's box behind what it shows, from `start` to `end` of the shown text: from the ascent of the text's font to its
      * descent, as inline code's box is. A chip wider than its line is a piece on each line it lies on: only its real start and end are
      * rounded and edged, and a side a line break cuts is open, its room past the glyphs. Its icon is in a square [iconInset] from its
-     * start's left, top and bottom. A thread's, by its id as `name`, has its project's icon. A thread's, a quote's or a file's chip
-     * under the finger or the pointer is `lit`.
+     * start's left, top and bottom. A thread's, by its id as `name`, has its project's icon, and a model's its `agent`'s logo. A
+     * thread's, a quote's, a file's or a model's chip under the finger or the pointer is `lit`.
      */
     fun DrawScope.drawBox(
         layout: TextLayoutResult, start: Int, end: Int, scrolled: Float, palette: Palette, dark: Boolean,
-        kind: ChipKind = ChipKind.Skill, name: String? = null, lit: Boolean = false,
+        kind: ChipKind = ChipKind.Skill, name: String? = null, agent: Agent? = null, lit: Boolean = false,
     ) {
-        val wash = palette.chipColor(kind).at(if (lit) Opacity.ColorTintChart else Opacity.ColorTint, dark)
-        val edge = palette.chipColor(kind).at(Opacity.ColorTintChart, dark)
+        val wash = palette.chipColor(kind).at(wash(kind, lit), dark)
+        val edge = palette.chipColor(kind).at(edge(kind), dark)
         measure.textSize = (layout.layoutInput.style.fontSize.takeIf { it.isSpecified } ?: Theme.proseSize).toPx()
         val font = measure.fontMetrics
         val corner = radius.toPx()
@@ -173,8 +193,13 @@ object SkillChip {
             }
             if (!piece.starts || start + 1 >= end) continue
             val inset = iconInset.dp.toPx()
+            val side = bottom - top - inset * 2
+            if (agent != null && kind == ChipKind.Model) {
+                translate(piece.left + inset, top + inset) { drawSymbol(agent.symbol, side, agent.color(palette)) }
+                continue
+            }
             val icon = name?.takeIf { kind == ChipKind.Thread }?.let(threadIcon) ?: ThreadIcon(symbol(kind))
-            drawIcon(icon, Offset(piece.left + inset, top + inset), bottom - top - inset * 2, palette.chipColor(kind))
+            drawIcon(icon, Offset(piece.left + inset, top + inset), side, palette.chipColor(kind))
         }
     }
 
@@ -200,8 +225,10 @@ object SkillChip {
     }
 }
 
-/** A skill's `$name` in the composer's text that shows as a chip, the side chat command's or a thread's link, where it is in the text as written. */
-data class ChipRange(val start: Int, val written: String, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill) {
+/** A skill's `$name` in the composer's text that shows as a chip, the side chat command's, a thread's link or a model's mention, where it is in the text as written. */
+data class ChipRange(
+    val start: Int, val written: String, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val model: ModelMention? = null,
+) {
     val end: Int get() = start + written.length
 
     /** The thread a thread's chip links to, which is its name. */
@@ -215,6 +242,7 @@ data class ChipRange(val start: Int, val written: String, val name: String, val 
         url = if (kind == ChipKind.Thread) linkAddress(written) else null,
         written = written.takeIf { kind.isLink },
         quote = ChipQuote.of(written),
+        model = model,
     )
 }
 

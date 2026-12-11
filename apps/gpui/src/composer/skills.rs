@@ -1,7 +1,7 @@
 //! What the composer's text does with skills, as the Mac app's `ComposerTextMac.swift` does: it
-//! says what is typed before its cursor, puts in the skill or the thread picked from the menu, and
-//! makes chips of the `$name`s of skills, the side chat command it starts with, the threads it
-//! links to and the replies it quotes or answers. The menu hangs over the transcript from the
+//! says what is typed before its cursor, puts in the skill, the model or the thread picked from the
+//! menu, and makes chips of the `$name`s of skills, the side chat command it starts with, the models
+//! it names, the threads it links to and the replies it quotes or answers. The menu hangs over the transcript from the
 //! composer's top, as one of its strips.
 
 use std::cell::Cell;
@@ -152,7 +152,7 @@ impl Composer {
         let chip = match pick.kind {
             PickKind::Skill => skill_token(&pick.name, pick.label, false),
             PickKind::Command => skill_token(&pick.name, pick.label, true),
-            PickKind::Thread(link) => token(link, pick.label),
+            PickKind::Thread(link) | PickKind::Model(link) => token(link, pick.label),
         };
         self.text.update(cx, |text, cx| {
             let Some(typed) = skill_word(&text.value(), text.cursor()) else { return };
@@ -220,12 +220,13 @@ impl Composer {
     fn skill_row(&self, index: usize, row: &SkillRow, lit: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = colors(cx);
         let click = self.store.clone();
-        // Motile's own commands and the threads aren't skills, and say what they are.
+        // Motile's own commands, the models and the threads aren't skills, and say what they are.
         let size = IconSize::text(skill_chip::TEXT_SIZE);
-        let lead = match (&row.link, row.source.as_str()) {
-            (Some(link), _) => crate::transcript::thread_links::icon(&thread_address(link), size, c.process, cx),
-            (None, "Motile") => icons::symbol(row.symbol.as_str(), size).text_color(c.process).into_any_element(),
-            (None, _) => icons::symbol(skill_chip::SYMBOL, size).text_color(c.skill).into_any_element(),
+        let lead = match (&row.model, &row.link, row.source.as_str()) {
+            (Some(model), _, _) => crate::ui::logos::agent_icon(model.agent, size, cx),
+            (None, Some(link), _) => crate::transcript::thread_links::icon(&thread_address(link), size, c.process, cx),
+            (None, None, "Motile") => icons::symbol(row.symbol.as_str(), size).text_color(c.process).into_any_element(),
+            (None, None, _) => icons::symbol(skill_chip::SYMBOL, size).text_color(c.skill).into_any_element(),
         };
         div()
             .id(("skill", index))
@@ -316,12 +317,14 @@ fn skill_token(name: &str, label: impl Into<SharedString>, command: bool) -> Inl
     token(format!("{}{name}", if command { '/' } else { '$' }), label)
 }
 
-/// A chip of `spans`: a thread's, a quote's or an answer's stands for its link.
+/// A chip of `spans`: a model's stands for its mention, a thread's, a quote's or an answer's for its
+/// link.
 fn span_token(span: SkillSpan) -> InlineToken {
-    match (span.quote, span.thread) {
-        (Some(quote), _) => token(quote.written, span.label),
-        (None, Some(thread)) => token(thread.written, span.label),
-        (None, None) => skill_token(&span.name, span.label, span.command),
+    match (span.model, span.quote, span.thread) {
+        (Some(model), _, _) => token(model.written, span.label),
+        (None, Some(quote), _) => token(quote.written, span.label),
+        (None, None, Some(thread)) => token(thread.written, span.label),
+        (None, None, None) => skill_token(&span.name, span.label, span.command),
     }
 }
 
@@ -341,6 +344,7 @@ fn skill_chip(text: &str, range: Range<usize>, token: &InlineToken) -> Option<Sk
         thread: None,
         file: None,
         quote: None,
+        model: None,
     })
 }
 
@@ -357,10 +361,13 @@ pub(super) fn thread_url(token: &InlineToken) -> Option<String> {
     Some(motile_protocol::thread_links::url(link.server, link.thread_id))
 }
 
-/// What the chip stands for, by what it writes: `/name`, a quote's, an answer's or a thread's link,
-/// or `$name`.
+/// What the chip stands for, by what it writes: `/name`, a model's mention, a quote's, an answer's
+/// or a thread's link, or `$name`.
 pub(super) fn kind_of(token: &InlineToken) -> skill_chip::Kind {
     let text = token.text();
+    if let Some(mention) = motile_protocol::model_mentions::mentions(text).first().filter(|it| it.range.start == 0) {
+        return skill_chip::Kind::Model(mention.agent);
+    }
     match text.chars().next() {
         Some('/') => skill_chip::Kind::Command,
         Some('[') if text.contains(&format!("]({}", motile_protocol::quotes::QUOTE)) => skill_chip::Kind::Quote,

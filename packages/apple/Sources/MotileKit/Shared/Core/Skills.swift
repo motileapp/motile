@@ -24,6 +24,8 @@ struct SkillRow: Equatable, Identifiable {
     let symbol: Symbol
     /// The link of the thread it is, which picking it writes in place of what was typed.
     let link: String?
+    /// The model it is, whose mention picking it writes in place of what was typed.
+    let model: ModelMention?
 
     var id: String { name }
 
@@ -35,11 +37,12 @@ struct SkillRow: Equatable, Identifiable {
         sourceSymbol = json.string("source_symbol")
         symbol = Symbol(lucide: json.string("symbol")) ?? .box
         link = json.optionalString("link")
+        model = ModelMention(json: json.object("model"))
     }
 }
 
 /// A chip of a text: a skill it starts, where its `$name` is, the side chat command it starts
-/// with, a thread it links to, or a reply it quotes or answers.
+/// with, a thread it links to, a reply it quotes or answers, or a model it names.
 struct SkillSpan {
     var range: NSRange
     let label: String
@@ -52,6 +55,8 @@ struct SkillSpan {
     let file: FileLink?
     /// The reply a quote's or an answer's chip brings into sight.
     let quote: QuoteLink?
+    /// The model a model's chip names.
+    let model: ModelMention?
 
     /// The chip of the composer that stands at `range` of its written text.
     init(range: NSRange, chip: SkillChipAttachment) {
@@ -62,6 +67,7 @@ struct SkillSpan {
         thread = chip.thread
         file = nil
         quote = QuoteLink(written: chip.written)
+        model = chip.model
     }
 
     init(json: JSON) {
@@ -72,30 +78,35 @@ struct SkillSpan {
         self.thread = thread?.string("url")
         self.file = file.map(FileLink.init(json:))
         quote = json.object("quote").flatMap(QuoteLink.init(json:))
-        kind = quote.map { $0.isReply ? .reply : .quote } ?? (thread != nil ? .thread : file != nil ? .file : json.bool("command") ? .command : .skill)
+        model = ModelMention(json: json.object("model"))
+        kind = quote.map { $0.isReply ? .reply : .quote }
+            ?? (thread != nil ? .thread : file != nil ? .file : model != nil ? .model : json.bool("command") ? .command : .skill)
         switch kind {
         case .thread: written = thread?.string("written") ?? ""
         case .quote, .reply: written = quote?.written ?? ""
         case .file: written = file?.string("written") ?? ""
+        case .model: written = model?.written ?? ""
         case .command: written = "/" + json.string("name")
         case .skill: written = "$" + json.string("name")
         }
     }
 
-    /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, or a
-    /// quote's or an answer's.
+    /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a
+    /// quote's or an answer's, or a model's mention.
     static func mayBeIn(_ text: String) -> Bool {
         text.contains("$") || text.drop { $0.isWhitespace }.hasPrefix("/") || ThreadLink.mayBeIn(text) || QuoteLink.mayBeIn(text)
+            || text.contains("model:")
     }
 }
 
 /// What the composer's text puts in place of the word typed before its cursor: a skill's chip,
-/// Motile's own command's or a thread's.
+/// Motile's own command's, a thread's or a model's.
 struct SkillPick: Equatable {
     let id: Int
     let label: String
     var kind = SkillChip.Kind.skill
     let written: String
+    var model: ModelMention?
 }
 
 /// What the composer's text does with skills: says what is typed before its cursor, gives the
@@ -128,6 +139,7 @@ extension Symbol {
         case "user-round": self = .userRound
         case "blocks": self = .blocks
         case "box": self = .box
+        case "cpu": self = .cpu
         case "message-square": self = .messageSquare
         case "message-square-text": self = .messageSquareText
         case "messages-square": self = .messagesSquare
@@ -273,6 +285,7 @@ extension AppStore {
         guard let menu = skillMenu, let row = row ?? (menu.rows.indices.contains(skillHighlight.index) ? menu.rows[skillHighlight.index] : nil) else { return }
         let id = (skillPick?.id ?? 0) + 1
         skillPick = switch (row.link, row.source == "Motile") {
+        case _ where row.model != nil: SkillPick(id: id, label: row.label, kind: .model, written: row.model?.written ?? "", model: row.model)
         case (let link?, _): SkillPick(id: id, label: row.label, kind: .thread, written: link)
         case (nil, true): SkillPick(id: id, label: row.label, kind: .command, written: "/" + row.name)
         case (nil, false): SkillPick(id: id, label: row.label, kind: .skill, written: "$" + row.name)

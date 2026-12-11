@@ -3,10 +3,11 @@
 //! The side chat command a message starts with is one in the working colour with the side chat's
 //! symbol, and so is a thread it links to, with its project's icon, a reply it quotes or answers,
 //! with the quote's or the reply's symbol, and a file of the thread's folder a reply points at, with
-//! the file's icon.
+//! the file's icon. A model a message names is one in the text's colour, with its agent's logo.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use motile_protocol::wire::Agent;
 
 use crate::theme::{Colors, IconSize, Opacity, Radius, TextSize, colors};
 use crate::ui::icons;
@@ -22,6 +23,7 @@ pub enum Kind {
     Quote,
     Reply,
     File,
+    Model(Agent),
 }
 
 impl Kind {
@@ -33,6 +35,7 @@ impl Kind {
             Self::Quote => "quote",
             Self::Reply => "reply",
             Self::File => "file-text",
+            Self::Model(_) => SYMBOL,
         }
     }
 
@@ -40,14 +43,34 @@ impl Kind {
         match self {
             Self::Skill => c.skill,
             Self::Command | Self::Thread | Self::Quote | Self::Reply | Self::File => c.process,
+            Self::Model(_) => c.foreground,
         }
+    }
+
+    /// Its wash, `lit` at `lit_tint` for the coloured kinds. A model's is in the text's colour,
+    /// which the coloured kinds' opacities leave too strong.
+    fn wash(self, c: &Colors, lit: bool, lit_tint: Opacity) -> Hsla {
+        let opacity = match (self, lit) {
+            (Self::Model(_), false) => Opacity::ChipTint,
+            (Self::Model(_), true) => Opacity::ChipTintLit,
+            (_, false) => Opacity::ColorTint,
+            (_, true) => lit_tint,
+        };
+        c.at(self.color(c), opacity)
+    }
+
+    fn edge(self, c: &Colors) -> Hsla {
+        let opacity = if matches!(self, Self::Model(_)) { Opacity::ChipEdge } else { Opacity::ColorTintChart };
+        c.at(self.color(c), opacity)
     }
 }
 
-/// What a chip draws before its name: a symbol in its colour, or a project's icon in its own.
+/// What a chip draws before its name: a symbol in its colour, an agent's logo in the agent's, or a
+/// project's icon or a logo in its own.
 #[derive(Clone)]
 pub enum Lead {
     Symbol(&'static str),
+    Logo(SharedString, Hsla),
     Image(std::sync::Arc<RenderImage>),
 }
 
@@ -109,8 +132,8 @@ pub fn chip(
         .pr(px(PADDING))
         .rounded(px(Radius::XS))
         .border_1()
-        .border_color(c.at(color, Opacity::ColorTintChart))
-        .bg(c.wash(color, selected))
+        .border_color(kind.edge(c))
+        .bg(kind.wash(c, selected, Opacity::ColorTintStronger))
         .child(lead)
         .child(
             // As tall as the box inside the border, which leaves it unrounded, on a line that puts
@@ -146,7 +169,7 @@ fn box_bounds(from: Pixels, to: Pixels, top: Pixels, line_height: Pixels, ends: 
 
 /// A piece of a chip's box behind a message's name of a skill or a thread, from `from` to `to` on a
 /// line `line_height` tall whose top is `top`, and what leads it on the piece with its start. A
-/// `lit` one is under the pointer.
+/// `lit` one is under the pointer, or its card is open.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_box(
     (from, to, top): (Pixels, Pixels, Pixels),
@@ -161,8 +184,8 @@ pub fn paint_box(
     let c = colors(cx);
     let color = kind.color(c);
     let bounds = box_bounds(from, to, top, line_height, ends);
-    let edge = c.at(color, Opacity::ColorTintChart);
-    let wash = c.at(color, if lit { Opacity::ColorTintChart } else { Opacity::ColorTint });
+    let edge = kind.edge(c);
+    let wash = kind.wash(c, lit, Opacity::ColorTintChart);
     let (start, end) = (round(ends.start), round(ends.end));
     let corners = Corners { top_left: start, bottom_left: start, top_right: end, bottom_right: end };
     let line = |real: bool| if real { px(1.) } else { px(0.) };
@@ -176,6 +199,9 @@ pub fn paint_box(
     match lead {
         Lead::Symbol(symbol) => {
             let _ = window.paint_svg(place, icons::path(symbol), None, TransformationMatrix::unit(), color, cx);
+        }
+        Lead::Logo(path, logo) => {
+            let _ = window.paint_svg(place, path.clone(), None, TransformationMatrix::unit(), *logo, cx);
         }
         Lead::Image(image) => {
             let _ = window.paint_image(place, place, Corners::default(), image.clone(), 0, false);

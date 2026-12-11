@@ -162,6 +162,9 @@
   --opacity-glass-tint: 20%;
   --opacity-accent-opacity: 10%;
   --opacity-accent-tint: 12%;
+  --opacity-chip-tint: 5%;
+  --opacity-chip-tint-lit: 12%;
+  --opacity-chip-edge: 10%;
 }
 
 .dark {
@@ -325,6 +328,9 @@
   --opacity-glass-tint: 50%;
   --opacity-accent-opacity: 10%;
   --opacity-accent-tint: 8%;
+  --opacity-chip-tint: 7%;
+  --opacity-chip-tint-lit: 14%;
+  --opacity-chip-edge: 10%;
 }
 
 :root {

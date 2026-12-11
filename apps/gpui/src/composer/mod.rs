@@ -949,10 +949,15 @@ impl Composer {
             .token(|token, _, cx| {
                 let kind = skills::kind_of(token.token());
                 let thread = kind == crate::ui::skill_chip::Kind::Thread;
-                let lead = skills::thread_url(token.token()).filter(|_| thread).map(|url| {
-                    let color = kind.color(colors(cx));
-                    crate::transcript::thread_links::icon(&url, crate::ui::skill_chip::SYMBOL_SIZE, color, cx)
-                });
+                let lead = match kind {
+                    crate::ui::skill_chip::Kind::Model(agent) => {
+                        Some(crate::ui::logos::agent_icon(agent, crate::ui::skill_chip::SYMBOL_SIZE, cx))
+                    }
+                    _ => skills::thread_url(token.token()).filter(|_| thread).map(|url| {
+                        let color = kind.color(colors(cx));
+                        crate::transcript::thread_links::icon(&url, crate::ui::skill_chip::SYMBOL_SIZE, color, cx)
+                    }),
+                };
                 crate::ui::skill_chip::chip(
                     token.token().label().clone(),
                     kind,

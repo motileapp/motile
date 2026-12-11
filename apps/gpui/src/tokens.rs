@@ -608,6 +608,9 @@ pub enum Opacity {
     GlassTint,
     AccentOpacity,
     AccentTint,
+    ChipTint,
+    ChipTintLit,
+    ChipEdge,
 }
 
 impl Opacity {
@@ -634,6 +637,9 @@ impl Opacity {
             Opacity::GlassTint => 0.2,
             Opacity::AccentOpacity => 0.1,
             Opacity::AccentTint => 0.12,
+            Opacity::ChipTint => 0.05,
+            Opacity::ChipTintLit => 0.12,
+            Opacity::ChipEdge => 0.1,
         }
     }
 
@@ -660,6 +666,9 @@ impl Opacity {
             Opacity::GlassTint => 0.5,
             Opacity::AccentOpacity => 0.1,
             Opacity::AccentTint => 0.08,
+            Opacity::ChipTint => 0.07,
+            Opacity::ChipTintLit => 0.14,
+            Opacity::ChipEdge => 0.1,
         }
     }
 }

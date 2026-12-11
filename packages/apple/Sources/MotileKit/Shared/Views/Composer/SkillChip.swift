@@ -11,10 +11,11 @@ import UIKit
 /// symbol and its name in the skill colour, on its wash. The side chat command a message starts
 /// with is one in the working colour, with the side chat's symbol, and so is a thread it links to,
 /// with its project's icon, a reply it quotes or answers, with the quote's or the reply's symbol, and
-/// a file of the thread's folder a reply points at, with the file symbol.
+/// a file of the thread's folder a reply points at, with the file symbol. A model a message names
+/// is one in the text's colour, with its agent's logo in the agent's colour.
 enum SkillChip {
     enum Kind {
-        case skill, command, thread, quote, reply, file
+        case skill, command, thread, quote, reply, file, model
 
         var symbol: Symbol {
             switch self {
@@ -24,6 +25,7 @@ enum SkillChip {
             case .quote: .quote
             case .reply: .reply
             case .file: .fileText
+            case .model: .box
             }
         }
 
@@ -35,9 +37,30 @@ enum SkillChip {
             self = written.contains("](motile://reply/") ? .reply : .quote
         }
 
-        var color: PlatformColor { self == .skill ? Theme.skill : Theme.process }
-        fileprivate func wash(lit: Bool) -> PlatformColor { (self == .skill ? SkillChip.skillWashes : SkillChip.commandWashes)[lit ? 1 : 0] }
-        fileprivate var edge: PlatformColor { self == .skill ? SkillChip.skillEdge : SkillChip.commandEdge }
+        var color: PlatformColor {
+            switch self {
+            case .skill: Theme.skill
+            case .model: Theme.foreground
+            default: Theme.process
+            }
+        }
+
+        fileprivate func wash(lit: Bool) -> PlatformColor {
+            let washes = switch self {
+            case .skill: SkillChip.skillWashes
+            case .model: SkillChip.modelWashes
+            default: SkillChip.commandWashes
+            }
+            return washes[lit ? 1 : 0]
+        }
+
+        fileprivate var edge: PlatformColor {
+            switch self {
+            case .skill: SkillChip.skillEdge
+            case .model: SkillChip.modelEdge
+            default: SkillChip.commandEdge
+            }
+        }
     }
 
     /// What a thread's chip shows before its name: its project's icon, or the project's symbol.
@@ -64,6 +87,9 @@ enum SkillChip {
     private static let skillEdge = Theme.thinned(Theme.skill, .colorTintChart)
     private static let commandWashes = [Theme.thinned(Theme.process, .colorTint), Theme.thinned(Theme.process, .colorTintChart)]
     private static let commandEdge = Theme.thinned(Theme.process, .colorTintChart)
+    /// A model's, in the text's colour, which the coloured kinds' opacities leave too strong.
+    private static let modelWashes = [Theme.thinned(Theme.foreground, .chipTint), Theme.thinned(Theme.foreground, .chipTintLit)]
+    private static let modelEdge = Theme.thinned(Theme.foreground, .chipEdge)
 
     /// The side of the icon's square in a box `height` tall, which leaves it `iconInset` from the box's left, top and bottom.
     static func iconSide(in height: CGFloat) -> CGFloat {
@@ -89,10 +115,12 @@ enum SkillChip {
     }
 
     /// The chip's box, its edge and its symbol in `rect`, in a view whose y grows downwards. A
-    /// thread's or a file's chip under the pointer is `lit`. A piece of a chip a line breaks is open
-    /// on the side it is cut, `cutBefore` without its symbol.
+    /// thread's, a file's or a model's chip under the pointer is `lit`. A piece of a chip a line
+    /// breaks is open on the side it is cut, `cutBefore` without its symbol. A model's chip shows
+    /// its `agent`'s logo.
     static func drawBox(
-        in rect: CGRect, kind: Kind = .skill, thread: String? = nil, lit: Bool = false, cutBefore: Bool = false, cutAfter: Bool = false
+        in rect: CGRect, kind: Kind = .skill, thread: String? = nil, agent: Agent? = nil, lit: Bool = false, cutBefore: Bool = false,
+        cutAfter: Bool = false
     ) {
         guard let context = Platform.drawing else { return }
         let reach = radius + 1
@@ -108,7 +136,11 @@ enum SkillChip {
         guard !cutBefore else { return }
         let side = iconSide(in: rect.height)
         let place = CGRect(x: rect.minX + iconInset, y: rect.minY + iconInset, width: side, height: side)
-        let icon = kind == .thread ? thread.flatMap(threadIcon) : nil
+        let icon = switch kind {
+        case .thread: thread.flatMap(threadIcon)
+        case .model: agent.map { Icon.picture($0.logo(size: .sm)) }
+        default: Icon?.none
+        }
         switch icon {
         case .picture(let image): drawPicture(image, in: place)
         case .symbol(let symbol): drawSymbol(symbol, in: place, color: kind.color)
@@ -137,9 +169,9 @@ enum SkillChip {
 
     /// The whole chip, its name too, as the composer draws it beside text of `text`: the name on
     /// the text's baseline, the box's bottom at the text's descender.
-    static func draw(_ label: String, kind: Kind, thread: String? = nil, in rect: CGRect, beside text: PlatformFont) {
+    static func draw(_ label: String, kind: Kind, thread: String? = nil, agent: Agent? = nil, in rect: CGRect, beside text: PlatformFont) {
         let box = rect.insetBy(dx: margin, dy: 0)
-        drawBox(in: box, kind: kind, thread: thread)
+        drawBox(in: box, kind: kind, thread: thread, agent: agent)
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: kind.color.drawn]
         // Without the line fragment origin, the rect's origin is the baseline.
         let baseline = CGRect(x: box.minX + lead(in: box.height), y: onPixel(box.maxY + text.descender), width: box.width, height: 0)
@@ -164,9 +196,10 @@ enum SkillChip {
         return CGSize(width: ceil(lead(in: height) + width + padding + margin * 2), height: height)
     }
 
-    /// A message's text with its skills' `$name`s and its threads' links as chips, which the
-    /// transcript draws: the name in the chip's colour after room for the symbol, and the box behind
-    /// it drawn by its layout manager. A thread's chip opens the thread, a file's the file.
+    /// A message's text with its skills' `$name`s, its threads' links and its models' mentions as
+    /// chips, which the transcript draws: the name in the chip's colour after room for the symbol,
+    /// and the box behind it drawn by its layout manager. A thread's chip opens the thread, a
+    /// file's the file, a model's its card.
     static func set(_ spans: [SkillSpan], in text: NSMutableAttributedString) {
         for span in spans.sorted(by: { $0.range.location > $1.range.location }) {
             guard span.range.location >= 0, NSMaxRange(span.range) <= text.length else { continue }
@@ -196,7 +229,8 @@ enum SkillChip {
         attributes[.motileThread] = span.thread
         attributes[.motileFile] = span.file?.path
         attributes[.motileQuoteLink] = span.quote?.written
-        attributes[.link] = span.thread.flatMap(URL.init(string:)) ?? span.quote?.url ?? span.file?.url
+        attributes[.motileModel] = span.model?.address
+        attributes[.link] = span.thread.flatMap(URL.init(string:)) ?? span.quote?.url ?? span.file?.url ?? span.model?.url
         #if os(macOS)
         attributes[.toolTip] = span.file?.summary
         #endif
@@ -223,6 +257,8 @@ extension NSAttributedString.Key {
     static let motileFile = NSAttributedString.Key("motile.file")
     /// A quote's or an answer's chip in a message, by its link as written.
     static let motileQuoteLink = NSAttributedString.Key("motile.quoteLink")
+    /// A model's chip in a message, by the address that opens its card.
+    static let motileModel = NSAttributedString.Key("motile.model")
 }
 
 extension NSString {
@@ -275,8 +311,8 @@ extension NSAttributedString {
     }
 }
 
-/// A skill's chip in the composer, the side chat command's or a thread's: one character, which the
-/// cursor steps over and a delete takes whole.
+/// A skill's chip in the composer, the side chat command's, a thread's or a model's: one character,
+/// which the cursor steps over and a delete takes whole.
 final class SkillChipAttachment: NSTextAttachment {
     let label: String
     let kind: SkillChip.Kind
@@ -285,18 +321,21 @@ final class SkillChipAttachment: NSTextAttachment {
     let written: String
     /// The address of the thread a thread's chip links to.
     let thread: String?
+    /// The model a model's chip names.
+    let model: ModelMention?
     /// The font of the text the chip stands in.
     let text: PlatformFont
 
-    init(label: String, kind: SkillChip.Kind, written: String, beside text: PlatformFont) {
+    init(label: String, kind: SkillChip.Kind, written: String, model: ModelMention? = nil, beside text: PlatformFont) {
         self.label = label
         self.kind = kind
         self.written = written
+        self.model = model
         self.text = text
         thread = kind == .thread ? ThreadLink.address(in: written) : nil
         super.init(data: nil, ofType: nil)
         #if os(macOS)
-        attachmentCell = SkillChipCell(label: label, kind: kind, thread: thread, beside: text)
+        attachmentCell = SkillChipCell(label: label, kind: kind, thread: thread, agent: model?.agent, beside: text)
         #else
         let size = SkillChip.size(label, beside: text)
         bounds = CGRect(x: 0, y: text.descender, width: size.width, height: size.height)
@@ -319,7 +358,9 @@ final class SkillChipAttachment: NSTextAttachment {
         let traits = UITraitCollection.current
         let size = bounds.size
         return UIGraphicsImageRenderer(size: size, format: UIGraphicsImageRendererFormat(for: traits)).image { _ in
-            traits.performAsCurrent { SkillChip.draw(label, kind: kind, thread: thread, in: CGRect(origin: .zero, size: size), beside: text) }
+            traits.performAsCurrent {
+                SkillChip.draw(label, kind: kind, thread: thread, agent: model?.agent, in: CGRect(origin: .zero, size: size), beside: text)
+            }
         }
     }
     #endif
@@ -330,12 +371,14 @@ private final class SkillChipCell: NSTextAttachmentCell {
     let label: String
     let kind: SkillChip.Kind
     let thread: String?
+    let agent: Agent?
     let text: NSFont
 
-    init(label: String, kind: SkillChip.Kind, thread: String?, beside text: NSFont) {
+    init(label: String, kind: SkillChip.Kind, thread: String?, agent: Agent?, beside text: NSFont) {
         self.label = label
         self.kind = kind
         self.thread = thread
+        self.agent = agent
         self.text = text
         super.init(textCell: "")
     }
@@ -347,7 +390,7 @@ private final class SkillChipCell: NSTextAttachmentCell {
     override func cellBaselineOffset() -> NSPoint { NSPoint(x: 0, y: text.descender) }
 
     override func draw(withFrame cellFrame: NSRect, in controlView: NSView?) {
-        SkillChip.draw(label, kind: kind, thread: thread, in: cellFrame, beside: text)
+        SkillChip.draw(label, kind: kind, thread: thread, agent: agent, in: cellFrame, beside: text)
     }
 
     override func wantsToTrackMouse() -> Bool { false }
