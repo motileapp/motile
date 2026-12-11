@@ -375,7 +375,7 @@ fun ControlLabel(
     pinned: Boolean = false,
     /** Its chevron points up, at what it hides again. */
     chevronUp: Boolean = false,
-    /** Its words are the prose's, as the text it stands under. */
+    /** Its words are the prose's, as the text it stands under. Its sides are tight, so its chevron stands as far from its side as its words. */
     prose: Boolean = false,
     /** It is a pill, whose round ends want its symbol as far from its side as its words, and its words further from its sides. */
     round: Boolean = false,
@@ -393,7 +393,7 @@ fun ControlLabel(
     val sidePadding = padding ?: (size.padding + if (round) ROUND_END_ROOM else 0.dp)
     val pictureInset = if (icon is ControlIcon.Picture && symbolSize != null) (size.symbolSide - symbolSide(symbolSize)) / 2 else 0.dp
     val leading = if (wordless) 0.dp else sidePadding - (if (icon == null || round) 0.dp else size.symbolOutset) + pictureInset
-    val trailing = if (wordless) 0.dp else sidePadding - (if (chevron) size.chevronOutset else 0.dp)
+    val trailing = if (wordless) 0.dp else sidePadding - (if (chevron && !prose) size.chevronOutset else 0.dp)
     val width = if (fills) Modifier.fillMaxWidth() else Modifier
     val pictureSide = symbolSide(markSize)
     Box(modifier.boundedWidth().height(size.height).widthIn(min = size.height).then(width), contentAlignment = Alignment.Center) {

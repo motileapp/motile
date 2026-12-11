@@ -178,7 +178,7 @@ final class ExpandButton: FlippedView {
     static let below: CGFloat = 10
     private static let font = Theme.proseFont
     private static let leading = BubbleFit.padding - inset
-    private static let trailing = leading - size.chevronOutset
+    private static let trailing = leading
     private static let chevronSize = PlatformImage.symbol(.chevronDown, size: size.chevron, trimmed: true).size
     /// The words are mostly small letters, so they sit where the middle of their capitals and of
     /// their small letters is the middle of the light, and the chevron on the small letters' middle.
