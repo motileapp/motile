@@ -361,19 +361,23 @@ impl Store {
 
     /// Links the side chat at the end of its parent's draft, and has the parent's composer take
     /// the keys.
-    pub fn add_to_chat(&mut self, thread_id: &str) {
+    pub fn add_to_chat(&mut self, thread_id: &str, cx: &mut Context<Self>) {
         let Some(thread) = self.threads.get(thread_id) else { return };
         let Some(parent) = thread.side_chat_of().map(str::to_string) else { return };
         let link = thread_links::link(Some(&thread.server_id), &thread.id, &thread.title);
         let draft = with_link(self.drafts.get(&parent).map_or("", String::as_str), &link);
-        self.set_text(draft, &parent);
-        if parent == self.draft_key() {
-            self.draft_version += 1;
-        }
-        if self.panel_maximized() {
-            self.toggle_panel_maximized();
-        }
-        self.composer_focus += 1;
+        self.read_skill_spans(&ComposerScope::Main, draft.clone(), cx, move |store, spans, cx| {
+            store.skills.chipped = Some((draft.clone(), spans));
+            store.set_text(draft, &parent);
+            if parent == store.draft_key() {
+                store.draft_version += 1;
+            }
+            if store.panel_maximized() {
+                store.toggle_panel_maximized();
+            }
+            store.composer_focus += 1;
+            cx.notify();
+        });
     }
 
     /// Deletes the side chat, or drops the draft of one. Its tab shows the other side chats in its

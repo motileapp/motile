@@ -234,6 +234,9 @@ final class TranscriptView: FlippedView, RowOwner {
     private var found: [String: FoundMarks] = [:]
     /// The match to scroll to once the view has a size.
     private var revealing: (rowID: String, range: NSRange?, lit: RevealLight?)?
+    /// The outline around a reply its chip brought into sight, and the reply's item, until it fades.
+    private let outline = SurfaceView()
+    private var outlined: String?
     /// The words a quote's chip lit in a row, until they fade.
     private var litMarks: (rowID: String, marks: FoundMarks)?
     private var requestedHighlight: Set<String> = []
@@ -315,6 +318,14 @@ final class TranscriptView: FlippedView, RowOwner {
         }
         contextTop.isHidden = true
         document.addSubview(contextTop)
+        outline.stroke = Theme.findCurrent
+        outline.lineWidth = Self.outlineWidth
+        outline.radius = Radius.md
+        outline.isHidden = true
+        #if os(iOS)
+        outline.isUserInteractionEnabled = false
+        #endif
+        document.addSubview(outline)
 
         dress(jumpButton, symbol: .arrowDown, tip: "Scroll to end") { [weak self] in self?.scrollToEnd() }
         topArrow = dress(topButton, symbol: .arrowUp, tip: "Scroll to top") { [weak self] in self?.scrollToStart() }
@@ -980,6 +991,7 @@ final class TranscriptView: FlippedView, RowOwner {
         // so that nothing moves when it does.
         let topInSight = topLineage > 0 && lineageTop.frame.maxY > scroller.offsetY + topInset
         lineageEnd.isHidden = endLineage == 0 || topInSight
+        if outlined != nil { placeOutline() }
         updateJumpButton()
         updateMetaRow()
         for view in views.values { view.viewportMoved() }
@@ -1152,25 +1164,58 @@ final class TranscriptView: FlippedView, RowOwner {
         found[id] ?? litMarks.flatMap { $0.rowID == id ? $0.marks : nil }
     }
 
-    /// Lights what the reveal says once the row is in sight: the words of a quote until they fade
-    /// as what the sidebar's search found does, or the row, which fades at once.
-    private func light(_ lit: RevealLight?, rowID: String, range: NSRange?) {
-        switch lit {
-        case .row:
-            views[rowID]?.light()
-        case .range:
-            guard let range else { return }
-            let marks = FoundMarks(ranges: [range], current: 0)
-            if let previous = litMarks?.rowID, previous != rowID { views[previous]?.mark(found[previous]) }
-            litMarks = (rowID, marks)
-            views[rowID]?.mark(self.marks(for: rowID))
-            DispatchQueue.main.asyncAfter(deadline: .now() + FindState.litFor) { [weak self] in
-                guard let self, let lit = self.litMarks, lit.rowID == rowID, lit.marks == marks else { return }
-                self.litMarks = nil
-                self.views[rowID]?.mark(self.found[rowID])
+    /// Outlines the reply the row starts, as an answer's chip brings it into sight: it holds, then fades.
+    private func outlineReply(startingAt rowID: String) {
+        guard let row = rows.first(where: { $0.id == rowID }) else { return }
+        outlined = row.itemID
+        outline.isHidden = false
+        outline.opacity = 1
+        placeOutline()
+        let item = row.itemID
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.outlineHold) { [weak self] in
+            guard let self, self.outlined == item else { return }
+            self.outline.fade(to: 0, duration: Self.outlineFade)
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.outlineFade) { [weak self] in
+                guard let self, self.outlined == item else { return }
+                self.outlined = nil
+                self.outline.isHidden = true
             }
-        case nil:
+        }
+    }
+
+    /// Puts the outline around the rows of the reply it is of, past the column's sides.
+    private func placeOutline() {
+        guard let item = outlined, let start = rows.firstIndex(where: { $0.itemID == item }), offsets.count == rows.count + 1 else {
+            outline.isHidden = true
             return
+        }
+        var end = start
+        while end + 1 < rows.count, rows[end + 1].itemID == item { end += 1 }
+        let lowered = start >= workingIndex && showsWorking ? Self.workingHeight : 0
+        let first = views[rows[start].id].map { $0.convert($0.shownFrame, to: document) }
+        let last = views[rows[end].id].map { $0.convert($0.shownFrame, to: document) }
+        let top = (first?.minY ?? topPadding + offsets[start] + lowered) - Self.outlineReach
+        let bottom = (last?.maxY ?? topPadding + offsets[end + 1] + lowered) + Self.outlineReach
+        outline.frame = CGRect(x: columnX - Self.outlineReach, y: top, width: columnWidth + Self.outlineReach * 2, height: bottom - top)
+    }
+
+    /// How far the outline is from what the reply shows, on every side.
+    private static let outlineReach: CGFloat = 8
+    private static let outlineWidth: CGFloat = 1
+    private static let outlineHold: TimeInterval = 1.6
+    private static let outlineFade: TimeInterval = 0.8
+
+    /// Lights the words a quote's or an answer's chip points at once the row is in sight, until
+    /// they fade as what the sidebar's search found does.
+    private func light(rowID: String, range: NSRange) {
+        let marks = FoundMarks(ranges: [range], current: 0)
+        if let previous = litMarks?.rowID, previous != rowID { views[previous]?.mark(found[previous]) }
+        litMarks = (rowID, marks)
+        views[rowID]?.mark(self.marks(for: rowID))
+        DispatchQueue.main.asyncAfter(deadline: .now() + FindState.litFor) { [weak self] in
+            guard let self, let lit = self.litMarks, lit.rowID == rowID, lit.marks == marks else { return }
+            self.litMarks = nil
+            self.views[rowID]?.mark(self.found[rowID])
         }
     }
 
@@ -1189,7 +1234,11 @@ final class TranscriptView: FlippedView, RowOwner {
         placed = nil
         defer {
             onRevealed?(rowID)
-            light(lit, rowID: rowID, range: range)
+            switch lit {
+            case .range: if let range { light(rowID: rowID, range: range) }
+            case .reply: outlineReply(startingAt: rowID)
+            case nil: break
+            }
         }
         let covered = topInset + findCover
         let visible = viewportHeight - covered - bottomInset

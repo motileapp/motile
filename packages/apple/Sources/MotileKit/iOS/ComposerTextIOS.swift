@@ -198,18 +198,26 @@ struct ComposerTextView: UIViewRepresentable {
         func chipify(atEnd: Bool) {
             guard let view = textView, let skills = parent.skills, SkillSpan.mayBeIn(view.text ?? "") else { return }
             let asked = view.text ?? ""
+            if let known = skills.known(asked) { return chip(known, in: asked, atEnd: atEnd) }
             skills.spans(asked) { [weak self, weak view] spans in
                 guard let self, let view, view.text == asked else { return }
-                let text = asked as NSString
-                let ended = spans.filter { span in
-                    let end = NSMaxRange(span.range)
-                    guard !span.kind.isLink, end < text.length else { return atEnd || span.kind.isLink }
-                    return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
-                }
-                for span in ended.reversed() {
-                    self.replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, beside: self.parent.font), space: false)
-                }
+                self.chip(spans, in: asked, atEnd: atEnd)
             }
+        }
+
+        private func chip(_ spans: [SkillSpan], in asked: String, atEnd: Bool) {
+            let text = asked as NSString
+            let ended = spans.filter { span in
+                let end = NSMaxRange(span.range)
+                guard !span.kind.isLink, end < text.length else { return atEnd || span.kind.isLink }
+                return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
+            }
+            guard !ended.isEmpty else { return }
+            for span in ended.reversed() {
+                replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, beside: parent.font), space: false)
+            }
+            // The text view lays the chips out after this, and only then fits its new height.
+            DispatchQueue.main.async { [weak self] in self?.measure(deferred: false) }
         }
 
         /// Puts the picked skill in place of the word typed before the cursor.

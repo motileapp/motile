@@ -6,6 +6,7 @@ use motile_core::api::Command;
 use motile_core::render::rows::ChipQuote;
 
 use super::side_chats::with_link;
+use super::skills::Spanned;
 use super::{ComposerScope, Reply, Store};
 
 impl Store {
@@ -39,7 +40,8 @@ impl Store {
         self.ask(command, |store, answer, cx| store.append_to_draft(answer, cx));
     }
 
-    /// Puts the link the core wrote after the draft, and the composer takes the keys.
+    /// Puts the link the core wrote after the draft, its chips read first so that the composer
+    /// shows it as a chip at once, and the composer takes the keys.
     fn append_to_draft(&mut self, answer: Reply, cx: &mut Context<Self>) {
         let link = match answer {
             Ok(answer) => answer["link"].as_str().unwrap_or_default().to_string(),
@@ -50,7 +52,17 @@ impl Store {
         }
         let key = self.draft_key();
         let draft = with_link(self.drafts.get(&key).map_or("", String::as_str), &link);
-        self.set_text(draft, &key);
+        self.read_skill_spans(&ComposerScope::Main, draft.clone(), cx, move |store, spans, cx| {
+            store.put_chipped_draft(draft, spans, &key, cx)
+        });
+    }
+
+    fn put_chipped_draft(&mut self, draft: String, spans: Vec<Spanned>, key: &str, cx: &mut Context<Self>) {
+        if self.draft_key() != key {
+            return;
+        }
+        self.skills.chipped = Some((draft.clone(), spans));
+        self.set_text(draft, key);
         self.draft_version += 1;
         if self.panel_maximized() {
             self.set_panel_open(false);

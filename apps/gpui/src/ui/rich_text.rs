@@ -271,6 +271,21 @@ impl RichText {
         self
     }
 
+    /// Each chip with the room around its name, which a line breaks only when it is wider than the
+    /// line.
+    fn kept_chips(&self) -> Vec<Range<usize>> {
+        const ROOM: [char; 2] = ['\u{a0}', '\u{202f}'];
+        let text = self.text.as_ref();
+        self.skills
+            .iter()
+            .map(|(name, _)| {
+                let start = text[..name.start].trim_end_matches(ROOM).len();
+                let after = &text[name.end..];
+                start..name.end + after.len() - after.trim_start_matches(ROOM).len()
+            })
+            .collect()
+    }
+
     /// The room the text beside each tinted stretch keeps from it, but at the ends of its lines.
     fn tint_room(&self) -> Vec<(usize, Pixels)> {
         let bytes = self.text.as_bytes();
@@ -376,12 +391,13 @@ impl RichText {
         if threads.is_empty() {
             return;
         }
-        let (layout, hitbox, owner) = (layout.clone(), hitbox.clone(), self.id.clone());
+        let (text, layout, hitbox, owner) = (self.text.clone(), layout.clone(), hitbox.clone(), self.id.clone());
         window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
             if !phase.bubble() {
                 return;
             }
-            let under = hitbox.is_hovered(window).then(|| thread_under(&layout, &threads, event.position)).flatten();
+            let under =
+                hitbox.is_hovered(window).then(|| thread_under(&text, &layout, &threads, event.position)).flatten();
             crate::transcript::thread_links::hover(&owner, under, cx);
         });
         window.on_mouse_event(|_: &ScrollWheelEvent, phase, _, cx| {
@@ -522,7 +538,7 @@ impl Element for RichText {
             copied.links = self.links.clone();
         }
         let styled = std::mem::replace(&mut self.styled, StyledText::new(""));
-        self.styled = styled.with_spacing(self.tint_room());
+        self.styled = styled.with_spacing(self.tint_room()).with_kept(self.kept_chips());
         let (layout_id, ()) = self.styled.request_layout(global_id, inspector_id, window, cx);
         (layout_id, kept)
     }
@@ -587,11 +603,8 @@ impl Element for RichText {
             }
         }
         for (name, kind) in self.skills.clone() {
-            let (Some(start), Some(end)) = (layout.position_for_index(name.start), layout.position_for_index(name.end))
-            else {
-                continue;
-            };
-            if start.y != end.y {
+            let pieces = line_spans(&self.text, &layout, name.clone(), px(0.));
+            if pieces.is_empty() {
                 continue;
             }
             let opened = matches!(kind, Kind::Thread | Kind::Quote | Kind::Reply | Kind::File)
@@ -607,7 +620,11 @@ impl Element for RichText {
                 }
                 None => (skill_chip::Lead::Symbol(kind.symbol()), false),
             };
-            skill_chip::paint_box(start, end, layout.line_height(), kind, lead, lit, window, cx);
+            let last = pieces.len() - 1;
+            for (index, piece) in pieces.into_iter().enumerate() {
+                let ends = skill_chip::Ends { start: index == 0, end: index == last };
+                skill_chip::paint_box(piece, layout.line_height(), ends, kind, &lead, lit, window, cx);
+            }
         }
         kept.copied.borrow_mut().selected = projection.ranges().iter().flatten().next().cloned();
         let color = gpui_kit::base::Theme::global(cx).tokens.colors.selection;
@@ -664,7 +681,7 @@ impl Element for RichText {
 }
 
 /// Where a stretch of the text is on each line it reaches: from, to and the line's top. The room
-/// after its end, kept past its glyphs, is left out.
+/// after its end, kept past its glyphs, is left out, and so are the spaces a line ends with.
 fn line_spans(text: &str, layout: &TextLayout, range: Range<usize>, room: Pixels) -> Vec<(Pixels, Pixels, Pixels)> {
     let Some(line) = layout.line_layout_for_index(range.start) else { return Vec::new() };
     let line_start = text[..range.start.min(text.len())].rfind('\n').map_or(0, |at| at + 1);
@@ -682,6 +699,7 @@ fn line_spans(text: &str, layout: &TextLayout, range: Range<usize>, room: Pixels
         .zip(ends)
         .enumerate()
         .filter_map(|(index, (from, to))| {
+            let to = if to == range.end { to } else { from + text[from..to].trim_end_matches(' ').len() };
             // An index where a line wraps is placed at the end of the line before it.
             let mut end = layout.position_for_index(to)?;
             if to == range.end {
@@ -703,16 +721,20 @@ fn is_chip(url: &str) -> bool {
         || crate::transcript::quotes::parse(url).is_some()
 }
 
-/// The thread whose chip is at `position`, and where the chip is.
+/// The thread whose chip is at `position`, and where the piece of the chip under it is.
 fn thread_under(
+    text: &str,
     layout: &TextLayout,
     threads: &[(Range<usize>, String)],
     position: Point<Pixels>,
 ) -> Option<(String, Bounds<Pixels>)> {
     let index = layout.index_for_position(position).ok()?;
     let (range, url) = threads.iter().find(|(range, _)| range.contains(&index))?;
-    let (start, end) = (layout.position_for_index(range.start)?, layout.position_for_index(range.end)?);
-    Some((url.clone(), Bounds::from_corners(start, point(end.x, start.y + layout.line_height()))))
+    let line_height = layout.line_height();
+    let pieces = line_spans(text, layout, range.clone(), px(0.));
+    let under = pieces.iter().find(|(_, _, top)| position.y >= *top && position.y < *top + line_height);
+    let (from, to, top) = under.or(pieces.first()).copied()?;
+    Some((url.clone(), Bounds::from_corners(point(from, top), point(to, top + line_height))))
 }
 
 /// What a right click on selected text offers, in the order the Mac's text views offer it, after
@@ -1178,6 +1200,42 @@ mod tests {
         assert_eq!(first_line_below(7, px(45.)), Some(23));
         assert_eq!(first_line_below(7, px(55.)), None, "past its last line");
         assert_eq!(first_line_below(8, px(0.)), None, "another row");
+    }
+
+    /// The text with its chip at widths from 40 to 158, each a row of its own from 100, over each
+    /// other.
+    struct Chipped(&'static str, Range<usize>);
+
+    impl Render for Chipped {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let texts = (0..60u64).map(|row| {
+                let text = RichText::new(("chipped", row as usize), self.0)
+                    .row(100 + row)
+                    .skills(vec![(self.1.clone(), Kind::Quote)])
+                    .sent(crate::transcript::find::stretch(self.0.into(), 0));
+                div().absolute().top(px(10.)).left_0().w(px(40. + row as f32 * 2.)).child(text)
+            });
+            div()
+                .relative()
+                .size_full()
+                .font_family(crate::theme::UI_FONT)
+                .text_size(TextSize::Md)
+                .line_height(px(20.))
+                .children(texts)
+        }
+    }
+
+    #[test]
+    fn a_chip_that_fits_on_a_line_moves_to_the_next_whole() {
+        let text = "a (bbbbbbbb c)";
+        let chip = 2..text.len();
+        let Some((mut cx, window)) = headless_window(|_| Chipped(text, chip.clone())) else { return };
+        forget_painted_text();
+        draw(&mut cx, window);
+        let breaks: Vec<usize> =
+            (100..160).filter_map(|row| first_line_below(row, px(25.))).map(|unit| unit as usize).collect();
+        let widest = &breaks[breaks.len().saturating_sub(5)..];
+        assert!(widest.len() == 5 && widest.iter().all(|at| *at == chip.start), "the chip breaks: {breaks:?}");
     }
 
     #[test]

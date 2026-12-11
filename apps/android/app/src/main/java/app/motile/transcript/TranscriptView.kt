@@ -5,13 +5,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
-import app.motile.core.LitRow
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import app.motile.core.LitReply
 import app.motile.core.quote
 import app.motile.core.reply
 import app.motile.theme.Radius
-import app.motile.theme.at
-import app.motile.theme.LocalDark
-import app.motile.theme.Opacity
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -259,29 +258,38 @@ private class Follower {
     val highlighted = mutableSetOf<String>()
 }
 
-/** A wash behind a row a reply's chip brought into sight, reaching past its sides, which holds for a moment and then fades. */
+/**
+ * The part of a reply's outline beside one of its rows, `reach` from what the reply shows on every side: the top of it on its `first`
+ * row and the bottom on its `last`, past the `room` those keep from the rows around them, `shown` as it fades.
+ */
 @Composable
-private fun BoxScope.RowLight(serial: Int) {
-    val wash = LocalPalette.current.findCurrent.at(Opacity.ColorTintChart, LocalDark.current)
-    val shown = remember(serial) { Animatable(1f) }
-    LaunchedEffect(serial) {
-        delay(LitRow.HOLDS.toLong())
-        shown.animateTo(0f, tween(LitRow.FADES))
-    }
+private fun BoxScope.ReplyOutline(first: Boolean, last: Boolean, room: Pair<Dp, Dp>, shown: () -> Float) {
+    val color = LocalPalette.current.findCurrent
     Box(
         Modifier.matchParentSize().drawBehind {
-            val reach = RowLight.reach.toPx()
-            drawRoundRect(
-                wash, Offset(-reach, 0f), Size(size.width + reach * 2, size.height), CornerRadius(Radius.md.toPx()),
-                alpha = shown.value,
-            )
+            val reach = ReplyOutline.reach.toPx()
+            val stroke = ReplyOutline.stroke.toPx()
+            val half = stroke / 2
+            val corner = Radius.md.toPx()
+            val open = corner + stroke
+            val from = if (first) room.first.toPx() - reach else 0f
+            val to = if (last) size.height - room.second.toPx() + reach else size.height
+            val top = if (first) from + half else -open
+            val bottom = if (last) to - half else size.height + open
+            clipRect(-reach - stroke, from, size.width + reach + stroke, to) {
+                drawRoundRect(
+                    color, Offset(-reach + half, top), Size(size.width + reach * 2 - stroke, bottom - top), CornerRadius(corner - half),
+                    alpha = shown(), style = Stroke(stroke),
+                )
+            }
         },
     )
 }
 
-private object RowLight {
-    /** How far a lit row's wash reaches past its sides. */
+private object ReplyOutline {
+    /** How far a reply's outline is from what it shows. */
     val reach = 8.dp
+    val stroke = 1.dp
 }
 
 /** The line that says the agent works, among the rows. */
@@ -361,6 +369,13 @@ fun TranscriptView(
     }
     val placed = remember(model, resets) { model.place?.let { entries.shownAt(it, density) } }
     val follower = remember(model, resets) { Follower().apply { pinned = placed == null } }
+    val outlined = model.litReply
+    val outline = remember(outlined?.serial) { Animatable(1f) }
+    LaunchedEffect(outlined?.serial) {
+        if (outlined == null) return@LaunchedEffect
+        delay(LitReply.HOLDS.toLong())
+        outline.animateTo(0f, tween(LitReply.FADES))
+    }
     val state = remember(model, resets) {
         placed?.let { (index, offset) -> LazyListState(index, offset) } ?: LazyListState(firstVisibleItemIndex = max(0, entries.size - 1))
     }
@@ -653,7 +668,9 @@ fun TranscriptView(
                                     actions.texts[row.id] = texts
                                     onDispose { actions.texts.remove(row.id, texts) }
                                 }
-                                model.litRow?.takeIf { it.rowID == row.id }?.let { RowLight(it.serial) }
+                                outlined?.rowIDs?.indexOf(row.id)?.takeIf { it >= 0 }?.let { at ->
+                                    ReplyOutline(at == 0, at == outlined.rowIDs.lastIndex, row.room) { outline.value }
+                                }
                                 CompositionLocalProvider(LocalRowTexts provides texts) { TranscriptRow(row) }
                             }
                             entry is StartedBy && entry.end && topInSight -> Box(Modifier.height(ControlSize.Large.height))

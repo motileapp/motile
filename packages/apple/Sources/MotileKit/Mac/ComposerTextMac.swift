@@ -203,17 +203,22 @@ struct ComposerTextView: NSViewRepresentable {
         func chipify(atEnd: Bool) {
             guard let view = textView, let skills = parent.skills, SkillSpan.mayBeIn(view.string) else { return }
             let asked = view.string
+            if let known = skills.known(asked) { return chip(known, in: asked, atEnd: atEnd) }
             skills.spans(asked) { [weak self, weak view] spans in
                 guard let self, let view, view.string == asked else { return }
-                let text = asked as NSString
-                let ended = spans.filter { span in
-                    let end = NSMaxRange(span.range)
-                    guard !span.kind.isLink, end < text.length else { return atEnd || span.kind.isLink }
-                    return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
-                }
-                for span in ended.reversed() {
-                    self.replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, beside: self.parent.font), space: false)
-                }
+                self.chip(spans, in: asked, atEnd: atEnd)
+            }
+        }
+
+        private func chip(_ spans: [SkillSpan], in asked: String, atEnd: Bool) {
+            let text = asked as NSString
+            let ended = spans.filter { span in
+                let end = NSMaxRange(span.range)
+                guard !span.kind.isLink, end < text.length else { return atEnd || span.kind.isLink }
+                return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
+            }
+            for span in ended.reversed() {
+                replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, beside: parent.font), space: false)
             }
         }
 

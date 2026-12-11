@@ -79,8 +79,8 @@ class TranscriptModel {
     class Revealing(val rowID: String, val range: IntRange?, val serial: Int, val lit: RevealLight? = null)
     /** The words a quote's chip lit in a row, until they fade. */
     private var litWords by mutableStateOf<Pair<String, FoundMarks>?>(null)
-    /** The row a reply's chip lit, until its wash fades. */
-    var litRow by mutableStateOf<LitRow?>(null)
+    /** The reply a reply's chip outlined, until its outline fades. */
+    var litReply by mutableStateOf<LitReply?>(null)
         private set
     /** Counts up whenever the rows change. */
     var version by mutableIntStateOf(0)
@@ -129,7 +129,7 @@ class TranscriptModel {
         found.clear()
         revealing = null
         litWords = null
-        litRow = null
+        litReply = null
         keptActivity = Activity()
         keptLive = live
         keepsRows = keepingRows
@@ -255,7 +255,10 @@ class TranscriptModel {
     /** What finding found in the row, or else what a quote's chip lit there. */
     fun marks(rowID: String): FoundMarks? = found[rowID] ?: litWords?.takeIf { it.first == rowID }?.second
 
-    /** Lights what the reveal says once its row is in sight: the words of a quote until they fade as what the sidebar's search found does, or the row, whose wash fades at once. */
+    /**
+     * Lights what the reveal says once its row is in sight: the words of a quote until they fade as what the sidebar's search found
+     * does, or the outline of the reply the row starts, every row of it, which fades at once.
+     */
     fun light(request: Revealing) {
         val fades = Handler(Looper.getMainLooper())
         when (request.lit) {
@@ -265,10 +268,12 @@ class TranscriptModel {
                 litWords = lit
                 fades.postDelayed({ if (litWords === lit) litWords = null }, LIT_FOR)
             }
-            RevealLight.Row -> {
-                val lit = LitRow(request.rowID, request.serial)
-                litRow = lit
-                fades.postDelayed({ if (litRow === lit) litRow = null }, LitRow.SHOWN_FOR)
+            RevealLight.Reply -> {
+                val from = rows.dropWhile { it.id != request.rowID }
+                val itemID = from.firstOrNull()?.itemID ?: return
+                val lit = LitReply(from.takeWhile { it.itemID == itemID }.map { it.id }, request.serial)
+                litReply = lit
+                fades.postDelayed({ if (litReply === lit) litReply = null }, LitReply.SHOWN_FOR)
             }
             null -> return
         }

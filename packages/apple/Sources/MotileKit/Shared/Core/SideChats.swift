@@ -151,9 +151,10 @@ extension AppStore {
     /// Links the parent's draft to the side chat, for its agent to read.
     func addToChat(_ threadID: String) {
         guard let thread = anyThread(threadID), let parent = thread.parentID else { return }
-        appendLink(to: thread, inDraft: parent)
-        if Platform.panelCoversThread { rightPanel.isOpen = false }
-        focusComposer()
+        appendLink(to: thread, inDraft: parent) { [weak self] in
+            if Platform.panelCoversThread { self?.rightPanel.isOpen = false }
+            self?.focusComposer()
+        }
     }
 
     /// Deletes the side chat. Its tab shows the other side chats in its place when it is the one

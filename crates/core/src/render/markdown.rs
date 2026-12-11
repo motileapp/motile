@@ -615,8 +615,14 @@ impl Builder<'_> {
                     }
                     Target::Thread => {
                         let Some((server, thread_id)) = thread_links::parse(&url) else { return };
-                        let label = thread_links::label(&self.prose.text[from..]);
-                        let written = thread_links::link(server, thread_id, &label);
+                        let title = thread_links::label(&self.prose.text[from..]);
+                        let label = motile_protocol::quotes::chip_label(&title);
+                        if label != self.prose.text[from..] {
+                            self.cut(start + 1, from);
+                            self.push_plain(&label);
+                        }
+                        let len = self.length - start;
+                        let written = thread_links::link(server, thread_id, &title);
                         let thread = Some(ChipThread { url: url.clone(), written });
                         let name = thread_id.to_string();
                         self.prose.chips.push(SkillChip {
@@ -762,6 +768,18 @@ mod tests {
         );
         assert_eq!(prose.links, vec![Link { start: 28, len: 4, url: "https://motile.app".into() }]);
         assert_eq!(prose.paras, vec![Para { start: 0, len: 33, kind: ParaKind::Body }]);
+    }
+
+    #[test]
+    fn a_thread_chip_shows_the_start_of_a_long_title_on_one_line() {
+        let title = "Rate limit the public API and every one of its routes";
+        let blocks = parse(&format!("See [{title}](motile://thread/s1/t1) now."));
+        let prose = prose(&blocks, 0);
+        let chip = &prose.chips[0];
+        assert_eq!(chip.label, "Rate limit the public…");
+        assert_eq!(utf16_slice(&prose.text, chip.start, chip.len), "\u{a0}Rate limit the public…");
+        assert_eq!(prose.text, "See \u{a0}Rate limit the public… now.");
+        assert_eq!(chip.thread.as_ref().unwrap().written, format!("[{title}](motile://thread/s1/t1)"));
     }
 
     #[test]

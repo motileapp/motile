@@ -142,8 +142,9 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         key = draftKey
         synced = draft
         if (state.text.toString() != draft) state.setTextAndPlaceCursorAtEnd(draft)
-        chips = emptyList()
-        chipify(atEnd = true)
+        val known = store.chippedDraft?.takeIf { it.first == draft }?.second
+        chips = known?.let { chipRanges(draft, it) }.orEmpty()
+        if (known == null) chipify(atEnd = true)
     }
 
     /** Keeps the store's draft as the text is, and makes chips of what was just finished. */
@@ -220,9 +221,13 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
                 }
             }
             if (ended.isEmpty()) return@readSkillSpans
-            chips = made + ended.map { ChipRange(it.start, asked.substring(it.start, it.end), it.name, it.label, it.kind) }
+            chips = made + chipRanges(asked, ended)
         }
     }
+
+    private fun chipRanges(text: String, spans: List<SkillSpan>): List<ChipRange> = spans
+        .filter { it.start >= 0 && it.end <= text.length }
+        .map { ChipRange(it.start, text.substring(it.start, it.end), it.name, it.label, it.kind) }
 
     /** Keeps the chips where their text moved to, and has a delete that cuts into one take it whole. */
     val keeper = InputTransformation {

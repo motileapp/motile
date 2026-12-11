@@ -49,7 +49,11 @@ private fun AppStore.appendToDraft(result: Result<JSON>) {
     val key = composerKey(ComposerScope.Main)
     val draft = written(key)
     val space = if (draft.isEmpty() || draft.last().isWhitespace()) "" else " "
-    setText("$draft$space${answer.string("link")} ", key)
-    if (Platform.panelCoversThread) rightPanel.isOpen = false
-    focusComposer()
+    val text = "$draft$space${answer.string("link")} "
+    readSkillSpans(text) { spans ->
+        chippedDraft = text to spans
+        setText(text, key)
+        if (Platform.panelCoversThread) rightPanel.isOpen = false
+        focusComposer()
+    }
 }

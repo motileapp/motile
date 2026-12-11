@@ -105,10 +105,11 @@ private fun SideChatBar(id: String, parent: ThreadInfo, thread: ThreadInfo?) {
                 "Add to chat", Symbol.SquarePlus, help = "Point the thread's next message at this side chat", variant = ButtonVariant.Ghost,
                 margin = beside(end = panelBarGap),
             ) {
-                store.sideChats.addToChat(id, parent.id)
-                if (panel.isMaximized) panel.toggleMaximized()
-                if (Platform.panelCoversThread) panel.isOpen = false
-                store.focusComposer()
+                store.sideChats.addToChat(id, parent.id) {
+                    if (panel.isMaximized) panel.toggleMaximized()
+                    if (Platform.panelCoversThread) panel.isOpen = false
+                    store.focusComposer()
+                }
             }
             ActionButton(icon = Symbol.SquareArrowOutUpRight, help = "Open as a thread", margin = beside(end = panelBarGap)) { store.openSideChatAsThread(id) }
             ActionButton(icon = Symbol.Trash2, help = "Delete the side chat") { store.deleteSideChat(id) }

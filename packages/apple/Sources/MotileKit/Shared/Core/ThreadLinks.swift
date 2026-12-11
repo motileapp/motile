@@ -71,9 +71,21 @@ extension AppStore {
     }
 
     /// Writes the thread's link at the end of the draft, for its agent to read.
-    func appendLink(to thread: ThreadInfo, inDraft key: String) {
+    func appendLink(to thread: ThreadInfo, inDraft key: String, then: @escaping () -> Void) {
+        appendLink(ThreadLink.written(for: thread), inDraft: key, then: then)
+    }
+
+    /// Puts a link after the draft, its chips read first so that the composer shows it as a chip at
+    /// once, never as it is written, and is as tall as the chip.
+    func appendLink(_ link: String, inDraft key: String, then: @escaping () -> Void) {
         let draft = drafts[key] ?? ""
         let space = draft.isEmpty || draft.last?.isWhitespace == true ? "" : " "
-        setText(draft + space + ThreadLink.written(for: thread) + " ", for: key)
+        let text = draft + space + link + " "
+        readSkillSpans(in: text, thread: selectedThread?.id) { [weak self] spans in
+            guard let self else { return }
+            self.chippedDraft = (text, spans)
+            self.setText(text, for: key)
+            then()
+        }
     }
 }

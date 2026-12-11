@@ -419,7 +419,7 @@ impl Server {
 enum Pointed {
     /// The words it quotes.
     Words(String),
-    /// The reply's first row.
+    /// The whole reply.
     Reply,
 }
 
@@ -4338,7 +4338,7 @@ impl Core {
     }
 
     /// Brings the reply a quote's or an answer's chip points at into sight and has it lit: the words
-    /// quoted where they still are, else the reply's first row.
+    /// quoted where they still are, else the outline of the whole reply.
     fn reveal_pointed(&mut self, thread_id: &str, item_id: &str, pointed: Pointed) {
         let Some(open) = self.open.get(thread_id) else { return };
         let cached = || self.cache.item(thread_id, item_id).filter(|item| open.held.contains(item.seq));
@@ -4355,7 +4355,7 @@ impl Core {
         let (row_id, range, lit) = match quoted {
             Some((row_id, range)) => (row_id, Some(range), Lit::Range),
             None => match rows.first() {
-                Some(row) => (row.id.clone(), None, Lit::Row),
+                Some(row) => (row.id.clone(), None, Lit::Reply),
                 None => return,
             },
         };

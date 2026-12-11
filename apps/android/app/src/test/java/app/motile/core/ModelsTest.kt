@@ -352,7 +352,7 @@ class ModelsTest {
         assertTrue(spans.all { it.kind.isLink })
         assertTrue(SkillSpan.mayBeIn("see $quoted"))
         assertTrue(SkillSpan.mayBeIn("see $answered"))
-        assertEquals(RevealLight.Row, RevealLight.of("row"))
+        assertEquals(RevealLight.Reply, RevealLight.of("reply"))
         assertNull(RevealLight.of(null))
     }
 

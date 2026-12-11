@@ -72,7 +72,7 @@ impl SideChatView {
                         .symbol("square-plus")
                         .ghost()
                         .help("Point the thread's next message at this side chat")
-                        .on_click(act(|store, thread_id, _| store.add_to_chat(thread_id))),
+                        .on_click(act(|store, thread_id, cx| store.add_to_chat(thread_id, cx))),
                 )
                 .child(
                     ActionButton::icon("open-as-thread", "square-arrow-out-up-right", "Open as a thread")
