@@ -57,7 +57,8 @@ extension NSView {
         let shadow = NSShadow()
         shadow.shadowColor = Theme.resolved(Theme.thinned(Theme.shadow, strength), dark: dark)
         shadow.shadowBlurRadius = size.radius
-        shadow.shadowOffset = NSSize(width: 0, height: -size.down)
+        // The offset goes the way the view's own y does.
+        shadow.shadowOffset = NSSize(width: 0, height: isFlipped ? size.down : -size.down)
         self.shadow = shadow
     }
 
