@@ -6,7 +6,7 @@ use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
+use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
 use crate::ui::navigator::Navigator;
 use crate::ui::{Highlight, edges, icons};
 
@@ -29,6 +29,33 @@ pub const SEARCH_HEIGHT: f32 = ROW_HEIGHT + 2. * PADDING;
 pub const SEARCH_PADDING: f32 = PADDING + ROW_PADDING;
 /// The room between two rows' lights: only drawn, so that the rows' presses meet.
 pub const LIGHT_INSET: f32 = 1.;
+pub const LIGHT_RADIUS: f32 = ControlSize::Regular.radius();
+/// The card's corners, concentric with its rows' lights.
+pub const RADIUS: f32 = LIGHT_RADIUS + PADDING;
+/// Around a list of rows, so that its first and last rows' lights stand `PADDING` from the card's
+/// edges, as they do at its sides.
+pub const EDGES: Edges<f32> =
+    Edges { top: PADDING - LIGHT_INSET, right: PADDING, bottom: PADDING - LIGHT_INSET, left: PADDING };
+/// The card's line, which takes its room from inside the card, as the Mac's doesn't.
+pub const LINE: f32 = 1.;
+/// What fills a card, every side of it on the card's line.
+pub const CARD: Edges<bool> = on_line(true, true, true, true);
+
+/// Which sides of what lies in a card lie on the card's line.
+pub const fn on_line(top: bool, left: bool, bottom: bool, right: bool) -> Edges<bool> {
+    Edges { top, right, bottom, left }
+}
+
+/// Pads `element` by `padding` from the card's outer edges on its sides `on_line`, the line taking
+/// part of that room, and from its own edges on the others.
+pub fn padded<E: Styled>(element: E, padding: Edges<f32>, on_line: Edges<bool>) -> E {
+    let less = |on: bool| if on { LINE } else { 0. };
+    element
+        .pt(px(padding.top - less(on_line.top)))
+        .pr(px(padding.right - less(on_line.right)))
+        .pb(px(padding.bottom - less(on_line.bottom)))
+        .pl(px(padding.left - less(on_line.left)))
+}
 
 /// A row of a dropdown's list, which `light` lights.
 pub fn row(id: impl Into<ElementId>, group: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
@@ -51,7 +78,7 @@ pub fn row(id: impl Into<ElementId>, group: impl Into<SharedString>, cx: &App) -
 /// alike (`follow_pointer`).
 pub fn light(group: impl Into<SharedString>, lit: bool, cx: &App) -> Div {
     Highlight::new()
-        .radius(Radius::SM)
+        .radius(LIGHT_RADIUS)
         .inset(edges(LIGHT_INSET, 0., LIGHT_INSET, 0.))
         .surface(Surface::Popover)
         .hovered(lit)
@@ -97,14 +124,18 @@ pub fn title(title: impl Into<SharedString>, about: Option<AnyElement>, cx: &App
         .when_some(about, |row, about| row.child(div().flex_1()).child(about))
 }
 
-/// The search over a list, which takes the keys when pressed anywhere.
-pub fn search(id: impl Into<ElementId>, query: &Entity<InputState>, cx: &App) -> Stateful<Div> {
+/// The search over a list, which takes the keys when pressed anywhere. It stands on the card's top
+/// line, as the Mac's does, and `on_line` says which of its sides lie on the card's line too.
+pub fn search(id: impl Into<ElementId>, query: &Entity<InputState>, on_line: Edges<bool>, cx: &App) -> Stateful<Div> {
     let focus = query.clone();
+    let less = |on: bool| if on { LINE } else { 0. };
     div()
         .id(id)
         .h(px(SEARCH_HEIGHT))
+        .mt(px(-LINE))
         .flex_shrink_0()
-        .px(px(SEARCH_PADDING))
+        .pl(px(SEARCH_PADDING - less(on_line.left)))
+        .pr(px(SEARCH_PADDING - less(on_line.right)))
         .flex()
         .items_center()
         .gap(px(GAP))

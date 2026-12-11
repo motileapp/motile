@@ -191,7 +191,7 @@ private struct ResetList: View {
                 .disabled(!usable(option))
             }
         }
-        .padding(DropdownList.padding)
+        .padding(DropdownList.edges)
         .fixedSize()
         .dropdownCard()
         .dropdownKeys { key in

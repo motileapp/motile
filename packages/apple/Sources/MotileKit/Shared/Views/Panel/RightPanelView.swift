@@ -490,7 +490,7 @@ private struct PanelLauncher: View {
             return Entry(symbol: .squareTerminal, title: "Terminal", reason: store.terminalUnavailable) { store.terminals.open(in: panel) }
         case .newSideChat:
             let busy = store.selectedThread.map { store.sideChats(of: $0.id).count(where: \.busy) } ?? 0
-            return Entry(symbol: .messageSquareText, title: "Side Chat", count: busy, reason: nil) { store.startSideChat() }
+            return Entry(symbol: .messagesSquare, title: "Side Chat", count: busy, reason: nil) { store.startSideChat() }
         default:
             return nil
         }

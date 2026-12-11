@@ -26,7 +26,7 @@ use crate::models::{AttachedFile, duration, elapsed};
 use crate::panel::state::PanelTab;
 use crate::store::Store;
 use crate::theme::{self, Colors, ControlSize, IconSize, Opacity, Radius, Surface, TextSize, colors};
-use crate::ui::rich_text::{OnQuote, Sent};
+use crate::ui::rich_text::{OnQuote, Quoting, Sent};
 use crate::ui::skill_chip::Kind;
 use crate::ui::{ActionButton, GatewayMark, Highlight, edges, icons};
 
@@ -250,7 +250,7 @@ struct ParaLook {
     color: Hsla,
     heading: bool,
     key: u64,
-    quote: Option<OnQuote>,
+    quote: Option<Quoting>,
 }
 
 /// A paragraph of prose, selectable, its links opening in the browser.
@@ -646,8 +646,15 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
     let copy = |id: &str, code: &SharedString| copy_code(id, code, ctx);
     let quote = ctx.quotes_replies().then(|| {
         let (store, item_id) = (ctx.store.clone(), model.row.item.clone());
-        Rc::new(move |words: String, cx: &mut App| store.update(cx, |store, cx| store.quote(words, &item_id, cx)))
-            as OnQuote
+        let side_chat = ctx.store.read(cx).starts_side_chats().then(|| {
+            let (store, item_id) = (store.clone(), item_id.clone());
+            Rc::new(move |words: String, cx: &mut App| {
+                store.update(cx, |store, cx| store.side_chat_quoting(words, &item_id, cx))
+            }) as OnQuote
+        });
+        let quote =
+            Rc::new(move |words: String, cx: &mut App| store.update(cx, |store, cx| store.quote(words, &item_id, cx)));
+        Quoting { quote, side_chat }
     });
     let column = prose_blocks(&row_id, prepared, key, &copy, quote, Surface::Background, ctx.found.get(&row_id), cx);
     let grown = ctx.grown.get(&row_id).copied();
@@ -666,7 +673,7 @@ pub fn prose_blocks(
     prepared: &prose::PreparedProse,
     key: u64,
     copy: &dyn Fn(&str, &SharedString) -> AnyElement,
-    quote: Option<OnQuote>,
+    quote: Option<Quoting>,
     surface: Surface,
     marks: Option<&Marks>,
     cx: &App,
@@ -796,7 +803,7 @@ struct TablePlace<'a> {
     row_id: &'a str,
     index: usize,
     key: u64,
-    quote: Option<OnQuote>,
+    quote: Option<Quoting>,
 }
 
 /// A table as the Mac's text lays one out: each column as wide as its widest cell while they fit,

@@ -396,7 +396,7 @@ val RowModel.room: Pair<Dp, Dp>
         else -> 0.dp to 0.dp
     }
 
-/** A stretch of a reply, whose selection's toolbar starts with Quote in the open thread. */
+/** A stretch of a reply, whose selection's toolbar starts with Quote in the open thread, then Side Chat where it can have side chats. */
 @Composable
 private fun ProseRow(row: RowModel, prose: ProseContent) {
     val palette = LocalPalette.current
@@ -411,6 +411,14 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
             close()
             if (words.isNotBlank()) actions.quote(words, row.id)
         }
+        if (actions.startsSideChats) {
+            item(QuoteFirstMenu.sideChatKey, "Side Chat") {
+                val words = selection.selectedTexts.joinToString("\n") { it.text }
+                selection.clear()
+                close()
+                if (words.isNotBlank()) actions.sideChat(words, row.id)
+            }
+        }
     }
     QuoteFirst {
         SelectionContainer(selection, quotes) {
@@ -422,7 +430,7 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
     }
 }
 
-/** Has a selection's toolbar and its menu start with Quote, which the text's own items would otherwise come before. */
+/** Has a selection's toolbar and its menu start with Quote and Side Chat, which the text's own items would otherwise come before. */
 @Composable
 private fun QuoteFirst(content: @Composable () -> Unit) {
     val toolbar = LocalTextContextMenuToolbarProvider.current
@@ -440,8 +448,8 @@ private class QuoteFirstMenu(private val platform: TextContextMenuProvider) : Te
         platform.showTextContextMenu(
             object : TextContextMenuDataProvider by dataProvider {
                 override fun data(): TextContextMenuData {
-                    val (quote, rest) = dataProvider.data().components.partition { it.key == key }
-                    return TextContextMenuData(quote + rest)
+                    val (firsts, rest) = dataProvider.data().components.partition { it.key == key || it.key == sideChatKey }
+                    return TextContextMenuData(firsts + rest)
                 }
             },
         )
@@ -449,6 +457,7 @@ private class QuoteFirstMenu(private val platform: TextContextMenuProvider) : Te
 
     companion object {
         val key = Any()
+        val sideChatKey = Any()
     }
 }
 

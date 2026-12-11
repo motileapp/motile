@@ -81,9 +81,30 @@ extension AppStore {
 
     /// Quotes `text` of the reply the row shows in the open thread's draft, for its agent to read.
     func quote(_ text: String, ofRow rowID: String) {
+        quoteLink(text, ofRow: rowID) { [weak self] result in self?.appendToDraft(result) }
+    }
+
+    /// Opens a new side chat of the open thread with `text` of the reply the row shows quoted in
+    /// its composer, for the user to ask about.
+    func sideChat(quoting text: String, ofRow rowID: String) {
+        guard startsSideChats else { return }
+        quoteLink(text, ofRow: rowID) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let answer):
+                let id = UUID().uuidString.lowercased()
+                self.setText(answer.string("link") + " ", for: id)
+                self.openSideChat(id)
+            case .failure(let error):
+                self.alert(error)
+            }
+        }
+    }
+
+    private func quoteLink(_ text: String, ofRow rowID: String, then: @escaping CoreBridge.Reply) {
         guard let threadID = transcript.threadID, let thread = anyThread(threadID), let row = transcript.rows.last(where: { $0.id == rowID }) else { return }
         let fields = ["server_id": thread.serverID, "thread_id": threadID, "item_id": row.itemID, "text": text]
-        core.send("quote_link", fields) { [weak self] result in self?.appendToDraft(result) }
+        core.send("quote_link", fields, reply: then)
     }
 
     /// Answers the reply of the turn the row ends in the open thread's draft.

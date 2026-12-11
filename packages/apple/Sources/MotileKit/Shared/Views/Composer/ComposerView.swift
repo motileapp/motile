@@ -458,7 +458,7 @@ struct ComposerSendButtons: View {
     private func menu(running: Bool) -> [MenuItem] {
         var items = running ? [alternate] : []
         if scope == .main, store.startsSideChats {
-            items.append(MenuItem("Send as side chat", symbol: .messageSquareText) { store.sendAsSideChat() })
+            items.append(MenuItem("Send as side chat", symbol: .messagesSquare) { store.sendAsSideChat() })
         }
         return items
     }

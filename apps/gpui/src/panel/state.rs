@@ -182,7 +182,7 @@ impl PanelTab {
             PanelTab::Actions | PanelTab::ActionRun { .. } => "circle-play",
             PanelTab::Linear | PanelTab::LinearIssue { .. } => "linear",
             PanelTab::Ricrac | PanelTab::RicracIssue { .. } => "ricrac",
-            PanelTab::SideChat(_) => "message-square-text",
+            PanelTab::SideChat(_) => "messages-square",
             PanelTab::Terminal(_) => "square-terminal",
             PanelTab::Blank(_) => "plus",
             PanelTab::File(path) => file_symbol(path),

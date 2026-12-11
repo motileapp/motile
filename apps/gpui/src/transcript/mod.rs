@@ -10,6 +10,7 @@ pub mod openui;
 pub mod prose;
 pub mod quotes;
 pub mod rows;
+pub mod selection_bar;
 pub mod sender;
 pub mod thread_links;
 pub mod view;

@@ -169,7 +169,7 @@ export function ServerStatsCard({ server }: { server: Server }) {
   const diskShare = machine.diskUsed / machine.diskTotal
 
   return (
-    <div className="w-[300px] overflow-hidden rounded-md border border-border-popover bg-popover shadow-md">
+    <div className="w-[300px] overflow-hidden rounded-lg border border-border-popover bg-popover shadow-md">
       <div className="flex flex-col gap-0.5 pt-2.5 pr-3 pb-2.5 pl-3.5">
         <p className="text-(length:--type-sm) leading-4 font-medium text-foreground">
           {server.name}

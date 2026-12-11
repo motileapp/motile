@@ -19,7 +19,7 @@ enum SkillChip {
         var symbol: Symbol {
             switch self {
             case .skill: .box
-            case .command: .messageSquareText
+            case .command: .messagesSquare
             case .thread: .messageSquare
             case .quote: .quote
             case .reply: .reply

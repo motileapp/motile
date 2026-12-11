@@ -280,7 +280,7 @@ fn launch_rows(store: &Store, target: &PanelTarget) -> Vec<LaunchRow> {
             let (symbol, title, count, reason) = match &tab {
                 PanelTab::Agents => ("bot", "Agents", working, None),
                 PanelTab::SideChat(_) => {
-                    ("message-square-text", "Side Chat", side_chats_working, side_chat_unavailable.clone())
+                    ("messages-square", "Side Chat", side_chats_working, side_chat_unavailable.clone())
                 }
                 PanelTab::Files => ("folder", "Files", 0, folder_unavailable.clone()),
                 PanelTab::Diff => {

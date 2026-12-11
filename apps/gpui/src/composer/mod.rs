@@ -900,7 +900,7 @@ impl Composer {
                                     })
                                 })
                                 .when(side_chats, |menu| {
-                                    menu.symbol_item("Send as side chat", "message-square-text", move |_, cx| {
+                                    menu.symbol_item("Send as side chat", "messages-square", move |_, cx| {
                                         side.update(cx, |store, cx| {
                                             store.send_as_side_chat();
                                             cx.notify();

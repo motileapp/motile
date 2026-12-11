@@ -183,7 +183,7 @@ impl SideChatView {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(icons::symbol("message-square-text", IconSize::Md).text_color(c.muted_foreground))
+                    .child(icons::symbol("messages-square", IconSize::Md).text_color(c.muted_foreground))
                     .child(
                         div()
                             .flex_1()

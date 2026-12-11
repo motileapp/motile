@@ -27,10 +27,36 @@ impl Store {
 
     /// Quotes `words` of the reply `item_id` of the open thread in its draft, for its agent to read.
     pub fn quote(&mut self, words: String, item_id: &str, cx: &mut Context<Self>) {
-        let Some(thread_id) = self.transcript.read(cx).thread_id.clone() else { return };
-        let Some(server_id) = self.threads.get(&thread_id).map(|thread| thread.server_id.clone()) else { return };
-        let command = Command::QuoteLink { server_id, thread_id, item_id: item_id.to_string(), text: words };
+        let Some(command) = self.quote_link(words, item_id, cx) else { return };
         self.ask(command, |store, answer, cx| store.append_to_draft(answer, cx));
+    }
+
+    /// Opens a new side chat of the open thread with `words` of the reply `item_id` quoted in its
+    /// composer, for the user to ask about.
+    pub fn side_chat_quoting(&mut self, words: String, item_id: &str, cx: &mut Context<Self>) {
+        if !self.starts_side_chats() {
+            return;
+        }
+        let Some(command) = self.quote_link(words, item_id, cx) else { return };
+        self.ask(command, |store, answer, cx| {
+            let link = match answer {
+                Ok(answer) => answer["link"].as_str().unwrap_or_default().to_string(),
+                Err(error) => return store.fail(error),
+            };
+            if link.is_empty() {
+                return;
+            }
+            let thread_id = uuid::Uuid::new_v4().to_string();
+            store.set_text(format!("{link} "), &thread_id);
+            store.open_side_chat(thread_id, cx);
+            cx.notify();
+        });
+    }
+
+    fn quote_link(&self, words: String, item_id: &str, cx: &App) -> Option<Command> {
+        let thread_id = self.transcript.read(cx).thread_id.clone()?;
+        let server_id = self.threads.get(&thread_id)?.server_id.clone();
+        Some(Command::QuoteLink { server_id, thread_id, item_id: item_id.to_string(), text: words })
     }
 
     /// Answers the reply of the turn the row `row_id` ends in the open thread's draft.

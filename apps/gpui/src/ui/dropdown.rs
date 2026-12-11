@@ -356,10 +356,9 @@ impl RenderOnce for ChoiceDropdown {
                 .into_iter()
                 .enumerate()
                 .map(|(index, choice)| Self::row(index, choice, close.clone(), &nav, cx));
-            let card = dropdown_card(div(), cx)
+            let card = list::padded(dropdown_card(div(), cx), list::EDGES, list::CARD)
                 .id("choice-dropdown")
                 .min_w(px(200.))
-                .p(px(list::PADDING))
                 .flex()
                 .flex_col()
                 .occlude()

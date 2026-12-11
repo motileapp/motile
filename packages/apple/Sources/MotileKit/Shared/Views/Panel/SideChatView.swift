@@ -76,7 +76,7 @@ struct SideChatStrip: View {
     var body: some View {
         let waits = sideChat.needsApproval
         HStack(spacing: 0) {
-            Image(.messageSquareText, size: .sm)
+            Image(.messagesSquare, size: .sm)
                 .foregroundStyle(waits ? Color.themeWarning : Color.themeProcess)
                 .padding(.leading, 14)
                 .padding(.trailing, 7)
@@ -131,7 +131,7 @@ private struct SideChatRow: View {
             store.switchSideChat(from: draftID, to: thread.id)
         } label: {
             HStack(spacing: 8) {
-                Image(.messageSquareText, size: .md)
+                Image(.messagesSquare, size: .md)
                     .foregroundStyle(Color.themeMutedForeground)
                 Text(thread.title)
                     .font(.ui(.sm))

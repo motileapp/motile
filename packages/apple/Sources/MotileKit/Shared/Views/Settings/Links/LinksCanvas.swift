@@ -304,7 +304,7 @@ private struct LinksTip: View {
             .fixedSize()
             .padding(.horizontal, Self.padding)
             .frame(height: Self.height)
-            .dropdownCard()
+            .dropdownCard(radius: Radius.md)
     }
 }
 

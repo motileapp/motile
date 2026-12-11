@@ -2,12 +2,12 @@
 //! the end as the thread grows, gliding after a reply that streams, asks for earlier turns as it
 //! nears the first row, and lets go of the turns far above while it rests on the end.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::base::{ScrollBounce, ScrollbarHandle};
+use gpui_kit::base::{ScrollBounce, ScrollbarHandle, TextSelection};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -17,8 +17,10 @@ use motile_core::render::rows::RowKind;
 
 use super::model::{FADE, Item, RowModel, Transcript};
 use super::rows::{self, META_FADE, RowContext};
+use super::selection_bar::WithSelectionBar;
 use crate::store::Store;
 use crate::theme::{self, ControlSize, Radius, colors};
+use crate::ui::selection_bar::{SelectionAction, SelectionBar};
 use crate::ui::{Spinner, icons};
 
 /// Room above the first row, which the transcript fades out in.
@@ -85,6 +87,9 @@ pub struct TranscriptView {
     revealing: Option<Reveal>,
     /// The first row of the reply a reply's chip outlined, and since when, until it has faded.
     outlined: Option<(String, Instant)>,
+    /// What a selection of a reply can do, over it, and where it was drawn last.
+    selection_bar: Option<Selected>,
+    selection_bar_placed: Rc<Cell<Option<Bounds<Pixels>>>>,
     _ticks: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -96,6 +101,7 @@ impl TranscriptView {
             if this.resets != resets {
                 this.resets = resets;
                 this.set_glide(None, cx);
+                this.selection_bar = None;
             }
             if model.read(cx).rows.is_empty() {
                 this.expanded.clear();
@@ -150,6 +156,8 @@ impl TranscriptView {
             scrolled: (0., None),
             revealing: None,
             outlined: None,
+            selection_bar: None,
+            selection_bar_placed: Rc::default(),
             _ticks: ticks,
             _subscriptions: subscriptions,
         };
@@ -685,6 +693,122 @@ impl TranscriptView {
         cx.notify();
     }
 
+    /// Whether the replies can be quoted: not in a side chat's or an agent's transcript.
+    fn quotes_replies(&self) -> bool {
+        !self.agent && !self.side_chat
+    }
+
+    /// The pointer let go of a selection in the row `key`: the selection bar shows over a reply's
+    /// words, until a press elsewhere, Esc, or the selection or the thread goes.
+    fn selection_released(&mut self, key: u64, cx: &mut Context<Self>) {
+        let model = self.model.read(cx);
+        let reply = model
+            .rows
+            .iter()
+            .find(|model| rows::row_key(&model.row.id) == key && matches!(model.row.kind, RowKind::Prose { .. }));
+        let Some(reply) = reply.filter(|_| self.quotes_replies()) else { return };
+        let (row_id, item_id, thread_id) = (reply.row.id.clone(), reply.row.item.clone(), model.thread_id.clone());
+        let view = cx.entity().downgrade();
+        let escape = cx.intercept_keystrokes(move |event, _, cx| {
+            let keystroke = &event.keystroke;
+            if keystroke.key != "escape" || keystroke.modifiers.modified() {
+                return;
+            }
+            let hid = view.update(cx, |view, cx| view.hide_shown_selection_bar(cx)).unwrap_or(false);
+            if hid {
+                cx.stop_propagation();
+            }
+        });
+        self.selection_bar = Some(Selected { row_id, item_id, thread_id, words: String::new(), _escape: escape });
+        cx.notify();
+    }
+
+    fn hide_selection_bar(&mut self, cx: &mut Context<Self>) {
+        if self.selection_bar.take().is_some() {
+            self.selection_bar_placed.set(None);
+            cx.notify();
+        }
+    }
+
+    /// Puts the selection bar away while it is in sight. Whether it was.
+    fn hide_shown_selection_bar(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.selection_bar_placed.get().is_none() {
+            return false;
+        }
+        self.hide_selection_bar(cx);
+        true
+    }
+
+    /// Quotes the words selected, or starts a side chat that quotes them.
+    fn press_selection_bar(&mut self, side_chat: bool, cx: &mut Context<Self>) {
+        let Some(selected) = self.selection_bar.take() else { return };
+        self.selection_bar_placed.set(None);
+        cx.notify();
+        if selected.words.trim().is_empty() {
+            return;
+        }
+        self.store.update(cx, |store, cx| match side_chat {
+            true => store.side_chat_quoting(selected.words, &selected.item_id, cx),
+            false => store.quote(selected.words, &selected.item_id, cx),
+        });
+    }
+
+    /// The selection bar this frame, with the words selected now, once the selection is still there
+    /// and of the thread shown.
+    fn follow_selection_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<(String, SelectionBar)> {
+        let thread_id = self.model.read(cx).thread_id.clone();
+        let selected = self.selection_bar.as_ref()?;
+        if selected.thread_id != thread_id || !TextSelection::has_selection(window, cx) {
+            self.selection_bar = None;
+            return None;
+        }
+        let words = TextSelection::selected_text(window, cx);
+        let selected = self.selection_bar.as_mut()?;
+        selected.words = words;
+        let view = cx.entity().downgrade();
+        let press = move |side_chat: bool| {
+            let view = view.clone();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |view, cx| view.press_selection_bar(side_chat, cx));
+            }
+        };
+        let mut actions = vec![SelectionAction::new("quote", "Quote", press(false))];
+        if self.store.read(cx).starts_side_chats() {
+            actions.push(SelectionAction::new("messages-square", "Side Chat", press(true)));
+        }
+        Some((selected.row_id.clone(), SelectionBar::new("selection-bar", actions)))
+    }
+
+    /// A press anywhere but on the selection bar puts it away, and a release that ends a selection
+    /// in a reply shows it.
+    fn watch_around_selection_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (view, placed) = (cx.entity().downgrade(), self.selection_bar_placed.clone());
+        let shown = self.selection_bar.is_some();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let pressed = view.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                    let on_bar = placed.get().is_some_and(|bar| bar.contains(&event.position));
+                    if shown && phase.capture() && !on_bar {
+                        let _ = pressed.update(cx, |view, cx| view.hide_selection_bar(cx));
+                    }
+                });
+                let released = view.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if !phase.bubble() || event.button != MouseButton::Left || !TextSelection::has_selection(window, cx)
+                    {
+                        return;
+                    }
+                    let Some(key) = crate::ui::rich_text::pressed_row(cx) else { return };
+                    let _ = released.update(cx, |view, cx| view.selection_released(key, cx));
+                });
+            },
+        )
+        .absolute()
+        .size_0()
+    }
+
     /// Asks the core for the highlighting of the rows that came into view without it.
     fn request_highlights(&mut self, cx: &mut Context<Self>) {
         let waiting: Vec<String> = self.needs_highlight.borrow_mut().drain(..).collect();
@@ -726,6 +850,16 @@ impl TranscriptView {
     }
 }
 
+/// The words selected in a reply, which the selection bar acts on: the reply's row and item, the
+/// thread they are of, and Esc, which puts the bar away.
+struct Selected {
+    row_id: String,
+    item_id: String,
+    thread_id: Option<String>,
+    words: String,
+    _escape: Subscription,
+}
+
 #[derive(Default)]
 struct Drawn {
     rows: HashSet<String>,
@@ -755,6 +889,8 @@ impl Render for TranscriptView {
         }
         // The rows paint their text again, which finding starts from.
         crate::ui::rich_text::forget_painted_text();
+        self.selection_bar_placed.set(None);
+        let selection_bar = self.follow_selection_bar(window, cx);
         let viewport = self.viewport_height(cx);
         let show_jump = !self.pinned(cx)
             && !self.model.read(cx).rows.is_empty()
@@ -810,6 +946,16 @@ impl Render for TranscriptView {
         let bottom = self.bottom_inset;
         let top = self.top_padding() + self.find_cover;
         let padding = self.side_padding();
+        let shown_area: Rc<dyn Fn() -> Bounds<Pixels>> = {
+            let (list_state, cover) = (list_state.clone(), px(self.find_cover));
+            Rc::new(move || {
+                let viewport = list_state.viewport_bounds();
+                let bottom = (viewport.bottom() - px(bottom)).max(viewport.top() + cover);
+                Bounds::from_corners(point(viewport.left(), viewport.top() + cover), point(viewport.right(), bottom))
+            })
+        };
+        let placed = self.selection_bar_placed.clone();
+        let watch = self.quotes_replies().then(|| self.watch_around_selection_bar(cx));
 
         let list = list(list_state.clone(), move |index, window, cx| {
             let Some(item) = items.get(index).cloned() else { return div().into_any_element() };
@@ -847,7 +993,15 @@ impl Render for TranscriptView {
                                 reply_outline(top, bottom, id, *at, cx)
                             },
                         );
-                        (rows::render_row(model, &ctx, window, cx), key(model))
+                        let row = rows::render_row(model, &ctx, window, cx);
+                        let row = match &selection_bar {
+                            Some((row_id, bar)) if *row_id == model.row.id => {
+                                WithSelectionBar::new(row, bar.clone(), shown_area.clone(), placed.clone())
+                                    .into_any_element()
+                            }
+                            _ => row,
+                        };
+                        (row, key(model))
                     }
                     None => (div().into_any_element(), None),
                 },
@@ -923,6 +1077,7 @@ impl Render for TranscriptView {
             .child(fade_top)
             .when(bottom > 0., |transcript| transcript.child(fade_bottom))
             .child(scroller)
+            .children(watch)
             .when(show_top, |transcript| {
                 transcript.child(
                     div().absolute().left_0().right_0().top(px(JUMP_BUTTON_GAP)).flex().justify_center().child(

@@ -28,7 +28,7 @@ struct ChoiceDropdown: View {
                     .dropdownItem(index, navigator: $navigator, items: items) { choose(choice) }
             }
         }
-        .padding(DropdownList.padding)
+        .padding(DropdownList.edges)
         .frame(minWidth: 200, alignment: .leading)
         .fixedSize()
         .dropdownCard()

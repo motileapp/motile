@@ -2,7 +2,8 @@
 //! click. It takes part in the window's one selection, like GPUI Kit's `SelectableText`. Text of a
 //! transcript's row is selected only with the rest of its row, as the Mac's text view of a row
 //! is: once a press falls in a row, the text of the others stands apart. A right click on a
-//! selection offers to copy it.
+//! selection offers to copy it, and to quote it or start a side chat that quotes it where those are
+//! offered.
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -17,8 +18,16 @@ use gpui_kit::*;
 use crate::ui::skill_chip::{self, Kind};
 
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
-/// Quotes the words selected, which the menu of a selection offers.
+/// Does something with the words selected.
 pub type OnQuote = Rc<dyn Fn(String, &mut App)>;
+
+/// Quotes the words selected, or starts a side chat that quotes them where one can start, which
+/// the menu of a selection offers.
+#[derive(Clone)]
+pub struct Quoting {
+    pub quote: OnQuote,
+    pub side_chat: Option<OnQuote>,
+}
 type LinkPress = Rc<std::cell::Cell<Option<Point<Pixels>>>>;
 
 /// Where each byte of a text is in the text its transcript row was searched in, in UTF-16 units.
@@ -51,7 +60,7 @@ pub struct RichText {
     sent: Option<Sent>,
     /// It lies in a control, whose cursor it keeps in place of the I-beam.
     in_control: bool,
-    on_quote: Option<OnQuote>,
+    on_quote: Option<Quoting>,
     /// Where it comes in the window's text, which a copied selection keeps to.
     order: u64,
 }
@@ -66,6 +75,11 @@ impl Global for PressedRow {}
 /// every press before the row does.
 pub fn press_row(row: Option<u64>, cx: &mut App) {
     cx.default_global::<PressedRow>().0 = row;
+}
+
+/// The transcript row the last press fell in, if it fell in one.
+pub fn pressed_row(cx: &App) -> Option<u64> {
+    cx.try_global::<PressedRow>().and_then(|pressed| pressed.0)
 }
 
 /// Ends the selection a press started when the button comes up, wherever it does. A control that
@@ -228,7 +242,7 @@ impl RichText {
     }
 
     /// Offers to quote a selection, at the top of its menu.
-    pub fn quote(mut self, on_quote: Option<OnQuote>) -> Self {
+    pub fn quote(mut self, on_quote: Option<Quoting>) -> Self {
         self.on_quote = on_quote;
         self
     }
@@ -561,6 +575,15 @@ impl Element for RichText {
             .with_text_bounds(vec![bounds])
             .with_rendered_element(&kept.handle, window, cx);
         kept.handle.register(registration, window, cx);
+        if self.on_quote.is_some() {
+            let laid_out = Selectable {
+                handle: kept.handle.clone(),
+                text: self.text.clone(),
+                layout: self.styled.layout().clone(),
+                bounds,
+            };
+            SELECTABLE.with_borrow_mut(|collected| collected.as_mut().map(|collected| collected.push(laid_out)));
+        }
         hitbox
     }
 
@@ -738,15 +761,22 @@ fn thread_under(
 }
 
 /// What a right click on selected text offers, in the order the Mac's text views offer it, after
-/// Quote where the words can be quoted.
-fn text_menu(selected: String, on_quote: Option<OnQuote>) -> crate::ui::menu::Menu {
+/// Quote and Side Chat where the words can be quoted.
+fn text_menu(selected: String, on_quote: Option<Quoting>) -> crate::ui::menu::Menu {
     let query = search_url(&selected);
     let menu = match on_quote {
-        Some(on_quote) => {
+        Some(Quoting { quote, side_chat }) => {
             let words = selected.clone();
-            crate::ui::menu::Menu::new()
-                .symbol_item("Quote", "quote", move |_, cx| on_quote(words.clone(), cx))
-                .separator()
+            let menu =
+                crate::ui::menu::Menu::new().symbol_item("Quote", "quote", move |_, cx| quote(words.clone(), cx));
+            let menu = match side_chat {
+                Some(side_chat) => {
+                    let words = selected.clone();
+                    menu.symbol_item("Side Chat", "messages-square", move |_, cx| side_chat(words.clone(), cx))
+                }
+                None => menu,
+            };
+            menu.separator()
         }
         None => crate::ui::menu::Menu::new(),
     };
@@ -1305,6 +1335,50 @@ pub fn forget_current_match() {
 }
 
 /// Text of a transcript's row painted since the transcript last drew.
+/// Quotable text laid out while a selection's lines are looked for.
+struct Selectable {
+    handle: TextSelectionHandle,
+    text: SharedString,
+    layout: TextLayout,
+    bounds: Bounds<Pixels>,
+}
+
+thread_local! {
+    static SELECTABLE: std::cell::RefCell<Option<Vec<Selectable>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Starts noting the quotable text laid out from now on, until `selected_lines`.
+pub fn note_selectable() {
+    SELECTABLE.set(Some(Vec::new()));
+}
+
+/// Where each line of the selection is in the quotable text laid out since `note_selectable`, in
+/// the window and in the order they read, each only as far as the selection goes on it.
+pub fn selected_lines(cx: &mut App) -> Vec<Bounds<Pixels>> {
+    let laid_out = SELECTABLE.take().unwrap_or_default();
+    let mut lines = Vec::new();
+    for text in laid_out {
+        let run = TextSelectionRun::new(text.text.clone(), text.layout.clone(), text.bounds);
+        let projection = text.handle.update_runs(&[run], cx);
+        let Some(range) = projection.ranges().iter().flatten().next().cloned().filter(|range| !range.is_empty()) else {
+            continue;
+        };
+        let line_height = text.layout.line_height();
+        let mut start = range.start;
+        for piece in text.text[range].split('\n') {
+            let end = start + piece.len();
+            let spans = line_spans(&text.text, &text.layout, start..end, px(0.));
+            lines.extend(
+                spans
+                    .into_iter()
+                    .map(|(from, to, top)| Bounds::from_corners(point(from, top), point(to, top + line_height))),
+            );
+            start = end + 1;
+        }
+    }
+    lines
+}
+
 struct PaintedText {
     row: u64,
     layout: TextLayout,

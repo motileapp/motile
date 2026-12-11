@@ -545,8 +545,9 @@ final class RowTextView: UITextView, UITextViewDelegate {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
-    /// Quotes the words selected, which the menu of a selection offers.
+    /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
+    var onSideChat: ((String) -> Void)?
     /// In a program, a selection started here makes the program's other texts let go of theirs.
     var inProgram = false {
         didSet {
@@ -639,15 +640,21 @@ final class RowTextView: UITextView, UITextViewDelegate {
         selectedTextRange = nil
     }
 
-    /// A selection's menu starts with Quote where the reply can be quoted.
+    /// A selection's menu starts with Quote where the reply can be quoted, and Side Chat where a
+    /// side chat can start, before the system's Copy and the rest.
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let onQuote, range.length > 0, NSMaxRange(range) <= system.storage.length else { return nil }
         let words = TextSystem.withLineBreaks(system.storage.attributedSubstring(from: range).string)
-        let quote = UIAction(title: "Quote", image: .symbol(.quote, size: .lg)) { [weak self] _ in
-            onQuote(words)
+        var actions = [quoteAction("Quote", symbol: .quote) { onQuote(words) }]
+        if let onSideChat { actions.append(quoteAction("Side Chat", symbol: .messagesSquare) { onSideChat(words) }) }
+        return UIMenu(children: actions + suggestedActions)
+    }
+
+    private func quoteAction(_ title: String, symbol: Symbol, action: @escaping () -> Void) -> UIAction {
+        UIAction(title: title, image: .symbol(symbol, size: .lg)) { [weak self] _ in
+            action()
             self?.clearSelection()
         }
-        return UIMenu(children: [quote] + suggestedActions)
     }
 
     /// A tap has opened the link already; this one still opens it from the keyboard or VoiceOver.

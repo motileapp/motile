@@ -9,8 +9,7 @@ struct Segmented<Value: Hashable>: View {
     static var border: CGFloat { 1 }
     /// How tall its track is around choices of this size.
     static func height(for size: ControlSize) -> CGFloat { size.height + 2 * (inset + border) }
-    /// The track of a compact one, which lies in a dropdown, is as round as the dropdown's
-    /// corners, and its choices' lights round to follow it.
+    /// The track of a compact one, which lies in a dropdown, whose choices' lights round to follow it.
     static var compactRadius: CGFloat { Radius.md }
 
     private let options: [(title: String, symbol: Symbol?, value: Value)]

@@ -16,14 +16,14 @@ use motile_protocol::wire::{Access, Agent, AgentAccount, ModelContext, ModelInfo
 use super::{access_symbol, effort_label, effort_symbol};
 use crate::models::{ACCESSES, AGENTS, ComposerPickerPart, ModelInfoExt, access_detail, access_label, agent_name};
 use crate::store::{ComposerScope, Store};
-use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
+use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
 use crate::ui::dropdown::{GAP, backdrop, over_content};
 use crate::ui::dropdown_list::{self as list, PADDING};
 use crate::ui::menu::Anchor;
 use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
 use crate::ui::parts::{hidden_edges, with_edge_fades};
 use crate::ui::{
-    ActionButton, Chip, Highlight, KeyCaps, Segmented, divider_on, edges, icons, limit_pill, logos, tooltip,
+    ActionButton, Chip, Highlight, KeyCaps, Segmented, divider_on, edges, even, icons, limit_pill, logos, tooltip,
 };
 
 const RAIL_WIDTH: f32 = 44.;
@@ -33,11 +33,12 @@ const CHECK_GAP: f32 = 12.;
 const HEIGHT: f32 = 348.;
 const SHORTEST: f32 = 180.;
 const HEADER_GAP: f32 = 6.;
-/// The picker and its lines, as wide as its columns make it.
-pub const WIDTH: f32 = RAIL_WIDTH + LIST_WIDTH + SETTINGS_WIDTH + 4.;
-/// Around the access button, alike above, below and beside it.
-const FOOTER_PADDING: f32 = PADDING + 2.;
-const FOOTER_HEIGHT: f32 = ControlSize::Regular.height() + 2. * FOOTER_PADDING;
+/// The picker and the lines between its columns, as wide as its columns make it. The card's own
+/// line lies inside the rail and the settings.
+pub const WIDTH: f32 = RAIL_WIDTH + LIST_WIDTH + SETTINGS_WIDTH + 2.;
+/// `PADDING` is also around the access button, alike above, below and beside it, its corner
+/// concentric with the card's. The card's line takes part of the room under it.
+const FOOTER_HEIGHT: f32 = ControlSize::Regular.height() + 2. * PADDING - list::LINE;
 /// The search's symbol stands this much closer to the edge than the rows' symbols, which it looks aligned with.
 const SEARCH_NUDGE: f32 = 2.;
 const ACCESS_MENU_WIDTH: f32 = 288.;
@@ -46,7 +47,7 @@ const ACCESS_MENU_PADDING: (f32, f32) = (12., 14.);
 /// How far the tabs reach past the words' edges, into the menu's padding.
 const ACCESS_TABS_OUTSET: f32 = 4.;
 /// Over the columns, just above the footer's button, as a menu opens above what opened it.
-const ACCESS_MENU_LIFT: f32 = FOOTER_PADDING + ControlSize::Regular.height() + GAP;
+const ACCESS_MENU_LIFT: f32 = PADDING + ControlSize::Regular.height() + GAP;
 
 struct Group {
     title: String,
@@ -425,14 +426,19 @@ impl ComposerPicker {
     fn columns_height(&self, window: &Window) -> f32 {
         let content = crate::window_frame::content_bounds(window);
         let room = f32::from(self.button.bounds().top() - content.top()) - 3. * GAP;
-        (room - FOOTER_HEIGHT - 3.).clamp(SHORTEST, HEIGHT)
+        (room - FOOTER_HEIGHT - 2.).clamp(SHORTEST, HEIGHT)
     }
 
     fn rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let searching = !self.query.read(cx).value().is_empty();
         let side = RAIL_WIDTH - 2. * PADDING;
-        div().w(px(RAIL_WIDTH)).flex_shrink_0().px(px(PADDING)).py(px(PADDING - 2.)).flex().flex_col().children(
-            self.agents(cx).into_iter().map(|agent| {
+        let rail = list::padded(
+            div(),
+            edges(PADDING - 2., PADDING, PADDING - 2., PADDING),
+            list::on_line(true, true, false, false),
+        );
+        rail.w(px(RAIL_WIDTH - list::LINE)).flex_shrink_0().flex().flex_col().children(self.agents(cx).into_iter().map(
+            |agent| {
                 let group = SharedString::from(format!("picker-agent-{agent:?}"));
                 let selected = !searching && self.agent == Some(agent);
                 div()
@@ -446,7 +452,7 @@ impl ComposerPicker {
                     .justify_center()
                     .child(
                         Highlight::new()
-                            .radius(Radius::SM)
+                            .radius(list::LIGHT_RADIUS)
                             .inset(edges(2., 0., 2., 0.))
                             .surface(Surface::Popover)
                             .selected(selected)
@@ -455,12 +461,13 @@ impl ComposerPicker {
                     .child(div().relative().flex().child(logos::agent_icon(agent, IconSize::Lg, cx)))
                     .tooltip(tooltip(agent_name(agent)))
                     .on_click(cx.listener(move |this, _, window, cx| this.pick_agent(agent, window, cx)))
-            }),
-        )
+            },
+        ))
     }
 
     fn search(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        list::search("picker-search", &self.query, cx).pl(px(list::SEARCH_PADDING - SEARCH_NUDGE))
+        list::search("picker-search", &self.query, list::on_line(true, false, false, false), cx)
+            .pl(px(list::SEARCH_PADDING - SEARCH_NUDGE))
     }
 
     fn list(&self, groups: &[Group], cx: &mut Context<Self>) -> impl IntoElement {
@@ -488,13 +495,12 @@ impl ComposerPicker {
                     .into_any_element(),
             );
         }
-        let scroll = div()
+        let scroll = list::padded(div(), list::EDGES, list::on_line(false, false, false, false))
             .id("picker-models")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.list)
-            .p(px(PADDING))
             .flex()
             .flex_col()
             .children(children);
@@ -572,17 +578,17 @@ impl ComposerPicker {
                     .into_any_element(),
             );
         }
-        let scroll = div()
+        let scroll = list::padded(div(), list::EDGES, list::on_line(true, false, false, true))
             .id("picker-settings")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&self.settings_scroll)
-            .p(px(PADDING))
             .flex()
             .flex_col()
             .children(children);
-        let column = div().relative().w(px(SETTINGS_WIDTH)).flex_shrink_0().flex().flex_col().child(scroll);
+        let column =
+            div().relative().w(px(SETTINGS_WIDTH - list::LINE)).flex_shrink_0().flex().flex_col().child(scroll);
         with_edge_fades(column, hidden_edges(&self.settings_scroll), c.popover)
     }
 
@@ -644,13 +650,12 @@ impl ComposerPicker {
         let current = self.store.read(cx).composer_access(&self.scope);
         let open = self.access_open;
         let fill = self.store.read(cx).composer_context_fill(&self.scope);
-        div()
+        list::padded(div(), even(PADDING), list::on_line(false, true, true, true))
             .flex_shrink_0()
             .h(px(FOOTER_HEIGHT))
-            .p(px(FOOTER_PADDING))
             .flex()
             .items_center()
-            .child(context_fill(&fill, cx).pl(px(list::ROW_PADDING - (FOOTER_PADDING - PADDING))))
+            .child(context_fill(&fill, cx).pl(px(list::ROW_PADDING)))
             .child(div().flex_1())
             .child(
                 ActionButton::new("picker-access", access_label(current))
@@ -725,11 +730,12 @@ impl ComposerPicker {
         crate::ui::dropdown_card(div(), cx)
             .id("picker-access-menu")
             .absolute()
-            .right(px(FOOTER_PADDING))
-            .bottom(px(ACCESS_MENU_LIFT))
+            // Placed from inside the card's line, and padded inside its own.
+            .right(px(PADDING - list::LINE))
+            .bottom(px(ACCESS_MENU_LIFT - list::LINE))
             .w(px(ACCESS_MENU_WIDTH))
-            .py(px(ACCESS_MENU_PADDING.0))
-            .px(px(ACCESS_MENU_PADDING.1))
+            .py(px(ACCESS_MENU_PADDING.0 - list::LINE))
+            .px(px(ACCESS_MENU_PADDING.1 - list::LINE))
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -948,7 +954,8 @@ impl Render for ComposerPicker {
             }))
             .child(
                 div()
-                    .h(px(height))
+                    // The card's top line takes the first of it.
+                    .h(px(height - list::LINE))
                     .flex()
                     .child(self.rail(cx))
                     .child(line())

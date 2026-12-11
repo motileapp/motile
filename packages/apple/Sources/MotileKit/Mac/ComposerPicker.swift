@@ -128,9 +128,8 @@ private struct ComposerPicker: View {
     private static let checkGap: CGFloat = 12
     private static let height: CGFloat = 348
     private static let shortest: CGFloat = 180
+    /// Also around the access button, alike above, below and beside it, its corner concentric with the card's.
     private static let padding = DropdownList.padding
-    /// Around the access button, alike above, below and beside it.
-    private static let footerPadding = padding + 2
     private static let headerGap: CGFloat = 6
     /// The search's symbol stands this much closer to the edge than the rows' symbols, which it looks aligned with.
     private static let searchNudge: CGFloat = 2
@@ -221,7 +220,7 @@ private struct ComposerPicker: View {
         .overlay(alignment: .bottomTrailing) {
             if store.composerAccessOpen {
                 accessMenu
-                    .padding(.trailing, Self.footerPadding)
+                    .padding(.trailing, Self.padding)
                     .padding(.bottom, Self.accessMenuLift)
             }
         }
@@ -308,7 +307,7 @@ private struct ComposerPicker: View {
             ForEach(agents, id: \.self) { shown in
                 AgentIcon(agent: shown, size: .lg)
                     .frame(width: Self.railWidth - 2 * Self.padding, height: Self.railWidth - 2 * Self.padding + 4)
-                    .button(.highlight(radius: Radius.sm, selected: query.isEmpty && agent == shown, inset: Self.railLight)) {
+                    .button(.highlight(radius: DropdownList.lightRadius, selected: query.isEmpty && agent == shown, inset: Self.railLight)) {
                         agent = shown
                         query = ""
                         column = .model
@@ -366,7 +365,7 @@ private struct ComposerPicker: View {
                             .dropdownRow()
                     }
                 }
-                .padding(Self.padding)
+                .padding(DropdownList.edges)
             }
             .scrollIndicators(.never)
             .fadesHiddenEdges()
@@ -493,7 +492,7 @@ private struct ComposerPicker: View {
                     .padding(8)
             }
         }
-        .padding(Self.padding)
+        .padding(DropdownList.edges)
     }
 
     private func isFirstContext(at index: Int, in settings: [Setting]) -> Bool {
@@ -564,7 +563,7 @@ private struct ComposerPicker: View {
                 openAccess(!open)
             }
         }
-        .padding(Self.footerPadding)
+        .padding(Self.padding)
     }
 
     /// "Context: 22.7K / 200K · 11%" over its bar, as an account's name over its limits.
@@ -584,11 +583,11 @@ private struct ComposerPicker: View {
             }
         }
         .fixedSize()
-        .padding(.leading, DropdownList.rowPadding - (Self.footerPadding - Self.padding))
+        .padding(.leading, DropdownList.rowPadding)
     }
 
     /// Over the columns, just above the footer's button, as a menu opens above what opened it.
-    private static let accessMenuLift = footerPadding + ControlSize.regular.height + OpenDropdown.gap
+    private static let accessMenuLift = padding + ControlSize.regular.height + OpenDropdown.gap
 
     /// The access modes as one row of their symbols, the one under the pointer or the arrow keys
     /// named and told about under it.

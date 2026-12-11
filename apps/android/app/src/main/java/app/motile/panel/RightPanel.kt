@@ -196,7 +196,7 @@ sealed interface PanelTab {
             Ricrac, is RicracIssue -> Symbol.Ricrac
             is Blank -> Symbol.Plus
             is File -> FileSymbol.symbol(path)
-            is SideChat -> Symbol.MessageSquareText
+            is SideChat -> Symbol.MessagesSquare
             is Terminal -> Symbol.SquareTerminal
         }
 

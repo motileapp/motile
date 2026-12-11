@@ -1,6 +1,7 @@
 package app.motile.core
 
 import app.motile.platform.Platform
+import java.util.UUID
 
 /**
  * A reply a message quotes or answers: a Markdown link to `motile://quote/<server>/<thread>/<item>` whose text is the words quoted,
@@ -50,12 +51,29 @@ fun AppStore.openQuote(quote: ChipQuote) {
 }
 
 /** Quotes `words` of the reply the row shows in the open thread's draft, for its agent to read. */
-fun AppStore.quote(words: String, rowID: String) {
+fun AppStore.quote(words: String, rowID: String) = quoteLink(words, rowID, ::appendToDraft)
+
+/** Opens a new side chat of the open thread with `words` of the reply the row shows quoted in its composer, for the user to ask about. */
+fun AppStore.sideChat(quoting: String, rowID: String) {
+    if (selectedThread?.let(::canHaveSideChats) != true) return
+    quoteLink(quoting, rowID) { result ->
+        val answer = result.getOrNull() ?: return@quoteLink alert(result)
+        val id = UUID.randomUUID().toString()
+        val text = "${answer.string("link")} "
+        readSkillSpans(text) { spans ->
+            chippedDraft = text to spans
+            setText(text, id)
+            sideChats.open(id)
+        }
+    }
+}
+
+private fun AppStore.quoteLink(words: String, rowID: String, then: (Result<JSON>) -> Unit) {
     val threadID = transcript.threadID ?: return
     val thread = anyThread(threadID) ?: return
     val row = transcript.rows.lastOrNull { it.id == rowID } ?: return
     val fields = mapOf("server_id" to thread.serverID, "thread_id" to threadID, "item_id" to row.itemID, "text" to words)
-    core.send("quote_link", fields, ::appendToDraft)
+    core.send("quote_link", fields, then)
 }
 
 /** Answers the reply of the turn the row ends in the open thread's draft. */
