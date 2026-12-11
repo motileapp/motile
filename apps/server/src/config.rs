@@ -54,6 +54,9 @@ impl DataDir {
         if let Some(former) = moves.then(|| relocate::finish(&path, &home()?)).transpose()?.flatten() {
             relocate::point_service(&former, &path);
         }
+        if moves {
+            relocate::remove_former_links(&path);
+        }
         Ok(Self(path))
     }
 

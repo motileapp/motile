@@ -63,8 +63,7 @@ pub fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
-/// Moves the server's folder `from` to `to`, leaving a link where it was. `finish` moves the
-/// projects and changes what names them.
+/// Moves the server's folder `from` to `to`. `finish` moves the projects and changes what names them.
 pub fn move_folders(from: &Path, to: &Path) -> anyhow::Result<()> {
     let marker = Marker { data: from.to_string_lossy().into_owned(), ..Marker::default() };
     std::fs::write(from.join(MARKER), serde_json::to_string(&marker)?)?;
@@ -75,12 +74,24 @@ pub fn move_folders(from: &Path, to: &Path) -> anyhow::Result<()> {
             to.display()
         );
     }
-    move_folder(from, to)?;
-    #[cfg(unix)]
-    if let Err(error) = std::os::unix::fs::symlink(to, from) {
-        tracing::warn!(at = %from.display(), "couldn't leave a link to the server's new folder: {error}");
+    move_folder(from, to)
+}
+
+/// Takes away the links to `data` that moves used to leave where the server's folder was.
+pub fn remove_former_links(data: &Path) {
+    for former in former_folders() {
+        remove_link(&former, data);
     }
-    Ok(())
+}
+
+fn remove_link(former: &Path, data: &Path) {
+    let is_link = std::fs::symlink_metadata(former).is_ok_and(|meta| meta.file_type().is_symlink());
+    if !is_link || former.canonicalize().ok().as_deref() != Some(data) {
+        return;
+    }
+    if let Err(error) = std::fs::remove_file(former) {
+        tracing::warn!(at = %former.display(), "couldn't remove the link to the server's folder: {error}");
+    }
 }
 
 fn move_folder(from: &Path, to: &Path) -> anyhow::Result<()> {
@@ -621,7 +632,7 @@ mod tests {
         move_folders(&former, &target).unwrap();
         assert_eq!(finish(&target, &home).unwrap().as_deref(), Some(path(&former).as_str()));
 
-        assert_eq!(std::fs::read_link(&former).unwrap(), target);
+        assert!(std::fs::symlink_metadata(&former).is_err(), "no link is left where it was");
         assert!(!home.join("projects").exists());
         let moved_api = target.join("projects/api");
         let menu_bar = target.join("projects/menu-bar");
@@ -657,6 +668,24 @@ mod tests {
         assert_eq!((rollout, cwd), (path(&gateway.join("codex/sessions/rollout-1.jsonl")), path(&moved_worktree)));
 
         assert_eq!(finish(&target, &home).unwrap(), None, "once moved, it is done");
+    }
+
+    #[test]
+    fn removes_only_a_link_to_the_servers_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let (data, other) = (root.join(".motile"), root.join("other"));
+        std::fs::create_dir(&data).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let (to_data, to_other, real) = (root.join("to-data"), root.join("to-other"), root.join("real"));
+        std::os::unix::fs::symlink(&data, &to_data).unwrap();
+        std::os::unix::fs::symlink(&other, &to_other).unwrap();
+        std::fs::create_dir(&real).unwrap();
+        for former in [&to_data, &to_other, &real] {
+            remove_link(former, &data);
+        }
+        assert!(std::fs::symlink_metadata(&to_data).is_err());
+        assert!(to_other.is_dir() && real.is_dir() && data.is_dir());
     }
 
     #[test]
