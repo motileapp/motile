@@ -1183,6 +1183,14 @@ final class TranscriptView: FlippedView, RowOwner {
         }
     }
 
+    /// How tall the rows of the reply that starts at the row are together.
+    private func replyHeight(startingAt rowID: String) -> CGFloat? {
+        guard let start = rows.firstIndex(where: { $0.id == rowID }), offsets.count == rows.count + 1 else { return nil }
+        var end = start
+        while end + 1 < rows.count, rows[end + 1].itemID == rows[start].itemID { end += 1 }
+        return offsets[end + 1] - offsets[start]
+    }
+
     /// Puts the outline around the rows of the reply it is of, past the column's sides.
     private func placeOutline() {
         guard let item = outlined, let start = rows.firstIndex(where: { $0.itemID == item }), offsets.count == rows.count + 1 else {
@@ -1255,8 +1263,9 @@ final class TranscriptView: FlippedView, RowOwner {
             case nil: break
             }
         }
-        let covered = topInset + findCover
-        let visible = viewportHeight - covered - bottomInset
+        let reach = lit == .reply ? Self.outlineReach : 0
+        let covered = fadePadding + findCover + reach
+        let visible = viewportHeight - covered - bottomInset - reach
         if views[rowID] == nil {
             updateVisible(anchor: Anchor(id: rowID, delta: -(covered + visible * 0.4)), follows: false)
         }
@@ -1264,11 +1273,12 @@ final class TranscriptView: FlippedView, RowOwner {
             rowToggledExpansion(id: rowID)
         }
         guard let view = views[rowID] else { return }
-        let rect = range.flatMap { view.rect(of: $0) } ?? CGRect(x: 0, y: 0, width: view.bounds.width, height: min(view.bounds.height, visible))
+        let height = lit == .reply ? replyHeight(startingAt: rowID) ?? view.bounds.height : view.bounds.height
+        let rect = range.flatMap { view.rect(of: $0) } ?? CGRect(x: 0, y: 0, width: view.bounds.width, height: min(height, visible))
         let top = view.frame.minY + rect.minY
         let bottom = view.frame.minY + rect.maxY
         let shownTop = scroller.offsetY + covered
-        let shownBottom = scroller.offsetY + viewportHeight - bottomInset
+        let shownBottom = scroller.offsetY + viewportHeight - bottomInset - reach
         guard top < shownTop || bottom > shownBottom else { return updateJumpButton() }
         let y = max(0, min(endY, (top + bottom) / 2 - covered - visible / 2))
         scroll(to: y)

@@ -202,3 +202,10 @@ fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.M
         then(answer.objects("chips").map(::SkillSpan))
     }
 }
+
+/** The chips the main composer shows of `draft`, where they are in `text`, what is sent of it. */
+fun AppStore.shownSpans(text: String, draft: String): List<SkillSpan>? {
+    val shown = shownChips?.takeIf { it.first == draft } ?: return null
+    val lead = draft.indexOf(text).takeIf { it >= 0 } ?: return null
+    return shown.second.map { it.copy(start = it.start - lead) }
+}

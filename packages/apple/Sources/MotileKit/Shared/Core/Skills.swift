@@ -41,7 +41,7 @@ struct SkillRow: Equatable, Identifiable {
 /// A chip of a text: a skill it starts, where its `$name` is, the side chat command it starts
 /// with, a thread it links to, or a reply it quotes or answers.
 struct SkillSpan {
-    let range: NSRange
+    var range: NSRange
     let label: String
     let kind: SkillChip.Kind
     /// What it stands for in the text.
@@ -52,6 +52,17 @@ struct SkillSpan {
     let file: FileLink?
     /// The reply a quote's or an answer's chip brings into sight.
     let quote: QuoteLink?
+
+    /// The chip of the composer that stands at `range` of its written text.
+    init(range: NSRange, chip: SkillChipAttachment) {
+        self.range = range
+        label = chip.label
+        kind = chip.kind
+        written = chip.written
+        thread = chip.thread
+        file = nil
+        quote = QuoteLink(written: chip.written)
+    }
 
     init(json: JSON) {
         range = NSRange(location: json.int("start"), length: json.int("len"))
@@ -98,6 +109,9 @@ struct SkillTyping {
     var spans: (String, @escaping ([SkillSpan]) -> Void) -> Void
     /// The chips of the text when the store read them before it wrote it.
     var known: (String) -> [SkillSpan]?
+    /// The composer's text as it is written and the chips it shows of it, for a message sent to
+    /// show them at once.
+    var shown: (String, [SkillSpan]) -> Void
 }
 
 enum SkillMenuKey {
@@ -157,6 +171,10 @@ extension AppStore {
             },
             known: { [weak self] text in
                 self?.chippedDraft.flatMap { $0.text == text ? $0.spans : nil }
+            },
+            shown: { [weak self] text, spans in
+                guard scope == .main else { return }
+                self?.shownChips = (text, spans)
             }
         )
     }
@@ -270,6 +288,17 @@ extension AppStore {
         core.send("skill_chips", fields) { result in
             guard case .success(let answer) = result else { return then([]) }
             then(answer.objects("chips").map(SkillSpan.init(json:)))
+        }
+    }
+
+    /// The chips the composer shows of `draft`, where they are in `text`, what is sent of it.
+    func shownSpans(of text: String, in draft: String) -> [SkillSpan]? {
+        guard let shown = shownChips, shown.text == draft, let found = draft.range(of: text) else { return nil }
+        let lead = NSRange(found, in: draft).location
+        return shown.spans.map { span in
+            var span = span
+            span.range.location -= lead
+            return span
         }
     }
 }

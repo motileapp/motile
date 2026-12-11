@@ -528,6 +528,8 @@ class AppStore(private val context: Context) {
     private var drafts by mutableStateOf(mapOf<String, String>())
     /** A draft's text with its chips, read before it was written, so that the composer shows them at once. */
     var chippedDraft: Pair<String, List<SkillSpan>>? = null
+    /** The main composer's text and the chips it shows, which the message sent from it shows at once. */
+    var shownChips: Pair<String, List<SkillSpan>>? = null
     private var attachmentsByKey by mutableStateOf(mapOf<String, List<Attachment>>())
     /** The images and videos the viewer has open over the window. */
     var viewing by mutableStateOf<Viewing?>(null)
@@ -3282,7 +3284,8 @@ class AppStore(private val context: Context) {
     fun send(alternate: Boolean = false) {
         asking?.let { return goOn(it) }
         if (!canSend) return
-        val text = draft.trim()
+        val written = draft
+        val text = written.trim()
         val attached = attachments
         val key = draftKey
         val existing = selectedThread
@@ -3328,8 +3331,9 @@ class AppStore(private val context: Context) {
         // The server queues what is sent while the agent works, unless the message steers it.
         val queued = existing != null && activity.running && !steers
         val shown = attached.map { it.attached }
-        transcript.setPending(text, shown, queued)
-        readSkillSpans(text) { spans -> transcript.setPendingSkills(spans, text, shown, queued) }
+        val known = shownSpans(text, written)
+        transcript.setPending(text, shown, queued, known.orEmpty())
+        if (known == null) readSkillSpans(text) { spans -> transcript.setPendingSkills(spans, text, shown, queued) }
         if (!queued) {
             core.send("collapses", mapOf("text" to text)) { result ->
                 if (result.getOrNull()?.bool("collapsible") == true) transcript.setPendingCollapsible(text, shown)

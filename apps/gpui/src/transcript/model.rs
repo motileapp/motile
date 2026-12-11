@@ -11,7 +11,7 @@ use gpui_kit::*;
 use motile_core::api::{Event, FindFrom, Lit, ScrollAt};
 use motile_core::render::agents::AgentState;
 use motile_core::render::markdown::{ParaKind, utf16_len};
-use motile_core::render::rows::{After, MessageAvatar, Row, RowKind, searched_text};
+use motile_core::render::rows::{After, MessageAvatar, Row, RowKind, SkillChip, searched_text};
 
 use super::find::Marks;
 use super::prose::{self, PreparedProse};
@@ -42,8 +42,9 @@ impl RowModel {
     pub const PENDING_ID: &str = "pending";
 
     /// A message on its way to the server. One sent while the agent works will wait for it, so
-    /// it shows as it will once the server has it.
-    pub fn pending(text: String, attachments: Vec<AttachedFile>, queued: bool) -> Self {
+    /// it shows as it will once the server has it: with the chips of the links it has, and of the
+    /// skills and the command its composer showed.
+    pub fn pending(text: String, attachments: Vec<AttachedFile>, queued: bool, shown: Vec<SkillChip>) -> Self {
         let attachments: Vec<motile_core::render::rows::Attached> = attachments
             .into_iter()
             .map(|file| motile_core::render::rows::Attached {
@@ -55,7 +56,9 @@ impl RowModel {
                 size: file.size,
             })
             .collect();
-        let skills = motile_core::render::rows::skill_chips(&text, &[]);
+        let mut skills = motile_core::render::rows::skill_chips(&text, &[]);
+        skills.extend(shown);
+        skills.sort_by_key(|chip| chip.start);
         let kind = if queued {
             RowKind::Queued { text, skills, attachments, status: "Queued" }
         } else {
@@ -565,6 +568,19 @@ impl Transcript {
     pub fn item_of(&self, row_id: &str) -> Option<usize> {
         let row = self.row_index(row_id)?;
         self.items.iter().position(|item| *item == Item::Row(row))
+    }
+
+    /// The list's first and last items that show the rows of the reply that starts at the row.
+    pub fn reply_items(&self, row_id: &str) -> Option<(usize, usize)> {
+        let first = self.row_index(row_id)?;
+        let item = &self.rows[first].row.item;
+        let run = first..first + self.rows[first..].iter().take_while(|model| model.row.item == *item).count();
+        let mut shown = self.items.iter().enumerate().filter_map(|(index, shown)| match shown {
+            Item::Row(row) if run.contains(row) => Some(index),
+            _ => None,
+        });
+        let start = shown.next()?;
+        Some((start, shown.next_back().unwrap_or(start)))
     }
 
     /// Puts the viewport at the place, or at the end when its row isn't among the rows.

@@ -1,5 +1,6 @@
 package app.motile.core
 
+import app.motile.composer.ChipRange
 import app.motile.composer.SkillChip
 import app.motile.transcript.AgentContent
 import app.motile.transcript.ProseSource
@@ -354,6 +355,19 @@ class ModelsTest {
         assertTrue(SkillSpan.mayBeIn("see $answered"))
         assertEquals(RevealLight.Reply, RevealLight.of("reply"))
         assertNull(RevealLight.of(null))
+    }
+
+    @Test
+    fun theComposersChipsShowInTheMessageSentAsTheCoreReadsThem() {
+        val answered = "[Done, the tests pass](motile://reply/s1/t1/i2)"
+        val thread = "[Fix it](motile://thread/s1/t1)"
+        val reply = ChipRange(0, answered, "i2", "Done", ChipKind.Reply).span
+        assertEquals(SkillSpan(0, answered.length, "i2", "Done", ChipKind.Reply, written = answered, quote = ChipQuote(true, "s1", "t1", "i2", answered)), reply)
+        val link = ChipRange(5, thread, "t1", "Fix it", ChipKind.Thread).span
+        assertEquals("motile://thread/s1/t1", link.url)
+        assertNull(link.quote)
+        assertEquals(SkillSpan(3, 7, "review", "Review"), ChipRange(3, "\$review", "review", "Review").span)
+        assertNull(ChipQuote.of("[words](motile://quote/s1/t1)"))
     }
 
     @Test

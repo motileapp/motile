@@ -161,6 +161,12 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         if (cursor > 0 && cursor <= text.length && text[cursor - 1].isWhitespace()) chipify(atEnd = false)
     }
 
+    /** Tells the store the main composer's text and the chips it shows, which the message sent from it shows at once. */
+    fun reportShown(text: String) {
+        if (scope != ComposerScope.Main) return
+        store.shownChips = text to chips(text).map { it.span }
+    }
+
     /** Tells the menu what is typed before the cursor, or that nothing is, when that changed. */
     fun readMenu() {
         val selection = state.selection
@@ -335,6 +341,9 @@ fun ComposerTextField(model: ComposerTextModel, placeholder: String, focusReques
     }
     LaunchedEffect(model) {
         snapshotFlow { model.state.text.toString() }.collect { model.changed(it) }
+    }
+    LaunchedEffect(model) {
+        snapshotFlow { model.state.text.toString() to model.chips }.collect { (text, _) -> model.reportShown(text) }
     }
     LaunchedEffect(model) {
         snapshotFlow { Triple(model.state.text.toString(), model.state.selection, model.focused) }.collect { model.readMenu() }

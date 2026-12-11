@@ -185,6 +185,7 @@ impl Composer {
                 InputEvent::Change => {
                     let value = text.read(cx).value().to_string();
                     this.write(value, cx);
+                    this.report_chips(cx);
                     this.chipify_typed(window, cx);
                 }
                 InputEvent::Focus => {
