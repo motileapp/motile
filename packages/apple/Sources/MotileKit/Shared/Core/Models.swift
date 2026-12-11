@@ -27,7 +27,7 @@ struct Account: Equatable {
     var deviceKey = ""
     var authURL = ""
     var error: String?
-    /// The account's own iroh relay, which its devices use in place of iroh's public ones.
+    /// The account's own iroh relay, which its devices use in place of Motile's.
     var relay: String?
 
     init() {}

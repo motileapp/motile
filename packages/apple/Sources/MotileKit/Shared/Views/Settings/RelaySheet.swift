@@ -7,7 +7,7 @@ struct EditedRelay: Identifiable {
     var id: String { "relay" }
 }
 
-/// The iroh relay every device of the account uses in place of iroh's public ones.
+/// The iroh relay every device of the account uses in place of Motile's.
 struct RelaySheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.closeModal) private var close
@@ -22,7 +22,7 @@ struct RelaySheet: View {
 
     private let title = "Relay"
     private let placeholder = "https://relay.example.com"
-    private let caption = "Every device of your account uses this iroh relay in place of iroh's public ones. Leave it empty to go back to them."
+    private let caption = "Every device of your account uses this iroh relay in place of Motile's. Leave it empty to go back to it."
 
     var body: some View {
         #if os(macOS)

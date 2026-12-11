@@ -654,7 +654,7 @@ struct Core {
     sending_engaged: HashSet<String>,
     key: Arc<DeviceKey>,
     endpoint: Option<Endpoint>,
-    /// The account's relay the endpoint follows; None while it uses iroh's public relays.
+    /// The account's relay the endpoint follows; None while it uses Motile's.
     followed_relay: Option<String>,
     /// Whether the client was paused, asleep or suspended, or in the background, where Android
     /// may cut its network without pausing it. The links ask it too.
@@ -1721,7 +1721,7 @@ impl Core {
         self.bind_endpoint();
     }
 
-    /// Has the endpoint use the account's relay, or iroh's public ones when it has none.
+    /// Has the endpoint use the account's relay, or Motile's when it has none.
     fn follow_relay(&mut self) {
         let Some(endpoint) = self.endpoint.clone().filter(|_| !self.config.local_only) else { return };
         if self.me.relay == self.followed_relay {

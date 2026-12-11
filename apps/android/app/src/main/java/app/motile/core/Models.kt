@@ -27,7 +27,7 @@ data class Account(
     val deviceKey: String = "",
     val authURL: String = "",
     val error: String? = null,
-    /** The account's own iroh relay; null while its devices use iroh's public ones. */
+    /** The account's own iroh relay; null while its devices use Motile's. */
     val relay: String? = null,
 ) {
     constructor(json: JSON) : this(

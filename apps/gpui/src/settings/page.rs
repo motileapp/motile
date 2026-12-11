@@ -117,7 +117,7 @@ impl Removal {
                 pair.1.short_name
             ),
             Removal::Backup => "Your servers stop backing up to the bucket and sync through your clients again. What is in the bucket stays there.".into(),
-            Removal::Relay => "Every device of your account goes back to iroh's public relays when it can't connect directly.".into(),
+            Removal::Relay => "Every device of your account goes back to Motile's relay when it can't connect directly.".into(),
         }
     }
 
@@ -555,7 +555,7 @@ impl SettingsPage {
         groups
     }
 
-    /// The account's own iroh relay, which its devices reach each other through in place of iroh's.
+    /// The account's own iroh relay, which its devices reach each other through in place of Motile's.
     fn relay(&self, cx: &mut Context<Self>) -> AnyElement {
         let relay = self.store.read(cx).account.relay.clone();
         let on = relay.is_some();
@@ -564,7 +564,7 @@ impl SettingsPage {
             let _ = page.update(cx, |page, cx| page.open_relay_sheet(window, cx));
         });
         let cut = if on { Cut::Middle } else { Cut::Wraps };
-        let description = relay.unwrap_or_else(|| "iroh's public relays".into());
+        let description = relay.unwrap_or_else(|| "Motile's relay".into());
         let leading = label("Relay", Some(description), Some("radio-tower"), cut, cx);
         let trailing = if on {
             let half = HALF_GAP;

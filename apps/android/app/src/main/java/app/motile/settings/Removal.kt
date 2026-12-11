@@ -55,7 +55,7 @@ sealed interface Removal {
         is OfGatewayAccount -> "Your gateway forgets its sign-in, and its threads move to your other accounts."
         is OfMcpServer -> "Agents won't get its tools anymore, and your gateway forgets its login."
         OfBackup -> "Your servers stop backing up to the bucket and sync through your clients again. What is in the bucket stays there."
-        OfRelay -> "Every device of your account goes back to iroh's public relays when it can't connect directly."
+        OfRelay -> "Every device of your account goes back to Motile's relay when it can't connect directly."
     }
 
     /** The button that goes ahead. */

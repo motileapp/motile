@@ -279,12 +279,12 @@ struct SettingsPage: View {
         }
     }
 
-    /// The account's own iroh relay, which every device uses in place of iroh's public ones.
+    /// The account's own iroh relay, which every device uses in place of Motile's.
     @ViewBuilder private var relay: some View {
         let url = store.account.relay
         SettingsGroup("relay", "Relay", caption: url == nil ? nil : "Your servers, clients and gateway reach each other through it when they can't connect directly.") {
             SettingsRow {
-                SettingsLabel("Relay", description: url ?? "iroh's public relays", icon: .radioTower, truncates: url == nil ? nil : .middle)
+                SettingsLabel("Relay", description: url ?? "Motile's relay", icon: .radioTower, truncates: url == nil ? nil : .middle)
             } controls: { half in
                 if url != nil {
                     HStack(spacing: 0) {

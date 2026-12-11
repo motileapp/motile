@@ -52,7 +52,7 @@ pub struct BindOptions {
     pub port: Option<u16>,
     /// Preferred IPv4 UDP port to reuse across restarts; falls back to a random port if taken.
     pub preferred_port: Option<u16>,
-    /// Custom relay URL to start with instead of iroh's public relays.
+    /// The account's relay to start with instead of Motile's.
     pub relay: Option<String>,
 }
 
@@ -78,10 +78,8 @@ async fn bind_with_port(key: &DeviceKey, options: &BindOptions, port: Option<u16
         ALPN.to_vec(),
         LINK_ALPN.to_vec(),
     ]);
-    if !options.local_only
-        && let Some(relay) = options.relay.as_deref()
-    {
-        builder = builder.relay_mode(iroh::RelayMode::Custom(motile_protocol::relay::relay_map(Some(relay))));
+    if !options.local_only {
+        builder = builder.relay_mode(motile_protocol::relay::relay_mode(options.relay.as_deref()));
     }
     if let Some(port) = port {
         builder = builder.bind_addr(format!("0.0.0.0:{port}"))?;

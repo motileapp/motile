@@ -1,4 +1,4 @@
-//! The account's own iroh relay to set or change, which every device uses in place of iroh's.
+//! The account's own iroh relay to set or change, which every device uses in place of Motile's.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -11,7 +11,7 @@ use crate::theme::{TextSize, colors};
 use crate::ui::modal::modal;
 use crate::ui::{ActionButton, InputField, beside};
 
-const CAPTION: &str = "Every device of your account uses this iroh relay in place of iroh's public ones. Leave it empty to go back to them.";
+const CAPTION: &str = "Every device of your account uses this iroh relay in place of Motile's. Leave it empty to go back to it.";
 
 pub struct RelaySheet {
     store: Entity<Store>,

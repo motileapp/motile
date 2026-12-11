@@ -423,14 +423,14 @@ struct SettingsPage: View {
         }
     }
 
-    /// The account's own iroh relay, which every device uses in place of iroh's public ones.
+    /// The account's own iroh relay, which every device uses in place of Motile's.
     @ViewBuilder private var relay: some View {
         let url = store.account.relay
         Section {
             NavigationLink {
                 RelaySheet(url: url).glassBackButton()
             } label: {
-                SettingsItem("Relay", description: url ?? "iroh's public relays", truncates: .middle) {
+                SettingsItem("Relay", description: url ?? "Motile's relay", truncates: .middle) {
                     SettingsTile(symbol: .radioTower)
                 }
             }

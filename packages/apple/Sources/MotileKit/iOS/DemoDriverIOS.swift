@@ -36,7 +36,7 @@ import UserNotifications
 ///     change <path>                     opens what the latest turn changed in a file
 ///     code find [text]|next|previous|close  opens the code view's find with the text, or moves through what it found, or closes it
 ///     sheet commands|projects|settings|usage|server|thread|update|close
-///     relay <url>|off                   sets the account's relay, or goes back to iroh's
+///     relay <url>|off                   sets the account's relay, or goes back to Motile's
 ///     settings <section>|search <text>|pick <group>|close
 ///     appearance light|dark|system
 ///     rotate left|right|portrait        turns the phone to the left, its island then on the left, or the right

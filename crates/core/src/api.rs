@@ -594,7 +594,7 @@ pub enum Command {
         server_id: String,
         sometimes_off: bool,
     },
-    /// Has every device of the account use this iroh relay; `None` goes back to iroh's public ones.
+    /// Has every device of the account use this iroh relay; `None` goes back to Motile's.
     SetRelay {
         url: Option<String>,
     },
@@ -1472,7 +1472,7 @@ pub struct AccountView {
     pub auth_url: String,
     /// Set when the auth server couldn't be reached and this is the last known state.
     pub error: Option<String>,
-    /// The account's own iroh relay, which its devices use in place of iroh's public ones.
+    /// The account's own iroh relay, which its devices use in place of Motile's.
     pub relay: Option<String>,
 }
 

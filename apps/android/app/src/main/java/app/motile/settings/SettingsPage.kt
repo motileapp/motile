@@ -271,14 +271,14 @@ private fun OpenSettingsButton(opens: OpenSettings, server: Server, store: AppSt
     SettingsPressRow({ store.openPrivacySettings(opens, server) }) { SettingsActionLabel(opens.label, Symbol.Settings) }
 }
 
-/** The account's own iroh relay, which every device uses in place of iroh's public ones. */
+/** The account's own iroh relay, which every device uses in place of Motile's. */
 private fun SettingsGroups.relay(store: AppStore, navigator: SettingsNavigator, remove: (Removal) -> Unit) {
     val relay = store.account.relay
     val footer = relay?.let { "Your servers, clients and gateway reach each other through it when they can't connect directly." }
     group("relay", header = "Relay", footer = footer) {
         row {
             SettingsLink({ navigator.push(SettingsRoute.Relay) }) {
-                SettingsItem("Relay", relay ?: "iroh's public relays", TextOverflow.MiddleEllipsis) { SettingsTile(Symbol.RadioTower) }
+                SettingsItem("Relay", relay ?: "Motile's relay", TextOverflow.MiddleEllipsis) { SettingsTile(Symbol.RadioTower) }
             }
         }
         if (relay != null) row { SettingsButton("Reset to Default", destructive = true) { remove(Removal.OfRelay) } }
