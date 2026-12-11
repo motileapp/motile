@@ -1,5 +1,8 @@
 package app.motile.panel
 
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -46,6 +50,7 @@ import app.motile.theme.Radius
 import app.motile.theme.Surface
 import app.motile.theme.Theme
 import app.motile.transcript.dashedBorder
+import app.motile.ui.ActionButton
 import app.motile.ui.AgentAvatar
 import app.motile.ui.HighlightButton
 import app.motile.ui.Icon
@@ -169,7 +174,7 @@ private fun EndedHeader(agents: List<AgentInfo>, shown: Boolean, toggle: () -> U
 
 /**
  * An agent: how it is doing, what it is doing or said last, and what it runs on and has spent. One
- * that works in a thread of its own can be stopped from the menu it holds.
+ * that works in a thread of its own can be stopped from the menu it holds, or under a pointer from its button.
  */
 @Composable
 private fun AgentRow(agent: AgentInfo) {
@@ -177,6 +182,9 @@ private fun AgentRow(agent: AgentInfo) {
     val palette = LocalPalette.current
     val menu = rememberMenuState()
     val threadID = agent.threadID
+    val stoppable = agent.working && threadID != null
+    val hover = remember { MutableInteractionSource() }
+    val hovering by hover.collectIsHoveredAsState()
     val open = {
         store.rightPanel.visit(agent.id)
         if (threadID != null) store.openStartedThread(threadID) else store.rightPanel.showAgent(agent.id)
@@ -190,8 +198,8 @@ private fun AgentRow(agent: AgentInfo) {
     }.takeIf { it.isNotEmpty() }
     Box(Modifier.fillMaxWidth().pressPosition(menu)) {
         HighlightButton(
-            onClick = open, modifier = Modifier.fillMaxWidth(), inset = panelRowMargin,
-            selected = store.rightPanel.shownAgent == agent.id, onLongClick = { menu.openAtPress() },
+            onClick = open, modifier = Modifier.fillMaxWidth().hoverable(hover), inset = panelRowMargin,
+            selected = store.rightPanel.shownAgent == agent.id, hovered = hovering, onLongClick = { menu.openAtPress() },
         ) {
             Row(
                 Modifier
@@ -215,7 +223,7 @@ private fun AgentRow(agent: AgentInfo) {
                                 Text(agent.label, Modifier.padding(start = 6.dp), size = TextSize.Xs, weight = FontWeight.Medium, color = agent.state.color, maxLines = 1)
                             }
                         }
-                        AgentTime(agent, Modifier.padding(start = 6.dp))
+                        AgentTime(agent, Modifier.padding(start = 6.dp).alpha(if (hovering && stoppable) 0f else 1f))
                     }
                     // Always one line, so that a row keeps its height as what its agent does changes.
                     val color = if (agent.status == ToolStatus.Failed) palette.destructive else palette.mutedForeground
@@ -224,6 +232,12 @@ private fun AgentRow(agent: AgentInfo) {
                         Text(it, size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1, inlineContent = GatewayMark.content(palette.mutedStrongerForeground, TextSize.Xs))
                     }
                 }
+            }
+            if (hovering && agent.working && threadID != null) {
+                ActionButton(
+                    icon = Symbol.CircleStop, help = "Stop ${agent.title}", size = ControlSize.Small,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 8.dp - (ControlSize.Small.height - 18.dp) / 2 + 1.dp, end = 6.dp),
+                ) { store.stop(threadID) }
             }
         }
         if (store.rightPanel.visitedAgent == agent.id) {
