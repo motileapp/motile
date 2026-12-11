@@ -2414,6 +2414,7 @@ fn agent_row(
                         format!("Stop {}", agent.title),
                     )
                     .small()
+                    .row(Some(if selected { Layer::RowSelected } else { Layer::Row }))
                     .on_click(act(store, stop.clone())),
                 ),
             )

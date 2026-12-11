@@ -169,6 +169,7 @@ private struct AgentRow: View, Equatable {
     @Environment(\.surface) private var surface
 
     private var stoppable: Bool { agent.working && agent.threadID != nil }
+    private var shown: Bool { store.rightPanel.shownAgent == agent.id }
 
     static func == (one: AgentRow, other: AgentRow) -> Bool { one.agent == other.agent }
 
@@ -219,7 +220,7 @@ private struct AgentRow: View, Equatable {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(panelRowMargin)
         }
-        .buttonStyle(.highlight(selected: store.rightPanel.shownAgent == agent.id, inset: panelRowMargin))
+        .buttonStyle(.highlight(selected: shown, inset: panelRowMargin, hovered: hovered))
         .overlay {
             if store.rightPanel.visitedAgent == agent.id {
                 RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
@@ -231,6 +232,7 @@ private struct AgentRow: View, Equatable {
         .overlay(alignment: .topTrailing) {
             if hovered && stoppable {
                 ActionButton(icon: .circleStop, help: "Stop \(agent.title)", size: .small) { stop() }
+                    .environment(\.row, shown ? .rowSelected : .row)
                     .padding(.top, 8 - (ControlSize.small.height - 18) / 2 + panelRowMargin.top)
                     .padding(.trailing, 6)
             }
