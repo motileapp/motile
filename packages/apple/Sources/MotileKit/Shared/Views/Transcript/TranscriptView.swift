@@ -1196,7 +1196,22 @@ final class TranscriptView: FlippedView, RowOwner {
         let last = views[rows[end].id].map { $0.convert($0.shownFrame, to: document) }
         let top = (first?.minY ?? topPadding + offsets[start] + lowered) - Self.outlineReach
         let bottom = (last?.maxY ?? topPadding + offsets[end + 1] + lowered) + Self.outlineReach
-        outline.frame = CGRect(x: columnX - Self.outlineReach, y: top, width: columnWidth + Self.outlineReach * 2, height: bottom - top)
+        outline.frame = onPixels(CGRect(x: columnX - Self.outlineReach, y: top, width: columnWidth + Self.outlineReach * 2, height: bottom - top))
+    }
+
+    /// The rect with its edges on the screen's pixels, wherever the document is scrolled to, so that
+    /// a line along them is sharp.
+    private func onPixels(_ rect: CGRect) -> CGRect {
+        #if os(macOS)
+        return document.backingAlignedRect(rect, options: .alignAllEdgesNearest)
+        #else
+        guard let window = document.window else { return rect }
+        let scale = window.traitCollection.displayScale
+        let shown = document.convert(rect, to: window)
+        let snap = { (value: CGFloat) in (value * scale).rounded() / scale }
+        let snapped = CGRect(x: snap(shown.minX), y: snap(shown.minY), width: snap(shown.maxX) - snap(shown.minX), height: snap(shown.maxY) - snap(shown.minY))
+        return document.convert(snapped, from: window)
+        #endif
     }
 
     /// How far the outline is from what the reply shows, on every side.
