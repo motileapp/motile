@@ -56,6 +56,11 @@ struct TranscriptRepresentable {
         view.onOpenThread = { threadID in store.openStartedThread(threadID) }
         view.onOpenThreadOn = { threadID, serverID in store.openThread(threadID, on: serverID) }
         view.onOpenThreadLink = { link in store.openLinked(link) }
+        view.onOpenQuoteLink = { quote in store.openQuote(quote) }
+        if !ofAgent && sideChat == nil {
+            view.onQuote = { words, rowID in store.quote(words, ofRow: rowID) }
+            view.onReply = { rowID in store.reply(toTurnEnding: rowID) }
+        }
         view.onOpenFileLink = { link in store.openFile(link) }
         view.describeThread = { link in store.summary(of: link) }
         view.onRevealed = { rowID in store.revealed(rowID: rowID) }
@@ -113,7 +118,7 @@ struct TranscriptRepresentable {
             live: { [weak view] live in view?.live = live },
             findFrom: { [weak view] cover in view?.findFrom(cover: cover) },
             found: { [weak view] found in view?.setFound(found) },
-            reveal: { [weak view] rowID, range in view?.reveal(rowID: rowID, range: range) }
+            reveal: { [weak view] rowID, range, lit in view?.reveal(rowID: rowID, range: range, lit: lit) }
         )
         model.attach(hooks, owner: view)
         coordinator.model = model

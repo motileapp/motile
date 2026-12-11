@@ -26,6 +26,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.rememberSelectionState
+import androidx.compose.foundation.text.contextmenu.builder.item
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuData
+import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuDropdownProvider
+import androidx.compose.foundation.text.contextmenu.provider.LocalTextContextMenuToolbarProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider
+import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -258,7 +266,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                     if (hasText) {
                         MessageWithMore(more) {
                             val shown = if (cut) Modifier.heightIn(max = cutHeight).clipToBounds().edgeFade(above = { 0f }, below = { Float.MAX_VALUE }, length = cutFade) else Modifier
-                            val found = user.text.found(actions.model.found[row.id])
+                            val found = user.text.found(actions.model.marks(row.id))
                             val cutPx = with(LocalDensity.current) { cutHeight.toPx() }
                             SelectionContainer(shown) {
                                 MarkedText(text, messageStyle, found = found, onCurrent = { local, window ->
@@ -380,16 +388,58 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
     }
 }
 
+/** A stretch of a reply, whose selection's toolbar starts with Quote in the open thread. */
 @Composable
 private fun ProseRow(row: RowModel, prose: ProseContent) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val blocks = remember(prose, palette) { prose.blocks.get(palette) }
-    val marks = prose.source.shown(actions.model.found[row.id])
-    SelectionContainer {
-        Column(Modifier.fillMaxWidth().padding(top = (3 + row.above).dp, bottom = (Typesetter.PROSE_GAP - 3).dp)) {
-            for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
+    val marks = prose.source.shown(actions.model.marks(row.id))
+    val selection = rememberSelectionState()
+    val quotes = if (!actions.ofThread) Modifier else Modifier.appendTextContextMenuComponents {
+        item(QuoteFirstMenu.key, "Quote") {
+            val words = selection.selectedTexts.joinToString("\n") { it.text }
+            selection.clear()
+            close()
+            if (words.isNotBlank()) actions.quote(words, row.id)
         }
+    }
+    QuoteFirst {
+        SelectionContainer(selection, quotes) {
+            Column(Modifier.fillMaxWidth().padding(top = (3 + row.above).dp, bottom = (Typesetter.PROSE_GAP - 3).dp)) {
+                for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
+            }
+        }
+    }
+}
+
+/** Has a selection's toolbar and its menu start with Quote, which the text's own items would otherwise come before. */
+@Composable
+private fun QuoteFirst(content: @Composable () -> Unit) {
+    val toolbar = LocalTextContextMenuToolbarProvider.current
+    val dropdown = LocalTextContextMenuDropdownProvider.current
+    val firsts = remember(toolbar, dropdown) { toolbar?.let(::QuoteFirstMenu) to dropdown?.let(::QuoteFirstMenu) }
+    CompositionLocalProvider(
+        LocalTextContextMenuToolbarProvider provides firsts.first,
+        LocalTextContextMenuDropdownProvider provides firsts.second,
+        content = content,
+    )
+}
+
+private class QuoteFirstMenu(private val platform: TextContextMenuProvider) : TextContextMenuProvider {
+    override suspend fun showTextContextMenu(dataProvider: TextContextMenuDataProvider) {
+        platform.showTextContextMenu(
+            object : TextContextMenuDataProvider by dataProvider {
+                override fun data(): TextContextMenuData {
+                    val (quote, rest) = dataProvider.data().components.partition { it.key == key }
+                    return TextContextMenuData(quote + rest)
+                }
+            },
+        )
+    }
+
+    companion object {
+        val key = Any()
     }
 }
 
@@ -473,7 +523,7 @@ private fun CodeRow(row: RowModel, content: CodeContent) {
     val actions = LocalTranscript.current
     val typeset = content.text
     val text = remember(typeset, palette) { typeset.get(palette) }
-    val found = actions.model.found[row.id].within(0, text.length)
+    val found = actions.model.marks(row.id).within(0, text.length)
     SelectionContainer {
         CodeBox(
             content.language, content.code, text, Modifier.padding(top = 4.dp, bottom = 10.dp), found = found,
@@ -770,7 +820,7 @@ private fun Modifier.bleed(by: Dp): Modifier = layout { measurable, constraints 
 @Composable
 private fun ErrorRow(row: RowModel, error: RowModel.Kind.Error) {
     val actions = LocalTranscript.current
-    val found = actions.model.found[row.id].within(0, error.message.length)
+    val found = actions.model.marks(row.id).within(0, error.message.length)
     val signIn = error.signIn?.let { account -> { actions.signIn(account) } }
     ErrorRow(error.message, found = found, onCurrent = { _, window -> actions.currentMatch(row.id, window) }, sent = { it }, signIn = signIn)
 }
@@ -835,7 +885,7 @@ private fun ChangesRow(row: RowModel, changes: ChangesContent) {
                     margin = PaddingValues(start = 2.dp, end = buttonMargin, top = buttonMargin, bottom = buttonMargin),
                 ) { actions.openDiff(row.itemID, null) }
             }
-            val marks = actions.model.found[row.id]
+            val marks = actions.model.marks(row.id)
             var offset = 0
             for (entry in changes.entries) {
                 ChangeEntryRow(row, entry, marks.within(offset, entry.name.length))
@@ -887,16 +937,17 @@ object ChangesRow {
     val entryHeight = ControlSize.Regular.height
 }
 
-/** Closes a turn: a way to copy the reply and when it ended. */
+/** Closes a turn: a way to copy the reply, in the open thread one to answer it, and when it ended. */
 @Composable
 private fun TurnEndRow(row: RowModel, end: TurnEndContent) {
     val actions = LocalTranscript.current
-    MessageMeta(end.stamp, trailing = false, help = "Copy reply", Modifier.padding(bottom = 10.dp)) { actions.copyReply(row.id) }
+    val reply = if (actions.ofThread) ({ actions.reply(row.id) }) else null
+    MessageMeta(end.stamp, trailing = false, help = "Copy reply", Modifier.padding(bottom = 10.dp), reply = reply) { actions.copyReply(row.id) }
 }
 
-/** Under a message or a reply: when it was sent and a button that copies it, at the side the message is on. */
+/** Under a message or a reply: when it was sent and a button that copies it, at the side the message is on, and under a reply one that answers it. */
 @Composable
-fun MessageMeta(stamp: String, trailing: Boolean, help: String, modifier: Modifier = Modifier, copy: () -> Unit) {
+fun MessageMeta(stamp: String, trailing: Boolean, help: String, modifier: Modifier = Modifier, reply: (() -> Unit)? = null, copy: () -> Unit) {
     val palette = LocalPalette.current
     Row(
         modifier.fillMaxWidth().height(MessageMeta.height),
@@ -904,6 +955,7 @@ fun MessageMeta(stamp: String, trailing: Boolean, help: String, modifier: Modifi
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (!trailing) CopyButton(help, quiet = true, copy = copy)
+        if (!trailing && reply != null) ActionButton(icon = Symbol.Reply, help = "Reply", quiet = true, onClick = reply)
         Text(stamp, Modifier.weight(1f, fill = false), style = Theme.smallFont, color = palette.mutedStrongerForeground, maxLines = 1)
         if (trailing) CopyButton(help, quiet = true, copy = copy)
     }
@@ -918,7 +970,7 @@ object MessageMeta {
 private fun HandoffRow(row: RowModel, handoff: HandoffContent) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
-    val marks = actions.model.found[row.id]
+    val marks = actions.model.marks(row.id)
     val lineGap = ControlSize.Regular.padding
     val labelGap = ControlSize.Regular.gap
     val arrowGap = ControlSize.Small.padding
@@ -972,7 +1024,7 @@ private val lineRowHeight = ControlSize.Large.height + scaled(8f).dp
 private fun CompactionRow(row: RowModel, label: String) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
-    val found = actions.model.found[row.id].within(0, label.length)
+    val found = actions.model.marks(row.id).within(0, label.length)
     val lineGap = ControlSize.Regular.padding
     Row(Modifier.fillMaxWidth().height(lineRowHeight), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(1.dp).background(palette.border))
@@ -1008,7 +1060,7 @@ private fun ServerNoteRow(row: RowModel, note: ServerNote) {
 private fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbol, color: Color, words: String, link: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
-    val found = actions.model.found[row.id].within(0, label.length)
+    val found = actions.model.marks(row.id).within(0, label.length)
     val lineGap = ControlSize.Regular.padding
     val symbolGap = ControlSize.Regular.gap
     val symbol = ControlSize.Regular.symbol

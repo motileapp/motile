@@ -627,6 +627,7 @@ impl Builder<'_> {
                             command: false,
                             thread,
                             file: None,
+                            quote: None,
                         });
                     }
                     Target::File(file) => {
@@ -669,7 +670,16 @@ impl Builder<'_> {
         self.push_text(&label, 0);
         let len = self.length - start;
         let name = file.path.clone();
-        self.prose.chips.push(SkillChip { start, len, name, label, command: false, thread: None, file: Some(file) });
+        self.prose.chips.push(SkillChip {
+            start,
+            len,
+            name,
+            label,
+            command: false,
+            thread: None,
+            file: Some(file),
+            quote: None,
+        });
     }
 
     /// Takes the text back to where it was at `start`, `from` bytes long.

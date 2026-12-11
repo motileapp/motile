@@ -39,7 +39,7 @@ struct SkillRow: Equatable, Identifiable {
 }
 
 /// A chip of a text: a skill it starts, where its `$name` is, the side chat command it starts
-/// with, or a thread it links to.
+/// with, a thread it links to, or a reply it quotes or answers.
 struct SkillSpan {
     let range: NSRange
     let label: String
@@ -50,6 +50,8 @@ struct SkillSpan {
     let thread: String?
     /// The file a file's chip opens.
     let file: FileLink?
+    /// The reply a quote's or an answer's chip brings into sight.
+    let quote: QuoteLink?
 
     init(json: JSON) {
         range = NSRange(location: json.int("start"), length: json.int("len"))
@@ -58,18 +60,21 @@ struct SkillSpan {
         let file = json.object("file")
         self.thread = thread?.string("url")
         self.file = file.map(FileLink.init(json:))
-        kind = thread != nil ? .thread : file != nil ? .file : json.bool("command") ? .command : .skill
+        quote = json.object("quote").flatMap(QuoteLink.init(json:))
+        kind = quote.map { $0.isReply ? .reply : .quote } ?? (thread != nil ? .thread : file != nil ? .file : json.bool("command") ? .command : .skill)
         switch kind {
         case .thread: written = thread?.string("written") ?? ""
+        case .quote, .reply: written = quote?.written ?? ""
         case .file: written = file?.string("written") ?? ""
         case .command: written = "/" + json.string("name")
         case .skill: written = "$" + json.string("name")
         }
     }
 
-    /// Whether `text` may have chips: a `$name`, a command it starts with, or a thread's link.
+    /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, or a
+    /// quote's or an answer's.
     static func mayBeIn(_ text: String) -> Bool {
-        text.contains("$") || text.drop { $0.isWhitespace }.hasPrefix("/") || ThreadLink.mayBeIn(text)
+        text.contains("$") || text.drop { $0.isWhitespace }.hasPrefix("/") || ThreadLink.mayBeIn(text) || QuoteLink.mayBeIn(text)
     }
 }
 

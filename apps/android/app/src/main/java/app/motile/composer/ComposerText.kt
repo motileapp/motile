@@ -184,7 +184,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         val text = state.text.toString()
         val word = skillWord(masked(text), state.selection.start) ?: return
         val written = when (pick.kind) {
-            ChipKind.Thread -> pick.link ?: return
+            ChipKind.Thread, ChipKind.Quote, ChipKind.Reply -> pick.link ?: return
             ChipKind.Command -> "/" + pick.name
             ChipKind.Skill, ChipKind.File -> "$" + pick.name
         }
@@ -200,7 +200,10 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         chips = shifted(chips, listOf(TextRange(start, end) to with.length))
     }
 
-    /** Makes the text's `$name`s of skills chips, its threads' links and the side chat command it starts with: those a space or a line follows, and with `atEnd` the one that ends the text too. */
+    /**
+     * Makes the text's `$name`s of skills chips and the side chat command it starts with, those a space or a line follows and with
+     * `atEnd` the one that ends the text too, and its threads' and quotes' links once they are whole.
+     */
     private fun chipify(atEnd: Boolean) {
         val asked = state.text.toString()
         if (!SkillSpan.mayBeIn(asked)) return
@@ -210,7 +213,11 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
             val ended = spans.filter { span ->
                 if (span.start < 0 || span.end > asked.length) return@filter false
                 if (made.any { it.start < span.end && span.start < it.end }) return@filter false
-                if (span.end == asked.length) atEnd else asked[span.end].isWhitespace()
+                when {
+                    span.kind.isLink -> true
+                    span.end == asked.length -> atEnd
+                    else -> asked[span.end].isWhitespace()
+                }
             }
             if (ended.isEmpty()) return@readSkillSpans
             chips = made + ended.map { ChipRange(it.start, asked.substring(it.start, it.end), it.name, it.label, it.kind) }

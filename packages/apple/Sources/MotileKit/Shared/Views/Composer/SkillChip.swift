@@ -10,18 +10,29 @@ import UIKit
 /// A skill a message starts, drawn as a chip in the composer and in the transcript: the skill's
 /// symbol and its name in the skill colour, on its wash. The side chat command a message starts
 /// with is one in the working colour, with the side chat's symbol, and so is a thread it links to,
-/// with its project's icon, and a file of the thread's folder a reply points at, with the file symbol.
+/// with its project's icon, a reply it quotes or answers, with the quote's or the reply's symbol, and
+/// a file of the thread's folder a reply points at, with the file symbol.
 enum SkillChip {
     enum Kind {
-        case skill, command, thread, file
+        case skill, command, thread, quote, reply, file
 
         var symbol: Symbol {
             switch self {
             case .skill: .box
             case .command: .messageSquareText
             case .thread: .messageSquare
+            case .quote: .quote
+            case .reply: .reply
             case .file: .fileText
             }
+        }
+
+        /// A link's chip, which is one as soon as the link is whole.
+        var isLink: Bool { self == .thread || self == .quote || self == .reply }
+
+        /// The kind of a quote's or an answer's chip, by its link as written.
+        init(quoting written: String) {
+            self = written.contains("](motile://reply/") ? .reply : .quote
         }
 
         var color: PlatformColor { self == .skill ? Theme.skill : Theme.process }
@@ -173,7 +184,8 @@ enum SkillChip {
         var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: span.kind.color, .motileSkill: span.written]
         attributes[.motileThread] = span.thread
         attributes[.motileFile] = span.file?.path
-        attributes[.link] = span.thread.flatMap(URL.init(string:)) ?? span.file?.url
+        attributes[.motileQuoteLink] = span.quote?.written
+        attributes[.link] = span.thread.flatMap(URL.init(string:)) ?? span.quote?.url ?? span.file?.url
         #if os(macOS)
         attributes[.toolTip] = span.file?.summary
         #endif
@@ -198,6 +210,8 @@ extension NSAttributedString.Key {
     static let motileThread = NSAttributedString.Key("motile.thread")
     /// A file's chip in a reply, by the file's path in the thread's folder.
     static let motileFile = NSAttributedString.Key("motile.file")
+    /// A quote's or an answer's chip in a message, by its link as written.
+    static let motileQuoteLink = NSAttributedString.Key("motile.quoteLink")
 }
 
 extension NSString {

@@ -31,6 +31,24 @@ fun FoundMarks?.within(offset: Int, length: Int): List<FoundSpan> {
     }
 }
 
+/** What a reveal lights for a while: part of the row's text, as finding lights its current match, or the whole row. */
+enum class RevealLight {
+    Range, Row;
+
+    companion object {
+        fun of(raw: String?): RevealLight? = entries.firstOrNull { it.name.lowercase() == raw }
+    }
+}
+
+/** The row a reply's chip lit, with a number each time it is lit again. Its wash holds for [HOLDS], then fades out over [FADES]. */
+data class LitRow(val rowID: String, val serial: Int) {
+    companion object {
+        const val HOLDS = 1_200
+        const val FADES = 1_200
+        const val SHOWN_FOR = (HOLDS + FADES).toLong()
+    }
+}
+
 /** Where finding in the thread starts: the first row that shows below the bars, and the first character of its first whole line there, in UTF-16 units of the text the core sent. */
 data class FindFrom(val rowID: String, val offset: Int) {
     val json: Map<String, Any?> get() = mapOf("row_id" to rowID, "offset" to offset)
@@ -104,8 +122,8 @@ fun AppStore.openFind(query: String? = null, itemID: String? = null) {
     sendFind(threadID, itemID)
 }
 
-/** How long the sidebar's search stays lit in the thread it opened, unless the bar opens on it. */
-private const val LIT_FOR = 5_000L
+/** How long the sidebar's search stays lit in the thread it opened, unless the bar opens on it, and the words a quote's chip lit. */
+internal const val LIT_FOR = 5_000L
 private val fades = Handler(Looper.getMainLooper())
 
 /**
@@ -173,7 +191,8 @@ internal fun AppStore.takeReveal(event: JSON): () -> Unit {
     val threadID = event.string("thread_id")
     val rowID = event.string("row_id")
     val range = event.ints("range").takeIf { it.size == 2 }?.let { it[0] until it[0] + it[1] }
+    val lit = RevealLight.of(event.optionalString("lit"))
     return {
-        if (transcript.threadID == threadID) transcript.reveal(rowID, range)
+        if (transcript.threadID == threadID) transcript.reveal(rowID, range, lit)
     }
 }

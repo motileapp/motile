@@ -168,9 +168,11 @@ enum class Symbol(val character: String?) {
     Plug("\uE37F"),
     Plus("\uE13D"),
     Power("\uE140"),
+    Quote("\uE239"),
     RadioTower("\uE404"),
     Redo2("\uE2A0"),
     RefreshCw("\uE145"),
+    Reply("\uE22A"),
     /** Ricrac's logo, which Lucide doesn't have. */
     Ricrac(null),
     Rocket("\uE286"),

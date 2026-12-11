@@ -203,7 +203,7 @@ struct ComposerTextView: UIViewRepresentable {
                 let text = asked as NSString
                 let ended = spans.filter { span in
                     let end = NSMaxRange(span.range)
-                    guard span.kind != .thread, end < text.length else { return atEnd || span.kind == .thread }
+                    guard !span.kind.isLink, end < text.length else { return atEnd || span.kind.isLink }
                     return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
                 }
                 for span in ended.reversed() {

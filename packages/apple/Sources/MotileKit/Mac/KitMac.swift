@@ -605,8 +605,12 @@ final class RowTextView: PointerTextView {
     var onSelect: (() -> Void)?
     /// Opens the thread a chip links to.
     var onThreadLink: ((ThreadLink) -> Void)?
+    /// Brings the reply a quote's or an answer's chip points at into sight.
+    var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
+    /// Quotes the words selected, which the menu of a selection offers.
+    var onQuote: ((String) -> Void)?
     /// In a program, its text is selected with the rest of the program's: its clicks go on to the program's row.
     var inProgram = false
     private var shownSelection: NSRange?
@@ -727,6 +731,7 @@ final class RowTextView: PointerTextView {
     override func clicked(onLink link: Any, at charIndex: Int) {
         guard let url = link as? URL else { return super.clicked(onLink: link, at: charIndex) }
         if let file = FileLink(url: url) { return onFileLink?(file) ?? () }
+        if let quote = textStorage?.quoteLink(to: url) { return onQuoteLink?(quote) ?? () }
         guard let thread = ThreadLink(url: url), let onThreadLink else { return super.clicked(onLink: link, at: charIndex) }
         onThreadLink(thread)
     }
@@ -740,8 +745,21 @@ final class RowTextView: PointerTextView {
         }
     }
 
+    /// A selection's menu starts with Quote where the reply can be quoted.
     override func menu(for event: NSEvent) -> NSMenu? {
-        inProgram ? nil : super.menu(for: event)
+        guard !inProgram else { return nil }
+        let menu = super.menu(for: event)
+        let selected = selectedRange()
+        guard let menu, let onQuote, selected.length > 0 else { return menu }
+        let words = TextSystem.withLineBreaks((string as NSString).substring(with: selected))
+        let quote = ActionMenuItem(title: "Quote") { [weak self] in
+            onQuote(words)
+            self?.clearSelection()
+        }
+        quote.image = .symbol(.quote, size: .md)
+        menu.insertItem(quote, at: 0)
+        menu.insertItem(.separator(), at: 1)
+        return menu
     }
 
     override func scrollWheel(with event: NSEvent) {

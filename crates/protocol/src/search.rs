@@ -204,8 +204,9 @@ pub fn excerpt(text: &str, offset: usize) -> String {
 
 /// The message as it reads: a Markdown link as its text, which is all a thread shows of it.
 pub fn link_text(text: &str) -> String {
+    let text = crate::quotes::plain(text);
     let mut read = String::with_capacity(text.len());
-    let mut rest = text;
+    let mut rest = text.as_str();
     while let Some(open) = rest.find('[') {
         let label_end = rest[open..].find(']').map(|end| open + end);
         let link = label_end.and_then(|end| {

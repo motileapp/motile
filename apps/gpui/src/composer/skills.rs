@@ -1,7 +1,8 @@
 //! What the composer's text does with skills, as the Mac app's `ComposerTextMac.swift` does: it
 //! says what is typed before its cursor, puts in the skill or the thread picked from the menu, and
-//! makes chips of the `$name`s of skills, the side chat command it starts with and the threads it
-//! links to. The menu hangs over the transcript from the composer's top, as one of its strips.
+//! makes chips of the `$name`s of skills, the side chat command it starts with, the threads it
+//! links to and the replies it quotes or answers. The menu hangs over the transcript from the
+//! composer's top, as one of its strips.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -300,11 +301,12 @@ fn skill_token(name: &str, label: impl Into<SharedString>, command: bool) -> Inl
     token(format!("{}{name}", if command { '/' } else { '$' }), label)
 }
 
-/// A chip of `spans`: a thread's stands for its link.
+/// A chip of `spans`: a thread's, a quote's or an answer's stands for its link.
 fn span_token(span: SkillSpan) -> InlineToken {
-    match span.thread {
-        Some(thread) => token(thread.written, span.label),
-        None => skill_token(&span.name, span.label, span.command),
+    match (span.quote, span.thread) {
+        (Some(quote), _) => token(quote.written, span.label),
+        (None, Some(thread)) => token(thread.written, span.label),
+        (None, None) => skill_token(&span.name, span.label, span.command),
     }
 }
 
@@ -321,10 +323,14 @@ pub(super) fn thread_url(token: &InlineToken) -> Option<String> {
     Some(motile_protocol::thread_links::url(link.server, link.thread_id))
 }
 
-/// What the chip stands for, by what it writes: `/name`, a thread's link, or `$name`.
+/// What the chip stands for, by what it writes: `/name`, a quote's, an answer's or a thread's link,
+/// or `$name`.
 pub(super) fn kind_of(token: &InlineToken) -> skill_chip::Kind {
-    match token.text().chars().next() {
+    let text = token.text();
+    match text.chars().next() {
         Some('/') => skill_chip::Kind::Command,
+        Some('[') if text.contains(&format!("]({}", motile_protocol::quotes::QUOTE)) => skill_chip::Kind::Quote,
+        Some('[') if text.contains(&format!("]({}", motile_protocol::quotes::REPLY)) => skill_chip::Kind::Reply,
         Some('[') => skill_chip::Kind::Thread,
         _ => skill_chip::Kind::Skill,
     }

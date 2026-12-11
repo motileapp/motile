@@ -588,7 +588,7 @@ fn markdown(element: Stateful<Div>, id: &str, blocks: &[MarkdownBlock], cx: &UiC
                 MarkdownBlock::Prose { prose: text } => {
                     let prepared = prose::prepare(text);
                     let copy = |id: &str, code: &SharedString| copy(id, code, cx);
-                    rows::prose_blocks(&key, &prepared, cx.key, &copy, cx.surface, None, app).into_any_element()
+                    rows::prose_blocks(&key, &prepared, cx.key, &copy, None, cx.surface, None, app).into_any_element()
                 }
                 MarkdownBlock::Code { language, code, spans } => {
                     let shown = CodeBox {

@@ -170,9 +170,11 @@ enum Symbol: String {
     case plug = "\u{e37f}"
     case plus = "\u{e13d}"
     case power = "\u{e140}"
+    case quote = "\u{e239}"
     case radioTower = "\u{e404}"
     case redo2 = "\u{e2a0}"
     case refreshCw = "\u{e145}"
+    case reply = "\u{e22a}"
     /// Ricrac's logo, which Lucide doesn't have.
     case ricrac = "ricrac"
     case rocket = "\u{e286}"

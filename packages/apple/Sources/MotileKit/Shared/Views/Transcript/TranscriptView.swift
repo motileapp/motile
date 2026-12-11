@@ -51,6 +51,12 @@ final class TranscriptView: FlippedView, RowOwner {
     var onOpenThread: ((String) -> Void)?
     var onOpenThreadOn: ((String, String) -> Void)?
     var onOpenThreadLink: ((ThreadLink) -> Void)?
+    /// Brings the reply a quote's or an answer's chip points at into sight.
+    var onOpenQuoteLink: ((QuoteLink) -> Void)?
+    /// Quotes the words of a row's reply in the draft, and answers a turn's reply there. Nil where
+    /// replies can't be quoted.
+    var onQuote: ((String, String) -> Void)?
+    var onReply: ((String) -> Void)?
     var onOpenFileLink: ((FileLink) -> Void)?
     var describeThread: ((ThreadLink) -> String?)?
     /// A row asked for was brought into sight.
@@ -227,7 +233,9 @@ final class TranscriptView: FlippedView, RowOwner {
     /// What finding in the thread found, by row.
     private var found: [String: FoundMarks] = [:]
     /// The match to scroll to once the view has a size.
-    private var revealing: (rowID: String, range: NSRange?)?
+    private var revealing: (rowID: String, range: NSRange?, lit: RevealLight?)?
+    /// The words a quote's chip lit in a row, until they fade.
+    private var litMarks: (rowID: String, marks: FoundMarks)?
     private var requestedHighlight: Set<String> = []
     private var activity = Activity()
     /// Whether the thread has caught up with its server. What it had before that is simply
@@ -624,7 +632,7 @@ final class TranscriptView: FlippedView, RowOwner {
                 continue
             }
             view.configure(row)
-            view.mark(found[row.id])
+            view.mark(marks(for: row.id))
             view.fadesGrowth = fades
             stale.insert(row.id)
         }
@@ -784,7 +792,7 @@ final class TranscriptView: FlippedView, RowOwner {
             document.addSubview(view)
         }
         view.configure(row)
-        view.mark(found[row.id])
+        view.mark(marks(for: row.id))
         view.showsMeta = !Platform.hoverReveals || row.id == metaRowID
         view.opacity = 1
         if fresh.remove(row.id) != nil {
@@ -989,7 +997,7 @@ final class TranscriptView: FlippedView, RowOwner {
         }
         if let revealing, viewportHeight > 0, rows.contains(where: { $0.id == revealing.rowID }) {
             self.revealing = nil
-            DispatchQueue.main.async { [weak self] in self?.reveal(rowID: revealing.rowID, range: revealing.range) }
+            DispatchQueue.main.async { [weak self] in self?.reveal(rowID: revealing.rowID, range: revealing.range, lit: revealing.lit) }
         }
     }
 
@@ -1136,15 +1144,42 @@ final class TranscriptView: FlippedView, RowOwner {
         guard found != self.found else { return }
         let changed = Set(found.keys).union(self.found.keys).filter { found[$0] != self.found[$0] }
         self.found = found
-        for id in changed { views[id]?.mark(found[id]) }
+        for id in changed { views[id]?.mark(marks(for: id)) }
+    }
+
+    /// What finding found in the row, or else what a quote's chip lit there.
+    private func marks(for id: String) -> FoundMarks? {
+        found[id] ?? litMarks.flatMap { $0.rowID == id ? $0.marks : nil }
+    }
+
+    /// Lights what the reveal says once the row is in sight: the words of a quote until they fade
+    /// as what the sidebar's search found does, or the row, which fades at once.
+    private func light(_ lit: RevealLight?, rowID: String, range: NSRange?) {
+        switch lit {
+        case .row:
+            views[rowID]?.light()
+        case .range:
+            guard let range else { return }
+            let marks = FoundMarks(ranges: [range], current: 0)
+            if let previous = litMarks?.rowID, previous != rowID { views[previous]?.mark(found[previous]) }
+            litMarks = (rowID, marks)
+            views[rowID]?.mark(self.marks(for: rowID))
+            DispatchQueue.main.asyncAfter(deadline: .now() + FindState.litFor) { [weak self] in
+                guard let self, let lit = self.litMarks, lit.rowID == rowID, lit.marks == marks else { return }
+                self.litMarks = nil
+                self.views[rowID]?.mark(self.found[rowID])
+            }
+        case nil:
+            return
+        }
     }
 
     /// Scrolls to the row, and to that part of its text in the middle of the viewport unless it is
     /// in sight already, between the bars. A long message that hides it opens. Until the row comes,
     /// the view stops following the end, so that the turns loaded for it aren't trimmed away.
-    func reveal(rowID: String, range: NSRange?) {
+    func reveal(rowID: String, range: NSRange?, lit: RevealLight? = nil) {
         guard bounds.width > 0, viewportHeight > 0, rows.contains(where: { $0.id == rowID }) else {
-            revealing = (rowID, range)
+            revealing = (rowID, range, lit)
             stopGlide()
             pinned = false
             return
@@ -1152,7 +1187,10 @@ final class TranscriptView: FlippedView, RowOwner {
         stopGlide()
         pinned = false
         placed = nil
-        defer { onRevealed?(rowID) }
+        defer {
+            onRevealed?(rowID)
+            light(lit, rowID: rowID, range: range)
+        }
         let covered = topInset + findCover
         let visible = viewportHeight - covered - bottomInset
         if views[rowID] == nil {
@@ -1255,6 +1293,10 @@ final class TranscriptView: FlippedView, RowOwner {
 
     func openThread(id: String, on serverID: String) { onOpenThreadOn?(id, serverID) }
     func openThreadLink(_ link: ThreadLink) { onOpenThreadLink?(link) }
+    func openQuoteLink(_ quote: QuoteLink) { onOpenQuoteLink?(quote) }
+    var quotesReplies: Bool { onQuote != nil }
+    func quote(_ words: String, rowID: String) { onQuote?(words, rowID) }
+    func reply(toTurnEnding rowID: String) { onReply?(rowID) }
 
     func openFileLink(_ link: FileLink) { onOpenFileLink?(link) }
 

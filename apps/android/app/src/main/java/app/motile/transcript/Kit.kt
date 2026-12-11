@@ -398,13 +398,14 @@ fun MarkedText(
     val palette = LocalPalette.current
     val dark = LocalDark.current
     val marks = remember(text) {
-        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread, TextMarks.file).flatMap { text.getStringAnnotations(it, 0, text.length) }
+        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread, TextMarks.quote, TextMarks.reply, TextMarks.file)
+            .flatMap { text.getStringAnnotations(it, 0, text.length) }
     }
     val shown = remember(text, found, palette) { text.withCurrent(found, palette) }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     var lit by remember(text) { mutableStateOf<Int?>(null) }
     val density = LocalDensity.current
-    val opens = remember(marks) { marks.filter { it.tag == TextMarks.thread || it.tag == TextMarks.file } }
+    val opens = remember(marks) { marks.filter { it.tag != TextMarks.code && it.tag != TextMarks.skill } }
     val lights = if (opens.isEmpty()) modifier else modifier.lightsChip { at ->
         lit = at?.let { point -> layout?.let { laid -> opens.firstOrNull { laid.holds(it.start, it.end, point) }?.start } }
     }
@@ -532,6 +533,8 @@ private fun emOf(text: AnnotatedString, style: TextStyle, offset: Int): TextUnit
 private fun chipKind(tag: String): ChipKind? = when (tag) {
     TextMarks.skill -> ChipKind.Skill
     TextMarks.thread -> ChipKind.Thread
+    TextMarks.quote -> ChipKind.Quote
+    TextMarks.reply -> ChipKind.Reply
     TextMarks.file -> ChipKind.File
     else -> null
 }

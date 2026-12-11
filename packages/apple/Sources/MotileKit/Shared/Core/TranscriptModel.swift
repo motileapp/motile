@@ -55,8 +55,8 @@ final class TranscriptModel {
         let findFrom: (_ cover: CGFloat) -> FindFrom?
         /// What finding in the thread found in the rows, by row.
         let found: ([String: FoundMarks]) -> Void
-        /// The view scrolls to the row, and to that part of its text.
-        let reveal: (String, NSRange?) -> Void
+        /// The view scrolls to the row, and to that part of its text, and lights what it says.
+        let reveal: (String, NSRange?, RevealLight?) -> Void
     }
 
     private(set) var threadID: String? {
@@ -79,7 +79,7 @@ final class TranscriptModel {
     private var owner: ObjectIdentifier?
     private(set) var found: [String: FoundMarks] = [:]
     /// The row to scroll to once a view shows the rows.
-    private var revealing: (String, NSRange?)?
+    private var revealing: (String, NSRange?, RevealLight?)?
 
     deinit { ShownThreads.set(nil, by: self) }
 
@@ -103,9 +103,9 @@ final class TranscriptModel {
         hooks.activity(activity)
         hooks.earlier(hasEarlier)
         hooks.found(found)
-        if let (rowID, range) = revealing {
+        if let (rowID, range, lit) = revealing {
             revealing = nil
-            hooks.reveal(rowID, range)
+            hooks.reveal(rowID, range, lit)
         }
     }
 
@@ -236,12 +236,12 @@ final class TranscriptModel {
         hooks?.found(found)
     }
 
-    func reveal(rowID: String, range: NSRange?) {
+    func reveal(rowID: String, range: NSRange?, lit: RevealLight? = nil) {
         guard let hooks else {
-            revealing = (rowID, range)
+            revealing = (rowID, range, lit)
             return
         }
-        hooks.reveal(rowID, range)
+        hooks.reveal(rowID, range, lit)
     }
 
     func apply(spans: [NSNumber], rowID: String) {

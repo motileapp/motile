@@ -44,7 +44,8 @@ import kotlin.math.roundToInt
  * skill colour, on its wash. In the text it stays its `$name`; only what is shown is the chip. The
  * side chat command a message starts with is one in the working colour, with the side chat's symbol,
  * and a thread it links to one in the working colour too, with its project's icon and its title. A
- * file a reply points at is one like a thread's, with the file symbol.
+ * reply it quotes or answers is one like a thread's, with the quote's or the reply's symbol, and a
+ * file a reply points at one with the file symbol.
  */
 object SkillChip {
     val symbol = Symbol.Box
@@ -72,6 +73,8 @@ object SkillChip {
         ChipKind.Skill -> symbol
         ChipKind.Command -> Symbol.MessageSquareText
         ChipKind.Thread -> Symbol.MessageSquare
+        ChipKind.Quote -> Symbol.Quote
+        ChipKind.Reply -> Symbol.Reply
         ChipKind.File -> Symbol.FileText
     }
 
@@ -113,8 +116,8 @@ object SkillChip {
     /**
      * Draws the chip's box behind what it shows, from `start` to `end` of the shown text, on each line it lies on: from the
      * ascent of the text's font to its descent, as inline code's box is, with its icon in a square [iconInset] from its left,
-     * top and bottom. A thread's, by its id as `name`, has its project's icon. A thread's or a file's chip under the finger or
-     * the pointer is `lit`.
+     * top and bottom. A thread's, by its id as `name`, has its project's icon. A thread's, a quote's or a file's chip under the
+     * finger or the pointer is `lit`.
      */
     fun DrawScope.drawBox(
         layout: TextLayoutResult, start: Int, end: Int, scrolled: Float, palette: Palette, dark: Boolean,

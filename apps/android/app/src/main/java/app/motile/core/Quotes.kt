@@ -1,0 +1,55 @@
+package app.motile.core
+
+import app.motile.platform.Platform
+
+/**
+ * A reply a message quotes or answers: a Markdown link to `motile://quote/<server>/<thread>/<item>` whose text is the words quoted,
+ * or to `motile://reply/…` whose text is how the reply starts. `written` is the link as the message writes it. The composer and the
+ * transcript show it as a chip that brings the reply into sight.
+ */
+data class ChipQuote(val reply: Boolean, val serverID: String, val threadID: String, val itemID: String, val written: String) {
+    companion object {
+        fun of(json: JSON): ChipQuote? {
+            val written = json.string("written").takeIf { it.isNotEmpty() } ?: return null
+            return ChipQuote(json.string("kind") == "reply", json.string("server_id"), json.string("thread_id"), json.string("item_id"), written)
+        }
+
+        fun mayBeIn(text: String): Boolean = text.contains("](motile://quote/") || text.contains("](motile://reply/")
+    }
+}
+
+/** Brings the reply a quote's or an answer's chip points at into sight, its thread opened first, with the words quoted or the reply lit for a while. */
+fun AppStore.openQuote(quote: ChipQuote) {
+    val thread = anyThread(quote.threadID) ?: return run { errorMessage = "That reply's thread isn't on any of your servers." }
+    if (transcript.threadID != thread.id) {
+        closeRoute()
+        reveal(thread.id)
+    }
+    if (Platform.panelCoversThread || rightPanel.isMaximized) rightPanel.isOpen = false
+    core.send("reveal_quote", mapOf("thread_id" to thread.id, "written" to quote.written))
+}
+
+/** Quotes `words` of the reply the row shows in the open thread's draft, for its agent to read. */
+fun AppStore.quote(words: String, rowID: String) {
+    val threadID = transcript.threadID ?: return
+    val thread = anyThread(threadID) ?: return
+    val row = transcript.rows.lastOrNull { it.id == rowID } ?: return
+    val fields = mapOf("server_id" to thread.serverID, "thread_id" to threadID, "item_id" to row.itemID, "text" to words)
+    core.send("quote_link", fields, ::appendToDraft)
+}
+
+/** Answers the reply of the turn the row ends in the open thread's draft. */
+fun AppStore.reply(toTurnEnding: String) {
+    val threadID = transcript.threadID ?: return
+    core.send("reply_link", mapOf("thread_id" to threadID, "row_id" to toTurnEnding), ::appendToDraft)
+}
+
+private fun AppStore.appendToDraft(result: Result<JSON>) {
+    val answer = result.getOrNull() ?: return alert(result)
+    val key = composerKey(ComposerScope.Main)
+    val draft = written(key)
+    val space = if (draft.isEmpty() || draft.last().isWhitespace()) "" else " "
+    setText("$draft$space${answer.string("link")} ", key)
+    if (Platform.panelCoversThread) rightPanel.isOpen = false
+    focusComposer()
+}

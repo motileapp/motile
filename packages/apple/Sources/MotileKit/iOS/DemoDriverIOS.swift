@@ -13,6 +13,9 @@ import UserNotifications
 ///     continue                          goes on from the open thread of an unlinked server
 ///     type <text>                       writes in the composer
 ///     send                              sends what is written
+///     quote <words>                     quotes the words of the last reply that has them
+///     reply                             answers the last turn's reply
+///     follow quote|reply                taps the last message's chip of a quote or an answer
 ///     dictation press|start|download|dismiss|stop|send|cancel|remove  presses the microphone, or what dictation offers
 ///     dictation hold|hold send|hold stop|hold cancel|release  holds the microphone down, moves the finger, lets go
 ///     dictation server|device           sends what is dictated to the first server, or this device
@@ -197,6 +200,29 @@ enum DemoDriver {
             store.core.send("toggle_row", ["thread_id": threadID, "row_id": row.id])
         case "open":
             views(ToolRowView.self).last { $0.words.contains(rest) }?.press()
+        case "quote":
+            let row = store.transcript.rows.last { row in
+                guard case .prose(let text, _) = row.kind else { return false }
+                return text.string.localizedCaseInsensitiveContains(rest)
+            }
+            guard let row else { return }
+            store.quote(rest, ofRow: row.id)
+        case "reply":
+            guard let row = store.transcript.rows.last(where: { if case .turnEnd = $0.kind { true } else { false } }) else { return }
+            store.reply(toTurnEnding: row.id)
+        case "follow":
+            let links = store.transcript.rows.reversed().lazy.compactMap { row -> QuoteLink? in
+                guard case .user(let text, _, _, _, _, _) = row.kind else { return nil }
+                var found: QuoteLink?
+                text.enumerateAttribute(.motileQuoteLink, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+                    guard let quote = (value as? String).flatMap(QuoteLink.init(written:)), quote.isReply == (rest == "reply") else { return }
+                    found = quote
+                    stop.pointee = true
+                }
+                return found
+            }
+            guard let quote = links.first else { return }
+            store.openQuote(quote)
         case "parent":
             if store.shownAgent != nil { return store.rightPanel.showAgents() }
             guard let parent = store.parentThread else { return }

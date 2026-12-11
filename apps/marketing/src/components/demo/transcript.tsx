@@ -6,6 +6,7 @@ import {
   FileTextIcon,
   GlobeIcon,
   PencilIcon,
+  ReplyIcon,
   SearchIcon,
   SquareTerminalIcon,
   type LucideIcon,
@@ -250,6 +251,7 @@ function TurnEnd({ worked }: { worked?: string }) {
     <div className="mt-2 mb-4 flex h-7 items-center gap-2 pl-[7px] text-(length:--type-xs) text-muted-stronger-foreground">
       {worked}
       <CopyIcon className="size-4" />
+      <ReplyIcon className="size-4" />
     </div>
   )
 }

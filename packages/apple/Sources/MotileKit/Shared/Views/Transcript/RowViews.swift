@@ -46,6 +46,14 @@ protocol RowOwner: AnyObject {
     func openThread(id: String, on serverID: String)
     /// Opens the thread a chip in a message links to.
     func openThreadLink(_ link: ThreadLink)
+    /// Brings the reply a quote's or an answer's chip in a message points at into sight.
+    func openQuoteLink(_ quote: QuoteLink)
+    /// Whether the replies can be quoted and answered in the draft: not in a side chat's or an agent's.
+    var quotesReplies: Bool { get }
+    /// Quotes the words of the reply the row shows in the draft.
+    func quote(_ words: String, rowID: String)
+    /// Answers the reply of the turn the row ends in the draft.
+    func reply(toTurnEnding rowID: String)
     /// Opens the file a chip in a reply points at.
     func openFileLink(_ link: FileLink)
     /// What a thread's chip says of it on hover.
@@ -77,6 +85,27 @@ class RowView: FlippedView {
         itemID = row.itemID
         nested = row.nested
     }
+
+    /// Lights the whole row for a moment, which then fades, as a reply's chip brings it into sight.
+    func light() {
+        let wash = SurfaceView()
+        wash.fill = Theme.thinned(Theme.findCurrent, .colorTintChart)
+        wash.radius = Radius.md
+        wash.frame = bounds.insetBy(dx: -Self.lightReach, dy: 0)
+        #if os(macOS)
+        addSubview(wash, positioned: .below, relativeTo: nil)
+        #else
+        wash.isUserInteractionEnabled = false
+        insertSubview(wash, at: 0)
+        #endif
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            wash.fade(to: 0, duration: 1.2)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { wash.removeFromSuperview() }
+        }
+    }
+
+    /// How far a lit row's wash reaches past its sides.
+    private static let lightReach: CGFloat = 8
 
     func layout(width: CGFloat) -> CGFloat { 0 }
 
@@ -311,6 +340,7 @@ final class UserRowView: RowView {
             self.owner?.rowWillSelect(self)
         }
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
+        text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
         text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
     }
 
@@ -555,6 +585,7 @@ final class QueuedRowView: RowView {
             self.owner?.rowWillSelect(self)
         }
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
+        text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
         text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
     }
 
@@ -629,6 +660,7 @@ final class ProseRowView: RowView {
             self.owner?.rowWillSelect(self)
         }
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
+        text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
         text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
     }
 
@@ -639,6 +671,10 @@ final class ProseRowView: RowView {
         guard case .prose(let content, _) = row.kind else { return }
         found.show(content, in: text)
         text.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
+        text.onQuote = owner?.quotesReplies == true ? { [weak self] words in
+            guard let self else { return }
+            self.owner?.quote(words, rowID: self.rowID)
+        } : nil
         above = row.above
     }
 
@@ -1442,6 +1478,10 @@ final class TurnEndRowView: RowView {
     override func configure(_ row: RowModel) {
         super.configure(row)
         guard case .turnEnd(let end) = row.kind else { return }
+        meta.onReply = owner?.quotesReplies == true ? { [weak self] in
+            guard let self else { return }
+            self.owner?.reply(toTurnEnding: self.rowID)
+        } : nil
         meta.show(end.stamp)
     }
 
@@ -2285,11 +2325,21 @@ final class MovedRowView: NoteLineRowView {
 }
 
 /// Under a message or a reply: when it was sent and a button that copies it, at the side the
-/// message is on. Where there is a pointer it is only seen while the pointer is over its message.
+/// message is on, and under a reply one that answers it. Where there is a pointer it is only seen
+/// while the pointer is over its message.
 final class MessageMeta: FlippedView {
     static let height = IconButton.side
 
     var onCopy: (() -> Void)?
+    /// Answers the reply, with a button of its own after the copy button.
+    var onReply: (() -> Void)? {
+        didSet {
+            guard (onReply == nil) != (replyButton == nil) else { return }
+            replyButton?.removeFromSuperview()
+            replyButton = onReply == nil ? nil : makeReplyButton()
+            layoutNow()
+        }
+    }
     var shown = !Platform.hoverReveals {
         didSet {
             guard shown != oldValue else { return }
@@ -2300,6 +2350,7 @@ final class MessageMeta: FlippedView {
     private let trailing: Bool
     private let time = TextLabel(font: Theme.smallFont, color: Theme.mutedStrongerForeground)
     private var button: IconButton?
+    private var replyButton: IconButton?
     private var copied = false
 
     init(trailing: Bool, tooltip: String) {
@@ -2320,6 +2371,13 @@ final class MessageMeta: FlippedView {
         layoutNow()
     }
 
+    private func makeReplyButton() -> IconButton {
+        let button = IconButton(symbol: .reply, tooltip: "Reply") { [weak self] in self?.onReply?() }
+        button.quiet = true
+        addSubview(button)
+        return button
+    }
+
     override var frame: CGRect {
         didSet { layoutNow() }
     }
@@ -2330,10 +2388,12 @@ final class MessageMeta: FlippedView {
         let lineHeight = scaled(16)
         let lineY = ((side - lineHeight) / 2).rounded()
         let words = ceil(time.string.size(withAttributes: [.font: Theme.smallFont]).width)
-        let timeWidth = min(words + 4, max(0, bounds.width - side))
+        let buttons = replyButton == nil ? side : side * 2
+        let timeWidth = min(words + 4, max(0, bounds.width - buttons))
         guard trailing else {
             button.frame = CGRect(x: 0, y: 0, width: side, height: side)
-            time.frame = CGRect(x: button.frame.maxX, y: lineY, width: timeWidth, height: lineHeight)
+            replyButton?.frame = CGRect(x: side, y: 0, width: side, height: side)
+            time.frame = CGRect(x: buttons, y: lineY, width: timeWidth, height: lineHeight)
             return
         }
         button.frame = CGRect(x: bounds.width - side, y: 0, width: side, height: side)

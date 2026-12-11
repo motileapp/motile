@@ -4,7 +4,7 @@
 //! Markdown, its code and its errors. So are the lines across a thread: where it compacted, where
 //! it went on with another model, and the files each turn changed.
 
-use motile_protocol::search::Folded;
+use motile_protocol::search::{Folded, fold_char};
 use motile_protocol::wire::{Item, ItemKind, PLAN_TOOL};
 use serde::Serialize;
 
@@ -99,6 +99,31 @@ fn entry(seq: u64, row: &Row) -> Option<Entry> {
         text,
         hits: Vec::new(),
     })
+}
+
+/// Where `quote` is in `text`, whatever its case, accents and spaces, `[start, length]` in UTF-16
+/// units. A quote cut with "…" is found by what it kept.
+pub fn locate(text: &str, quote: &str) -> Option<[u32; 2]> {
+    let letters = |text: &str| {
+        let mut at = 0;
+        let mut letters = Vec::new();
+        for character in text.chars() {
+            let len = character.len_utf16() as u32;
+            if !character.is_whitespace() {
+                letters.push((fold_char(character), at, at + len));
+            }
+            at += len;
+        }
+        letters
+    };
+    let (text, quote) = (letters(text), letters(quote.trim_end_matches('…')));
+    if quote.is_empty() || quote.len() > text.len() {
+        return None;
+    }
+    let same = |start: usize| text[start..start + quote.len()].iter().zip(&quote).all(|(a, b)| a.0 == b.0);
+    let start = (0..=text.len() - quote.len()).find(|&start| same(start))?;
+    let (first, last) = (text[start].1, text[start + quote.len() - 1].2);
+    Some([first, last - first])
 }
 
 /// A row's place among its item's rows, from its id: `<item>/<index>`.
@@ -293,6 +318,18 @@ fn hits_in(text: &str, folded: &Folded, phrase: &Folded) -> Vec<[u32; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quote_is_found_whatever_its_spaces_and_case() {
+        let text = "First line.\nThe Clamp keeps\n  the value — in range.";
+        let [start, len] = locate(text, "the clamp keeps the value").unwrap();
+        let found: String =
+            text.encode_utf16().skip(start as usize).take(len as usize).map(|unit| unit as u8 as char).collect();
+        assert_eq!(found, "The Clamp keeps\n  the value");
+        assert_eq!(locate(text, "keeps the val…").map(|[_, len]| len), Some(15));
+        assert_eq!(locate(text, "not here"), None);
+        assert_eq!(locate(text, " "), None);
+    }
 
     fn item(id: &str, seq: u64, mut payload: serde_json::Value) -> Item {
         payload["id"] = id.into();

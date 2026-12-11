@@ -943,7 +943,8 @@ impl Composer {
             .max_h(px(MAX_TEXT_HEIGHT))
             .token(|token, _, cx| {
                 let kind = skills::kind_of(token.token());
-                let lead = skills::thread_url(token.token()).map(|url| {
+                let thread = kind == crate::ui::skill_chip::Kind::Thread;
+                let lead = skills::thread_url(token.token()).filter(|_| thread).map(|url| {
                     let color = kind.color(colors(cx));
                     crate::transcript::thread_links::icon(&url, crate::ui::skill_chip::SYMBOL_SIZE, color, cx)
                 });

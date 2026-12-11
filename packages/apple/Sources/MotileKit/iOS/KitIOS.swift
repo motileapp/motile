@@ -541,8 +541,12 @@ final class RowTextView: UITextView, UITextViewDelegate {
     var onSelect: (() -> Void)?
     /// Opens the thread a chip links to.
     var onThreadLink: ((ThreadLink) -> Void)?
+    /// Brings the reply a quote's or an answer's chip points at into sight.
+    var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
+    /// Quotes the words selected, which the menu of a selection offers.
+    var onQuote: ((String) -> Void)?
     /// In a program, a selection started here makes the program's other texts let go of theirs.
     var inProgram = false {
         didSet {
@@ -635,6 +639,17 @@ final class RowTextView: UITextView, UITextViewDelegate {
         selectedTextRange = nil
     }
 
+    /// A selection's menu starts with Quote where the reply can be quoted.
+    func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard let onQuote, range.length > 0, NSMaxRange(range) <= system.storage.length else { return nil }
+        let words = TextSystem.withLineBreaks(system.storage.attributedSubstring(from: range).string)
+        let quote = UIAction(title: "Quote", image: .symbol(.quote, size: .lg)) { [weak self] _ in
+            onQuote(words)
+            self?.clearSelection()
+        }
+        return UIMenu(children: [quote] + suggestedActions)
+    }
+
     /// A tap has opened the link already; this one still opens it from the keyboard or VoiceOver.
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
         guard case .link(let url) = textItem.content else { return defaultAction }
@@ -649,7 +664,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
     func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
         guard case .link(let url) = textItem.content else { return UITextItem.MenuConfiguration(menu: defaultMenu) }
         let file = FileLink(url: url)
-        guard file != nil || ThreadLink(url: url) != nil else { return UITextItem.MenuConfiguration(menu: defaultMenu) }
+        guard file != nil || ThreadLink(url: url) != nil || QuoteLink.isAddress(url) else { return UITextItem.MenuConfiguration(menu: defaultMenu) }
         let open = UIAction(title: "Open", image: .symbol(.arrowUpRight, size: .lg)) { [weak self] _ in self?.open(url) }
         let copy = UIAction(title: "Copy", image: .symbol(.copy, size: .lg)) { _ in Platform.copy(file?.path ?? url.absoluteString) }
         return UITextItem.MenuConfiguration(menu: UIMenu(title: file?.summary ?? "", children: [open, copy]))
@@ -674,6 +689,8 @@ final class RowTextView: UITextView, UITextViewDelegate {
     private func open(_ url: URL) {
         if let file = FileLink(url: url) {
             onFileLink?(file)
+        } else if let quote = system.storage.quoteLink(to: url) {
+            onQuoteLink?(quote)
         } else if let link = ThreadLink(url: url), let onThreadLink {
             onThreadLink(link)
         } else {
