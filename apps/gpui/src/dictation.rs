@@ -16,8 +16,10 @@ use futures::channel::oneshot;
 pub const RATE: u32 = 16_000;
 /// The levels the wave keeps, newest last.
 pub const LEVEL_COUNT: usize = 240;
-/// How many samples each level of the wave stands for: 60 milliseconds.
+/// How many samples each level of the wave stands for: `STRETCH`.
 const LEVEL_SAMPLES: usize = 960;
+/// How long each level of the wave stands for, and how long the wave takes to scroll by one.
+pub const STRETCH: Duration = Duration::from_millis(60);
 
 /// The kinds of microphone the user ranks, as the core keeps them, with their names.
 pub const MICROPHONES: [(&str, &str); 3] = [("built_in", "Built-in"), ("wired", "Wired"), ("bluetooth", "Bluetooth")];
@@ -28,7 +30,7 @@ struct Heard {
     samples: Vec<f32>,
     /// How many of the samples have been handed over to stream.
     taken: usize,
-    levels: VecDeque<f32>,
+    wave: WaveLevels,
     loudest: f32,
     counted: usize,
     scale: WaveScale,
@@ -36,23 +38,77 @@ struct Heard {
 
 impl Heard {
     fn append(&mut self, chunk: &[f32]) {
-        if chunk.is_empty() {
-            return;
-        }
+        let now = Instant::now();
         self.samples.extend_from_slice(chunk);
-        let loudness = (chunk.iter().map(|sample| sample * sample).sum::<f32>() / chunk.len() as f32).sqrt();
-        self.loudest = self.loudest.max(loudness);
-        self.counted += chunk.len();
-        if self.counted < LEVEL_SAMPLES {
-            return;
+        let mut rest = chunk;
+        while !rest.is_empty() {
+            let (part, after) = rest.split_at(rest.len().min(LEVEL_SAMPLES - self.counted));
+            let loudness = (part.iter().map(|sample| sample * sample).sum::<f32>() / part.len() as f32).sqrt();
+            self.loudest = self.loudest.max(loudness);
+            self.counted += part.len();
+            rest = after;
+            if self.counted < LEVEL_SAMPLES {
+                continue;
+            }
+            let shown = self.scale.level(self.loudest);
+            self.wave.append(shown, now);
+            self.loudest = 0.;
+            self.counted = 0;
         }
-        if self.levels.len() >= LEVEL_COUNT {
+    }
+}
+
+/// The levels the wave shows, each at its place: how many stretches after `started` it comes in at
+/// the right. The wave scrolls by the clock, so a level that comes late, as the microphone opens or
+/// after it stalls, goes on a place still to come, with dots before it, rather than jumping in.
+/// `WaveLevels` in `DictationViews.swift` is the same on the Mac.
+#[derive(Clone)]
+pub struct WaveLevels {
+    started: Instant,
+    levels: VecDeque<f32>,
+    /// The place of the first of `levels`.
+    first: i64,
+}
+
+impl Default for WaveLevels {
+    fn default() -> Self {
+        Self::new(Instant::now())
+    }
+}
+
+impl WaveLevels {
+    /// How many places past the next to come a late level goes, as the microphone's buffers come unevenly.
+    const AHEAD: i64 = 1;
+
+    pub fn new(started: Instant) -> Self {
+        Self { started, levels: VecDeque::new(), first: 0 }
+    }
+
+    /// How many places the wave has scrolled by `at`.
+    pub fn scrolled(&self, at: Instant) -> f64 {
+        at.saturating_duration_since(self.started).as_secs_f64() / STRETCH.as_secs_f64()
+    }
+
+    /// The level at `place`, or `None` where none came.
+    pub fn level(&self, place: i64) -> Option<f32> {
+        usize::try_from(place - self.first).ok().and_then(|index| self.levels.get(index).copied())
+    }
+
+    /// Takes the next level, which came at `at`.
+    fn append(&mut self, level: f32, at: Instant) {
+        let next = self.first + self.levels.len() as i64;
+        let soonest = self.scrolled(at).ceil() as i64;
+        if self.levels.is_empty() || next + (LEVEL_COUNT as i64) < soonest {
+            self.levels.clear();
+            self.first = soonest + Self::AHEAD;
+        } else if next < soonest {
+            self.levels.extend(std::iter::repeat_n(0., (soonest + Self::AHEAD - next) as usize));
+        }
+        self.levels.push_back(level);
+        while self.levels.len() > LEVEL_COUNT {
             self.levels.pop_front();
+            self.first += 1;
         }
-        let shown = self.scale.level(self.loudest);
-        self.levels.push_back(shown);
-        self.loudest = 0.;
-        self.counted = 0;
     }
 }
 
@@ -178,8 +234,8 @@ impl Recorder {
         heard.samples[taken..].to_vec()
     }
 
-    pub fn levels(&self) -> Vec<f32> {
-        lock(&self.heard).levels.iter().copied().collect()
+    pub fn levels(&self) -> WaveLevels {
+        lock(&self.heard).wave.clone()
     }
 
     /// Stops recording and hands over what it recorded since it was last asked: all of it when it
@@ -291,18 +347,19 @@ where
         .map_err(|error| error.to_string())
 }
 
-/// Hands over the file's samples as fast as they would be said, by the time that has passed,
-/// until the recorder is dropped.
+/// Hands over the file's samples as fast as they would be said, a tenth of a second at a time as a
+/// microphone does, until the recorder is dropped.
 fn play(file: &std::path::Path, heard: &Mutex<Heard>, stopped: &mpsc::Receiver<()>) -> Result<(), String> {
     let all = read_wav(file).map_err(|error| format!("{} couldn’t be read: {error}", file.display()))?;
     let started = Instant::now();
+    let size = RATE as usize / 10;
     let mut at = 0;
-    while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(Duration::from_millis(60)) {
+    while let Err(mpsc::RecvTimeoutError::Timeout) = stopped.recv_timeout(Duration::from_millis(100)) {
         let due = (started.elapsed().as_secs_f64() * RATE as f64) as usize;
-        while at + LEVEL_SAMPLES <= due {
-            let chunk = all.get(at..at + LEVEL_SAMPLES).map_or_else(|| vec![0.; LEVEL_SAMPLES], <[f32]>::to_vec);
+        while at + size <= due {
+            let chunk = all.get(at..at + size).map_or_else(|| vec![0.; size], <[f32]>::to_vec);
             lock(heard).append(&chunk);
-            at += LEVEL_SAMPLES;
+            at += size;
         }
     }
     Ok(())
@@ -390,15 +447,48 @@ mod tests {
     fn levels_come_every_sixty_milliseconds() {
         let mut heard = Heard::default();
         heard.append(&[0.5; 480]);
-        assert!(heard.levels.is_empty());
+        assert!(heard.wave.levels.is_empty());
         heard.append(&[0.001; 480]);
-        assert_eq!(heard.levels.len(), 1);
-        assert!(heard.levels[0] > 0.9);
+        assert_eq!(heard.wave.levels.len(), 1);
+        assert!(heard.wave.levels[0] > 0.9);
         for _ in 0..LEVEL_COUNT + 5 {
             heard.append(&[0.; LEVEL_SAMPLES]);
         }
-        assert_eq!(heard.levels.len(), LEVEL_COUNT);
-        assert_eq!(heard.levels.back(), Some(&0.));
+        assert_eq!(heard.wave.levels.len(), LEVEL_COUNT);
+        assert_eq!(heard.wave.levels.back(), Some(&0.));
+    }
+
+    #[test]
+    fn a_tenth_of_a_second_is_a_level_and_a_part_of_the_next() {
+        let mut heard = Heard::default();
+        heard.append(&[0.1; 1600]);
+        assert_eq!(heard.wave.levels.len(), 1);
+        heard.append(&[0.1; 1600]);
+        heard.append(&[0.1; 1600]);
+        assert_eq!(heard.wave.levels.len(), 5);
+    }
+
+    #[test]
+    fn the_first_level_comes_in_after_the_place_to_come() {
+        let start = Instant::now();
+        let mut wave = WaveLevels::new(start);
+        wave.append(0.5, start + Duration::from_millis(350));
+        assert_eq!(wave.level(6), None);
+        assert_eq!(wave.level(7), Some(0.5));
+        wave.append(0.2, start + Duration::from_millis(400));
+        wave.append(0.3, start + Duration::from_millis(400));
+        assert_eq!((wave.level(8), wave.level(9)), (Some(0.2), Some(0.3)));
+    }
+
+    #[test]
+    fn a_level_after_a_stall_leaves_dots_before_it() {
+        let start = Instant::now();
+        let mut wave = WaveLevels::new(start);
+        wave.append(0.5, start + Duration::from_millis(350));
+        wave.append(0.7, start + Duration::from_secs(2));
+        assert_eq!(wave.level(20), Some(0.));
+        assert_eq!(wave.level(35), Some(0.7));
+        assert_eq!(wave.level(36), None);
     }
 
     fn heights(scale: &mut WaveScale, decibels: &[f32]) -> Vec<f32> {

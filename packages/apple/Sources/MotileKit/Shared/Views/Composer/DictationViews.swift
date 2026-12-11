@@ -394,7 +394,7 @@ struct TurningPlus: View {
 }
 
 /// What the composer's row shows between the plus and the microphone while it records: the voice as
-/// it comes and how long it has gone. Once stopped, the wave fades out under "Transcribing".
+/// it comes and how long it has gone. Once stopped, "Transcribing" in the wave's place.
 struct DictationBar: View {
     /// How long the plus and the microphone take to turn into the cross and the square, and back.
     static let turn: TimeInterval = 0.2
@@ -409,32 +409,30 @@ struct DictationBar: View {
         let phase = dictation.phase(in: scope)
         let stopped = phase != .recording
         HStack(spacing: 8) {
-            if let hold = dictation.hold, !stopped {
-                Text(dictation.keysHeld ? "\(hold.release) · Backspace to cancel" : hold.release)
-                    .font(.ui(.xs))
-                    .foregroundStyle(Color.themeMutedForeground)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.leading, 6)
-            }
-            DictationWave(levels: dictation.levels, lastAt: dictation.lastLevelAt, stoppedAt: dictation.stoppedAt)
-                .padding(.vertical, DictationWave.inset)
-                .opacity(stopped ? 0 : 1)
-                .overlay {
-                    if stopped {
-                        Group {
-                            if phase == .cleaning {
-                                CenteredBesideEnd {
-                                    ShimmerText(text: "Cleaning up")
-                                    ActionButton("Skip", help: "Insert it without the cleanup", variant: .ghost, size: .small) { dictation.skipCleanup() }
-                                }
-                            } else {
-                                ShimmerText(text: "Transcribing")
-                            }
+            if stopped {
+                Group {
+                    if phase == .cleaning {
+                        CenteredBesideEnd {
+                            ShimmerText(text: "Cleaning up")
+                            ActionButton("Skip", help: "Insert it without the cleanup", variant: .ghost, size: .small) { dictation.skipCleanup() }
                         }
-                        .appearing(.asymmetric(insertion: .opacity.animation(.easeOut(duration: DictationWave.fadeOut).delay(DictationWave.fadeOut)), removal: .opacity))
+                    } else {
+                        ShimmerText(text: "Transcribing")
                     }
                 }
+                .frame(maxWidth: .infinity)
+            } else {
+                if let hold = dictation.hold {
+                    Text(dictation.keysHeld ? "\(hold.release) · Backspace to cancel" : hold.release)
+                        .font(.ui(.xs))
+                        .foregroundStyle(Color.themeMutedForeground)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.leading, 6)
+                }
+                DictationWave(levels: dictation.levels)
+                    .padding(.vertical, DictationWave.inset)
+            }
             TimelineView(.periodic(from: dictation.startedAt, by: 1)) { context in
                 Text(Self.elapsed(since: dictation.startedAt, now: dictation.stoppedAt ?? context.date))
                     .font(.ui(.xs))
@@ -448,7 +446,6 @@ struct DictationBar: View {
         .frame(height: ControlSize.regular.height)
         .padding(.leading, Self.afterCross)
         .padding(.trailing, 6)
-        .animation(.easeOut(duration: DictationWave.fadeOut), value: stopped)
     }
 
     static func elapsed(since start: Date, now: Date) -> String {
@@ -508,25 +505,68 @@ struct ShimmerText: View {
     }
 }
 
+/// The levels the wave shows, each at its place: how many stretches after `startedAt` it comes in at
+/// the right. The wave scrolls by the clock, so a level that comes late, as the microphone opens or
+/// after it stalls, goes on a place still to come, with dots before it, rather than jumping in.
+struct WaveLevels: Equatable {
+    private(set) var startedAt: Date
+    private(set) var levels: [Float] = []
+    /// The place of the first of `levels`.
+    private(set) var first = 0
+
+    /// How many places past the next to come a late level goes, as the microphone's buffers come unevenly.
+    static let ahead = 1
+    /// The levels it keeps, newest last.
+    static let count = 240
+
+    init(startedAt: Date = Date()) {
+        self.startedAt = startedAt
+    }
+
+    /// How many places the wave has scrolled by `date`.
+    func scrolled(at date: Date) -> Double {
+        date.timeIntervalSince(startedAt) / DictationWave.interval
+    }
+
+    /// The level at `place`, or nil where none came.
+    func level(at place: Int) -> Float? {
+        let index = place - first
+        return levels.indices.contains(index) ? levels[index] : nil
+    }
+
+    /// Takes the next level, which came at `date`.
+    mutating func append(_ level: Float, at date: Date = Date()) {
+        let next = first + levels.count
+        let soonest = Int(scrolled(at: date).rounded(.up))
+        if levels.isEmpty || next + Self.count < soonest {
+            levels = []
+            first = soonest + Self.ahead
+        } else if next < soonest {
+            levels += Array(repeating: 0, count: soonest + Self.ahead - next)
+        }
+        levels.append(level)
+        guard levels.count > Self.count else { return }
+        let over = levels.count - Self.count
+        levels.removeFirst(over)
+        first += over
+    }
+}
+
 /// The voice as it comes: a round bar for each stretch of it and a dot where it was quiet, entering
-/// at the right and scrolling left, where the end swallows them: bars shrink to dots, and dots to
-/// nothing. Once stopped, it stands still.
+/// at the right and scrolling left at an even pace from the moment it starts, where the end
+/// swallows them: bars shrink to dots, and dots to nothing.
 struct DictationWave: View {
-    let levels: [Float]
-    /// When the newest level came, which the scroll follows between levels.
-    let lastAt: Date
-    let stoppedAt: Date?
+    let levels: WaveLevels
 
     static let pitch = scaled(6)
     static let bar = scaled(3)
     static let dot = scaled(2)
     /// How far the bars stay from the row's top and bottom, more on the Mac, whose row is shorter.
     static let inset: CGFloat = Platform.name == "macos" ? 6 : scaled(4)
-    /// How often a level comes while it records.
+    /// How long a stretch of the voice is, and how long the wave takes to scroll by one place.
     static let interval: TimeInterval = 0.06
     /// The bars shrink to dots over this many places at the left end, and the dots to nothing in the last.
     private static let shrinking: CGFloat = 3
-    static let fadeOut: TimeInterval = 0.25
     /// Quieter than this is a dot.
     static let quiet: Float = 0.02
 
@@ -541,14 +581,15 @@ struct DictationWave: View {
 
     private func draw(in canvas: inout GraphicsContext, size: CGSize, now: Date) {
         let places = Int(size.width / Self.pitch) + 2
-        let shift = CGFloat(min(1, (stoppedAt ?? now).timeIntervalSince(lastAt) / Self.interval))
+        let scrolled = levels.scrolled(at: now)
+        let newest = Int(scrolled.rounded(.down))
         let middle = size.height / 2
         for age in 0..<places {
-            let index = levels.count - 1 - age
-            let level = levels.indices.contains(index) ? levels[index] : 0
-            let x = size.width - (CGFloat(age) + shift + 0.5) * Self.pitch
+            let place = newest - age
+            let x = size.width - (CGFloat(scrolled) - CGFloat(place) + 0.5) * Self.pitch
             let fromLeft = x / Self.pitch
             guard fromLeft > 0 else { break }
+            let level = levels.level(at: place) ?? 0
             let (width, height) = Self.shape(level: level, fromLeft: fromLeft, height: size.height)
             let rect = CGRect(x: x - width / 2, y: middle - height / 2, width: width, height: height)
             let color = level > Self.quiet ? Color.themeForeground : Color.themeMutedStrongestPlusForeground

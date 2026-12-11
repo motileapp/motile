@@ -669,7 +669,7 @@ impl Composer {
                     .child(measured(|row| &mut row.attach, self.row.clone(), None))
                     .child(attach),
             )
-            .when(dictating, |row| row.child(dictation::strip(&self.store, &self.scope, cx).flex_1().min_w_0()))
+            .when(dictating, |row| row.child(dictation::strip(&self.store, cx).flex_1().min_w_0()))
             .when(!dictating, |row| {
                 row.child(self.typing_area("controls-room", cx).flex_1().min_w(px(SPACER)).self_stretch()).child(
                     div()

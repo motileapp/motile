@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.motile.composer.WaveLevels
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import com.google.mlkit.genai.common.DownloadStatus
@@ -136,7 +137,7 @@ class DictationModel {
     var phase by mutableStateOf<Phase?>(null)
         private set
     /** How loud each stretch was, newest last. */
-    var levels by mutableStateOf(emptyList<Float>())
+    var levels by mutableStateOf(WaveLevels())
         private set
     /** When the recording started, in [SystemClock.elapsedRealtime]'s milliseconds. */
     var startedAt by mutableLongStateOf(0L)
@@ -682,7 +683,7 @@ class DictationModel {
         val session = session(target, scope, raw = false) ?: return
         run += 1
         val run = run
-        levels = emptyList()
+        levels = WaveLevels(SystemClock.uptimeMillis())
         heard = ""
         this.session = session
         this.scope = scope
@@ -718,7 +719,7 @@ class DictationModel {
 
     private fun heard(level: Float, run: Int) {
         if (this.run != run || phase != Phase.Recording) return
-        levels = (if (levels.size >= LEVEL_COUNT) levels.drop(1) else levels) + level
+        levels = levels.plus(level, SystemClock.uptimeMillis())
     }
 
     private fun done(text: String, scope: ComposerScope, send: Boolean) {
@@ -865,8 +866,6 @@ class DictationModel {
     }
 
     companion object {
-        /** The levels the wave keeps. */
-        const val LEVEL_COUNT = 240
         /** A recording stops by itself after this long, as Stop does. */
         const val LONGEST = 300_000L
         /** Cancelling starts at least this far above where stopping does, so a short composer still has room to stop. */
