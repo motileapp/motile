@@ -57,6 +57,9 @@ final class TranscriptView: FlippedView, RowOwner {
     /// replies can't be quoted.
     var onQuote: ((String, String) -> Void)?
     var onReply: ((String) -> Void)?
+    /// Starts a side chat that quotes the words of a row's reply, while `startsSideChats` says it can.
+    var onSideChat: ((String, String) -> Void)?
+    var startsSideChats: () -> Bool = { false }
     var onOpenFileLink: ((FileLink) -> Void)?
     var describeThread: ((ThreadLink) -> String?)?
     /// A row asked for was brought into sight.
@@ -239,6 +242,12 @@ final class TranscriptView: FlippedView, RowOwner {
     private var outlined: String?
     /// The words a quote's chip lit in a row, until they fade.
     private var litMarks: (rowID: String, marks: FoundMarks)?
+    #if os(macOS)
+    /// What a selection of a reply can do, over it, and the row whose selection it is.
+    private let selectionBar = SelectionBar()
+    private var selectedRowID: String?
+    private var selectionBarMonitor: Any?
+    #endif
     private var requestedHighlight: Set<String> = []
     private var activity = Activity()
     /// Whether the thread has caught up with its server. What it had before that is simply
@@ -333,6 +342,10 @@ final class TranscriptView: FlippedView, RowOwner {
         topSpinner.frame = topArrow?.frame ?? .zero
         topSpinner.isHidden = true
         topArrow?.superview?.addSubview(topSpinner)
+        #if os(macOS)
+        selectionBar.isHidden = true
+        addSubview(selectionBar)
+        #endif
 
         if Platform.hoverReveals {
             onHover = { [weak self] point in
@@ -350,6 +363,9 @@ final class TranscriptView: FlippedView, RowOwner {
 
     deinit {
         measuringStopped?.withLock { $0 = true }
+        #if os(macOS)
+        if let monitor = selectionBarMonitor { NSEvent.removeMonitor(monitor) }
+        #endif
         glide?.invalidate()
     }
 
@@ -564,6 +580,7 @@ final class TranscriptView: FlippedView, RowOwner {
 
     func reset(rows new: [RowModel], at place: TranscriptPlace? = nil) {
         if keepsRows { showKept() }
+        hideSelectionBar()
         for id in Array(views.keys) { recycle(id) }
         rows = new
         hasPending = false
@@ -992,6 +1009,7 @@ final class TranscriptView: FlippedView, RowOwner {
         let topInSight = topLineage > 0 && lineageTop.frame.maxY > scroller.offsetY + topInset
         lineageEnd.isHidden = endLineage == 0 || topInSight
         if outlined != nil { placeOutline() }
+        placeSelectionBar()
         updateJumpButton()
         updateMetaRow()
         for view in views.values { view.viewportMoved() }
@@ -1191,6 +1209,91 @@ final class TranscriptView: FlippedView, RowOwner {
         return offsets[end + 1] - offsets[start]
     }
 
+    private func hideSelectionBar() {
+        #if os(macOS)
+        selectedRowID = nil
+        selectionBar.isHidden = true
+        if let monitor = selectionBarMonitor { NSEvent.removeMonitor(monitor) }
+        selectionBarMonitor = nil
+        #endif
+    }
+
+    #if os(macOS)
+    private static let selectionBarGap: CGFloat = 6
+    private static let selectionBarMargin: CGFloat = 8
+
+    /// Puts the selection bar in the middle above the selection's first line, or under its last
+    /// one when the top bar leaves no room above, inside the reply's column. It goes while the
+    /// selection is out of sight.
+    private func placeSelectionBar() {
+        guard let id = selectedRowID else { return }
+        guard let view = views[id], let selection = view.selectedWords else { return hideSelectionBar() }
+        let size = selectionBar.frame.size
+        let first = convert(selection.first, from: view)
+        let last = convert(selection.last, from: view)
+        let top = topInset + findCover
+        let bottom = bounds.height - bottomInset
+        guard last.maxY > top, first.minY < bottom else {
+            selectionBar.isHidden = true
+            return
+        }
+        let margin = Self.selectionBarMargin
+        let above = first.minY - Self.selectionBarGap - size.height
+        let below = last.maxY + Self.selectionBarGap
+        let line: CGRect
+        let y: CGFloat
+        if above >= top + margin {
+            (line, y) = (first, above)
+        } else if below + size.height <= bottom - margin {
+            (line, y) = (last, below)
+        } else {
+            (line, y) = (first, top + margin)
+        }
+        let text = convert(view.shownFrame, from: view).insetBy(dx: RowTextView.overhang, dy: 0)
+        let lowest = max(margin, text.minX)
+        let highest = min(bounds.width - margin, text.maxX) - size.width
+        let x = max(lowest, min(line.midX - size.width / 2, highest))
+        selectionBar.frame.origin = CGPoint(x: x.rounded(), y: y.rounded())
+        selectionBar.isHidden = false
+    }
+
+    /// A press anywhere but on the bar, and a key, put the bar away and leave the selection. The
+    /// Escape that does is taken.
+    private func watchAroundSelectionBar() {
+        guard selectionBarMonitor == nil else { return }
+        selectionBarMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown]) { [weak self] event in
+            guard let self, self.selectedRowID != nil else { return event }
+            if event.type == .keyDown {
+                let shown = !self.selectionBar.isHidden
+                self.hideSelectionBar()
+                return shown && event.keyCode == 53 ? nil : event
+            }
+            if !self.isOnSelectionBar(event) { self.hideSelectionBar() }
+            return event
+        }
+    }
+
+    /// An event of no window, as one posted to the app is, says where it is on the screen.
+    private func isOnSelectionBar(_ event: NSEvent) -> Bool {
+        guard let window, !selectionBar.isHidden, event.window == nil || event.window === window else { return false }
+        let inWindow = event.window == nil ? window.convertPoint(fromScreen: event.locationInWindow) : event.locationInWindow
+        return selectionBar.bounds.contains(selectionBar.convert(inWindow, from: nil))
+    }
+
+    private func pressSelectionBar(sideChat: Bool) {
+        guard let id = selectedRowID, let view = views[id], let selection = view.selectedWords else { return hideSelectionBar() }
+        hideSelectionBar()
+        view.clearSelection()
+        if sideChat {
+            onSideChat?(selection.words, id)
+        } else {
+            onQuote?(selection.words, id)
+        }
+    }
+    #else
+    private func placeSelectionBar() {}
+    #endif
+
     /// Puts the outline around the rows of the reply it is of, past the column's sides.
     private func placeOutline() {
         guard let item = outlined, let start = rows.firstIndex(where: { $0.itemID == item }), offsets.count == rows.count + 1 else {
@@ -1290,7 +1393,29 @@ final class TranscriptView: FlippedView, RowOwner {
     // MARK: RowOwner
 
     func rowWillSelect(_ view: RowView) {
+        hideSelectionBar()
         for other in views.values where other !== view { other.clearSelection() }
+    }
+
+    func rowSelected(_ view: RowView) {
+        #if os(macOS)
+        guard quotesReplies, view.selectedWords != nil else { return hideSelectionBar() }
+        selectedRowID = view.rowID
+        var actions = [SelectionBar.Action(symbol: .quote, title: "Quote") { [weak self] in self?.pressSelectionBar(sideChat: false) }]
+        if onSideChat != nil, startsSideChats() {
+            actions.append(SelectionBar.Action(symbol: .messagesSquare, title: "Side Chat") { [weak self] in self?.pressSelectionBar(sideChat: true) })
+        }
+        selectionBar.show(actions)
+        placeSelectionBar()
+        watchAroundSelectionBar()
+        #endif
+    }
+
+    func rowDeselected(_ view: RowView) {
+        #if os(macOS)
+        guard view.rowID == selectedRowID else { return }
+        hideSelectionBar()
+        #endif
     }
 
     func rowToggledExpansion(id: String) {
@@ -1371,6 +1496,8 @@ final class TranscriptView: FlippedView, RowOwner {
     var quotesReplies: Bool { onQuote != nil }
     func quote(_ words: String, rowID: String) { onQuote?(words, rowID) }
     func reply(toTurnEnding rowID: String) { onReply?(rowID) }
+    var quotesInSideChats: Bool { onSideChat != nil && startsSideChats() }
+    func sideChat(quoting words: String, rowID: String) { onSideChat?(words, rowID) }
 
     func openFileLink(_ link: FileLink) { onOpenFileLink?(link) }
 

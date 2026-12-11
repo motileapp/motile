@@ -325,7 +325,7 @@ struct BranchPicker: View {
     @FocusState private var searching: Bool
 
     private static let rowHeight = DropdownList.rowHeight
-    private static let listPadding = DropdownList.padding
+    private static let listPadding = DropdownList.edges
     private static let maxListHeight: CGFloat = Platform.scale > 1 ? 420 : 300
     private static let placeholderCount = 5
 
@@ -351,7 +351,7 @@ struct BranchPicker: View {
     /// the button it opened from.
     private var listHeight: CGFloat {
         let rows = store.listedBranches == nil ? Self.placeholderCount : branches?.count ?? 0
-        return min(Self.maxListHeight, CGFloat(rows) * Self.rowHeight + 2 * Self.listPadding)
+        return min(Self.maxListHeight, CGFloat(rows) * Self.rowHeight + Self.listPadding.top + Self.listPadding.bottom)
     }
 
     private var listProblem: String? {

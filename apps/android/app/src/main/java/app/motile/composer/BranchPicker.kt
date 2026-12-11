@@ -141,7 +141,7 @@ fun BranchPicker(project: Project, base: String? = null) {
         Column(Modifier.fillMaxSize().background(palette.background)) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when {
-                    listed == null -> Column(Modifier.padding(DropdownList.padding)) {
+                    listed == null -> Column(Modifier.padding(DropdownList.edges)) {
                         repeat(BranchPicker.placeholderCount) { BranchPlaceholder(it) }
                     }
                     listed.isFailure -> Text(
@@ -195,7 +195,10 @@ private fun BranchList(choices: List<BranchChoice>, items: List<NavItem>, base: 
     LazyColumn(
         Modifier.fillMaxSize(),
         state = list,
-        contentPadding = PaddingValues(start = DropdownList.padding, end = DropdownList.padding, top = DropdownList.padding, bottom = DropdownList.padding + 24.dp),
+        contentPadding = PaddingValues(
+            start = DropdownList.padding, end = DropdownList.padding,
+            top = DropdownList.edges.calculateTopPadding(), bottom = DropdownList.edges.calculateBottomPadding() + 24.dp,
+        ),
     ) {
         itemsIndexed(choices, key = { _, choice -> choice.id }) { index, choice ->
             DropdownRow(

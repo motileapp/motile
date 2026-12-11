@@ -33,8 +33,8 @@ use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
 use crate::ui::parts::{hidden_edges, with_edge_fades};
 use crate::ui::rich_text::RichText;
 use crate::ui::{
-    ActionButton, ChoiceDropdown, DropdownChoice, FadingScroll, Variant, edges, icons, logos, sharing, tabular_numbers,
-    tabular_text_width, text_width,
+    ActionButton, ChoiceDropdown, DropdownChoice, FadingScroll, Variant, edges, even, icons, logos, sharing,
+    tabular_numbers, tabular_text_width, text_width,
 };
 
 pub const STRIP_RADIUS: f32 = Radius::LG;
@@ -1270,15 +1270,22 @@ impl BranchPicker {
         self.problem.clone()
     }
 
+    /// The sides of the list on the card's line: all but its top, which the search is over, and
+    /// its bottom while a note is under it.
+    fn list_sides(&self, cx: &App) -> Edges<bool> {
+        list::on_line(false, true, self.note(cx).is_none(), true)
+    }
+
     /// The height of all the branches, also while fewer match: a popover that shrinks leaves the
     /// button it opened from.
-    fn list_height(&self, cx: &App) -> f32 {
+    fn list_height(&self, sides: Edges<bool>, cx: &App) -> f32 {
         let rows = match &self.store.read(cx).listed_branches {
             None => PLACEHOLDERS,
             Some(Ok(branches)) => branches.len(),
             Some(Err(_)) => 0,
         };
-        MAX_LIST_HEIGHT.min(rows as f32 * list::ROW_HEIGHT + 2. * list::PADDING)
+        let line = if sides.bottom { list::LINE } else { 0. };
+        MAX_LIST_HEIGHT.min(rows as f32 * list::ROW_HEIGHT + list::EDGES.top + list::EDGES.bottom - line)
     }
 
     fn choices(&self, cx: &App) -> Vec<Choice> {
@@ -1458,38 +1465,38 @@ impl Render for BranchPicker {
         let base = self.base(cx);
         let working = self.working(cx);
         let listed = self.store.read(cx).listed_branches.clone();
-        let list_height = self.list_height(cx);
+        let sides = self.list_sides(cx);
+        let list_height = self.list_height(sides, cx);
+        let words = list::padded(div(), even(16.), sides);
         let note = self.note(cx);
         let list: AnyElement = match &listed {
-            None => div()
+            None => list::padded(div(), list::EDGES, sides)
                 .h(px(list_height))
-                .p(px(list::PADDING))
                 .children((0..PLACEHOLDERS).map(|index| placeholder(index, cx)))
                 .into_any_element(),
-            Some(Err(error)) => div()
-                .p(px(16.))
-                .text_size(TextSize::Xs)
-                .text_color(c.destructive)
-                .child(error.clone())
-                .into_any_element(),
-            Some(Ok(_)) if choices.is_empty() => div()
-                .p(px(16.))
+            Some(Err(error)) => {
+                words.text_size(TextSize::Xs).text_color(c.destructive).child(error.clone()).into_any_element()
+            }
+            Some(Ok(_)) if choices.is_empty() => words
                 .text_size(TextSize::Xs)
                 .text_color(c.muted_foreground)
                 .child("No branch matches.")
                 .into_any_element(),
             Some(Ok(_)) => {
                 let choices = Rc::new(choices);
-                let rows = uniform_list(
-                    "branches",
-                    choices.len(),
-                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                        range.map(|index| this.row(index, &choices[index], base.as_ref(), working, cx)).collect()
-                    }),
+                let rows = list::padded(
+                    uniform_list(
+                        "branches",
+                        choices.len(),
+                        cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                            range.map(|index| this.row(index, &choices[index], base.as_ref(), working, cx)).collect()
+                        }),
+                    ),
+                    list::EDGES,
+                    sides,
                 )
                 .track_scroll(&self.scroll)
-                .size_full()
-                .p(px(list::PADDING));
+                .size_full();
                 let hidden = hidden_edges(&self.scroll.0.borrow().base_handle);
                 let list = div().relative().h(px(list_height)).child(rows).child(
                     div()
@@ -1508,14 +1515,12 @@ impl Render for BranchPicker {
             .flex()
             .flex_col()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key(event, cx)))
-            .child(list::search("branch-search", &self.query, cx))
+            .child(list::search("branch-search", &self.query, list::on_line(true, true, false, true), cx))
             .child(crate::ui::divider_on(Surface::Popover, cx))
             .child(list)
             .when_some(note, |picker, note| {
                 picker.child(crate::ui::divider_on(Surface::Popover, cx)).child(
-                    div()
-                        .px(px(16.))
-                        .py(px(8.))
+                    list::padded(div(), edges(8., 16., 8., 16.), list::on_line(false, true, true, true))
                         .text_size(TextSize::Xs)
                         .line_height(px(16.))
                         .text_color(if working { c.muted_foreground } else { c.destructive })

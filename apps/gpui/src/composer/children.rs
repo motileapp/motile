@@ -65,7 +65,7 @@ pub fn side_chat_strip(store: &Entity<Store>, side_chat: &ThreadInfo, cx: &App) 
     let c = colors(cx);
     let (color, symbol, said) = match side_chat.asking() {
         Some(ask) => (c.warning, ask_label(ask).1, format!("Side chat {}", ask_phrase(ask))),
-        None => (c.process, "message-square-text", "Side chat is working".to_string()),
+        None => (c.process, "messages-square", "Side chat is working".to_string()),
     };
     let title = side_chat.title.clone();
     let (store, thread_id) = (store.clone(), side_chat.id.clone());

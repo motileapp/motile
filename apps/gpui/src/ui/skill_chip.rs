@@ -28,7 +28,7 @@ impl Kind {
     pub fn symbol(self) -> &'static str {
         match self {
             Self::Skill => SYMBOL,
-            Self::Command => "message-square-text",
+            Self::Command => "messages-square",
             Self::Thread => "message-square",
             Self::Quote => "quote",
             Self::Reply => "reply",

@@ -95,7 +95,7 @@ function ThreadCard({
   return (
     <div
       className={cn(
-        "max-w-[320px] shrink-0 rounded-md border border-border-popover bg-popover p-3 shadow-md",
+        "max-w-[320px] shrink-0 rounded-lg border border-border-popover bg-popover p-3 shadow-md",
         className
       )}
     >

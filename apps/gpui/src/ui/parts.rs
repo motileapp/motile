@@ -753,9 +753,10 @@ pub fn progress_bar(fraction: f64, surface: Surface, cx: &App) -> Div {
 }
 
 /// The look of what drops from a button or lies over the window: the popover's colour, a line
-/// around it and a faint shadow under it. What is inside lies on `Surface::Popover`.
+/// around it and a faint shadow under it. What is inside lies on `Surface::Popover`. Its corners are
+/// concentric with the lights of a dropdown's rows, `list::PADDING` in from them.
 pub fn dropdown_card(element: Div, cx: &App) -> Div {
-    popover_card(element, Radius::MD, cx)
+    popover_card(element, list::RADIUS, cx)
 }
 
 /// `dropdown_card` with corners of `radius`, as a chart's tooltip has.
@@ -1008,13 +1009,12 @@ impl RenderOnce for CheckMenu {
                         })
                     })
             });
-            let card = dropdown_card(div(), cx)
+            let card = list::padded(dropdown_card(div(), cx), list::EDGES, list::CARD)
                 .id("check-menu")
                 .min_w(px(160.))
                 .max_h(crate::ui::dropdown::room(bounds, window))
                 .overflow_y_scroll()
                 .track_scroll(&scroll)
-                .p(px(list::PADDING))
                 .opacity(shown)
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

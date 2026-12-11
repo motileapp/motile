@@ -130,6 +130,7 @@ extension Symbol {
         case "box": self = .box
         case "message-square": self = .messageSquare
         case "message-square-text": self = .messageSquareText
+        case "messages-square": self = .messagesSquare
         case "link": self = .link
         case "link-2": self = .link2
         case "unlink": self = .unlink

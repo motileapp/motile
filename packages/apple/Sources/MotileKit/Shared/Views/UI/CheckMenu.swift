@@ -100,7 +100,7 @@ private struct CheckList: View {
                     .id(check.id)
             }
         }
-        .padding(DropdownList.padding)
+        .padding(DropdownList.edges)
     }
 
     private func row(_ check: Check) -> some View {
@@ -200,9 +200,10 @@ extension View {
     }
 
     /// The look of what drops from a button or lies over the window: the popover's colour, a line
-    /// around it and a faint shadow under it.
-    func dropdownCard() -> some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+    /// around it and a faint shadow under it. Its corners are concentric with the lights of a
+    /// dropdown's rows, `DropdownList.padding` in from them.
+    func dropdownCard(radius: CGFloat = DropdownList.radius) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         return clipShape(shape)
             .background {
                 shape

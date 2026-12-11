@@ -152,7 +152,7 @@ private fun SideChatRow(thread: ThreadInfo, draft: String) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Symbol.MessageSquareText, iconSize(text = TextSize.Md), color = palette.mutedForeground)
+            Icon(Symbol.MessagesSquare, iconSize(text = TextSize.Md), color = palette.mutedForeground)
             Text(store.sideChats.title(thread.id), Modifier.weight(1f), size = TextSize.Sm, color = palette.foreground, maxLines = 1)
             val (word, color) = when {
                 thread.needsApproval -> "Waiting" to palette.warning

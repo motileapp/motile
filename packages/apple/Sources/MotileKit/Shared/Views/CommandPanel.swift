@@ -684,7 +684,7 @@ struct CommandPanel: View {
         guard let thread = store.selectedThread, !store.onRemovedServer(thread), !thread.deleting else { return [] }
         var items = findItem.map { [$0] } ?? []
         if store.startsSideChats {
-            items.append(PanelItem(id: "side-chat", title: "New side chat", detail: thread.title, icon: .symbol(.messageSquareText)) {
+            items.append(PanelItem(id: "side-chat", title: "New side chat", detail: thread.title, icon: .symbol(.messagesSquare)) {
                 store.startSideChat()
             })
         }

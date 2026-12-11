@@ -439,7 +439,7 @@ private fun launcherEntries(store: AppStore, target: PanelTarget): List<Launcher
             is PanelTab.SideChat -> {
                 val thread = store.selectedThread?.takeIf(store::canHaveSideChats) ?: return@mapNotNull null
                 val working = store.sideChatsOf(thread.id).count { it.busy }
-                LauncherEntry(tab, Symbol.MessageSquareText, "Side Chat", null, count = working) { store.sideChats.start() }
+                LauncherEntry(tab, Symbol.MessagesSquare, "Side Chat", null, count = working) { store.sideChats.start() }
             }
             is PanelTab.Terminal -> if (!store.showsTerminals) null else {
                 LauncherEntry(tab, Symbol.SquareTerminal, "Terminal", store.terminalUnavailable) { store.terminals.start() }

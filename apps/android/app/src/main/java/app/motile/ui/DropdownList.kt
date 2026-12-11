@@ -17,7 +17,6 @@ import app.motile.theme.ControlSize
 import app.motile.theme.IconSize
 import app.motile.theme.LocalForeground
 import app.motile.theme.LocalPalette
-import app.motile.theme.Radius
 import app.motile.theme.TextSize
 
 /**
@@ -35,8 +34,14 @@ object DropdownList {
     val textSize = TextSize.Sm
     val symbol = IconSize.Md
     val check = IconSize.Sm
+    private val lightInset = 1.dp
     /** The room between two rows' lights: only drawn, so that the rows' presses meet. */
-    val light = PaddingValues(top = 1.dp, bottom = 1.dp)
+    val light = PaddingValues(vertical = lightInset)
+    /** Around a list of rows, so that the first and last rows' lights stand [padding] from the card's edges. */
+    val edges = PaddingValues(horizontal = padding, vertical = padding - lightInset)
+    val lightRadius = ControlSize.Regular.radius
+    /** The card's corners, concentric with its rows' lights. */
+    val radius = lightRadius + padding
 }
 
 /**
@@ -51,7 +56,7 @@ fun DropdownRow(
     hovered: Boolean? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
-    HighlightButton(onClick, modifier.fillMaxWidth(), radius = Radius.sm, lit = lit, inset = DropdownList.light, hovered = hovered) {
+    HighlightButton(onClick, modifier.fillMaxWidth(), radius = DropdownList.lightRadius, lit = lit, inset = DropdownList.light, hovered = hovered) {
         CompositionLocalProvider(LocalForeground provides LocalPalette.current.foreground) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = DropdownList.rowHeight).padding(horizontal = DropdownList.rowPadding),

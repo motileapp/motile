@@ -19,6 +19,11 @@ enum DropdownList {
     static let check = IconSize.sm
     /// The room between two rows' lights: only drawn, so that the rows' presses meet.
     static let light = EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 0)
+    /// Around a list of rows, so that the first and last rows' lights stand `padding` from the card's edges.
+    static let edges = EdgeInsets(top: padding - light.top, leading: padding, bottom: padding - light.bottom, trailing: padding)
+    static let lightRadius = ControlSize.regular.radius
+    /// The card's corners, concentric with its rows' lights.
+    static let radius = lightRadius + padding
     /// The search over the list stands where a row would, its symbol over the rows' symbols.
     static let searchHeight = rowHeight + 2 * padding
     static let searchPadding = padding + rowPadding
@@ -51,7 +56,7 @@ extension View {
 extension ButtonStyle where Self == HighlightButtonStyle {
     /// The light of a dropdown's row, where its navigator is: under the pointer or the arrow keys.
     static func dropdownLight(lit: Bool) -> HighlightButtonStyle {
-        .highlight(radius: Radius.sm, lit: lit, inset: DropdownList.light, hovered: false)
+        .highlight(radius: DropdownList.lightRadius, lit: lit, inset: DropdownList.light, hovered: false)
     }
 }
 

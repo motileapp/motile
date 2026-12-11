@@ -54,6 +54,12 @@ protocol RowOwner: AnyObject {
     func quote(_ words: String, rowID: String)
     /// Answers the reply of the turn the row ends in the draft.
     func reply(toTurnEnding rowID: String)
+    /// Whether a side chat can start that quotes words of the replies, and starts it.
+    var quotesInSideChats: Bool { get }
+    func sideChat(quoting words: String, rowID: String)
+    /// The pointer let go of a selection in the row's text, or the row's selection went.
+    func rowSelected(_ view: RowView)
+    func rowDeselected(_ view: RowView)
     /// Opens the file a chip in a reply points at.
     func openFileLink(_ link: FileLink)
     /// What a thread's chip says of it on hover.
@@ -72,6 +78,14 @@ protocol RowOwner: AnyObject {
 
 /// The base of every row. A row is as wide as the transcript's column; `layout(width:)` places
 /// its parts for that width and says how tall it is.
+/// Words selected in a row's text, with where the selection's first and last lines are in the row,
+/// each only as far as the selection goes on it.
+struct TextSelection {
+    let words: String
+    let first: CGRect
+    let last: CGRect
+}
+
 class RowView: FlippedView {
     weak var owner: RowOwner?
     private(set) var rowID = ""
@@ -104,6 +118,9 @@ class RowView: FlippedView {
     func viewportMoved() {}
 
     func clearSelection() {}
+
+    /// The words selected in the row's text, and where its first and its last line are in the row.
+    var selectedWords: TextSelection? { nil }
 
     /// Where what the row shows is, without the room that keeps it from the rows around it.
     var shownFrame: CGRect { bounds }
@@ -644,6 +661,16 @@ final class ProseRowView: RowView {
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
         text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
         text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
+        #if os(macOS)
+        text.onSelected = { [weak self] in
+            guard let self else { return }
+            self.owner?.rowSelected(self)
+        }
+        text.onDeselected = { [weak self] in
+            guard let self else { return }
+            self.owner?.rowDeselected(self)
+        }
+        #endif
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -657,8 +684,21 @@ final class ProseRowView: RowView {
             guard let self else { return }
             self.owner?.quote(words, rowID: self.rowID)
         } : nil
+        text.onSideChat = owner?.quotesInSideChats == true ? { [weak self] words in
+            guard let self else { return }
+            self.owner?.sideChat(quoting: words, rowID: self.rowID)
+        } : nil
         above = row.above
     }
+
+    #if os(macOS)
+    override var selectedWords: TextSelection? {
+        let range = text.selectedRange()
+        let lines = text.lineRects(of: range).map { convert($0, from: text) }
+        guard let first = lines.first, let last = lines.last else { return nil }
+        return TextSelection(words: TextSystem.withLineBreaks((text.string as NSString).substring(with: range)), first: first, last: last)
+    }
+    #endif
 
     override func mark(_ marks: FoundMarks?) { found.mark(marks, in: text) }
 
@@ -1838,7 +1878,7 @@ final class ContextFromView: FlippedView {
 
     private let leading = SurfaceView()
     private let trailing = SurfaceView()
-    private let symbol = SymbolView(.messageSquareText, size: size.symbol, tint: Theme.mutedForeground)
+    private let symbol = SymbolView(.messagesSquare, size: size.symbol, tint: Theme.mutedForeground)
     private let words = TextLabel(font: .ui(size.textSize), color: Theme.mutedForeground)
 
     var title = "" {

@@ -77,7 +77,7 @@ object SkillChip {
 
     fun symbol(kind: ChipKind): Symbol = when (kind) {
         ChipKind.Skill -> symbol
-        ChipKind.Command -> Symbol.MessageSquareText
+        ChipKind.Command -> Symbol.MessagesSquare
         ChipKind.Thread -> Symbol.MessageSquare
         ChipKind.Quote -> Symbol.Quote
         ChipKind.Reply -> Symbol.Reply

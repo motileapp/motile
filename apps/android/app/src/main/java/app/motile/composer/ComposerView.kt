@@ -331,7 +331,7 @@ private fun SideChatStrip(sideChat: ThreadInfo) {
     val tint = if (waits) palette.warning else palette.process
     val title = store.sideChats.title(sideChat.id)
     Row(Modifier.fillMaxWidth().composerStrip(ComposerStrip.Edge.Top), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Symbol.MessageSquareText, iconSize(text = TextSize.Xs), Modifier.padding(start = 14.dp, end = 7.dp), color = tint)
+        Icon(Symbol.MessagesSquare, iconSize(text = TextSize.Xs), Modifier.padding(start = 14.dp, end = 7.dp), color = tint)
         Text(
             if (waits) "Side chat needs you: $title" else "Side chat working: $title", Modifier.weight(1f).padding(end = 8.dp),
             size = TextSize.Xs, weight = FontWeight.Medium, color = tint, maxLines = 1,
@@ -400,7 +400,7 @@ fun ComposerSendButtons() {
                         if (running) sendsOtherWay(store, scope)
                         val thread = store.selectedThread
                         if (scope == ComposerScope.Main && thread != null && store.canHaveSideChats(thread)) {
-                            item("Send as side chat", Symbol.MessageSquareText) { store.sendAsSideChat() }
+                            item("Send as side chat", Symbol.MessagesSquare) { store.sendAsSideChat() }
                         }
                     },
                 ) { if (dictating == null) store.send(scope) else store.dictation.stop(send = true) }

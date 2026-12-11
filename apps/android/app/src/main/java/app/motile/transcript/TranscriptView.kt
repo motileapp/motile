@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import app.motile.core.LitReply
 import app.motile.core.quote
 import app.motile.core.reply
+import app.motile.core.sideChat
 import app.motile.theme.Radius
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
@@ -219,6 +220,14 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** Quotes `words` of the reply the row shows in the thread's draft. Only the open thread's replies are quoted and answered, not a side chat's or an agent's. */
     fun quote(words: String, rowID: String) {
         if (ofThread) store.quote(words, rowID)
+    }
+
+    /** Whether a selection of the open thread's replies can start a side chat. */
+    val startsSideChats: Boolean get() = ofThread && store.selectedThread?.let(store::canHaveSideChats) == true
+
+    /** Opens a new side chat of the open thread that quotes `words` of the reply the row shows. */
+    fun sideChat(words: String, rowID: String) {
+        if (ofThread) store.sideChat(quoting = words, rowID = rowID)
     }
 
     /** Answers the reply of the turn the row ends in the thread's draft. */
@@ -913,7 +922,7 @@ private fun ContextFromLine(title: String) {
             Modifier.padding(horizontal = size.padding).weight(1f, fill = false),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Symbol.MessageSquareText, size.symbol, Modifier.padding(end = size.gap), color = palette.mutedForeground)
+            Icon(Symbol.MessagesSquare, size.symbol, Modifier.padding(end = size.gap), color = palette.mutedForeground)
             Text(words, size = size.textSize, maxLines = 1)
         }
         Box(Modifier.weight(1f).widthIn(min = 24.dp).height(1.dp).background(palette.border))

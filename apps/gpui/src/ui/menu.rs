@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{self, IconSize, Opacity, Radius, Surface, TextSize, colors};
+use crate::theme::{self, IconSize, Opacity, Surface, TextSize, colors};
+use crate::ui::dropdown_list as list;
 use crate::ui::icons;
 use crate::ui::navigator::{NavItem, NavKey, NavMode, NavOutcome, Navigator};
 
@@ -312,7 +313,7 @@ impl Menu {
         window.refresh();
     }
 
-    /// How tall the menu is drawn: its rows, its padding and its border.
+    /// How tall the menu is drawn: its rows and the room around them, its line in that room.
     fn height(&self) -> f32 {
         let rows: f32 = self
             .entries
@@ -323,7 +324,7 @@ impl Menu {
                 _ => ROW_HEIGHT,
             })
             .sum();
-        rows + 2. * PADDING + 2.
+        rows + 2. * PADDING
     }
 
     /// Its rows as the keys see them, one for each entry.
@@ -566,7 +567,8 @@ pub const PRIORITY: usize = 100;
 const ROW_HEIGHT: f32 = 28.;
 const DETAILED_ROW_HEIGHT: f32 = 44.;
 const SEPARATOR_HEIGHT: f32 = 9.;
-const PADDING: f32 = 4.;
+/// Its rows' lights stand as far from the card's edges as a dropdown list's, concentric with its corners.
+const PADDING: f32 = list::PADDING;
 /// How far a menu keeps from the window's edges.
 const WINDOW_MARGIN: f32 = 8.;
 
@@ -625,7 +627,7 @@ pub fn layer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let card = card(&sub, Level::Sub, sub_highlighted, None, &scrolls.1, cx).child(sub_card.track());
         Some(
             anchored()
-                .position(point(row.right() + px(PADDING + 2.), row.origin.y - px(PADDING + 1.)))
+                .position(point(row.right() + px(PADDING + 1.), row.origin.y - px(PADDING)))
                 .snap_to_window_with_margin(px(WINDOW_MARGIN))
                 .child(card),
         )
@@ -809,7 +811,7 @@ fn card(
             .flex_shrink_0()
             .h(px(ROW_HEIGHT))
             .px(px(8.))
-            .rounded(px(Radius::SM))
+            .rounded(px(list::LIGHT_RADIUS))
             .flex()
             .items_center()
             .gap(px(7.))
@@ -822,7 +824,7 @@ fn card(
             .flex_shrink_0()
             .h(px(1.))
             .my(px(4.))
-            .mx(px(-PADDING))
+            .mx(px(list::LINE - PADDING))
             .bg(Surface::Popover.border(c))
             .into_any_element(),
         Entry::Note(label) => div()
@@ -893,7 +895,7 @@ fn card(
         .max_w(px(MENU_WIDTH.1))
         .overflow_y_scroll()
         .track_scroll(scroll)
-        .p(px(PADDING))
+        .p(px(PADDING - list::LINE))
         .flex()
         .flex_col()
         // A press inside the menu is its rows', not one beside it that closes it.

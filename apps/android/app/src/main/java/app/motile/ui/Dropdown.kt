@@ -40,7 +40,6 @@ import androidx.compose.ui.window.PopupProperties
 import app.motile.theme.LocalPalette
 import app.motile.theme.LocalRow
 import app.motile.theme.LocalSurface
-import app.motile.theme.Radius
 import app.motile.theme.ShadowSize
 import app.motile.theme.Surface
 import app.motile.theme.shadow
@@ -52,10 +51,11 @@ private val gap = 6.dp
 
 /**
  * The look of what drops from a button or lies over the window: the popover's colour, a line
- * around it and a faint shadow under it. What is inside lies on the popover.
+ * around it and a faint shadow under it. What is inside lies on the popover. Its corners are
+ * concentric with the lights of a dropdown's rows, [DropdownList.padding] in from them.
  */
 @Composable
-fun DropdownCard(modifier: Modifier = Modifier, radius: Dp = Radius.md, content: @Composable ColumnScope.() -> Unit) {
+fun DropdownCard(modifier: Modifier = Modifier, radius: Dp = DropdownList.radius, content: @Composable ColumnScope.() -> Unit) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(radius)
     Column(

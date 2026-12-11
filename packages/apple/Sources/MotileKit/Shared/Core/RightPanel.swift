@@ -178,7 +178,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .actions, .actionRun: .circlePlay
         case .linear, .linearIssue: .linear
         case .ricrac, .ricracIssue: .ricrac
-        case .sideChat: .messageSquareText
+        case .sideChat: .messagesSquare
         case .terminal: .squareTerminal
         case .blank: .plus
         case .file(let path): FileSymbol.symbol(for: path)

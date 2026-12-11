@@ -16,6 +16,7 @@ pub mod parts;
 pub mod pick;
 pub mod reorder;
 pub mod rich_text;
+pub mod selection_bar;
 pub mod skill_chip;
 pub mod slider;
 pub mod swatch;

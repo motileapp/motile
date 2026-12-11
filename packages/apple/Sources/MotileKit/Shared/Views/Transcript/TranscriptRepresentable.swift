@@ -60,6 +60,8 @@ struct TranscriptRepresentable {
         if !ofAgent && sideChat == nil {
             view.onQuote = { words, rowID in store.quote(words, ofRow: rowID) }
             view.onReply = { rowID in store.reply(toTurnEnding: rowID) }
+            view.onSideChat = { words, rowID in store.sideChat(quoting: words, ofRow: rowID) }
+            view.startsSideChats = { store.startsSideChats }
         }
         view.onOpenFileLink = { link in store.openFile(link) }
         view.describeThread = { link in store.summary(of: link) }

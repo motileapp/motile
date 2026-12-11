@@ -46,7 +46,6 @@ import app.motile.theme.ControlSize
 import app.motile.theme.LocalForeground
 import app.motile.theme.LocalPalette
 import app.motile.theme.Opacity
-import app.motile.theme.Radius
 import app.motile.theme.TextSize
 import app.motile.theme.opacity
 import app.motile.theme.IconSize
@@ -249,8 +248,8 @@ val menuIconSize = iconSize(text = menuText)
 private fun MenuPage(title: String?, rows: List<MenuEntry>, keys: MenuKeys, items: List<NavItem>, back: () -> Unit, pick: (Int) -> Unit) {
     val checks = rows.any { it is MenuEntry.Item && it.checked != null }
     val palette = LocalPalette.current
-    DropdownCard(Modifier.width(IntrinsicSize.Max).widthIn(min = 200.dp, max = 320.dp), radius = Radius.lg) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(menuPadding)) {
+    DropdownCard(Modifier.width(IntrinsicSize.Max).widthIn(min = 200.dp, max = 320.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(DropdownList.padding)) {
             if (title != null) {
                 MenuRow(onClick = back) {
                     Icon(Symbol.ChevronLeft, menuIconSize, color = palette.mutedForeground)
@@ -338,7 +337,7 @@ private fun MenuRow(
     content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
     HighlightButton(
-        onClick, modifier.fillMaxWidth().opacity(Opacity.Disabled, on = disabled), enabled = !disabled, radius = Radius.sm,
+        onClick, modifier.fillMaxWidth().opacity(Opacity.Disabled, on = disabled), enabled = !disabled, radius = DropdownList.lightRadius,
         lit = lit == true, hovered = if (lit == null) null else false,
     ) {
         CompositionLocalProvider(LocalForeground provides color) {

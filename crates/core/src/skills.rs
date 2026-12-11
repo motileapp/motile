@@ -55,7 +55,7 @@ const THREAD_SYMBOL: &str = "message-square";
 /// Motile's own commands, which start a side chat of the thread.
 const SIDE_CHAT_COMMANDS: [(&str, &str); 2] =
     [("side", "Ask a side question in a side chat"), ("btw", "Ask a side question in a side chat, as /side does")];
-const SIDE_CHAT_SYMBOL: &str = "message-square-text";
+const SIDE_CHAT_SYMBOL: &str = "messages-square";
 
 /// The question of a message that starts a side chat, `/side <question>` or `/btw <question>`,
 /// `$` in place of `/` too, which may be empty.
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(names("ask /si", true), ["ship-it"], "only a message that starts with it");
         assert_eq!(names("$si", true), ["side", "ship-it"], "under a dollar too");
         let side = &menu("/", &skills(), true).unwrap().rows[0];
-        assert_eq!((side.source, side.source_symbol, side.symbol), ("Motile", "motile", "message-square-text"));
+        assert_eq!((side.source, side.source_symbol, side.symbol), ("Motile", "motile", "messages-square"));
     }
 
     #[test]

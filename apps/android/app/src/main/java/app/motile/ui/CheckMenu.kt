@@ -91,7 +91,7 @@ private fun CheckList(open: Boolean, onDismiss: () -> Unit, checks: List<Check>,
 
     Dropdown(true, onDismiss = onDismiss, onKey = ::onKey) {
         DropdownCard(Modifier.width(IntrinsicSize.Max).widthIn(min = 160.dp)) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(DropdownList.padding)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(DropdownList.edges)) {
                 checks.forEachIndexed { index, check ->
                     CheckRow(check, Modifier.navRow(keys, index, items), keys.navigator.isHighlighted(index)) {
                         keys.navigator.hover(index, items)

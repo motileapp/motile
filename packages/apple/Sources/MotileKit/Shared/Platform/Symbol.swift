@@ -147,6 +147,7 @@ enum Symbol: String {
     case messageSquare = "\u{e117}"
     case messageSquareDashed = "\u{e40b}"
     case messageSquareText = "\u{e575}"
+    case messagesSquare = "\u{e40d}"
     /// The Mac mini and the Mac Studio, which Lucide doesn't have, stroked as its icons are.
     case macMini = "macMini"
     case macStudio = "macStudio"

@@ -609,8 +609,12 @@ final class RowTextView: PointerTextView {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
-    /// Quotes the words selected, which the menu of a selection offers.
+    /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
+    var onSideChat: ((String) -> Void)?
+    /// The pointer let go of a selection here, and the selection went.
+    var onSelected: (() -> Void)?
+    var onDeselected: (() -> Void)?
     /// In a program, its text is selected with the rest of the program's: its clicks go on to the program's row.
     var inProgram = false
     private var shownSelection: NSRange?
@@ -671,6 +675,19 @@ final class RowTextView: PointerTextView {
         system.rect(of: range)?.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
     }
 
+    /// Where each line of that part of the text is, in the view: the first and the last only as far
+    /// as the text goes on them.
+    func lineRects(of range: NSRange) -> [CGRect] {
+        guard let layoutManager, let textContainer, range.length > 0 else { return [] }
+        let glyphs = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+        let origin = textContainerOrigin
+        var rects: [CGRect] = []
+        layoutManager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: textContainer) { rect, _ in
+            rects.append(rect.offsetBy(dx: origin.x, dy: origin.y))
+        }
+        return rects
+    }
+
     /// The first character of the first line that starts at or below `y` in the view.
     func firstCharacter(below y: CGFloat) -> Int {
         system.firstCharacter(below: y - textContainerOrigin.y)
@@ -694,7 +711,16 @@ final class RowTextView: PointerTextView {
             return
         }
         onSelect?()
+        // The text view follows the pointer inside `mouseDown` until it is let go.
         super.mouseDown(with: event)
+        guard selectedRange().length > 0 else { return }
+        onSelected?()
+    }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        guard selectedRange().length == 0 else { return }
+        onDeselected?()
     }
 
     /// Tells it where the pointer goes over it, for its threads' and files' chips to light up and
@@ -745,21 +771,27 @@ final class RowTextView: PointerTextView {
         }
     }
 
-    /// A selection's menu starts with Quote where the reply can be quoted.
+    /// A selection's menu starts with Quote where the reply can be quoted, and Side Chat where a
+    /// side chat can start.
     override func menu(for event: NSEvent) -> NSMenu? {
         guard !inProgram else { return nil }
         let menu = super.menu(for: event)
         let selected = selectedRange()
         guard let menu, let onQuote, selected.length > 0 else { return menu }
         let words = TextSystem.withLineBreaks((string as NSString).substring(with: selected))
-        let quote = ActionMenuItem(title: "Quote") { [weak self] in
-            onQuote(words)
+        var items = [quoteItem("Quote", symbol: .quote) { onQuote(words) }]
+        if let onSideChat { items.append(quoteItem("Side Chat", symbol: .messagesSquare) { onSideChat(words) }) }
+        for (index, item) in (items + [.separator()]).enumerated() { menu.insertItem(item, at: index) }
+        return menu
+    }
+
+    private func quoteItem(_ title: String, symbol: Symbol, action: @escaping () -> Void) -> NSMenuItem {
+        let item = ActionMenuItem(title: title) { [weak self] in
+            action()
             self?.clearSelection()
         }
-        quote.image = .symbol(.quote, size: .md)
-        menu.insertItem(quote, at: 0)
-        menu.insertItem(.separator(), at: 1)
-        return menu
+        item.image = .symbol(symbol, size: .md)
+        return item
     }
 
     override func scrollWheel(with event: NSEvent) {

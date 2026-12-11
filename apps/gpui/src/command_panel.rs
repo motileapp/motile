@@ -874,7 +874,7 @@ impl CommandPanel {
                 "new-side-chat",
                 "New side chat",
                 thread.title.clone(),
-                ItemIcon::Symbol("message-square-text"),
+                ItemIcon::Symbol("messages-square"),
                 |this, _, cx| {
                     this.store.update(cx, |store, cx| {
                         store.start_side_chat(cx);
