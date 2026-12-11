@@ -23,7 +23,7 @@ pub struct Account {
 
 impl DataDir {
     /// The server's folder. The one from before `~/.motile` is used where it is until the server
-    /// runs and moves it.
+    /// runs and moves it, or for good when it is a link to a folder kept elsewhere.
     pub fn new(explicit: Option<PathBuf>) -> anyhow::Result<Self> {
         Self::open(explicit, false)
     }
@@ -39,13 +39,14 @@ impl DataDir {
             Some(path) if !relocate::is_former(&path) => path,
             _ => {
                 let target = relocate::default_folder().context("HOME isn't set; pass --data-dir.")?;
-                match relocate::waiting(&target) {
-                    Some(former) if !moves => former,
-                    Some(former) => {
+                match (relocate::linked_elsewhere(&target), relocate::waiting(&target)) {
+                    (Some(linked), _) => linked,
+                    (None, Some(former)) if !moves => former,
+                    (None, Some(former)) => {
                         relocate::move_folders(&former, &target)?;
                         target
                     }
-                    None => target,
+                    (None, None) => target,
                 }
             }
         };
