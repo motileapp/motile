@@ -953,10 +953,9 @@ impl Render for TranscriptView {
         let bottom = self.bottom_inset;
         let top = self.top_padding() + self.find_cover;
         let padding = self.side_padding();
-        let shown_area: Rc<dyn Fn() -> Bounds<Pixels>> = {
-            let (list_state, cover) = (list_state.clone(), px(self.find_cover));
-            Rc::new(move || {
-                let viewport = list_state.viewport_bounds();
+        let shown_area: Rc<dyn Fn(Bounds<Pixels>) -> Bounds<Pixels>> = {
+            let cover = px(self.find_cover);
+            Rc::new(move |viewport| {
                 let bottom = (viewport.bottom() - px(bottom)).max(viewport.top() + cover);
                 Bounds::from_corners(point(viewport.left(), viewport.top() + cover), point(viewport.right(), bottom))
             })
