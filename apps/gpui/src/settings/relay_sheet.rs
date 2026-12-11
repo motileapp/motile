@@ -11,7 +11,8 @@ use crate::theme::{TextSize, colors};
 use crate::ui::modal::modal;
 use crate::ui::{ActionButton, InputField, beside};
 
-const CAPTION: &str = "Every device of your account uses this iroh relay in place of Motile's. Leave it empty to go back to it.";
+const CAPTION: &str =
+    "Every device of your account uses this iroh relay in place of Motile's. Leave it empty to go back to it.";
 
 pub struct RelaySheet {
     store: Entity<Store>,

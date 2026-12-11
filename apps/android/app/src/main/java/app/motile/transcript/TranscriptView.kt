@@ -696,10 +696,10 @@ fun TranscriptView(
             androidx.compose.runtime.derivedStateOf {
                 if (follower.pinned || state.layoutInfo.totalItemsCount == 0) return@derivedStateOf false
                 val remaining = state.remaining() ?: return@derivedStateOf true
-                remaining > max(with(density) { 200.dp.toPx() }, state.layoutInfo.viewportSize.height / 2f)
+                remaining >= max(with(density) { 100.dp.toPx() }, state.layoutInfo.viewportSize.height / 4f)
             }
         }
-        // Five screens up from the end, unless the view is at the thread's top already.
+        // Three screens up from the end, unless the view is at the thread's top already.
         val heights = remember(model) { RowHeights() }
         val topJumps by remember(follower, state, entries) {
             derivedStateOf {
@@ -714,7 +714,7 @@ fun TranscriptView(
                 val above = heights.between(keys, 0, min(first.index, entries.size)) - first.offset
                 val below = last.offset + last.size - info.viewportEndOffset + heights.between(keys, last.index + 1, entries.size)
                 val atTop = !model.earlier && above < viewport
-                !atTop && below >= viewport * 5
+                !atTop && below >= viewport * 3
             }
         }
         if (topJumps && !topTaken) {
