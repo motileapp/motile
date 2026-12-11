@@ -142,11 +142,11 @@ object Typesetter {
     }
 
     /**
-     * Appends the chip as the composer shows it: its symbol and its name, a skill's in the skill colour and a thread's in the working
-     * colour, which opens the thread. Answers with what it shows.
+     * Appends the chip as the composer shows it: its symbol and its name, a skill's in the skill colour and a thread's or a quote's in
+     * the working colour, which opens the thread or brings the reply quoted into sight. Answers with what it shows.
      */
     private fun addChip(builder: AnnotatedString.Builder, chip: SkillSpan, palette: Palette): String {
-        val kind = if (chip.kind == ChipKind.Thread) ChipKind.Thread else ChipKind.Skill
+        val kind = if (chip.kind.isLink) chip.kind else ChipKind.Skill
         val start = builder.length
         val shown = SkillChip.shown(chip.label, kind)
         builder.append(shown)
@@ -154,7 +154,7 @@ object Typesetter {
         return shown
     }
 
-    /** Styles the chip's text from `start`, which shows it, and has a thread's open the thread and a file's the file in the panel. */
+    /** Styles the chip's text from `start`, which shows it, and has a thread's open the thread, a quote's bring its reply into sight and a file's open the file in the panel. */
     private fun styleChip(builder: AnnotatedString.Builder, chip: SkillSpan, start: Int, palette: Palette) {
         val (chipStyle, symbolStyle) = SkillChip.styles(palette, chip.kind)
         val end = start + SkillChip.shown(chip.label, chip.kind).length
@@ -164,6 +164,7 @@ object Typesetter {
         builder.addStringAnnotation(TextMarks.of(chip.kind), chip.name, start, end)
         chip.url?.let { url -> builder.addLink(LinkAnnotation.Url(url) { Platform.open(url) }, start, end) }
         chip.file?.let { file -> builder.addLink(LinkAnnotation.Clickable(TextMarks.file) { Platform.openFile(file) }, start, end) }
+        chip.quote?.let { quote -> builder.addLink(LinkAnnotation.Clickable(TextMarks.of(chip.kind)) { Platform.openQuote(quote) }, start, end) }
     }
 
     private fun addLink(builder: AnnotatedString.Builder, url: String, start: Int, end: Int, palette: Palette) {

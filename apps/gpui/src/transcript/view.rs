@@ -11,14 +11,14 @@ use gpui_kit::base::{ScrollBounce, ScrollbarHandle};
 use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_core::api::Command;
+use motile_core::api::{Command, Lit};
 
 use motile_core::render::rows::RowKind;
 
 use super::model::{FADE, Item, RowModel, Transcript};
 use super::rows::{self, META_FADE, RowContext};
 use crate::store::Store;
-use crate::theme::{self, ControlSize, colors};
+use crate::theme::{self, ControlSize, Opacity, Radius, colors};
 use crate::ui::{Spinner, icons};
 
 /// Room above the first row, which the transcript fades out in.
@@ -83,6 +83,8 @@ pub struct TranscriptView {
     scrolled: (f32, Option<Instant>),
     /// The match of finding in the thread being scrolled to.
     revealing: Option<Reveal>,
+    /// The row a reply's chip lit, and since when, until its light has faded.
+    lit_row: Option<(String, Instant)>,
     _ticks: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -147,6 +149,7 @@ impl TranscriptView {
             resets: 0,
             scrolled: (0., None),
             revealing: None,
+            lit_row: None,
             _ticks: ticks,
             _subscriptions: subscriptions,
         };
@@ -604,6 +607,10 @@ impl TranscriptView {
         };
         if !reveal.placed {
             let row_id = reveal.row_id.clone();
+            if reveal.lit == Some(Lit::Row) {
+                self.lit_row = Some((row_id.clone(), Instant::now()));
+                cx.notify();
+            }
             self.store.update(cx, |store, cx| store.revealed(&row_id, cx));
         }
         let list = self.list(cx);
@@ -722,10 +729,10 @@ impl Render for TranscriptView {
         if !self.needs_highlight.borrow().is_empty() {
             self.request_highlights(cx);
         }
-        if let Some((row_id, range)) = self.model.update(cx, |model, _| model.revealing.take()) {
+        if let Some((row_id, range, lit)) = self.model.update(cx, |model, _| model.revealing.take()) {
             // The turns loaded for the row come after; they aren't trimmed away as the end is followed.
             self.hold_still(cx);
-            self.revealing = Some(Reveal { row_id, range, placed: false, frames: 0 });
+            self.revealing = Some(Reveal { row_id, range, lit, placed: false, frames: 0 });
             crate::ui::rich_text::forget_current_match();
             cx.on_next_frame(window, |this, window, cx| this.advance_reveal(window, cx));
         }
@@ -778,8 +785,10 @@ impl Render for TranscriptView {
             removed,
             thread_id: model.thread_id.clone(),
             side_chat: model.thread_id.clone().filter(|_| self.side_chat),
-            found: model.found.clone(),
+            found: model.marks(),
         };
+        self.lit_row = self.lit_row.take().filter(|(_, at)| at.elapsed() < ROW_LIGHT_HOLD + ROW_LIGHT_FADE);
+        let lit_row = self.lit_row.clone();
         let needs_highlight = self.needs_highlight.clone();
         let drawn = self.drawn.clone();
         let requested = self.requested_highlight.clone();
@@ -791,6 +800,7 @@ impl Render for TranscriptView {
         let list = list(list_state.clone(), move |index, window, cx| {
             let Some(item) = items.get(index).cloned() else { return div().into_any_element() };
             let mut fades_in = None;
+            let mut light = None;
             // A press in a row keeps a selection to it, as the Mac's text view of a row does.
             let key = |model: &RowModel| Some(rows::row_key(&model.row.id));
             let (element, pressed) = match &item {
@@ -815,6 +825,10 @@ impl Render for TranscriptView {
                             });
                         }
                         fades_in = fresh.get(&model.row.id).map(|at| (model.row.id.clone(), *at));
+                        light = lit_row
+                            .as_ref()
+                            .filter(|(id, _)| *id == model.row.id)
+                            .map(|(id, at)| row_light(id, *at, cx));
                         (rows::render_row(model, &ctx, window, cx), key(model))
                     }
                     None => (div().into_any_element(), None),
@@ -849,6 +863,8 @@ impl Render for TranscriptView {
                         let (item, hovered) = (item.clone(), *hovered);
                         let _ = entity.update(cx, |view, cx| view.set_hovered(item, hovered, cx));
                     })
+                    .relative()
+                    .children(light)
                     .child(element),
             );
             match fades_in {
@@ -938,13 +954,47 @@ const REVEAL_FRAMES: u32 = 30;
 /// A match this near the end of a cut message is under its fade, so the message opens.
 const CUT_ROOM: f32 = 60.;
 
-/// The match of finding in the thread being scrolled to: its row and where it is in the row's
-/// text, whether the row was brought into the viewport yet, and for how many frames it waited.
+/// The match of finding in the thread being scrolled to: its row, where it is in the row's text
+/// and what is lit there, whether the row was brought into the viewport yet, and for how many
+/// frames it waited.
 struct Reveal {
     row_id: String,
     range: Option<[u32; 2]>,
+    lit: Option<Lit>,
     placed: bool,
     frames: u32,
+}
+
+/// How long a row a reply's chip lit stays lit, then how long its light takes to fade.
+const ROW_LIGHT_HOLD: Duration = Duration::from_millis(1200);
+const ROW_LIGHT_FADE: Duration = Duration::from_millis(1200);
+/// How far a lit row's wash reaches past its sides.
+const ROW_LIGHT_REACH: f32 = 8.;
+
+/// The wash behind a row a reply's chip lit, from when it was lit: it holds, then fades.
+fn row_light(row_id: &str, at: Instant, cx: &App) -> AnyElement {
+    let c = colors(cx);
+    let whole = ROW_LIGHT_HOLD + ROW_LIGHT_FADE;
+    let left = whole.saturating_sub(at.elapsed());
+    let start = 1. - left.as_secs_f32() / whole.as_secs_f32();
+    let held = ROW_LIGHT_HOLD.as_secs_f32() / whole.as_secs_f32();
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(-ROW_LIGHT_REACH))
+        .right(px(-ROW_LIGHT_REACH))
+        .rounded(px(Radius::MD))
+        .bg(c.at(c.find_current, Opacity::ColorTintChart))
+        .with_animation(
+            SharedString::from(format!("light-{row_id}-{at:?}")),
+            Animation::new(left.max(Duration::from_millis(1))),
+            move |wash, delta| {
+                let progress = start + (1. - start) * delta;
+                wash.opacity(if progress < held { 1. } else { (1. - progress) / (1. - held) })
+            },
+        )
+        .into_any_element()
 }
 
 /// The list as its bounce sees it: at its top only once its first item is. The list counts the

@@ -39,6 +39,12 @@ extension FoundMarks {
     }
 }
 
+/// What a reveal lights for a while: part of the row's text, as finding lights its current match,
+/// or the whole row.
+enum RevealLight: String {
+    case range, row
+}
+
 /// Where finding in the thread starts: the first row that shows below the bars, and the first
 /// character of its first whole line there, in UTF-16 units of the text the core sent. A long
 /// reply is a single row, so its first match can be far above what shows.
@@ -176,9 +182,10 @@ extension AppStore {
     func takeReveal(_ event: JSON) -> (() -> Void)? {
         let (threadID, rowID) = (event.string("thread_id"), event.string("row_id"))
         let range = (event["range"] as? [NSNumber]).flatMap { $0.count == 2 ? NSRange(location: $0[0].intValue, length: $0[1].intValue) : nil }
+        let lit = event.optionalString("lit").flatMap(RevealLight.init(rawValue:))
         return { [weak self] in
             guard let self, self.transcript.threadID == threadID else { return }
-            self.transcript.reveal(rowID: rowID, range: range)
+            self.transcript.reveal(rowID: rowID, range: range, lit: lit)
         }
     }
 }

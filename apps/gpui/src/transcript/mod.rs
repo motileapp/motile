@@ -8,6 +8,7 @@ pub mod map;
 pub mod model;
 pub mod openui;
 pub mod prose;
+pub mod quotes;
 pub mod rows;
 pub mod sender;
 pub mod thread_links;

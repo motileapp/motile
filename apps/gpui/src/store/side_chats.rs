@@ -496,7 +496,7 @@ fn settings_of(parent: &ThreadInfo, thread_id: &str) -> ThreadInfo {
 }
 
 /// A draft with a link after what it says, a space between them.
-fn with_link(draft: &str, link: &str) -> String {
+pub(super) fn with_link(draft: &str, link: &str) -> String {
     match draft.is_empty() || draft.ends_with(char::is_whitespace) {
         true => format!("{draft}{link} "),
         false => format!("{draft} {link} "),

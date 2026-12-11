@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_core::api::Command;
+use motile_core::api::{Command, Lit};
 use motile_core::find::FoundRow;
 
 use super::Store;
@@ -160,19 +160,35 @@ impl Store {
         });
     }
 
+    /// Scrolls to the row, and lights what the reveal says: the words a quote's chip quotes stay lit
+    /// as long as what the sidebar searched does.
     pub(super) fn apply_reveal(
         &mut self,
         thread_id: String,
         row_id: String,
         range: Option<[u32; 2]>,
+        lit: Option<Lit>,
         cx: &mut Context<Self>,
     ) {
         if self.transcript.read(cx).thread_id.as_deref() != Some(&thread_id) {
             return;
         }
-        self.transcript.update(cx, |transcript, cx| {
-            transcript.reveal(row_id, range);
+        let lights = self.transcript.update(cx, |transcript, cx| {
             cx.notify();
+            transcript.reveal(row_id, range, lit)
         });
+        if lit != Some(Lit::Range) {
+            return;
+        }
+        let transcript = self.transcript.downgrade();
+        cx.spawn(async move |_, cx| {
+            cx.background_executor().timer(LIT_FOR).await;
+            let _ = transcript.update(cx, |transcript, cx| {
+                if transcript.unlight(lights) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 }

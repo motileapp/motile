@@ -2,6 +2,8 @@ package app.motile.platform
 
 import app.motile.MotileApplication
 import app.motile.core.ChipFile
+import app.motile.core.ChipQuote
+import app.motile.core.openQuote
 import app.motile.core.ThreadLink
 import androidx.core.net.toUri
 import android.content.ActivityNotFoundException
@@ -81,6 +83,11 @@ object Platform {
     /** Opens a file a reply points at in the panel, at its lines. */
     fun openFile(file: ChipFile) {
         (context as? MotileApplication)?.store?.openLinkedFile(file)
+    }
+
+    /** Brings the reply a quote's or an answer's chip points at into sight. */
+    fun openQuote(quote: ChipQuote) {
+        (context as? MotileApplication)?.store?.openQuote(quote)
     }
 
     fun copy(text: String) {

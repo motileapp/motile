@@ -230,6 +230,7 @@ pub fn chips(text: &str, skills: &[Skill], side_chats: bool) -> Vec<SkillChip> {
             command: true,
             thread: None,
             file: None,
+            quote: None,
         },
     );
     chips

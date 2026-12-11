@@ -26,7 +26,7 @@ use crate::models::{AttachedFile, duration, elapsed};
 use crate::panel::state::PanelTab;
 use crate::store::Store;
 use crate::theme::{self, Colors, ControlSize, IconSize, Opacity, Radius, Surface, TextSize, colors};
-use crate::ui::rich_text::Sent;
+use crate::ui::rich_text::{OnQuote, Sent};
 use crate::ui::skill_chip::Kind;
 use crate::ui::{ActionButton, GatewayMark, Highlight, edges, icons};
 
@@ -99,6 +99,11 @@ impl RowContext {
 
     fn meta_shown(&self, row_id: &str) -> bool {
         self.meta_row.as_deref() == Some(row_id)
+    }
+
+    /// Whether the replies can be quoted and answered in the draft: not in a side chat's or an agent's.
+    fn quotes_replies(&self) -> bool {
+        !self.agent && self.side_chat.is_none()
     }
 }
 
@@ -224,22 +229,27 @@ pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
     if let Some(file) = super::file_links::parse(url) {
         return super::file_links::open(&file, cx);
     }
+    if let Some(quote) = super::quotes::parse(url) {
+        return super::quotes::open(&quote, cx);
+    }
     cx.open_url(url);
 }
 
-/// How a paragraph of prose is drawn: its size, weight and colour, and the row it is in.
+/// How a paragraph of prose is drawn: its size, weight and colour, the row it is in, and what
+/// quotes its words where they can be quoted.
 struct ParaLook {
     size: TextSize,
     weight: FontWeight,
     color: Hsla,
     heading: bool,
     key: u64,
+    quote: Option<OnQuote>,
 }
 
 /// A paragraph of prose, selectable, its links opening in the browser.
 fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Marks>, cx: &App) -> AnyElement {
     let c = colors(cx);
-    let ParaLook { size, weight, color, heading, key } = look;
+    let ParaLook { size, weight, color, heading, key, quote } = look;
     if para.text.is_empty() {
         let runs = vec![run(1, font(theme::UI_FONT, weight, false), color)];
         return crate::ui::rich_text::RichText::with_runs(id, " ", runs).row(key).into_any_element();
@@ -259,6 +269,7 @@ fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Mark
         styled.iter().filter(|(_, bits)| prose::is_code(*bits)).map(|(range, _)| range.clone()).collect();
     crate::ui::rich_text::RichText::with_runs(id, text.clone(), runs)
         .row(key)
+        .quote(quote)
         .links(shown.links, open_link)
         .skills(shown.labels)
         .tinted(code, c.inline_code)
@@ -626,7 +637,12 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
     let row_id = model.row.id.clone();
     let key = row_key(&row_id);
     let copy = |id: &str, code: &SharedString| copy_code(id, code, ctx);
-    let column = prose_blocks(&row_id, prepared, key, &copy, Surface::Background, ctx.found.get(&row_id), cx);
+    let quote = ctx.quotes_replies().then(|| {
+        let (store, item_id) = (ctx.store.clone(), model.row.item.clone());
+        Rc::new(move |words: String, cx: &mut App| store.update(cx, |store, cx| store.quote(words, &item_id, cx)))
+            as OnQuote
+    });
+    let column = prose_blocks(&row_id, prepared, key, &copy, quote, Surface::Background, ctx.found.get(&row_id), cx);
     let grown = ctx.grown.get(&row_id).copied();
     div()
         .pt(px(3. + above))
@@ -635,12 +651,15 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Prose's blocks as a column, its code boxes with the copy buttons `copy` makes, on `surface`.
+/// Prose's blocks as a column, its code boxes with the copy buttons `copy` makes, its words quoted
+/// with `quote` where they can be, on `surface`.
+#[allow(clippy::too_many_arguments)]
 pub fn prose_blocks(
     row_id: &str,
     prepared: &prose::PreparedProse,
     key: u64,
     copy: &dyn Fn(&str, &SharedString) -> AnyElement,
+    quote: Option<OnQuote>,
     surface: Surface,
     marks: Option<&Marks>,
     cx: &App,
@@ -691,7 +710,8 @@ pub fn prose_blocks(
                     ),
                 };
                 let heading = matches!(para.style, ParaStyle::Heading(_));
-                let text = paragraph(id, para, ParaLook { size, weight, color, heading, key }, marks, cx);
+                let look = ParaLook { size, weight, color, heading, key, quote: quote.clone() };
+                let text = paragraph(id, para, look, marks, cx);
                 let body = text_box(size, line).text_color(color).child(text);
                 let element = match &para.style {
                     ParaStyle::ListItem { depth, marker, quote } => {
@@ -744,7 +764,8 @@ pub fn prose_blocks(
                 .child(div().w_full().h(px(1.)).bg(c.border))
                 .into_any_element(),
             ProseBlock::Table { columns, rows, extra_above } => {
-                table(row_id, index, *columns, rows, *extra_above, last, key, marks, cx).into_any_element()
+                let place = TablePlace { row_id, index, key, quote: quote.clone() };
+                table(place, *columns, rows, *extra_above, last, marks, cx).into_any_element()
             }
         };
         column = column.child(element);
@@ -763,21 +784,28 @@ fn quote_bars(depth: u8, c: &Colors) -> impl IntoElement {
         .children((0..depth).map(|_| div().w(px(2.)).h_full().bg(c.border)))
 }
 
+/// Where a table is: its row, its place among the row's blocks, and what quotes its words.
+struct TablePlace<'a> {
+    row_id: &'a str,
+    index: usize,
+    key: u64,
+    quote: Option<OnQuote>,
+}
+
 /// A table as the Mac's text lays one out: each column as wide as its widest cell while they fit,
 /// narrower ones whole when they don't, and a line under every cell.
-#[allow(clippy::too_many_arguments)]
 fn table(
-    row_id: &str,
-    index: usize,
+    place: TablePlace,
     columns: usize,
     rows: &[Vec<TableCell>],
     extra_above: f32,
     last: bool,
-    key: u64,
     marks: Option<&Marks>,
     cx: &App,
 ) -> impl IntoElement {
     let c = colors(cx);
+    let TablePlace { row_id, index, key, quote } = place;
+    let quote = &quote;
     let cells = rows.iter().enumerate().flat_map(|(row_index, cells)| {
         (0..columns).map(move |column| {
             let cell = cells.get(column);
@@ -787,7 +815,8 @@ fn table(
                     let weight = if cell.header { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
                     let color = if cell.header { c.foreground } else { c.muted_foreground };
                     let id = SharedString::from(format!("{row_id}-cell-{index}-{row_index}-{column}"));
-                    let look = ParaLook { size: TextSize::Sm, weight, color, heading: cell.header, key };
+                    let look =
+                        ParaLook { size: TextSize::Sm, weight, color, heading: cell.header, key, quote: quote.clone() };
                     slot.child(
                         text_box(TextSize::Sm, 18.6)
                             .text_color(color)
@@ -806,16 +835,16 @@ fn table(
 }
 
 /// Under a message or a reply: when it was sent and a button that copies it, at the side the
-/// message is on. It is only seen while the pointer is over its message, fading in and out, and
-/// the check mark that says it was copied stays to be seen when the pointer has left.
+/// message is on, and under a reply one that answers it. It is only seen while the pointer is over
+/// its message, fading in and out, and the check mark that says it was copied stays to be seen when
+/// the pointer has left.
 fn message_meta(
     row_id: &str,
     stamp: String,
     trailing: bool,
-    help: &'static str,
+    buttons: Vec<ActionButton>,
     ctx: &RowContext,
     cx: &App,
-    copy: impl Fn(&mut App) + 'static,
 ) -> AnyElement {
     let c = colors(cx);
     let copied = ctx.copied(row_id);
@@ -826,10 +855,21 @@ fn message_meta(
         .text_color(c.muted_stronger_foreground)
         .whitespace_nowrap()
         .child(stamp);
-    let button = copy_button(row_id.to_string(), help, copied, Surface::Background, ctx, copy).quiet();
+    let buttons = buttons.into_iter().map(ActionButton::quiet);
     let meta = div().h(px(META_HEIGHT)).w_full().flex().items_center();
-    let meta = if trailing { meta.justify_end().child(time).child(button) } else { meta.child(button).child(time) };
+    let meta =
+        if trailing { meta.justify_end().child(time).children(buttons) } else { meta.children(buttons).child(time) };
     fade_meta(row_id, shown, copied, meta, ctx)
+}
+
+/// The button under a message or a reply that copies it.
+fn meta_copy_button(
+    row_id: &str,
+    help: &'static str,
+    ctx: &RowContext,
+    copy: impl Fn(&mut App) + 'static,
+) -> ActionButton {
+    copy_button(row_id.to_string(), help, ctx.copied(row_id), Surface::Background, ctx, copy)
 }
 
 /// What the pointer reveals of a row, shown or not, fading in and out unless it is `held`.
@@ -1060,10 +1100,11 @@ fn user_row(
             &model.row.id,
             stamp(at),
             true,
-            "Copy message",
+            vec![meta_copy_button(&model.row.id, "Copy message", ctx, move |cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copied_text.clone()))
+            })],
             ctx,
             cx,
-            move |cx| cx.write_to_clipboard(ClipboardItem::new_string(copied_text.clone())),
         )))
         .into_any_element()
 }
@@ -2062,8 +2103,8 @@ fn change_entry(
         })
 }
 
-/// Closes a turn: a way to copy the reply, when it ended and, unless its fold says so, how long
-/// it took.
+/// Closes a turn: a way to copy the reply and, in the thread's own transcript, one to answer it,
+/// when it ended and, unless its fold says so, how long it took.
 fn turn_end_row(
     model: &RowModel,
     stopped: bool,
@@ -2079,12 +2120,17 @@ fn turn_end_row(
     } else {
         stamp(at)
     };
-    div()
-        .h(px(TURN_END_HEIGHT))
-        .child(message_meta(&model.row.id, stamp, false, "Copy reply", ctx, cx, move |cx| {
-            cx.write_to_clipboard(ClipboardItem::new_string(reply_text(&rows, &row_id)));
-        }))
-        .into_any_element()
+    let copy = meta_copy_button(&model.row.id, "Copy reply", ctx, move |cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(reply_text(&rows, &row_id)));
+    });
+    let reply = ctx.quotes_replies().then(|| {
+        let (store, row_id) = (ctx.store.clone(), model.row.id.clone());
+        ActionButton::icon(SharedString::from(format!("reply-{row_id}")), "reply", "Reply")
+            .surface(Surface::Background)
+            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.reply_to_turn(&row_id, cx)))
+    });
+    let buttons = std::iter::once(copy).chain(reply).collect();
+    div().h(px(TURN_END_HEIGHT)).child(message_meta(&model.row.id, stamp, false, buttons, ctx, cx)).into_any_element()
 }
 
 /// The reply that ends at the row: every stretch of prose and code back to the user's message.

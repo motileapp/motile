@@ -23,6 +23,7 @@ mod project_moves;
 mod projects;
 pub mod pull_requests;
 mod questions;
+mod quotes;
 pub mod ricrac;
 pub mod screen;
 pub mod server_stats;
@@ -1055,7 +1056,7 @@ impl Store {
             Event::Found { thread_id, query, count, current, rows, .. } => {
                 self.apply_found(thread_id, query, count, current, rows, cx)
             }
-            Event::Reveal { thread_id, row_id, range } => self.apply_reveal(thread_id, row_id, range, cx),
+            Event::Reveal { thread_id, row_id, range, lit } => self.apply_reveal(thread_id, row_id, range, lit, cx),
             Event::Gallery { thread_id, media } => self.apply_gallery(thread_id, media, cx),
             Event::Backup { backup } => self.backup = Some(backup),
             Event::AllServers { all_servers } => self.all_servers = all_servers,

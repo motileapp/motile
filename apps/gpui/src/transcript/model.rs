@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
-use motile_core::api::{Event, FindFrom, ScrollAt};
+use motile_core::api::{Event, FindFrom, Lit, ScrollAt};
 use motile_core::render::agents::AgentState;
 use motile_core::render::markdown::{ParaKind, utf16_len};
 use motile_core::render::rows::{After, MessageAvatar, Row, RowKind, searched_text};
@@ -268,8 +268,11 @@ pub struct Transcript {
     pub version: u64,
     /// What finding in the thread found, by row.
     pub found: Rc<HashMap<String, Marks>>,
-    /// The row to scroll to, and the part of its text, which the view takes.
-    pub revealing: Option<(String, Option<[u32; 2]>)>,
+    /// The row to scroll to, the part of its text and what to light there, which the view takes.
+    pub revealing: Option<(String, Option<[u32; 2]>, Option<Lit>)>,
+    /// The words a quote's chip lit in a row, until they fade, and how many were lit so far.
+    lit_words: Option<(String, Marks)>,
+    lights: u64,
 }
 
 impl Transcript {
@@ -299,6 +302,8 @@ impl Transcript {
             version: 0,
             found: Rc::default(),
             revealing: None,
+            lit_words: None,
+            lights: 0,
         }
     }
 
@@ -443,6 +448,7 @@ impl Transcript {
         self.thread_id = thread_id;
         self.found = Rc::default();
         self.revealing = None;
+        self.lit_words = None;
         self.pending = None;
         self.earlier = false;
         self.live = live;
@@ -526,8 +532,33 @@ impl Transcript {
         }
     }
 
-    pub fn reveal(&mut self, row_id: String, range: Option<[u32; 2]>) {
-        self.revealing = Some((row_id, range));
+    /// What finding found, by row, and else the words a quote's chip lit.
+    pub fn marks(&self) -> Rc<HashMap<String, Marks>> {
+        let lit = self.lit_words.as_ref().filter(|(row_id, _)| !self.found.contains_key(row_id));
+        let Some((row_id, marks)) = lit else { return self.found.clone() };
+        let mut marks_by_row = (*self.found).clone();
+        marks_by_row.insert(row_id.clone(), marks.clone());
+        Rc::new(marks_by_row)
+    }
+
+    /// Scrolls to the row, and with `Lit::Range` lights that part of its text as finding lights its
+    /// current match. Says which light it is, for `unlight`.
+    pub fn reveal(&mut self, row_id: String, range: Option<[u32; 2]>, lit: Option<Lit>) -> u64 {
+        if let (Some(Lit::Range), Some(range)) = (lit, range) {
+            self.lights += 1;
+            self.lit_words = Some((row_id.clone(), Marks { ranges: vec![range], current: Some(0) }));
+        }
+        self.revealing = Some((row_id, range, lit));
+        self.lights
+    }
+
+    /// Puts out the words a quote's chip lit, unless others were lit since. Whether it did.
+    pub fn unlight(&mut self, lights: u64) -> bool {
+        if self.lights != lights || self.lit_words.is_none() {
+            return false;
+        }
+        self.lit_words = None;
+        true
     }
 
     /// The list's item that shows the row.

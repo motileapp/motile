@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use motile_core::api::Command;
-use motile_core::render::rows::ChipThread;
+use motile_core::render::rows::{ChipQuote, ChipThread};
 use serde::Deserialize;
 
 use super::{ComposerScope, Store};
@@ -39,8 +39,8 @@ pub struct SkillRow {
     pub link: Option<String>,
 }
 
-/// A skill a text names by its `$name`, the side chat command it starts with, or a thread it links
-/// to, in UTF-16 units of the text.
+/// A skill a text names by its `$name`, the side chat command it starts with, a thread it links
+/// to, or a reply it quotes or answers, in UTF-16 units of the text.
 #[derive(Deserialize, Clone, Debug)]
 pub struct SkillSpan {
     pub start: usize,
@@ -51,6 +51,8 @@ pub struct SkillSpan {
     pub command: bool,
     #[serde(default)]
     pub thread: Option<ChipThread>,
+    #[serde(default)]
+    pub quote: Option<ChipQuote>,
 }
 
 #[derive(Deserialize, Default)]
@@ -310,9 +312,13 @@ impl Store {
     }
 }
 
-/// Whether `text` may have chips: a `$name`, a command it starts with, or a thread's link.
+/// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, or a
+/// quote's or an answer's.
 pub fn may_have_chips(text: &str) -> bool {
-    text.contains('$') || text.trim_start().starts_with('/') || text.contains(motile_protocol::thread_links::SCHEME)
+    use motile_protocol::{quotes, thread_links};
+    text.contains('$')
+        || text.trim_start().starts_with('/')
+        || [thread_links::SCHEME, quotes::QUOTE, quotes::REPLY].iter().any(|scheme| text.contains(scheme))
 }
 
 /// The bytes of `text` that `len` UTF-16 units from `start` cover.
@@ -347,10 +353,12 @@ mod tests {
     use super::{may_have_chips, skill_word, utf16_range};
 
     #[test]
-    fn a_text_may_have_chips_with_a_dollar_a_leading_slash_or_a_thread_s_link() {
+    fn a_text_may_have_chips_with_a_dollar_a_leading_slash_or_a_link_to_a_thread_or_a_reply() {
         assert!(may_have_chips("run $review"));
         assert!(may_have_chips("  /side why"));
         assert!(may_have_chips("see [Fix](motile://thread/s1/t1)"));
+        assert!(may_have_chips("as [it said](motile://quote/s1/t1/i1)"));
+        assert!(may_have_chips("[Fixed it](motile://reply/s1/t1/i1) why?"));
         assert!(!may_have_chips("see https://motile.app and a/b"));
     }
 

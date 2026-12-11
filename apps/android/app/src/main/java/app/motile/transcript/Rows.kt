@@ -775,11 +775,15 @@ object TextMarks {
     const val skill = "motile.skill"
     const val thread = "motile.thread"
     const val file = "motile.file"
+    const val quote = "motile.quote"
+    const val reply = "motile.reply"
 
     /** The mark a chip of the kind is drawn by. */
     fun of(kind: ChipKind): String = when (kind) {
         ChipKind.Thread -> thread
         ChipKind.File -> file
+        ChipKind.Quote -> quote
+        ChipKind.Reply -> reply
         else -> skill
     }
 

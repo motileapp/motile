@@ -17,6 +17,8 @@ use gpui_kit::*;
 use crate::ui::skill_chip::{self, Kind};
 
 type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+/// Quotes the words selected, which the menu of a selection offers.
+pub type OnQuote = Rc<dyn Fn(String, &mut App)>;
 type LinkPress = Rc<std::cell::Cell<Option<Point<Pixels>>>>;
 
 /// Where each byte of a text is in the text its transcript row was searched in, in UTF-16 units.
@@ -49,6 +51,7 @@ pub struct RichText {
     sent: Option<Sent>,
     /// It lies in a control, whose cursor it keeps in place of the I-beam.
     in_control: bool,
+    on_quote: Option<OnQuote>,
     /// Where it comes in the window's text, which a copied selection keeps to.
     order: u64,
 }
@@ -156,6 +159,8 @@ fn with_links(text: &str, range: Range<usize>, links: &[(Range<usize>, String)])
         let bare = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
         if let Some(file) = crate::transcript::file_links::parse(url) {
             copied.push_str(&file.written);
+        } else if let Some(quote) = crate::transcript::quotes::parse(url) {
+            copied.push_str(&quote.written);
         } else if words == url || words == bare {
             copied.push_str(words);
         } else {
@@ -198,6 +203,7 @@ impl RichText {
             row: None,
             sent: None,
             in_control: false,
+            on_quote: None,
             order: 0,
         }
     }
@@ -218,6 +224,12 @@ impl RichText {
     /// Keeps the cursor of the control it lies in, which would show the I-beam over it.
     pub fn in_control(mut self, inside: bool) -> Self {
         self.in_control = inside;
+        self
+    }
+
+    /// Offers to quote a selection, at the top of its menu.
+    pub fn quote(mut self, on_quote: Option<OnQuote>) -> Self {
+        self.on_quote = on_quote;
         self
     }
 
@@ -324,15 +336,8 @@ impl RichText {
         window: &mut Window,
         cx: &App,
     ) {
-        let plain: Vec<Range<usize>> = self
-            .links
-            .iter()
-            .filter(|(_, url)| {
-                !url.starts_with(motile_protocol::thread_links::SCHEME)
-                    && crate::transcript::file_links::parse(url).is_none()
-            })
-            .map(|(range, _)| range.clone())
-            .collect();
+        let plain: Vec<Range<usize>> =
+            self.links.iter().filter(|(_, url)| !is_chip(url)).map(|(range, _)| range.clone()).collect();
         if plain.is_empty() {
             return;
         }
@@ -364,18 +369,10 @@ impl RichText {
         });
     }
 
-    /// Says which chip of a thread or a file the pointer rests on, to light it and show a thread's
-    /// card.
+    /// Says which chip of a thread, a reply or a file the pointer rests on, to light it and show a
+    /// thread's card.
     fn follow_thread_hovers(&self, layout: &TextLayout, hitbox: &Hitbox, window: &mut Window) {
-        let threads: Vec<(Range<usize>, String)> = self
-            .links
-            .iter()
-            .filter(|(_, url)| {
-                url.starts_with(motile_protocol::thread_links::SCHEME)
-                    || crate::transcript::file_links::parse(url).is_some()
-            })
-            .cloned()
-            .collect();
+        let threads: Vec<(Range<usize>, String)> = self.links.iter().filter(|(_, url)| is_chip(url)).cloned().collect();
         if threads.is_empty() {
             return;
         }
@@ -401,7 +398,7 @@ impl RichText {
 
     /// Once a press said which row it fell in, the text of a row says again, before the press
     /// can start a selection, whether it takes part in it. A right click on text with the
-    /// selection in it offers to copy the selection.
+    /// selection in it offers to copy the selection, and to quote it where that is offered.
     fn listen_for_presses(
         &self,
         handle: &TextSelectionHandle,
@@ -422,7 +419,7 @@ impl RichText {
                 handle.register(registration, window, cx);
             });
         }
-        let (handle, hitbox) = (handle.clone(), hitbox.clone());
+        let (handle, hitbox, on_quote) = (handle.clone(), hitbox.clone(), self.on_quote.clone());
         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
             if !phase.bubble() || event.button != MouseButton::Right || !hitbox.is_hovered(window) {
                 return;
@@ -435,7 +432,7 @@ impl RichText {
                 return;
             }
             cx.stop_propagation();
-            text_menu(selected).show(event.position, window, cx);
+            text_menu(selected, on_quote.clone()).show(event.position, window, cx);
         });
     }
 
@@ -597,15 +594,15 @@ impl Element for RichText {
             if start.y != end.y {
                 continue;
             }
-            let opened = matches!(kind, Kind::Thread | Kind::File)
+            let opened = matches!(kind, Kind::Thread | Kind::Quote | Kind::Reply | Kind::File)
                 .then(|| self.links.iter().find(|(range, _)| range.contains(&name.start)).map(|(_, url)| url.clone()))
                 .flatten();
             let (lead, lit) = match &opened {
                 Some(url) => {
                     let lit = crate::transcript::thread_links::lit(&self.id, url, cx);
                     match kind {
-                        Kind::File => (skill_chip::Lead::Symbol(kind.symbol()), lit),
-                        _ => (crate::transcript::thread_links::lead(url, window, cx), lit),
+                        Kind::Thread => (crate::transcript::thread_links::lead(url, window, cx), lit),
+                        _ => (skill_chip::Lead::Symbol(kind.symbol()), lit),
                     }
                 }
                 None => (skill_chip::Lead::Symbol(kind.symbol()), false),
@@ -699,6 +696,13 @@ fn line_spans(text: &str, layout: &TextLayout, range: Range<usize>, room: Pixels
         .collect()
 }
 
+/// Whether the address is a chip's: a thread's, a reply's or a file's, which opens in the app.
+fn is_chip(url: &str) -> bool {
+    url.starts_with(motile_protocol::thread_links::SCHEME)
+        || crate::transcript::file_links::parse(url).is_some()
+        || crate::transcript::quotes::parse(url).is_some()
+}
+
 /// The thread whose chip is at `position`, and where the chip is.
 fn thread_under(
     layout: &TextLayout,
@@ -711,13 +715,24 @@ fn thread_under(
     Some((url.clone(), Bounds::from_corners(start, point(end.x, start.y + layout.line_height()))))
 }
 
-/// What a right click on selected text offers, in the order the Mac's text views offer it.
-fn text_menu(selected: String) -> crate::ui::menu::Menu {
+/// What a right click on selected text offers, in the order the Mac's text views offer it, after
+/// Quote where the words can be quoted.
+fn text_menu(selected: String, on_quote: Option<OnQuote>) -> crate::ui::menu::Menu {
     let query = search_url(&selected);
-    crate::ui::menu::Menu::new()
-        .symbol_item("Search With Google", "search", move |_, cx| cx.open_url(&query))
-        .separator()
-        .symbol_item("Copy", "copy", move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(selected.clone())))
+    let menu = match on_quote {
+        Some(on_quote) => {
+            let words = selected.clone();
+            crate::ui::menu::Menu::new()
+                .symbol_item("Quote", "quote", move |_, cx| on_quote(words.clone(), cx))
+                .separator()
+        }
+        None => crate::ui::menu::Menu::new(),
+    };
+    menu.symbol_item("Search With Google", "search", move |_, cx| cx.open_url(&query)).separator().symbol_item(
+        "Copy",
+        "copy",
+        move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(selected.clone())),
+    )
 }
 
 /// Google's results for the words.

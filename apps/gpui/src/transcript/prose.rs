@@ -8,6 +8,7 @@ use std::ops::Range;
 use gpui_kit::SharedString;
 use motile_core::render::markdown::{BOLD, CODE, ITALIC, Para, ParaKind, Prose, STRIKE};
 use motile_core::render::rows::SkillChip;
+use motile_protocol::quotes;
 
 use crate::ui::skill_chip::Kind;
 
@@ -25,8 +26,8 @@ pub enum ParaStyle {
     Quote(u8),
 }
 
-/// A chip of a text, by bytes of it: what it says, what it stands for, and the thread or the file
-/// it opens.
+/// A chip of a text, by bytes of it: what it says, what it stands for, and the thread, the reply or
+/// the file it opens.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chip {
     pub range: Range<usize>,
@@ -37,16 +38,19 @@ pub struct Chip {
 
 impl Chip {
     fn of(range: Range<usize>, chip: &SkillChip) -> Self {
-        let kind = match (&chip.thread, &chip.file, chip.command) {
-            (Some(_), _, _) => Kind::Thread,
-            (None, Some(_), _) => Kind::File,
-            (None, None, true) => Kind::Command,
-            (None, None, false) => Kind::Skill,
+        let kind = match (&chip.quote, &chip.thread, &chip.file, chip.command) {
+            (Some(quote), _, _, _) if quote.kind == quotes::Kind::Reply => Kind::Reply,
+            (Some(_), _, _, _) => Kind::Quote,
+            (None, Some(_), _, _) => Kind::Thread,
+            (None, None, Some(_), _) => Kind::File,
+            (None, None, None, true) => Kind::Command,
+            (None, None, None, false) => Kind::Skill,
         };
         let url = chip
-            .thread
+            .quote
             .as_ref()
-            .map(|thread| thread.url.clone())
+            .map(crate::transcript::quotes::address)
+            .or_else(|| chip.thread.as_ref().map(|thread| thread.url.clone()))
             .or_else(|| chip.file.as_ref().map(crate::transcript::file_links::address));
         Self { range, label: chip.label.clone(), kind, url }
     }
@@ -451,6 +455,21 @@ mod tests {
         let file = chip.url.as_deref().and_then(crate::transcript::file_links::parse).expect("a file's address");
         assert_eq!((file.path.as_str(), file.line, file.written.as_str()), ("src/hub.rs", Some(4), "src/hub.rs#L4"));
         assert!(para.links.is_empty());
+    }
+
+    #[test]
+    fn a_quote_and_an_answer_are_chips_that_bring_their_reply_into_sight() {
+        let (quote, reply) = ("[the clamp keeps](motile://quote/s1/t1/i1)", "[Fixed it](motile://reply/s1/t1/i2)");
+        let text = format!("See {quote} and {reply}");
+        let chips = skill_ranges(&text, &motile_core::render::rows::skill_chips(&text, &[]));
+        let kinds: Vec<Kind> = chips.iter().map(|chip| chip.kind).collect();
+        assert_eq!(kinds, vec![Kind::Quote, Kind::Reply]);
+        let written: Vec<String> = chips
+            .iter()
+            .map(|chip| crate::transcript::quotes::parse(chip.url.as_deref().unwrap_or_default()).unwrap().written)
+            .collect();
+        assert_eq!(written, vec![quote, reply]);
+        assert_eq!(&text[chips[1].range.clone()], reply);
     }
 
     #[test]

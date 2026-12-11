@@ -192,7 +192,8 @@ final class DecoratingLayoutManager: NSLayoutManager {
             guard value != nil else { return }
             let thread = storage.attribute(.motileThread, at: range.location, effectiveRange: nil) as? String
             let file = storage.attribute(.motileFile, at: range.location, effectiveRange: nil) as? String
-            let kind: SkillChip.Kind = thread != nil ? .thread : file != nil ? .file : .skill
+            let quote = storage.attribute(.motileQuoteLink, at: range.location, effectiveRange: nil) as? String
+            let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? (thread != nil ? .thread : file != nil ? .file : .skill)
             let lit = self.litChip == range
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let unselected = NSRange(location: NSNotFound, length: 0)
@@ -276,12 +277,12 @@ extension NSAttributedString {
         return range
     }
 
-    /// The whole of the thread's or the file's chip at the index, which opens it.
+    /// The whole of the thread's, the quote's or the file's chip at the index, which opens it.
     func chipRange(at index: Int) -> NSRange? {
         guard index < length else { return nil }
         var range = NSRange()
         let all = NSRange(location: 0, length: length)
-        let opens = [NSAttributedString.Key.motileThread, .motileFile].first { attribute($0, at: index, effectiveRange: nil) != nil }
+        let opens = [NSAttributedString.Key.motileThread, .motileQuoteLink, .motileFile].first { attribute($0, at: index, effectiveRange: nil) != nil }
         guard let opens, attribute(opens, at: index, longestEffectiveRange: &range, in: all) != nil else { return nil }
         return range
     }

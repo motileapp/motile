@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use motile_protocol::link::{BOTH_WAYS, LINK_ASK_TOOL, LinkAsk, MOVE_ASK_TOOL, MoveAsk, ONE_WAY};
+use motile_protocol::quotes;
 use motile_protocol::thread_links;
 use motile_protocol::wire::{
     Actor, Agent, Approval, Ask, CONTINUE_PROMPT, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, PLAN_TOOL,
@@ -2065,8 +2066,8 @@ pub fn searched_text(row: &Row) -> Option<Cow<'_, str>> {
 }
 
 /// A chip in a message, where it is in UTF-16 units: a skill it starts by its `$name`, the side
-/// chat command it starts with, a thread it links to, or a file of the thread's folder a reply
-/// points at.
+/// chat command it starts with, a thread it links to, a reply it quotes or answers, or a file of the
+/// thread's folder a reply points at.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct SkillChip {
     pub start: u32,
@@ -2081,6 +2082,20 @@ pub struct SkillChip {
     /// The file a file's chip opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<ChipFile>,
+    /// The reply a quote's or an answer's chip brings into sight.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<ChipQuote>,
+}
+
+/// The reply a chip quotes or answers, and the link as the text writes it, which `reveal_quote`
+/// takes.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ChipQuote {
+    pub kind: quotes::Kind,
+    pub server_id: String,
+    pub thread_id: String,
+    pub item_id: String,
+    pub written: String,
 }
 
 /// The thread a chip links to: the address that opens it, and the link as the text writes it.
@@ -2102,10 +2117,15 @@ pub struct ChipFile {
     pub written: String,
 }
 
-/// The chips of a message: the skills it starts by their `$name`s, and the threads it links to.
+/// The chips of a message: the skills it starts by their `$name`s, the threads it links to, and
+/// the replies it quotes or answers.
 pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
     let threads = thread_links::links(text);
-    let in_link = |at: usize| threads.iter().any(|link| link.range.contains(&at));
+    let pointers = quotes::pointers(text);
+    let in_link = |at: usize| {
+        threads.iter().any(|link| link.range.contains(&at))
+            || pointers.iter().any(|pointer| pointer.range.contains(&at))
+    };
     let mentioned = motile_protocol::skills::mentions(text).into_iter().filter(|(range, _)| !in_link(range.start));
     let known = mentioned.filter_map(|(range, name)| Some((range, skills.iter().find(|skill| skill.name == name)?)));
     let skills = known.map(|(range, skill)| SkillChip {
@@ -2116,8 +2136,11 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
         command: false,
         thread: None,
         file: None,
+        quote: None,
     });
-    let threads = threads.iter().map(|link| SkillChip {
+    let threads =
+        threads.iter().filter(|link| !pointers.iter().any(|pointer| pointer.range.contains(&link.range.start)));
+    let threads = threads.map(|link| SkillChip {
         start: markdown::utf16_len(&text[..link.range.start]),
         len: markdown::utf16_len(&text[link.range.clone()]),
         name: link.thread_id.to_string(),
@@ -2128,8 +2151,25 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
             written: text[link.range.clone()].to_string(),
         }),
         file: None,
+        quote: None,
     });
-    let mut chips: Vec<SkillChip> = skills.chain(threads).collect();
+    let quoted = pointers.iter().map(|pointer| SkillChip {
+        start: markdown::utf16_len(&text[..pointer.range.start]),
+        len: markdown::utf16_len(&text[pointer.range.clone()]),
+        name: pointer.item_id.clone(),
+        label: pointer.label(),
+        command: false,
+        thread: None,
+        file: None,
+        quote: Some(ChipQuote {
+            kind: pointer.kind,
+            server_id: pointer.server.clone(),
+            thread_id: pointer.thread_id.clone(),
+            item_id: pointer.item_id.clone(),
+            written: text[pointer.range.clone()].to_string(),
+        }),
+    });
+    let mut chips: Vec<SkillChip> = skills.chain(threads).chain(quoted).collect();
     chips.sort_by_key(|chip| chip.start);
     chips
 }
@@ -4051,5 +4091,22 @@ mod tests {
         let side_chats = [SideChatMention { thread_id: "s2".into(), title: "Names".into() }];
         assert_eq!(with_side_chats("Go on", &side_chats), "Go on\n[Names](motile://thread/s2)");
         assert_eq!(with_side_chats("", &side_chats), "[Names](motile://thread/s2)");
+    }
+
+    #[test]
+    fn a_message_s_quotes_and_answers_are_chips_whatever_their_words_hold() {
+        let skills = [SkillMention { name: "review".into(), label: "Review".into() }];
+        let quote =
+            quotes::link(quotes::Kind::Quote, "s1", "t1", "i1", "run $review on [it](motile://thread/t9)").unwrap();
+        let text = format!("Why {quote}?");
+        let chips = skill_chips(&text, &skills);
+        assert_eq!(chips.len(), 1);
+        assert_eq!((chips[0].start, chips[0].len as usize), (4, quote.len()));
+        assert_eq!(chips[0].label, "run $review on…");
+        let pointed = chips[0].quote.as_ref().unwrap();
+        assert_eq!(
+            (pointed.kind, pointed.item_id.as_str(), pointed.written.as_str()),
+            (quotes::Kind::Quote, "i1", quote.as_str())
+        );
     }
 }

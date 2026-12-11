@@ -916,6 +916,25 @@ pub enum Command {
         item_id: String,
         row_id: String,
     },
+    /// Answers with `link`, the link a message writes to quote `text` of the reply `item_id`.
+    QuoteLink {
+        server_id: String,
+        thread_id: String,
+        item_id: String,
+        text: String,
+    },
+    /// Answers with `link`, the link a message writes to answer the reply of the turn whose end is
+    /// the row `row_id`.
+    ReplyLink {
+        thread_id: String,
+        row_id: String,
+    },
+    /// Brings the reply a quote's or an answer's chip points at into sight, its thread open, and
+    /// has it lit with `reveal`: the words quoted, or the reply's first row.
+    RevealQuote {
+        thread_id: String,
+        written: String,
+    },
     /// Asks for the turns before the first row, when the rows said there are some. With `all`,
     /// every turn back to the thread's first.
     LoadEarlier {
@@ -1139,6 +1158,14 @@ pub enum Command {
     },
 }
 
+/// What a reveal lights for a while: part of the row's text, or the whole row.
+#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Lit {
+    Range,
+    Row,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Event {
@@ -1319,12 +1346,15 @@ pub enum Event {
         ready: bool,
     },
     /// Scroll the row into sight, and with `range` that part of its text, `[start, length]` in
-    /// UTF-16 units.
+    /// UTF-16 units. With `lit`, light it for a while: the range as finding lights its current
+    /// match, or the row.
     Reveal {
         thread_id: String,
         row_id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         range: Option<[u32; 2]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        lit: Option<Lit>,
     },
     /// Whether the thread has caught up with its server, so that what arrives from now on is new.
     Live {

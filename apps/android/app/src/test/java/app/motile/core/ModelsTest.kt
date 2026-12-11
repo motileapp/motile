@@ -334,6 +334,29 @@ class ModelsTest {
     }
 
     @Test
+    fun aMessagesQuoteAndReplyLinksAreChipsThatBringTheirRepliesIntoSight() {
+        val quoted = "[the clamp keeps](motile://quote/s1/t1/i1)"
+        val answered = "[Done, the tests pass](motile://reply/s1/t1/i2)"
+        val text = "$quoted why? $answered"
+        fun chip(start: Int, written: String, kind: String, item: String) = mapOf(
+            "start" to start, "len" to written.length, "name" to item, "label" to "label",
+            "quote" to mapOf("kind" to kind, "server_id" to "s1", "thread_id" to "t1", "item_id" to item, "written" to written),
+        )
+        val chips = listOf(chip(0, quoted, "quote", "i1"), chip(quoted.length + 6, answered, "reply", "i2"))
+        val user = RowModel.parse(json("id" to "u", "item" to "u", "kind" to "user", "text" to text, "skills" to chips))?.kind as? RowModel.Kind.User
+        val spans = user?.text?.skills.orEmpty()
+        assertEquals(listOf(ChipKind.Quote, ChipKind.Reply), spans.map { it.kind })
+        assertEquals(listOf(quoted, answered), spans.map { it.written })
+        assertEquals(ChipQuote(true, "s1", "t1", "i2", answered), spans[1].quote)
+        assertEquals(listOf(TextMarks.quote, TextMarks.reply), spans.map { TextMarks.of(it.kind) })
+        assertTrue(spans.all { it.kind.isLink })
+        assertTrue(SkillSpan.mayBeIn("see $quoted"))
+        assertTrue(SkillSpan.mayBeIn("see $answered"))
+        assertEquals(RevealLight.Row, RevealLight.of("row"))
+        assertNull(RevealLight.of(null))
+    }
+
+    @Test
     fun aReplysThreadLinkShowsAsItsChipWithWhatFollowsMovedPastIt() {
         val chip = mapOf("start" to 4, "len" to 6, "name" to "t1", "label" to "Fix it", "thread" to mapOf("url" to "motile://thread/t1"))
         val source = ProseSource(

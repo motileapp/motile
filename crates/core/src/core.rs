@@ -19,6 +19,7 @@ use motile_protocol::gateway_wire::{GatewayReply, GatewaySignIn, GatewayState, M
 use motile_protocol::identity::{DeviceKey, random_token};
 use motile_protocol::link::{BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, MOVE_ASK_TOOL, MoveAsk, ONE_WAY};
 use motile_protocol::now;
+use motile_protocol::quotes;
 use motile_protocol::screen::ScreenInput;
 use motile_protocol::terminal::TerminalInput;
 use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
@@ -36,7 +37,7 @@ use crate::actions;
 use crate::alerts;
 use crate::all_servers;
 use crate::api::{
-    AccountView, Children, Command, Config, Event, FindFrom, Moved, ProjectView, ScrollAt, Section, ServerView,
+    AccountView, Children, Command, Config, Event, FindFrom, Lit, Moved, ProjectView, ScrollAt, Section, ServerView,
     SyncState, SyncView, ThreadView, WaitingChild,
 };
 use crate::away::{Away, STALE_AFTER};
@@ -413,6 +414,15 @@ impl Server {
     }
 }
 
+/// What a quote's or an answer's chip lights once its reply is in sight.
+#[derive(Clone, Debug)]
+enum Pointed {
+    /// The words it quotes.
+    Words(String),
+    /// The reply's first row.
+    Reply,
+}
+
 struct OpenThread {
     server_id: String,
     transcript: Transcript,
@@ -424,8 +434,8 @@ struct OpenThread {
     /// Set while a thread the cache had no copy of catches up: the copy starts from there once
     /// synced.
     copy_from: Option<u64>,
-    /// The item to bring into sight once its page is here.
-    reveal: Option<String>,
+    /// The item to bring into sight once its page is here, and what of it a quote's chip lights.
+    reveal: Option<(String, Option<Pointed>)>,
     /// The pages and tool calls being fetched, each with the commands that wait for it.
     fetching: HashMap<String, Waiting>,
     /// Whether the catch-up is done and updates now arrive in revision order.
@@ -4043,8 +4053,8 @@ impl Core {
                 }
                 self.emit(Event::Live { thread_id: thread_id.to_string(), live: true });
                 let reveal = self.open.get_mut(thread_id).and_then(|open| open.reveal.take());
-                if let Some(item_id) = reveal {
-                    self.reveal_item(thread_id, &item_id, None);
+                if let Some((item_id, pointed)) = reveal {
+                    self.reveal_again(thread_id, &item_id, pointed);
                 }
             }
             Message::TextDone { id, rev, .. } => {
@@ -4308,8 +4318,9 @@ impl Core {
             thread_id: thread_id.to_string(),
             row_id: hit.row_id.clone(),
             range: Some([hit.start, hit.len]),
+            lit: None,
         });
-        self.show_row(thread_id, &hit.item_id, hit.seq, &hit.row_id);
+        self.show_row(thread_id, &hit.item_id, hit.seq, &hit.row_id, None);
     }
 
     /// Brings the row into sight, or without one the item's first, told before its rows come. An
@@ -4318,24 +4329,74 @@ impl Core {
         let Some(open) = self.open.get(thread_id) else { return };
         let cached = || self.cache.item(thread_id, item_id).filter(|item| open.held.contains(item.seq));
         let item = open.transcript.item(item_id).cloned().or_else(cached);
-        let Some(item) = item else { return self.fetch_around(thread_id, item_id) };
+        let Some(item) = item else { return self.fetch_around(thread_id, item_id, None) };
         let row_id = row_id
             .or_else(|| crate::render::rows::rendered(&item, open.transcript.cwd()).first().map(|row| row.id.clone()));
         let Some(row_id) = row_id else { return };
-        self.emit(Event::Reveal { thread_id: thread_id.to_string(), row_id: row_id.clone(), range: None });
-        self.show_row(thread_id, &item.id, item.seq, &row_id);
+        self.emit(Event::Reveal { thread_id: thread_id.to_string(), row_id: row_id.clone(), range: None, lit: None });
+        self.show_row(thread_id, &item.id, item.seq, &row_id, None);
+    }
+
+    /// Brings the reply a quote's or an answer's chip points at into sight and has it lit: the words
+    /// quoted where they still are, else the reply's first row.
+    fn reveal_pointed(&mut self, thread_id: &str, item_id: &str, pointed: Pointed) {
+        let Some(open) = self.open.get(thread_id) else { return };
+        let cached = || self.cache.item(thread_id, item_id).filter(|item| open.held.contains(item.seq));
+        let item = open.transcript.item(item_id).cloned().or_else(cached);
+        let Some(item) = item else { return self.fetch_around(thread_id, item_id, Some(pointed)) };
+        let rows = crate::render::rows::rendered(&item, open.transcript.cwd());
+        let quoted = match &pointed {
+            Pointed::Words(words) => rows.iter().find_map(|row| {
+                let range = find::locate(&crate::render::rows::searched_text(row)?, words)?;
+                Some((row.id.clone(), range))
+            }),
+            Pointed::Reply => None,
+        };
+        let (row_id, range, lit) = match quoted {
+            Some((row_id, range)) => (row_id, Some(range), Lit::Range),
+            None => match rows.first() {
+                Some(row) => (row.id.clone(), None, Lit::Row),
+                None => return,
+            },
+        };
+        self.emit(Event::Reveal { thread_id: thread_id.to_string(), row_id: row_id.clone(), range, lit: Some(lit) });
+        self.show_row(thread_id, &item.id, item.seq, &row_id, Some(pointed));
+    }
+
+    /// Brings the item into sight once its page came, lit as its chip asked.
+    fn reveal_again(&mut self, thread_id: &str, item_id: &str, pointed: Option<Pointed>) {
+        match pointed {
+            Some(pointed) => self.reveal_pointed(thread_id, item_id, pointed),
+            None => self.reveal_item(thread_id, item_id, None),
+        }
+    }
+
+    /// The link that answers the reply of the turn the row `row_id` ends: its last message.
+    fn reply_link(&self, thread_id: &str, row_id: &str) -> Result<String, String> {
+        let open = self.open.get(thread_id).ok_or("That thread isn't open.")?;
+        let rows = open.transcript.rows();
+        let end = rows.iter().position(|row| row.id == row_id).ok_or("That reply isn't shown anymore.")?;
+        let turn = rows[..end].iter().rev().take_while(|row| !matches!(row.kind, RowKind::User { .. }));
+        let item = turn
+            .filter_map(|row| open.transcript.item(&row.item))
+            .find(|item| matches!(item.kind, ItemKind::Assistant { .. }))
+            .ok_or("That turn has no reply to answer.")?;
+        let rows = crate::render::rows::rendered(item, open.transcript.cwd());
+        let opening = rows.iter().find_map(crate::render::rows::searched_text).unwrap_or_default();
+        quotes::link(quotes::Kind::Reply, &open.server_id, thread_id, &item.id, &opening)
+            .ok_or_else(|| "Nothing to answer.".into())
     }
 
     /// Loads the turns back to the item at `seq` and opens the fold the row is in. Past a gap, the
     /// turns around the item come from the server.
-    fn show_row(&mut self, thread_id: &str, item_id: &str, seq: u64, row_id: &str) {
+    fn show_row(&mut self, thread_id: &str, item_id: &str, seq: u64, row_id: &str, pointed: Option<Pointed>) {
         while self
             .open
             .get(thread_id)
             .is_some_and(|open| open.earlier && open.transcript.first_seq().is_some_and(|first| first > seq))
         {
             if !self.load_cached_earlier(thread_id) {
-                return self.fetch_around(thread_id, item_id);
+                return self.fetch_around(thread_id, item_id, pointed);
             }
         }
         let splice = self.open.get_mut(thread_id).and_then(|open| open.transcript.show_row(row_id));
@@ -6604,6 +6665,27 @@ impl Core {
                 self.reveal_item(&thread_id, &item_id, Some(row_id));
                 self.reply(id, Ok(json!({})));
             }
+            Command::QuoteLink { server_id, thread_id, item_id, text } => {
+                let link = quotes::link(quotes::Kind::Quote, &server_id, &thread_id, &item_id, &text);
+                self.reply(
+                    id,
+                    link.map(|link| json!({ "link": link })).ok_or_else(|| "Select the words to quote.".into()),
+                );
+            }
+            Command::ReplyLink { thread_id, row_id } => {
+                let link = self.reply_link(&thread_id, &row_id);
+                self.reply(id, link.map(|link| json!({ "link": link })));
+            }
+            Command::RevealQuote { thread_id, written } => {
+                if let Some(pointer) = quotes::pointers(&written).into_iter().next() {
+                    let pointed = match pointer.kind {
+                        quotes::Kind::Quote => Pointed::Words(pointer.text),
+                        quotes::Kind::Reply => Pointed::Reply,
+                    };
+                    self.reveal_pointed(&thread_id, &pointer.item_id, pointed);
+                }
+                self.reply(id, Ok(json!({})));
+            }
             Command::LoadEarlier { thread_id, all } => self.load_earlier(&thread_id, Waiting { ids: vec![id], all }),
             Command::LoadGap { thread_id, row_id } => {
                 self.load_gap(&thread_id, &row_id);
@@ -6892,8 +6974,8 @@ impl Core {
             PageAt::Around { .. } => self.open.get_mut(thread_id).and_then(|open| open.reveal.take()),
             _ => None,
         };
-        if let Some(item_id) = reveal {
-            self.reveal_item(thread_id, &item_id, None);
+        if let Some((item_id, pointed)) = reveal {
+            self.reveal_again(thread_id, &item_id, pointed);
         }
         if waiting.all && matches!(at, PageAt::Before { .. }) {
             return self.load_earlier(thread_id, waiting);
@@ -6916,9 +6998,9 @@ impl Core {
 
     /// Brings the turns around the item in from the server, and the item into sight once they are
     /// here, with a gap between them and the loaded turns.
-    fn fetch_around(&mut self, thread_id: &str, item_id: &str) {
+    fn fetch_around(&mut self, thread_id: &str, item_id: &str, pointed: Option<Pointed>) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
-        open.reveal = Some(item_id.to_string());
+        open.reveal = Some((item_id.to_string(), pointed));
         // A thread with no copy yet records where its copy starts first.
         if !open.live {
             return;

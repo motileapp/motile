@@ -1,6 +1,18 @@
 package app.motile.transcript
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import app.motile.core.LitRow
+import app.motile.core.quote
+import app.motile.core.reply
+import app.motile.theme.Radius
+import app.motile.theme.at
+import app.motile.theme.LocalDark
+import app.motile.theme.Opacity
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -204,6 +216,16 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** Takes the queued message back into the composer it was written in. */
     fun takeBack(itemID: String) = store.takeBack(itemID, model)
 
+    /** Quotes `words` of the reply the row shows in the thread's draft. Only the open thread's replies are quoted and answered, not a side chat's or an agent's. */
+    fun quote(words: String, rowID: String) {
+        if (ofThread) store.quote(words, rowID)
+    }
+
+    /** Answers the reply of the turn the row ends in the thread's draft. */
+    fun reply(rowID: String) {
+        if (ofThread) store.reply(rowID)
+    }
+
     /** Copies the reply that ends at the row: every stretch of prose and code back to the user's message. */
     fun copyReply(rowID: String) {
         val rows = model.rows
@@ -235,6 +257,31 @@ private class Follower {
     var loadingStart by mutableStateOf(false)
     var trimming = false
     val highlighted = mutableSetOf<String>()
+}
+
+/** A wash behind a row a reply's chip brought into sight, reaching past its sides, which holds for a moment and then fades. */
+@Composable
+private fun BoxScope.RowLight(serial: Int) {
+    val wash = LocalPalette.current.findCurrent.at(Opacity.ColorTintChart, LocalDark.current)
+    val shown = remember(serial) { Animatable(1f) }
+    LaunchedEffect(serial) {
+        delay(LitRow.HOLDS.toLong())
+        shown.animateTo(0f, tween(LitRow.FADES))
+    }
+    Box(
+        Modifier.matchParentSize().drawBehind {
+            val reach = RowLight.reach.toPx()
+            drawRoundRect(
+                wash, Offset(-reach, 0f), Size(size.width + reach * 2, size.height), CornerRadius(Radius.md.toPx()),
+                alpha = shown.value,
+            )
+        },
+    )
+}
+
+private object RowLight {
+    /** How far a lit row's wash reaches past its sides. */
+    val reach = 8.dp
 }
 
 /** The line that says the agent works, among the rows. */
@@ -464,6 +511,7 @@ fun TranscriptView(
         actions.revealing = request.rowID
         reveal(state, shownEntries, request, actions, listTop[0], with(density) { (top + findCover).toPx() })
         actions.revealing = null
+        model.light(request)
         model.revealed(request.serial)
         if (ofThread) store.revealed(request.rowID)
     }
@@ -605,6 +653,7 @@ fun TranscriptView(
                                     actions.texts[row.id] = texts
                                     onDispose { actions.texts.remove(row.id, texts) }
                                 }
+                                model.litRow?.takeIf { it.rowID == row.id }?.let { RowLight(it.serial) }
                                 CompositionLocalProvider(LocalRowTexts provides texts) { TranscriptRow(row) }
                             }
                             entry is StartedBy && entry.end && topInSight -> Box(Modifier.height(ControlSize.Large.height))

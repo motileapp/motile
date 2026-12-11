@@ -1,5 +1,7 @@
 package app.motile.core
 
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -73,7 +75,13 @@ class TranscriptModel {
     var revealing by mutableStateOf<Revealing?>(null)
         private set
 
-    class Revealing(val rowID: String, val range: IntRange?, val serial: Int)
+    /** The row to scroll to, and what of it to light once it is in sight. */
+    class Revealing(val rowID: String, val range: IntRange?, val serial: Int, val lit: RevealLight? = null)
+    /** The words a quote's chip lit in a row, until they fade. */
+    private var litWords by mutableStateOf<Pair<String, FoundMarks>?>(null)
+    /** The row a reply's chip lit, until its wash fades. */
+    var litRow by mutableStateOf<LitRow?>(null)
+        private set
     /** Counts up whenever the rows change. */
     var version by mutableIntStateOf(0)
         private set
@@ -120,6 +128,8 @@ class TranscriptModel {
         pendingText = null
         found.clear()
         revealing = null
+        litWords = null
+        litRow = null
         keptActivity = Activity()
         keptLive = live
         keepsRows = keepingRows
@@ -238,8 +248,30 @@ class TranscriptModel {
         for ((id, mark) in marks) if (found[id] != mark) found[id] = mark
     }
 
-    fun reveal(rowID: String, range: IntRange?) {
-        revealing = Revealing(rowID, range, (revealing?.serial ?: 0) + 1)
+    fun reveal(rowID: String, range: IntRange?, lit: RevealLight? = null) {
+        revealing = Revealing(rowID, range, (revealing?.serial ?: 0) + 1, lit)
+    }
+
+    /** What finding found in the row, or else what a quote's chip lit there. */
+    fun marks(rowID: String): FoundMarks? = found[rowID] ?: litWords?.takeIf { it.first == rowID }?.second
+
+    /** Lights what the reveal says once its row is in sight: the words of a quote until they fade as what the sidebar's search found does, or the row, whose wash fades at once. */
+    fun light(request: Revealing) {
+        val fades = Handler(Looper.getMainLooper())
+        when (request.lit) {
+            RevealLight.Range -> {
+                val range = request.range ?: return
+                val lit = request.rowID to FoundMarks(listOf(range), 0)
+                litWords = lit
+                fades.postDelayed({ if (litWords === lit) litWords = null }, LIT_FOR)
+            }
+            RevealLight.Row -> {
+                val lit = LitRow(request.rowID, request.serial)
+                litRow = lit
+                fades.postDelayed({ if (litRow === lit) litRow = null }, LitRow.SHOWN_FOR)
+            }
+            null -> return
+        }
     }
 
     /** The view has scrolled to the row. */
