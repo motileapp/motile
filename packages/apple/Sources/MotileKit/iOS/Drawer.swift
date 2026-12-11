@@ -166,6 +166,7 @@ final class DrawerController: UIViewController, UIGestureRecognizerDelegate {
         }
         let lifted = min(1, aside * 6)
         content.view.frame = card.bounds
+        keepInsets()
         cardEdges[0].frame = CGRect(x: 0, y: 0, width: 1, height: bounds.height)
         cardEdges[1].frame = CGRect(x: bounds.width - 1, y: 0, width: 1, height: bounds.height)
         for edge in cardEdges { edge.alpha = lifted }
@@ -179,6 +180,18 @@ final class DrawerController: UIViewController, UIGestureRecognizerDelegate {
         panelShown = progress < 0
         if panelShown { onPanelShown?() }
         showPanelContent()
+    }
+
+    /// The thread keeps the screen's insets wherever the card is slid, so that its bars don't move
+    /// as the card slides in and out of the screen's insets.
+    private func keepInsets() {
+        let wanted = view.safeAreaInsets
+        let added = content.additionalSafeAreaInsets
+        let own = content.view.safeAreaInsets
+        let missing = UIEdgeInsets(
+            top: 0, left: max(0, wanted.left - own.left + added.left), bottom: 0, right: max(0, wanted.right - own.right + added.right))
+        guard abs(missing.left - added.left) > 0.01 || abs(missing.right - added.right) > 0.01 else { return }
+        content.additionalSafeAreaInsets = missing
     }
 
     private func showPanelContent() {
