@@ -284,6 +284,7 @@ private fun SettingsSections(selected: SettingsSection?, choose: (SettingsSectio
         withFrameNanos {}
         runCatching { focus.requestFocus() }
     }
+    val keyboardWithKeys = LocalConfiguration.current.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
     val query = store.settingsQuery
     val found = remember(query) { SettingsEntry.matching(query) }
     /** The result the arrow keys are on, which Enter opens; the first again whenever the query changes. */
@@ -306,7 +307,7 @@ private fun SettingsSections(selected: SettingsSection?, choose: (SettingsSectio
                     }
                 }
             } else {
-                Results(query, found, highlighted.index, Modifier.weight(1f), ::open)
+                Results(query, found, highlighted.index.takeIf { keyboardWithKeys }, Modifier.weight(1f), ::open)
             }
         }
     }
@@ -329,9 +330,9 @@ private fun SectionRow(section: SettingsSection, selected: SettingsSection?, cho
     }
 }
 
-/** What the search found, the `highlighted` one lit as the keys' and scrolled into sight. */
+/** What the search found, the `highlighted` one lit as the keys' and scrolled into sight; none without a keyboard with keys. */
 @Composable
-private fun Results(query: String, found: List<SettingsEntry>, highlighted: Int, modifier: Modifier, open: (SettingsEntry) -> Unit) {
+private fun Results(query: String, found: List<SettingsEntry>, highlighted: Int?, modifier: Modifier, open: (SettingsEntry) -> Unit) {
     val palette = LocalPalette.current
     if (found.isEmpty()) return NoSearchResults(query, modifier)
     SettingsList(modifier) {

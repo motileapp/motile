@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -125,9 +129,14 @@ fun GlassButton(
     size: GlassSize = GlassSize.Regular,
     state: String? = null,
 ) {
-    GlassButton(help, onClick, modifier, bare, enabled = !pending, size = size, state = state) {
+    var presses by remember { mutableIntStateOf(0) }
+    val press = {
+        presses++
+        onClick()
+    }
+    GlassButton(help, press, modifier, bare, enabled = !pending, size = size, state = state) {
         when {
-            symbol.turns -> TurningSymbol(symbol, turning = pending, size = symbolSize)
+            symbol.turns -> TurningSymbol(symbol, turning = pending, size = symbolSize, presses = presses)
             pending -> Spinner(symbolSize)
             else -> Icon(symbol, symbolSize)
         }

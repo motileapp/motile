@@ -1,5 +1,6 @@
 package app.motile.sidebar
 
+import android.content.res.Configuration
 import app.motile.core.AppUpdater
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
@@ -209,6 +211,8 @@ fun SidebarScreen(underThread: Boolean) {
     }
     val results = store.searchResults
     val highlightedID = results.getOrNull(highlighted.index)?.id
+    /** Only keys steer the results, so without a keyboard none is lit. */
+    val keyboardWithKeys = LocalConfiguration.current.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
     val items = if (searching) searchItems(results, store.messageSearch.searching) else items(store, active, starting, sections, ::expanded)
     val shown = reorder.arranged(items) { it.id }
     KeepsTop(list, shown.map { it.id }, moving = reorder.key != null)
@@ -409,7 +413,7 @@ fun SidebarScreen(underThread: Boolean) {
                             val menu: (MenuBuilder.() -> Unit)? = thread?.takeIf { !it.deleting }?.let { found -> { threadMenu(store, found, ::beginRename) { deleting = it } } }
                             WithMenu(menu) { modifier, openMenu ->
                                 SearchResultRow(
-                                    result, highlighted = result.id == highlightedID, modifier = modifier.peeks(thread?.id, peek),
+                                    result, highlighted = keyboardWithKeys && result.id == highlightedID, modifier = modifier.peeks(thread?.id, peek),
                                     jump = places[result.id]?.let(store::jumpHint), onLongClick = openMenu, open = ::openSearchResult,
                                 )
                             }

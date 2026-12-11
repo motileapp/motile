@@ -25,6 +25,7 @@ import app.motile.theme.IconSize
 import app.motile.theme.LocalForeground
 import app.motile.theme.symbolSide
 import kotlin.math.ceil
+import kotlin.math.floor
 
 /** What is under way: Lucide's loader, turning, in the colour of the text around it. */
 object Spinner {
@@ -53,22 +54,42 @@ fun Spinner(size: IconSize = ControlSize.Regular.symbol, modifier: Modifier = Mo
     }
 }
 
-/** A symbol that turns while `turning`, and finishes the turn it is on once that ends. */
+/**
+ * A symbol that turns while `turning`, and finishes the turn it is on once that ends. Each of its
+ * `presses` and each start turns it at least once, so that a press is seen even when nothing waits.
+ */
 @Composable
-fun TurningSymbol(symbol: Symbol, turning: Boolean, size: IconSize = ControlSize.Regular.symbol, modifier: Modifier = Modifier, color: Color = LocalForeground.current) {
+fun TurningSymbol(
+    symbol: Symbol,
+    turning: Boolean,
+    size: IconSize = ControlSize.Regular.symbol,
+    modifier: Modifier = Modifier,
+    color: Color = LocalForeground.current,
+    presses: Int = 0,
+) {
     val angle = remember { Animatable(0f) }
+    val goal = remember { TurnGoal(presses) }
     val turnMillis = Spinner.turn * 1000
-    LaunchedEffect(turning) {
+    LaunchedEffect(turning, presses) {
+        if (turning || presses != goal.presses) goal.until = floor(angle.value / 360f) * 360f + 360f
+        goal.presses = presses
         if (turning) {
             while (true) {
                 angle.snapTo(angle.value % 360f)
                 val left = 360f - angle.value
                 angle.animateTo(360f, tween((left / 360f * turnMillis).toInt(), easing = LinearEasing))
+                goal.until = 0f
             }
         }
-        val end = ceil(angle.value / 360f) * 360f
+        val end = maxOf(ceil(angle.value / 360f) * 360f, goal.until)
         if (end > angle.value) angle.animateTo(end, tween(((end - angle.value) / 360f * turnMillis).toInt(), easing = LinearEasing))
         angle.snapTo(0f)
+        goal.until = 0f
     }
     Icon(symbol, size, modifier.graphicsLayer { rotationZ = angle.value }, color)
+}
+
+/** The angle a turning symbol turns to at least, and the presses it has turned for. */
+private class TurnGoal(var presses: Int) {
+    var until = 0f
 }

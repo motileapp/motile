@@ -166,18 +166,22 @@ impl Render for SidebarFooter {
                 )
                 .child(div().flex_1())
             })
-            .when(state == UpdateState::UpToDate, |row| row.child(div().pr(px(2.)).child(UpdateLabel::up_to_date(cx))))
-            .child({
+            .when(!route_open && state == UpdateState::UpToDate, |row| {
+                row.child(div().pr(px(2.)).child(UpdateLabel::up_to_date(cx)))
+            })
+            .when(!route_open, |row| {
                 let store = handle.clone();
-                ActionButton::icon("check-updates", "refresh-cw", "Check for Updates")
-                    .pending(checking)
-                    .margin(reach())
-                    .on_click(move |_, _, cx| {
-                        store.update(cx, |store, cx| {
-                            store.updater.check(true, cx);
-                            cx.notify();
-                        })
-                    })
+                row.child(
+                    ActionButton::icon("check-updates", "refresh-cw", "Check for Updates")
+                        .pending(checking)
+                        .margin(reach())
+                        .on_click(move |_, _, cx| {
+                            store.update(cx, |store, cx| {
+                                store.updater.check(true, cx);
+                                cx.notify();
+                            })
+                        }),
+                )
             });
         div()
             .w_full()

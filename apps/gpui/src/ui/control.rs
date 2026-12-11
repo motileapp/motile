@@ -290,6 +290,8 @@ pub struct ControlLabel {
     pub size: ControlSize,
     pub chevron: bool,
     pub pending: bool,
+    /// How often it was pressed, which turns a symbol that turns once each time.
+    pub presses: usize,
     pub pending_title: Option<SharedString>,
     pub fills: bool,
     /// Where its words sit when it fills.
@@ -336,6 +338,7 @@ impl ControlLabel {
             size,
             chevron: false,
             pending: false,
+            presses: 0,
             pending_title: None,
             fills: false,
             alignment: Alignment::Center,
@@ -455,6 +458,7 @@ impl ControlLabel {
         let gap = self.gap.unwrap_or(size.gap());
         let waiting_title = if self.pending { self.pending_title.clone() } else { None };
         let spins = self.pending && has_icon;
+        let presses = self.presses;
         let middle = self.middle;
         let tabular = self.tabular;
         let tinted = self.tinted.clone().zip(self.tint);
@@ -479,7 +483,9 @@ impl ControlLabel {
                 .when(spins && !turning, |row| row.child(Spinner::new(mark_size).render(cx)))
                 .when(!spins || turning, |row| {
                     row.when_some(icon, |row, icon| match icon {
-                        ControlIcon::Symbol(name) if turning => row.child(turning_symbol(name, mark_size, spins)),
+                        ControlIcon::Symbol(name) if turning => {
+                            row.child(turning_symbol(name, mark_size, spins).presses(presses))
+                        }
                         ControlIcon::Symbol(name) => row.child(icons::symbol(name, mark_size)),
                         ControlIcon::Picture(picture) => row.child(
                             div()
@@ -575,9 +581,10 @@ impl ControlLabel {
 }
 
 /// A symbol that turns while `turning`, as an arrow that goes round does in place of the spinner,
-/// and finishes the turn it is on once that ends.
+/// and finishes the turn it is on once that ends. Each of its presses and each start turns it at
+/// least once, so that a press is seen even when nothing waits.
 pub fn turning_symbol(name: SharedString, size: IconSize, turning: bool) -> TurningSymbol {
-    TurningSymbol { name, size, turning }
+    TurningSymbol { name, size, turning, presses: 0 }
 }
 
 #[derive(IntoElement)]
@@ -585,39 +592,66 @@ pub struct TurningSymbol {
     name: SharedString,
     size: IconSize,
     turning: bool,
+    presses: usize,
 }
 
-/// Where a turning symbol's angle comes from: the angle it was at when `turning` last changed,
-/// and since when.
+impl TurningSymbol {
+    pub fn presses(mut self, presses: usize) -> Self {
+        self.presses = presses;
+        self
+    }
+}
+
+/// Where a turning symbol's angle comes from: the angle it was at when `turning` or its presses
+/// last changed, since when, and the angle it turns to at least.
 struct Turn {
     turning: bool,
+    presses: usize,
     from: f32,
     since: std::time::Instant,
+    until: f32,
 }
 
 impl Turn {
-    /// Its angle now, in degrees: going on while it turns, and stopped at the next whole turn
-    /// once it doesn't.
+    fn turned(&self) -> f32 {
+        self.from + 360. * self.since.elapsed().as_secs_f32() / Spinner::TURN
+    }
+
+    /// Where it stops once it doesn't turn: the next whole turn, and no sooner than `until`.
+    fn stop(&self) -> f32 {
+        ((self.from / 360.).ceil() * 360.).max(self.until)
+    }
+
+    /// Its angle now, in degrees: going on while it turns, and stopped once it doesn't.
     fn angle(&self) -> f32 {
-        let turned = self.from + 360. * self.since.elapsed().as_secs_f32() / Spinner::TURN;
-        if self.turning { turned } else { turned.min((self.from / 360.).ceil() * 360.) }
+        if self.turning { self.turned() } else { self.turned().min(self.stop()) }
     }
 }
 
 impl RenderOnce for TurningSymbol {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = SharedString::from(format!("turning-{}", self.name));
-        let turning = self.turning;
-        let state =
-            window.use_keyed_state(key, cx, |_, _| Turn { turning, from: 0., since: std::time::Instant::now() });
-        if state.read(cx).turning != turning {
+        let (turning, presses) = (self.turning, self.presses);
+        let state = window.use_keyed_state(key, cx, |_, _| Turn {
+            turning,
+            presses,
+            from: 0.,
+            since: std::time::Instant::now(),
+            until: if turning { 360. } else { 0. },
+        });
+        let (was_turning, pressed_before) = (state.read(cx).turning, state.read(cx).presses);
+        if was_turning != turning || pressed_before != presses {
             state.update(cx, |turn, _| {
-                let from = turn.angle() % 360.;
-                *turn = Turn { turning, from, since: std::time::Instant::now() };
+                let now = turn.angle();
+                let from = now % 360.;
+                let starts = turning || presses != pressed_before;
+                let until = if starts { 360. } else { (turn.until - (now - from)).max(0.) };
+                *turn = Turn { turning, presses, from, since: std::time::Instant::now(), until };
             });
         }
-        let angle = state.read(cx).angle();
-        let stopped = !turning && angle % 360. == 0.;
+        let turn = state.read(cx);
+        let stopped = !turn.turning && turn.turned() >= turn.stop();
+        let angle = turn.angle();
         if !stopped {
             window.request_animation_frame();
         }
@@ -1028,6 +1062,16 @@ impl ActionButton {
         self
     }
 
+    /// How often it was pressed, for a symbol that turns once each time.
+    fn presses(&self, window: &mut Window, cx: &mut App) -> Option<Entity<usize>> {
+        let turns = matches!(&self.label.icon, Some(ControlIcon::Symbol(symbol)) if icons::turns(symbol));
+        if !turns {
+            return None;
+        }
+        let id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "presses".into());
+        Some(window.use_keyed_state(id, cx, |_, _| 0))
+    }
+
     /// Its colour and rings this frame: a new variant starts its colour growing over the old one,
     /// and rings that stop go on until the last ones are out.
     fn motion(&self, fill: Hsla, opacity: f32, signals: bool, window: &mut Window, cx: &mut App) -> ButtonMotion {
@@ -1076,6 +1120,10 @@ impl RenderOnce for ActionButton {
         let foreground = look.foreground(active && *hovered.read(cx), c);
         let opacity = if self.disabled && !pending { c.opacity(Opacity::Disabled) } else { 1. };
         let signals = self.signals && !crate::media::native::reduces_motion();
+        let presses = self.presses(window, cx);
+        if let Some(presses) = &presses {
+            self.label.presses = *presses.read(cx);
+        }
         let motion = self.motion(fill, opacity, signals, window, cx);
         let revealed = motion.revealed();
         let opacity = match (motion.grown_over, revealed) {
@@ -1175,6 +1223,9 @@ impl RenderOnce for ActionButton {
             .when_some(self.on_click.filter(|_| active), |button, on_click| {
                 button.takes_press().on_click(move |event, window, cx| {
                     cx.stop_propagation();
+                    if let Some(presses) = &presses {
+                        presses.update(cx, |presses, _| *presses += 1);
+                    }
                     on_click(event, window, cx)
                 })
             })

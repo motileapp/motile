@@ -22,10 +22,14 @@ extension ButtonStyle where Self == GlassButtonStyle {
 struct RefreshGlassButton: View {
     let pending: Bool
     let action: () -> Void
+    @State private var presses = 0
 
     var body: some View {
-        Button(action: action) {
-            TurningSymbol(symbol: .refreshCw, size: .lg, turning: pending)
+        Button {
+            presses += 1
+            action()
+        } label: {
+            TurningSymbol(symbol: .refreshCw, size: .lg, turning: pending, presses: presses)
         }
         .buttonStyle(.glassSymbol)
         .disabled(pending)

@@ -10,7 +10,7 @@ struct SettingsSections: View {
     /// The section shown beside the list, on a wide sheet, lit in it. Without one, each pushes.
     var selected: SettingsSection?
     let choose: (SettingsSection) -> Void
-    /// The result the arrow keys are on, which return opens.
+    /// The result the arrow keys are on, which return opens, lit only while a keyboard is connected.
     @State private var highlighted = Highlight()
 
     var body: some View {
@@ -81,7 +81,7 @@ struct SettingsSections: View {
                             SettingsTile(symbol: entry.section.symbol)
                         }
                     }
-                    .listRowBackground(highlighted.index == index ? Surface.card.color(.row) : Surface.card.color)
+                    .listRowBackground(store.shortcuts.shown && highlighted.index == index ? Surface.card.color(.row) : Surface.card.color)
                     .id(entry.id)
                 }
             }
