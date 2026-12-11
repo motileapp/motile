@@ -32,13 +32,25 @@ enum AntigravityLogo {
 
     private static let paths = shapes.map { SVGPath.path($0.path) }
 
-    /// Draws it in a square `side` wide, as far from the edges as the other logos, in a context
-    /// whose y goes down. Shadows are measured in points, so the context's own scale is taken out of them.
-    static func draw(in context: CGContext, side: CGFloat) {
-        let pixelsPerPoint = hypot(context.userSpaceToDeviceSpaceTransform.a, context.userSpaceToDeviceSpaceTransform.b)
+    /// The logo in a square `side` points wide at `pixelsPerPoint`, as far from the edges as the
+    /// other logos. It is drawn only in a bitmap of its own, whose shadows are measured in its
+    /// pixels: in a context of someone else's they may be in points, and the colours fall outside.
+    static func image(side: CGFloat, pixelsPerPoint: CGFloat) -> CGImage? {
+        let pixels = Int((side * pixelsPerPoint).rounded(.up))
+        guard pixels > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(
+                data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else { return nil }
+        context.translateBy(x: 0, y: CGFloat(pixels))
+        context.scaleBy(x: pixelsPerPoint, y: -pixelsPerPoint)
+        draw(in: context, side: side)
+        return context.makeImage()
+    }
+
+    private static func draw(in context: CGContext, side: CGFloat) {
         let scale = side / 24 * (22 / 24)
-        context.saveGState()
-        defer { context.restoreGState() }
         context.translateBy(x: side / 2, y: side / 2)
         context.scaleBy(x: scale, y: scale)
         context.translateBy(x: -12, y: -12)
@@ -46,14 +58,13 @@ enum AntigravityLogo {
         context.clip()
         // A shadow blurs as a Gaussian of half its blur: each shape is drawn out of
         // sight and only its shadow falls inside.
-        let toPixels = context.userSpaceToDeviceSpaceTransform
-        let points = hypot(toPixels.a, toPixels.b) / pixelsPerPoint
+        let pixels = hypot(context.ctm.a, context.ctm.b)
         let away: CGFloat = 1000
         for (shape, path) in zip(shapes, paths) {
             let color = shape.color.cgColor
             context.saveGState()
             context.clip(to: shape.region)
-            context.setShadow(offset: CGSize(width: away * points, height: 0), blur: shape.blur * 2 * points, color: color)
+            context.setShadow(offset: CGSize(width: away * pixels, height: 0), blur: shape.blur * 2 * pixels, color: color)
             context.translateBy(x: -away, y: 0)
             context.setFillColor(color)
             context.addPath(path)
