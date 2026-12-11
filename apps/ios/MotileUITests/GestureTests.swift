@@ -182,6 +182,24 @@ final class GestureTests: XCTestCase {
         app.navigationBars.buttons["Back"].tap()
     }
 
+    func testReturnInANewIssuesTitleGoesOnToItsDescription() {
+        app.swipeRight()
+        guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }
+        thread.tap()
+        app.buttons["Files and changes"].tap()
+        let issue = app.buttons["ENG-1 Greet by name"]
+        if !issue.waitForExistence(timeout: 3) { app.buttons["Linear"].firstMatch.tap() }
+        XCTAssertTrue(issue.waitForExistence(timeout: 10))
+        app.buttons["New Issue"].tap()
+        let title = app.textFields["Title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 3))
+        title.tap()
+        title.typeText("Greet in French\n")
+        app.typeText("Say bonjour")
+        XCTAssertEqual(title.value as? String, "Greet in French")
+        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value == %@", "Say bonjour")).firstMatch.waitForExistence(timeout: 3))
+    }
+
     func testASwipeToTheRightOnAThreadInTheSidebarMarksItDone() {
         app.swipeRight()
         guard let thread = row("Use an F-String in Greet") else { return XCTFail("no row") }

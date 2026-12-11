@@ -48,6 +48,7 @@ struct AgentAccountSheet: View {
     private var canSave: Bool { !account.name.trimmingCharacters(in: .whitespaces).isEmpty }
     /// Signing in saved everything the form has, so there is nothing left to save or to throw away.
     private var savedAsIs: Bool { savedBySignIn == edited }
+    private var canSubmit: Bool { savedAsIs || (canSave && !saving) }
 
     /// The account as the form has it.
     private var edited: AgentAccount {
@@ -165,12 +166,14 @@ struct AgentAccountSheet: View {
         }
         Section("Name") {
             TextField("Personal", text: $account.name)
+                .onReturn(submitting: canSubmit, last: false, submit)
         }
         Section {
             TextField(account.usualFolder, text: $account.folder)
                 .font(.system(.body, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+                .onReturn(submitting: canSubmit, last: variables.isEmpty, submit)
         } header: {
             Text("Folder")
         } footer: {
@@ -256,6 +259,7 @@ struct AgentAccountSheet: View {
                 TextField("NAME", text: edited.variable.name)
                     .font(.system(.footnote, design: .monospaced, weight: .medium))
                     .foregroundStyle(Color.themeMutedForeground)
+                    .onReturn(submitting: canSubmit, last: false, submit)
                 ZStack(alignment: .leading) {
                     SecureField(kept ? "••••••••" : "value", text: edited.variable.value)
                         .shown(variable.sensitive)
@@ -263,6 +267,7 @@ struct AgentAccountSheet: View {
                         .shown(!variable.sensitive)
                 }
                 .font(.system(.subheadline, design: .monospaced))
+                .onReturn(submitting: canSubmit, last: edited.wrappedValue.id == variables.last?.id, submit)
             }
             ActionButton(
                 icon: variable.sensitive ? .eyeOff : .eye, help: variable.sensitive ? "Sensitive: hidden and kept on \(server.shortName)" : "Shown: mark it sensitive",
@@ -286,9 +291,11 @@ struct AgentAccountSheet: View {
             }
             FormField("Name") {
                 InputField("Personal", text: $account.name)
+                    .onReturn(submitting: canSubmit, submit)
             }
             FormField("Folder", caption: folderCaption) {
                 InputField(account.usualFolder, text: $account.folder, monospaced: true)
+                    .onReturn(submitting: canSubmit, submit)
             }
             if account.agent == .codex {
                 HStack(spacing: 10) {
@@ -310,6 +317,7 @@ struct AgentAccountSheet: View {
                     ForEach($variables) { $edited in
                         variableRow($edited)
                     }
+                    .onReturn(submitting: canSubmit, submit)
                     ActionButton("Add a Variable", icon: .plus, size: .small) {
                         variables.append(EditedVariable(variable: AgentAccount.Variable(name: "", value: "", sensitive: true)))
                     }
@@ -363,6 +371,11 @@ struct AgentAccountSheet: View {
         guard isNew, signIn.step == .idle, account.folder.isEmpty || account.folder == suggestedFolder else { return }
         suggestedFolder = account.suggestedFolder(besides: server.agentAccounts)
         account.folder = suggestedFolder
+    }
+
+    /// What Return in the form's lines does: what its default button does.
+    private func submit() {
+        savedAsIs ? close() : save()
     }
 
     private func save() {

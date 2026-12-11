@@ -24,6 +24,7 @@ fun BackupPage() {
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val canSave = listOf(bucket, accessKey, secretKey).all { it.isNotBlank() }
+    val ready = canSave && !saving
 
     fun save() {
         saving = true
@@ -42,21 +43,21 @@ fun BackupPage() {
     SettingsScreen("S3 Backup", trailing) {
         SettingsList {
             group(header = "Endpoint", footer = "Empty for AWS.") {
-                row { SettingsField("https://<account>.r2.cloudflarestorage.com", endpoint, { endpoint = it }, monospaced = true) }
+                row { SettingsField("https://<account>.r2.cloudflarestorage.com", endpoint, { endpoint = it }, monospaced = true, onSubmit = ::save, ready = ready, last = false) }
             }
             group(header = "Region") {
-                row { SettingsField("us-east-1", region, { region = it }, monospaced = true) }
+                row { SettingsField("us-east-1", region, { region = it }, monospaced = true, onSubmit = ::save, ready = ready, last = false) }
             }
             group(header = "Bucket") {
-                row { SettingsField("motile-backup", bucket, { bucket = it }, monospaced = true) }
+                row { SettingsField("motile-backup", bucket, { bucket = it }, monospaced = true, onSubmit = ::save, ready = ready, last = false) }
             }
             group(
                 header = "Keys",
                 footer = "One of your servers checks the bucket first. Each server then backs up to it by itself and syncs through it. The keys stay on your servers and this ${Platform.device}.",
                 failure = error,
             ) {
-                row { SettingsField("Access key", accessKey, { accessKey = it }, monospaced = true) }
-                row { SettingsField("Secret key", secretKey, { secretKey = it }, monospaced = true, secure = true) }
+                row { SettingsField("Access key", accessKey, { accessKey = it }, monospaced = true, onSubmit = ::save, ready = ready, last = false) }
+                row { SettingsField("Secret key", secretKey, { secretKey = it }, monospaced = true, secure = true, onSubmit = ::save, ready = ready) }
             }
         }
     }

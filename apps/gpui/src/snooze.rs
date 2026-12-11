@@ -21,13 +21,11 @@ pub struct CustomSnoozeSheet {
 impl CustomSnoozeSheet {
     pub fn new(store: Entity<Store>, snooze: CustomSnooze, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let time = cx.new(|cx| InputState::new(window, cx).default_value("9:00").placeholder("Time"));
-        let subscription = cx.subscribe_in(&time, window, |this, _, event: &InputEvent, _, cx| match event {
-            InputEvent::PressEnter { .. } => this.submit(cx),
-            InputEvent::Change => {
+        let subscription = cx.subscribe(&time, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
                 this.error = None;
                 cx.notify();
             }
-            _ => {}
         });
         let day = Local::now().date_naive() + Duration::days(1);
         Self { store, snooze, day, time, error: None, _subscription: subscription }

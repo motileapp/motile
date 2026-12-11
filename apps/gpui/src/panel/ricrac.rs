@@ -897,10 +897,10 @@ impl NewIssue {
         let description = cx.new(|cx| TextareaState::new(window, cx).placeholder("Add a description"));
         let subscriptions = vec![
             cx.observe(&store, |_, _, cx| cx.notify()),
-            cx.subscribe(&title, |this: &mut Self, _, event: &InputEvent, cx| match event {
-                InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } => this.create(cx),
-                _ => {}
+            cx.subscribe(&title, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
             }),
         ];
         title.update(cx, |title, cx| title.focus(window, cx));
@@ -1088,10 +1088,11 @@ impl Render for NewIssue {
                 let _ = this.update(cx, |this, cx| this.close(cx));
             }
         });
+        let can_create = picked.is_some() && !title.is_empty();
         let create = ActionButton::new("new-issue-create", "Create Issue")
             .primary()
             .pending(creating)
-            .disabled(picked.is_none() || title.is_empty())
+            .disabled(!can_create)
             .on_click(cx.listener(|this, _, _, cx| this.create(cx)));
 
         let content = div()
@@ -1132,10 +1133,15 @@ impl Render for NewIssue {
             .child(
                 div().flex().justify_end().child(cancel.margin(beside(0., 4.))).child(create.margin(beside(4., 0.))),
             );
-        let close = cx.entity().downgrade();
+        let (close, submit) = (cx.entity().downgrade(), cx.entity().downgrade());
         modal("ricrac-new-issue", content, move |_, cx| {
             close.update(cx, |this, cx| this.close(cx)).ok();
         })
+        .on_return(move |_, cx| {
+            submit.update(cx, |this, cx| this.create(cx)).ok();
+        })
+        .can_return(can_create)
+        .command_return()
         .width(520.)
         .leaving(self.leaving)
     }

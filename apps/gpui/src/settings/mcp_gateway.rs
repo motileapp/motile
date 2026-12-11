@@ -945,19 +945,13 @@ impl AddSheet {
         let header = cx.new(|cx| InputState::new(window, cx).placeholder("Authorization"));
         let name = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
-            cx.subscribe_in(&search, window, |this, search, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.continue_with_address(cx),
-                _ => {
-                    let placeholder = host_name(&search.read(cx).value());
-                    this.name.update(cx, |name, cx| name.set_placeholder(placeholder, window, cx));
-                    cx.notify();
-                }
+            cx.subscribe_in(&search, window, |this, search, _: &InputEvent, window, cx| {
+                let placeholder = host_name(&search.read(cx).value());
+                this.name.update(cx, |name, cx| name.set_placeholder(placeholder, window, cx));
+                cx.notify();
             }),
             cx.subscribe(&key, |_, _, _: &InputEvent, cx| cx.notify()),
-            cx.subscribe(&name, |this, _, event: &InputEvent, cx| match event {
-                InputEvent::PressEnter { .. } => this.continue_with_address(cx),
-                _ => cx.notify(),
-            }),
+            cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify()),
             cx.observe(&store, |_, _, cx| cx.notify()),
         ];
         search.update(cx, |search, cx| search.focus(window, cx));
@@ -1342,6 +1336,10 @@ impl Render for AddSheet {
             }
         };
         self.focus_key = false;
+        let can_return = match self.step {
+            Step::Key { .. } => self.waiting || !text_of(&self.key, cx).is_empty(),
+            _ => true,
+        };
         let content = div()
             .p(px(20.))
             .flex()
@@ -1358,6 +1356,7 @@ impl Render for AddSheet {
         .on_return(move |_, cx| {
             submit.update(cx, |this, cx| this.on_return(cx)).ok();
         })
+        .can_return(can_return)
         .width(540.)
         .leaving(self.leaving)
     }
@@ -1448,6 +1447,7 @@ impl Render for RenameSheet {
         .on_return(move |_, cx| {
             save.update(cx, |this, cx| this.save(cx)).ok();
         })
+        .can_return(can_save)
         .width(420.)
         .leaving(self.leaving)
     }
@@ -1564,6 +1564,7 @@ impl Render for KeySheet {
         .on_return(move |_, cx| {
             save.update(cx, |this, cx| this.save(cx)).ok();
         })
+        .can_return(can_save || self.waiting)
         .width(420.)
         .leaving(self.leaving)
     }
@@ -1927,10 +1928,14 @@ impl Render for TrySheet {
                         .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 ),
             );
-        let close = cx.weak_entity();
+        let (close, run) = (cx.weak_entity(), cx.weak_entity());
         modal("mcp-server-try", scrolling("mcp-server-try-scroll", content, window), move |_, cx| {
             close.update(cx, |this, cx| this.close(cx)).ok();
         })
+        .on_return(move |_, cx| {
+            run.update(cx, |this, cx| this.run(cx)).ok();
+        })
+        .can_return(self.running || matches!(self.form, Loaded::Ready(_)))
         .width(600.)
         .leaving(self.leaving)
     }

@@ -120,10 +120,11 @@ impl Render for BackupSheet {
             .ghost()
             .margin(beside(0., 4.))
             .on_click(cx.listener(|this, _, _, cx| this.close(cx)));
+        let can_return = self.saving || self.can_save(cx);
         let save = ActionButton::new("backup-save", "Save")
             .primary()
             .pending(self.saving)
-            .disabled(!self.saving && !self.can_save(cx))
+            .disabled(!can_return)
             .margin(beside(4., 0.))
             .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
         let content = div()
@@ -147,6 +148,7 @@ impl Render for BackupSheet {
         .on_return(move |_, cx| {
             save.update(cx, |this, cx| this.save(cx)).ok();
         })
+        .can_return(can_return)
         .width(460.)
         .leaving(self.leaving)
     }

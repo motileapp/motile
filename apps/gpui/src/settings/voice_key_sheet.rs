@@ -100,9 +100,10 @@ impl Render for VoiceKeySheet {
             .ghost()
             .margin(beside(0., 4.))
             .on_click(cx.listener(|this, _, _, cx| this.close(cx)));
+        let can_save = !self.typed(cx).is_empty();
         let save = ActionButton::new("voice-key-save", "Save")
             .primary()
-            .disabled(self.typed(cx).is_empty())
+            .disabled(!can_save)
             .margin(beside(4., 0.))
             .on_click(cx.listener(|this, _, _, cx| this.save(cx)));
         let content = div()
@@ -141,6 +142,7 @@ impl Render for VoiceKeySheet {
         .on_return(move |_, cx| {
             save.update(cx, |this, cx| this.save(cx)).ok();
         })
+        .can_return(can_save)
         .width(380.)
         .leaving(self.leaving)
     }

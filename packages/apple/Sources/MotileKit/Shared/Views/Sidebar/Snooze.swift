@@ -114,6 +114,7 @@ struct CustomSnoozeSheet: View {
         TimeField(time: $time)
         #else
         InputField("Time", text: $time)
+            .onReturn(submitting: true, submit)
         #endif
     }
 

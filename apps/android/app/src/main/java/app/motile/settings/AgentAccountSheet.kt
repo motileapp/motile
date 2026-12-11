@@ -83,6 +83,7 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
     )
     // Signing in saved everything the form has, so there is nothing left to save or to throw away.
     val savedAsIs = savedBySignIn == edited
+    val canSubmit = savedAsIs || (canSave && !saving)
     // The agent signs in here, unless the server is too old for it: then with a command.
     val signsInHere = server.signsIn(account.agent)
     val step = signIn.step
@@ -135,6 +136,11 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
         }
     }
 
+    // What the action key in the form's fields does: what its bar's button does.
+    fun submit() {
+        if (savedAsIs) close() else save()
+    }
+
     val trailing: @Composable () -> Unit = {
         if (savedAsIs) SheetBarButton("Done") { close() }
         else SheetBarButton("Save", pending = saving, disabled = !canSave) { save() }
@@ -149,10 +155,15 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
                 }
             }
             group(header = "Name") {
-                row { SettingsField("Personal", account.name, { account = account.copy(name = it) }) }
+                row { SettingsField("Personal", account.name, { account = account.copy(name = it) }, onSubmit = ::submit, ready = canSubmit, last = false) }
             }
             group(header = "Folder", footer = "Where its sign-in is kept, as ${account.folderVariable}. Empty for ${account.usualFolder}.") {
-                row { SettingsField(account.usualFolder, account.folder, { account = account.copy(folder = it) }, monospaced = true) }
+                row {
+                    SettingsField(
+                        account.usualFolder, account.folder, { account = account.copy(folder = it) }, monospaced = true,
+                        onSubmit = ::submit, ready = canSubmit, last = variables.isEmpty(),
+                    )
+                }
             }
             if (account.agent == Agent.Codex) {
                 group(footer = "The folder keeps only the sign-in. Threads move between the two and go on where they were.") {
@@ -166,9 +177,8 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
                 footer = "Given to its agent: an API key or a router. A sensitive value stays on ${server.shortName} and is never shown again.",
             ) {
                 for (edited in variables) row {
-                    VariableRow(edited, kept = edited.variable.sensitive && account.variables.any { it.name == edited.variable.name && it.sensitive }, server) {
-                        variables.remove(edited)
-                    }
+                    val kept = edited.variable.sensitive && account.variables.any { it.name == edited.variable.name && it.sensitive }
+                    VariableRow(edited, kept, server, ::submit, canSubmit, last = edited == variables.last()) { variables.remove(edited) }
                 }
                 row {
                     SettingsPressRow({ variables.add(EditedVariable(AgentAccount.Variable("", "", sensitive = true))) }) {
@@ -208,21 +218,21 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
 
 /** A variable's name and value, with whether the value is sensitive and the way to take it out. */
 @Composable
-private fun VariableRow(edited: EditedVariable, kept: Boolean, server: Server, remove: () -> Unit) {
+private fun VariableRow(edited: EditedVariable, kept: Boolean, server: Server, submit: () -> Unit, ready: Boolean, last: Boolean, remove: () -> Unit) {
     val variable = edited.variable
     SettingsRow {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Box(Modifier.fillMaxWidth().height(ControlSize.Small.height)) {
                 InputField(
                     "NAME", variable.name, { edited.variable = variable.copy(name = it) }, variant = InputVariant.Bare, size = ControlSize.Small,
-                    monospaced = true, keyboardOptions = plainKeyboard,
+                    monospaced = true, keyboardOptions = plainKeyboard, onSubmit = submit, ready = ready, last = false,
                 )
             }
             Box(Modifier.fillMaxWidth().height(ControlSize.Regular.height)) {
                 InputField(
                     if (kept) "••••••••" else "value", variable.value, { edited.variable = variable.copy(value = it) }, variant = InputVariant.Bare,
-                    monospaced = true, secure = variable.sensitive, keyboardOptions = plainKeyboard,
-                    )
+                    monospaced = true, secure = variable.sensitive, keyboardOptions = plainKeyboard, onSubmit = submit, ready = ready, last = last,
+                )
             }
         }
         Row {

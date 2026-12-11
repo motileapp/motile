@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -38,7 +37,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -274,10 +272,10 @@ private fun ScreenUnlockForm(serverID: String, refused: Boolean) {
     val palette = LocalPalette.current
     var user by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    val passwordFocus = remember { FocusRequester() }
     LaunchedEffect(serverID) { user = ScreenCredentials.load(serverID)?.user ?: "" }
+    val canUnlock = user.isNotEmpty() && password.isNotEmpty()
     val unlock = {
-        if (user.isNotEmpty() && password.isNotEmpty()) {
+        if (canUnlock) {
             store.screen.unlock(serverID, user, password)
             password = ""
         }
@@ -288,16 +286,10 @@ private fun ScreenUnlockForm(serverID: String, refused: Boolean) {
                 Icon(Symbol.Lock, iconSize(text = TextSize.Sm))
                 Text("${store.server(serverID)?.shortName ?: "The server"} is locked", size = TextSize.Sm, weight = FontWeight.SemiBold, maxLines = 1)
             }
-            InputField(
-                "User", user, { user = it },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), onSubmit = { runCatching { passwordFocus.requestFocus() } },
-            )
-            InputField(
-                "Password", password, { password = it }, secure = true, focusRequester = passwordFocus,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), onSubmit = unlock,
-            )
+            InputField("User", user, { user = it }, onSubmit = unlock, ready = canUnlock, last = false)
+            InputField("Password", password, { password = it }, secure = true, onSubmit = unlock, ready = canUnlock)
             if (refused) Text("Wrong user or password", size = TextSize.Xs, color = palette.destructive)
-            ActionButton("Unlock", Symbol.LockOpen, variant = ButtonVariant.Primary, fills = true, disabled = user.isEmpty() || password.isEmpty(), onClick = unlock)
+            ActionButton("Unlock", Symbol.LockOpen, variant = ButtonVariant.Primary, fills = true, disabled = !canUnlock, onClick = unlock)
         }
     }
 }

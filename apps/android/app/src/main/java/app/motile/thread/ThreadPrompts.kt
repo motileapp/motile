@@ -93,7 +93,7 @@ private fun RenameDialog(thread: ThreadInfo, onDismiss: () -> Unit) {
                 Text("Rename thread", size = TextSize.Lg, weight = FontWeight.SemiBold)
                 InputField(
                     "Title", title, { title = it }, Modifier.fillMaxWidth(), size = ControlSize.Large, focusRequester = field,
-                    onSubmit = ::rename,
+                    onSubmit = ::rename, ready = title.isNotBlank(),
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     ActionButton("Cancel", variant = ButtonVariant.Ghost, size = ControlSize.Large, margin = beside(end = 8.dp), onClick = onDismiss)

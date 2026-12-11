@@ -1,8 +1,9 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// What Return does in the lines to type in inside a view, which `onReturn` says.
-    @Entry var lineReturn: (() -> Void)?
+    /// What Return does in the lines to type in inside a view, which `onReturn` says, or false
+    /// when it goes on to the next line.
+    @Entry var lineReturn: (() -> Bool)?
     /// What the keys `onLineKey` names do in the lines to type in inside a view.
     @Entry var lineKey: ((KeyEquivalent) -> KeyPress.Result)?
     /// What a dropdown's navigator does with the keys of the lines to type in inside a view, which
@@ -16,6 +17,20 @@ extension View {
     /// which SwiftUI doesn't tell of `onSubmit`.
     func onReturn(_ action: @escaping () -> Void) -> some View {
         modifier(ReturnAction(action: action))
+    }
+
+    /// Return in the lines of a form inside this view, as Linear's forms take it: submits the
+    /// form, as its default button does, while it is `ready`, and does nothing until then. On iOS
+    /// a line that isn't the form's `last` shows Next and goes on to the next line instead, as
+    /// Apple's forms do.
+    func onReturn(submitting ready: Bool, last: Bool = true, _ submit: @escaping () -> Void) -> some View {
+        modifier(FormReturn(ready: ready, last: last, submit: submit))
+    }
+
+    /// Return in the lines inside this view goes on to the next line, as from a title to its
+    /// description.
+    func returnGoesToNextLine() -> some View {
+        modifier(NextLine())
     }
 
     /// What a key does in the lines to type in inside this view, before the line itself and
@@ -39,15 +54,52 @@ extension View {
 private struct ReturnAction: ViewModifier {
     @Environment(\.lineReturn) private var outer
     let action: () -> Void
+    var ready = true
 
     func body(content: Content) -> some View {
-        let outer = outer
+        let (outer, action, ready) = (outer, action, ready)
         content
-            .onSubmit(action)
-            .environment(\.lineReturn) {
+            .onSubmit {
+                guard ready else { return }
                 action()
-                outer?()
             }
+            .environment(\.lineReturn) {
+                guard ready else { return true }
+                action()
+                _ = outer?()
+                return true
+            }
+    }
+}
+
+private struct FormReturn: ViewModifier {
+    let ready: Bool
+    let last: Bool
+    let submit: () -> Void
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if last {
+            content.submitLabel(.done).modifier(ReturnAction(action: submit, ready: ready))
+        } else {
+            content.modifier(NextLine())
+        }
+        #else
+        content.modifier(ReturnAction(action: submit, ready: ready))
+        #endif
+    }
+}
+
+private struct NextLine: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            .submitLabel(.next)
+            .onAppear { ReachedFields.watch() }
+            .onSubmit { ReachedFields.focusNext() }
+        #else
+        content.environment(\.lineReturn) { false }
+        #endif
     }
 }
 

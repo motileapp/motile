@@ -409,12 +409,15 @@ struct McpServerAddSheet: View {
             .font(.ui(.sm))
             .foregroundStyle(Color.themeMutedForeground)
             .fixedSize(horizontal: false, vertical: true)
+        let submit = { addWithKey(url: url, given: given) }
+        let ready = !key.trimmingCharacters(in: .whitespaces).isEmpty
         InputField("Key", text: $key, monospaced: true, secure: true, focus: $keyFocused)
-            .onReturn { addWithKey(url: url, given: given) }
+            .onReturn(submitting: ready, last: false, submit)
             .onAppear { keyFocused = true }
         VStack(alignment: .leading, spacing: 6) {
             SheetLabel("Header")
             InputField("Authorization", text: $header, monospaced: true)
+                .onReturn(submitting: ready, submit)
         }
     }
 
@@ -625,10 +628,11 @@ struct McpServerKeySheet: View {
                 .foregroundStyle(Color.themeMutedForeground)
                 .fixedSize(horizontal: false, vertical: true)
             InputField("Key", text: $key, monospaced: true, secure: true, focus: $focused)
-                .onReturn(save)
+                .onReturn(submitting: !empty, last: false, save)
             VStack(alignment: .leading, spacing: 6) {
                 SheetLabel("Header")
                 InputField("Authorization", text: $header, monospaced: true)
+                    .onReturn(submitting: !empty, save)
             }
             if let error {
                 Text(error)
@@ -758,7 +762,8 @@ struct McpServerTrySheet: View {
         }
     }
 
-    @ViewBuilder private func field(_ field: McpServerField) -> some View {
+    /// One of the tool's fields, which is the `last` line of its form.
+    @ViewBuilder private func field(_ field: McpServerField, last: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Text(field.name)
@@ -781,8 +786,8 @@ struct McpServerTrySheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             switch field.kind {
-            case .text: InputField(field.name, text: binding(field.name))
-            case .number: InputField("0", text: binding(field.name), numeric: true)
+            case .text: InputField(field.name, text: binding(field.name)).onReturn(submitting: !running, last: last, run)
+            case .number: InputField("0", text: binding(field.name), numeric: true).onReturn(submitting: !running, last: last, run)
             case .json: TextArea("{}", text: binding(field.name), monospaced: true, lines: 2, maxLines: 8)
             case .choice:
                 ActionMenu(values[field.name].flatMap { $0.isEmpty ? nil : $0 } ?? "Pick One", variant: .outline) {
@@ -811,7 +816,8 @@ struct McpServerTrySheet: View {
         case .failed(let message):
             Text(message).font(.ui(.xs)).foregroundStyle(Color.themeWarning)
         case .ready(let made):
-            ForEach(made) { self.field($0) }
+            let lines = made.filter { $0.kind == .text || $0.kind == .number }
+            ForEach(made) { self.field($0, last: $0.id == lines.last?.id) }
         }
         if let picked, picked.kind != .read {
             HStack(spacing: 6) {

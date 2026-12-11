@@ -349,6 +349,7 @@ private struct ConditionEditor: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             InputField("Always", text: $when, size: .large, monospaced: true, focus: $typing)
+                .onReturn(submitting: check.whenError == nil) { save(when.trimmingCharacters(in: .whitespaces)) }
             if let error = check.whenError {
                 note(error, symbol: .circleX, color: .themeDestructive)
             } else if !check.unknown.isEmpty {
