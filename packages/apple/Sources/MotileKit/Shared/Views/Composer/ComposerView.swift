@@ -140,7 +140,8 @@ struct ComposerView: View {
             ComposerRows(collapsed: collapsed, micRoom: store.dictation.available ? ComposerMicButton.room : 0) {
                 text
                     .reporting(focus: $focused)
-                    .focusing(on: pressed + store.composerPress)
+                    .focusing(on: pressed + store.composerPresses(scope))
+                    .onAppear { if (scope.sideChat?.focus ?? 0) > 0 { pressed += 1 } }
                     .frame(height: textHeight)
                     .opacity(listening ? 0 : 1)
                 ComposerTouchControls(collapsed: collapsed)

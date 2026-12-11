@@ -55,7 +55,13 @@ extension AppStore {
     /// Shows the side chat as a tab of the right panel, its composer taking the keys.
     func openSideChat(_ threadID: String) {
         rightPanel.open(.sideChat(threadID))
-        sideChat?.focus += 1
+        focusSideChat(threadID)
+    }
+
+    /// Has the side chat's composer take the keys, once the panel shows it if it doesn't yet.
+    private func focusSideChat(_ threadID: String) {
+        guard let sideChat, sideChat.threadID == threadID else { return sideChatToFocus = threadID }
+        sideChat.focus += 1
     }
 
     /// The tab's title: the side chat's, once its server named it.
@@ -77,6 +83,10 @@ extension AppStore {
         guard let parent = selectedThread else { return }
         let sideChat = SideChat(threadID: threadID, parent: parent)
         sideChat.transcript.begin(threadID: threadID)
+        if sideChatToFocus == threadID {
+            sideChatToFocus = nil
+            sideChat.focus = 1
+        }
         self.sideChat = sideChat
         openSideChatThread()
     }
@@ -178,14 +188,15 @@ extension AppStore {
 
     /// Shows a new side chat, over the list of the others, in the side chat's tab.
     func showSideChats(from threadID: String) {
-        rightPanel.replace(.sideChat(threadID), with: .sideChat(UUID().uuidString.lowercased()))
-        sideChat?.focus += 1
+        let draftID = UUID().uuidString.lowercased()
+        rightPanel.replace(.sideChat(threadID), with: .sideChat(draftID))
+        focusSideChat(draftID)
     }
 
     /// Shows an earlier side chat in the tab of the one that waits for its first message.
     func switchSideChat(from draftID: String, to threadID: String) {
         rightPanel.replace(.sideChat(draftID), with: .sideChat(threadID))
-        sideChat?.focus += 1
+        focusSideChat(threadID)
     }
 
     /// The open thread's side chat that waits for the user, or else one that works, for the strip
