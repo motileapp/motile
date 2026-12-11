@@ -93,8 +93,7 @@ extension AppStore {
             switch result {
             case .success(let answer):
                 let id = UUID().uuidString.lowercased()
-                self.setText(answer.string("link") + " ", for: id)
-                self.openSideChat(id)
+                self.appendLink(answer.string("link"), inDraft: id) { [weak self] in self?.openSideChat(id) }
             case .failure(let error):
                 self.alert(error)
             }

@@ -244,18 +244,19 @@ struct ComposerTextView: NSViewRepresentable {
         }
 
         /// Makes the composer as tall as its text, within limits. Typing grows it in the same
-        /// frame as the new line; during a view update the height can only change after it.
+        /// frame as the new line; during a view update the height can only change after it, and is
+        /// measured then, so that a later change of the text wins.
         func measure(deferred: Bool = true) {
+            guard !deferred else {
+                DispatchQueue.main.async { self.measure(deferred: false) }
+                return
+            }
             guard let view = textView, let container = view.textContainer, let layout = view.layoutManager else { return }
             layout.ensureLayout(for: container)
             let used = layout.usedRect(for: container).height + view.textContainerInset.height * 2
             let height = min(parent.heights.upperBound, max(parent.heights.lowerBound, ceil(used)))
             guard abs(parent.height - height) > 0.5 else { return }
-            guard deferred else {
-                parent.height = height
-                return
-            }
-            DispatchQueue.main.async { self.parent.height = height }
+            parent.height = height
         }
     }
 }
@@ -281,6 +282,14 @@ final class ComposerNSTextView: PointerTextView {
 
     /// What is written, with each chip as it stands in the text.
     var text: String { textStorage?.withSkillNames ?? string }
+
+    /// Its text wraps again at a new width, as when a panel it opened in slides to its size.
+    override func setFrameSize(_ newSize: NSSize) {
+        let widened = newSize.width != frame.width
+        super.setFrameSize(newSize)
+        guard widened else { return }
+        (delegate as? ComposerTextView.Coordinator)?.measure()
+    }
 
     override func keyDown(with event: NSEvent) {
         if let skills, skills.takesKeys(), !hasMarkedText(), let key = SkillMenuKey(event, onReturn: onSubmit) {

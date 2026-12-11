@@ -47,9 +47,13 @@ impl Store {
                 return;
             }
             let thread_id = uuid::Uuid::new_v4().to_string();
-            store.set_text(format!("{link} "), &thread_id);
-            store.open_side_chat(thread_id, cx);
-            cx.notify();
+            let draft = with_link("", &link);
+            store.read_skill_spans(&ComposerScope::Main, draft.clone(), cx, move |store, spans, cx| {
+                store.skills.chipped = Some((draft.clone(), spans));
+                store.set_text(draft, &thread_id);
+                store.open_side_chat(thread_id, cx);
+                cx.notify();
+            });
         });
     }
 
