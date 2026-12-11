@@ -432,7 +432,7 @@ extension Color {
 
 /// How much of a colour shows: every opacity in the clients is one of these.
 enum Opacity {
-    case overlay, overlayStronger, disabled, lit, litPicture, shadow, shadowStronger, shadowStrongest, colorTint, colorTintStronger, colorTintChart, colorTintChartStronger, colorTintChartStrongest, shimmerBandEdge, shimmerBandMiddle, glow, glowFaint, glowBright, glassTint, accentOpacity, accentTint
+    case overlay, overlayStronger, disabled, lit, litPicture, shadow, shadowStronger, shadowStrongest, colorTint, colorTintStronger, colorTintChart, colorTintChartStronger, colorTintChartStrongest, shimmerBandEdge, shimmerBandMiddle, glow, glowFaint, glowBright, glassTint, accentOpacity, accentTint, chipTint, chipTintLit, chipEdge
 
     var light: CGFloat {
         switch self {
@@ -457,6 +457,9 @@ enum Opacity {
         case .glassTint: 0.2
         case .accentOpacity: 0.1
         case .accentTint: 0.12
+        case .chipTint: 0.05
+        case .chipTintLit: 0.12
+        case .chipEdge: 0.1
         }
     }
 
@@ -483,6 +486,9 @@ enum Opacity {
         case .glassTint: 0.5
         case .accentOpacity: 0.1
         case .accentTint: 0.08
+        case .chipTint: 0.07
+        case .chipTintLit: 0.14
+        case .chipEdge: 0.1
         }
     }
 }

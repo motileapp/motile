@@ -610,6 +610,8 @@ final class RowTextView: PointerTextView {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
+    /// Opens the card of the model a chip names, under the chip's place in the view, and says when it closes.
+    var onModelLink: ((ModelMention, CGRect, _ closed: @escaping () -> Void) -> Void)?
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
     var onSideChat: ((String) -> Void)?
@@ -759,7 +761,22 @@ final class RowTextView: PointerTextView {
         needsDisplay = true
     }
 
+    /// Opens a model chip's card, with the chip lit until it closes.
+    private func openCard(of model: ModelMention, at range: NSRange, place: CGRect) {
+        guard let manager = layoutManager as? DecoratingLayoutManager, let onModelLink else { return }
+        manager.heldChip = range
+        needsDisplay = true
+        onModelLink(model, place) { [weak self, weak manager] in
+            guard let manager, manager.heldChip == range else { return }
+            manager.heldChip = nil
+            self?.needsDisplay = true
+        }
+    }
+
     override func clicked(onLink link: Any, at charIndex: Int) {
+        if let model = textStorage?.modelMention(at: charIndex), let range = textStorage?.chipRange(at: charIndex), let place = rect(of: range) {
+            return openCard(of: model, at: range, place: place)
+        }
         guard let url = link as? URL else { return super.clicked(onLink: link, at: charIndex) }
         if let file = FileLink(url: url) { return onFileLink?(file) ?? () }
         if let quote = textStorage?.quoteLink(to: url) { return onQuoteLink?(quote) ?? () }

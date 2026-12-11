@@ -233,6 +233,9 @@ pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
     if url.starts_with(motile_protocol::thread_links::SCHEME) {
         return super::thread_links::open(url, window, cx);
     }
+    if url.starts_with(super::model_cards::SCHEME) {
+        return super::model_cards::toggle(url, window, cx);
+    }
     if let Some(file) = super::file_links::parse(url) {
         return super::file_links::open(&file, cx);
     }

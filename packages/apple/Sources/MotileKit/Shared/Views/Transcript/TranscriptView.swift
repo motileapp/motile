@@ -65,6 +65,7 @@ final class TranscriptView: FlippedView, RowOwner {
     /// A row asked for was brought into sight.
     var onRevealed: ((String) -> Void)?
     var makeSenderCard: ((MessageAvatar, MessageSender) -> AnyView)?
+    var makeModelCard: ((ModelMention) -> AnyView)?
     /// Whether a file that couldn't be fetched can be asked for again.
     var canFetchAgain: (() -> Bool)?
     /// What the user did to a node of a program: the row, the node and the event.
@@ -1505,6 +1506,8 @@ final class TranscriptView: FlippedView, RowOwner {
     func summary(of link: ThreadLink) -> String? { describeThread?(link) }
 
     func senderCard(avatar: MessageAvatar, sender: MessageSender) -> AnyView? { makeSenderCard?(avatar, sender) }
+
+    func modelCard(_ mention: ModelMention) -> AnyView? { makeModelCard?(mention) }
 
     var fetchesAgain: Bool { canFetchAgain?() ?? true }
 

@@ -163,6 +163,9 @@ public enum SharedTokens {
     public static let glassTintOpacity: (light: CGFloat, dark: CGFloat) = (0.2, 0.5)
     public static let accentOpacityOpacity: (light: CGFloat, dark: CGFloat) = (0.1, 0.1)
     public static let accentTintOpacity: (light: CGFloat, dark: CGFloat) = (0.12, 0.08)
+    public static let chipTintOpacity: (light: CGFloat, dark: CGFloat) = (0.05, 0.07)
+    public static let chipTintLitOpacity: (light: CGFloat, dark: CGFloat) = (0.12, 0.14)
+    public static let chipEdgeOpacity: (light: CGFloat, dark: CGFloat) = (0.1, 0.1)
 }
 
 /// How large text is, as on the Mac.

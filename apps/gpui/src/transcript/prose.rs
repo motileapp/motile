@@ -26,8 +26,8 @@ pub enum ParaStyle {
     Quote(u8),
 }
 
-/// A chip of a text, by bytes of it: what it says, what it stands for, and the thread, the reply or
-/// the file it opens.
+/// A chip of a text, by bytes of it: what it says, what it stands for, and the thread, the reply,
+/// the file or the model's card it opens.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chip {
     pub range: Range<usize>,
@@ -39,6 +39,7 @@ pub struct Chip {
 impl Chip {
     fn of(range: Range<usize>, chip: &SkillChip) -> Self {
         let kind = match (&chip.quote, &chip.thread, &chip.file, chip.command) {
+            _ if let Some(model) = &chip.model => Kind::Model(model.agent),
             (Some(quote), _, _, _) if quote.kind == quotes::Kind::Reply => Kind::Reply,
             (Some(_), _, _, _) => Kind::Quote,
             (None, Some(_), _, _) => Kind::Thread,
@@ -47,9 +48,10 @@ impl Chip {
             (None, None, None, false) => Kind::Skill,
         };
         let url = chip
-            .quote
+            .model
             .as_ref()
-            .map(crate::transcript::quotes::address)
+            .map(|model| model.url.clone())
+            .or_else(|| chip.quote.as_ref().map(crate::transcript::quotes::address))
             .or_else(|| chip.thread.as_ref().map(|thread| thread.url.clone()))
             .or_else(|| chip.file.as_ref().map(crate::transcript::file_links::address));
         Self { range, label: chip.label.clone(), kind, url }
@@ -470,6 +472,16 @@ mod tests {
             .collect();
         assert_eq!(written, vec![quote, reply]);
         assert_eq!(&text[chips[1].range.clone()], reply);
+    }
+
+    #[test]
+    fn a_model_s_mention_is_a_chip_of_its_agent_that_opens_its_card() {
+        let text = "Have model:codex/gpt-6.2-sol look";
+        let chips = skill_ranges(text, &motile_core::render::rows::skill_chips(text, &[]));
+        assert_eq!(chips.len(), 1);
+        assert_eq!(&text[chips[0].range.clone()], "model:codex/gpt-6.2-sol");
+        let url = Some("motile://model/codex/gpt-6.2-sol");
+        assert_eq!((chips[0].kind, chips[0].url.as_deref()), (Kind::Model(motile_protocol::wire::Agent::Codex), url));
     }
 
     #[test]

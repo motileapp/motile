@@ -94,8 +94,10 @@ private struct SkillMenuRow: View {
     var body: some View {
         HStack(spacing: 8) {
             // Motile's own commands and the threads aren't skills, and say what they are.
-            let skill = row.source != "Motile" && row.link == nil
-            if let thread {
+            let skill = row.source != "Motile" && row.link == nil && row.model == nil
+            if let model = row.model {
+                AgentIcon(agent: model.agent, size: .md)
+            } else if let thread {
                 ProjectIcon(project: store.project(thread.projectID), size: .md)
             } else {
                 Image(skill ? SkillChip.symbol : row.symbol, size: .md)

@@ -57,6 +57,7 @@ use crate::linear;
 use crate::link::{Link, LinkEvent, State, Status};
 use crate::mcp_servers;
 use crate::media::{self, MediaCache};
+use crate::model_mentions::KnownModel;
 use crate::outbox::{Outbox, Outgoing};
 use crate::preferences;
 use crate::pull_request;
@@ -3080,6 +3081,12 @@ impl Core {
         ThreadState::of_children(threads, server_id, thread_id)
     }
 
+    /// The models the server runs, or every server's.
+    fn known_models(&self, server_id: Option<&str>) -> Vec<KnownModel> {
+        let servers = self.servers.iter().filter(|server| server_id.is_none_or(|id| server.device.public_key == id));
+        KnownModel::of(servers.flat_map(|server| server.info.iter().flat_map(|info| &info.models)))
+    }
+
     /// The account's servers' names, by id.
     fn server_names(&self) -> HashMap<String, String> {
         let names =
@@ -3093,7 +3100,7 @@ impl Core {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
         let thread = server.and_then(|server| server.threads.get(thread_id));
         let cwd = thread.map(|thread| thread.cwd.clone()).unwrap_or_default();
-        let places = Places::of(&server_id, thread, self.server_names());
+        let places = Places { models: self.known_models(None), ..Places::of(&server_id, thread, self.server_names()) };
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let splices = [open.transcript.set_cwd(&cwd), open.transcript.set_places(places)];
         for splice in splices.into_iter().flatten() {
@@ -5350,7 +5357,8 @@ impl Core {
             }
             Command::SkillMenu { server_id, project_id, account, before_cursor, thread_id } => {
                 let threads = || self.thread_choices(&server_id, thread_id.as_deref());
-                if let Some(menu) = skills::thread_menu(&before_cursor, &threads()) {
+                let models = || self.known_models(Some(&server_id));
+                if let Some(menu) = skills::mention_menu(&before_cursor, &threads(), &models()) {
                     return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));
                 }
                 if skills::typed(&before_cursor).is_none() {
@@ -5367,8 +5375,9 @@ impl Core {
             }
             Command::SkillChips { server_id, project_id, account, text, thread_id } => {
                 let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
+                let models = self.known_models(None);
                 if motile_protocol::skills::mentions(&text).is_empty() {
-                    return self.reply(id, Ok(json!({ "chips": skills::chips(&text, &[], side_chats) })));
+                    return self.reply(id, Ok(json!({ "chips": skills::chips(&text, &[], &models, side_chats) })));
                 }
                 self.answer_with_skills(
                     id,
@@ -5376,7 +5385,7 @@ impl Core {
                     project_id,
                     account,
                     false,
-                    move |skills| json!({ "chips": skills::chips(&text, skills, side_chats) }),
+                    move |skills| json!({ "chips": skills::chips(&text, skills, &models, side_chats) }),
                 );
             }
             Command::Collapses { text } => {
@@ -7159,7 +7168,8 @@ impl Core {
         let since = self.cache.synced_rev(thread_id);
         let agents = self.cache.agents(thread_id);
         let threads = self.children_states(server_id, thread_id);
-        let places = Places::of(server_id, thread.as_ref(), self.server_names());
+        let places =
+            Places { models: self.known_models(None), ..Places::of(server_id, thread.as_ref(), self.server_names()) };
         let mut transcript = Transcript::new(&cwd);
         transcript.hide_changes(self.changes_hidden);
         transcript.set_places(places);

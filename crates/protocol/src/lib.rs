@@ -12,6 +12,7 @@ pub mod gateway_wire;
 pub mod identity;
 pub mod link;
 pub mod media;
+pub mod model_mentions;
 pub mod quotes;
 pub mod relay;
 pub mod resets;

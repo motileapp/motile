@@ -600,6 +600,9 @@ enum class Opacity(val light: Float, val dark: Float) {
     GlassTint(0.2f, 0.5f),
     AccentOpacity(0.1f, 0.1f),
     AccentTint(0.12f, 0.08f),
+    ChipTint(0.05f, 0.07f),
+    ChipTintLit(0.12f, 0.14f),
+    ChipEdge(0.1f, 0.1f),
 }
 
 /** How round corners are: every radius is one of these. */

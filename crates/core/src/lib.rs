@@ -28,6 +28,7 @@ pub mod log;
 pub mod markup;
 pub mod mcp_servers;
 pub mod media;
+pub mod model_mentions;
 pub mod model_search;
 pub mod outbox;
 pub mod preferences;

@@ -545,6 +545,8 @@ final class RowTextView: UITextView, UITextViewDelegate {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
+    /// Opens the card of the model a chip names, under the chip's place in the view, and says when it closes.
+    var onModelLink: ((ModelMention, CGRect, _ closed: @escaping () -> Void) -> Void)?
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
     var onSideChat: ((String) -> Void)?
@@ -690,7 +692,20 @@ final class RowTextView: UITextView, UITextViewDelegate {
             let url = system.storage.attribute(.link, at: index, effectiveRange: nil) as? URL
         else { return }
         linkOpenedAt = CACurrentMediaTime()
+        if let model = system.storage.modelMention(at: index), let range = system.storage.chipRange(at: index), let place = rect(of: range) {
+            return openCard(of: model, at: range, place: place)
+        }
         open(url)
+    }
+
+    /// Opens a model chip's card, with the chip lit until it closes.
+    private func openCard(of model: ModelMention, at range: NSRange, place: CGRect) {
+        guard let manager = system.layout as? DecoratingLayoutManager, let onModelLink else { return }
+        manager.heldChip = range
+        onModelLink(model, place) { [weak manager] in
+            guard let manager, manager.heldChip == range else { return }
+            manager.heldChip = nil
+        }
     }
 
     private func open(_ url: URL) {

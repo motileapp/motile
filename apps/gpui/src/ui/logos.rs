@@ -34,6 +34,21 @@ pub fn agent_icon_side(agent: Agent, side: f32, cx: &App) -> AnyElement {
     svg().path(path).size(px(side)).flex_shrink_0().text_color(agent_color(agent, colors(cx))).into_any_element()
 }
 
+/// An agent's logo to paint before a model's chip's name: Antigravity's once its picture is read.
+pub fn agent_lead(agent: Agent, window: &mut Window, cx: &mut App) -> crate::ui::skill_chip::Lead {
+    use crate::ui::skill_chip::Lead;
+    let color = agent_color(agent, colors(cx));
+    match agent {
+        Agent::Claude => Lead::Logo("icons/claude.svg".into(), color),
+        Agent::Codex => Lead::Logo("icons/openai.svg".into(), color),
+        Agent::Antigravity => {
+            let picture = Resource::Embedded("icons/antigravity.svg".into());
+            let read = window.use_asset::<ImgResourceLoader>(&picture, cx).and_then(Result::ok);
+            read.map_or(Lead::Symbol(crate::ui::skill_chip::SYMBOL), Lead::Image)
+        }
+    }
+}
+
 pub fn github_mark(size: IconSize, cx: &App) -> Svg {
     svg().path("icons/github-mark.svg").size(px(size.side())).flex_shrink_0().text_color(colors(cx).foreground)
 }

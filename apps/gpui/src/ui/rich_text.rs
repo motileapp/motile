@@ -630,14 +630,16 @@ impl Element for RichText {
             if pieces.is_empty() {
                 continue;
             }
-            let opened = matches!(kind, Kind::Thread | Kind::Quote | Kind::Reply | Kind::File)
+            let opened = matches!(kind, Kind::Thread | Kind::Quote | Kind::Reply | Kind::File | Kind::Model(_))
                 .then(|| self.links.iter().find(|(range, _)| range.contains(&name.start)).map(|(_, url)| url.clone()))
                 .flatten();
             let (lead, lit) = match &opened {
                 Some(url) => {
-                    let lit = crate::transcript::thread_links::lit(&self.id, url, cx);
+                    let lit = crate::transcript::thread_links::lit(&self.id, url, cx)
+                        || crate::transcript::model_cards::holds(&self.id, url, cx);
                     match kind {
                         Kind::Thread => (crate::transcript::thread_links::lead(url, window, cx), lit),
+                        Kind::Model(agent) => (crate::ui::logos::agent_lead(agent, window, cx), lit),
                         _ => (skill_chip::Lead::Symbol(kind.symbol()), lit),
                     }
                 }
@@ -740,6 +742,7 @@ fn line_spans(text: &str, layout: &TextLayout, range: Range<usize>, room: Pixels
 /// Whether the address is a chip's: a thread's, a reply's or a file's, which opens in the app.
 fn is_chip(url: &str) -> bool {
     url.starts_with(motile_protocol::thread_links::SCHEME)
+        || url.starts_with(crate::transcript::model_cards::SCHEME)
         || crate::transcript::file_links::parse(url).is_some()
         || crate::transcript::quotes::parse(url).is_some()
 }
