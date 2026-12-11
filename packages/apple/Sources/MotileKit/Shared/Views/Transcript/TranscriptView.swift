@@ -197,9 +197,9 @@ final class TranscriptView: FlippedView, RowOwner {
     private static let nearEnd: CGFloat = 80
 
     /// How far the end has to be below the viewport for the jump button to show.
-    private var jumpDistance: CGFloat { max(200, viewportHeight / 2) }
+    private var jumpDistance: CGFloat { max(100, viewportHeight / 4) }
     /// How far up from the end the viewport has to be for the way to the top to show.
-    private var topDistance: CGFloat { viewportHeight * 5 }
+    private var topDistance: CGFloat { viewportHeight * 3 }
 
     private let scroller = TranscriptScroller()
     private var document: FlippedView { scroller.document }
@@ -1117,7 +1117,7 @@ final class TranscriptView: FlippedView, RowOwner {
     }
 
     /// The way to the end shows once the end is out of sight, and the way to the top once the
-    /// viewport is five screens up from the end, unless something else lies over the top.
+    /// viewport is three screens up from the end, unless something else lies over the top.
     private func updateJumpButton() {
         let distance = endY - scroller.offsetY
         show(jumpButton, !pinned && !rows.isEmpty && distance >= jumpDistance)

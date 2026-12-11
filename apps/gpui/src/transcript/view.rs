@@ -578,7 +578,7 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// The way to the top shows once the viewport is five viewports up from the end, unless the
+    /// The way to the top shows once the viewport is three viewports up from the end, unless the
     /// view is at the thread's top already or something else lies over the top of the rows.
     fn shows_top_button(&self, cx: &App) -> bool {
         let model = self.model.read(cx);
@@ -591,7 +591,7 @@ impl TranscriptView {
             !model.earlier && self.list(cx).logical_scroll_top().item_ix <= 1 && self.scroll_offsets(cx).0 < viewport;
         let store = self.store.read(cx);
         let top_taken = self.find_cover_now(cx) > 0. || store.open_toast().is_some() || store.shows_finding(cx);
-        !model.rows.is_empty() && !at_top && !top_taken && self.distance_to_end(cx) >= viewport * 5.
+        !model.rows.is_empty() && !at_top && !top_taken && self.distance_to_end(cx) >= viewport * 3.
     }
 
     /// Scrolls to the row, and to the current match in it, a frame at a time: the row into the
@@ -901,7 +901,7 @@ impl Render for TranscriptView {
         let viewport = self.viewport_height(cx);
         let show_jump = !self.pinned(cx)
             && !self.model.read(cx).rows.is_empty()
-            && self.distance_to_end(cx) >= (viewport / 2.).max(200.);
+            && self.distance_to_end(cx) >= (viewport / 4.).max(100.);
         let show_top = self.shows_top_button(cx);
         let started_by = match self.agent || self.side_chat {
             true => None,
