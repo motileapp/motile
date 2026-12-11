@@ -6,8 +6,8 @@ import app.motile.platform.Symbol
 /** A page of the settings, listed in the settings' sidebar. */
 enum class SettingsSection(val raw: String) {
     // In the order they are reached for: what the client is, then what it works with, and the keys last.
-    General("general"), Notifications("notifications"), Voice("voice"), Accounts("accounts"), Servers("servers"), AgentGateway("agentGateway"), McpGateway("mcpGateway"), Projects("projects"),
-    PullRequests("pullRequests"), TextGeneration("textGeneration"), Integrations("integrations"), Keyboard("keyboard");
+    General("general"), Notifications("notifications"), Accounts("accounts"), Servers("servers"), AgentGateway("agentGateway"), McpGateway("mcpGateway"), Projects("projects"),
+    PullRequests("pullRequests"), TextGeneration("textGeneration"), Voice("voice"), Integrations("integrations"), Keyboard("keyboard");
 
     val title: String
         get() = when (this) {
