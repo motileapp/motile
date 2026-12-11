@@ -221,6 +221,30 @@ class DictationTest {
         assertEquals(0f to 0f, WaveLevels.mark(0.5f, at = 0f, bar, dot, height))
     }
 
+    @Test
+    fun theFirstLevelComesInAfterThePlaceToCome() {
+        val wave = WaveLevels(startedAt = 1000).plus(0.1f, at = 1350).plus(0.2f, at = 1400).plus(0.3f, at = 1400)
+        assertNull(wave.level(6))
+        assertEquals(listOf(0.1f, 0.2f, 0.3f), (7..9).map { wave.level(it) })
+    }
+
+    @Test
+    fun aLevelAfterAStallLeavesDotsBeforeIt() {
+        val wave = WaveLevels(startedAt = 1000).plus(0.5f, at = 1350).plus(0.7f, at = 3000)
+        assertEquals(0f, wave.level(20))
+        assertEquals(0.7f, wave.level(35))
+        assertNull(wave.level(36))
+    }
+
+    @Test
+    fun theWaveKeepsItsNewestLevels() {
+        var wave = WaveLevels(startedAt = 1000)
+        repeat(WaveLevels.COUNT + 10) { wave = wave.plus(0.5f, at = 1350) }
+        assertEquals(WaveLevels.COUNT, wave.levels.size)
+        assertNull(wave.level(7 + 9))
+        assertEquals(0.5f, wave.level(7 + WaveLevels.COUNT + 9))
+    }
+
     private fun model(id: String, status: String, size: Double = 1_624_000_000.0, selected: Boolean = false) =
         VoiceModel.of(json("id" to id, "name" to id, "size" to size, "status" to status, "selected" to selected))
 

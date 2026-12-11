@@ -52,8 +52,8 @@ pub struct Dictation {
     pub heard: String,
     /// The finished text is being cleaned up, which can be skipped.
     pub cleaning: bool,
-    /// The wave's levels when it stopped, and when, which stand still as it is written out.
-    pub stopped_wave: Option<(Vec<f32>, Instant)>,
+    /// When it stopped, where the time stands still as it is written out.
+    pub stopped_at: Option<Instant>,
     recorder: Option<Recorder>,
     /// The core's session, once it started one.
     session: Option<Value>,
@@ -94,7 +94,7 @@ impl Dictation {
     }
 
     /// The voice as it comes, newest last.
-    pub fn levels(&self) -> Vec<f32> {
+    pub fn levels(&self) -> dictation::WaveLevels {
         self.recorder.as_ref().map(Recorder::levels).unwrap_or_default()
     }
 }
@@ -368,7 +368,7 @@ impl Store {
             return;
         }
         let Some(recorder) = self.dictation.recorder.take() else { return };
-        self.dictation.stopped_wave = Some((recorder.levels(), Instant::now()));
+        self.dictation.stopped_at = Some(Instant::now());
         let rest = recorder.stop();
         let dictation = &mut self.dictation;
         dictation._streaming = None;
@@ -519,7 +519,7 @@ impl Store {
         dictation.started_at = None;
         dictation.heard.clear();
         dictation.cleaning = false;
-        dictation.stopped_wave = None;
+        dictation.stopped_at = None;
         dictation.session = None;
         dictation.stopped = None;
         dictation.held = None;

@@ -234,7 +234,7 @@ struct VoiceSettingsPage: View {
                 }
             }
             if test.phase == .recording {
-                DictationWave(levels: test.levels, lastAt: Date(), stoppedAt: nil)
+                DictationWave(levels: test.levels)
                     .frame(height: ControlSize.regular.height)
             }
             TimelineView(.periodic(from: test.startedAt, by: 1)) { context in

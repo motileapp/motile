@@ -4,15 +4,12 @@ import android.Manifest
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -29,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -94,6 +92,8 @@ import app.motile.ui.SheetBar
 import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.ThemeDivider
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.delay
@@ -400,7 +400,7 @@ private val DictationModel.Hold.release: String
 /**
  * What the composer's row shows between the plus and the microphone while it records: the voice as it
  * comes and how long it has gone, and while the microphone is held what letting go does. Once stopped,
- * the wave fades out under "Transcribing".
+ * "Transcribing" in their place.
  */
 @Composable
 fun DictationBar() {
@@ -408,21 +408,20 @@ fun DictationBar() {
     val dictation = store.dictation
     val phase = dictation.phase(LocalComposerScope.current)
     val recording = phase == DictationModel.Phase.Recording
-    val working = phase != null && !recording
-    val dimmed by animateFloatAsState(if (working) Opacity.Disabled.value(LocalDark.current) else 1f, tween(WAVE_FADE), label = "dim")
-    val waved by animateFloatAsState(if (working) 0f else 1f, tween(WAVE_FADE), label = "wave")
     Row(
         Modifier.fillMaxWidth().height(ControlSize.Regular.height).padding(start = AFTER_CROSS, end = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        dictation.hold?.takeIf { recording }?.let {
-            val text = if (dictation.keysHeld) "${it.release} · Backspace to cancel" else it.release
-            Text(text, Modifier.padding(start = 6.dp), size = TextSize.Xs, color = Theme.colors.mutedForeground, maxLines = 1)
+        if (recording) {
+            dictation.hold?.let {
+                val text = if (dictation.keysHeld) "${it.release} · Backspace to cancel" else it.release
+                Text(text, Modifier.padding(start = 6.dp), size = TextSize.Xs, color = Theme.colors.mutedForeground, maxLines = 1)
+            }
+            DictationWave(dictation.levels, Modifier.weight(1f).fillMaxHeight().padding(vertical = scaled(4f).dp))
+        } else {
+            WorkUnderWay(Modifier.weight(1f).fillMaxHeight(), cleaning = phase == DictationModel.Phase.Cleaning) { dictation.skipCleanup() }
         }
-        Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-            DictationWave(dictation.levels, Modifier.fillMaxSize().alpha(waved).padding(vertical = scaled(4f).dp))
-            WorkUnderWay(working, cleaning = phase == DictationModel.Phase.Cleaning) { dictation.skipCleanup() }
-        }
+        val dimmed = if (recording) 1f else Opacity.Disabled.value(LocalDark.current)
         Box(Modifier.alpha(dimmed)) { Elapsed(dictation.startedAt, running = recording) }
     }
 }
@@ -430,20 +429,15 @@ fun DictationBar() {
 /** The room between the cross's light and the wave, beside the cross's own margin. */
 private val AFTER_CROSS = 1.dp
 
-/** How long the wave takes to fade out once it stops, before what is under way shows in its place. */
-private const val WAVE_FADE = 250
-
 /** "Transcribing" where the wave was, or "Cleaning up" with the way to skip it. */
 @Composable
-private fun WorkUnderWay(shown: Boolean, cleaning: Boolean, skip: () -> Unit) {
-    AnimatedVisibility(shown, Modifier.fillMaxSize(), enter = fadeIn(tween(WAVE_FADE, delayMillis = WAVE_FADE)), exit = fadeOut(tween(150))) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (!cleaning) return@Box ShimmerText("Transcribing")
-            CenteredBesideEnd(
-                words = { ShimmerText("Cleaning up") },
-                button = { ActionButton("Skip", help = "Insert what was written out, without the cleanup", variant = ButtonVariant.Ghost, size = ControlSize.Small, onClick = skip) },
-            )
-        }
+private fun WorkUnderWay(modifier: Modifier, cleaning: Boolean, skip: () -> Unit) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        if (!cleaning) return@Box ShimmerText("Transcribing")
+        CenteredBesideEnd(
+            words = { ShimmerText("Cleaning up") },
+            button = { ActionButton("Skip", help = "Insert what was written out, without the cleanup", variant = ButtonVariant.Ghost, size = ControlSize.Small, onClick = skip) },
+        )
     }
 }
 
@@ -511,32 +505,38 @@ fun ShimmerText(text: String) {
 }
 
 /**
- * The wave's levels as they scroll in from the right, one a stretch, and how far the newest has come in.
- * Near the left edge the bars are drawn into a dot, which shrinks to nothing as it goes.
+ * The levels the wave shows, each at its place: how many stretches after [startedAt] it comes in at the right. The wave scrolls by
+ * the clock, so a level that comes late, as the microphone opens or after it stalls, goes on a place still to come, with dots before
+ * it, rather than jumping in. Times are [SystemClock.uptimeMillis]. `WaveLevels` in the Apple kit's `DictationViews.swift` is the same.
  */
-@Stable
-class WaveLevels {
-    var levels by mutableStateOf(emptyList<Float>())
-        private set
-    var now by mutableLongStateOf(0L)
-    private var arrived = 0L
-    /** The wave's width in pitches. */
-    var room by mutableFloatStateOf(0f)
+@Immutable
+class WaveLevels(val startedAt: Long = 0L, val levels: List<Float> = emptyList(), private val first: Int = 0) {
+    /** How many places the wave has scrolled by [at]. */
+    fun scrolled(at: Long): Double = (at - startedAt).toDouble() / STRETCH
 
-    fun take(levels: List<Float>) {
-        this.levels = levels.takeLast(room.toInt() + 2)
-        arrived = now
-    }
+    /** The level at [place], or null where none came. */
+    fun level(place: Int): Float? = levels.getOrNull(place - first)
 
-    /** Pitches from the left edge to the middle of each level, newest last. */
-    fun positions(): List<Float> {
-        val moved = ((now - arrived).toFloat() / STRETCH).coerceIn(0f, 1f)
-        return levels.indices.map { index -> room - (levels.size - 1 - index + moved) - 0.5f }
+    /** With the next level, which came at [at]. */
+    fun plus(level: Float, at: Long): WaveLevels {
+        val next = first + levels.size
+        val soonest = ceil(scrolled(at)).toInt()
+        val (kept, from) = when {
+            levels.isEmpty() || next + COUNT < soonest -> emptyList<Float>() to soonest + AHEAD
+            next < soonest -> levels + List(soonest + AHEAD - next) { 0f } to first
+            else -> levels to first
+        }
+        val over = max(0, kept.size + 1 - COUNT)
+        return WaveLevels(startedAt, (kept + level).drop(over), from + over)
     }
 
     companion object {
-        /** Milliseconds of a stretch. */
+        /** Milliseconds of a stretch, and how long the wave takes to scroll by one place. */
         const val STRETCH = 60L
+        /** The levels it keeps. */
+        const val COUNT = 240
+        /** How many places past the next to come a late level goes, as the microphone's buffers come unevenly. */
+        const val AHEAD = 1
         /** Quieter than this is the room rather than the voice, drawn as a dot. */
         const val QUIET = 0.02f
         /** The pitches over which a bar is drawn into a dot. */
@@ -558,24 +558,28 @@ class WaveLevels {
     }
 }
 
-/** The voice as it comes: a capsule for each stretch of it and a dot where it was quiet, scrolling left. Once the levels stop, it stands still. */
+/** The voice as it comes: a capsule for each stretch of it and a dot where it was quiet, scrolling left at an even pace from the moment it starts. */
 @Composable
-fun DictationWave(levels: List<Float>, modifier: Modifier = Modifier) {
+fun DictationWave(levels: WaveLevels, modifier: Modifier = Modifier) {
     val colors = Theme.colors
-    val wave = remember { WaveLevels() }
     val pitch = scaled(6f).dp
     val bar = scaled(3f).dp
     val dot = scaled(2f).dp
+    var now by remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
     LaunchedEffect(Unit) {
-        while (true) withFrameMillis { wave.now = it }
+        while (true) withFrameMillis { now = SystemClock.uptimeMillis() }
     }
-    LaunchedEffect(levels) { wave.take(levels) }
-    val step = with(LocalDensity.current) { pitch.toPx() }
-    Canvas(modifier.onSizeChanged { wave.room = it.width / step }) {
+    Canvas(modifier) {
+        val step = pitch.toPx()
+        val room = size.width / step
+        val scrolled = levels.scrolled(now)
+        val newest = floor(scrolled).toInt()
         val middle = size.height / 2
-        for ((index, at) in wave.positions().withIndex()) {
-            if (at <= 0f) continue
-            val level = wave.levels[index]
+        for (age in 0..room.toInt() + 1) {
+            val place = newest - age
+            val at = room - (scrolled - place).toFloat() - 0.5f
+            if (at <= 0f) break
+            val level = levels.level(place) ?: 0f
             val (width, height) = WaveLevels.mark(level, at, bar.toPx(), dot.toPx(), size.height)
             if (width <= 0f) continue
             val color = if (level > WaveLevels.QUIET) colors.foreground else colors.mutedStrongestPlusForeground

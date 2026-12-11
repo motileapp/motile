@@ -213,7 +213,7 @@ struct VoiceSettingsPage: View {
             TimelineView(.periodic(from: test.startedAt, by: 1)) { context in
                 SettingsLabel("Test microphone", description: VoiceText.microphoneTest(test, now: context.date)) {
                     if test.phase == .recording {
-                        DictationWave(levels: test.levels, lastAt: Date(), stoppedAt: nil)
+                        DictationWave(levels: test.levels)
                             .frame(height: ControlSize.regular.height)
                             .padding(.top, 4)
                     }

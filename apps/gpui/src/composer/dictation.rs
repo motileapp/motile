@@ -8,6 +8,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::{context_ring, margin};
+use crate::dictation::WaveLevels;
 use crate::models::THIS_DEVICE;
 use crate::store::dictation::{Hold, Phase, VOICE};
 use crate::store::settings::SettingsSection;
@@ -34,9 +35,7 @@ const AFTER_CROSS: f32 = 1.;
 /// The least room between "Cleaning up" and Skip, and Skip's room from the wave's end.
 const SKIP_GAP: f32 = 12.;
 const SKIP_INSET: f32 = 4.;
-/// How long the wave takes to fade out once stopped, before "Transcribing" fades in over as long,
-/// and how far the time dims.
-const DOTS_OUT: Duration = Duration::from_millis(250);
+/// How far the time dims once stopped.
 const DIMMED: f32 = 0.35;
 /// How long the sweep that settles a batch of new words takes, and over how many characters its
 /// edge is soft.
@@ -329,84 +328,89 @@ fn offer(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Vec<AnyEleme
 
 /// What the composer's row shows between the plus and the microphone while it records: what letting
 /// go of the held microphone does, the voice as it comes and how long it has gone, then
-/// "Transcribing" in its place once stopped.
-pub fn strip(store: &Entity<Store>, scope: &ComposerScope, cx: &App) -> Div {
+/// "Transcribing" in their place once stopped.
+pub fn strip(store: &Entity<Store>, cx: &App) -> Div {
     let c = colors(cx);
-    let transcribing = store.read(cx).dictation_phase(scope) == Some(Phase::Transcribing);
     let dictation = &store.read(cx).dictation;
     let on = |run: fn(&mut Store, &mut Context<Store>)| clicked(store, run);
-    let stopped = dictation.stopped_wave.clone();
     let started = dictation.started_at.unwrap_or_else(Instant::now);
-    let (shown, gone) = match &stopped {
-        None => (Wave::Recording(dictation.levels()), started.elapsed()),
-        Some((levels, at)) => (Wave::Stopped(levels.clone(), *at), at.saturating_duration_since(started)),
+    let gone = dictation.stopped_at.map_or_else(|| started.elapsed(), |at| at.saturating_duration_since(started));
+    let middle = div().size_full().flex().items_center().gap(px(8.));
+    let middle = match dictation.stopped_at {
+        Some(_) => middle.child(transcribing(dictation.cleaning, on(|store, _| store.skip_dictation_cleanup()), c)),
+        None => {
+            let keys_held = dictation.keys_held();
+            let release = dictation.hold.map(|hold| {
+                div()
+                    .flex_shrink_0()
+                    .pl(px(6.))
+                    .whitespace_nowrap()
+                    .text_size(TextSize::Xs)
+                    .text_color(c.muted_foreground)
+                    .child(match keys_held {
+                        true => format!("{} · Backspace to cancel", release_words(hold)),
+                        false => release_words(hold).to_string(),
+                    })
+            });
+            middle.children(release).child(div().flex_1().min_w_0().h_full().flex().child(wave(dictation.levels(), c)))
+        }
     };
-    let keys_held = dictation.keys_held();
-    let release = dictation.hold.filter(|_| stopped.is_none()).map(|hold| {
-        div()
-            .flex_shrink_0()
-            .pl(px(6.))
-            .whitespace_nowrap()
-            .text_size(TextSize::Xs)
-            .text_color(c.muted_foreground)
-            .child(match keys_held {
-                true => format!("{} · Backspace to cancel", release_words(hold)),
-                false => release_words(hold).to_string(),
-            })
-    });
-    let words_in = stopped.as_ref().map_or(0., |(_, at)| {
-        let after = at.elapsed().saturating_sub(DOTS_OUT).as_secs_f32() / DOTS_OUT.as_secs_f32();
-        crate::ui::ease_out(after.min(1.))
-    });
-    let mut wave_room = div().relative().flex_1().min_w_0().h_full().flex().child(wave(shown, c));
-    if transcribing {
-        let said = if dictation.cleaning { "Cleaning up" } else { "Transcribing" };
-        let runs = vec![TextRun {
-            len: said.len(),
-            font: crate::transcript::rows::font(theme::UI_FONT, FontWeight::NORMAL, false),
-            color: c.muted_foreground,
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        }];
-        let skip = dictation.cleaning.then(|| {
-            ActionButton::new("dictation-skip-cleanup", "Skip")
-                .small()
-                .variant(Variant::Ghost)
-                .surface(Surface::Composer)
-                .on_click(on(|store, _| store.skip_dictation_cleanup()))
-        });
-        let words = div().min_w_0().overflow_hidden().text_size(TextSize::Sm).child(Shimmer::new(
-            ("dictation-transcribing", said.len()),
-            said,
-            runs,
-            c.foreground,
-        ));
-        // The words stay in the middle, between two halves alike, until the half with Skip in it
-        // can't be narrower, then move over, then are cut short.
-        let over = div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(skip.is_some(), |over| over.child(div().flex_1().min_w_0()))
-            .child(words)
-            .children(
-                skip.map(|skip| div().flex_1().flex().justify_end().pl(px(SKIP_GAP)).pr(px(SKIP_INSET)).child(skip)),
-            )
-            .opacity(words_in);
-        wave_room = wave_room.child(over);
-    }
     let timer = div()
         .flex_shrink_0()
         .text_size(TextSize::Xs)
         .font_features(tabular_numbers())
         .text_color(c.muted_stronger_foreground)
-        .when(stopped.is_some(), |timer| timer.opacity(DIMMED))
+        .when(dictation.stopped_at.is_some(), |timer| timer.opacity(DIMMED))
         .child(elapsed(gone));
-    let middle = div().size_full().flex().items_center().gap(px(8.)).children(release).child(wave_room).child(timer);
-    div().h(px(ControlSize::Regular.height())).pl(px(AFTER_CROSS)).pr(px(6.)).flex().items_center().child(middle)
+    div()
+        .h(px(ControlSize::Regular.height()))
+        .pl(px(AFTER_CROSS))
+        .pr(px(6.))
+        .flex()
+        .items_center()
+        .child(middle.child(timer))
+}
+
+/// "Transcribing", or "Cleaning up" with Skip, in the wave's place. The words stay in the middle,
+/// between two halves alike, until the half with Skip in it can't be narrower, then move over, then
+/// are cut short.
+fn transcribing(
+    cleaning: bool,
+    skipped: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    c: &theme::Colors,
+) -> Div {
+    let said = if cleaning { "Cleaning up" } else { "Transcribing" };
+    let runs = vec![TextRun {
+        len: said.len(),
+        font: crate::transcript::rows::font(theme::UI_FONT, FontWeight::NORMAL, false),
+        color: c.muted_foreground,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    }];
+    let skip = cleaning.then(|| {
+        ActionButton::new("dictation-skip-cleanup", "Skip")
+            .small()
+            .variant(Variant::Ghost)
+            .surface(Surface::Composer)
+            .on_click(skipped)
+    });
+    let words = div().min_w_0().overflow_hidden().text_size(TextSize::Sm).child(Shimmer::new(
+        ("dictation-transcribing", said.len()),
+        said,
+        runs,
+        c.foreground,
+    ));
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(skip.is_some(), |over| over.child(div().flex_1().min_w_0()))
+        .child(words)
+        .children(skip.map(|skip| div().flex_1().flex().justify_end().pl(px(SKIP_GAP)).pr(px(SKIP_INSET)).child(skip)))
 }
 
 /// "1:05", minutes and seconds.
@@ -415,42 +419,28 @@ fn elapsed(gone: Duration) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// What the wave shows: the levels as they come, or the levels when it stopped, standing still.
-pub enum Wave {
-    Recording(Vec<f32>),
-    Stopped(Vec<f32>, Instant),
-}
-
 /// The voice as it comes, like Claude's: a capsule for each loud stretch and a dot for each quiet
-/// one, entering on the right and scrolling left, where they are swallowed: shrinking to dots, then
-/// to nothing. Stopped, it stands still and fades out before "Transcribing" comes in.
-pub fn wave(shown: Wave, c: &theme::Colors) -> impl IntoElement {
+/// one, entering on the right and scrolling left at an even pace from the moment it starts, where
+/// they are swallowed: shrinking to dots, then to nothing.
+pub fn wave(levels: WaveLevels, c: &theme::Colors) -> impl IntoElement {
     let (loud, quiet) = (c.foreground, c.muted_strongest_plus_foreground);
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            let (levels, shade) = match &shown {
-                Wave::Recording(levels) => (levels.as_slice(), 1.),
-                Wave::Stopped(levels, at) => {
-                    let fading = at.elapsed().as_secs_f32() / DOTS_OUT.as_secs_f32();
-                    if fading < 2. {
-                        window.request_animation_frame();
-                    }
-                    (levels.as_slice(), 1. - fading.min(1.))
-                }
-            };
+            window.request_animation_frame();
             let tallest = height - WAVE_ROOM;
             let middle = f32::from(bounds.center().y);
-            for (from_right, level) in levels.iter().rev().enumerate() {
-                let x = width - (from_right as f32 + 0.5) * WAVE_PITCH;
+            let scrolled = levels.scrolled(Instant::now());
+            let newest = scrolled.floor() as i64;
+            for age in 0..(width / WAVE_PITCH) as i64 + 2 {
+                let place = newest - age;
+                let x = width - ((scrolled - place as f64) as f32 + 0.5) * WAVE_PITCH;
                 if x < 0. {
                     break;
                 }
-                if x > width {
-                    continue;
-                }
-                let (wide, tall, color) = match *level > VOICE {
+                let level = levels.level(place).unwrap_or(0.);
+                let (wide, tall, color) = match level > VOICE {
                     true => (WAVE_BAR, (level * tallest).max(WAVE_BAR), loud),
                     false => (WAVE_DOT, WAVE_DOT, quiet),
                 };
@@ -460,8 +450,7 @@ pub fn wave(shown: Wave, c: &theme::Colors) -> impl IntoElement {
                 }
                 let origin = point(bounds.left() + px(x - wide / 2.), px(middle - tall / 2.));
                 window.paint_quad(
-                    fill(Bounds::new(origin, size(px(wide), px(tall))), color.opacity(shade))
-                        .corner_radii(px(wide.min(tall) / 2.)),
+                    fill(Bounds::new(origin, size(px(wide), px(tall))), color).corner_radii(px(wide.min(tall) / 2.)),
                 );
             }
         },

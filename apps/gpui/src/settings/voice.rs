@@ -17,7 +17,7 @@ use super::layout::{
 };
 use super::mcp_gateway::TOOL_INDENT;
 use super::page::SettingsPage;
-use crate::composer::dictation::{Wave, wave};
+use crate::composer::dictation::wave;
 use crate::dictation::MICROPHONES;
 use crate::models::Project;
 use crate::store::Store;
@@ -904,12 +904,7 @@ impl VoicePage {
             })
         });
         let wave_part = levels.map(|levels| {
-            div()
-                .w(px(120.))
-                .h(px(ControlSize::Large.height()))
-                .flex()
-                .child(wave(Wave::Recording(levels), c))
-                .into_any_element()
+            div().w(px(120.)).h(px(ControlSize::Large.height())).flex().child(wave(levels, c)).into_any_element()
         });
         let mut trailing: Vec<AnyElement> = wave_part.into_iter().collect();
         trailing.push(test_mic.into_any_element());

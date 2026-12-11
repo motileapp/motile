@@ -35,8 +35,6 @@ final class DictationModel {
         case send, stop, cancel
     }
 
-    /// The levels the wave keeps, newest last.
-    static let levelCount = 240
     /// A recording stops by itself after this long, as Stop does.
     static let longest: Duration = .seconds(300)
     /// A shortcut or the microphone held this long dictates until it is let go.
@@ -85,10 +83,9 @@ final class DictationModel {
     /// The project whose dictionary it uses, and whose server cleans it up.
     @ObservationIgnored private var project: JSON?
     private(set) var phase: Phase?
-    private(set) var levels: [Float] = []
+    private(set) var levels = WaveLevels()
     private(set) var startedAt = Date()
-    /// When the newest level came, which the wave scrolls by, and when the recording stopped.
-    private(set) var lastLevelAt = Date()
+    /// When the recording stopped, where the wave stands still.
     private(set) var stoppedAt: Date?
     /// What it heard so far, before it is written into the draft.
     private(set) var heard = ""
@@ -554,7 +551,6 @@ final class DictationModel {
         }
         guard !busy, let store else { return }
         guard let engine = engine(for: target, in: scope, raw: false, recorder: recorder) else { return }
-        levels = []
         heard = ""
         run += 1
         let run = run
@@ -563,7 +559,7 @@ final class DictationModel {
         key = store.composerKey(scope)
         project = self.project(in: scope)
         startedAt = Date()
-        lastLevelAt = startedAt
+        levels = WaveLevels(startedAt: startedAt)
         stoppedAt = nil
         phase = .recording
         armShortcut()
@@ -685,9 +681,7 @@ final class DictationModel {
 
     private func heard(_ level: Float) {
         guard phase == .recording else { return }
-        if levels.count >= Self.levelCount { levels.removeFirst() }
         levels.append(level)
-        lastLevelAt = Date()
     }
 
     private func finish() {

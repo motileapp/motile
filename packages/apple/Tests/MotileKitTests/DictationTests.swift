@@ -133,6 +133,49 @@ final class DictationWaveTests: XCTestCase {
     }
 }
 
+/// The wave scrolls by the clock, and each level comes in at a place still to come.
+final class WaveLevelsTests: XCTestCase {
+    private let start = Date(timeIntervalSince1970: 1000)
+
+    private func at(_ seconds: TimeInterval) -> Date {
+        start.addingTimeInterval(seconds)
+    }
+
+    func testTheFirstLevelComesInAfterThePlaceToCome() {
+        var wave = WaveLevels(startedAt: start)
+        wave.append(0.5, at: at(0.35))
+        XCTAssertNil(wave.level(at: 6))
+        XCTAssertEqual(wave.level(at: 7), 0.5)
+    }
+
+    func testLevelsThatComeTogetherTakeTheNextPlaces() {
+        var wave = WaveLevels(startedAt: start)
+        wave.append(0.1, at: at(0.35))
+        wave.append(0.2, at: at(0.4))
+        wave.append(0.3, at: at(0.4))
+        XCTAssertEqual([7, 8, 9].map { wave.level(at: $0) }, [0.1, 0.2, 0.3])
+    }
+
+    func testALevelAfterAStallLeavesDotsBeforeIt() {
+        var wave = WaveLevels(startedAt: start)
+        wave.append(0.5, at: at(0.35))
+        wave.append(0.7, at: at(2))
+        XCTAssertEqual(wave.level(at: 20), 0)
+        XCTAssertEqual(wave.level(at: 35), 0.7)
+        XCTAssertNil(wave.level(at: 36))
+    }
+
+    func testItKeepsTheNewestLevels() {
+        var wave = WaveLevels(startedAt: start)
+        for _ in 0..<(WaveLevels.count + 10) {
+            wave.append(0.5, at: at(0.35))
+        }
+        XCTAssertEqual(wave.levels.count, WaveLevels.count)
+        XCTAssertNil(wave.level(at: 7 + 9))
+        XCTAssertEqual(wave.level(at: 7 + WaveLevels.count + 9), 0.5)
+    }
+}
+
 /// The wave's height follows the voice, whatever the microphone's own level.
 final class WaveScaleTests: XCTestCase {
     private func heights(_ decibels: [Float], repeated times: Int, in scale: inout WaveScale) -> [Float] {

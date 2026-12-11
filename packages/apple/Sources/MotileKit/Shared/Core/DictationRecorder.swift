@@ -50,6 +50,8 @@ final class DictationRecorder {
     static let standIn = ProcessInfo.processInfo.environment["MOTILE_DICTATION_INPUT"].map(URL.init(fileURLWithPath:))
     static let sampleRate = 16_000.0
     static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
+    /// The samples of each of the wave's levels: 60 milliseconds, `DictationWave.interval`.
+    static let stretch = 960
 
     /// Louder than this is the voice rather than the room.
     private static let voice: Float = 0.02
@@ -222,9 +224,9 @@ final class DictationRecorder {
             }
             guard let channel = out.floatChannelData?[0] else { return }
             let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
-            if let shown = self.append(chunk, generation: mine) {
-                DispatchQueue.main.async { level(shown) }
-            }
+            let shown = self.append(chunk, generation: mine)
+            guard !shown.isEmpty else { return }
+            DispatchQueue.main.async { shown.forEach(level) }
         }
         engine.prepare()
         try engine.start()
@@ -280,35 +282,44 @@ final class DictationRecorder {
         }
     }
 
-    /// Keeps the samples, and answers with how loud the last stretch was once one is complete.
-    private func append(_ chunk: [Float], generation mine: Int) -> Float? {
+    /// Keeps the samples, and answers with how loud each stretch was that the chunk completed.
+    private func append(_ chunk: [Float], generation mine: Int) -> [Float] {
         lock.withLock {
-            guard generation == mine else { return nil }
+            guard generation == mine else { return [] }
+            let before = samples.count
             samples.append(contentsOf: chunk)
             feeding?(chunk)
-            let power = chunk.reduce(0) { $0 + $1 * $1 } / Float(max(chunk.count, 1))
-            if power.squareRoot() > Self.voice { spoken = samples.count }
-            loudest = max(loudest, power.squareRoot())
-            counted += chunk.count
-            guard counted >= 960 else { return nil }
-            let shown = scale.level(loudest)
-            loudest = 0
-            counted = 0
+            var shown: [Float] = []
+            var start = 0
+            while start < chunk.count {
+                let end = min(chunk.count, start + Self.stretch - counted)
+                let loudness = (chunk[start..<end].reduce(0) { $0 + $1 * $1 } / Float(end - start)).squareRoot()
+                if loudness > Self.voice { spoken = before + end }
+                loudest = max(loudest, loudness)
+                counted += end - start
+                start = end
+                guard counted == Self.stretch else { continue }
+                shown.append(scale.level(loudest))
+                loudest = 0
+                counted = 0
+            }
             return shown
         }
     }
 
-    /// Hands over the file's samples as fast as they would be spoken, as the microphone would.
+    /// Hands over the file's samples as fast as they would be spoken, a tenth of a second at a time
+    /// as a Mac's microphone does.
     private func play(_ file: URL, generation mine: Int, level: @escaping (Float) -> Void) throws {
         let all = try Self.read(file)
         let started = Date()
+        let size = Int(Self.sampleRate / 10)
         var at = 0
-        let timer = Timer(timeInterval: 0.06, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             let due = Int(Date().timeIntervalSince(started) * Self.sampleRate)
-            while at + 960 <= due {
-                let chunk = at + 960 <= all.count ? Array(all[at..<at + 960]) : [Float](repeating: 0, count: 960)
-                at += 960
-                if let shown = self?.append(chunk, generation: mine) { level(shown) }
+            while at + size <= due {
+                let chunk = at + size <= all.count ? Array(all[at..<at + size]) : [Float](repeating: 0, count: size)
+                at += size
+                self?.append(chunk, generation: mine).forEach(level)
             }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -510,7 +521,7 @@ final class MicrophoneTest {
     static let length: TimeInterval = 10
 
     private(set) var phase: Phase?
-    private(set) var levels: [Float] = []
+    private(set) var levels = WaveLevels()
     private(set) var startedAt = Date()
     @ObservationIgnored private let recorder = DictationRecorder()
     @ObservationIgnored private var player: AVAudioPlayer?
@@ -519,10 +530,9 @@ final class MicrophoneTest {
     func start(microphones: [String]) async throws {
         guard phase == nil else { return }
         guard await DictationModel.allowMicrophone() else { throw NSError(domain: "Dictation", code: 2, userInfo: [NSLocalizedDescriptionKey: DictationModel.microphoneRefused]) }
-        levels = []
+        levels = WaveLevels()
         try await recorder.open(microphones: microphones) { [weak self] level in
             guard let self, self.phase == .recording else { return }
-            if self.levels.count >= DictationModel.levelCount { self.levels.removeFirst() }
             self.levels.append(level)
         }
         startedAt = Date()
