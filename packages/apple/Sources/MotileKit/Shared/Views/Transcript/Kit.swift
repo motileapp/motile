@@ -52,11 +52,18 @@ final class SurfaceView: LayerView {
         layer.cornerCurve = radius * 2 >= min(layer.bounds.width, layer.bounds.height) - 0.5 ? .circular : .continuous
         layer.borderColor = dotted ? nil : stroke.map(resolved)
         layer.borderWidth = stroke == nil || dotted ? 0 : lineWidth
-        layer.shadowColor = drop.map { resolved(Theme.thinned(Theme.shadow, $0.strength)) }
-        layer.shadowOpacity = drop == nil ? 0 : 1
-        layer.shadowRadius = drop?.size.radius ?? 0
-        layer.shadowOffset = CGSize(width: 0, height: drop?.size.down ?? 0)
+        paintDrop(layer)
         paintDots(layer)
+    }
+
+    /// AppKit keeps a layer-backed view's layer shadow to itself and draws the view's own.
+    private func paintDrop(_ layer: CALayer) {
+        if let drop { return applyShadow(drop.size, drop.strength) }
+        #if os(macOS)
+        shadow = nil
+        #else
+        layer.shadowOpacity = 0
+        #endif
     }
 
     private func paintDots(_ layer: CALayer) {
