@@ -22,6 +22,9 @@ const LOCAL: [&str; 3] = ["log", "memories", "tmp"];
 const SHARED: [&str; 9] =
     ["sessions", "archived_sessions", "sqlite", "shell_snapshots", "worktrees", "skills", "plugins", "cache", "logs"];
 
+/// What the CLI puts in its skills folder itself, which a link to the usual one may replace.
+const CLI_SKILLS: [&str; 1] = [".system"];
+
 /// What the Gateway accounts are called.
 pub const GATEWAY_NAME: &str = "Gateway";
 /// The agents the gateway serves. Google allows Antigravity only through its own sign-in.
@@ -330,6 +333,52 @@ pub fn prepare(account: &AgentAccount, base: &Environment) -> anyhow::Result<()>
     link_shared(&shared, &own)
 }
 
+/// Links the skills and commands of a Gateway account's folder, `own`, to the agent's usual
+/// folder, so that its threads offer the same ones.
+pub fn share_skills(agent: Agent, own: &Path, base: &Environment) -> anyhow::Result<()> {
+    let names: &[&str] = match agent {
+        Agent::Claude => &["skills", "commands"],
+        Agent::Codex => &["skills"],
+        Agent::Antigravity => return Ok(()),
+    };
+    let usual = usual_folder(agent, base);
+    if usual == own {
+        return Ok(());
+    }
+    std::fs::create_dir_all(own)?;
+    for name in names {
+        link_usual(&usual.join(name), &own.join(name))?;
+    }
+    Ok(())
+}
+
+fn link_usual(target: &Path, link: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(target)?;
+    match link.symlink_metadata() {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            if std::fs::read_link(link)? == target {
+                return Ok(());
+            }
+            std::fs::remove_file(link)?;
+        }
+        Ok(metadata) if metadata.is_dir() && only_cli_skills(link)? => std::fs::remove_dir_all(link)?,
+        Ok(_) => bail!("{} has skills of its own, so it isn't linked to {}.", link.display(), target.display()),
+        Err(_) => {}
+    }
+    std::os::unix::fs::symlink(target, link)?;
+    Ok(())
+}
+
+fn only_cli_skills(folder: &Path) -> anyhow::Result<bool> {
+    for entry in std::fs::read_dir(folder)? {
+        let name = entry?.file_name();
+        if !name.to_str().is_some_and(|name| CLI_SKILLS.contains(&name)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn link_shared(shared: &Path, own: &Path) -> anyhow::Result<()> {
     if shared == own {
         bail!("An account that shares sessions needs a folder of its own, not {}.", own.display());
@@ -603,6 +652,27 @@ mod tests {
             !own.join("auth.json").exists() && !own.join("models_cache.json").exists() && !own.join("log").exists()
         );
         assert_eq!(std::fs::read_link(own.join("sessions")).unwrap(), shared.join("sessions"));
+    }
+
+    #[test]
+    fn a_gateway_account_offers_the_usual_folders_skills_but_keeps_skills_of_its_own() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_string_lossy().into_owned();
+        let (claude, codex) = (root.path().join("gateway/claude"), root.path().join("gateway/codex"));
+        std::fs::create_dir_all(codex.join("skills/.system")).unwrap();
+        for _ in 0..2 {
+            share_skills(Agent::Claude, &claude, &base(&home)).unwrap();
+            share_skills(Agent::Codex, &codex, &base(&home)).unwrap();
+        }
+        let usual = |path: &str| root.path().join(path);
+        assert_eq!(std::fs::read_link(claude.join("skills")).unwrap(), usual(".claude/skills"));
+        assert_eq!(std::fs::read_link(claude.join("commands")).unwrap(), usual(".claude/commands"));
+        assert_eq!(std::fs::read_link(codex.join("skills")).unwrap(), usual(".codex/skills"));
+
+        let mine = root.path().join("gateway/mine");
+        std::fs::create_dir_all(mine.join("skills/review")).unwrap();
+        assert!(share_skills(Agent::Claude, &mine, &base(&home)).unwrap_err().to_string().contains("of its own"));
+        assert!(mine.join("skills/review").is_dir());
     }
 
     #[test]
