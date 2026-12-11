@@ -317,7 +317,8 @@ pub struct ControlLabel {
     /// It is a pill, whose round ends want its symbol as far from its side as its words, and its
     /// words further from its sides.
     pub round: bool,
-    /// Its words are the prose's, as the text it stands under.
+    /// Its words are the prose's, as the text it stands under. Its sides are tight, so its
+    /// chevron stands as far from its side as its words.
     pub prose: bool,
     /// Its chevron points up, at what it hides again.
     pub chevron_up: bool,
@@ -431,7 +432,7 @@ impl ControlLabel {
     /// How much nearer its sides its symbol and its chevron stand than its words would.
     fn outsets(&self) -> (f32, f32) {
         let symbol = if self.icon.is_some() && !self.round { self.size.symbol_outset() } else { 0. };
-        let chevron = if self.chevron { self.size.chevron_outset() } else { 0. };
+        let chevron = if self.chevron && !self.prose { self.size.chevron_outset() } else { 0. };
         if self.symbol_after { (0., symbol.max(chevron)) } else { (symbol, chevron) }
     }
 
