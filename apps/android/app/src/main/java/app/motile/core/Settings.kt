@@ -1,5 +1,10 @@
 package app.motile.core
 
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 
@@ -128,5 +133,24 @@ data class SettingsEntry(
                 entry.section in SettingsSection.shown && words.all { text.contains(it, ignoreCase = true) }
             }
         }
+    }
+}
+
+/** The group or row of settings a search opened, lit for as long as find's marks are. A newer light outlasts the timers of those before it. */
+class SettingsLight {
+    var id by mutableStateOf<String?>(null)
+        private set
+    private var lights = 0
+    private val fades = Handler(Looper.getMainLooper())
+
+    fun light(id: String) {
+        this.id = id
+        val light = ++lights
+        fades.postDelayed({ if (lights == light) this.id = null }, LIT_FOR)
+    }
+
+    fun clear() {
+        lights++
+        id = null
     }
 }

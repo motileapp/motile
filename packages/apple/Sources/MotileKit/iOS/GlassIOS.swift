@@ -109,8 +109,12 @@ extension View {
 
     /// A search field at the bottom of the page on the client's glass, as the sidebar's, in place
     /// of the system's, which can't be tinted. `submit` is what return does in it.
-    func bottomSearch(text: Binding<String>, prompt: String, focusesOnAppear: Bool = false, submit: @escaping () -> Void = {}) -> some View {
-        modifier(BottomSearch(text: text, prompt: prompt, focusesOnAppear: focusesOnAppear, submit: submit))
+    /// `focusAsked` gives the field the keys when it turns true, and turns back.
+    func bottomSearch(
+        text: Binding<String>, prompt: String, focusesOnAppear: Bool = false, focusAsked: Binding<Bool> = .constant(false),
+        submit: @escaping () -> Void = {}
+    ) -> some View {
+        modifier(BottomSearch(text: text, prompt: prompt, focusesOnAppear: focusesOnAppear, focusAsked: focusAsked, submit: submit))
     }
 }
 
@@ -118,6 +122,7 @@ private struct BottomSearch: ViewModifier {
     @Binding var text: String
     let prompt: String
     let focusesOnAppear: Bool
+    @Binding var focusAsked: Bool
     let submit: () -> Void
     @FocusState private var focused: Bool
 
@@ -135,6 +140,11 @@ private struct BottomSearch: ViewModifier {
             }
             .task {
                 guard focusesOnAppear else { return }
+                focused = true
+            }
+            .onChange(of: focusAsked, initial: true) {
+                guard focusAsked else { return }
+                focusAsked = false
                 focused = true
             }
     }

@@ -107,7 +107,7 @@ struct SettingsPage: View {
             }
         }
 
-        SettingsGroup("appearance", "Appearance") {
+        SettingsGroup("appearance", "Appearance", item: true) {
             SettingsRow {
                 SettingsLabel("Theme")
             } trailing: {
@@ -119,7 +119,7 @@ struct SettingsPage: View {
             }
         }
 
-        SettingsGroup("messages", "Messages") {
+        SettingsGroup("messages", "Messages", item: true) {
             SettingsRow {
                 SettingsLabel(
                     "Sent while the agent works",
@@ -132,7 +132,7 @@ struct SettingsPage: View {
             }
         }
 
-        SettingsGroup("working-shelf", "Sidebar") {
+        SettingsGroup("working-shelf", "Sidebar", item: true) {
             SettingsRow(control: Switch.height) {
                 SettingsLabel("Working shelf", description: workingShelfDescription)
             } trailing: {
@@ -140,7 +140,7 @@ struct SettingsPage: View {
             }
         }
 
-        SettingsGroup("manage-new-threads", "Provider Limits") {
+        SettingsGroup("manage-new-threads", "Provider Limits", item: true) {
             SettingsRow(control: Switch.height) {
                 SettingsLabel("Manage new threads automatically", description: managesNewThreadsDescription)
             } trailing: {
@@ -148,7 +148,7 @@ struct SettingsPage: View {
             }
         }
 
-        SettingsGroup("turn-changes", "Transcript") {
+        SettingsGroup("turn-changes", "Transcript", item: true) {
             SettingsRow(control: Switch.height) {
                 SettingsLabel("Turn changes", description: turnChangesDescription)
             } trailing: {
@@ -156,7 +156,7 @@ struct SettingsPage: View {
             }
         }
 
-        SettingsGroup("storage", "Storage") {
+        SettingsGroup("storage", "Storage", item: true) {
             SettingsRow {
                 SettingsLabel("Images and videos", description: store.mediaStorageDescription)
             } trailing: {
@@ -165,7 +165,7 @@ struct SettingsPage: View {
             }
         }
 
-        SettingsGroup("log", "Troubleshooting") {
+        SettingsGroup("log", "Troubleshooting", item: true) {
             SettingsRow {
                 SettingsLabel("Log", description: logDescription)
             } trailing: {
@@ -180,7 +180,7 @@ struct SettingsPage: View {
         let settings = store.notificationSettings
         let alerts = MacAlerts.shared
         let refused = alerts.refused
-        SettingsGroup("notifications", "Alerts") {
+        SettingsGroup("notifications", "Alerts", item: true) {
             SettingsRow {
                 SettingsLabel("Notifications", description: refused ? NotificationsText.refusedOnMac : NotificationsText.mode)
             } trailing: {
@@ -200,7 +200,7 @@ struct SettingsPage: View {
             } trailing: {
                 Switch(isOn: notificationSetting(\.toasts))
             }
-            .id("toasts")
+            .settingsItem("toasts")
         }
 
         SettingsGroup("alert-choices", NotificationsText.choices) {
@@ -835,13 +835,19 @@ struct SettingsGroup<Content: View>: View {
     private let caption: String?
     /// Whether its rows share one card, or bring cards of their own.
     private let carded: Bool
+    /// The settings' search finds a row of it, not the group: that row's title lights, not the group's.
+    private let item: Bool
     private let content: Content
 
-    init(_ id: String, _ title: String, caption: String? = nil, carded: Bool = true, @ViewBuilder content: () -> Content) {
+    init(
+        _ id: String, _ title: String, caption: String? = nil, carded: Bool = true, item: Bool = false,
+        @ViewBuilder content: () -> Content
+    ) {
         self.id = id
         self.title = title
         self.caption = caption
         self.carded = carded
+        self.item = item
         self.content = content()
     }
 
@@ -859,7 +865,7 @@ struct SettingsGroup<Content: View>: View {
                 }
             }
         }
-        .id(id)
+        .settingsLit(id, item: item)
     }
 }
 
@@ -882,7 +888,7 @@ struct SettingsGroupTitle: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(.ui(.sm))
-                .foregroundStyle(Color.themeForeground)
+                .settingsGroupTitle()
             if let caption {
                 Text(caption)
                     .font(.ui(.xs))
@@ -896,6 +902,7 @@ struct SettingsGroupTitle: View {
 
 /// What a row is about: its name, and under it what it does.
 struct SettingsLabel<Footer: View>: View {
+    @Environment(\.settingsItemLit) private var lit
     let title: String
     var description: String?
     var icon: Symbol?
@@ -934,6 +941,7 @@ struct SettingsLabel<Footer: View>: View {
                     Text(verbatim: title)
                         .gatewayMarked(proxied, fontSize: .sm)
                         .font(.ui(.sm, weight: .medium))
+                        .foundTitle(lit)
                     if let warning {
                         Chip(warning, tone: .themeWarning, compact: true)
                             .fixedSize()

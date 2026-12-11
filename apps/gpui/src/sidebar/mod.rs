@@ -692,7 +692,7 @@ impl Sidebar {
         let bottom = 4. - ROW_GAP / 2. + if gap.is_some() { 2. } else { 0. };
         Plan {
             searching,
-            layout: Layout::new(heights, 4. - ROW_GAP / 2., bottom),
+            layout: Layout::new(heights, 0., bottom),
             gap,
             running: store.listed_threads().any(ThreadInfo::busy),
             results,

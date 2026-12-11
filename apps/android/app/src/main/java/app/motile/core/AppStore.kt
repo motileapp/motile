@@ -212,6 +212,10 @@ class AppStore(private val context: Context) {
     var settingsTarget by mutableStateOf<String?>(null)
     /** What is typed in the settings' search. */
     var settingsQuery by mutableStateOf("")
+    /** What the settings' search opened, lit for a while. */
+    val settingsLight = SettingsLight()
+    /** The settings' search field is to take the keys once the settings show, if a keyboard with keys is attached. */
+    var settingsSearchFocusAsked by mutableStateOf(false)
     /** A step of `do.sh`'s for the MCP Gateway page, which it takes as a finger would. */
     var mcpStep by mutableStateOf<String?>(null)
     /** The thread whose sidebar row `do.sh` has slid aside, to show what its swipe offers. */
@@ -2913,10 +2917,17 @@ class AppStore(private val context: Context) {
         settingsTarget = target
     }
 
+    /** Opens the group the settings' search found and lights it. */
+    fun openFoundSetting(entry: SettingsEntry) {
+        openSettings(entry.section, entry.id)
+        settingsLight.light(entry.id)
+    }
+
     fun closeSettings() {
         settings = null
         settingsTarget = null
         settingsQuery = ""
+        settingsLight.clear()
     }
 
     fun openUsage() {

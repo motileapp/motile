@@ -9,7 +9,8 @@ use gpui_kit::*;
 use motile_core::keybindings::{Group, Row};
 
 use super::layout::{
-    END_ROOM, GROUP_GAP, HALF_GAP, INSET, PAGE_PADDING, ROW_HEIGHT, TITLE_GAP, column, group, group_title, note, row,
+    END_ROOM, GROUP_GAP, HALF_GAP, INSET, PAGE_PADDING, ROW_HEIGHT, TITLE_GAP, column, found_title, group, group_title,
+    note, row,
 };
 use crate::store::Store;
 use crate::store::shortcuts::ShortcutCheck;
@@ -92,6 +93,8 @@ pub struct KeybindingsPage {
     /// The parts of the page, of which only those on screen are laid out.
     list: ListState,
     items: Vec<Item>,
+    /// What each part is, as a search names it.
+    names: Vec<String>,
     listed: Vec<String>,
     /// What a search picked, to reveal once the page is drawn.
     revealing: Option<String>,
@@ -114,6 +117,7 @@ impl KeybindingsPage {
             anchor: Anchor::default(),
             list: ListState::new(0, ListAlignment::Top, px(ROW_HEIGHT * 4.)),
             items: Vec::new(),
+            names: Vec::new(),
             listed: Vec::new(),
             revealing: None,
             _subscriptions: subscriptions,
@@ -378,7 +382,8 @@ impl KeybindingsPage {
         Some(group("new-shortcut", "New shortcut", None, true, rows, cx))
     }
 
-    fn shortcut_row(&self, shortcut: &Row, cx: &mut Context<Self>) -> AnyElement {
+    /// A shortcut's row; its title lights while a search for `name` has it lit.
+    fn shortcut_row(&self, shortcut: &Row, name: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
         let id = shortcut.id.clone();
         let editing = self.editing.as_ref().is_some_and(|(editing, _)| *editing == Editing::Row(id.clone()));
         let title = div()
@@ -395,9 +400,20 @@ impl KeybindingsPage {
             .flex_col()
             .gap(px(2.))
             .when(editing, |cell| cell.child(self.anchor.track()))
-            .child(div().flex().items_center().gap(px(6.)).min_w_0().child(title).when(shortcut.custom, |name| {
-                name.child(div().flex_shrink_0().child(Chip::new("Custom").surface(Surface::Card)))
-            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .min_w_0()
+                    .child(match name {
+                        Some(name) => found_title(name, title, cx),
+                        None => title.into_any_element(),
+                    })
+                    .when(shortcut.custom, |name| {
+                        name.child(div().flex_shrink_0().child(Chip::new("Custom").surface(Surface::Card)))
+                    }),
+            )
             .when(!shortcut.when.is_empty(), |cell| {
                 let editing = Editing::Row(id.clone());
                 cell.child(div().ml(px(-ControlSize::Small.padding())).child(
@@ -566,7 +582,7 @@ impl KeybindingsPage {
             Item::New => self.new_row(cx).unwrap_or_else(|| div().into_any_element()),
             Item::Title(title) => group_title(title.clone(), None, cx).pb(px(TITLE_GAP)).into_any_element(),
             Item::Row { row, first, last } => card_slice(div(), *first, *last, cx)
-                .child(self.shortcut_row(row, cx))
+                .child(self.shortcut_row(row, self.names.get(index).map(String::as_str), cx))
                 .when(!last, |slice| slice.child(crate::ui::divider_on(Surface::Card, cx)))
                 .into_any_element(),
             Item::Empty => note("No shortcuts found", cx),
@@ -592,6 +608,7 @@ impl Render for KeybindingsPage {
         {
             self.scroll_to_item(index, window, cx);
         }
+        self.names = names;
         div()
             .size_full()
             .child(

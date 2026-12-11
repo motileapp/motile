@@ -70,6 +70,7 @@ fun AppStore.perform(command: String): Boolean {
         "settings.open" -> {
             if (!account.signedIn) return false
             openSettings()
+            settingsSearchFocusAsked = true
         }
         "usage.open" -> {
             if (!account.signedIn) return false

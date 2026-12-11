@@ -230,6 +230,11 @@ final class AppStore {
     var settingsTarget: String?
     /// What is typed in the settings' search.
     var settingsQuery = ""
+    /// ⌘, asks the settings' search to take the keys, as it opens the settings with a keyboard.
+    var settingsSearchFocusAsked = false
+    /// The group or row a search opened, lit for a while to show what was found.
+    private(set) var settingsLit: String?
+    private var settingsLighting = 0
     /// A step `do.sh` gave the MCP Servers page on iOS: "add", "add <address>", "unfold <name>",
     /// "try <name>", "rename <name>", "key <name>", "remove <name>", "activity", "call".
     var mcpStep: String?
@@ -2928,6 +2933,19 @@ final class AppStore {
         settings = nil
         settingsTarget = nil
         settingsQuery = ""
+        settingsLit = nil
+    }
+
+    /// Opens what the settings' search found, scrolled to and lit until it fades.
+    func openSettingsFound(_ entry: SettingsEntry) {
+        openSettings(entry.section, target: entry.id)
+        settingsLighting += 1
+        let lighting = settingsLighting
+        settingsLit = entry.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + FindState.litFor) { [weak self] in
+            guard let self, self.settingsLighting == lighting else { return }
+            self.settingsLit = nil
+        }
     }
 
     func openUsage() {

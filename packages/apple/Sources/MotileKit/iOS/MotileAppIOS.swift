@@ -193,7 +193,7 @@ struct MotileCommands: Commands {
                 .disabled(store.servers.isEmpty)
             Button("Add a Server") { store.showsAddServer = true }
                 .disabled(!store.account.signedIn)
-            Button("Settings") { store.openSettings() }
+            Button("Settings") { _ = store.perform("settings.open") }
                 .shortcut("settings.open", in: keys)
             Button("Usage") { store.openUsage() }
                 .shortcut("usage.open", in: keys)

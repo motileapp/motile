@@ -10,11 +10,26 @@ struct SettingsSections: View {
     /// The section shown beside the list, on a wide sheet, lit in it. Without one, each pushes.
     var selected: SettingsSection?
     let choose: (SettingsSection) -> Void
+    /// The result the arrow keys are on, which return opens.
+    @State private var highlighted = Highlight()
 
     var body: some View {
         @Bindable var store = store
-        SettingsList { sections }
-            .bottomSearch(text: $store.settingsQuery, prompt: "Search")
+        ScrollViewReader { proxy in
+            SettingsList { sections }
+                .bottomSearch(text: $store.settingsQuery, prompt: "Search", focusAsked: $store.settingsSearchFocusAsked)
+                .steersSettingsSearch(highlighted: highlighted, open: open)
+                .onChange(of: highlighted.shown) { _, shown in
+                    let found = store.settingsFound
+                    guard let shown, found.indices.contains(shown) else { return }
+                    proxy.scrollTo(found[shown].id)
+                }
+        }
+    }
+
+    private func open(_ entry: SettingsEntry) {
+        store.openSettingsFound(entry)
+        choose(entry.section)
     }
 
     @ViewBuilder private var sections: some View {
@@ -46,17 +61,14 @@ struct SettingsSections: View {
     }
 
     @ViewBuilder private var results: some View {
-        let found = SettingsEntry.matching(store.settingsQuery)
+        let found = store.settingsFound
         if found.isEmpty {
             ContentUnavailableView.search(text: store.settingsQuery)
                 .listRowBackground(Color.clear)
         } else {
             Section {
-                ForEach(found) { entry in
-                    Button {
-                        store.openSettings(entry.section, target: entry.id)
-                        choose(entry.section)
-                    } label: {
+                ForEach(Array(found.enumerated()), id: \.element.id) { index, entry in
+                    Button { open(entry) } label: {
                         Label {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(entry.title)
@@ -69,6 +81,8 @@ struct SettingsSections: View {
                             SettingsTile(symbol: entry.section.symbol)
                         }
                     }
+                    .listRowBackground(highlighted.index == index ? Surface.card.color(.row) : Surface.card.color)
+                    .id(entry.id)
                 }
             }
         }
@@ -104,8 +118,13 @@ struct SettingsPage: View {
                 }
             })
             .onChange(of: store.settingsTarget, initial: true) {
-                guard let target = store.settingsTarget else { return }
-                withAnimation { proxy.scrollTo(target, anchor: .center) }
+                guard let target = store.settingsTarget, store.settings == section else { return }
+                // A lazy list guesses the rows it hasn't built yet, so the scroll is set right once they are.
+                withAnimation {
+                    proxy.scrollTo(target, anchor: .center)
+                } completion: {
+                    withAnimation { proxy.scrollTo(target, anchor: .center) }
+                }
                 store.settingsTarget = nil
             }
         }
@@ -126,7 +145,7 @@ struct SettingsPage: View {
     }
 
     @ViewBuilder private var general: some View {
-        Section("Account") {
+        Section(titled: "Account") {
             LabeledContent("Signed in as", value: store.account.signedIn ? store.account.email : "Not signed in")
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -135,87 +154,99 @@ struct SettingsPage: View {
                     .foregroundStyle(Color.themeDestructive)
             }
         }
-        .id("account")
+        .settingsTarget("account")
 
-        Section("Appearance") {
-            Picker("Theme", selection: $appearance) {
+        Section(titled: "Appearance") {
+            Picker(selection: $appearance) {
                 ForEach(Appearance.allCases) { Text($0.label).tag($0) }
+            } label: {
+                SettingsItemTitle("Theme")
             }
+            .settingsItem("appearance")
         }
-        .id("appearance")
 
         Section {
-            Picker("Sent while the agent works", selection: Bindable(store).steers) {
+            Picker(selection: Bindable(store).steers) {
                 Text("Queue").tag(false)
                 Text("Steer").tag(true)
+            } label: {
+                SettingsItemTitle("Sent while the agent works")
             }
+            .settingsItem("messages")
         } header: {
-            Text("Messages")
+            SettingsHeader("Messages")
         } footer: {
             Text(AppStore.steersDescription(store.steers))
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("messages")
 
         Section {
-            Toggle("Working shelf", isOn: Bindable(store).workingShelf)
+            Toggle(isOn: Bindable(store).workingShelf) { SettingsItemTitle("Working shelf") }
+                .settingsItem("working-shelf")
         } header: {
-            Text("Sidebar")
+            SettingsHeader("Sidebar")
         } footer: {
             Text(workingShelfDescription)
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("working-shelf")
 
         Section {
-            Toggle("Manage new threads automatically", isOn: Bindable(store).managesNewThreads)
+            Toggle(isOn: Bindable(store).managesNewThreads) { SettingsItemTitle("Manage new threads automatically") }
+                .settingsItem("manage-new-threads")
         } header: {
-            Text("Provider Limits")
+            SettingsHeader("Provider Limits")
         } footer: {
             Text(managesNewThreadsDescription)
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("manage-new-threads")
 
         Section {
-            Toggle("Turn changes", isOn: Bindable(store).showsTurnChanges)
+            Toggle(isOn: Bindable(store).showsTurnChanges) { SettingsItemTitle("Turn changes") }
+                .settingsItem("turn-changes")
         } header: {
-            Text("Transcript")
+            SettingsHeader("Transcript")
         } footer: {
             Text(turnChangesDescription)
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("turn-changes")
 
         Section {
-            LabeledContent("Images and videos", value: store.mediaStorageUsed)
+            LabeledContent {
+                Text(store.mediaStorageUsed)
+            } label: {
+                SettingsItemTitle("Images and videos")
+            }
+            .settingsItem("storage")
             Button("Clear Images and Videos", role: .destructive) { store.clearMedia() }
                 .foregroundStyle(Color.themeDestructive)
                 .disabled((store.mediaStorage?.used ?? 0) == 0)
         } header: {
-            Text("Storage")
+            SettingsHeader("Storage")
         } footer: {
             Text("Kept on this \(Platform.device) so threads open with them. Your servers keep them all.")
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("storage")
 
         if let logFile = store.logFile {
             Section {
                 ShareLink("Share Log", item: logFile)
             } header: {
-                Text("Troubleshooting")
+                SettingsHeader("Troubleshooting")
             } footer: {
                 Text(logDescription)
                     .foregroundStyle(Color.themeMutedForeground)
             }
-            .id("log")
+            .settingsTarget("log")
         }
 
-        Section("About") {
-            LabeledContent("Version", value: store.updater.current)
+        Section(titled: "About") {
+            LabeledContent {
+                Text(store.updater.current)
+            } label: {
+                SettingsItemTitle("Version")
+            }
+            .settingsItem("updates")
         }
-        .id("updates")
     }
 
     /// Whether the phone shows the alerts its servers push, which ones, and the Live Activity.
@@ -223,7 +254,10 @@ struct SettingsPage: View {
         let mode = store.notificationSettings.mode
         let refused = push.permission == .denied
         Section {
-            Toggle("Notifications", isOn: Binding { mode != .off && !refused } set: { turnNotifications(on: $0) })
+            Toggle(isOn: Binding { mode != .off && !refused } set: { turnNotifications(on: $0) }) {
+                SettingsItemTitle("Notifications")
+            }
+            .settingsItem("notifications")
             if mode.notifies && !refused {
                 Toggle("Sound", isOn: Binding { mode == .notificationsAndSound } set: {
                     setNotificationMode($0 ? .notificationsAndSound : .notifications)
@@ -238,31 +272,30 @@ struct SettingsPage: View {
             Text(refused ? NotificationsText.refusedOnPhone : NotificationsText.mode)
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("notifications")
 
         Section {
-            Toggle("In-app notifications", isOn: notificationSetting(\.toasts))
+            Toggle(isOn: notificationSetting(\.toasts)) { SettingsItemTitle("In-app notifications") }
+                .settingsItem("toasts")
         } footer: {
             Text(NotificationsText.toasts)
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("toasts")
 
-        Section(NotificationsText.choices) {
+        Section(titled: NotificationsText.choices) {
             ForEach(AlertChoices.rows, id: \.title) { row in
                 Toggle(row.title, isOn: notificationSetting((\NotificationSettings.choices).appending(path: row.choice)))
             }
         }
         .disabled(mode == .off || refused)
-        .id("alert-choices")
+        .settingsTarget("alert-choices")
 
         Section {
-            Toggle("Live Activities", isOn: notificationSetting(\.live))
+            Toggle(isOn: notificationSetting(\.live)) { SettingsItemTitle("Live Activities") }
+                .settingsItem("live-activities")
         } footer: {
             Text(NotificationsText.live)
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("live-activities")
 
         Section {
         } footer: {
@@ -310,9 +343,9 @@ struct SettingsPage: View {
                 }
             }
         }
-        .id("servers")
+        .settingsTarget("servers")
         LinksSection()
-            .id("links")
+            .settingsTarget("links")
         backup
         relay
         let updating = store.servers.filter { $0.state == .connected && $0.autoUpdate != nil }
@@ -322,7 +355,7 @@ struct SettingsPage: View {
             ) { server in
                 Binding { server.autoUpdate == true } set: { store.setAutoUpdate($0, on: server) }
             }
-            .id("auto-update")
+            .settingsTarget("auto-update")
         }
         let continuing = store.servers.filter { $0.state == .connected && store.canChooseRestart($0) }
         if !continuing.isEmpty {
@@ -334,7 +367,7 @@ struct SettingsPage: View {
                     store.setContinueSettings(afterLimits: $0, afterRestarts: server.continueAfterRestarts, on: server)
                 }
             }
-            .id("continue-limits")
+            .settingsTarget("continue-limits")
             SettingsToggles(
                 "Continue after restarts", servers: continuing, all: allServers(\.continueAfterRestarts),
                 caption: "When your server comes back from a restart, agents that were working carry on."
@@ -343,7 +376,7 @@ struct SettingsPage: View {
                     store.setContinueSettings(afterLimits: server.continueAfterLimits, afterRestarts: $0, on: server)
                 }
             }
-            .id("continue-restarts")
+            .settingsTarget("continue-restarts")
         }
         let computerUse = store.servers.filter { $0.state == .connected && $0.computerUse != nil }
         if !computerUse.isEmpty {
@@ -371,16 +404,16 @@ struct SettingsPage: View {
                     }
                 }
             } header: {
-                Text("Computer use")
+                SettingsHeader("Computer use")
             } footer: {
                 Text("Agents can see and use the apps on the server's screen.")
                     .foregroundStyle(Color.themeMutedForeground)
             }
-            .id("computer-use")
+            .settingsTarget("computer-use")
         }
         let lackingFullDiskAccess = store.servers.filter { $0.state == .connected && $0.fullDiskAccess != nil }
         if !lackingFullDiskAccess.isEmpty {
-            Section("Full Disk Access") {
+            Section(titled: "Full Disk Access") {
                 ForEach(lackingFullDiskAccess) { server in
                     if let notice = server.fullDiskAccess {
                         VStack(alignment: .leading, spacing: 2) {
@@ -395,10 +428,10 @@ struct SettingsPage: View {
                     }
                 }
             }
-            .id("full-disk-access")
+            .settingsTarget("full-disk-access")
         }
         if !store.removedServers.isEmpty {
-            Section("Unlinked") {
+            Section(titled: "Unlinked") {
                 ForEach(store.removedServers) { server in
                     NavigationLink {
                         ServerSettingsPage(serverID: server.id, removed: true).glassBackButton()
@@ -409,7 +442,7 @@ struct SettingsPage: View {
                     }
                 }
             }
-            .id("removed-servers")
+            .settingsTarget("removed-servers")
         }
     }
 
@@ -439,14 +472,14 @@ struct SettingsPage: View {
                     .foregroundStyle(Color.themeDestructive)
             }
         } header: {
-            Text("Relay")
+            SettingsHeader("Relay")
         } footer: {
             if url != nil {
                 Text("Your servers, clients and gateway reach each other through it when they can't connect directly.")
                     .foregroundStyle(Color.themeMutedForeground)
             }
         }
-        .id("relay")
+        .settingsTarget("relay")
     }
 
     /// The account's S3 bucket, which every server backs up to and syncs through.
@@ -465,12 +498,12 @@ struct SettingsPage: View {
                     .foregroundStyle(Color.themeDestructive)
             }
         } header: {
-            Text("Backup")
+            SettingsHeader("Backup")
         } footer: {
             Text(on ? "Your servers keep their threads, images and files in it, and sync through it." : store.backup.description)
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("backup")
+        .settingsTarget("backup")
     }
 
     @ViewBuilder private var agentAccounts: some View {
@@ -482,12 +515,13 @@ struct SettingsPage: View {
                     agentAccounts(of: server)
                 } header: {
                     Label(server.name, symbol: .server, size: .sm)
+                        .settingsGroupTitle()
                 } footer: {
                     Text("Each account keeps its sign-in in a folder of its own. A thread works with one and can move to another.")
                         .foregroundStyle(Color.themeMutedForeground)
                 }
             }
-            .id("agent-accounts")
+            .settingsTarget("agent-accounts")
         }
     }
 
@@ -561,7 +595,7 @@ struct SettingsPage: View {
                 }
             }
         }
-        .id("projects")
+        .settingsTarget("projects")
         if found.isEmpty && !projectQuery.isEmpty {
             ContentUnavailableView.search(text: projectQuery)
                 .listRowBackground(Color.clear)
@@ -574,11 +608,11 @@ struct SettingsPage: View {
             SettingsNote("The model that writes thread titles, branch names, commit messages and pull requests is set on each of your servers, once one is connected.")
         } else {
             writers(.text, on: servers)
-                .id("text-model")
+                .settingsTarget("text-model")
             let dictating = servers.filter(\.picksWriters)
             if !dictating.isEmpty {
                 writers(.dictation, on: dictating)
-                    .id("dictation-model")
+                    .settingsTarget("dictation-model")
             }
             let naming = servers.filter { $0.protocolVersion >= 6 }
             if !naming.isEmpty {
@@ -587,18 +621,24 @@ struct SettingsPage: View {
                         NavigationLink {
                             BranchNamesPage(serverID: server.id).glassBackButton()
                         } label: {
-                            LabeledContent(
-                                naming.count > 1 ? server.name : "Branch Names",
-                                value: server.branchInstructions == server.defaultBranchInstructions ? "Default" : "Custom")
+                            LabeledContent {
+                                Text(server.branchInstructions == server.defaultBranchInstructions ? "Default" : "Custom")
+                            } label: {
+                                if naming.count > 1 {
+                                    Text(server.name)
+                                } else {
+                                    SettingsItemTitle("Branch Names", standsForGroup: true)
+                                }
+                            }
                         }
                     }
                 } header: {
-                    if naming.count > 1 { Text("Branch names") }
+                    if naming.count > 1 { SettingsHeader("Branch names") }
                 } footer: {
                     Text("How the writer is told to name the branches it makes.")
                         .foregroundStyle(Color.themeMutedForeground)
                 }
-                .id("branch-names")
+                .settingsTarget("branch-names")
             }
         }
     }
@@ -618,7 +658,7 @@ struct SettingsPage: View {
                 }
             }
         } header: {
-            Text(purpose.title)
+            SettingsHeader(purpose.title)
         } footer: {
             Text(purpose.caption + ".")
                 .foregroundStyle(Color.themeMutedForeground)
@@ -632,17 +672,17 @@ struct SettingsPage: View {
                     HStack(spacing: 12) {
                         IntegrationLogo(integration: integration)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(integration.title)
+                            SettingsItemTitle(integration.title)
                             Text(integration.summary)
                                 .font(.footnote)
                                 .foregroundStyle(Color.themeMutedForeground)
                         }
                     }
                 }
-                .id("integration-\(integration.rawValue)")
+                .settingsItem("integration-\(integration.rawValue)")
             }
         } header: {
-            Text("Issue trackers")
+            SettingsHeader("Issue trackers")
         } footer: {
             Text("Each one that is on has a tab in the right panel.").foregroundStyle(Color.themeMutedForeground)
         }
@@ -670,34 +710,34 @@ struct SettingsPage: View {
                     }
                 }
             } header: {
-                Text("Clean up worktree after merge")
+                SettingsHeader("Clean up worktree after merge")
             }
-            .id("worktrees")
+            .settingsTarget("worktrees")
             let pullsDefaultBranch = { (server: Server) in
                 Binding { server.pullDefaultBranch } set: { store.setPullRequestSettings(pullDefaultBranch: $0, on: server) }
             }
             let pulling = servers.filter(\.pullsDefaultBranch)
             if servers.count == 1, let server = servers.first {
                 Section {
-                    Toggle("Archive the thread after merge or close", isOn: doneOnMerge(server))
+                    Toggle(isOn: doneOnMerge(server)) { SettingsItemTitle("Archive the thread after merge or close") }
+                        .settingsItem("merged")
                 }
-                .id("merged")
                 cleansMergedWorktrees
                 if server.pullsDefaultBranch {
                     Section {
-                        Toggle("Automatically pull", isOn: pullsDefaultBranch(server))
+                        Toggle(isOn: pullsDefaultBranch(server)) { SettingsItemTitle("Automatically pull") }
+                            .settingsItem("pull")
                     } footer: {
                         Text(pullDefaultBranchCaption).foregroundStyle(Color.themeMutedForeground)
                     }
-                    .id("pull")
                 }
             } else {
                 SettingsToggles("Archive the thread after merge or close", servers: servers, isOn: doneOnMerge)
-                    .id("merged")
+                    .settingsTarget("merged")
                 cleansMergedWorktrees
                 if !pulling.isEmpty {
                     SettingsToggles("Automatically pull", servers: pulling, caption: pullDefaultBranchCaption, isOn: pullsDefaultBranch)
-                        .id("pull")
+                        .settingsTarget("pull")
                 }
             }
         }
@@ -1109,7 +1149,7 @@ struct SettingsItem<Picture: View, Footer: View>: View {
                 HStack(spacing: 6) {
                     Text(verbatim: title)
                         .gatewayMarked(proxied, fontSize: .lg)
-                        .foregroundStyle(Color.themeForeground)
+                        .foregroundStyle(.primary)
                     if let warning {
                         Chip(warning, tone: .themeWarning, compact: true)
                             .fixedSize()
@@ -1170,14 +1210,14 @@ private struct SettingsToggles: View {
                         .disabled(all.wrappedValue)
                 }
             } else if servers.count == 1, let server = servers.first {
-                Toggle(title, isOn: isOn(server))
+                Toggle(isOn: isOn(server)) { SettingsItemTitle(title, standsForGroup: true) }
             } else {
                 ForEach(servers) { server in
                     Toggle(server.name, isOn: isOn(server))
                 }
             }
         } header: {
-            if servers.count > 1 || all != nil { Text(title) }
+            if servers.count > 1 || all != nil { SettingsHeader(title) }
         } footer: {
             if let caption { Text(caption).foregroundStyle(Color.themeMutedForeground) }
         }
@@ -1246,7 +1286,7 @@ private struct LinksSection: View {
                 }
         } header: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Connect Servers")
+                SettingsHeader("Connect Servers")
                 Text(SettingsPage.linksCaption)
                     .font(.footnote)
                     .foregroundStyle(Color.themeMutedForeground)

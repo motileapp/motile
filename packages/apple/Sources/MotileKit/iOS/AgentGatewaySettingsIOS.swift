@@ -24,8 +24,13 @@ struct AgentGatewaySettings: View {
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .onChange(of: store.settingsTarget, initial: true) {
-                guard let target = store.settingsTarget else { return }
-                withAnimation { scroll.scrollTo(target, anchor: .center) }
+                guard let target = store.settingsTarget, store.settings == .agentGateway else { return }
+                // A lazy list guesses the rows it hasn't built yet, so the scroll is set right once they are.
+                withAnimation {
+                    scroll.scrollTo(target, anchor: .center)
+                } completion: {
+                    withAnimation { scroll.scrollTo(target, anchor: .center) }
+                }
                 store.settingsTarget = nil
             }
         }
@@ -71,9 +76,9 @@ struct AgentGatewaySettings: View {
             }
             .disabled(store.gatewaySignInStarting != nil)
         } header: {
-            Text(GatewayText.accounts(of: agent))
+            SettingsHeader(GatewayText.accounts(of: agent))
         }
-        .id(GatewayState.accountsID(of: agent))
+        .settingsTarget(GatewayState.accountsID(of: agent))
         ForEach(accounts) { account in
             Section {
                 rows(of: account, count: accounts.count)
@@ -140,12 +145,12 @@ struct AgentGatewaySettings: View {
                     .foregroundStyle(Color.themeDestructive)
             }
         } header: {
-            Text("Log")
+            SettingsHeader("Log")
         } footer: {
             Text(gateway.capture.text)
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("gateway-log")
+        .settingsTarget("gateway-log")
     }
 }
 
@@ -254,12 +259,12 @@ struct GatewayHeader: View {
                 }
             }
         } header: {
-            Text("Gateway")
+            SettingsHeader("Gateway")
         } footer: {
             Text(caption)
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("gateway")
+        .settingsTarget("gateway")
         .confirmsRemoval($removal)
         .modal(isPresented: $adding) { GatewayAddSheet(replacing: store.gateway.key) }
     }

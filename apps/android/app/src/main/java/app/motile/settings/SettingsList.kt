@@ -30,10 +30,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -43,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.motile.LocalStore
 import app.motile.layout.KeyboardFocus
 import app.motile.layout.keyboard
 import app.motile.platform.Symbol
@@ -75,7 +74,6 @@ import app.motile.ui.TextArea
 import app.motile.ui.pressable
 import app.motile.ui.GatewayMark
 import app.motile.ui.proxied
-import kotlinx.coroutines.delay
 
 /** The text of a row, as iOS's body. */
 internal val ROW_TEXT = TextSize.Md
@@ -93,25 +91,28 @@ private fun tileShape(first: Boolean, last: Boolean): RoundedCornerShape {
     return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 }
 
-/** A group's rows, each a tile of its own on the card's colour, or `color`. */
+/** The colour of a row's title, which the settings' search lights; its other words keep theirs. */
+private val LocalRowTitle = compositionLocalOf<Color?> { null }
+
+/** A group's rows, each a tile of its own on the card's colour, their titles in the colour `title` gives its index. */
 @Composable
-fun SettingsTiles(rows: List<@Composable () -> Unit>, color: Color = Surface.Card.color) {
+fun SettingsTiles(rows: List<@Composable () -> Unit>, title: @Composable (Int) -> Color? = { null }) {
     val palette = LocalPalette.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(tileGap)) {
         rows.forEachIndexed { index, row ->
             val shape = tileShape(first = index == 0, last = index == rows.lastIndex)
-            Column(Modifier.fillMaxWidth().clip(shape).background(color, shape)) {
-                CompositionLocalProvider(LocalSurface provides Surface.Card, LocalRow provides null, LocalForeground provides palette.foreground) { row() }
+            Column(Modifier.fillMaxWidth().clip(shape).background(Surface.Card.color, shape)) {
+                CompositionLocalProvider(
+                    LocalSurface provides Surface.Card, LocalRow provides null, LocalForeground provides palette.foreground, LocalRowTitle provides title(index),
+                ) { row() }
             }
         }
     }
 }
 
-/** One of the system's inset groups: a header over a card of rows and a footer under it. Its `id` is what a search scrolls to. */
+/** One of the system's inset groups: a header over a card of rows and a footer under it. Its `id`, or a row's, is what a search scrolls to. */
 class SettingsGroup(
     val id: String?,
-    /** The ids of the groups SwiftUI gives its rows, which a search finds this one by too. */
-    val also: List<String>,
     val header: (@Composable () -> Unit)?,
     val footer: String?,
     /** A footer of its own, drawn in the footer's place. */
@@ -119,6 +120,8 @@ class SettingsGroup(
     /** What went wrong, said in the footer's place in the destructive colour. */
     val failure: String?,
     val rows: List<@Composable () -> Unit>,
+    /** The ids of its rows that a search finds on their own, as `rows` are ordered. */
+    val rowIDs: List<String?>,
     /** Its rows lie on the page, not on a card, like a project's name under its icon. */
     val bare: Boolean,
 )
@@ -129,7 +132,6 @@ class SettingsGroups {
 
     fun group(
         id: String? = null,
-        also: List<String> = emptyList(),
         header: String? = null,
         footer: String? = null,
         failure: String? = null,
@@ -138,10 +140,10 @@ class SettingsGroups {
         bare: Boolean = false,
         rows: SettingsRows.() -> Unit,
     ) {
-        val built = SettingsRows().apply(rows).rows
-        if (built.isEmpty() && footer == null && footerContent == null && failure == null) return
+        val built = SettingsRows().apply(rows)
+        if (built.rows.isEmpty() && footer == null && footerContent == null && failure == null) return
         val shownHeader = headerContent ?: header?.let { title -> @Composable { GroupHeader(title) } }
-        groups += SettingsGroup(id, also, shownHeader, footer, footerContent, failure, built, bare)
+        groups += SettingsGroup(id, shownHeader, footer, footerContent, failure, built.rows, built.ids, bare)
     }
 
     /** Said on a page with nothing to set yet. */
@@ -150,16 +152,19 @@ class SettingsGroups {
 
 class SettingsRows {
     internal val rows = mutableListOf<@Composable () -> Unit>()
+    internal val ids = mutableListOf<String?>()
 
-    fun row(content: @Composable () -> Unit) {
+    /** A row; one with an `id` is found by a search on its own, and lit alone. */
+    fun row(id: String? = null, content: @Composable () -> Unit) {
         rows += content
+        ids += id
     }
 }
 
 /**
  * The settings' list: the system's inset groups, `spacing` apart, drawn on the theme's colours. It
- * scrolls to the group `target` names and lights it for a moment, then calls `reached`. One that
- * `fits` is only as tall as its groups, as a sheet that fits them needs.
+ * scrolls to the group `target` names, then calls `reached`, and lights what the settings' search
+ * opened. One that `fits` is only as tall as its groups, as a sheet that fits them needs.
  */
 @Composable
 fun SettingsList(
@@ -172,7 +177,7 @@ fun SettingsList(
     build: SettingsGroups.() -> Unit,
 ) {
     val groups = SettingsGroups().apply(build).groups
-    var lit by remember { mutableStateOf<String?>(null) }
+    val lit = LocalStore.current.settingsLight.id
     LaunchedEffect(target) {
         val index = groups.indexOfFirst { it.names(target) }.takeIf { target != null && it >= 0 } ?: return@LaunchedEffect
         state.animateScrollToItem(index)
@@ -181,13 +186,7 @@ fun SettingsList(
             val viewport = state.layoutInfo.viewportEndOffset - state.layoutInfo.viewportStartOffset
             state.animateScrollBy(-(viewport - item.size) / 2f)
         }
-        lit = target
         reached()
-    }
-    LaunchedEffect(lit) {
-        if (lit == null) return@LaunchedEffect
-        delay(1200)
-        lit = null
     }
     LazyColumn(
         if (fits) modifier.fillMaxWidth() else modifier.fillMaxSize(),
@@ -195,31 +194,43 @@ fun SettingsList(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
     ) {
         items(groups.size, key = { groups[it].id ?: "#$it" }) { index ->
-            Group(groups[index], lit = lit != null && groups[index].names(lit), if (index == 0) 0.dp else spacing)
+            Group(groups[index], lit, if (index == 0) 0.dp else spacing)
         }
     }
 }
 
-private fun SettingsGroup.names(target: String?): Boolean = target != null && (id == target || target in also)
+private fun SettingsGroup.names(target: String?): Boolean = target != null && (id == target || target in rowIDs)
+
+/** Whether `lit` names this group, whose title lights then, not one of its rows. */
+private fun SettingsGroup.titleLit(lit: String?): Boolean = lit != null && id == lit && lit !in rowIDs && header != null
+
+/** Whether the title of row `index` lights for `lit`: the row it names, or the first of a group it names that has no title. */
+private fun SettingsGroup.rowLit(index: Int, lit: String?): Boolean {
+    if (lit == null) return false
+    if (lit in rowIDs) return rowIDs[index] == lit
+    return id == lit && header == null && index == 0
+}
+
+/** The find colour while `lit`, fading back to `color` once it goes out. */
+@Composable
+private fun foundColor(lit: Boolean, color: Color): Color {
+    val light by animateColorAsState(if (lit) LocalPalette.current.findCurrent else color, tween(if (lit) 0 else 800), label = "found")
+    return light
+}
 
 @Composable
-private fun Group(group: SettingsGroup, lit: Boolean, spacing: Dp) {
+private fun Group(group: SettingsGroup, lit: String?, spacing: Dp) {
     val palette = LocalPalette.current
     Column(Modifier.fillMaxWidth().padding(top = spacing)) {
         group.header?.let {
             Box(Modifier.padding(start = rowPadding, end = rowPadding, bottom = 7.dp)) {
-                CompositionLocalProvider(LocalForeground provides palette.mutedForeground) { it() }
+                CompositionLocalProvider(LocalForeground provides foundColor(group.titleLit(lit), palette.mutedForeground)) { it() }
             }
         }
         if (group.bare) {
             Column(Modifier.fillMaxWidth()) { group.rows.forEach { it() } }
         } else if (group.rows.isNotEmpty()) {
-            val light by animateColorAsState(
-                if (lit) Surface.Card.color(Surface.Layer.RowSelected) else Surface.Card.color,
-                tween(if (lit) 200 else 900),
-                label = "found",
-            )
-            SettingsTiles(group.rows, light)
+            SettingsTiles(group.rows) { index -> foundColor(group.rowLit(index, lit), palette.foreground) }
         }
         val footerContent = group.footerContent
         if (group.failure == null && footerContent != null) {
@@ -235,7 +246,7 @@ private fun Group(group: SettingsGroup, lit: Boolean, spacing: Dp) {
 
 @Composable
 private fun GroupHeader(title: String) {
-    Text(title, size = NOTE_TEXT, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground, maxLines = 1)
+    Text(title, size = NOTE_TEXT, weight = FontWeight.Medium, color = LocalForeground.current, maxLines = 1)
 }
 
 /** A row's frame: as tall as a finger needs, with the room the system's rows have at their sides. */
@@ -249,18 +260,19 @@ fun SettingsRow(modifier: Modifier = Modifier, content: @Composable RowScope.() 
     )
 }
 
-/** A row that does something when pressed, lit while it is, and under the pointer unless `hovered` says otherwise. */
+/** A row that does something when pressed, lit while it is or `lit`, as by the arrow keys, and under the pointer unless `hovered` says otherwise. */
 @Composable
 fun SettingsPressRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    lit: Boolean = false,
     hovered: Boolean? = null,
     onLongClick: (() -> Unit)? = null,
     content: @Composable RowScope.() -> Unit,
 ) {
     val usable = enabled && LocalEnabled.current
-    HighlightButton(onClick, modifier.fillMaxWidth().opacity(Opacity.Disabled, on = !usable), enabled = enabled, radius = 0.dp, hovered = hovered, onLongClick = onLongClick) {
+    HighlightButton(onClick, modifier.fillMaxWidth().opacity(Opacity.Disabled, on = !usable), enabled = enabled, radius = 0.dp, lit = lit, hovered = hovered, onLongClick = onLongClick) {
         SettingsRow(content = content)
     }
 }
@@ -297,6 +309,12 @@ fun RowText(text: String, modifier: Modifier = Modifier, color: Color = LocalFor
     Text(text, modifier, size = ROW_TEXT, color = color, maxLines = maxLines)
 }
 
+/** A row's title, lit when the settings' search opened the row. */
+@Composable
+fun RowTitle(text: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
+    RowText(text, modifier, color = LocalRowTitle.current ?: LocalForeground.current, maxLines = maxLines)
+}
+
 /** A row's picture: its symbol, as large as the agents' and projects' icons beside it, before a title and what it is under it. */
 object SettingsTile {
     const val size = 30f
@@ -327,7 +345,7 @@ fun RowScope.SettingsItem(
     picture?.invoke()
     Column(Modifier.weight(1f).padding(vertical = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            val color = LocalPalette.current.foreground
+            val color = LocalRowTitle.current ?: LocalPalette.current.foreground
             if (proxied) {
                 Text(
                     AnnotatedString(title).proxied(true), Modifier.weight(1f, fill = false), size = ROW_TEXT, color = color, maxLines = 1,
@@ -348,7 +366,7 @@ fun RowScope.SettingsItem(
 @Composable
 fun SettingsLabeled(title: String, value: String, truncates: TextOverflow = TextOverflow.Ellipsis) {
     SettingsRow {
-        RowText(title, maxLines = 1)
+        RowTitle(title, maxLines = 1)
         Text(
             value, Modifier.weight(1f), size = ROW_TEXT, color = LocalPalette.current.mutedForeground, maxLines = 1, overflow = truncates,
             align = androidx.compose.ui.text.style.TextAlign.End,
@@ -360,7 +378,7 @@ fun SettingsLabeled(title: String, value: String, truncates: TextOverflow = Text
 @Composable
 fun SettingsLabeled(title: String, value: @Composable () -> Unit) {
     SettingsRow {
-        RowText(title, Modifier.weight(1f), maxLines = 1)
+        RowTitle(title, Modifier.weight(1f), maxLines = 1)
         value()
     }
 }
@@ -368,7 +386,7 @@ fun SettingsLabeled(title: String, value: @Composable () -> Unit) {
 @Composable
 fun SettingsToggle(title: String, isOn: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     SettingsRow {
-        RowText(title, Modifier.weight(1f))
+        RowTitle(title, Modifier.weight(1f))
         Switch(isOn, onChange, enabled = enabled)
     }
 }
@@ -377,7 +395,7 @@ fun SettingsToggle(title: String, isOn: Boolean, enabled: Boolean = true, onChan
 @Composable
 fun <T> SettingsPicker(title: String, options: List<Pair<String, T>>, selection: T, symbol: ((T) -> Symbol)? = null, onSelect: (T) -> Unit) {
     SettingsRow {
-        RowText(title, Modifier.weight(1f), maxLines = 2)
+        RowTitle(title, Modifier.weight(1f), maxLines = 2)
         ActionMenu(options.firstOrNull { it.second == selection }?.first ?: "", icon = symbol?.invoke(selection), variant = ButtonVariant.Ghost) {
             for ((label, value) in options) item(label, symbol?.invoke(value), checked = value == selection) { onSelect(value) }
         }
