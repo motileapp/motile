@@ -51,6 +51,9 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+# Without debug info Cargo strips the dependencies too, and on macOS 27 the proc macros `strip` leaves
+# behind fail to load ("mis-aligned LINKEDIT string pool"). There is nothing left to strip anyway.
+strip = false
 
 # What the tests and the checks paint, encode and highlight, optimized in debug builds too.
 [profile.dev.package]

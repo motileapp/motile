@@ -956,6 +956,28 @@ fn error_text(error: anyhow::Error) -> String {
     motile_protocol::error_text(&error)
 }
 
+/// How long a server may take to ask the auth server again before the change goes on without it.
+const REFRESH_ACCESS_WAIT: Duration = Duration::from_secs(5);
+
+/// Has the servers ask the auth server again at once, as `changed` just changed on the account.
+async fn refresh_access(servers: Vec<Arc<Link>>, changed: &str) {
+    let refreshing: Vec<_> = servers
+        .into_iter()
+        .map(|link| {
+            tokio::spawn(async move {
+                tokio::time::timeout(REFRESH_ACCESS_WAIT, link.request(&Request::RefreshAccess)).await
+            })
+        })
+        .collect();
+    for refreshed in refreshing {
+        match refreshed.await {
+            Ok(Ok(Err(error))) => tracing::warn!("a server didn't hear {changed} changed: {}", error_text(error)),
+            Ok(Err(_)) => tracing::warn!("a server didn't hear {changed} changed in time"),
+            _ => {}
+        }
+    }
+}
+
 /// Asks the server for the skills of the project of `key` and keeps what it lists.
 async fn list_skills(link: Arc<Link>, key: (String, String), listed: Skills) {
     let Ok(Message::Skills { accounts }) = link.request(&Request::Skills { project_id: key.1.clone() }).await else {
@@ -2317,7 +2339,7 @@ impl Core {
         self.emit(Event::ServerLinks { links: server_links::view(self.current_links(), known) });
     }
 
-    /// The connected servers that link to others, which hear when the links change.
+    /// The connected servers that link to others, which hear when the links or the relay change.
     fn linking_servers(&self) -> Vec<Arc<Link>> {
         let linking = |server: &&Server| {
             !server.removed
@@ -2349,15 +2371,7 @@ impl Core {
             let kept = auth.set_server_links(&key, &links).await.map_err(error_text);
             let _ = inputs.send(Input::LinksSet { generation, result: kept.clone() });
             let kept = kept?;
-            let refreshing: Vec<_> = servers
-                .into_iter()
-                .map(|link| tokio::spawn(async move { link.request(&Request::RefreshAccess).await }))
-                .collect();
-            for refreshed in refreshing {
-                if let Ok(Err(error)) = refreshed.await {
-                    tracing::warn!("a server didn't hear the links changed: {}", error_text(error));
-                }
-            }
+            refresh_access(servers, "the links").await;
             Ok(kept)
         }
     }
@@ -3633,6 +3647,7 @@ impl Core {
                     _ => server.away_since.or_else(|| Some(Instant::now())),
                 };
                 let changed = (server.status.state == State::Connected) != connected;
+                let lost = server.status.state == State::Connected && !connected;
                 server.lost_at = match (server.status.state, status.state) {
                     (_, State::Connected) => None,
                     (State::Connected, _) => Some(now()),
@@ -3686,8 +3701,9 @@ impl Core {
                         self.watch_terminal(server_id.to_string(), thread_id, terminal_id, size, false, None);
                     }
                 }
-                // The server may have been removed from the account, or this device.
-                if refused {
+                // The server may have been removed from the account, or this device, or moved to the
+                // account's new relay, which this device would otherwise follow only within the minute.
+                if refused || lost {
                     self.check_account();
                 }
             }
@@ -5050,10 +5066,20 @@ impl Core {
                 });
             }
             Command::SetRelay { url } => {
-                let (auth, key, sink, inputs) =
-                    (self.auth.clone(), self.key.clone(), self.sink.clone(), self.inputs.clone());
+                let (auth, key, sink, inputs, servers) = (
+                    self.auth.clone(),
+                    self.key.clone(),
+                    self.sink.clone(),
+                    self.inputs.clone(),
+                    self.linking_servers(),
+                );
                 tokio::spawn(async move {
                     let set = auth.set_relay(&key, url.as_deref()).await.map_err(error_text);
+                    // The servers move to the new relay before this device does, while they can
+                    // still be reached, instead of within the minute they next ask the auth server.
+                    if set.is_ok() {
+                        refresh_access(servers, "the relay").await;
+                    }
                     let result = auth.me(&key).await.map_err(error_text);
                     let _ = inputs.send(Input::AccountChecked { key: key.public(), result });
                     reply(&sink, id, set.map(|_| json!({})));
