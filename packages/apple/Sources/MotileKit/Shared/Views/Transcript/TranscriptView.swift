@@ -320,7 +320,7 @@ final class TranscriptView: FlippedView, RowOwner {
         document.addSubview(contextTop)
         outline.stroke = Theme.findCurrent
         outline.lineWidth = Self.outlineWidth
-        outline.radius = Radius.md
+        outline.radius = Radius.lg
         outline.isHidden = true
         #if os(iOS)
         outline.isUserInteractionEnabled = false

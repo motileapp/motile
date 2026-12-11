@@ -270,7 +270,7 @@ private fun BoxScope.ReplyOutline(first: Boolean, last: Boolean, room: Pair<Dp, 
             val reach = ReplyOutline.reach.toPx()
             val stroke = ReplyOutline.stroke.toPx()
             val half = stroke / 2
-            val corner = Radius.md.toPx()
+            val corner = Radius.lg.toPx()
             val open = corner + stroke
             val from = if (first) room.first.toPx() - reach else 0f
             val to = if (last) size.height - room.second.toPx() + reach else size.height

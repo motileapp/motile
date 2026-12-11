@@ -996,7 +996,7 @@ fn reply_outline(top: Option<f32>, bottom: Option<f32>, row_id: &str, at: Instan
     let left = whole.saturating_sub(at.elapsed());
     let start = 1. - left.as_secs_f32() / whole.as_secs_f32();
     let held = OUTLINE_HOLD.as_secs_f32() / whole.as_secs_f32();
-    let (radius, edge) = (px(Radius::MD), px(OUTLINE_WIDTH));
+    let (radius, edge) = (px(Radius::LG), px(OUTLINE_WIDTH));
     div()
         .absolute()
         .top(px(top.map_or(0., |inset| inset - OUTLINE_REACH)))
