@@ -98,9 +98,18 @@ enum DemoDriver {
         return window.map(find) ?? []
     }
 
+    /// The last reply that says the words.
+    private static func proseRow(saying words: String, store: AppStore) -> RowModel? {
+        store.transcript.rows.last { row in
+            guard case .prose(let text, _) = row.kind else { return false }
+            return text.string.localizedCaseInsensitiveContains(words)
+        }
+    }
+
     /// What is done in the side chat the panel shows: `type <text>`, `send`, `add` to the thread's
-    /// next message, `back` to the list, `thread` to open it as a thread, or `open <title>` of one
-    /// of the thread's side chats, from the list when it shows.
+    /// next message, `back` to the list, `thread` to open it as a thread, `open <title>` of one
+    /// of the thread's side chats, from the list when it shows, or `quote <words>` of the last
+    /// reply that says them in a new one.
     private static func sideChatStep(_ step: String, store: AppStore) {
         let parts = step.split(separator: " ", maxSplits: 1).map(String.init)
         let rest = parts.count > 1 ? parts[1] : ""
@@ -108,6 +117,10 @@ enum DemoDriver {
             guard let sideChat = store.sideChats(of: thread.id).first(where: { $0.title.localizedCaseInsensitiveContains(rest) }) else { return }
             guard let draft = store.sideChat, store.anyThread(draft.threadID) == nil else { return store.openSideChat(sideChat.id) }
             return store.switchSideChat(from: draft.threadID, to: sideChat.id)
+        }
+        if parts.first == "quote" {
+            guard let row = proseRow(saying: rest, store: store) else { return }
+            return store.sideChat(quoting: rest, ofRow: row.id)
         }
         guard let sideChat = store.sideChat else { return }
         switch parts.first {
@@ -201,11 +214,7 @@ enum DemoDriver {
         case "open":
             views(ToolRowView.self).last { $0.words.contains(rest) }?.press()
         case "quote":
-            let row = store.transcript.rows.last { row in
-                guard case .prose(let text, _) = row.kind else { return false }
-                return text.string.localizedCaseInsensitiveContains(rest)
-            }
-            guard let row else { return }
+            guard let row = proseRow(saying: rest, store: store) else { return }
             store.quote(rest, ofRow: row.id)
         case "reply":
             guard let row = store.transcript.rows.last(where: { if case .turnEnd = $0.kind { true } else { false } }) else { return }

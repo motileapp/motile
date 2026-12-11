@@ -584,6 +584,8 @@ final class AppStore {
     @ObservationIgnored let agentTranscript = TranscriptModel()
     /// The side chat the right panel shows.
     var sideChat: SideChat?
+    /// The side chat whose composer is to take the keys once the panel shows it.
+    @ObservationIgnored var sideChatToFocus: String?
     @ObservationIgnored private var signInSession: SignInSession?
     @ObservationIgnored private let lifecycle = Lifecycle()
     @ObservationIgnored private let engagement = Engagement()
