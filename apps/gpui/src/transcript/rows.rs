@@ -32,6 +32,8 @@ use crate::ui::{ActionButton, GatewayMark, Highlight, edges, icons};
 
 /// The room a prose row has around its text, which is what keeps two rows apart.
 pub const PROSE_GAP: f32 = 9.;
+/// What a prose row keeps above its text besides the room from the row before.
+const PROSE_ABOVE: f32 = 3.;
 pub const TOOL_ROW_HEIGHT: f32 = 28.;
 /// What a tool row keeps from a paragraph above it, so that the two are a paragraph apart.
 pub const AFTER_PROSE: f32 = 8.;
@@ -51,6 +53,11 @@ const AVATAR_GAP: f32 = 8.;
 const QUEUED_RADIUS: f32 = Radius::XL;
 const CODE_HEADER: f32 = META_HEIGHT + 8.;
 const CODE_BOTTOM: f32 = 12.;
+/// The room under a box of code in a reply's prose.
+const CODE_BELOW: f32 = 12.;
+/// The room a code row of its own keeps above and below its box.
+const CODE_ROW_ABOVE: f32 = 4.;
+const CODE_ROW_BELOW: f32 = 10.;
 
 /// What drawing a row needs from the transcript around it.
 #[derive(Clone)]
@@ -406,8 +413,8 @@ impl Shown {
     }
 }
 
-/// Each chip's `$name` or link is its label, which no line breaks, between the room its chip
-/// takes. The links move with the text, and a thread's chip opens it.
+/// Each chip's `$name` or link is its label, between the room its chip takes. The links move with
+/// the text, and a thread's chip opens it.
 fn with_skill_chips(message: Message, cx: &App) -> Shown {
     let Message { text, links, skills } = message;
     if skills.is_empty() {
@@ -429,7 +436,7 @@ fn with_skill_chips(message: Message, cx: &App) -> Shown {
         let room = shown.len();
         shown.push_str(&lead);
         let start = shown.len();
-        shown.push_str(&chip.label.replace(' ', "\u{a0}"));
+        shown.push_str(&chip.label);
         labels.push((start..shown.len(), chip.kind));
         shown.push_str(&trail);
         if let Some(url) = &chip.url {
@@ -612,7 +619,7 @@ pub fn code_box(
         div().px(px(14.)).pb(px(CODE_BOTTOM)).text_size(theme::CODE_SIZE).line_height(px(theme::CODE_LINE_HEIGHT));
     div()
         .ml(px(code.indent))
-        .mb(px(12.))
+        .mb(px(CODE_BELOW))
         .bg(surface.layer(theme::Layer::Box, c))
         .border_1()
         .border_color(surface.border(c))
@@ -645,7 +652,7 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
     let column = prose_blocks(&row_id, prepared, key, &copy, quote, Surface::Background, ctx.found.get(&row_id), cx);
     let grown = ctx.grown.get(&row_id).copied();
     div()
-        .pt(px(3. + above))
+        .pt(px(PROSE_ABOVE + above))
         .pb(px(PROSE_GAP))
         .child(GrowthFade::new(SharedString::from(format!("growth-{row_id}")), grown, colors(cx).background, column))
         .into_any_element()
@@ -1227,6 +1234,20 @@ fn queued_row(
 }
 
 /// A code block of a reply.
+/// The room a row keeps above and below what it shows, apart from other rows: a prose row's around
+/// its text, a code row's around its box.
+pub fn content_insets(model: &RowModel) -> (f32, f32) {
+    match &model.row.kind {
+        RowKind::Prose { .. } => {
+            let ends_in_code =
+                model.prose.as_ref().is_some_and(|prose| matches!(prose.blocks.last(), Some(ProseBlock::Code(_))));
+            (PROSE_ABOVE + model.above(), PROSE_GAP + if ends_in_code { CODE_BELOW } else { 0. })
+        }
+        RowKind::Code { .. } => (CODE_ROW_ABOVE, CODE_ROW_BELOW),
+        _ => (0., 0.),
+    }
+}
+
 fn code_row(model: &RowModel, language: &str, code: &str, ctx: &RowContext, cx: &App) -> AnyElement {
     let code = CodeBox {
         language: language.to_string(),
@@ -1237,8 +1258,8 @@ fn code_row(model: &RowModel, language: &str, code: &str, ctx: &RowContext, cx: 
     };
     let key = row_key(&model.row.id);
     div()
-        .pt(px(4.))
-        .pb(px(10.))
+        .pt(px(CODE_ROW_ABOVE))
+        .pb(px(CODE_ROW_BELOW))
         .child(
             code_box(
                 &model.row.id,

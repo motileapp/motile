@@ -156,12 +156,17 @@ class SideChats {
     // Adding to the thread's chat
 
     /** Writes the side chat's link at the end of its thread's draft, which points the next message's agent at it. */
-    fun addToChat(id: String, parentID: String) {
+    fun addToChat(id: String, parentID: String, then: () -> Unit) {
         val sideChat = store.anyThread(id) ?: return
         val link = ThreadLink(sideChat.serverID, id).markdown(sideChat.title)
         val written = store.written(parentID)
         val space = if (written.isEmpty() || written.last().isWhitespace()) "" else " "
-        store.setText("$written$space$link ", parentID)
+        val text = "$written$space$link "
+        store.readSkillSpans(text) { spans ->
+            store.chippedDraft = text to spans
+            store.setText(text, parentID)
+            then()
+        }
     }
 
     companion object {

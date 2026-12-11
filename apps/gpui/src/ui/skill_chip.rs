@@ -126,34 +126,51 @@ pub fn chip(
         )
 }
 
-/// The box a chip's name from `start` to `end` is drawn on, on a line `line_height` tall whose
-/// top is at `start.y`.
-fn box_bounds(start: Point<Pixels>, end: Point<Pixels>, line_height: Pixels) -> Bounds<Pixels> {
-    let height = px(HEIGHT);
-    let top = start.y + (line_height - height) / 2.;
-    Bounds::from_corners(point(start.x - px(lead()), top), point(end.x + px(PADDING), top + height))
+/// Which ends of a chip a piece of it on one line holds, when the chip is wider than its line. The
+/// side a line break cuts is open: no edge and no rounding.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Ends {
+    pub start: bool,
+    pub end: bool,
 }
 
-/// The chip's box and what leads it behind a message's name of a skill or a thread, which runs from
-/// `start` to `end` on a line `line_height` tall whose top is at `start.y`. A `lit` one is under the
-/// pointer.
+/// The box a piece of a chip's name from `from` to `to` is drawn on, on a line `line_height` tall
+/// whose top is `top`.
+fn box_bounds(from: Pixels, to: Pixels, top: Pixels, line_height: Pixels, ends: Ends) -> Bounds<Pixels> {
+    let height = px(HEIGHT);
+    let top = top + (line_height - height) / 2.;
+    let left = from - px(if ends.start { lead() } else { PADDING });
+    let right = to + px(PADDING);
+    Bounds::from_corners(point(left, top), point(right, top + height))
+}
+
+/// A piece of a chip's box behind a message's name of a skill or a thread, from `from` to `to` on a
+/// line `line_height` tall whose top is `top`, and what leads it on the piece with its start. A
+/// `lit` one is under the pointer.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_box(
-    start: Point<Pixels>,
-    end: Point<Pixels>,
+    (from, to, top): (Pixels, Pixels, Pixels),
     line_height: Pixels,
+    ends: Ends,
     kind: Kind,
-    lead: Lead,
+    lead: &Lead,
     lit: bool,
     window: &mut Window,
     cx: &App,
 ) {
     let c = colors(cx);
     let color = kind.color(c);
-    let bounds = box_bounds(start, end, line_height);
+    let bounds = box_bounds(from, to, top, line_height, ends);
     let edge = c.at(color, Opacity::ColorTintChart);
     let wash = c.at(color, if lit { Opacity::ColorTintChart } else { Opacity::ColorTint });
-    window.paint_quad(quad(bounds, px(Radius::XS), wash, px(1.), edge, BorderStyle::Solid));
+    let (start, end) = (round(ends.start), round(ends.end));
+    let corners = Corners { top_left: start, bottom_left: start, top_right: end, bottom_right: end };
+    let line = |real: bool| if real { px(1.) } else { px(0.) };
+    let edges = Edges { top: px(1.), bottom: px(1.), left: line(ends.start), right: line(ends.end) };
+    window.paint_quad(quad(bounds, corners, wash, edges, edge, BorderStyle::Solid));
+    if !ends.start {
+        return;
+    }
     let side = px(SYMBOL_SIZE.side());
     let place = Bounds::new(point(bounds.left() + px(ICON_INSET), bounds.top() + px(ICON_INSET)), size(side, side));
     match lead {
@@ -161,7 +178,11 @@ pub fn paint_box(
             let _ = window.paint_svg(place, icons::path(symbol), None, TransformationMatrix::unit(), color, cx);
         }
         Lead::Image(image) => {
-            let _ = window.paint_image(place, place, Corners::default(), image, 0, false);
+            let _ = window.paint_image(place, place, Corners::default(), image.clone(), 0, false);
         }
     }
+}
+
+fn round(real: bool) -> Pixels {
+    if real { px(Radius::XS) } else { px(0.) }
 }

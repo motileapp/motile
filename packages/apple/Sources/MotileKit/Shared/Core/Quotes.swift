@@ -95,12 +95,10 @@ extension AppStore {
     private func appendToDraft(_ result: Result<JSON, CoreBridge.CoreError>) {
         switch result {
         case .success(let answer):
-            let key = composerKey(.main)
-            let draft = drafts[key] ?? ""
-            let space = draft.isEmpty || draft.last?.isWhitespace == true ? "" : " "
-            setText(draft + space + answer.string("link") + " ", for: key)
-            if Platform.panelCoversThread { rightPanel.isOpen = false }
-            focusComposer()
+            appendLink(answer.string("link"), inDraft: composerKey(.main)) { [weak self] in
+                if Platform.panelCoversThread { self?.rightPanel.isOpen = false }
+                self?.focusComposer()
+            }
         case .failure(let error):
             alert(error)
         }

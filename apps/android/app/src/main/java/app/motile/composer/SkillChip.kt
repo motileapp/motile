@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -37,6 +38,8 @@ import app.motile.theme.at
 import app.motile.theme.fontSize
 import app.motile.theme.symbolSide
 import app.motile.ui.ImageFiles
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
@@ -113,43 +116,62 @@ object SkillChip {
         return text to mark
     }
 
+    /** The part of a chip on one line: from `left` to `right` on `line`, with the chip's real start or end, or a side a line break cut open. */
+    data class Piece(val line: Int, val left: Float, val right: Float, val starts: Boolean, val ends: Boolean)
+
+    /** The chip from `start` to `end` of the text, a piece on each line it lies on. */
+    fun pieces(layout: TextLayoutResult, start: Int, end: Int): List<Piece> {
+        if (end <= start || end > layout.layoutInput.text.length) return emptyList()
+        val firstLine = layout.getLineForOffset(start)
+        val lastLine = layout.getLineForOffset(end - 1)
+        return (firstLine..lastLine).mapNotNull { line ->
+            val from = max(start, layout.getLineStart(line))
+            val to = if (line == lastLine) end else min(end, layout.getLineEnd(line, visibleEnd = true))
+            if (to <= from) return@mapNotNull null
+            Piece(line, layout.getBoundingBox(from).left, layout.getBoundingBox(to - 1).right, line == firstLine, line == lastLine)
+        }
+    }
+
     /**
-     * Draws the chip's box behind what it shows, from `start` to `end` of the shown text, on each line it lies on: from the
-     * ascent of the text's font to its descent, as inline code's box is, with its icon in a square [iconInset] from its left,
-     * top and bottom. A thread's, by its id as `name`, has its project's icon. A thread's, a quote's or a file's chip under the
-     * finger or the pointer is `lit`.
+     * Draws the chip's box behind what it shows, from `start` to `end` of the shown text: from the ascent of the text's font to its
+     * descent, as inline code's box is. A chip wider than its line is a piece on each line it lies on: only its real start and end are
+     * rounded and edged, and a side a line break cuts is open, its room past the glyphs. Its icon is in a square [iconInset] from its
+     * start's left, top and bottom. A thread's, by its id as `name`, has its project's icon. A thread's, a quote's or a file's chip
+     * under the finger or the pointer is `lit`.
      */
     fun DrawScope.drawBox(
         layout: TextLayoutResult, start: Int, end: Int, scrolled: Float, palette: Palette, dark: Boolean,
         kind: ChipKind = ChipKind.Skill, name: String? = null, lit: Boolean = false,
     ) {
-        if (end <= start || end > layout.layoutInput.text.length) return
         val wash = palette.chipColor(kind).at(if (lit) Opacity.ColorTintChart else Opacity.ColorTint, dark)
         val edge = palette.chipColor(kind).at(Opacity.ColorTintChart, dark)
         measure.textSize = (layout.layoutInput.style.fontSize.takeIf { it.isSpecified } ?: Theme.proseSize).toPx()
         val font = measure.fontMetrics
-        val corner = CornerRadius(radius.toPx())
-        val firstLine = layout.getLineForOffset(start)
-        val lastLine = layout.getLineForOffset(end - 1)
-        for (line in firstLine..lastLine) {
-            val left = if (line == firstLine) layout.getBoundingBox(start).left else layout.getLineLeft(line)
-            val right = if (line == lastLine) layout.getBoundingBox(end - 1).right else layout.getLineRight(line)
-            val baseline = layout.getLineBaseline(line) - scrolled
+        val corner = radius.toPx()
+        val stroke = 1.dp.toPx()
+        val half = stroke / 2
+        val room = iconInset.dp.toPx()
+        val open = corner + stroke
+        for (piece in pieces(layout, start, end)) {
+            val baseline = layout.getLineBaseline(piece.line) - scrolled
             val top = baseline + font.ascent
             val bottom = baseline + font.descent
-            if (right <= left || bottom <= top) continue
-            val stroke = 1.dp.toPx()
-            val half = stroke / 2
-            drawRoundRect(wash, Offset(left, top), Size(right - left, bottom - top), corner)
-            drawRoundRect(
-                edge, Offset(left + half, top + half), Size(right - left - stroke, bottom - top - stroke), CornerRadius(radius.toPx() - half),
-                style = Stroke(stroke),
-            )
-            if (line == firstLine && start + 1 < end) {
-                val inset = iconInset.dp.toPx()
-                val icon = name?.takeIf { kind == ChipKind.Thread }?.let(threadIcon) ?: ThreadIcon(symbol(kind))
-                drawIcon(icon, Offset(left + inset, top + inset), bottom - top - inset * 2, palette.chipColor(kind))
+            if (piece.right <= piece.left || bottom <= top) continue
+            val shownLeft = if (piece.starts) piece.left else piece.left - room
+            val shownRight = if (piece.ends) piece.right else piece.right + room
+            val left = if (piece.starts) piece.left else shownLeft - open
+            val right = if (piece.ends) piece.right else shownRight + open
+            clipRect(shownLeft, top, shownRight, bottom) {
+                drawRoundRect(wash, Offset(left, top), Size(right - left, bottom - top), CornerRadius(corner))
+                drawRoundRect(
+                    edge, Offset(left + half, top + half), Size(right - left - stroke, bottom - top - stroke), CornerRadius(corner - half),
+                    style = Stroke(stroke),
+                )
             }
+            if (!piece.starts || start + 1 >= end) continue
+            val inset = iconInset.dp.toPx()
+            val icon = name?.takeIf { kind == ChipKind.Thread }?.let(threadIcon) ?: ThreadIcon(symbol(kind))
+            drawIcon(icon, Offset(piece.left + inset, top + inset), bottom - top - inset * 2, palette.chipColor(kind))
         }
     }
 

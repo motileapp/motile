@@ -107,6 +107,9 @@ impl SkillKey {
     }
 }
 
+/// A chip of a text, by bytes of it.
+pub type Spanned = (Range<usize>, SkillSpan);
+
 #[derive(Default)]
 pub struct Skills {
     /// The composer the menu is of: the last one typed in.
@@ -125,6 +128,9 @@ pub struct Skills {
     waiting: Option<SkillKey>,
     /// The word whose menu was put away, which stays away until another is typed.
     dismissed: Option<String>,
+    /// A draft the store wrote with its chips, read before it was put in, so that the composer
+    /// shows them with the text and never its links as they are written.
+    pub chipped: Option<(String, Vec<Spanned>)>,
 }
 
 impl Store {
@@ -284,13 +290,14 @@ impl Store {
         &mut self,
         scope: &ComposerScope,
         text: String,
-        then: impl FnOnce(Vec<(Range<usize>, SkillSpan)>, &mut Context<Store>) + 'static,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Store, Vec<Spanned>, &mut Context<Store>) + 'static,
     ) {
         if !may_have_chips(&text) {
-            return;
+            return then(self, Vec::new(), cx);
         }
         let (Some(project), Some(account)) = (self.composer_project(scope), self.composer_account(scope)) else {
-            return;
+            return then(self, Vec::new(), cx);
         };
         let command = Command::SkillChips {
             server_id: project.server_id,
@@ -299,15 +306,15 @@ impl Store {
             text: text.clone(),
             thread_id: self.selected_thread().filter(|_| *scope == ComposerScope::Main).map(|thread| thread.id.clone()),
         };
-        self.ask(command, move |_, result, cx| {
-            let Ok(answer) = result else { return };
+        self.ask(command, move |store, result, cx| {
+            let Ok(answer) = result else { return then(store, Vec::new(), cx) };
             let chips: Chips = serde_json::from_value(answer).unwrap_or_default();
             let spans = chips
                 .chips
                 .into_iter()
                 .filter_map(|span| Some((utf16_range(&text, span.start, span.len)?, span)))
                 .collect();
-            then(spans, cx);
+            then(store, spans, cx);
         });
     }
 }

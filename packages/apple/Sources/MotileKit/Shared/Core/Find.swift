@@ -40,9 +40,9 @@ extension FoundMarks {
 }
 
 /// What a reveal lights for a while: part of the row's text, as finding lights its current match,
-/// or the whole row.
+/// or the outline of the whole reply the row starts.
 enum RevealLight: String {
-    case range, row
+    case range, reply
 }
 
 /// Where finding in the thread starts: the first row that shows below the bars, and the first

@@ -1158,12 +1158,13 @@ pub enum Command {
     },
 }
 
-/// What a reveal lights for a while: part of the row's text, or the whole row.
+/// What a reveal lights for a while: part of the row's text, as finding lights its current match,
+/// or the outline of the whole reply the row starts.
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum Lit {
     Range,
-    Row,
+    Reply,
 }
 
 #[derive(Serialize, Clone, Debug)]

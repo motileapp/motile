@@ -96,6 +96,8 @@ struct SkillTyping {
     var typing: (String) -> Void
     var key: (SkillMenuKey) -> Void
     var spans: (String, @escaping ([SkillSpan]) -> Void) -> Void
+    /// The chips of the text when the store read them before it wrote it.
+    var known: (String) -> [SkillSpan]?
 }
 
 enum SkillMenuKey {
@@ -152,6 +154,9 @@ extension AppStore {
             },
             spans: { [weak self] text, then in
                 self?.readSkillSpans(in: text, thread: scope == .main ? self?.selectedThread?.id : nil, then: then)
+            },
+            known: { [weak self] text in
+                self?.chippedDraft.flatMap { $0.text == text ? $0.spans : nil }
             }
         )
     }
@@ -259,11 +264,11 @@ extension AppStore {
     /// The skills of the composer's agent that `text` names by their `$name`s, and in a `thread`
     /// that can have side chats the side chat command it starts with.
     func readSkillSpans(in text: String, thread: String? = nil, then: @escaping ([SkillSpan]) -> Void) {
-        guard SkillSpan.mayBeIn(text), let project = composerProject, let account = composerAccount else { return }
+        guard SkillSpan.mayBeIn(text), let project = composerProject, let account = composerAccount else { return then([]) }
         var fields: JSON = ["server_id": project.serverID, "project_id": project.id, "account": account.id, "text": text]
         if let thread { fields["thread_id"] = thread }
         core.send("skill_chips", fields) { result in
-            guard case .success(let answer) = result else { return }
+            guard case .success(let answer) = result else { return then([]) }
             then(answer.objects("chips").map(SkillSpan.init(json:)))
         }
     }

@@ -313,6 +313,7 @@ impl Composer {
         let dictating = store.dictation_phase(scope).is_some();
         if self.loaded != key {
             let draft = store.draft(scope);
+            let chipped = store.skills.chipped.clone().filter(|(text, _)| *text == draft);
             let (focus, blur) = (key.0 != self.loaded.0 || key.2 != self.loaded.2, key.3 != self.loaded.3);
             self.loaded = key;
             let loads = self.text.update(cx, |text, cx| {
@@ -327,6 +328,9 @@ impl Composer {
                 }
                 loads
             });
+            if let Some((text, spans)) = chipped.filter(|_| loads) {
+                skills::put_chips(&self.text, &text, spans, true, window, cx);
+            }
             if blur {
                 window.blur(cx);
             }

@@ -346,6 +346,9 @@ final class AppStore {
     var skillMenuScope = ComposerScope.main
     /// The composer that has the keys, for the shortcuts that send.
     @ObservationIgnored var typingIn = ComposerScope.main
+    /// The chips of a draft the store wrote, read before it was put in, so that the composer shows
+    /// them with the text and never its links as they are written.
+    @ObservationIgnored var chippedDraft: (text: String, spans: [SkillSpan])?
     let skillHighlight = Highlight()
     /// The skill the composer's text puts in place of the word typed, once.
     var skillPick: SkillPick?

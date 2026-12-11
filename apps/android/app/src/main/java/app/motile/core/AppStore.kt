@@ -526,6 +526,8 @@ class AppStore(private val context: Context) {
     var logFile: File? = null
         private set
     private var drafts by mutableStateOf(mapOf<String, String>())
+    /** A draft's text with its chips, read before it was written, so that the composer shows them at once. */
+    var chippedDraft: Pair<String, List<SkillSpan>>? = null
     private var attachmentsByKey by mutableStateOf(mapOf<String, List<Attachment>>())
     /** The images and videos the viewer has open over the window. */
     var viewing by mutableStateOf<Viewing?>(null)

@@ -2144,7 +2144,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
         start: markdown::utf16_len(&text[..link.range.start]),
         len: markdown::utf16_len(&text[link.range.clone()]),
         name: link.thread_id.to_string(),
-        label: thread_links::label(link.title),
+        label: quotes::chip_label(&thread_links::label(link.title)),
         command: false,
         thread: Some(ChipThread {
             url: thread_links::url(link.server, link.thread_id),

@@ -51,13 +51,18 @@ pub struct Pointer {
 impl Pointer {
     /// What its chip shows: the start of its text.
     pub fn label(&self) -> String {
-        cut(&self.text, CHIP)
+        chip_label(&self.text)
     }
 
     /// The address of the reply it points at.
     pub fn url(&self) -> String {
         url(self.kind, &self.server, &self.thread_id, &self.item_id)
     }
+}
+
+/// What a chip shows of `text`: its start, short enough that the chip fits on a line.
+pub fn chip_label(text: &str) -> String {
+    cut(text, CHIP)
 }
 
 pub fn url(kind: Kind, server: &str, thread_id: &str, item_id: &str) -> String {

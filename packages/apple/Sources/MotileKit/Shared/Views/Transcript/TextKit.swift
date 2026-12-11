@@ -61,17 +61,19 @@ enum CodeBoxes {
 }
 
 /// Lays out a row's text. A shell command's words stay whole: its lines break only after a space,
-/// or inside a word longer than the line, and a skill's chip never breaks. A line of a fixed
-/// height has its text in its middle, where the text system would leave all the room over it, and
-/// a run of such lines loses the room over its first line and under its last, so that what pads
-/// the text pads it from the letters.
+/// or inside a word longer than the line. A chip moves to the next line whole, unless it is wider
+/// than a line, when it breaks at its words. A line of a fixed height has its text in its middle,
+/// where the text system would leave all the room over it, and a run of such lines loses the room
+/// over its first line and under its last, so that what pads the text pads it from the letters.
 final class RowLayout: NSObject, NSLayoutManagerDelegate {
     static let shared = RowLayout()
 
     func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt charIndex: Int) -> Bool {
         guard let storage = layoutManager.textStorage, charIndex > 0, charIndex < storage.length else { return true }
         var chip = NSRange()
-        if storage.attribute(.motileSkill, at: charIndex, effectiveRange: &chip) != nil, charIndex > chip.location { return false }
+        if storage.attribute(.motileSkill, at: charIndex, effectiveRange: &chip) != nil, charIndex > chip.location {
+            return Self.isWiderThanLine(storage.attributedSubstring(from: chip), in: layoutManager)
+        }
         guard storage.attribute(.motileShellWords, at: charIndex, effectiveRange: nil) != nil else { return true }
         let before = (storage.string as NSString).character(at: charIndex - 1)
         return before == 0x20 || before == 0x09
@@ -102,6 +104,11 @@ final class RowLayout: NSObject, NSLayoutManagerDelegate {
         rect.pointee.size.height -= top + bottom
         used.pointee.size.height -= top + bottom
         return true
+    }
+
+    private static func isWiderThanLine(_ chip: NSAttributedString, in layoutManager: NSLayoutManager) -> Bool {
+        guard let container = layoutManager.textContainers.first, container.size.width > 0 else { return false }
+        return chip.size().width > container.size.width - container.lineFragmentPadding * 2
     }
 }
 
@@ -198,12 +205,21 @@ final class DecoratingLayoutManager: NSLayoutManager {
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let unselected = NSRange(location: NSNotFound, length: 0)
             let font = Typesetter.messageFont
+            // A chip a line breaks is a piece on each line, open where it is cut, as CSS slices an inline box.
             enumerateLineFragments(forGlyphRange: glyphs) { line, _, container, lineGlyphs, _ in
                 guard let onLine = lineGlyphs.intersection(glyphs), onLine.length > 0 else { return }
-                let baseline = line.minY + self.location(forGlyphAt: onLine.location).y
-                self.enumerateEnclosingRects(forGlyphRange: onLine, withinSelectedGlyphRange: unselected, in: container) { rect, _ in
-                    let box = SkillChip.box(from: rect.minX, to: rect.maxX, baseline: baseline, beside: font)
-                    SkillChip.drawBox(in: box.offsetBy(dx: origin.x, dy: origin.y), kind: kind, thread: thread, lit: lit)
+                let cutBefore = onLine.location > glyphs.location
+                let cutAfter = NSMaxRange(onLine) < NSMaxRange(glyphs)
+                let piece = cutAfter ? self.withoutTrailingSpaces(onLine, in: storage) : onLine
+                guard piece.length > 0 else { return }
+                let baseline = line.minY + self.location(forGlyphAt: piece.location).y
+                self.enumerateEnclosingRects(forGlyphRange: piece, withinSelectedGlyphRange: unselected, in: container) { rect, _ in
+                    let left = cutBefore ? rect.minX - SkillChip.padding : rect.minX
+                    let right = cutAfter ? rect.maxX + SkillChip.padding : rect.maxX
+                    let box = SkillChip.box(from: left, to: right, baseline: baseline, beside: font)
+                    SkillChip.drawBox(
+                        in: box.offsetBy(dx: origin.x, dy: origin.y), kind: kind, thread: thread, lit: lit, cutBefore: cutBefore, cutAfter: cutAfter
+                    )
                 }
             }
         }
@@ -230,6 +246,17 @@ final class DecoratingLayoutManager: NSLayoutManager {
                 line.offsetBy(dx: origin.x, dy: origin.y).fillCurrent()
             }
         }
+    }
+
+    /// The glyphs without the spaces a line ends in, which the line's break leaves past the text.
+    private func withoutTrailingSpaces(_ glyphs: NSRange, in storage: NSTextStorage) -> NSRange {
+        let characters = characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let string = storage.string as NSString
+        var end = NSMaxRange(characters)
+        while end > characters.location, let scalar = UnicodeScalar(string.character(at: end - 1)), CharacterSet.whitespaces.contains(scalar) {
+            end -= 1
+        }
+        return glyphRange(forCharacterRange: NSRange(location: characters.location, length: end - characters.location), actualCharacterRange: nil)
     }
 
     /// A box behind each match of finding in the thread, as tall as its font around the baseline.

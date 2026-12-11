@@ -185,17 +185,20 @@ fun AppStore.skillKey(key: SkillMenuKey, orElse: (() -> Unit)? = null) = when (k
     SkillMenuKey.Dismiss -> dismissSkillMenu()
 }
 
-/** The skills of the composer's agent that `text` names by their `$name`s, the threads it links to, and in the open thread's composer the side chat command it starts with. */
+/**
+ * The skills of the composer's agent that `text` names by their `$name`s, the threads it links to, and in the open thread's composer
+ * the side chat command it starts with; none when they can't be read.
+ */
 fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.Main, then: (List<SkillSpan>) -> Unit) {
-    if (!SkillSpan.mayBeIn(text)) return
-    val project = composerProject(scope) ?: return
-    val account = composerAccount(scope) ?: return
+    if (!SkillSpan.mayBeIn(text)) return then(emptyList())
+    val project = composerProject(scope) ?: return then(emptyList())
+    val account = composerAccount(scope) ?: return then(emptyList())
     val thread = selectedThread?.takeIf { scope == ComposerScope.Main }
     val fields = mapOf(
         "server_id" to project.serverID, "project_id" to project.id, "account" to account.id, "text" to text, "thread_id" to thread?.id,
     )
     core.send("skill_chips", fields) { result ->
-        val answer = result.getOrNull() ?: return@send
+        val answer = result.getOrNull() ?: return@send then(emptyList())
         then(answer.objects("chips").map(::SkillSpan))
     }
 }

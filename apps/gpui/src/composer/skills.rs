@@ -107,8 +107,8 @@ impl Composer {
     fn chipify(&mut self, at_end: bool, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.text.read(cx).value().to_string();
         let (text, handle, scope) = (self.text.downgrade(), window.window_handle(), self.scope.clone());
-        self.store.update(cx, |store, _| {
-            store.read_skill_spans(&scope, asked.clone(), move |spans, cx| {
+        self.store.update(cx, |store, cx| {
+            store.read_skill_spans(&scope, asked.clone(), cx, move |_, spans, cx| {
                 let Some(text) = text.upgrade() else { return };
                 let _ = handle.update(cx, |_, window, cx| put_chips(&text, &asked, spans, at_end, window, cx));
             })
@@ -339,7 +339,7 @@ pub(super) fn kind_of(token: &InlineToken) -> skill_chip::Kind {
 /// Makes chips of the `$name`s of `spans`, of the command and of the threads' links, that a space
 /// or a line follows, and with `at_end` the one that ends the text, while the text is still what
 /// they were found in.
-fn put_chips(
+pub(super) fn put_chips(
     text: &Entity<TextareaState>,
     asked: &str,
     spans: Vec<(Range<usize>, SkillSpan)>,

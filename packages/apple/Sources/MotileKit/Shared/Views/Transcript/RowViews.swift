@@ -86,27 +86,6 @@ class RowView: FlippedView {
         nested = row.nested
     }
 
-    /// Lights the whole row for a moment, which then fades, as a reply's chip brings it into sight.
-    func light() {
-        let wash = SurfaceView()
-        wash.fill = Theme.thinned(Theme.findCurrent, .colorTintChart)
-        wash.radius = Radius.md
-        wash.frame = bounds.insetBy(dx: -Self.lightReach, dy: 0)
-        #if os(macOS)
-        addSubview(wash, positioned: .below, relativeTo: nil)
-        #else
-        wash.isUserInteractionEnabled = false
-        insertSubview(wash, at: 0)
-        #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-            wash.fade(to: 0, duration: 1.2)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { wash.removeFromSuperview() }
-        }
-    }
-
-    /// How far a lit row's wash reaches past its sides.
-    private static let lightReach: CGFloat = 8
-
     func layout(width: CGFloat) -> CGFloat { 0 }
 
     /// What finding in the thread found in the row, drawn over its text.
@@ -125,6 +104,9 @@ class RowView: FlippedView {
     func viewportMoved() {}
 
     func clearSelection() {}
+
+    /// Where what the row shows is, without the room that keeps it from the rows around it.
+    var shownFrame: CGRect { bounds }
 
     /// What the row says about its message, like when it was sent, is shown or faded out.
     var showsMeta = false
@@ -688,6 +670,8 @@ final class ProseRowView: RowView {
         found.offset(below: convert(CGPoint(x: 0, y: y), to: text).y, in: text)
     }
 
+    override var shownFrame: CGRect { text.frame }
+
     override func layout(width: CGFloat) -> CGFloat {
         let before = CGSize(width: text.frame.width - 2 * RowTextView.overhang, height: text.frame.height)
         let height = text.height(forWidth: width)
@@ -877,6 +861,8 @@ final class CodeRowView: RowView {
         scroll.setContent(content, size: CGSize(width: textWidth + 28, height: CodeHeader.height + bodyHeight))
         return height + 14
     }
+
+    override var shownFrame: CGRect { surface.frame }
 
     override func clearSelection() { text.clearSelection() }
 }

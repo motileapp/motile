@@ -447,16 +447,9 @@ private fun Modifier.lightsChip(at: (Offset?) -> Unit): Modifier = pointerInput(
     }
 }
 
-/** Whether the text from `start` to `end` is drawn under `point`, on any of its lines. */
-private fun TextLayoutResult.holds(start: Int, end: Int, point: Offset): Boolean {
-    if (end <= start || end > layoutInput.text.length) return false
-    val firstLine = getLineForOffset(start)
-    val lastLine = getLineForOffset(end - 1)
-    return (firstLine..lastLine).any { line ->
-        val left = if (line == firstLine) getBoundingBox(start).left else getLineLeft(line)
-        val right = if (line == lastLine) getBoundingBox(end - 1).right else getLineRight(line)
-        point.y in getLineTop(line)..getLineBottom(line) && point.x in left..right
-    }
+/** Whether the chip from `start` to `end` is drawn under `point`, on any of its lines. */
+private fun TextLayoutResult.holds(start: Int, end: Int, point: Offset): Boolean = SkillChip.pieces(this, start, end).any { piece ->
+    point.y in getLineTop(piece.line)..getLineBottom(piece.line) && point.x in piece.left..piece.right
 }
 
 /** The matches moved `by` characters along, to where their piece starts in the text shown. */

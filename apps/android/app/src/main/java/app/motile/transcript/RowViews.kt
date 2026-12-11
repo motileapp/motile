@@ -388,6 +388,14 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
     }
 }
 
+/** The room a row keeps above and under what it shows, apart from the rows around it. */
+val RowModel.room: Pair<Dp, Dp>
+    get() = when (kind) {
+        is RowModel.Kind.Prose -> (3 + above).dp to (Typesetter.PROSE_GAP - 3).dp
+        is RowModel.Kind.Code -> 4.dp to 10.dp
+        else -> 0.dp to 0.dp
+    }
+
 /** A stretch of a reply, whose selection's toolbar starts with Quote in the open thread. */
 @Composable
 private fun ProseRow(row: RowModel, prose: ProseContent) {
@@ -406,7 +414,8 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
     }
     QuoteFirst {
         SelectionContainer(selection, quotes) {
-            Column(Modifier.fillMaxWidth().padding(top = (3 + row.above).dp, bottom = (Typesetter.PROSE_GAP - 3).dp)) {
+            val (above, below) = row.room
+            Column(Modifier.fillMaxWidth().padding(top = above, bottom = below)) {
                 for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
             }
         }
@@ -524,9 +533,10 @@ private fun CodeRow(row: RowModel, content: CodeContent) {
     val typeset = content.text
     val text = remember(typeset, palette) { typeset.get(palette) }
     val found = actions.model.marks(row.id).within(0, text.length)
+    val (above, below) = row.room
     SelectionContainer {
         CodeBox(
-            content.language, content.code, text, Modifier.padding(top = 4.dp, bottom = 10.dp), found = found,
+            content.language, content.code, text, Modifier.padding(top = above, bottom = below), found = found,
             onCurrent = { _, window -> actions.currentMatch(row.id, window) }, sent = { it },
         )
     }

@@ -16,6 +16,9 @@ import app.motile.core.InstallCommand
 import app.motile.core.LinksCanvas
 import app.motile.core.LinksFrame
 import app.motile.core.json
+import app.motile.core.openQuote
+import app.motile.core.quote
+import app.motile.core.reply
 import app.motile.core.PanelPage
 import app.motile.core.Selection
 import app.motile.core.SettingsEntry
@@ -194,9 +197,10 @@ object DemoDriver {
             "send" -> store.send(scope)
             "add" -> {
                 val parent = store.anyThread(id)?.parentID ?: return
-                store.sideChats.addToChat(id, parent)
-                store.rightPanel.isOpen = false
-                store.focusComposer()
+                store.sideChats.addToChat(id, parent) {
+                    store.rightPanel.isOpen = false
+                    store.focusComposer()
+                }
             }
         }
     }
@@ -269,6 +273,23 @@ object DemoDriver {
                 val threadID = store.transcript.threadID ?: return
                 val row = store.transcript.rows.firstOrNull { it.kind is RowModel.Kind.Agents } ?: return
                 store.core.send("toggle_row", mapOf("thread_id" to threadID, "row_id" to row.id))
+            }
+            "quote" -> {
+                val row = store.transcript.rows.lastOrNull { row ->
+                    (row.kind as? RowModel.Kind.Prose)?.content?.source?.text?.contains(rest, ignoreCase = true) == true
+                } ?: return
+                store.quote(rest, row.id)
+            }
+            "reply" -> {
+                val row = store.transcript.rows.lastOrNull { it.kind is RowModel.Kind.TurnEnd } ?: return
+                store.reply(row.id)
+            }
+            "follow" -> {
+                // "follow reply" opens the last answer's chip, "follow quote" the last quote's.
+                val quote = store.transcript.rows.asReversed().firstNotNullOfOrNull { row ->
+                    (row.kind as? RowModel.Kind.User)?.text?.skills?.firstNotNullOfOrNull { span -> span.quote?.takeIf { it.reply == (rest == "reply") } }
+                } ?: return
+                store.openQuote(quote)
             }
             "panel" -> when (rest) {
                 "diff" -> store.rightPanel.showDiff()

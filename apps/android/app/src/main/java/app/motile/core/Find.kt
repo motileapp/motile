@@ -31,20 +31,20 @@ fun FoundMarks?.within(offset: Int, length: Int): List<FoundSpan> {
     }
 }
 
-/** What a reveal lights for a while: part of the row's text, as finding lights its current match, or the whole row. */
+/** What a reveal lights for a while: part of the row's text, as finding lights its current match, or the outline of the reply the row starts. */
 enum class RevealLight {
-    Range, Row;
+    Range, Reply;
 
     companion object {
         fun of(raw: String?): RevealLight? = entries.firstOrNull { it.name.lowercase() == raw }
     }
 }
 
-/** The row a reply's chip lit, with a number each time it is lit again. Its wash holds for [HOLDS], then fades out over [FADES]. */
-data class LitRow(val rowID: String, val serial: Int) {
+/** The rows of the reply a reply's chip outlined, with a number each time it is outlined again. It holds for [HOLDS], then fades out over [FADES]. */
+data class LitReply(val rowIDs: List<String>, val serial: Int) {
     companion object {
-        const val HOLDS = 1_200
-        const val FADES = 1_200
+        const val HOLDS = 1_600
+        const val FADES = 800
         const val SHOWN_FOR = (HOLDS + FADES).toLong()
     }
 }

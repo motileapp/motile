@@ -89,12 +89,23 @@ enum SkillChip {
     }
 
     /// The chip's box, its edge and its symbol in `rect`, in a view whose y grows downwards. A
-    /// thread's or a file's chip under the pointer is `lit`.
-    static func drawBox(in rect: CGRect, kind: Kind = .skill, thread: String? = nil, lit: Bool = false) {
+    /// thread's or a file's chip under the pointer is `lit`. A piece of a chip a line breaks is open
+    /// on the side it is cut, `cutBefore` without its symbol.
+    static func drawBox(
+        in rect: CGRect, kind: Kind = .skill, thread: String? = nil, lit: Bool = false, cutBefore: Bool = false, cutAfter: Bool = false
+    ) {
+        guard let context = Platform.drawing else { return }
+        let reach = radius + 1
+        let left = cutBefore ? rect.minX - reach : rect.minX
+        let whole = CGRect(x: left, y: rect.minY, width: (cutAfter ? rect.maxX + reach : rect.maxX) - left, height: rect.height)
+        context.saveGState()
+        context.clip(to: rect)
         kind.wash(lit: lit).drawn.setFill()
-        RoundedBox.fill(rect, radius: radius)
+        RoundedBox.fill(whole, radius: radius)
         kind.edge.drawn.setStroke()
-        RoundedBox.stroke(rect.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5)
+        RoundedBox.stroke(whole.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5)
+        context.restoreGState()
+        guard !cutBefore else { return }
         let side = iconSide(in: rect.height)
         let place = CGRect(x: rect.minX + iconInset, y: rect.minY + iconInset, width: side, height: side)
         let icon = kind == .thread ? thread.flatMap(threadIcon) : nil

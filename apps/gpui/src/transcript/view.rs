@@ -18,7 +18,7 @@ use motile_core::render::rows::RowKind;
 use super::model::{FADE, Item, RowModel, Transcript};
 use super::rows::{self, META_FADE, RowContext};
 use crate::store::Store;
-use crate::theme::{self, ControlSize, Opacity, Radius, colors};
+use crate::theme::{self, ControlSize, Radius, colors};
 use crate::ui::{Spinner, icons};
 
 /// Room above the first row, which the transcript fades out in.
@@ -83,8 +83,8 @@ pub struct TranscriptView {
     scrolled: (f32, Option<Instant>),
     /// The match of finding in the thread being scrolled to.
     revealing: Option<Reveal>,
-    /// The row a reply's chip lit, and since when, until its light has faded.
-    lit_row: Option<(String, Instant)>,
+    /// The first row of the reply a reply's chip outlined, and since when, until it has faded.
+    outlined: Option<(String, Instant)>,
     _ticks: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -149,7 +149,7 @@ impl TranscriptView {
             resets: 0,
             scrolled: (0., None),
             revealing: None,
-            lit_row: None,
+            outlined: None,
             _ticks: ticks,
             _subscriptions: subscriptions,
         };
@@ -607,8 +607,8 @@ impl TranscriptView {
         };
         if !reveal.placed {
             let row_id = reveal.row_id.clone();
-            if reveal.lit == Some(Lit::Row) {
-                self.lit_row = Some((row_id.clone(), Instant::now()));
+            if reveal.lit == Some(Lit::Reply) {
+                self.outlined = Some((row_id.clone(), Instant::now()));
                 cx.notify();
             }
             self.store.update(cx, |store, cx| store.revealed(&row_id, cx));
@@ -787,8 +787,19 @@ impl Render for TranscriptView {
             side_chat: model.thread_id.clone().filter(|_| self.side_chat),
             found: model.marks(),
         };
-        self.lit_row = self.lit_row.take().filter(|(_, at)| at.elapsed() < ROW_LIGHT_HOLD + ROW_LIGHT_FADE);
-        let lit_row = self.lit_row.clone();
+        self.outlined = self.outlined.take().filter(|(_, at)| at.elapsed() < OUTLINE_HOLD + OUTLINE_FADE);
+        let outline = self.outlined.as_ref().and_then(|(row_id, at)| {
+            let first = rows.iter().position(|model| model.row.id == *row_id)?;
+            let item = &rows[first].row.item;
+            let run = first..first + rows[first..].iter().take_while(|model| model.row.item == *item).count();
+            let shown: Vec<usize> = items
+                .iter()
+                .enumerate()
+                .filter(|(_, shown)| matches!(shown, Item::Row(row) if run.contains(row)))
+                .map(|(index, _)| index)
+                .collect();
+            Some((*shown.first()?, *shown.last()?, row_id.clone(), *at))
+        });
         let needs_highlight = self.needs_highlight.clone();
         let drawn = self.drawn.clone();
         let requested = self.requested_highlight.clone();
@@ -825,10 +836,14 @@ impl Render for TranscriptView {
                             });
                         }
                         fades_in = fresh.get(&model.row.id).map(|at| (model.row.id.clone(), *at));
-                        light = lit_row
-                            .as_ref()
-                            .filter(|(id, _)| *id == model.row.id)
-                            .map(|(id, at)| row_light(id, *at, cx));
+                        light = outline.as_ref().filter(|(first, last, ..)| (*first..=*last).contains(&index)).map(
+                            |(first, last, id, at)| {
+                                let (above, below) = rows::content_insets(model);
+                                let top = (index == *first).then_some(above);
+                                let bottom = (index == *last).then_some(below);
+                                reply_outline(top, bottom, id, *at, cx)
+                            },
+                        );
                         (rows::render_row(model, &ctx, window, cx), key(model))
                     }
                     None => (div().into_any_element(), None),
@@ -965,33 +980,40 @@ struct Reveal {
     frames: u32,
 }
 
-/// How long a row a reply's chip lit stays lit, then how long its light takes to fade.
-const ROW_LIGHT_HOLD: Duration = Duration::from_millis(1200);
-const ROW_LIGHT_FADE: Duration = Duration::from_millis(1200);
-/// How far a lit row's wash reaches past its sides.
-const ROW_LIGHT_REACH: f32 = 8.;
+/// How long the outline of a reply its chip brought into sight holds, then how long it fades.
+const OUTLINE_HOLD: Duration = Duration::from_millis(1600);
+const OUTLINE_FADE: Duration = Duration::from_millis(800);
+/// How far the outline is from what the reply shows, on every side.
+const OUTLINE_REACH: f32 = 8.;
+const OUTLINE_WIDTH: f32 = 1.;
 
-/// The wash behind a row a reply's chip lit, from when it was lit: it holds, then fades.
-fn row_light(row_id: &str, at: Instant, cx: &App) -> AnyElement {
+/// A row's part of the outline around a reply its chip brought into sight, from when it was lit:
+/// the sides, with the top on the reply's first row and the bottom on its last, each `OUTLINE_REACH`
+/// from the row's content, which `top` and `bottom` are inset by. It holds, then fades.
+fn reply_outline(top: Option<f32>, bottom: Option<f32>, row_id: &str, at: Instant, cx: &App) -> AnyElement {
     let c = colors(cx);
-    let whole = ROW_LIGHT_HOLD + ROW_LIGHT_FADE;
+    let whole = OUTLINE_HOLD + OUTLINE_FADE;
     let left = whole.saturating_sub(at.elapsed());
     let start = 1. - left.as_secs_f32() / whole.as_secs_f32();
-    let held = ROW_LIGHT_HOLD.as_secs_f32() / whole.as_secs_f32();
+    let held = OUTLINE_HOLD.as_secs_f32() / whole.as_secs_f32();
+    let (radius, edge) = (px(Radius::LG), px(OUTLINE_WIDTH));
     div()
         .absolute()
-        .top_0()
-        .bottom_0()
-        .left(px(-ROW_LIGHT_REACH))
-        .right(px(-ROW_LIGHT_REACH))
-        .rounded(px(Radius::MD))
-        .bg(c.at(c.find_current, Opacity::ColorTintChart))
+        .top(px(top.map_or(0., |inset| inset - OUTLINE_REACH)))
+        .bottom(px(bottom.map_or(0., |inset| inset - OUTLINE_REACH)))
+        .left(px(-OUTLINE_REACH))
+        .right(px(-OUTLINE_REACH))
+        .border_color(c.find_current)
+        .border_l(edge)
+        .border_r(edge)
+        .when(top.is_some(), |outline| outline.border_t(edge).rounded_t(radius))
+        .when(bottom.is_some(), |outline| outline.border_b(edge).rounded_b(radius))
         .with_animation(
-            SharedString::from(format!("light-{row_id}-{at:?}")),
+            SharedString::from(format!("outline-{row_id}-{at:?}")),
             Animation::new(left.max(Duration::from_millis(1))),
-            move |wash, delta| {
+            move |outline, delta| {
                 let progress = start + (1. - start) * delta;
-                wash.opacity(if progress < held { 1. } else { (1. - progress) / (1. - held) })
+                outline.opacity(if progress < held { 1. } else { (1. - progress) / (1. - held) })
             },
         )
         .into_any_element()
