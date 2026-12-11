@@ -400,7 +400,7 @@ object DemoDriver {
                     "search" -> store.settingsQuery = text
                     "pick" -> {
                         val entry = SettingsEntry.all.firstOrNull { it.id == text } ?: return
-                        store.openSettings(entry.section, entry.id)
+                        store.openFoundSetting(entry)
                     }
                     else -> store.openSettings(SettingsSection.entries.firstOrNull { it.raw == action } ?: return)
                 }

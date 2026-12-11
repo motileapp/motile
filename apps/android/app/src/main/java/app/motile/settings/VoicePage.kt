@@ -88,7 +88,7 @@ private fun SettingsGroups.target(dictation: DictationModel) {
         return note("Dictation needs a server with voice, a cloud provider's key on a server, or a ${Platform.device} that writes out speech.")
     }
     group("voice-target", header = "Transcribe With", footer = DictationOffer.destination(target, dictation)) {
-        row { SettingsPicker("Transcribe with", options, target, symbol = dictation::symbol) { dictation.setTarget(it) } }
+        row("voice-target") { SettingsPicker("Transcribe with", options, target, symbol = dictation::symbol) { dictation.setTarget(it) } }
     }
 }
 

@@ -347,7 +347,7 @@ enum DemoDriver {
             case "search": store.settingsQuery = text
             case "pick":
                 guard let entry = SettingsEntry.all.first(where: { $0.id == text }) else { return }
-                store.openSettings(entry.section, target: entry.id)
+                store.openSettingsFound(entry)
             default:
                 guard let section = SettingsSection(rawValue: verb) else { return }
                 store.openSettings(section)

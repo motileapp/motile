@@ -1,14 +1,16 @@
 //! What every settings page is made of: groups under a title, rows of a label and controls, notes,
-//! the menu of a row's other actions, and the marks a search scrolls to.
+//! the menu of a row's other actions, and the marks a search scrolls to and lights.
 
 use std::collections::HashMap;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
+use crate::store::settings::{LIGHT_FADE, SettingsLight};
+use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
 use crate::ui::menu::Menu;
-use crate::ui::{ActionMenu, Chip, Switch, card_default, icons};
+use crate::ui::motion::mix;
+use crate::ui::{ActionMenu, Chip, Switch, card_default, ease_out, icons};
 
 /// How far a group's rows stand from the card's sides.
 pub const INSET: f32 = 14.;
@@ -54,6 +56,54 @@ impl Targets {
     }
 }
 
+/// What a search opened, lit as the store says, for the pages drawn now.
+#[derive(Default)]
+pub struct Lit(Option<SettingsLight>);
+
+impl Global for Lit {}
+
+impl Lit {
+    pub fn show(light: Option<SettingsLight>, cx: &mut App) {
+        cx.set_global(Lit(light));
+    }
+
+    fn of(id: &str, cx: &App) -> Option<SettingsLight> {
+        cx.try_global::<Lit>()?.0.clone().filter(|light| light.id == id)
+    }
+}
+
+/// The element in its light, `style`d `0` of the way out until the light fades, then out over the
+/// fade.
+fn in_light(element: Div, light: SettingsLight, style: impl Fn(Div, f32) -> Div + 'static) -> AnyElement {
+    if !light.fading {
+        return style(element, 0.).into_any_element();
+    }
+    let id = ElementId::NamedInteger("settings-light".into(), light.serial);
+    element.with_animation(id, Animation::new(LIGHT_FADE).with_easing(ease_out), style).into_any_element()
+}
+
+/// How far the mark of a title a search opened reaches past its words, as a current find match's.
+const MARK_PAD: f32 = 2.;
+
+/// `words`, marked as the current find match while a search has `light` on them.
+fn marked(words: Div, light: Option<SettingsLight>, cx: &App) -> AnyElement {
+    let Some(light) = light else { return words.into_any_element() };
+    let c = colors(cx);
+    let (mark, ink, rest) = (c.find_current, c.find_current_foreground, c.foreground);
+    let words = words.self_start().px(px(MARK_PAD)).mx(px(-MARK_PAD)).rounded(px(Radius::XS));
+    in_light(words, light, move |words, out| words.bg(mark.opacity(1. - out)).text_color(mix(ink, rest, out)))
+}
+
+/// The title of the item a search for `id` opens, marked while the search has it lit.
+pub fn found_title(id: &str, words: impl IntoElement, cx: &App) -> AnyElement {
+    marked(div().child(words), Lit::of(id, cx), cx)
+}
+
+/// A label whose title is the item a search for `id` opens.
+pub fn found_label(id: &str, title: impl Into<SharedString>, description: Option<String>, cx: &App) -> AnyElement {
+    titled_label(found_title(id, title.into(), cx), description, None, Cut::Wraps, None, cx)
+}
+
 /// Fills its parent, which makes the parent the place a search for `id` scrolls to.
 pub fn target(id: impl Into<String>) -> impl IntoElement {
     let id = id.into();
@@ -87,6 +137,32 @@ pub fn group(
     rows: Vec<AnyElement>,
     cx: &App,
 ) -> AnyElement {
+    let id = id.into();
+    let light = Lit::of(&id, cx);
+    lit_group(id, title, caption, carded, rows, light, cx)
+}
+
+/// A group a search finds by one of its rows, whose `found_label` lights in place of the group's title.
+pub fn item_group(
+    id: impl Into<String>,
+    title: impl Into<SharedString>,
+    caption: Option<&str>,
+    carded: bool,
+    rows: Vec<AnyElement>,
+    cx: &App,
+) -> AnyElement {
+    lit_group(id.into(), title, caption, carded, rows, None, cx)
+}
+
+fn lit_group(
+    id: String,
+    title: impl Into<SharedString>,
+    caption: Option<&str>,
+    carded: bool,
+    rows: Vec<AnyElement>,
+    light: Option<SettingsLight>,
+    cx: &App,
+) -> AnyElement {
     let rows = if carded {
         card_default(div().flex().flex_col(), cx).children(rows)
     } else {
@@ -98,24 +174,23 @@ pub fn group(
         .flex_col()
         .gap(px(TITLE_GAP))
         .child(target(id))
-        .child(group_title(title, caption, cx))
+        .child(lit_title(title, caption, light, cx))
         .child(rows)
         .into_any_element()
 }
 
 /// The title of a group, with its caption under it when it has one.
 pub fn group_title(title: impl Into<SharedString>, caption: Option<&str>, cx: &App) -> Div {
+    lit_title(title, caption, None, cx)
+}
+
+/// A group's title, marked as the current find match while a search lit it.
+fn lit_title(title: impl Into<SharedString>, caption: Option<&str>, light: Option<SettingsLight>, cx: &App) -> Div {
     let c = colors(cx);
-    div()
-        .px(px(4.))
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(div().text_size(TextSize::Sm).text_color(c.foreground).child(title.into()))
-        .when_some(caption, |heading, caption| {
-            heading
-                .child(div().text_size(TextSize::Xs).text_color(c.muted_stronger_foreground).child(caption.to_string()))
-        })
+    let words = marked(div().text_size(TextSize::Sm).text_color(c.foreground).child(title.into()), light, cx);
+    div().px(px(4.)).flex().flex_col().gap(px(2.)).child(words).when_some(caption, |heading, caption| {
+        heading.child(div().text_size(TextSize::Xs).text_color(c.muted_stronger_foreground).child(caption.to_string()))
+    })
 }
 
 /// What the row is about on the left, its controls on the right, a large one as far from the

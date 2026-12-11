@@ -16,7 +16,7 @@ struct IntegrationSettings: View {
                 } trailing: {
                     Switch(isOn: Binding { store.isOn(integration) } set: { store.setIntegration(integration, on: $0) })
                 }
-                .id("integration-\(integration.rawValue)")
+                .settingsItem("integration-\(integration.rawValue)")
                 if integration != Integration.allCases.last { ThemeDivider() }
             }
         }

@@ -68,6 +68,7 @@ extension AppStore {
         case "settings.open":
             guard account.signedIn else { return false }
             openSettings()
+            settingsSearchFocusAsked = shortcuts.shown
         case "usage.open":
             guard account.signedIn else { return false }
             openUsage()

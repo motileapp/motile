@@ -97,7 +97,7 @@ struct SidebarView: View {
             let items = searching ? searchItems(results) : items(drafts: drafts, lists: lists)
             // A table, which picks its rows up and moves them itself.
             RecycledList(
-                items: items, height: { height(of: $0, drafts: drafts.count) }, topInset: 4 - rowGap / 2,
+                items: items, height: { height(of: $0, drafts: drafts.count) },
                 // The sections at the bottom stand a little apart from the line under them.
                 bottomInset: 4 - rowGap / 2 + (items.contains { $0.isHeader } ? 2 : 0),
                 scrollTarget: searching
@@ -216,7 +216,7 @@ struct SidebarView: View {
             shelved += starting.map(SidebarItem.starting) + threads.map(SidebarItem.shelved)
         }
         guard !shelved.isEmpty else { return items }
-        let insets = 4 - rowGap / 2 + 4 - rowGap / 2 + 2
+        let insets = 4 - rowGap / 2 + 2
         let used = (items + shelved).reduce(insets) { $0 + height(of: $1, drafts: drafts.count) }
         return items + [.gap(max(ListDivider.height, (listHeight - used).rounded()))] + shelved
     }

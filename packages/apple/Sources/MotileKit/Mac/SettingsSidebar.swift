@@ -8,27 +8,43 @@ struct SettingsSidebar: View {
     /// The section whose page is shown beside the list, lit in it.
     var selected: SettingsSection?
     let choose: (SettingsSection) -> Void
+    /// The result the arrow keys are on, which return opens.
+    @State private var highlighted = Highlight()
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         @Bindable var store = store
+        let found = store.settingsFound
         VStack(spacing: 0) {
-            SearchField(text: $store.settingsQuery)
+            SearchField(text: $store.settingsQuery, focus: $searchFocused)
+                .steersSettingsSearch(highlighted: highlighted, open: open)
+                .onChange(of: store.settingsSearchFocusAsked, initial: true) {
+                    guard store.settingsSearchFocusAsked else { return }
+                    store.settingsSearchFocusAsked = false
+                    FieldFocus.take { searchFocused = true }
+                }
                 .padding(.horizontal, sidebarRowInset)
                 .padding(.top, 2)
                 .padding(.bottom, 6)
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    if store.settingsQuery.isEmpty {
-                        ForEach(SettingsSection.shown) { section in
-                            row(section)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        if store.settingsQuery.isEmpty {
+                            ForEach(SettingsSection.shown) { section in
+                                row(section)
+                            }
+                        } else {
+                            results(found)
                         }
-                    } else {
-                        results
                     }
+                    .padding(.bottom, 12)
                 }
-                .padding(.bottom, 12)
+                .scrollDismissesKeyboard(.immediately)
+                .onChange(of: highlighted.shown) { _, shown in
+                    guard let shown, found.indices.contains(shown) else { return }
+                    proxy.scrollTo(found[shown].id)
+                }
             }
-            .scrollDismissesKeyboard(.immediately)
             ThemeDivider()
             SidebarFooter()
         }
@@ -48,9 +64,13 @@ struct SettingsSidebar: View {
         .button(.highlight(radius: Radius.md, selected: selected == section, inset: rowMargin, faded: true)) { choose(section) }
     }
 
-    @ViewBuilder private var results: some View {
-        let found = SettingsEntry.matching(store.settingsQuery, shortcuts: store.shortcuts)
-        ForEach(found) { entry in
+    private func open(_ entry: SettingsEntry) {
+        store.openSettingsFound(entry)
+        choose(entry.section)
+    }
+
+    @ViewBuilder private func results(_ found: [SettingsEntry]) -> some View {
+        ForEach(Array(found.enumerated()), id: \.element.id) { index, entry in
             HStack(spacing: 7) {
                 Image(entry.section.symbol, size: .md)
                 VStack(alignment: .leading, spacing: 1) {
@@ -68,10 +88,12 @@ struct SettingsSidebar: View {
             .padding(.vertical, 4)
             .padding(rowMargin)
             .contentShape(Rectangle())
-            .button(.highlight(radius: Radius.md, inset: rowMargin, faded: true)) {
-                store.settingsTarget = entry.id
-                choose(entry.section)
+            .onHover { inside in
+                guard inside else { return }
+                highlighted.point(index)
             }
+            .button(.highlight(radius: Radius.md, inset: rowMargin, faded: true, hovered: highlighted.index == index)) { open(entry) }
+            .id(entry.id)
         }
         if found.isEmpty {
             Text("No settings found")

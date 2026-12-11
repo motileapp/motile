@@ -112,13 +112,13 @@ private fun SettingsGroups.general(store: AppStore) {
         if (store.account.signedIn) row { SettingsButton("Sign Out", destructive = true) { store.signOut() } }
     }
     group("appearance", header = "Appearance") {
-        row { SettingsPicker("Theme", Appearance.entries.map { it.label to it }, Appearance.chosen) { Appearance.choose(it) } }
+        row("appearance") { SettingsPicker("Theme", Appearance.entries.map { it.label to it }, Appearance.chosen) { Appearance.choose(it) } }
     }
     group("messages", header = "Messages", footer = steersDescription(store.steers)) {
-        row { SettingsPicker("Sent while the agent works", listOf("Queue" to false, "Steer" to true), store.steers, onSelect = store::changeSteers) }
+        row("messages") { SettingsPicker("Sent while the agent works", listOf("Queue" to false, "Steer" to true), store.steers, onSelect = store::changeSteers) }
     }
     group("working-shelf", header = "Sidebar") {
-        row {
+        row("working-shelf") {
             SettingsRow {
                 SettingsItem("Working shelf", workingShelfDescription, lines = Int.MAX_VALUE)
                 Switch(store.workingShelf, store::changeWorkingShelf)
@@ -126,7 +126,7 @@ private fun SettingsGroups.general(store: AppStore) {
         }
     }
     group("manage-new-threads", header = "Provider Limits") {
-        row {
+        row("manage-new-threads") {
             SettingsRow {
                 SettingsItem("Manage new threads automatically", managesNewThreadsDescription, lines = Int.MAX_VALUE)
                 Switch(store.managesNewThreads, store::changeManagesNewThreads)
@@ -134,7 +134,7 @@ private fun SettingsGroups.general(store: AppStore) {
         }
     }
     group("turn-changes", header = "Transcript") {
-        row {
+        row("turn-changes") {
             SettingsRow {
                 SettingsItem("Turn changes", turnChangesDescription, lines = Int.MAX_VALUE)
                 Switch(store.showsTurnChanges, store::changeShowsTurnChanges)
@@ -142,7 +142,7 @@ private fun SettingsGroups.general(store: AppStore) {
         }
     }
     group("storage", header = "Storage", footer = "Kept on this ${Platform.device} so threads open with them. Your servers keep them all.") {
-        row { SettingsLabeled("Images and videos", store.mediaStorageUsed) }
+        row("storage") { SettingsLabeled("Images and videos", store.mediaStorageUsed) }
         row {
             SettingsButton("Clear Images and Videos", destructive = true, enabled = (store.mediaStorage?.used ?: 0) > 0) { store.clearMedia() }
         }
@@ -486,8 +486,8 @@ private fun SettingsGroups.cleansMergedWorktrees(store: AppStore, servers: List<
 }
 
 private fun SettingsGroups.integrations(store: AppStore) {
-    group("integration-linear", also = listOf("integration-ricrac"), header = "Issue trackers", footer = "Each one that is on has a tab in the right panel.") {
-        for (integration in Integration.entries) row {
+    group(header = "Issue trackers", footer = "Each one that is on has a tab in the right panel.") {
+        for (integration in Integration.entries) row("integration-${integration.raw}") {
             SettingsRow {
                 SettingsItem(integration.title, integration.summary, lines = Int.MAX_VALUE) { IntegrationLogo(integration) }
                 Switch(store.isOn(integration), { store.setIntegration(integration, on = it) })

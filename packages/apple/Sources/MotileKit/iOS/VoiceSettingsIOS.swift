@@ -14,7 +14,7 @@ struct VoiceSettingsPage: View {
         ScrollViewReader { scroll in
             SettingsList {
                 Section {
-                    LabeledContent("Transcribe with") {
+                    LabeledContent {
                         Menu {
                             Picker("Transcribe with", selection: Binding { dictation.target } set: { $0.map(store.setVoiceTarget) }) {
                                 ForEach(dictation.targets, id: \.self) { target in
@@ -33,7 +33,10 @@ struct VoiceSettingsPage: View {
                             .foregroundStyle(Color.themePrimary)
                         }
                         .tint(Color.themeForeground)
+                    } label: {
+                        SettingsItemTitle("Transcribe with")
                     }
+                    .settingsItem("voice-target")
                     if case .download = dictation.need() {
                         Button { dictation.download() } label: { SettingsActionLabel("Download", symbol: .download) }
                     }
@@ -41,7 +44,6 @@ struct VoiceSettingsPage: View {
                     Text([dictation.target.map { DictationOfferContent.place($0, dictation) }, VoiceText.targetCaption].compactMap { $0 }.joined(separator: ". "))
                         .foregroundStyle(Color.themeMutedForeground)
                 }
-                .id("voice-target")
 
                 if !dictation.modelMachines.isEmpty {
                     Section {
@@ -55,12 +57,12 @@ struct VoiceSettingsPage: View {
                             }
                         }
                     } header: {
-                        Text("Local Models")
+                        SettingsHeader("Local Models")
                     } footer: {
                         Text(VoiceText.modelsCaption)
                             .foregroundStyle(Color.themeMutedForeground)
                     }
-                    .id("voice-models")
+                    .settingsTarget("voice-models")
                 }
 
                 let clouds = dictation.clouds
@@ -80,12 +82,12 @@ struct VoiceSettingsPage: View {
                             }
                         }
                     } header: {
-                        Text("Cloud Providers")
+                        SettingsHeader("Cloud Providers")
                     } footer: {
                         Text(VoiceText.providersCaption)
                             .foregroundStyle(Color.themeMutedForeground)
                     }
-                    .id("voice-providers")
+                    .settingsTarget("voice-providers")
                 }
 
                 Section {
@@ -99,12 +101,12 @@ struct VoiceSettingsPage: View {
                     toggle("Skip Silence", "skip_silence", settings.skipSilence)
                     toggle("Remove Fillers", "remove_fillers", settings.removeFillers)
                 } header: {
-                    Text("Recognition")
+                    SettingsHeader("Recognition")
                 } footer: {
                     Text("\(VoiceText.languageDescription(dictation)) \(VoiceText.skipSilence) \(VoiceText.removeFillers)")
                         .foregroundStyle(Color.themeMutedForeground)
                 }
-                .id("voice-recognition")
+                .settingsTarget("voice-recognition")
 
                 Section {
                     toggle("Clean Up Transcripts", "cleanup", settings.cleanup)
@@ -113,12 +115,12 @@ struct VoiceSettingsPage: View {
                             .onSubmit { store.setVoice(["correction_cue": cue]) }
                     }
                 } header: {
-                    Text("Transcript Cleanup")
+                    SettingsHeader("Transcript Cleanup")
                 } footer: {
                     Text(dictation.cleanupServer(in: nil) ? VoiceText.cleanupCaption : "\(VoiceText.noCleanupServer) \(VoiceText.cleanupCaption)")
                         .foregroundStyle(Color.themeMutedForeground)
                 }
-                .id("voice-cleanup")
+                .settingsTarget("voice-cleanup")
                 .onAppear { cue = settings.correctionCue }
                 .onDisappear { if cue != settings.correctionCue { store.setVoice(["correction_cue": cue]) } }
 
@@ -129,18 +131,23 @@ struct VoiceSettingsPage: View {
                         LabeledContent("Words", value: "\(settings.words.count)")
                     }
                 } header: {
-                    Text("Dictionary")
+                    SettingsHeader("Dictionary")
                 } footer: {
                     Text(VoiceText.dictionaryCaption)
                         .foregroundStyle(Color.themeMutedForeground)
                 }
-                .id("voice-dictionary")
+                .settingsTarget("voice-dictionary")
 
                 dictationSection(dictation)
             }
             .onChange(of: store.settingsTarget, initial: true) {
-                guard let target = store.settingsTarget else { return }
-                withAnimation { scroll.scrollTo(target, anchor: .center) }
+                guard let target = store.settingsTarget, store.settings == .voice else { return }
+                // A lazy list guesses the rows it hasn't built yet, so the scroll is set right once they are.
+                withAnimation {
+                    scroll.scrollTo(target, anchor: .center)
+                } completion: {
+                    withAnimation { scroll.scrollTo(target, anchor: .center) }
+                }
                 store.settingsTarget = nil
             }
         }
@@ -165,12 +172,12 @@ struct VoiceSettingsPage: View {
                 ForEach(VoiceShortcutMode.allCases) { Text($0.label).tag($0) }
             }
         } header: {
-            Text("Dictation")
+            SettingsHeader("Dictation")
         } footer: {
             Text(settings.shortcutMode.description)
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        .id("voice-dictation")
+        .settingsTarget("voice-dictation")
 
         Section {
             ForEach(Array(order.enumerated()), id: \.element) { index, microphone in
@@ -197,7 +204,7 @@ struct VoiceSettingsPage: View {
                 Button("Use the System’s Choice") { store.setVoice(["microphones": [String]()]) }
             }
         } header: {
-            Text("Microphones")
+            SettingsHeader("Microphones")
         } footer: {
             Text(VoiceText.microphones)
                 .foregroundStyle(Color.themeMutedForeground)
@@ -207,7 +214,7 @@ struct VoiceSettingsPage: View {
             microphoneTest(dictation)
             modelTest(dictation)
         } header: {
-            Text("Test")
+            SettingsHeader("Test")
         }
     }
 
@@ -286,7 +293,7 @@ private struct VoiceModelsPage: View {
                     row(model)
                 }
             } header: {
-                Text("Models")
+                SettingsHeader("Models")
             }
             Section {
                 TextField("/path/to/model.bin", text: $path)
@@ -296,7 +303,7 @@ private struct VoiceModelsPage: View {
                 Button("Use This File", action: useExisting)
                     .disabled(path.trimmingCharacters(in: .whitespaces).isEmpty)
             } header: {
-                Text("Use Existing")
+                SettingsHeader("Use Existing")
             } footer: {
                 Text(VoiceText.useExisting)
                     .foregroundStyle(Color.themeMutedForeground)
@@ -315,7 +322,7 @@ private struct VoiceModelsPage: View {
                 }
                 .disabled(!models.loaded)
             } header: {
-                Text("Advanced")
+                SettingsHeader("Advanced")
             } footer: {
                 Text(VoiceText.streaming)
                     .foregroundStyle(Color.themeMutedForeground)
@@ -387,7 +394,7 @@ struct VoiceWordsPage: View {
 
     var body: some View {
         SettingsList {
-            Section("Correct Spelling") {
+            Section(titled: "Correct Spelling") {
                 TextField(VoiceText.termPrompt, text: $term)
                     .autocorrectionDisabled()
             }
@@ -396,7 +403,7 @@ struct VoiceWordsPage: View {
                     .autocorrectionDisabled()
                     .onSubmit(add)
             } header: {
-                Text("Heard As")
+                SettingsHeader("Heard As")
             } footer: {
                 Text(project == nil ? VoiceText.wordExample : "\(VoiceText.wordExample) \(VoiceText.projectDictionaryCaption)")
                     .foregroundStyle(Color.themeMutedForeground)

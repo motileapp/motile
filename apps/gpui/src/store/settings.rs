@@ -1,10 +1,14 @@
-//! The settings open over the window: which section, the group a search picked, and what the
-//! settings change on the servers.
+//! The settings open over the window: which section, the group a search picked and lit, and what
+//! the settings change on the servers.
 
+use std::time::Duration;
+
+use gpui_kit::Context;
 use motile_core::all_servers::AllServersView;
 use motile_core::api::Command;
 use motile_protocol::wire::{AgentAccount, Bucket, ContinueSettings, PrivacyPane, PullRequestSettings, Request};
 
+use super::find::LIT_FOR;
 use super::shortcuts::Shortcuts;
 use super::{Store, preferences};
 use crate::models::{Server, agent_name};
@@ -295,7 +299,25 @@ pub struct SettingsState {
     pub section: Option<SettingsSection>,
     /// The group of settings a search picked, until its page has scrolled to it.
     pub target: Option<String>,
+    /// The group or row a search opened, lit to show what was found.
+    pub lit: Option<SettingsLight>,
+    /// Counts up with each light and whatever ends one, so that a light's timer ends only its own.
+    lighting: u64,
+    /// `settings.open` asks the sidebar's search field to take the keys, which it does once.
+    pub search_focus_asked: bool,
 }
+
+/// What a search opened, lit for `LIT_FOR`, then fading out over `LIGHT_FADE`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct SettingsLight {
+    pub id: String,
+    pub fading: bool,
+    /// Which light it is, which its fade is keyed by.
+    pub serial: u64,
+}
+
+/// How long a light of the settings takes to go out.
+pub const LIGHT_FADE: Duration = Duration::from_millis(800);
 
 impl Store {
     pub fn open_settings(&mut self, section: SettingsSection, target: Option<String>) {
@@ -305,11 +327,54 @@ impl Store {
         self.shows_usage = false;
         self.settings.section = Some(section);
         self.settings.target = target;
+        self.unlight_settings();
+    }
+
+    /// Opens what the settings' search found, scrolled to and lit until it fades.
+    pub fn open_settings_found(&mut self, entry: &SettingsEntry, cx: &mut Context<Self>) {
+        self.open_settings(entry.section, Some(entry.id.clone()));
+        if self.settings.section != Some(entry.section) {
+            return;
+        }
+        self.settings.lighting += 1;
+        let serial = self.settings.lighting;
+        self.settings.lit = Some(SettingsLight { id: entry.id.clone(), fading: false, serial });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LIT_FOR).await;
+            let fading = this.update(cx, |store, cx| store.step_settings_light(serial, true, cx));
+            if !fading.unwrap_or(false) {
+                return;
+            }
+            cx.background_executor().timer(LIGHT_FADE).await;
+            let _ = this.update(cx, |store, cx| store.step_settings_light(serial, false, cx));
+        })
+        .detach();
+    }
+
+    /// Fades the light, or puts it out, if it is still the one lit.
+    fn step_settings_light(&mut self, serial: u64, fading: bool, cx: &mut Context<Self>) -> bool {
+        if self.settings.lighting != serial {
+            return false;
+        }
+        if fading {
+            self.settings.lit.iter_mut().for_each(|light| light.fading = true);
+        } else {
+            self.settings.lit = None;
+        }
+        cx.notify();
+        true
+    }
+
+    fn unlight_settings(&mut self) {
+        self.settings.lighting += 1;
+        self.settings.lit = None;
     }
 
     pub fn close_settings(&mut self) {
         self.settings.section = None;
         self.settings.target = None;
+        self.unlight_settings();
+        self.settings.search_focus_asked = false;
         self.recording_shortcut = None;
     }
 
