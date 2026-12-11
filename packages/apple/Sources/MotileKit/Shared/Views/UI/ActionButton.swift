@@ -245,6 +245,8 @@ struct ControlLabel: View {
     /// The chevron's colour, a step quieter than the words.
     var chevronColor = Color.themeMutedStrongerForeground
     var pending = false
+    /// How often it was pressed, which turns a symbol that `turns` once each time.
+    var presses = 0
     var pendingTitle: String?
     var fills = false
     /// Where its words sit when it fills.
@@ -367,7 +369,7 @@ struct ControlLabel: View {
     private func line(_ title: String?, tinted: (words: String, color: Color)?, spins: Bool) -> some View {
         HStack(spacing: gap ?? size.gap) {
             if case .symbol(let symbol) = icon, symbol.turns {
-                TurningSymbol(symbol: symbol, size: markSize, turning: pending)
+                TurningSymbol(symbol: symbol, size: markSize, turning: pending, presses: presses)
             } else if spins {
                 Spinner(size: markSize)
             } else if let icon {
@@ -715,6 +717,7 @@ struct ActionButton: View {
     private var menuItems: [MenuItem]?
     private var compact: Bool?
     private let action: () -> Void
+    @State private var presses = 0
     @Environment(\.isEnabled) private var enabled
 
     init(
@@ -804,7 +807,7 @@ struct ActionButton: View {
         }
         let label = ControlLabel(
             title: words, icon: icon, size: look.size, chevron: chevron, chevronTurned: open,
-            chevronColor: look.chevronColor(menu: false, alone: words == nil && icon == nil), pending: pending,
+            chevronColor: look.chevronColor(menu: false, alone: words == nil && icon == nil), pending: pending, presses: presses,
             pendingTitle: pendingTitle, fills: fills,
             alignment: alignment, symbolSize: symbolSize, gap: gap, padding: padding, detail: detail, detailMark: detailMark, place: place,
             tinted: look.tint.flatMap { tint in tinted.map { (words: $0, color: tint) } }, proxied: proxied,
@@ -818,6 +821,11 @@ struct ActionButton: View {
             .accessibilityLabel(words.map { [$0, tinted].compactMap { $0 }.joined(separator: " ") } ?? help ?? "")
     }
 
+    private func press() {
+        presses += 1
+        action()
+    }
+
     /// The button, its `room` around `label` taking presses too, or on iOS with a menu one that
     /// opens it in place on a long press. The Mac opens it on a right click.
     @ViewBuilder
@@ -826,15 +834,15 @@ struct ActionButton: View {
         if let menuItems {
             inPlaceMenu(menuItems, label: label, room: room, style: style)
         } else {
-            Button(action: action) { label.padding(room) }.buttonStyle(style)
+            Button(action: press) { label.padding(room) }.buttonStyle(style)
         }
         #else
         if let menuItems {
-            Button(action: action) { label.padding(room) }
+            Button(action: press) { label.padding(room) }
                 .buttonStyle(style)
                 .contextMenu { ForEach(menuItems.indices, id: \.self) { menuItems[$0] } }
         } else {
-            Button(action: action) { label.padding(room) }.buttonStyle(style)
+            Button(action: press) { label.padding(room) }.buttonStyle(style)
         }
         #endif
     }
@@ -853,7 +861,7 @@ struct ActionButton: View {
         } label: {
             label
         } primaryAction: {
-            action()
+            press()
         }
         .menuStyle(.button)
         .menuOrder(.fixed)
@@ -862,7 +870,7 @@ struct ActionButton: View {
         .tint(Color.themeForeground)
         .opacity(.disabled, when: !enabled && !pending)
         .padding(room)
-        .background { Color.clear.contentShape(Rectangle()).onTapGesture(perform: action) }
+        .background { Color.clear.contentShape(Rectangle()).onTapGesture(perform: press) }
     }
     #endif
 

@@ -1480,6 +1480,9 @@ struct SidebarFooter: View {
 
     @Environment(AppStore.self) private var store
 
+    /// Settings or Usage covers the threads, and the footer only leads back.
+    private var routeOpen: Bool { store.showsUsage || store.settings != nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if ![.idle, .upToDate].contains(store.updater.state) {
@@ -1492,7 +1495,7 @@ struct SidebarFooter: View {
                 AccountMenu(margin: Self.reach)
                     .padding(.leading, 2)
                     .padding(.trailing, -2)
-                if store.showsUsage || store.settings != nil {
+                if routeOpen {
                     ActionButton(
                         "Back", icon: .arrowLeft, help: "Back to the threads (Esc)", variant: .ghost, fills: true, alignment: .leading,
                         margin: Self.reach
@@ -1508,14 +1511,16 @@ struct SidebarFooter: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if store.updater.state == .upToDate {
-                    UpdateLabel.upToDate
-                        .padding(.trailing, 2)
-                }
-                ActionButton(icon: .refreshCw, help: "Check for Updates", pending: store.updater.checking,
-                    margin: Self.reach
-                ) {
-                    store.updater.check(asked: true)
+                if !routeOpen {
+                    if store.updater.state == .upToDate {
+                        UpdateLabel.upToDate
+                            .padding(.trailing, 2)
+                    }
+                    ActionButton(icon: .refreshCw, help: "Check for Updates", pending: store.updater.checking,
+                        margin: Self.reach
+                    ) {
+                        store.updater.check(asked: true)
+                    }
                 }
             }
             .padding(.horizontal, -Self.symbolInset - Self.reach.leading)

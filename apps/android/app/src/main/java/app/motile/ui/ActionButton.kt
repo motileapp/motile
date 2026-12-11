@@ -32,6 +32,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -351,6 +352,8 @@ fun ControlLabel(
     /** The chevron's colour where it isn't a step quieter than the words. */
     chevronColor: Color? = null,
     pending: Boolean = false,
+    /** How often it was pressed, which turns a symbol that `turns` once each time. */
+    presses: Int = 0,
     pendingTitle: String? = null,
     fills: Boolean = false,
     /** Where its words sit when it fills. */
@@ -408,9 +411,9 @@ fun ControlLabel(
                     if (compactness != null && title != null && !spins) {
                         LabelPieces(title, compactness, icon, size, font, markSize, pictureSide, gap, detail, detailMark, place, proxied, pinned)
                     } else {
-                        ControlWords(title, tinted, proxied, pinned, icon, size, font, markSize, pictureSide, gap, detail, detailMark, place, pending, spins, Modifier.alpha(if (waitingTitle == null) 1f else 0f))
+                        ControlWords(title, tinted, proxied, pinned, icon, size, font, markSize, pictureSide, gap, detail, detailMark, place, pending, presses, spins, Modifier.alpha(if (waitingTitle == null) 1f else 0f))
                     }
-                    if (waitingTitle != null) ControlWords(waitingTitle, null, false, false, icon, size, font, markSize, pictureSide, gap, null, null, null, pending, spins = true)
+                    if (waitingTitle != null) ControlWords(waitingTitle, null, false, false, icon, size, font, markSize, pictureSide, gap, null, null, null, pending, presses, spins = true)
                 }
             }
             if (chevron) Icon(
@@ -472,12 +475,13 @@ private fun ControlWords(
     detailMark: (@Composable () -> Unit)?,
     place: String?,
     pending: Boolean,
+    presses: Int,
     spins: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap ?: size.gap), verticalAlignment = Alignment.CenterVertically) {
         when {
-            icon is ControlIcon.Glyph && icon.symbol.turns -> TurningSymbol(icon.symbol, turning = pending, size = markSize)
+            icon is ControlIcon.Glyph && icon.symbol.turns -> TurningSymbol(icon.symbol, turning = pending, size = markSize, presses = presses)
             spins -> Spinner(markSize)
             icon is ControlIcon.Glyph -> Icon(icon.symbol, markSize)
             icon is ControlIcon.Picture -> Box(Modifier.size(pictureSide), contentAlignment = Alignment.Center) {
@@ -809,10 +813,15 @@ fun ActionButton(
 ) {
     val words = title?.takeIf { it.isNotEmpty() }
     val look = ControlLook(variant, size, selected = selected, round = round, joined = joined, tint = tint, quiet = quiet)
+    var presses by remember { mutableIntStateOf(0) }
+    val press = {
+        presses++
+        onClick()
+    }
     val label = @Composable {
         ControlLabel(
             words, ControlIcon.of(icon, picture, pictures), size, chevron = opens || expanded != null,
-            chevronColor = look.chevronColor(LocalPalette.current, alone = words == null && icon == null && picture == null && pictures == null), pending = pending, pendingTitle = pendingTitle, fills = fills,
+            chevronColor = look.chevronColor(LocalPalette.current, alone = words == null && icon == null && picture == null && pictures == null), pending = pending, presses = presses, pendingTitle = pendingTitle, fills = fills,
             alignment = alignment, symbolSize = symbolSize, gap = gap, padding = padding, detail = detail, detailMark = detailMark, place = place,
             tinted = tinted?.let { tail -> tint?.let { tail to it } }, proxied = proxied, pinned = pinned, chevronUp = expanded == true, prose = prose,
             round = round, compactness = compactness,
@@ -820,7 +829,7 @@ fun ActionButton(
     }
     if (!inline) {
         return ControlButton(
-            look, onClick, modifier, pending, disabled, margin, words?.let { listOfNotNull(it, tinted).joinToString(" ") } ?: help, onLongClick,
+            look, press, modifier, pending, disabled, margin, words?.let { listOfNotNull(it, tinted).joinToString(" ") } ?: help, onLongClick,
             stretches = stretches, signals = signals, menu = menu, inert = inert, content = label,
         )
     }
@@ -837,7 +846,7 @@ fun ActionButton(
         start = margin.calculateStartPadding(direction), top = margin.calculateTopPadding() + lightInset,
         end = margin.calculateEndPadding(direction), bottom = margin.calculateBottomPadding() + lightInset,
     )
-    ControlButton(look, onClick, modifier.bleeding(leading, vertical), pending, disabled, around, words ?: help, onLongClick, menu = menu, inert = inert) {
+    ControlButton(look, press, modifier.bleeding(leading, vertical), pending, disabled, around, words ?: help, onLongClick, menu = menu, inert = inert) {
         Box(Modifier.bleeding(0.dp, lightInset)) { label() }
     }
 }
