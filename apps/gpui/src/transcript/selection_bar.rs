@@ -65,7 +65,7 @@ pub struct WithSelectionBar {
     row: AnyElement,
     bar: SelectionBar,
     release: Rc<Cell<Release>>,
-    area: Rc<dyn Fn() -> Bounds<Pixels>>,
+    area: Rc<dyn Fn(Bounds<Pixels>) -> Bounds<Pixels>>,
     placed: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
@@ -74,7 +74,7 @@ impl WithSelectionBar {
         row: AnyElement,
         bar: SelectionBar,
         release: Rc<Cell<Release>>,
-        area: Rc<dyn Fn() -> Bounds<Pixels>>,
+        area: Rc<dyn Fn(Bounds<Pixels>) -> Bounds<Pixels>>,
         placed: Rc<Cell<Option<Bounds<Pixels>>>>,
     ) -> Self {
         Self { row, bar, release, area, placed }
@@ -132,7 +132,9 @@ impl Element for WithSelectionBar {
             Release::InRow(at) => bounds.origin + at,
         };
         let size = self.bar.size(window);
-        let Some(origin) = place(size, *first, *last, focus, (self.area)(), bounds) else { return };
+        // The list holds its state while it prepaints rows, so its viewport comes from the mask it sets.
+        let area = (self.area)(window.content_mask().bounds);
+        let Some(origin) = place(size, *first, *last, focus, area, bounds) else { return };
         self.placed.set(Some(Bounds::new(origin, size)));
         window.defer_draw(self.bar.clone().into_any_element(), origin, 0, None);
     }
