@@ -17,7 +17,7 @@ fun AppStore.shortcutContext(composerFocus: Boolean, editableFocus: Boolean): Se
     if (settings != null) add("settingsOpen")
     if (showsUsage) add("usagePageOpen")
     if (showsThreadSettings) add("modelPickerOpen")
-    if (find.shown) add("findOpen")
+    if (find.shown || codeFindWithKeys?.shown == true) add("findOpen")
     if (undoTakesKeys) add("undoOffered")
     if (dictation.shown) add("dictating")
 }
@@ -25,6 +25,9 @@ fun AppStore.shortcutContext(composerFocus: Boolean, editableFocus: Boolean): Se
 /** The threads the jump keys and the next and previous thread go through: the sidebar's, as it lists them, or what its search found. */
 val AppStore.jumpThreads: List<ThreadInfo>
     get() = if (isSearchingThreads) searchResults.mapNotNull { it.threadInfo } else activeThreads
+
+/** What a button says it does, with the keys of the command that does it too. */
+fun AppStore.shortcutHelp(words: String, command: String): String = shortcuts.label(command)?.let { "$words ($it)" } ?: words
 
 /** The keys that open the thread at `index` among `jumpThreads`, drawn on its row while they are held. */
 fun AppStore.jumpHint(index: Int): String? {
@@ -110,10 +113,18 @@ fun AppStore.perform(command: String): Boolean {
             takeBack(activity.queued.lastOrNull()?.id ?: return false)
         }
         "find.open" -> {
+            codeFindWithKeys?.let {
+                it.open()
+                return true
+            }
             if (selectedThread == null || panel != null || settings != null || showsUsage) return false
             openFind()
         }
         "find.next", "find.previous" -> {
+            codeFindWithKeys?.let {
+                it.step(back = command == "find.previous")
+                return true
+            }
             if (selectedThread == null || panel != null || settings != null || showsUsage) return false
             stepFind(back = command == "find.previous")
         }

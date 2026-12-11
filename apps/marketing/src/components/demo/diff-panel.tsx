@@ -6,6 +6,7 @@ import {
   FoldVerticalIcon,
   PlusIcon,
   RotateCwIcon,
+  SearchIcon,
   SquareArrowOutUpRightIcon,
   UnfoldVerticalIcon,
   XIcon,
@@ -73,6 +74,11 @@ export function DiffPanel({
             <LineCounts added={added} removed={removed} />
           </span>
         )}
+        {files.length > 0 && (
+          <span className="ml-auto flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-background-accent hover:text-foreground">
+            <SearchIcon className="size-4" />
+          </span>
+        )}
         {files.length > 1 && (
           <button
             type="button"
@@ -80,7 +86,7 @@ export function DiffPanel({
               setClosed(allClosed ? [] : files.map((file) => file.path))
             }
             aria-label={allClosed ? "Open every file" : "Close every file"}
-            className="ml-auto flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-background-accent hover:text-foreground"
+            className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-background-accent hover:text-foreground"
           >
             {allClosed ? (
               <UnfoldVerticalIcon className="size-4" />
@@ -92,7 +98,7 @@ export function DiffPanel({
         <span
           className={cn(
             "flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-background-accent hover:text-foreground",
-            files.length < 2 && "ml-auto"
+            files.length === 0 && "ml-auto"
           )}
         >
           <RotateCwIcon className="size-4" />

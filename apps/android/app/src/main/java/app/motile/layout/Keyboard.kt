@@ -96,6 +96,11 @@ fun AppStore.handleShortcut(event: KeyEvent): Boolean {
         dictationKey = null
         return true
     }
+    val codeFind = codeFindWithKeys?.takeIf { it.shown }
+    if (event.key == Key.Escape && codeFind != null) {
+        codeFind.close()
+        return true
+    }
     if (event.key == Key.Escape && find.active) {
         closeFind()
         return true

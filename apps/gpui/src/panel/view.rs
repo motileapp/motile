@@ -30,6 +30,7 @@ use crate::screen::picture::ScreenPicture;
 use crate::store::screen::ScreenPlace;
 use crate::store::{ComposerScope, Store};
 use crate::theme::{self, Colors, ControlSize, IconSize, Layer, Radius, Surface, TextSize, colors};
+use crate::thread::find_bar::FindHelp;
 use crate::transcript::kit::dashed_outline;
 use crate::ui::agent_avatar::{AgentAvatar, state_color};
 use crate::ui::menu::Menu;
@@ -747,6 +748,17 @@ impl RightPanelView {
         })
     }
 
+    /// The button in a bar that opens finding in the code under it.
+    fn search_button(&self, id: &'static str, help: &str, view: &Entity<CodeView>, cx: &App) -> ActionButton {
+        let (store, view) = (self.store.clone(), view.clone());
+        ActionButton::icon(id, "search", self.store.read(cx).shortcuts.help(help, "find.open"))
+            .margin(beside(0., BAR_GAP))
+            .on_click(move |_, window, cx| {
+                let help = FindHelp::new(&store.read(cx).shortcuts);
+                view.update(cx, |view, cx| view.open_find(help, window, cx));
+            })
+    }
+
     pub(super) fn surface(bar: Div, body: AnyElement) -> AnyElement {
         div().size_full().flex().flex_col().child(bar).child(div().flex_1().min_h_0().child(body)).into_any_element()
     }
@@ -984,6 +996,8 @@ impl RightPanelView {
             _ => None,
         };
         let several = document.as_ref().is_some_and(|document| document.files.len() > 1);
+        let searchable = document.as_ref().is_some_and(|document| !document.files.is_empty());
+        let search = searchable.then(|| self.search_button("find-diff", "Search in changes", &self.diff, cx));
         let bar = Self::bar_leading_button(
             div()
                 .flex()
@@ -1011,6 +1025,7 @@ impl RightPanelView {
                     div()
                         .flex()
                         .items_center()
+                        .children(search)
                         .when(several, |tools| {
                             tools.child(
                                 ActionButton::icon(
@@ -1307,6 +1322,14 @@ impl RightPanelView {
         let name = crate::models::last_component(path);
         let tab = PanelTab::File(path.to_string());
         let copied = self.copied.as_ref() == Some(&tab);
+        let searchable = matches!(
+            self.store.read(cx).right_panel.contents.get(&tab),
+            Some(Loaded::Ready(FileContent::Text(document, _))) if document.files.first().is_some_and(|file| !file.lines.is_empty())
+        );
+        let search = searchable.then(|| {
+            let view = self.file_view(&tab, cx);
+            self.search_button("find-file", "Search in file", &view, cx)
+        });
         let (copy_path, copied_tab, this) = (path.to_string(), tab.clone(), cx.entity().downgrade());
         let bar = Self::bar(
             div()
@@ -1333,6 +1356,7 @@ impl RightPanelView {
                     div()
                         .flex()
                         .items_center()
+                        .children(search)
                         .child(
                             ActionButton::icon("copy-path", if copied { "check" } else { "copy" }, "Copy the path")
                                 .margin(beside(0., BAR_GAP))
@@ -1427,6 +1451,14 @@ impl RightPanelView {
         let trigger = Trigger { target: target.clone(), scope: None, path: Some(tab.id()), version: 0, asked: 0 };
         let (load_target, load_turn, load_path) = (target.clone(), turn.to_string(), path.to_string());
         self.follow(&tab.id(), trigger, move |store| store.load_change(&load_turn, &load_path, &load_target), cx);
+        let searchable = matches!(
+            self.store.read(cx).right_panel.contents.get(&tab),
+            Some(Loaded::Ready(FileContent::Text(document, _))) if !document.files.is_empty()
+        );
+        let search = searchable.then(|| {
+            let view = self.file_view(&tab, cx);
+            self.search_button("find-change", "Search in changes", &view, cx)
+        });
         let store = self.store.read(cx);
         let (turn_scope, reveal) = (DiffScope::Turn { item_id: turn.to_string() }, path.to_string());
         let bar = Self::bar(
@@ -1446,10 +1478,12 @@ impl RightPanelView {
                 )
                 .child(div().flex_1().min_w(px(4.)))
                 .child(
-                    ActionButton::icon("turn-diff", "diff", "Show everything this turn changed")
-                        .on_click(act(&self.store, move |store, _| {
-                            store.show_diff(Some(turn_scope.clone()), Some(reveal.clone()))
-                        })),
+                    div().flex().items_center().children(search).child(
+                        ActionButton::icon("turn-diff", "diff", "Show everything this turn changed")
+                            .on_click(act(&self.store, move |store, _| {
+                                store.show_diff(Some(turn_scope.clone()), Some(reveal.clone()))
+                            })),
+                    ),
                 ),
             cx,
         );

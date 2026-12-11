@@ -563,7 +563,7 @@ struct GatewayCapturedSheet: View {
         case .ready(nil):
             note("Your gateway no longer has this request", color: .themeMutedForeground)
         case .ready(let captured?):
-            CodeViewRepresentable(document: response ? captured.response : captured.request)
+            CodePane(document: response ? captured.response : captured.request)
         }
     }
 
