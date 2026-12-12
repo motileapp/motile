@@ -460,7 +460,7 @@ fun TranscriptView(
         val average = info.visibleItemsInfo.sumOf { it.size }.toFloat() / max(1, info.visibleItemsInfo.size)
         val keptFrom = state.firstVisibleItemIndex - floor(viewport * 6 / max(1f, average)).toInt()
         val keep = model.rows.size - keptFrom.coerceIn(0, model.rows.size)
-        if (keep >= model.rows.size) return
+        if (keep <= 0 || keep >= model.rows.size) return
         follower.trimming = true
         store.core.send("trim_earlier", mapOf("thread_id" to threadID, "keep_rows" to keep)) { follower.trimming = false }
     }

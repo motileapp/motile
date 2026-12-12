@@ -952,7 +952,9 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
                 break;
             }
             let started = Instant::now();
-            core.handle(input);
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.handle(input))).is_err() {
+                tracing::error!("the core went on past a panic");
+            }
             if started.elapsed() >= BUSY_AFTER {
                 tracing::warn!(took_ms = started.elapsed().as_millis() as u64, "the core was busy");
             }

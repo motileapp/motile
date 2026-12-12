@@ -1007,7 +1007,7 @@ impl Transcript {
 
     /// Lets go of the turns before the one that has the first of the last `keep_rows` rows.
     pub fn trim(&mut self, keep_rows: usize) -> Option<Splice> {
-        let kept = &self.rows[self.rows.len().checked_sub(keep_rows)?].item;
+        let kept = &self.rows.get(self.rows.len().checked_sub(keep_rows)?)?.item;
         let index = self.items.iter().position(|item| &item.id == kept)?;
         let is_turn_end = |item: &Item| matches!(item.kind, ItemKind::TurnEnd { .. });
         let cut = (1..=index).rev().find(|&index| is_turn_end(&self.items[index - 1]))?;
@@ -3073,6 +3073,7 @@ mod tests {
         let whole = transcript.rows().to_vec();
 
         assert!(transcript.trim(12).is_none());
+        assert!(transcript.trim(0).is_none());
         let splice = transcript.trim(4).unwrap();
 
         assert_eq!((splice.start, splice.remove, splice.rows.len()), (0, 6, 0));
