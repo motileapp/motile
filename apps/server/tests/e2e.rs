@@ -1084,6 +1084,7 @@ async fn a_threads_media_is_counted_whole_and_sent_around_the_one_asked_for() {
             files: Vec::new(),
             parent: None,
             ui: Default::default(),
+            actor: Default::default(),
             kind: ItemKind::Assistant { text },
         };
         store.save_item(&thread_id, &item).unwrap();
