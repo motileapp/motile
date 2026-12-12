@@ -18,6 +18,9 @@ public func runMotile() {
     }
     #endif
     adoptFormerSettings()
+    // AppKit guesses that a field taking the keys may want a password or a one-time code, and
+    // flashes Safari's empty suggestions window under it, as over a dropdown's search.
+    UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicsEnabled": false])
     _ = MotileApplication.shared
     PointerCursor.install()
     MotileApp.main()
