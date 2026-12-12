@@ -2,6 +2,10 @@ package app.motile.core
 
 import app.motile.composer.ChipRange
 import app.motile.composer.SkillChip
+import app.motile.settings.actionTitle
+import app.motile.settings.failureWarning
+import app.motile.settings.settingsDescription
+import app.motile.settings.versionText
 import app.motile.transcript.AgentContent
 import app.motile.transcript.ProseSource
 import app.motile.transcript.RowModel
@@ -143,6 +147,45 @@ class ModelsTest {
         assertEquals(listOf("claude", "codex"), server.agentAccounts.map { it.id })
         assertEquals("Default", server.account(null, Agent.Codex)?.name)
         assertFalse(server.removed)
+    }
+
+    @Test
+    fun aServerReadsItsAgentsReleasesAndWhatTheirRowsSay() {
+        val agents = listOf(
+            mapOf("agent" to "codex", "version" to "0.176.0", "latest" to "0.177.3", "update_command" to "npm i -g @openai/codex"),
+            mapOf("agent" to "claude", "version" to "2.1.284", "latest" to "2.1.284", "update_command" to "claude update"),
+            mapOf("agent" to "antigravity", "update_command" to "install", "update" to mapOf("state" to "failed", "message" to "no network")),
+        )
+        val server = Server(json("id" to "s", "name" to "studio", "state" to "connected", "info" to mapOf("agents" to agents)))
+        assertEquals(mapOf(Agent.Codex to "0.176.0", Agent.Claude to "2.1.284"), server.agents)
+        assertEquals(listOf(Agent.Codex), server.agentsBehind.map { it.agent })
+        val codex = server.release(Agent.Codex)!!
+        assertEquals("v0.176.0 · v0.177.3 is available", codex.settingsDescription)
+        assertEquals("Update", codex.actionTitle)
+        assertEquals("Updating to v0.177.3", codex.copy(update = AgentRelease.Update.Running).settingsDescription)
+        assertEquals("v0.176.0 · v0.177.3 is available. Update it the way you installed it.", codex.copy(updateCommand = null).settingsDescription)
+        assertNull(codex.copy(updateCommand = null).actionTitle)
+        val claude = server.release(Agent.Claude)!!
+        assertEquals("v2.1.284 · Up to date", claude.settingsDescription)
+        assertNull(claude.actionTitle)
+        val antigravity = server.release(Agent.Antigravity)!!
+        assertEquals("Not installed", antigravity.settingsDescription)
+        assertEquals("no network", antigravity.failure)
+        assertEquals("Try Again", antigravity.actionTitle)
+        assertEquals("Install failed", antigravity.failureWarning)
+        assertEquals("Install", antigravity.copy(update = null).actionTitle)
+        assertEquals("Installing", antigravity.copy(update = AgentRelease.Update.Running).settingsDescription)
+    }
+
+    @Test
+    fun theGatewaySaysItsVersionAndWhetherANewerOneIsOut() {
+        val gateway = GatewayView(version = "0.1.267")
+        assertNull(GatewayView().versionText("0.1.268"))
+        assertEquals("v0.1.267", gateway.versionText(null))
+        assertEquals("v0.1.267 · Up to date", gateway.versionText("0.1.267"))
+        assertEquals("v0.1.267 · v0.1.268 is available", gateway.versionText("0.1.268"))
+        assertTrue(gateway.behind("0.1.268"))
+        assertFalse(gateway.behind("0.1.267"))
     }
 
     @Test

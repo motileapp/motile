@@ -14,8 +14,29 @@ enum GatewayText {
     /// How many threads the capture menu offers.
     static let captureThreads = 12
 
+    /// What the gateway runs, as its add sheet says.
+    static let image = "ghcr.io/motileapp/motile-gateway:latest"
+
+    /// How the user updates the gateway, which Motile can't: it runs where they deployed it.
+    static let updateHow = "Motile can't update a gateway you deployed. Redeploy it with the newest image:"
+    static let upToDate = "Your gateway is up to date."
+
+    static func releaseNotes(_ latest: String) -> URL? {
+        URL(string: "https://github.com/motileapp/motile/releases/tag/v\(latest)")
+    }
+
     static func accounts(of agent: Agent) -> String { "\(agent.name) Accounts" }
     static func addAccount(of agent: Agent) -> String { "Add \(agent.name) Account" }
+}
+
+extension GatewayState {
+    /// Its version, and whether a newer one is out: "v0.1.267 · v0.1.300 is available".
+    func versionText(latest: String?) -> String? {
+        guard let version else { return nil }
+        guard let latest else { return "v\(version)" }
+        guard behind(latest) else { return "v\(version) · Up to date" }
+        return "v\(version) · v\(latest) is available"
+    }
 }
 
 extension GatewayAccount.Status {
@@ -388,6 +409,73 @@ struct GatewayAddSheet: View {
                 GlassToolbarItem(placement: .cancellationAction) { SheetCloseButton() }
             }
         }
+        .presentationDragIndicator(.visible)
+    }
+    #endif
+}
+
+/// How to update the gateway to `latest`. Motile can't: the user deployed it, where Motile doesn't
+/// reach, so this says how, as the add sheet said how to run it.
+struct GatewayUpdateSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.closeModal) private var close
+    let latest: String
+
+    private var upToDate: Bool { !store.gateway.behind(latest) }
+
+    #if os(macOS)
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Update Your Gateway")
+                .font(.ui(.lg, weight: .semibold))
+            Text(upToDate ? GatewayText.upToDate : GatewayText.updateHow)
+                .font(.ui(.sm))
+                .foregroundStyle(Color.themeMutedForeground)
+            if !upToDate {
+                CommandBox(command: GatewayText.image)
+            }
+            HStack {
+                if let notes = GatewayText.releaseNotes(latest) {
+                    ActionButton("What's New in v\(latest)", icon: .squareArrowOutUpRight, variant: .ghost) { Platform.open(notes) }
+                }
+                Spacer()
+                ActionButton("Done", variant: .primary) { close() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 540)
+    }
+    #else
+    var body: some View {
+        NavigationStack {
+            SettingsList {
+                Section {
+                    Text(upToDate ? GatewayText.upToDate : GatewayText.updateHow)
+                        .foregroundStyle(Color.themeForeground)
+                }
+                if !upToDate {
+                    Section {
+                        CommandBox(command: GatewayText.image)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                if let notes = GatewayText.releaseNotes(latest) {
+                    Section {
+                        Button { Platform.open(notes) } label: {
+                            SettingsActionLabel("What's New in v\(latest)", symbol: .squareArrowOutUpRight)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Update Your Gateway")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                GlassToolbarItem(placement: .cancellationAction) { SheetCloseButton() }
+            }
+        }
+        .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
     }
     #endif

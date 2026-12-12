@@ -28,6 +28,8 @@ pub const TITLE_GAP: f32 = 12.;
 /// click between them still lands on one.
 pub const BUTTON_GAP: f32 = 8.;
 pub const HALF_GAP: f32 = BUTTON_GAP / 2.;
+/// The room between the parts of a row.
+pub const ROW_GAP: f32 = 10.;
 
 /// What stands a control this tall as far from its row's right as from its top and bottom.
 pub fn row_outset(height: f32) -> f32 {
@@ -212,8 +214,8 @@ pub fn row_with(leading: Vec<AnyElement>, trailing: Vec<AnyElement>, outset: f32
         .min_h(px(ROW_HEIGHT))
         .flex()
         .items_center()
-        .gap(px(10.))
-        .child(div().flex_1().min_w_0().pr(px(22.)).flex().items_center().gap(px(10.)).children({
+        .gap(px(ROW_GAP))
+        .child(div().flex_1().min_w_0().pr(px(22.)).flex().items_center().gap(px(ROW_GAP)).children({
             let last = leading.len().saturating_sub(1);
             leading.into_iter().enumerate().map(move |(index, part)| {
                 div()
@@ -274,6 +276,18 @@ pub fn proxied_label(
     warning: Option<&'static str>,
     cx: &App,
 ) -> AnyElement {
+    warned_label(title, description, proxied, warning, None, cx)
+}
+
+/// A `proxied_label` with something under its description.
+pub fn warned_label(
+    title: String,
+    description: Option<String>,
+    proxied: bool,
+    warning: Option<&'static str>,
+    footer: Option<AnyElement>,
+    cx: &App,
+) -> AnyElement {
     let title = if proxied {
         crate::ui::proxied(title, crate::ui::GatewayMark::Gateway, TextSize::Sm).into_any_element()
     } else {
@@ -293,7 +307,7 @@ pub fn proxied_label(
                 .into_any_element()
         }
     };
-    titled_label(title, description, None, Cut::Wraps, None, cx)
+    titled_label(title, description, None, Cut::Wraps, footer, cx)
 }
 
 /// A label with something under its description.

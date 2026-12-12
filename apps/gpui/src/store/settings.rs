@@ -56,7 +56,7 @@ impl SettingsSection {
             SettingsSection::Voice => "Voice",
             SettingsSection::Keyboard => "Keybindings",
             SettingsSection::Servers => "Servers",
-            SettingsSection::Accounts => "Providers",
+            SettingsSection::Accounts => "Agents",
             SettingsSection::Projects => "Projects",
             SettingsSection::TextGeneration => "Text Generation",
             SettingsSection::PullRequests => "Pull Requests",
@@ -154,9 +154,9 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
     ("voice-microphones", "Microphones", SettingsSection::Voice, "priority built-in wired bluetooth test record"),
     (
         "agent-accounts",
-        "Provider Accounts",
+        "Agents",
         SettingsSection::Accounts,
-        "agents claude codex antigravity gemini sign in account folder subscription plan api key router",
+        "providers versions updates install claude codex antigravity gemini sign in account folder subscription plan api key router",
     ),
     (
         "servers",
@@ -248,6 +248,20 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
 ];
 
 impl SettingsEntry {
+    fn groups() -> impl Iterator<Item = SettingsEntry> {
+        ENTRIES.iter().map(|(id, title, section, keywords)| SettingsEntry {
+            id: id.to_string(),
+            title: title.to_string(),
+            section: *section,
+            keywords,
+        })
+    }
+
+    /// The group of that id, to open as a search would.
+    pub fn group(id: &str) -> Option<SettingsEntry> {
+        Self::groups().find(|entry| entry.id == id)
+    }
+
     /// The groups every word of the query is found in, by title, section or keywords, and the
     /// shortcuts' commands it finds by name.
     pub fn matching(query: &str, shortcuts: &Shortcuts) -> Vec<SettingsEntry> {
@@ -255,12 +269,7 @@ impl SettingsEntry {
         if words.is_empty() {
             return Vec::new();
         }
-        let groups = ENTRIES.iter().map(|(id, title, section, keywords)| SettingsEntry {
-            id: id.to_string(),
-            title: title.to_string(),
-            section: *section,
-            keywords,
-        });
+        let groups = Self::groups();
         let commands = shortcuts.commands.iter().map(|command| SettingsEntry {
             id: format!("shortcut-{}", command.id),
             title: command.label.clone(),

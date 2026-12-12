@@ -2289,6 +2289,14 @@ final class AppStore {
         }
     }
 
+    /// Has the server update the agent's CLI, or install it when it isn't installed. Its row
+    /// follows the update the server says it runs.
+    func updateAgent(_ agent: Agent, on server: Server) {
+        core.send("update_agent", ["server_id": server.id, "agent": agent.rawValue]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
     /// Shows why the update failed, or the command that installs it when the server can't.
     func updateFailed(_ server: Server, _ error: CoreBridge.CoreError) {
         serverUpdates[server.id] = nil

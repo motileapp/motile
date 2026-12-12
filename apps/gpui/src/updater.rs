@@ -350,7 +350,9 @@ fn runtime() -> Option<tokio::runtime::Runtime> {
 fn latest_version() -> Option<String> {
     runtime()?.block_on(async {
         let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build().ok()?;
-        let response = client.head(LATEST_RELEASE).send().await.ok()?;
+        // `MOTILE_LATEST_URL` stands in for GitHub's page, as for the servers of the dev apps.
+        let url = std::env::var("MOTILE_LATEST_URL").unwrap_or_else(|_| LATEST_RELEASE.into());
+        let response = client.head(url).send().await.ok()?;
         let tag = response.url().path_segments()?.next_back()?.to_string();
         tag.strip_prefix('v').map(String::from)
     })

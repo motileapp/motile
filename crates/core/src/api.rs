@@ -319,6 +319,12 @@ pub enum Command {
         #[serde(default)]
         when: Option<RestartWhen>,
     },
+    /// Has the server update the agent's CLI, or install it when it isn't there. Answers at once;
+    /// the agent's `update` in the server's info says how it goes.
+    UpdateAgent {
+        server_id: String,
+        agent: Agent,
+    },
     /// Has the account's other servers keep an update to `version` for the server while it is off,
     /// and hand it over once it is back.
     QueueUpdate {

@@ -9,12 +9,9 @@ use motile_protocol::auth_client::{AuthClient, DeviceDescription};
 use motile_protocol::wire::Agent;
 
 use crate::agents::environment::Environment;
+use crate::agents::updates::install_command;
 use crate::config::{Account, DataDir};
 use crate::service;
-
-const CLAUDE_INSTALL: &str = "curl -fsSL https://claude.ai/install.sh | bash";
-const CODEX_INSTALL: &str = "curl -fsSL https://chatgpt.com/codex/install.sh | sh";
-const ANTIGRAVITY_INSTALL: &str = "curl -fsSL https://antigravity.google/cli/install.sh | bash";
 
 pub struct Options {
     pub token: Option<String>,
@@ -52,7 +49,8 @@ async fn ensure_agents(assume_defaults: bool) -> anyhow::Result<()> {
 
     println!("No agent is installed on this machine: Claude Code, Codex or Antigravity. Motile needs at least one.");
     if assume_defaults {
-        println!("Install one, then sign in to it:\n  {CLAUDE_INSTALL}\n  {CODEX_INSTALL}\n  {ANTIGRAVITY_INSTALL}");
+        let commands = crate::agent_accounts::AGENTS.map(install_command).join("\n  ");
+        println!("Install one, then sign in to it:\n  {commands}");
         return Ok(());
     }
     let choice =
@@ -74,10 +72,11 @@ async fn ensure_agents(assume_defaults: bool) -> anyhow::Result<()> {
 }
 
 fn install_agent(agent: Agent) -> anyhow::Result<()> {
-    let (script, sign_in) = match agent {
-        Agent::Claude => (CLAUDE_INSTALL, "claude"),
-        Agent::Codex => (CODEX_INSTALL, "codex login"),
-        Agent::Antigravity => (ANTIGRAVITY_INSTALL, "agy acp --login"),
+    let script = install_command(agent);
+    let sign_in = match agent {
+        Agent::Claude => "claude",
+        Agent::Codex => "codex login",
+        Agent::Antigravity => "agy acp --login",
     };
     println!("\nInstalling {}…", agent_name(agent));
     let status = Command::new("sh")

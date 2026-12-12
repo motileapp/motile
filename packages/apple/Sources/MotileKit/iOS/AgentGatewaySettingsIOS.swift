@@ -211,6 +211,8 @@ struct GatewayHeader: View {
     let caption: String
     @State private var adding = false
     @State private var removal: Removal?
+    /// The sheet that says how to update the gateway is open.
+    @State private var updating = false
 
     var body: some View {
         let gateway = store.gateway
@@ -239,8 +241,17 @@ struct GatewayHeader: View {
                     }
                 }
                 .padding(.vertical, 2)
-                if let version = gateway.version {
-                    LabeledContent("Version", value: version)
+                if let version = gateway.versionText(latest: store.updater.latest) {
+                    HStack(spacing: 12) {
+                        Text(version)
+                            .foregroundStyle(Color.themeForeground)
+                        Spacer(minLength: 8)
+                        if let latest = store.updater.latest, gateway.behind(latest) {
+                            ActionButton("Update", variant: .secondary, size: .regular) { updating = true }
+                        }
+                    }
+                    // On the row, not the section, whose modifiers each of its rows would take.
+                    .modal(isPresented: $updating) { GatewayUpdateSheet(latest: store.updater.latest ?? "") }
                 }
             } else {
                 HStack(spacing: 12) {

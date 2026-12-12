@@ -263,7 +263,7 @@ struct SettingsPage: View {
                         DeletingButton(size: .large)
                     } else {
                         HStack(spacing: 0) {
-                            ServerUpdateStatus(server: server, variant: .outline, size: .large, margin: .beside(trailing: half)) { EmptyView() }
+                            ServerUpdateStatus(server: server, agents: false, variant: .outline, size: .large, margin: .beside(trailing: half)) { EmptyView() }
                             availability(server, margin: .beside(leading: half, trailing: half))
                             more("What to do with \(server.name)", margin: .beside(leading: half)) {
                                 MenuItem("Choose an Icon", symbol: .image) { editedIcon = EditedServerIcon(serverID: server.id) }
@@ -564,16 +564,21 @@ struct SettingsPage: View {
         }
     }
 
-    /// The accounts each server's agents work with, a card for each server.
+    /// Each server's agents, a card for each server: their versions and updates, and under each
+    /// agent the accounts it works with.
     @ViewBuilder private var agentAccounts: some View {
         if store.servers.isEmpty {
-            SettingsNote("The accounts your agents work with are set on each of your servers, once you have one.")
+            SettingsNote("Your agents and the accounts they work with are set on each of your servers, once you have one.")
         } else {
-            SettingsGroup("agent-accounts", "Provider Accounts", caption: "Each account keeps its sign-in in a folder of its own. A thread works with one and can move to another.", carded: false) {
+            SettingsGroup(
+                "agent-accounts", "Agents",
+                caption: "Each account keeps its sign-in in a folder of its own. A thread works with one and can move to another. Running agents keep the version they started with.",
+                carded: false
+            ) {
                 VStack(spacing: 24) {
                     ForEach(store.servers) { server in
                         VStack(spacing: 0) {
-                            agentAccounts(of: server)
+                            agents(of: server)
                         }
                         .card()
                     }
@@ -582,7 +587,8 @@ struct SettingsPage: View {
         }
     }
 
-    @ViewBuilder private func agentAccounts(of server: Server) -> some View {
+    @ViewBuilder private func agents(of server: Server) -> some View {
+        let installed = Agent.allCases.filter { server.agents[$0] != nil }
         SettingsRow {
             HStack(spacing: 8) {
                 Image(.server, size: .md)
@@ -590,52 +596,104 @@ struct SettingsPage: View {
                     .font(.ui(.sm, weight: .medium))
             }
             .foregroundStyle(Color.themeForeground)
-        } trailing: {
+        } controls: { half in
+            let behind = server.agentsBehind
+            if behind.count > 1 {
+                ActionButton(
+                    "Update All", help: server.agentsBehindText, variant: .outline, size: .large,
+                    pending: behind.allSatisfy(\.updating), pendingTitle: "Updating", margin: .beside(trailing: half)
+                ) {
+                    for release in behind where !release.updating { store.updateAgent(release.agent, on: server) }
+                }
+                .disabled(server.state != .connected)
+            }
             if let reason = server.accountsUnavailable {
                 Text(reason)
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedForeground)
             } else {
-                let installed = Agent.allCases.filter { server.agents[$0] != nil }
-                ActionButton("Add Account", icon: .plus, variant: .outline, size: .large) {
+                ActionButton("Add Account", icon: .plus, variant: .outline, size: .large, margin: .beside(leading: behind.count > 1 ? half : 0)) {
                     editedAccount = EditedAccount(server: server, account: AgentAccount(agent: installed.first ?? .claude))
                 }
                 .disabled(installed.isEmpty)
             }
         }
-        if server.accountsUnavailable == nil {
-            let installed = Agent.allCases.filter { server.agents[$0] != nil }
-            ForEach(server.agentAccounts.filter { installed.contains($0.agent) && $0.pin == nil }) { account in
-                ThemeDivider()
-                SettingsRow {
-                    AgentIcon(agent: account.agent, size: .md)
-                    SettingsLabel(
-                        account.settingsTitle, description: account.settingsDescription(isDefault: server.isDefault(account)), proxied: account.gateway,
-                        warning: account.signInWarning
-                    )
-                } controls: { half in
-                    HStack(spacing: 0) {
-                        if account.needsSignIn {
-                            ActionButton("Sign In", variant: .outline, size: .large, margin: .beside(trailing: half)) {
-                                editedAccount = EditedAccount(server: server, account: account, signsIn: true)
-                            }
+        ForEach(server.agentReleases) { release in
+            ThemeDivider()
+            agentRow(release, on: server)
+            if server.accountsUnavailable == nil, release.version != nil {
+                ForEach(server.agentAccounts.filter { $0.agent == release.agent && $0.pin == nil }) { account in
+                    // Its line starts where its name does, under its agent's.
+                    ThemeDivider()
+                        .padding(.leading, settingsInset + IconSize.md.rawValue + settingsRowSpacing)
+                    accountRow(account, on: server)
+                }
+            }
+        }
+    }
+
+    /// The agent's version, and what updates or installs it.
+    private func agentRow(_ release: AgentRelease, on server: Server) -> some View {
+        SettingsRow {
+            AgentIcon(agent: release.agent, size: .md, muted: release.version == nil)
+            SettingsLabel(release.agent.name, description: release.settingsDescription, warning: release.failureWarning) {
+                if let failure = release.failure {
+                    Text(failure)
+                        .font(.ui(.xs, design: .monospaced))
+                        .foregroundStyle(Color.themeMutedForeground)
+                        .lineLimit(3)
+                        .textSelection(.enabled)
+                        .tooltip(failure)
+                    if let command = release.updateCommand {
+                        ActionButton("Copy Command", icon: .copy, help: command, variant: .ghost, size: .small, inline: true) {
+                            Platform.copy(command)
                         }
-                        if !account.gateway || !server.isDefault(account) {
-                            more("What to do with the account", margin: .beside(leading: account.needsSignIn ? half : 0)) {
-                                if let signIn = account.signInLabel {
-                                    MenuItem(signIn, symbol: .circleUser) { editedAccount = EditedAccount(server: server, account: account, signsIn: true) }
-                                }
-                                if !account.gateway {
-                                    MenuItem("Edit", symbol: .pencil) { editedAccount = EditedAccount(server: server, account: account) }
-                                }
-                                if !server.isDefault(account) {
-                                    MenuItem("Make Default", symbol: .circleCheck) { store.makeAgentAccountDefault(account, on: server) }
-                                }
-                                if !account.gateway {
-                                    Divider()
-                                    MenuItem("Remove Account", symbol: .trash2, role: .destructive) { removal = .account(account, on: server) }
-                                }
-                            }
+                    }
+                }
+            }
+        } trailing: {
+            if let title = release.actionTitle {
+                ActionButton(
+                    title, help: release.actionHelp, variant: .outline, size: .large, pending: release.updating, pendingTitle: release.pendingTitle
+                ) {
+                    store.updateAgent(release.agent, on: server)
+                }
+                .disabled(server.state != .connected)
+            }
+        }
+    }
+
+    /// An account of an agent, under the agent's row.
+    private func accountRow(_ account: AgentAccount, on server: Server) -> some View {
+        SettingsRow {
+            Color.clear.frame(width: IconSize.md.rawValue, height: 1)
+            SettingsLabel(
+                // An account named Default doesn't say it again.
+                account.gateway ? "Gateway" : account.name,
+                description: account.settingsDescription(isDefault: server.isDefault(account) && account.name != "Default"),
+                proxied: account.gateway, warning: account.signInWarning
+            )
+        } controls: { half in
+            HStack(spacing: 0) {
+                if account.needsSignIn {
+                    ActionButton("Sign In", variant: .outline, size: .large, margin: .beside(trailing: half)) {
+                        editedAccount = EditedAccount(server: server, account: account, signsIn: true)
+                    }
+                }
+                if !account.gateway || !server.isDefault(account) {
+                    more("What to do with the account", margin: .beside(leading: account.needsSignIn ? half : 0)) {
+                        if let signIn = account.signInLabel {
+                            MenuItem(signIn, symbol: .circleUser) { editedAccount = EditedAccount(server: server, account: account, signsIn: true) }
+                        }
+                        if !account.gateway {
+                            MenuItem("Edit", symbol: .pencil) { editedAccount = EditedAccount(server: server, account: account) }
+                        }
+                        if !server.isDefault(account) {
+                            MenuItem("Make Default", symbol: .circleCheck) { store.makeAgentAccountDefault(account, on: server) }
+                        }
+                        if !account.gateway {
+                            Divider()
+                            MenuItem("Remove Account", symbol: .trash2, role: .destructive) { removal = .account(account, on: server) }
                         }
                     }
                 }

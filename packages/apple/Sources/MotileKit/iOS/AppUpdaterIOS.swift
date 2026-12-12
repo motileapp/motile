@@ -6,7 +6,8 @@ import Observation
 /// updated by TestFlight and the App Store.
 @Observable
 final class AppUpdater {
-    private static let latestRelease = URL(string: "https://github.com/motileapp/motile/releases/latest")!
+    /// `MOTILE_LATEST_URL` stands in for GitHub's page, as for the servers of the dev apps.
+    private static let latestRelease = URL(string: ProcessInfo.processInfo.environment["MOTILE_LATEST_URL"] ?? "https://github.com/motileapp/motile/releases/latest")!
     private static let checkEvery: TimeInterval = 5 * 60
 
     /// The newest release's version.

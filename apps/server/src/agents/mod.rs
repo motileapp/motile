@@ -11,6 +11,7 @@ pub mod environment;
 pub mod installs;
 pub mod models;
 pub mod skills;
+pub mod updates;
 
 use std::collections::HashMap;
 

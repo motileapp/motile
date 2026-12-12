@@ -193,8 +193,40 @@ import urllib.request
 import uuid
 import zlib
 
+# Which CLI it stands in for, by the name it was started as: the dev apps link `claude`, `codex` and
+# `agy` to it.
+CLI = {"codex": "codex", "agy": "antigravity"}.get(os.path.basename(sys.argv[0]), "claude")
+
+
+def cli_versions():
+    """Each CLI's version in FAKE_AGENT_VERSIONS, which `update` raises to MOTILE_AGENT_LATEST's."""
+    try:
+        with open(os.environ["FAKE_AGENT_VERSIONS"]) as file:
+            return json.load(file)
+    except (KeyError, OSError, ValueError):
+        return {}
+
+
 if "--version" in sys.argv:
-    print("2.1.284 (Claude Code, fake)")
+    version = cli_versions().get(CLI, "2.1.284")
+    print({"claude": f"{version} (Claude Code, fake)", "codex": f"codex-cli {version}"}.get(CLI, version))
+    sys.exit(0)
+
+if sys.argv[1:] == ["update"]:
+    # Takes a few seconds, as a real update does, and fails while FAKE_AGENT_UPDATE_FAILS exists.
+    print(f"Checking for updates to {CLI}…", flush=True)
+    time.sleep(2)
+    if os.path.exists(os.environ.get("FAKE_AGENT_UPDATE_FAILS", "/nonexistent")):
+        print("Error: EACCES: permission denied, rename '/usr/local/lib/node_modules/fake'", flush=True)
+        sys.exit(1)
+    with open(os.environ["MOTILE_AGENT_LATEST"]) as file:
+        latest = json.load(file)[CLI]
+    versions = cli_versions()
+    versions[CLI] = latest
+    with open(os.environ["FAKE_AGENT_VERSIONS"], "w") as file:
+        json.dump(versions, file)
+    time.sleep(2)
+    print(f"Updated to {latest}.", flush=True)
     sys.exit(0)
 
 LOGIN_FILE = "fake-login.json"

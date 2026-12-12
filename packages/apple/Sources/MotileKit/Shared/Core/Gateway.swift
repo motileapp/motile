@@ -27,6 +27,11 @@ struct GatewayState: Equatable {
     var callsHead: Int?
     /// The MCPs the add sheet offers.
     var known: [KnownMcpServer] = []
+    /// Whether a newer release is out than the one the gateway runs.
+    func behind(_ latest: String?) -> Bool {
+        guard let version else { return false }
+        return Version.isOlder(version, than: latest)
+    }
 
     func accounts(of agent: Agent) -> [GatewayAccount] {
         accounts.filter { $0.agent == agent }

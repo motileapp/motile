@@ -97,6 +97,7 @@ fun McpGatewayPage() {
     val navigator = LocalSettingsNavigator.current
     var adding by remember { mutableStateOf<String?>(null) }
     var addingGateway by remember { mutableStateOf(false) }
+    var updatingGateway by remember { mutableStateOf(false) }
     var sheet by remember { mutableStateOf<McpServerSheet?>(null) }
     var removal by remember { mutableStateOf<Removal?>(null) }
     var unfolded by remember { mutableStateOf(emptySet<String>()) }
@@ -124,7 +125,7 @@ fun McpGatewayPage() {
         gatewayHeader(view, GatewayText.mcpCaption, add = {
             gateway.startAdding()
             addingGateway = true
-        }) { removal = Removal.OfGateway(it) }
+        }, update = { updatingGateway = true }) { removal = Removal.OfGateway(it) }
         if (!view.exists) return@SettingsList
         mcpServersHeader(view) { adding = "" }
         val mcpServers = view.mcpServers
@@ -142,6 +143,7 @@ fun McpGatewayPage() {
     }
     Modal(adding, onDismiss = { adding = null }) { McpServerAddSheet(it) }
     Modal(addingGateway, onDismiss = { addingGateway = false }) { AddGatewaySheet() }
+    Modal(updatingGateway, onDismiss = { updatingGateway = false }) { GatewayUpdateSheet(store.updater.latest ?: "") }
     Modal(sheet, onDismiss = { sheet = null }) { asked ->
         when (asked.kind) {
             McpServerSheet.Kind.TryTool -> McpServerTrySheet(asked.mcpServer)

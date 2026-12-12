@@ -24,6 +24,21 @@ pub fn agent_icon(agent: Agent, size: IconSize, cx: &App) -> AnyElement {
     agent_icon_side(agent, size.side(), cx)
 }
 
+/// An agent's logo in one muted colour, for an agent that isn't installed.
+pub fn muted_agent_icon(agent: Agent, size: IconSize, cx: &App) -> AnyElement {
+    let path = match agent {
+        Agent::Claude => "icons/claude.svg",
+        Agent::Codex => "icons/openai.svg",
+        Agent::Antigravity => "icons/antigravity.svg",
+    };
+    svg()
+        .path(path)
+        .size(px(size.side()))
+        .flex_shrink_0()
+        .text_color(colors(cx).muted_stronger_foreground)
+        .into_any_element()
+}
+
 /// The same in a square exactly `side` points wide, for one sized from what is around it.
 pub fn agent_icon_side(agent: Agent, side: f32, cx: &App) -> AnyElement {
     let path = match agent {

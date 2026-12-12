@@ -211,14 +211,20 @@ struct GatewayHeader: View {
     let caption: String
     @State private var adding = false
     @State private var removal: Removal?
+    /// The sheet that says how to update the gateway is open.
+    @State private var updating = false
 
     var body: some View {
         let gateway = store.gateway
+        let latest = store.updater.latest
         SettingsGroup("gateway", "Gateway", caption: caption) {
             if gateway.exists {
                 let name = gateway.name ?? "Gateway"
                 SettingsRow {
-                    SettingsLabel(name, description: [gateway.statusText, gateway.version.map { "Version \($0)" }].compactMap { $0 }.joined(separator: " · "), icon: .waypoints) {
+                    SettingsLabel(
+                        name, description: [gateway.statusText, gateway.versionText(latest: latest)].compactMap { $0 }.joined(separator: " · "),
+                        icon: .waypoints
+                    ) {
                         if let error = gateway.error {
                             Text(error)
                                 .font(.ui(.xs))
@@ -226,8 +232,13 @@ struct GatewayHeader: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                } trailing: {
-                    ActionMenu(icon: .ellipsis, help: "What to do with \(name)", size: .large) {
+                } controls: { half in
+                    if let latest, gateway.behind(latest) {
+                        ActionButton("Update", help: "How to update \(name) to v\(latest)", variant: .outline, size: .large, margin: .beside(trailing: half)) {
+                            updating = true
+                        }
+                    }
+                    ActionMenu(icon: .ellipsis, help: "What to do with \(name)", size: .large, margin: .beside(leading: half)) {
                         MenuItem("Replace with a New Gateway", symbol: .refreshCw) { adding = true }
                         Divider()
                         MenuItem("Remove Gateway", symbol: .trash2, role: .destructive) { removal = .gateway(name: name) }
@@ -243,6 +254,7 @@ struct GatewayHeader: View {
         }
         .confirmsRemoval($removal)
         .modal(isPresented: $adding) { GatewayAddSheet(replacing: store.gateway.key) }
+        .modal(isPresented: $updating) { GatewayUpdateSheet(latest: store.updater.latest ?? "") }
     }
 }
 #endif

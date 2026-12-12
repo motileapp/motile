@@ -661,8 +661,13 @@ impl Sidebar {
         let c = colors(cx);
         let detail = server_detail(server);
         let tint = server.state_tint(c).unwrap_or(c.success);
-        let line = div()
-            .w_full()
+        let help = server.error.clone().unwrap_or_else(|| detail.clone());
+        let id = |part: &str| SharedString::from(format!("server-{part}-{}", server.id));
+        // Its buttons say what they do in their own help.
+        let name = div()
+            .id(id("name"))
+            .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(7.))
@@ -676,25 +681,30 @@ impl Sidebar {
                     .child(server.short_name.clone()),
             )
             .child(div().flex_1().min_w(px(4.)))
-            .child(
-                ServerUpdateStatus::new(&self.store, server).otherwise(
-                    div()
-                        .text_size(TextSize::Xs)
-                        .text_color(c.muted_stronger_foreground)
-                        .font_features(tabular_numbers())
-                        .whitespace_nowrap()
-                        .mr(px(BUTTON_OUTSET))
-                        .child(detail.clone()),
-                ),
-            );
+            .tooltip(tooltip(help.clone()));
+        let line = div().w_full().flex().items_center().gap(px(7.)).child(name).child(
+            ServerUpdateStatus::new(&self.store, server).otherwise(
+                div()
+                    .id(id("detail"))
+                    .text_size(TextSize::Xs)
+                    .text_color(c.muted_stronger_foreground)
+                    .font_features(tabular_numbers())
+                    .whitespace_nowrap()
+                    .mr(px(BUTTON_OUTSET))
+                    .child(detail)
+                    .tooltip(tooltip(help.clone())),
+            ),
+        );
         let error = server_error(server).map(|error| {
             div()
+                .id(id("error"))
                 .pl(px(IconSize::Md.side() + 7.))
                 .text_size(ERROR_SIZE)
                 .line_height(px(ERROR_LINE_HEIGHT))
                 .text_color(c.muted_stronger_foreground)
                 .line_clamp(ERROR_LINES)
                 .child(error.to_string())
+                .tooltip(tooltip(help))
         });
         div()
             .id(SharedString::from(format!("server-{}", server.id)))
@@ -703,7 +713,6 @@ impl Sidebar {
             .flex_col()
             .child(line)
             .children(error)
-            .tooltip(tooltip(server.error.clone().unwrap_or(detail)))
             .into_any_element()
     }
 }
