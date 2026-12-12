@@ -295,33 +295,48 @@ mod tests {
     }
 
     /// Every golden tree drawn dark at both widths, as build/programs/gpui/<name>-<width>.png for
-    /// `scripts/compare-frames.sh`, where GPUI has a headless renderer.
+    /// `scripts/compare-frames.sh`, where GPUI has a headless renderer. Drawn on several threads,
+    /// each with a renderer of its own, as Linux's renderer is software and draws a tree on one core.
     #[test]
     fn every_golden_tree_is_pictured() {
-        let Some(text) = crate::transcript::canvas::tests::platform_text() else { return };
+        if crate::transcript::canvas::tests::platform_text().is_none() {
+            return;
+        }
         if !matches!(gpui_kit::platform::current_headless_renderer(), Ok(Some(_))) {
             eprintln!("skipped: GPUI has no headless renderer here");
             return;
         }
-        let mut cx = HeadlessAppContext::with_platform(
-            text,
-            std::sync::Arc::new(crate::assets::Assets),
-            gpui_kit::platform::current_headless_renderer,
-        );
-        let fonts = crate::assets::FONTS.iter().map(|bytes| std::borrow::Cow::Borrowed(*bytes)).collect();
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            cx.text_system().add_fonts(fonts)
-        })
-        .expect("the fonts");
         crate::fonts::load();
         let out = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../build/programs/gpui");
         std::fs::create_dir_all(&out).unwrap();
-        for name in goldens() {
-            for width in [390., 720.] {
-                picture(&mut cx, golden(&name), width).save(out.join(format!("{name}-{width}.png"))).unwrap();
+        let names = goldens();
+        let threads = std::thread::available_parallelism().map_or(1, usize::from).min(4);
+        std::thread::scope(|scope| {
+            for first in 0..threads {
+                let (names, out) = (&names, &out);
+                scope.spawn(move || {
+                    let text = crate::transcript::canvas::tests::platform_text().expect("a text system");
+                    let mut cx = HeadlessAppContext::with_platform(
+                        text,
+                        std::sync::Arc::new(crate::assets::Assets),
+                        gpui_kit::platform::current_headless_renderer,
+                    );
+                    let fonts = crate::assets::FONTS.iter().map(|bytes| std::borrow::Cow::Borrowed(*bytes)).collect();
+                    cx.update(|cx| {
+                        gpui_kit::init(cx);
+                        cx.text_system().add_fonts(fonts)
+                    })
+                    .expect("the fonts");
+                    for name in names.iter().skip(first).step_by(threads) {
+                        for width in [390., 720.] {
+                            picture(&mut cx, golden(name), width)
+                                .save(out.join(format!("{name}-{width}.png")))
+                                .unwrap();
+                        }
+                    }
+                });
             }
-        }
+        });
     }
 
     #[test]

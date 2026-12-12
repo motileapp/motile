@@ -59,11 +59,12 @@ struct Comparison<'a> {
 }
 
 #[derive(Default)]
-struct Tally {
+pub struct Tally {
+    programs: usize,
     checks: usize,
     within_text: usize,
     known: usize,
-    drift: Vec<String>,
+    pub drift: Vec<String>,
 }
 
 fn main() {
@@ -75,8 +76,29 @@ fn main() {
         eprintln!("usage: compare_frames <reference folder> <folder> [--mobile] [--known file]");
         std::process::exit(2);
     };
-    let known_text = known_file.map(|file| std::fs::read_to_string(file).expect("the known drift")).unwrap_or_default();
-    let known: Vec<(&str, &str)> = known_text
+    let known = known_file.map(|file| std::fs::read_to_string(file).expect("the known drift")).unwrap_or_default();
+    let tally = compare_folders(Path::new(reference), Path::new(other), mobile, &known);
+    println!(
+        "{} checks of {} programs at {WIDTHS:?}: {} differ within what text allows, {} known, {} beyond",
+        tally.checks,
+        tally.programs,
+        tally.within_text,
+        tally.known,
+        tally.drift.len()
+    );
+    for line in &tally.drift {
+        println!("  {line}");
+    }
+    if !tally.drift.is_empty() {
+        std::process::exit(1);
+    }
+}
+
+/// Compares the dumps in `other` with those in `reference` for every golden tree, letting the
+/// nodes `known` names differ. The core's tests compare the references with themselves, which
+/// says that they have every tree and every node of it.
+pub fn compare_folders(reference: &Path, other: &Path, mobile: bool, known: &str) -> Tally {
+    let known: Vec<(&str, &str)> = known
         .lines()
         .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
         .filter_map(|line| {
@@ -84,13 +106,14 @@ fn main() {
             Some((words.next()?, words.next()?))
         })
         .collect();
-    let trees = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/openui");
+    // From the repo's root: the GPUI app builds this too, as an example of its own.
+    let trees = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/core/fixtures/openui");
     let mut programs: Vec<String> = std::fs::read_dir(&trees)
         .expect("the golden trees")
         .filter_map(|entry| entry.ok()?.path().file_stem()?.to_str().map(str::to_owned))
         .collect();
     programs.sort();
-    let mut tally = Tally::default();
+    let mut tally = Tally { programs: programs.len(), ..Tally::default() };
     for program in &programs {
         let tree: Value =
             serde_json::from_str(&std::fs::read_to_string(trees.join(format!("{program}.json"))).unwrap())
@@ -115,24 +138,11 @@ fn main() {
             comparison.compare(&name, &mut tally);
         }
     }
-    println!(
-        "{} checks of {} programs at {WIDTHS:?}: {} differ within what text allows, {} known, {} beyond",
-        tally.checks,
-        programs.len(),
-        tally.within_text,
-        tally.known,
-        tally.drift.len()
-    );
-    for line in &tally.drift {
-        println!("  {line}");
-    }
-    if !tally.drift.is_empty() {
-        std::process::exit(1);
-    }
+    tally
 }
 
-fn dump(folder: &str, name: &str) -> Option<HashMap<String, [f32; 4]>> {
-    let text = std::fs::read_to_string(Path::new(folder).join(format!("{name}.json"))).ok()?;
+fn dump(folder: &Path, name: &str) -> Option<HashMap<String, [f32; 4]>> {
+    let text = std::fs::read_to_string(folder.join(format!("{name}.json"))).ok()?;
     let frames: HashMap<String, Vec<f32>> = serde_json::from_str(&text).ok()?;
     Some(
         frames

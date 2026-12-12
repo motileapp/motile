@@ -14,8 +14,41 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
 
 jobs:
+  # The parts of the repo the pull request or the push changes, by scripts/check.sh's rules; all of
+  # them when this workflow changes or the changes can't be listed.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.parts.outputs.rust }}
+      gpui: ${{ steps.parts.outputs.gpui }}
+      apple: ${{ steps.parts.outputs.apple }}
+      web: ${{ steps.parts.outputs.web }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - id: parts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -n "$PULL_REQUEST" ]; then
+            files="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST/files" --jq '.[] | .filename, .previous_filename // empty')"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ]; then
+            # The comparison lists 300 files at most.
+            files="$(gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" --jq 'if (.files | length) < 300 then .files[] | .filename, .previous_filename // empty else "everything" end')"
+          fi
+          if [ -z "${files:-}" ] || grep -qx '\.github/workflows/ci\.yml' <<<"$files"; then
+            files=everything
+          fi
+          scripts/check.sh --parts <<<"$files" | sed 's/$/=true/' | tee -a "$GITHUB_OUTPUT"
+
   # Beside the tests, which build the workspace again for themselves.
   lint:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -28,7 +61,16 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
+  # The workspace's tests, a third of each test binary's on each of three runners. They build the
+  # same, so they share one cache.
   rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    name: rust (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     services:
@@ -40,11 +82,13 @@ jobs:
           POSTGRES_DB: motile
         ports:
           - 5435:5432
+        # In memory: each test makes a database of its own and drops it, which waits on the disk.
         options: >-
+          --tmpfs /var/lib/postgresql
           --health-cmd "pg_isready -U motile"
-          --health-interval 5s
+          --health-interval 2s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 30
     env:
       DATABASE_URL: postgres://motile:motile@localhost:5435/motile
     steps:
@@ -52,23 +96,21 @@ jobs:
       - run: rustup update stable --no-self-update && rustup default stable
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          shared-key: rust
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
       # Every test binary at once, where cargo test runs them one after another.
-      - run: cargo nextest run --workspace --no-fail-fast
-      # Every program of the corpus has the frames the clients are compared with (scripts/compare-frames.sh).
-      - name: Check the frame references
-        run: |
-          cargo run -q -p motile-core --example compare_frames -- crates/core/fixtures/frames/mac crates/core/fixtures/frames/mac
-          cargo run -q -p motile-core --example compare_frames -- crates/core/fixtures/frames/ios crates/core/fixtures/frames/ios --mobile
+      - run: cargo nextest run --workspace --no-fail-fast --partition count:${{ matrix.shard }}/3
 
   # The GPUI app is a Cargo workspace of its own, built against crates/core, for Linux and Windows.
   # Its tests run on Linux, its pictures on Mesa's software Vulkan; Windows is only linted, which
   # checks the code only it compiles. On Linux the corpus's frames are compared with the Mac's
   # (crates/core/fixtures/frames), and they and the pictures are kept as an artifact.
   gpui:
+    needs: changes
+    if: needs.changes.outputs.gpui == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -82,27 +124,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev libasound2-dev mesa-vulkan-drivers libvulkan1
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev libasound2-dev mesa-vulkan-drivers libvulkan1
       - run: rustup update stable --no-self-update && rustup default stable && rustup component add rustfmt clippy
-      - run: scripts/patch-crates.sh
+      # With the patched crates as they were unpacked when it was saved: unpacked again, they would
+      # be newer than what was built of them, and built again with all that depends on them.
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            apps/gpui -> target
-            . -> target
+          workspaces: apps/gpui -> target
+          key: ${{ hashFiles('apps/gpui/patches/**') }}
+          cache-directories: build/patched
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: scripts/patch-crates.sh
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - if: runner.os == 'Linux'
         run: cargo test
       - name: Compare the frames with the Mac's
         if: runner.os == 'Linux'
-        working-directory: .
-        run: cargo run -q -p motile-core --example compare_frames -- crates/core/fixtures/frames/mac build/frames/gpui --known crates/core/fixtures/frames/known.txt
+        run: cargo run -q --example compare_frames -- ../../crates/core/fixtures/frames/mac ../../build/frames/gpui --known ../../crates/core/fixtures/frames/known.txt
       - name: Lay the pictures side by side
         if: runner.os == 'Linux' && always()
-        working-directory: .
-        run: cargo run -q -p motile-core --example program_sheet -- build/programs/sheets
+        run: cargo run -q --example program_sheet -- ../../build/programs/sheets
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux' && always()
         with:
@@ -114,6 +156,8 @@ jobs:
           if-no-files-found: ignore
 
   apple:
+    needs: changes
+    if: needs.changes.outputs.apple == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -121,6 +165,8 @@ jobs:
       - run: packages/apple/scripts/check-ui.sh
 
   web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

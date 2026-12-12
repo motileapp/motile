@@ -100,10 +100,12 @@ jobs:
         run: rustup update stable --no-self-update && rustup default stable
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libx11-xcb-dev libfontconfig-dev libfreetype-dev libasound2-dev
+      # With the patched crates as they were unpacked when it was saved, as CI's gpui job.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/gpui -> target
-          key: ${{ matrix.target }}
+          key: ${{ matrix.target }}-${{ hashFiles('apps/gpui/patches/**') }}
+          cache-directories: build/patched
       - name: Package
         run: apps/gpui/scripts/package.sh ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
@@ -150,6 +152,10 @@ jobs:
           key: android-release
       - uses: gradle/actions/setup-gradle@v4
         if: env.ANDROID_KEYSTORE_BASE64 != ''
+      # gradle.properties keeps Gradle small for the machines several sessions build on; R8 wants more.
+      - name: Give Gradle the runner's memory
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        run: printf 'org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8\nkotlin.daemon.jvmargs=-Xmx3g\n' >> ~/.gradle/gradle.properties
       - name: Build
         if: env.ANDROID_KEYSTORE_BASE64 != ''
         run: apps/android/scripts/release.sh
@@ -185,10 +191,10 @@ jobs:
           shopt -s nullglob
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$tag" --generate-notes artifacts/*.tar.gz artifacts/*.zip artifacts/*.apk
 
-  # The gateway's image, built from apps/gateway/Dockerfile once the release exists: each architecture
-  # on its own runner, then both put together under one tag.
+  # The gateway's image, built from apps/gateway/Dockerfile beside the release: each architecture on
+  # its own runner, pushed by its digest alone, then both put together under the release's tag once
+  # the release exists.
   gateway-image:
-    needs: [publish]
     strategy:
       matrix:
         include:
@@ -233,7 +239,7 @@ jobs:
           if-no-files-found: error
 
   gateway-manifest:
-    needs: [gateway-image]
+    needs: [publish, gateway-image]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
