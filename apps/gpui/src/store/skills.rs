@@ -146,6 +146,8 @@ pub struct Skills {
     waiting: Option<SkillKey>,
     /// The word whose menu was put away, which stays away until another is typed.
     dismissed: Option<String>,
+    /// The text before the cursor the menu was last asked for, while it may be open.
+    typed: Option<String>,
     /// A draft the store wrote with its chips, read before it was put in, so that the composer
     /// shows them with the text and never its links as they are written.
     pub chipped: Option<(String, Vec<Spanned>)>,
@@ -193,6 +195,7 @@ impl Store {
         };
         self.skills.asked += 1;
         self.skills.asking = true;
+        self.skills.typed = Some(before_cursor.to_string());
         let asked = self.skills.asked;
         let start = before_cursor.char_indices().rev().nth(199).map_or(0, |(at, _)| at);
         let command = Command::SkillMenu {
@@ -254,8 +257,21 @@ impl Store {
         }));
     }
 
+    /// Asks for the menu again once the skills of its composer's project changed, while a word is
+    /// typed that it offers them for.
+    pub fn skills_changed(&mut self, server_id: &str, project_id: &str, cx: &mut Context<Self>) {
+        let Some(typed) = self.skills.typed.clone() else { return };
+        let scope = self.skills.scope.clone();
+        let Some(project) = self.composer_project(&scope) else { return };
+        if project.server_id != server_id || project.id != project_id {
+            return;
+        }
+        self.read_skill_menu(&scope, &typed, cx);
+    }
+
     pub fn close_skill_menu(&mut self, cx: &mut Context<Self>) {
         self.skills.asked += 1;
+        self.skills.typed = None;
         self.skills.asking = false;
         self.skills.waiting = None;
         let loading = std::mem::take(&mut self.skills.loading);

@@ -773,6 +773,7 @@ mod tests {
             handoff: None,
             mcp: None,
             gateway_token: None,
+            config_folder: None,
         }
     }
 

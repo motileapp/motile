@@ -221,6 +221,7 @@ extension AppStore {
         guard let project = composerProject, let account = composerAccount else { return closeSkillMenu() }
         skillMenusAsked += 1
         skillMenuAsking = true
+        skillMenuTyped = beforeCursor
         let asked = skillMenusAsked
         var fields: JSON = [
             "server_id": project.serverID, "project_id": project.id, "account": account.id,
@@ -256,10 +257,19 @@ extension AppStore {
 
     func closeSkillMenu() {
         skillMenusAsked += 1
+        skillMenuTyped = nil
         skillMenu = nil
         skillMenuLoading = false
         skillMenuAsking = false
         skillPickWaiting = nil
+    }
+
+    /// Asks for the menu again once the skills of its composer's project changed, while a word is
+    /// typed that it offers them for.
+    func skillsChanged(serverID: String, projectID: String) {
+        guard let typed = skillMenuTyped, let project = composerProject, project.serverID == serverID,
+              project.id == projectID else { return }
+        readSkillMenu(beforeCursor: typed, in: skillMenuScope)
     }
 
     /// Leaves the menu closed until something else is typed.

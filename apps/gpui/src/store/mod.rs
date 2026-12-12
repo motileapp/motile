@@ -1052,6 +1052,7 @@ impl Store {
             Event::OpenUrl { url } => cx.open_url(&url),
             Event::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Event::Keybindings { keybindings } => self.shortcuts = keybindings.into(),
+            Event::SkillsChanged { server_id, project_id } => self.skills_changed(&server_id, &project_id, cx),
             Event::ThreadSearch { query, searching, matches } => {
                 self.apply_thread_search(sidebar::MessageSearch::new(query, searching, matches))
             }

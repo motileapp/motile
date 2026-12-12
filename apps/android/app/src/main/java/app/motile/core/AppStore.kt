@@ -348,6 +348,8 @@ class AppStore(private val context: Context) {
     var skillPickWaiting: (() -> Unit)? = null
     /** The word whose menu was put away, which stays away until another is typed. */
     var skillMenuDismissed: String? = null
+    /** The text before the cursor the menu was last asked for, while it may be open. */
+    var skillMenuTyped: String? = null
     /** Counts up when a thread or a draft is brought to the front, which puts away a sidebar that lies over it. */
     var threadsShown by mutableIntStateOf(0)
         private set
@@ -775,6 +777,11 @@ class AppStore(private val context: Context) {
                 val serverID = event.string("server_id")
                 val projects = event.objects("projects").map { Project(it, serverID) }
                 return { applyProjects(projects, serverID) }
+            }
+            "skills_changed" -> {
+                val serverID = event.string("server_id")
+                val projectID = event.string("project_id")
+                return { skillsChanged(serverID, projectID) }
             }
             "server_stats" -> {
                 val serverID = event.string("server_id")

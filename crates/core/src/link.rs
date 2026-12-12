@@ -17,7 +17,9 @@ use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::screen::{Packet, ScreenInput, read_packet};
 use motile_protocol::terminal::{TerminalInput, TerminalUpdate};
 use motile_protocol::voice::{VoiceInput, VoiceModels, VoiceProvider, pcm_bytes};
-use motile_protocol::wire::{ClientInfo, FileKind, GitStage, Item, MachineStats, Message, Request, RestartWhen};
+use motile_protocol::wire::{
+    AccountSkills, ClientInfo, FileKind, GitStage, Item, MachineStats, Message, Request, RestartWhen,
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::AbortHandle;
@@ -65,6 +67,8 @@ const CHECK_EVERY: Duration = Duration::from_secs(30);
 const PING_WITHIN: Duration = Duration::from_secs(5);
 /// The first protocol whose servers answer `WatchAlerts`.
 pub const ALERTS_PROTOCOL: u32 = 43;
+/// The first protocol whose servers answer `WatchSkills`.
+const SKILLS_WATCH_PROTOCOL: u32 = 56;
 /// The first protocol whose servers answer `Ping`.
 const PING_PROTOCOL: u32 = 37;
 
@@ -79,6 +83,11 @@ pub enum LinkEvent {
         message: Message,
     },
     Alert(Alert),
+    /// A project's skills, once they changed.
+    Skills {
+        project_id: String,
+        accounts: Vec<AccountSkills>,
+    },
     /// What the server has for dictation, from a server that takes dictations.
     VoiceModels(VoiceModels),
     VoiceProviders(Vec<VoiceProvider>),
@@ -549,6 +558,7 @@ impl Link {
     async fn follow_list(self: Arc<Self>, connection: Connection) {
         let mut alerts: Option<AbortHandle> = None;
         let mut voice: Option<AbortHandle> = None;
+        let mut skills: Option<AbortHandle> = None;
         // The stream ends when the client fell behind; following again asks for what changed.
         loop {
             let request = match self.lock().list_cursor.take() {
@@ -591,6 +601,10 @@ impl Link {
                     if server.voice && voice.as_ref().is_none_or(AbortHandle::is_finished) {
                         voice = Some(tokio::spawn(self.clone().follow_voice(connection.clone())).abort_handle());
                     }
+                    if server.protocol >= SKILLS_WATCH_PROTOCOL && skills.as_ref().is_none_or(AbortHandle::is_finished)
+                    {
+                        skills = Some(tokio::spawn(self.clone().follow_skills(connection.clone())).abort_handle());
+                    }
                 }
                 self.emit(LinkEvent::List(message));
                 if !welcomed {
@@ -613,6 +627,9 @@ impl Link {
         }
         if let Some(voice) = voice {
             voice.abort();
+        }
+        if let Some(skills) = skills {
+            skills.abort();
         }
         connection.close();
     }
@@ -641,6 +658,24 @@ impl Link {
                     Ok(Some(Message::Alert { alert })) => self.emit(LinkEvent::Alert(alert)),
                     Ok(Some(Message::Error { message })) => {
                         return tracing::warn!(server = self.server_id, "the alerts stopped: {message}");
+                    }
+                    Ok(Some(_)) => {}
+                    Ok(None) | Err(_) => break,
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    async fn follow_skills(self: Arc<Self>, connection: Connection) {
+        while let Ok(mut follow) = connection.follow(&Request::WatchSkills).await {
+            loop {
+                match follow.next().await {
+                    Ok(Some(Message::ProjectSkills { project_id, accounts })) => {
+                        self.emit(LinkEvent::Skills { project_id, accounts })
+                    }
+                    Ok(Some(Message::Error { message })) => {
+                        return tracing::warn!(server = self.server_id, "the skills stopped: {message}");
                     }
                     Ok(Some(_)) => {}
                     Ok(None) | Err(_) => break,
@@ -1145,6 +1180,78 @@ mod tests {
         let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
         let address = format!("{}@127.0.0.1:{port}", endpoint.id()).parse().unwrap();
         (endpoint, address)
+    }
+
+    /// A server that sends the skills of project `p` to whoever follows them.
+    async fn server_that_sends_skills() -> (Endpoint, ServerAddr) {
+        let endpoint =
+            Endpoint::builder(iroh::endpoint::presets::Minimal).alpns(vec![ALPN.to_vec()]).bind().await.unwrap();
+        let accepting = endpoint.clone();
+        tokio::spawn(async move {
+            while let Some(incoming) = accepting.accept().await {
+                let Ok(connection) = incoming.await else { continue };
+                tokio::spawn(async move {
+                    let mut kept = Vec::new();
+                    while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                        let Ok(Some(request)) = motile_protocol::frame::read_frame::<_, Request>(&mut recv).await
+                        else {
+                            continue;
+                        };
+                        let answer = match request {
+                            Request::Subscribe => {
+                                let server = serde_json::json!({
+                                    "version": "1.0.0", "protocol": SKILLS_WATCH_PROTOCOL, "hostname": "studio",
+                                    "home": "/", "agents": [], "models": [],
+                                });
+                                let server = serde_json::from_value(server).unwrap();
+                                Message::Welcome {
+                                    server,
+                                    threads: Vec::new(),
+                                    projects: Vec::new(),
+                                    cursor: None,
+                                    removed: None,
+                                }
+                            }
+                            Request::WatchSkills => {
+                                let accounts = vec![AccountSkills { account: "claude".into(), skills: Vec::new() }];
+                                Message::ProjectSkills { project_id: "p".into(), accounts }
+                            }
+                            Request::Ping => Message::Pong,
+                            _ => {
+                                kept.push((send, recv));
+                                continue;
+                            }
+                        };
+                        motile_protocol::frame::write_frame(&mut send, &answer).await.unwrap();
+                        kept.push((send, recv));
+                    }
+                });
+            }
+        });
+        let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+        let address = format!("{}@127.0.0.1:{port}", endpoint.id()).parse().unwrap();
+        (endpoint, address)
+    }
+
+    #[tokio::test]
+    async fn the_skills_a_server_sends_as_they_change_are_heard() {
+        let (_server, address) = server_that_sends_skills().await;
+        let endpoint = bind(&DeviceKey::generate(), true).await.unwrap();
+        let (events, mut heard) = mpsc::unbounded_channel();
+        let link = Link::connect(endpoint, address, Away::new(), events, false);
+        let skills = tokio::time::timeout(Duration::from_secs(10), async {
+            while let Some((_, event)) = heard.recv().await {
+                if let LinkEvent::Skills { project_id, accounts } = event {
+                    return (project_id, accounts);
+                }
+            }
+            panic!("the link stopped");
+        })
+        .await
+        .expect("the skills were never heard");
+        assert_eq!(skills.0, "p");
+        assert_eq!(skills.1[0].account, "claude");
+        link.shutdown();
     }
 
     /// A server that answers every check at once but sends its threads only `after`, as one

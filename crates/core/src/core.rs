@@ -123,9 +123,9 @@ const SKILLS_PROTOCOL: u32 = 28;
 const UI_PROTOCOL: u32 = 34;
 /// The first protocol whose servers know side chats.
 const SIDE_CHAT_PROTOCOL: u32 = 44;
-/// How long the skills a server listed are offered before it is asked again. It answers at once
-/// unless a skill changed, which it then lists.
-const SKILLS_FRESH: Duration = Duration::from_secs(5);
+/// How long the skills a server listed are offered before it is asked again behind them, which a
+/// menu that opens always is. It answers at once unless a skill changed, which it then lists.
+const SKILLS_FRESH: Duration = Duration::from_secs(1);
 /// How long the search has to stay as it is before the servers are asked.
 const SEARCH_DELAY: Duration = Duration::from_millis(120);
 /// How long a search waits for a server.
@@ -997,11 +997,20 @@ async fn refresh_access(servers: Vec<Arc<Link>>, changed: &str) {
 }
 
 /// Asks the server for the skills of the project of `key` and keeps what it lists.
-async fn list_skills(link: Arc<Link>, key: (String, String), listed: Skills) {
+async fn list_skills(link: Arc<Link>, key: (String, String), listed: Skills, sink: EventSink) {
     let Ok(Message::Skills { accounts }) = link.request(&Request::Skills { project_id: key.1.clone() }).await else {
         return;
     };
-    listed.lock().await.insert(key, (Instant::now(), accounts));
+    keep_skills(&sink, &listed, key, accounts).await;
+}
+
+/// Keeps what the server listed of the project of `key`, and tells the client when it changed.
+async fn keep_skills(sink: &EventSink, listed: &Skills, key: (String, String), accounts: Vec<AccountSkills>) {
+    let before = listed.lock().await.insert(key.clone(), (Instant::now(), accounts.clone()));
+    if before.is_some_and(|(_, before)| before != accounts) {
+        let (server_id, project_id) = key;
+        sink(Event::SkillsChanged { server_id, project_id });
+    }
 }
 
 impl Core {
@@ -1129,7 +1138,7 @@ impl Core {
             match listed.get_mut(&key).filter(|_| !now) {
                 Some((at, _)) if at.elapsed() >= SKILLS_FRESH => {
                     *at = Instant::now();
-                    tokio::spawn(list_skills(link, key.clone(), kept));
+                    tokio::spawn(list_skills(link, key.clone(), kept, sink.clone()));
                 }
                 Some(_) => {}
                 None => match link.request(&Request::Skills { project_id }).await {
@@ -3739,6 +3748,10 @@ impl Core {
             }
             LinkEvent::List(message) => self.list_message(server_id, message),
             LinkEvent::Alert(alert) => self.alert(server_id, alert),
+            LinkEvent::Skills { project_id, accounts } => {
+                let (sink, listed, key) = (self.sink.clone(), self.skills.clone(), (server_id.to_string(), project_id));
+                tokio::spawn(async move { keep_skills(&sink, &listed, key, accounts).await });
+            }
             LinkEvent::VoiceModels(models) => {
                 self.emit(Event::VoiceModels { machine: Some(server_id.to_string()), models });
             }

@@ -70,6 +70,7 @@ mod linked;
 mod list;
 mod moves;
 mod side_chats;
+mod skill_watch;
 mod threads;
 mod updates;
 
@@ -207,6 +208,9 @@ pub struct Hub {
     models_asked: Mutex<Option<Instant>>,
     /// The skills each account's agent listed in each project, by project.
     skills: std::sync::Mutex<HashMap<String, ListedSkills>>,
+    /// The skills of a project, once they changed.
+    skill_updates: broadcast::Sender<Message>,
+    skill_watch: std::sync::Mutex<skill_watch::SkillWatch>,
     /// The models and efforts the user picked to write with.
     writers: std::sync::Mutex<Writers>,
     /// How the user wants branches named.
@@ -627,6 +631,8 @@ impl Hub {
             ),
             models_asked: Mutex::default(),
             skills: std::sync::Mutex::default(),
+            skill_updates: broadcast::channel(UPDATES_BUFFER).0,
+            skill_watch: std::sync::Mutex::default(),
             writers: std::sync::Mutex::new(Writers {
                 text: WriterPick { model: store.setting(TEXT_MODEL), effort: store.setting(TEXT_EFFORT) },
                 dictation: WriterPick {
@@ -3238,8 +3244,18 @@ impl Hub {
             accounts.push(AccountSkills { account, skills });
         }
         let listed = ListedSkills { at: Instant::now(), folders, accounts: accounts.clone() };
-        self.lock_skills().insert(project_id.to_string(), listed);
+        let before = self.lock_skills().insert(project_id.to_string(), listed);
+        if before.is_some_and(|before| before.accounts != accounts) {
+            let changed = Message::ProjectSkills { project_id: project_id.to_string(), accounts: accounts.clone() };
+            let _ = self.skill_updates.send(changed);
+        }
+        self.follow_skill_folders().await;
         accounts
+    }
+
+    /// The skills of each project, whenever they change.
+    pub fn watch_skills(&self) -> broadcast::Receiver<Message> {
+        self.skill_updates.subscribe()
     }
 
     /// Has the skills of the thread's project listed as they are now, for a message that may start
@@ -4936,6 +4952,7 @@ impl Hub {
         let thread = &live.stored.thread;
         let agent = thread.agent;
         let account = self.account_of(thread);
+        let config_folder = agent_accounts::config_folder(agent, &self.account_environment(&account));
         let turn = Turn {
             agent,
             model: thread.model.as_deref(),
@@ -4946,6 +4963,7 @@ impl Hub {
             handoff: handoff.as_ref(),
             mcp: mcp.as_ref(),
             gateway_token: account.gateway.then_some(token.as_str()),
+            config_folder: config_folder.as_deref(),
         };
         let (spent_before, started) = match (agent, turn.session_id) {
             (Agent::Claude, Some(session_id)) => (

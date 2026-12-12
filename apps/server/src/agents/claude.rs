@@ -1574,6 +1574,7 @@ mod tests {
             handoff: None,
             mcp: Some(&mcp),
             gateway_token: None,
+            config_folder: None,
         };
         let arguments = arguments(&turn);
         let at = arguments.iter().position(|argument| argument == "--mcp-config").unwrap();
@@ -1618,6 +1619,7 @@ mod tests {
             handoff: None,
             mcp: Some(&mcp),
             gateway_token: None,
+            config_folder: None,
         };
         let arguments = arguments(&turn);
         let after = |flag: &str| &arguments[arguments.iter().position(|argument| argument == flag).unwrap() + 1];
@@ -1653,6 +1655,7 @@ mod tests {
             handoff: None,
             mcp,
             gateway_token: None,
+            config_folder: None,
         };
         let pointed = super::super::instructions(&turn(Some(&mcp)));
         assert!(pointed.contains("read the motile tool openui_guide"));
@@ -1664,6 +1667,25 @@ mod tests {
         assert!(taught.contains("- run(command: string) → {exit_code?: number | null"));
         // Linux takes no single argument longer than 32 pages (MAX_ARG_STRLEN).
         assert!(taught.len() < 128 * 1024, "{} bytes", taught.len());
+    }
+
+    #[test]
+    fn an_agent_whose_folder_is_elsewhere_is_told_where() {
+        let turn = |config_folder| Turn {
+            agent: motile_protocol::wire::Agent::Claude,
+            model: None,
+            effort: None,
+            access: Access::Full,
+            session_id: None,
+            fork: false,
+            handoff: None,
+            mcp: None,
+            gateway_token: None,
+            config_folder,
+        };
+        let told = super::super::instructions(&turn(Some("/root/.motile/gateway/claude")));
+        assert!(told.contains("folder is /root/.motile/gateway/claude (CLAUDE_CONFIG_DIR)"), "{told}");
+        assert!(!super::super::instructions(&turn(None)).contains("CLAUDE_CONFIG_DIR"));
     }
 
     #[test]
