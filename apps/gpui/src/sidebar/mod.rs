@@ -71,9 +71,17 @@ fn row_margin() -> Edges<f32> {
     edges(ROW_GAP / 2., ROW_INSET, ROW_GAP / 2., ROW_INSET)
 }
 
-/// A button on a row's first line is as far from the row's side as from its top.
-fn button_inset() -> f32 {
-    TOP_PADDING + (FIRST_LINE_HEIGHT - ControlSize::Small.height()) / 2.
+/// A button on a row's first line is as far from the row's top as from its side, its corners
+/// concentric with the row's.
+const BUTTON_INSET: f32 = theme::Radius::MD - ControlSize::Small.radius();
+/// How far a small button in the middle of a row's first line would stand from the row's top. Key
+/// caps end as far from the side.
+const LINE_INSET: f32 = TOP_PADDING + (FIRST_LINE_HEIGHT - ControlSize::Small.height()) / 2.;
+
+/// Stands a button at the end of a row's first line, `BUTTON_INSET` from the row's top and side, on
+/// a line `lowered` below where a thread's row has it.
+fn first_line_button(button: impl IntoElement, lowered: f32) -> Div {
+    div().relative().top(px(BUTTON_INSET - LINE_INSET - lowered)).mr(px(BUTTON_INSET - ROW_PADDING)).child(button)
 }
 
 /// The times to snooze a thread until, as the core offers them when the menu opens, then the way
