@@ -1356,11 +1356,18 @@ async fn a_client_that_comes_back_to_the_list_is_sent_only_the_threads_that_chan
     for thread_id in [&kept, &gone, &untouched] {
         finished_transcript(&connection, thread_id).await;
     }
-    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
-    let Message::Welcome { threads, cursor: Some(cursor), removed: None, .. } = next(&mut list).await else {
-        panic!("the whole list comes with a cursor")
+    // A thread says its turn ended a moment after its transcript does: the cursor is taken once all
+    // of them have, so that the ends don't count as changes after it.
+    let (mut list, cursor) = loop {
+        let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+        let Message::Welcome { threads, cursor: Some(cursor), removed: None, .. } = next(&mut list).await else {
+            panic!("the whole list comes with a cursor")
+        };
+        assert_eq!(threads.len(), 3);
+        let ended = |thread: &Thread| !thread.running && thread.turn_ended_at.is_some();
+        let Some(going) = threads.iter().find(|thread| !ended(thread)) else { break (list, cursor) };
+        thread_where(&mut list, |thread| thread.id == going.id && ended(thread)).await;
     };
-    assert_eq!(threads.len(), 3);
 
     let renamed = ThreadChange { title: Some("Notes".to_string()), ..Default::default() };
     assert_eq!(update(&connection, &kept, renamed).await, Message::Ok);
