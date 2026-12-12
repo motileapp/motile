@@ -1120,3 +1120,60 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
         .collect();
     assert_eq!(messages(&second), wanted);
 }
+
+#[sqlx::test]
+async fn a_server_linked_later_has_the_settings_every_server_has_on_at_once(db: PgPool) {
+    let auth = Auth::start(db).await;
+    let folder = tempfile::tempdir().unwrap();
+    let options = BindOptions { local_only: true, ..BindOptions::default() };
+    let mut servers = Vec::new();
+    for name in ["first-box", "new-box"] {
+        let data = DataDir::new(Some(folder.path().join(name))).unwrap();
+        let key = data.device_key().unwrap();
+        let endpoint = bind(&key, &options).await.unwrap();
+        let port = endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+        servers.push((name, data, key, endpoint, port));
+    }
+    let addresses = servers.iter().map(|(_, _, key, _, port)| (key.public(), format!("127.0.0.1:{port}"))).collect();
+    let mut client = Client::dialing(&folder.path().join("app"), &auth.base, None, addresses);
+    client.until("the account is known", |client| !client.account.device_key.is_empty()).await;
+    client.ask(Command::DevSignIn { email: "ann@example.com".into() }).await.unwrap();
+    client.ask(Command::WatchServers { on: true }).await.unwrap();
+    for (name, data, key, endpoint, _) in &servers {
+        // Every server of the account updates itself before the second is linked: it is given the
+        // setting as soon as the client reaches it.
+        if *name == "new-box" {
+            let all = Command::SetAllServers {
+                continue_after_limits: true,
+                continue_after_restarts: true,
+                computer_use: false,
+                auto_update: true,
+            };
+            client.ask(all).await.unwrap();
+        }
+        let token = client.ask(Command::CreateEnrollToken).await.unwrap();
+        let setup_options = setup::Options {
+            token: Some(token["token"].as_str().unwrap().to_string()),
+            auth_url: auth.base.clone(),
+            name: Some(name.to_string()),
+            assume_defaults: true,
+            skip_service: true,
+        };
+        setup::setup(data, setup_options).await.unwrap();
+        run_server(data, endpoint.clone(), DeviceKey::from_bytes(key.to_bytes())).await;
+        let id = key.public();
+        let connected =
+            |client: &Client| client.servers.iter().any(|server| server.id == id && server.state == State::Connected);
+        client.until(&format!("{name} is connected"), connected).await;
+    }
+    let store = Store::open(&servers[1].1.database()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let caught_up = || {
+        store.setting("auto_update").as_deref() == Some("true")
+            && store.setting("all_servers").is_some_and(|kept| kept.contains("\"auto_update\":true"))
+    };
+    while !caught_up() {
+        assert!(Instant::now() < deadline, "the new server doesn't update itself");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
