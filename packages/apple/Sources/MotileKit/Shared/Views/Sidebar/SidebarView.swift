@@ -36,10 +36,12 @@ final class AgoClock {
 }
 
 #if os(macOS)
-/// The drafts, then every active thread on every server in one list, with the working, the
-/// snoozed and the archived ones on shelves at the bottom.
+/// The awake bots on a shelf at the top, the drafts, then every active thread on every server in
+/// one list, with the working, the snoozed and the archived ones on shelves at the bottom.
 struct SidebarView: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(AppStore.botsExpandedKey) private var botsExpanded = true
+    @AppStorage(AppStore.threadsExpandedKey) private var threadsExpanded = true
     @AppStorage("sidebar.doneExpanded") private var archivedExpanded = false
     @AppStorage("sidebar.workingExpanded") private var workingExpanded = true
     @AppStorage("sidebar.snoozedExpanded") private var snoozedExpanded = false
@@ -57,7 +59,7 @@ struct SidebarView: View {
         let results = store.searchResults
         let searching = store.isSearchingThreads
         let lists = SidebarLists(
-            active: searching ? [] : store.listedActive, working: searching ? [] : store.listedWorking,
+            bots: searching ? [] : store.listedBots, active: searching ? [] : store.listedActive, working: searching ? [] : store.listedWorking,
             starting: searching ? [] : store.startingDrafts,
             snoozed: searching ? [] : store.snoozedThreads, archived: searching ? [] : store.archivedThreads,
             sleeping: searching ? [] : store.listedSleeping
@@ -82,7 +84,11 @@ struct SidebarView: View {
             FieldFocus.take { searchFocused = true }
         }
         .onChange(of: store.revealedThreadID) { _, revealed in
-            guard let revealed, let section = store.shelf(of: revealed) else { return }
+            guard let revealed else { return }
+            guard let section = store.shelf(of: revealed) else {
+                if store.isChat(revealed) { botsExpanded = true } else { threadsExpanded = true }
+                return
+            }
             expanded(section).wrappedValue = true
         }
         .threadPrompts(renaming: $renaming, deleting: $deleting)
@@ -114,6 +120,7 @@ struct SidebarView: View {
                     case .starting(let listed): store.select(.draft(listed.id))
                     case .result(let result): store.openSearchResult(result)
                     case .header(let section, _): expanded(section).wrappedValue.toggle()
+                    case .topHeader(let shelf, _): expanded(shelf).wrappedValue.toggle()
                     default: break
                     }
                 },
@@ -121,11 +128,12 @@ struct SidebarView: View {
                 rowRadius: 8,
                 movable: { item in
                     guard !searching, let thread = item.listed, store.moves(thread) else { return nil }
-                    return thread.section
+                    return store.movesAmong(thread)
                 },
                 moved: { item, index in
                     guard let thread = item.listed else { return }
-                    store.move(thread, to: index, among: items.map { $0.listed?.section == thread.section ? $0.listed : nil })
+                    let list = store.movesAmong(thread)
+                    store.move(thread, to: index, among: items.map { $0.listed.map(store.movesAmong) == list ? $0.listed : nil })
                 },
                 pointed: { item, row, view in
                     if case .result(let result) = item, let index = results.firstIndex(where: { $0.id == result.id }) { highlighted.point(index) }
@@ -185,7 +193,9 @@ struct SidebarView: View {
                 case .gap:
                     Color.clear
                 case .header(let section, let count):
-                    SectionHeaderRow(section: section, count: count, expanded: expanded(section).wrappedValue)
+                    SectionHeaderRow(title: section.title, count: count, expanded: expanded(section).wrappedValue)
+                case .topHeader(let shelf, let count):
+                    SectionHeaderRow(title: shelf.title, count: count, expanded: expanded(shelf).wrappedValue)
                 case .shelved(let thread):
                     SlimThreadRow(
                         thread: thread, project: projects[thread.projectID], selected: selection == .thread(thread.id),
@@ -220,13 +230,23 @@ struct SidebarView: View {
 
     private static let emptyLineHeight = scaled(15)
 
-    /// The drafts as one row and the active threads, then the working, the snoozed and the
-    /// archived ones, each under its line. A gap holds those at the bottom while everything fits.
+    /// The awake bots and group chats, then the drafts as one row and the active threads, each
+    /// under its line while both are there, then the working, the snoozed and the archived ones,
+    /// each under its line. A gap holds those at the bottom while everything fits.
     private func items(drafts: [ListedDraft], lists: SidebarLists) -> [SidebarItem] {
-        var items: [SidebarItem] = drafts.isEmpty ? [] : [.drafts]
-        items += lists.active.map { thread in store.bot(ofChat: thread.id).map(SidebarItem.bot) ?? store.group(ofChat: thread.id).map(SidebarItem.group) ?? .active(thread) }
-        if lists.active.isEmpty { items.append(.empty) }
-        if store.offersNewThread(drafts: drafts, active: lists.active) { items.append(.newThread) }
+        var items: [SidebarItem] = []
+        let lined = AppStore.showsTopShelves(bots: lists.bots, active: lists.active, drafts: drafts)
+        if lined { items.append(.topHeader(.bots, lists.bots.count)) }
+        if !lined || botsExpanded {
+            items += lists.bots.map { chat in store.bot(ofChat: chat.id).map(SidebarItem.bot) ?? store.group(ofChat: chat.id).map(SidebarItem.group) ?? .active(chat) }
+        }
+        if lined { items.append(.topHeader(.threads, drafts.count + lists.active.count)) }
+        if !lined || threadsExpanded {
+            if !drafts.isEmpty { items.append(.drafts) }
+            items += lists.active.map(SidebarItem.active)
+            if lists.bots.isEmpty && lists.active.isEmpty { items.append(.empty) }
+            if store.offersNewThread(drafts: drafts, active: lists.bots + lists.active) { items.append(.newThread) }
+        }
         var shelved: [SidebarItem] = []
         let shelves = lists.shelves
         for (section, threads) in shelves {
@@ -259,6 +279,10 @@ struct SidebarView: View {
         }
     }
 
+    private func expanded(_ shelf: TopShelf) -> Binding<Bool> {
+        shelf == .bots ? $botsExpanded : $threadsExpanded
+    }
+
     /// What the search found, then the line that says the servers still search, or that line
     /// alone when it found nothing.
     private func searchItems(_ results: [SearchResult]) -> [SidebarItem] {
@@ -272,7 +296,7 @@ struct SidebarView: View {
         case .active: ThreadRow.height + rowGap
         case .bot, .group: BotRow.height + rowGap
         case .gap(let height): height
-        case .header: SectionHeaderRow.height
+        case .header, .topHeader: SectionHeaderRow.height
         case .shelved, .starting, .slimBot, .slimGroup: doneRowHeight + rowGap
         case .result: SearchResultRow.height + rowGap
         case .empty: Self.emptyLineHeight + 2 * (6 + rowGap / 2)
@@ -288,7 +312,7 @@ struct SidebarView: View {
 /// A section's line in the list, which opens and closes it. It is laid out as a row is: the gap
 /// around it is its own.
 private struct SectionHeaderRow: View {
-    let section: ThreadSection
+    let title: String
     let count: Int
     let expanded: Bool
     @State private var hovering = false
@@ -296,7 +320,7 @@ private struct SectionHeaderRow: View {
     static let height = doneRowHeight + rowGap
 
     var body: some View {
-        SectionLine(section: section, count: count, expanded: expanded, lit: hovering)
+        SectionLine(title: title, count: count, expanded: expanded, lit: hovering)
             .padding(.horizontal, sidebarEdge - rowMargin.leading)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(rowMargin)
@@ -307,6 +331,8 @@ private struct SectionHeaderRow: View {
 }
 
 private struct SidebarLists {
+    /// The awake bots' and group chats' chats, on the shelf at the top.
+    let bots: [ThreadInfo]
     let active: [ThreadInfo]
     let working: [ThreadInfo]
     /// The drafts being sent, which the working shelf lists above its threads.
@@ -332,14 +358,16 @@ private enum SidebarItem: Identifiable {
     /// The room that holds the sections at the bottom of the list.
     case gap(CGFloat)
     case header(ThreadSection, Int)
+    /// The line of the Bots or the Threads shelf at the top.
+    case topHeader(TopShelf, Int)
     case shelved(ThreadInfo)
     /// A draft being sent, whose thread takes its row once it is there.
     case starting(ListedDraft)
-    /// An awake bot among the active threads.
+    /// An awake bot, on the Bots shelf.
     case bot(BotInfo)
     /// A working or sleeping bot, on its shelf.
     case slimBot(BotInfo)
-    /// An awake group chat among the active threads.
+    /// An awake group chat, on the Bots shelf.
     case group(GroupInfo)
     /// A working or sleeping group chat, on its shelf.
     case slimGroup(GroupInfo)
@@ -356,6 +384,7 @@ private enum SidebarItem: Identifiable {
         case .newThread: "newThread"
         case .gap: "gap"
         case .header(let section, _): "header-\(section.rawValue)"
+        case .topHeader(let shelf, _): "header-\(shelf.rawValue)"
         }
     }
 
@@ -389,7 +418,6 @@ private enum SidebarItem: Identifiable {
         guard case .header = self else { return false }
         return true
     }
-
 }
 #endif
 
@@ -1335,8 +1363,16 @@ struct StartingRow: View {
 
 /// The line of a part of the list: its name, lit only under the pointer, how many threads it
 /// holds, always the quietest, and the chevron that opens and closes it.
+/// The shelves at the top of the sidebar, while both awake bots or group chats and threads are there.
+enum TopShelf: String {
+    case bots
+    case threads
+
+    var title: String { self == .bots ? "Bots" : "Threads" }
+}
+
 struct SectionLine: View {
-    let section: ThreadSection
+    let title: String
     let count: Int
     let expanded: Bool
     var lit = false
@@ -1344,7 +1380,7 @@ struct SectionLine: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Text(section.title)
+            Text(title)
                 .font(.ui(.xs, weight: .medium))
                 .lineLimit(1)
                 .foregroundStyle(lit || row != nil ? Color.themeForeground : Color.themeMutedForeground)

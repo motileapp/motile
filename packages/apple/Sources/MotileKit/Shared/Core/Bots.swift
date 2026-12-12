@@ -318,8 +318,22 @@ extension AppStore {
         id.flatMap { bots[$0] }
     }
 
-    /// The active threads and the awake bots' chats, as the sidebar lists them together.
-    var listedActive: [ThreadInfo] { Self.merged(activeThreads, activeBots.map(\.chat) + activeGroups.map(\.chat)) }
+    /// The awake bots' and group chats' chats, on the Bots shelf above the threads.
+    var listedBots: [ThreadInfo] { Self.merged([], activeBots.map(\.chat) + activeGroups.map(\.chat)) }
+    /// The active threads, on the Threads shelf under the bots.
+    var listedActive: [ThreadInfo] { activeThreads }
+    /// Whether the bots and the threads at the top each sit under a line: only while both are there.
+    var showsTopShelves: Bool { Self.showsTopShelves(bots: listedBots, active: listedActive, drafts: listedDrafts) }
+
+    static func showsTopShelves(bots: [ThreadInfo], active: [ThreadInfo], drafts: [ListedDraft]) -> Bool {
+        !bots.isEmpty && (!active.isEmpty || !drafts.isEmpty)
+    }
+
+    /// The bots and the active threads in the sidebar's order, those of the shelves that are open.
+    var listedTop: [ThreadInfo] {
+        guard showsTopShelves else { return listedBots + listedActive }
+        return (botsShelfExpanded ? listedBots : []) + (threadsShelfExpanded ? listedActive : [])
+    }
     /// The working threads and the working bots' chats, as the working shelf lists them.
     var listedWorking: [ThreadInfo] { Self.merged(workingThreads, workingBots.map(\.chat) + workingGroups.map(\.chat)) }
 

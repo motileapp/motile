@@ -1,13 +1,15 @@
 #if os(iOS)
 import SwiftUI
 
-/// The sidebar: the drafts, every active thread on every server, the working, the snoozed and the
+/// The sidebar: the awake bots, the drafts, every active thread on every server, the working, the snoozed and the
 /// archived ones, the servers and the account. On a phone it lies under the thread; in a wide window beside it.
 struct SidebarScreen: View {
     @Environment(AppStore.self) private var store
     @Environment(Drawer.self) private var drawer
     /// The sidebar lies under the thread, which comes back over it when something is opened.
     var underThread = true
+    @AppStorage(AppStore.botsExpandedKey) private var botsExpanded = true
+    @AppStorage(AppStore.threadsExpandedKey) private var threadsExpanded = true
     @AppStorage("sidebar.doneExpanded") private var archivedExpanded = false
     @AppStorage("sidebar.workingExpanded") private var workingExpanded = true
     @AppStorage("sidebar.snoozedExpanded") private var snoozedExpanded = false
@@ -26,6 +28,7 @@ struct SidebarScreen: View {
 
     var body: some View {
         let searching = store.isSearchingThreads
+        let bots = searching ? [] : store.listedBots
         let active = searching ? [] : store.listedActive
         let sections: [(section: ThreadSection, threads: [ThreadInfo])] = searching ? [] : [
             (.working, store.listedWorking), (.sleeping, store.listedSleeping), (.snoozed, store.snoozedThreads),
@@ -36,7 +39,7 @@ struct SidebarScreen: View {
         let highlightedID = store.shortcuts.shown && results.indices.contains(highlighted.index) ? results[highlighted.index].id : nil
         let shown = Shown(projects: store.projectsByID, selection: store.selection, swiped: swiped, highlighted: highlightedID)
         let starting = searching ? [] : store.startingDrafts
-        let items = searching ? searchItems(results) : items(active: active, starting: starting, sections: sections)
+        let items = searching ? searchItems(results) : items(bots: bots, active: active, starting: starting, sections: sections)
         let revealedIndex = items.firstIndex { ($0.thread?.id ?? $0.startingDraft?.id) == store.revealedThreadID }
         // The thread goes to the top; its section's line only comes along when it is right above
         // it, so that a thread near the line isn't left down the screen under it.
@@ -56,11 +59,12 @@ struct SidebarScreen: View {
                 rowRadius: 8,
                 movable: { item in
                     guard !searching, let thread = item.listedThread, store.moves(thread) else { return nil }
-                    return thread.section
+                    return store.movesAmong(thread)
                 },
                 moved: { item, index in
                     guard let thread = item.listedThread else { return }
-                    store.move(thread, to: index, among: items.map { $0.listedThread?.section == thread.section ? $0.listedThread : nil })
+                    let list = store.movesAmong(thread)
+                    store.move(thread, to: index, among: items.map { $0.listedThread.map(store.movesAmong) == list ? $0.listedThread : nil })
                 },
                 menu: { item in
                     if let bot = item.bot { return store.botActions(for: bot) }
@@ -82,7 +86,11 @@ struct SidebarScreen: View {
                 swiped = thread.section == .active ? thread.id : "slim:\(thread.id)"
             }
             .onChange(of: store.revealedThreadID) { _, revealed in
-                guard let revealed, let section = store.shelf(of: revealed) else { return }
+                guard let revealed else { return }
+                guard let section = store.shelf(of: revealed) else {
+                    if store.isChat(revealed) { botsExpanded = true } else { threadsExpanded = true }
+                    return
+                }
                 expanded(section).wrappedValue = true
             }
             if let undo = store.undo {
@@ -154,16 +162,27 @@ struct SidebarScreen: View {
         .padding(.bottom, 12)
     }
 
-    /// The drafts, the active threads, and under them the working, the snoozed and the archived
-    /// ones: each a line that opens into their list. The working one lists the drafts being sent first.
+    /// The awake bots and group chats, then the drafts and the active threads, each under a line
+    /// while both are there, and under them the working, the snoozed and the archived ones: each a
+    /// line that opens into their list. The working one lists the drafts being sent first.
     private func items(
-        active: [ThreadInfo], starting: [ListedDraft], sections: [(section: ThreadSection, threads: [ThreadInfo])]
+        bots: [ThreadInfo], active: [ThreadInfo], starting: [ListedDraft], sections: [(section: ThreadSection, threads: [ThreadInfo])]
     ) -> [SidebarItem] {
-        var items: [SidebarItem] = [.drafts]
-        items += active.map { store.bot(ofChat: $0.id).map(SidebarItem.bot) ?? store.group(ofChat: $0.id).map(SidebarItem.group) ?? .active($0) }
-        if active.isEmpty { items.append(.empty) }
-        if store.offersNewThread(drafts: store.listedDrafts, active: active) {
-            items.append(.newThread)
+        var items: [SidebarItem] = []
+        let drafts = store.listedDrafts
+        let shelves = AppStore.showsTopShelves(bots: bots, active: active, drafts: drafts)
+        if shelves { items.append(.topHeader(.bots, bots.count)) }
+        if !shelves || botsExpanded {
+            items += bots.map { store.bot(ofChat: $0.id).map(SidebarItem.bot) ?? store.group(ofChat: $0.id).map(SidebarItem.group) ?? .active($0) }
+        }
+        if shelves { items.append(.topHeader(.threads, drafts.count + active.count)) }
+        if !shelves || threadsExpanded {
+            items.append(.drafts)
+            items += active.map(SidebarItem.active)
+            if bots.isEmpty && active.isEmpty { items.append(.empty) }
+            if store.offersNewThread(drafts: drafts, active: bots + active) {
+                items.append(.newThread)
+            }
         }
         let shown = sections.filter { !$0.threads.isEmpty || ($0.section == .working && !starting.isEmpty) }
         guard !shown.isEmpty else { return items }
@@ -187,6 +206,10 @@ struct SidebarScreen: View {
         case .sleeping: $sleepingExpanded
         default: $archivedExpanded
         }
+    }
+
+    private func expanded(_ shelf: TopShelf) -> Binding<Bool> {
+        shelf == .bots ? $botsExpanded : $threadsExpanded
     }
 
     /// What the search found, then the line that says the servers still search, or that line
@@ -261,7 +284,9 @@ struct SidebarScreen: View {
         case .gap:
             Color.clear
         case .header(let section, let count):
-            sectionHeader(section, count: count)
+            sectionHeader(section.title, count: count, expanded: expanded(section))
+        case .topHeader(let shelf, let count):
+            sectionHeader(shelf.title, count: count, expanded: expanded(shelf))
         case .slim(let thread):
             let row = SlimThreadRow(
                 thread: thread, project: projects[thread.projectID], selected: selection == .thread(thread.id),
@@ -321,9 +346,8 @@ struct SidebarScreen: View {
         return [.button(.check, "Rest", tint: .themeSuccess, leaves: true) { store.sleep(bot, fromSidebar: true) }]
     }
 
-    private func sectionHeader(_ section: ThreadSection, count: Int) -> some View {
-        let expanded = expanded(section)
-        return SectionLine(section: section, count: count, expanded: expanded.wrappedValue)
+    private func sectionHeader(_ title: String, count: Int, expanded: Binding<Bool>) -> some View {
+        SectionLine(title: title, count: count, expanded: expanded.wrappedValue)
             .padding(.horizontal, sidebarEdge - rowMargin.leading)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(rowMargin)
@@ -513,6 +537,8 @@ private enum SidebarItem: Identifiable {
     case newThread
     case gap
     case header(ThreadSection, Int)
+    /// The line of the Bots or the Threads shelf at the top.
+    case topHeader(TopShelf, Int)
     case slim(ThreadInfo)
     case bot(BotInfo)
     case slimBot(BotInfo)
@@ -530,6 +556,7 @@ private enum SidebarItem: Identifiable {
         case .newThread: "newThread"
         case .gap: "gap"
         case .header(let section, _): "header:\(section.rawValue)"
+        case .topHeader(let shelf, _): "header:\(shelf.rawValue)"
         // A slim row has an id of its own, or the list keeps the thread's active row for it.
         case .slim(let thread): "slim:\(thread.id)"
         case .bot(let bot): bot.chatID
@@ -541,8 +568,10 @@ private enum SidebarItem: Identifiable {
     }
 
     var isHeader: Bool {
-        guard case .header = self else { return false }
-        return true
+        switch self {
+        case .header, .topHeader: true
+        default: false
+        }
     }
 
     /// The thread of an active row or a shelf's, which can be moved among the others of its list.

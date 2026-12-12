@@ -1282,6 +1282,10 @@ class AppStore(private val context: Context) {
     /** Whether working threads have a shelf of their own, or stay among the active ones. */
     val workingShelf: Boolean get() = preferences.bool(AccountPreferences.WORKING_SHELF, true)
 
+    /** Whether the Bots and the Threads shelves at the top are open, as the sidebar keeps them. */
+    val botsShelfExpanded: Boolean get() = Preferences.optionalBool(BOTS_EXPANDED_KEY) ?: true
+    val threadsShelfExpanded: Boolean get() = Preferences.optionalBool(THREADS_EXPANDED_KEY) ?: true
+
     fun changeWorkingShelf(on: Boolean) {
         preferences.set(AccountPreferences.WORKING_SHELF, on)
         replaceThreads(everyThread)
@@ -3921,7 +3925,7 @@ class AppStore(private val context: Context) {
         if (threads.none { it.id == open }) return
         // A thread left opens a thread beside it, not a bot's or a group's chat.
         val fromChat = isChat(open)
-        val listed = (listedActive + listedWorking).filter { fromChat || !isChat(it.id) }
+        val listed = (listedBots + listedActive + listedWorking).filter { fromChat || !isChat(it.id) }
         val position = listed.indexOfFirst { it.id == open }.coerceAtLeast(0)
         val remaining = listed.filter { thread -> threads.none { it.id == thread.id } }
         val next = if (remaining.isEmpty()) null else remaining[minOf(position, remaining.size - 1)]
@@ -3976,12 +3980,16 @@ class AppStore(private val context: Context) {
     /** Whether the user can move the thread among the others of its list: the active or the working ones. */
     fun moves(thread: ThreadInfo): Boolean {
         val list = when (thread.section) {
-            ThreadSection.Active -> listedActive
+            ThreadSection.Active -> if (isChat(thread.id)) listedBots else listedActive
             ThreadSection.Working -> listedWorking
             ThreadSection.Snoozed, ThreadSection.Archived, ThreadSection.Sleeping -> return false
         }
         return list.size > 1 && !onRemovedServer(thread) && server(thread.serverID)?.movesThreads == true
     }
+
+    /** The list the thread moves among in the sidebar: the Bots shelf for an awake bot's or group chat's chat, else its section. */
+    fun movesAmong(thread: ThreadInfo): String =
+        if (thread.section == ThreadSection.Active && isChat(thread.id)) "bots" else thread.section.raw
 
     /** Puts the thread where `index` is among the sidebar's rows without it: `rows` is the thread of each that is in its list, or null for a row that isn't one. */
     fun move(thread: ThreadInfo, index: Int, rows: List<ThreadInfo?>) {
@@ -4319,6 +4327,8 @@ class AppStore(private val context: Context) {
 
     companion object {
         private const val PUSH_REGISTERED_KEY = "push.registered"
+        const val BOTS_EXPANDED_KEY = "sidebar.botsExpanded"
+        const val THREADS_EXPANDED_KEY = "sidebar.threadsExpanded"
         /** How long the offer to undo lasts, in milliseconds. */
         private const val UNDO_FOR = 10_000L
         private const val THREAD_MEDIA_WAIT = 300L

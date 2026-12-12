@@ -43,8 +43,24 @@ fun AppStore.group(id: String?): GroupInfo? = id?.let { groups[it] }
 private fun merged(threads: List<ThreadInfo>, chats: List<ThreadInfo>): List<ThreadInfo> =
     if (chats.isEmpty()) threads else (threads + chats).sortedWith(ThreadInfo.order)
 
-/** The active threads and the awake bots' and group chats' chats, as the sidebar lists them together. */
-val AppStore.listedActive: List<ThreadInfo> get() = merged(activeThreads, activeBots.map { it.chat } + activeGroups.map { it.chat })
+/** The awake bots' and group chats' chats, on the Bots shelf above the threads. */
+val AppStore.listedBots: List<ThreadInfo> get() = merged(emptyList(), activeBots.map { it.chat } + activeGroups.map { it.chat })
+
+/** The active threads, on the Threads shelf under the bots. */
+val AppStore.listedActive: List<ThreadInfo> get() = activeThreads
+
+/** Whether the bots and the threads at the top each sit under a line: only while both are there. */
+val AppStore.showsTopShelves: Boolean get() = showsTopShelves(listedBots, listedActive, listedDrafts)
+
+fun showsTopShelves(bots: List<ThreadInfo>, active: List<ThreadInfo>, drafts: List<ListedDraft>): Boolean =
+    bots.isNotEmpty() && (active.isNotEmpty() || drafts.isNotEmpty())
+
+/** The bots and the active threads in the sidebar's order, those of the shelves that are open. */
+val AppStore.listedTop: List<ThreadInfo>
+    get() {
+        if (!showsTopShelves) return listedBots + listedActive
+        return (if (botsShelfExpanded) listedBots else emptyList()) + (if (threadsShelfExpanded) listedActive else emptyList())
+    }
 
 /** The working threads and the working bots' and group chats' chats, as the working shelf lists them. */
 val AppStore.listedWorking: List<ThreadInfo> get() = merged(workingThreads, workingBots.map { it.chat } + workingGroups.map { it.chat })

@@ -16,6 +16,9 @@ use crate::models::{ModelInfoExt, Server, ThreadInfo, now};
 use crate::ui::GatewayMark;
 
 const DELETION_OFFER: &str = "deletionOffer";
+/// Whether the Bots and the Threads shelves at the top are open.
+pub const BOTS_EXPANDED: &str = "sidebar.botsExpanded";
+pub const THREADS_EXPANDED: &str = "sidebar.threadsExpanded";
 
 /// How long the offer to undo stays once the pointer isn't on it.
 pub(super) const UNDO_FOR: Duration = Duration::from_secs(10);
@@ -27,6 +30,23 @@ struct DeletionOffer {
     was_open: bool,
     /// Seconds.
     left: f64,
+}
+
+/// The list a thread moves among in the sidebar: the Bots shelf for an awake bot's or group chat's
+/// chat, else its section's.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SidebarList {
+    Bots,
+    Section(Section),
+}
+
+impl SidebarList {
+    pub fn of(thread: &ThreadInfo) -> Self {
+        if super::thread_lists::on_bots_shelf(thread) {
+            return SidebarList::Bots;
+        }
+        SidebarList::Section(thread.section)
+    }
 }
 
 #[derive(Default)]
@@ -215,7 +235,8 @@ impl Store {
     /// Whether the sidebar offers to start a thread: there is somewhere to start it, and nothing
     /// above the offer.
     pub fn offers_new_thread(&self, drafts: &[ListedDraft]) -> bool {
-        if self.is_searching_threads() || !drafts.is_empty() || !self.active_threads().is_empty() {
+        let listed = !self.bot_chats().is_empty() || !self.active_threads().is_empty();
+        if self.is_searching_threads() || !drafts.is_empty() || listed {
             return false;
         }
         !self.recent_projects().is_empty() || self.live_no_projects().next().is_some()
@@ -256,16 +277,31 @@ impl Store {
         GatewayMark::of(server.runs_through_gateway(account, agent), server.runs_pinned(account, agent))
     }
 
-    /// Whether the user can move the thread among the others of its list: the active or the
-    /// working ones, never a sleeping chat.
+    /// Whether the bots and the threads at the top each sit under a line: only while both are there.
+    pub fn shows_top_shelves(&self, drafts: &[ListedDraft]) -> bool {
+        !self.bot_chats().is_empty() && (!self.active_threads().is_empty() || !drafts.is_empty())
+    }
+
+    /// The bots and the active threads in the sidebar's order, those of the shelves that are open.
+    pub fn top_threads(&self) -> impl Iterator<Item = &ThreadInfo> {
+        let shelves = self.shows_top_shelves(&self.listed_drafts());
+        let open = |key| !shelves || self.prefs.get(key).unwrap_or(true);
+        let bots = if open(BOTS_EXPANDED) { self.bot_chats() } else { &[] };
+        let threads = if open(THREADS_EXPANDED) { self.active_threads() } else { &[] };
+        bots.iter().chain(threads)
+    }
+
+    /// Whether the user can move the thread among the others of its list: the awake bots, the
+    /// active or the working ones, never a sleeping chat.
     pub fn moves(&self, thread: &ThreadInfo) -> bool {
         if thread.asleep.is_some() {
             return false;
         }
-        let list = match thread.section {
-            Section::Active => self.active_threads(),
-            Section::Working => self.working_threads(),
-            Section::Snoozed | Section::Archived => return false,
+        let list = match SidebarList::of(thread) {
+            SidebarList::Bots => self.bot_chats(),
+            SidebarList::Section(Section::Active) => self.active_threads(),
+            SidebarList::Section(Section::Working) => self.working_threads(),
+            SidebarList::Section(Section::Snoozed | Section::Archived) => return false,
         };
         list.len() > 1
             && !self.on_removed_server(thread)

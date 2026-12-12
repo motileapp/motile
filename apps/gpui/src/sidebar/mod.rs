@@ -1,8 +1,8 @@
-//! The drafts, then every active thread on every server in one list, with the working, the
-//! snoozed and the archived ones in the same list under their lines, held at its bottom while
-//! everything fits; the servers on a shelf under it, and the way to the settings and the usage
-//! under them: the Mac app's `SidebarView.swift`. While it searches, it is one flat list of what
-//! was found.
+//! The awake bots and group chats at the top, then the drafts and every active thread on every
+//! server, each under its line while both are there, with the working, the snoozed and the
+//! archived ones in the same list under their lines, held at its bottom while everything fits; the
+//! servers on a shelf under it, and the way to the settings and the usage under them: the Mac app's
+//! `SidebarView.swift`. While it searches, it is one flat list of what was found.
 
 mod bots;
 mod card;
@@ -38,7 +38,7 @@ pub use self::stats::{mark_symbol, show_stats, stats_card};
 pub use self::update_by_hand::UpdateByHandSheet;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};
 use crate::models::{Server, ThreadInfo};
-use crate::store::{ComposerScope, ListedDraft, SearchResult, Store, UndoNotice, snooze_presets};
+use crate::store::{ComposerScope, ListedDraft, SearchResult, SidebarList, Store, UndoNotice, snooze_presets};
 use crate::theme::{self, ControlSize, Layer, colors};
 use crate::thread::prompts::ThreadPrompts;
 use crate::ui::menu::Menu;
@@ -240,9 +240,12 @@ fn stop_press(control: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
-/// The parts of the list under the active threads, and the shelf of the servers under the list.
+/// The awake bots and the active threads at the top, the parts of the list under them, and the
+/// shelf of the servers under the list.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Shelf {
+    Bots,
+    Threads,
     Working,
     Sleeping,
     Snoozed,
@@ -250,13 +253,14 @@ enum Shelf {
     Servers,
 }
 
-/// A row of the list: the drafts as one, an active thread, what the search found, the line that
-/// says there is nothing, the offer to start a thread, the room that holds the working, the
-/// snoozed and the archived threads at the bottom, a line over them, one of them, a draft being
-/// sent on the working one's, and the line under an open one that has another below it. Threads,
+/// A row of the list: an awake bot or group chat on the shelf at the top, the drafts as one, an
+/// active thread, what the search found, the line that says there is nothing, the offer to start a
+/// thread, the room that holds the working, the snoozed and the archived threads at the bottom, a
+/// line over them, one of them, and a draft being sent on the working one's. Threads,
 /// drafts being sent and results are by their place in the store's lists and in the search's.
 #[derive(Clone, Copy)]
 enum Item {
+    Bot(usize),
     Drafts,
     Active(usize),
     Result(usize),
@@ -283,8 +287,8 @@ struct Plan {
     layout: Layout,
     /// The gap's row, while the list has sections under the active threads.
     gap: Option<usize>,
-    movable: Vec<Option<Section>>,
-    row_threads: Vec<Option<(Section, String)>>,
+    movable: Vec<Option<SidebarList>>,
+    row_threads: Vec<Option<(SidebarList, String)>>,
     /// Where each thread the jump keys go through is among them, while their keys show.
     jumps: HashMap<String, usize>,
     /// Some thread works, so the times in the rows go on every second.
@@ -463,7 +467,7 @@ impl Sidebar {
             self.revealed_seen = revealed.clone();
             let shelf = revealed.as_ref().and_then(|id| match store.read(cx).threads.get(id) {
                 Some(thread) => Shelf::of_thread(thread),
-                None => store.read(cx).shelf_of(id).and_then(Shelf::of),
+                None => Some(store.read(cx).shelf_of(id).and_then(Shelf::of).unwrap_or(Shelf::Threads)),
             });
             if let Some(shelf) = shelf {
                 store.update(cx, |store, _| shelf.open(&mut store.prefs, true));
@@ -594,6 +598,7 @@ impl Sidebar {
 
     fn item_height(item: Item, drafts: usize) -> f32 {
         match item {
+            Item::Bot(_) => CHAT_ROW_HEIGHT + ROW_GAP,
             Item::Drafts => drafts as f32 * (THREAD_ROW_HEIGHT + ROW_GAP) + LIST_DIVIDER,
             Item::Active(_) => THREAD_ROW_HEIGHT + ROW_GAP,
             Item::Result(_) => RESULT_ROW_HEIGHT + ROW_GAP,
@@ -631,6 +636,7 @@ impl Sidebar {
         let results = if searching { store.search_results() } else { Vec::new() };
         let drafts = if searching { Vec::new() } else { store.listed_drafts() };
         let starting = if searching { Vec::new() } else { store.starting_drafts() };
+        let bots = if searching { &[] } else { store.bot_chats() };
         let active = store.active_threads();
         let mut items: Vec<Item> = Vec::new();
         if searching {
@@ -639,15 +645,27 @@ impl Sidebar {
                 items.push(Item::Empty);
             }
         } else {
-            if !drafts.is_empty() {
-                items.push(Item::Drafts);
+            let shelves = store.shows_top_shelves(&drafts);
+            if shelves {
+                items.push(Item::Section(Shelf::Bots));
             }
-            items.extend((0..active.len()).map(Item::Active));
-            if active.is_empty() {
-                items.push(Item::Empty);
+            if !shelves || Shelf::Bots.expanded(&store.prefs) {
+                items.extend((0..bots.len()).map(Item::Bot));
             }
-            if store.offers_new_thread(&drafts) {
-                items.push(Item::NewThread);
+            if shelves {
+                items.push(Item::Section(Shelf::Threads));
+            }
+            if !shelves || Shelf::Threads.expanded(&store.prefs) {
+                if !drafts.is_empty() {
+                    items.push(Item::Drafts);
+                }
+                items.extend((0..active.len()).map(Item::Active));
+                if bots.is_empty() && active.is_empty() {
+                    items.push(Item::Empty);
+                }
+                if store.offers_new_thread(&drafts) {
+                    items.push(Item::NewThread);
+                }
             }
         }
         let mut sections = Vec::new();
@@ -675,30 +693,27 @@ impl Sidebar {
             items.len() - 1
         });
         items.extend(sections);
-        let heights = items
-            .iter()
-            .map(|item| match *item {
-                Item::Active(index) if active.get(index).is_some_and(ThreadInfo::is_chat) => CHAT_ROW_HEIGHT + ROW_GAP,
-                _ => Self::item_height(*item, drafts.len()),
-            })
-            .collect();
+        let heights = items.iter().map(|item| Self::item_height(*item, drafts.len())).collect();
         let row_thread = |item: &Item| match *item {
+            Item::Bot(index) => bots.get(index),
             Item::Active(index) => active.get(index),
             Item::Shelved(shelf, index) => shelf.threads(store).get(index),
             _ => None,
         };
         let movable = items
             .iter()
-            .map(|item| row_thread(item).filter(|thread| store.moves(thread)).map(|thread| thread.section))
+            .map(|item| row_thread(item).filter(|thread| store.moves(thread)).map(SidebarList::of))
             .collect();
-        let row_threads =
-            items.iter().map(|item| row_thread(item).map(|thread| (thread.section, thread.id.clone()))).collect();
+        let row_threads = items
+            .iter()
+            .map(|item| row_thread(item).map(|thread| (SidebarList::of(thread), thread.id.clone())))
+            .collect();
         let mut jumps = HashMap::new();
         if store.shows_jump_hints {
             let threads: Vec<&ThreadInfo> = if searching {
                 results.iter().filter_map(SearchResult::thread).collect()
             } else {
-                active.iter().collect()
+                store.top_threads().collect()
             };
             for (at, thread) in threads.into_iter().enumerate() {
                 jumps.entry(thread.id.clone()).or_insert(at);
@@ -726,6 +741,7 @@ impl Sidebar {
         let store = self.store.read(cx);
         let revealed = store.sidebar.revealed_thread_id.as_deref()?;
         plan.items.iter().find_map(|item| match *item {
+            Item::Bot(at) => store.bot_chats().get(at).filter(|thread| thread.id == revealed).map(|_| Shelf::Bots),
             Item::Shelved(shelf, at) => {
                 shelf.threads(store).get(at).filter(|thread| thread.id == revealed).map(|_| shelf)
             }
@@ -736,6 +752,9 @@ impl Sidebar {
 
     fn item_id(&self, item: Item, plan: &Plan, cx: &App) -> String {
         match item {
+            Item::Bot(index) => {
+                self.store.read(cx).bot_chats().get(index).map(|thread| thread.id.clone()).unwrap_or_default()
+            }
             Item::Drafts => "drafts".into(),
             Item::Active(index) => {
                 self.store.read(cx).active_threads().get(index).map(|thread| thread.id.clone()).unwrap_or_default()
@@ -799,6 +818,11 @@ impl Sidebar {
         for index in self.list.visible(layout, window) {
             let Some(shift) = self.reorder.shift(index) else { continue };
             let element = match plan.items[index] {
+                Item::Bot(at) => {
+                    let Some(thread) = self.store.read(cx).bot_chats().get(at).cloned() else { continue };
+                    let jump = jump_hint(&thread.id, self.store.read(cx));
+                    self.thread_row(&thread, index, plan.movable[index].is_some(), jump, cx)
+                }
                 Item::Drafts => self.draft_rows(&plan.drafts, cx),
                 Item::Active(at) => {
                     let Some(thread) = self.store.read(cx).active_threads().get(at).cloned() else { continue };

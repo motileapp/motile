@@ -63,7 +63,7 @@ impl Store {
     /// lists them, or what its search found.
     pub fn jump_threads(&self) -> Vec<ThreadInfo> {
         if !self.is_searching_threads() {
-            return self.active_threads().to_vec();
+            return self.top_threads().cloned().collect();
         }
         self.search_results().into_iter().filter_map(|result| result.thread().cloned()).collect()
     }
@@ -71,7 +71,7 @@ impl Store {
     /// Whether there is any thread for the jump keys, without listing them.
     pub fn has_jump_threads(&self) -> bool {
         if !self.is_searching_threads() {
-            return !self.active_threads().is_empty();
+            return self.top_threads().next().is_some();
         }
         let search = self.sidebar.search.trim();
         let found = &self.sidebar.message_search.matches;

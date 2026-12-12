@@ -64,7 +64,7 @@ pub use self::projects::RepoListing;
 pub use self::pull_requests::PullRequests;
 pub use self::settings::{SettingsState, ThreadSignIn};
 pub use self::shortcuts::Shortcuts;
-pub use self::sidebar::{SearchResult, SidebarState};
+pub use self::sidebar::{BOTS_EXPANDED, SearchResult, SidebarList, SidebarState, THREADS_EXPANDED};
 pub use self::threads::snooze_presets;
 pub use crate::bridge::CoreError;
 use crate::bridge::{Bridge, Incoming, Read};
@@ -1121,6 +1121,12 @@ impl Store {
 
     // Lookups
 
+    /// The awake bots' and group chats' chats, on the Bots shelf above the threads.
+    pub fn bot_chats(&self) -> &[ThreadInfo] {
+        &self.lists.bots
+    }
+
+    /// The active threads, on the Threads shelf under the bots.
     pub fn active_threads(&self) -> &[ThreadInfo] {
         &self.lists.active
     }
@@ -1139,7 +1145,7 @@ impl Store {
 
     /// The threads the sidebar lists that are neither snoozed nor archived, in its order.
     pub fn listed_threads(&self) -> impl Iterator<Item = &ThreadInfo> {
-        self.lists.active.iter().chain(&self.lists.working)
+        self.lists.bots.iter().chain(&self.lists.active).chain(&self.lists.working)
     }
 
     pub fn all_threads(&self) -> impl Iterator<Item = &ThreadInfo> {
