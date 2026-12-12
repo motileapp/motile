@@ -547,7 +547,7 @@ Every push to `main` that touches the iOS app uploads it to TestFlight
 (`apps/ios/scripts/testflight.sh`). Its signing certificate and profile, in the `IOS_*` secrets,
 expire on 2027-10-04.
 
-Unbind builds the `Marketing`, `Web`, `Auth` and `Gateway` services from `main` and deploys them on every
+Unbind builds the `Marketing`, `Web` and `Auth` services from `main` and deploys them on every
 push that touches their files.
 
 ## Commit Messages
