@@ -409,6 +409,24 @@ pub struct SignInView {
     pub error: Option<String>,
 }
 
+/// How often to ask a gateway that is behind the newest release for its version again, while no
+/// view shows it.
+pub const RECHECK: Duration = Duration::from_secs(10 * 60);
+
+/// Whether the version kept of the gateway is older than the newest release, which the sidebar
+/// offers as an update.
+pub fn behind(kept: Option<&str>, latest: Option<&str>) -> bool {
+    kept.zip(latest).is_some_and(|(kept, latest)| crate::releases::is_older(kept, latest))
+}
+
+/// Whether to connect to the gateway while no view shows it, to see if it is still behind: the
+/// version kept of it is from whenever it was last seen, so it is asked again once a newer release
+/// is found, and then every `RECHECK` while it stays behind. `checked` is the release it was last
+/// asked against and how long ago.
+pub fn unchecked(kept: Option<&str>, latest: Option<&str>, checked: Option<(&str, Duration)>) -> bool {
+    behind(kept, latest) && checked.is_none_or(|(release, ago)| Some(release) != latest || ago >= RECHECK)
+}
+
 /// What the Gateway page shows, from what is known of the gateway. `status` is None while no client
 /// view watches it.
 pub struct Shown<'a> {
@@ -1010,6 +1028,20 @@ mod tests {
             }
         });
         (endpoint, address)
+    }
+
+    #[test]
+    fn a_gateway_kept_as_behind_is_asked_again_once_per_release_and_every_while() {
+        let latest = Some("0.1.1298");
+        assert!(unchecked(Some("0.1.267"), latest, None), "never asked since it was last seen");
+        assert!(!unchecked(Some("0.1.1298"), latest, None), "it has the release");
+        assert!(!unchecked(Some("0.1.1299"), latest, None), "it is past it");
+        assert!(!unchecked(None, latest, None), "nothing is kept of it, so no update shows");
+        assert!(!unchecked(Some("0.1.267"), None, None), "no release is known");
+        let just = Some(("0.1.1298", Duration::from_secs(5)));
+        assert!(!unchecked(Some("0.1.267"), latest, just), "it was just asked and is still behind");
+        assert!(unchecked(Some("0.1.267"), Some("0.1.1299"), just), "a newer release came since");
+        assert!(unchecked(Some("0.1.267"), latest, Some(("0.1.1298", RECHECK))), "it was asked a while ago");
     }
 
     #[tokio::test]
