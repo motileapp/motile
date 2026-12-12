@@ -343,6 +343,9 @@ impl Server {
             },
             Request::History { thread_id, page } => hub.history(&thread_id, &page).await,
             Request::ToolCall { thread_id, item_id } => hub.tool_call(&thread_id, &item_id).await,
+            Request::ThreadMedia { thread_id, at, before, after } => {
+                hub.thread_media(&thread_id, at, before, after).await
+            }
             Request::Send { thread_id, new_thread, text, attachments, now, context, message_id, side_chats } => {
                 let message = NewMessage {
                     attachments,

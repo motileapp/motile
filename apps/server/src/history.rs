@@ -181,11 +181,38 @@ fn ends_turn(item: &Item) -> bool {
     item.parent.is_none() && matches!(item.kind, ItemKind::TurnEnd { .. })
 }
 
+/// The items that show the images and videos from `before` places before the one at `found` to
+/// `after` places after it, by their places in `counts`, and the place of the first one's first.
+/// `starts` is where each item's first is.
+pub fn media_window(
+    starts: &[u32],
+    counts: &[(String, u32, u32)],
+    found: u32,
+    before: u32,
+    after: u32,
+) -> (u32, Vec<usize>) {
+    let (from, to) = (found.saturating_sub(before), found.saturating_add(after));
+    let within: Vec<usize> =
+        (0..counts.len()).filter(|&at| starts[at] <= to && starts[at] + counts[at].1 > from).collect();
+    (within.first().map_or(0, |&at| starts[at]), within)
+}
+
 #[cfg(test)]
 mod tests {
     use motile_protocol::wire::{Actor, ToolStatus};
 
     use super::*;
+
+    #[test]
+    fn the_media_window_has_every_item_that_shows_one_of_its_places() {
+        let counts: Vec<(String, u32, u32)> =
+            [3, 1, 4, 2].iter().enumerate().map(|(at, count)| (format!("i{at}"), *count, 0)).collect();
+        let starts = [0, 3, 4, 8];
+
+        assert_eq!(media_window(&starts, &counts, 4, 1, 1), (3, vec![1, 2]));
+        assert_eq!(media_window(&starts, &counts, 0, 20, 20), (0, vec![0, 1, 2, 3]));
+        assert_eq!(media_window(&starts, &counts, 9, 0, 0), (8, vec![3]));
+    }
 
     fn call(name: &str, input: Value, output: &str) -> ToolCall {
         ToolCall {

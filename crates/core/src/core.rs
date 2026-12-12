@@ -25,9 +25,9 @@ use motile_protocol::terminal::TerminalInput;
 use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bot, Bucket, ComputerUse, ComputerUseState,
-    ContinueSettings, FileKind, GroupChat, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Preference,
-    Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadMatch, ToolStatus,
-    Worktree, WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, group_of_project,
+    ContinueSettings, FileKind, GroupChat, Item, ItemKind, MachineStats, Media, MediaAt, Message, NewThread, PageAt,
+    Preference, Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadMatch,
+    ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, group_of_project,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -59,6 +59,7 @@ use crate::linear;
 use crate::link::{Link, LinkEvent, State, Status};
 use crate::mcp_servers;
 use crate::media::{self, MediaCache};
+use crate::media_list::{self, Answer, MediaList};
 use crate::model_mentions::KnownModel;
 use crate::outbox::{Outbox, Outgoing};
 use crate::preferences;
@@ -298,6 +299,12 @@ enum Input {
         at: PageAt,
         result: Result<(Vec<Item>, u64, u64), String>,
     },
+    /// How many images and videos a thread shows and those around `at`, or why not.
+    ThreadMediaFetched {
+        thread_id: String,
+        at: MediaAt,
+        result: Result<Answer, String>,
+    },
     /// A tool call's item in full.
     ToolCallFetched {
         thread_id: String,
@@ -494,11 +501,8 @@ struct OpenThread {
     left: Option<Instant>,
     /// What the client finds in it, while it does.
     find: Option<Find>,
-    /// Its images and videos, the newest first, once asked for and until a row that shows one
-    /// changes.
-    gallery: Option<Vec<Shown>>,
-    /// Whether the client shows them, and so is sent them whenever a new one shows.
-    gallery_watched: bool,
+    /// Its images and videos, as far as the viewer and the Media tab have asked for them.
+    media: Option<MediaList>,
     /// When its agents were last sent, and whether a change waits to be.
     agents_sent: Option<Instant>,
     agents_due: bool,
@@ -1384,6 +1388,7 @@ impl Core {
                 }
             }
             Input::PageFetched { thread_id, at, result } => self.page_fetched(&thread_id, at, result),
+            Input::ThreadMediaFetched { thread_id, at, result } => self.media_fetched(&thread_id, at, result),
             Input::ToolCallFetched { thread_id, item_id, result } => {
                 self.tool_call_fetched(&thread_id, &item_id, result)
             }
@@ -4148,6 +4153,7 @@ impl Core {
                     self.emit_rows(thread_id, true, Splice { start: 0, remove: 0, rows: Vec::new() });
                     self.emit_agent_rows(thread_id, true, Splice { start: 0, remove: 0, rows: Vec::new() });
                     self.emit(Event::Agents { thread_id: thread_id.to_string(), agents: Vec::new() });
+                    self.media_changed(thread_id, &[], true);
                 }
                 if let Some(queued) = queued {
                     self.emit_rows(thread_id, false, queued);
@@ -4229,6 +4235,7 @@ impl Core {
                 if agents_changed {
                     self.agents_changed(thread_id);
                 }
+                self.media_changed(thread_id, &items, false);
             }
             Message::Synced { rev } => {
                 open.live = true;
@@ -4323,7 +4330,6 @@ impl Core {
             }
             true
         });
-        let gallery_grew = self.gallery_changed(thread_id, reset, &splice.rows);
         let place = self.opening_place(thread_id).filter(|_| reset);
         self.emit(Event::Rows {
             thread_id: thread_id.to_string(),
@@ -4337,23 +4343,6 @@ impl Core {
         if finds {
             self.emit_found(thread_id);
         }
-        if gallery_grew {
-            self.emit_gallery(thread_id, false);
-        }
-    }
-
-    /// Forgets the thread's images and videos when the rows may have changed them, and says
-    /// whether a watching client should be sent them again because a new one shows.
-    fn gallery_changed(&mut self, thread_id: &str, reset: bool, rows: &[Row]) -> bool {
-        let Some(open) = self.open.get_mut(thread_id) else { return false };
-        let Some(shown) = open.gallery.as_ref() else { return false };
-        if open.gallery_watched {
-            return rows.iter().any(|row| gallery::shows_media(row) && !shown.iter().any(|shown| shown.row == row.id));
-        }
-        if reset || rows.iter().any(gallery::shows_media) {
-            open.gallery = None;
-        }
-        false
     }
 
     /// Reads the text files the replies on screen name, so that their chips open them at once.
@@ -4403,24 +4392,127 @@ impl Core {
         }
     }
 
-    /// Sends the thread's images and videos, unless they are what was sent before.
-    fn emit_gallery(&mut self, thread_id: &str, always: bool) {
-        let Some(open) = self.open.get_mut(thread_id) else { return };
-        let before = if always { None } else { open.gallery.take() };
-        let Some(media) = self.gallery(thread_id) else { return };
-        if before.is_some_and(|before| before == media) {
-            return;
-        }
-        self.emit(Event::Gallery { thread_id: thread_id.to_string(), media });
+    /// Answers with the place of the image or video at `at` and how many the thread shows, once
+    /// they are known.
+    fn media_around(&mut self, id: u64, thread_id: &str, at: MediaAt) {
+        let Some(open) = self.open.get_mut(thread_id) else {
+            return self.reply(id, Err("That thread isn't open.".into()));
+        };
+        let list = open.media.get_or_insert_with(MediaList::default);
+        let Some(place) = list.place(&at) else {
+            list.waiting.push((id, at.clone()));
+            return self.fetch_media(thread_id, at);
+        };
+        let reply = json!({ "total": list.total, "videos": list.videos, "index": place });
+        self.reply(id, Ok(reply));
+        self.want_media(thread_id, place);
     }
 
-    /// The thread's images and videos, the newest first: those in the cache and those only in the
-    /// transcript yet. They are kept until a row that shows one changes.
-    fn gallery(&mut self, thread_id: &str) -> Option<Vec<Shown>> {
-        let open = self.open.get(thread_id)?;
-        if let Some(shown) = &open.gallery {
-            return Some(shown.clone());
+    /// Fetches the images and videos around the place the client shows, unless they are known.
+    fn want_media(&mut self, thread_id: &str, place: usize) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let list = open.media.get_or_insert_with(MediaList::default);
+        list.at = Some(place);
+        if list.wants_around(place) {
+            self.fetch_media(thread_id, MediaAt::Index { index: place as u32 });
         }
+    }
+
+    /// Asks the server for how many images and videos the thread shows and those around `at`, one
+    /// fetch at a time.
+    fn fetch_media(&mut self, thread_id: &str, at: MediaAt) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let list = open.media.get_or_insert_with(MediaList::default);
+        if list.fetching {
+            list.next = Some(at);
+            return;
+        }
+        list.fetching = true;
+        let server_id = open.server_id.clone();
+        let link = match self.link(&server_id) {
+            Ok(link) => link,
+            Err(error) => return self.media_fetched(thread_id, at, Err(error)),
+        };
+        let (inputs, thread_id) = (self.inputs.clone(), thread_id.to_string());
+        tokio::spawn(async move {
+            let request = Request::ThreadMedia {
+                thread_id: thread_id.clone(),
+                at: at.clone(),
+                before: media_list::AROUND,
+                after: media_list::AROUND,
+            };
+            let result = match link.request(&request).await {
+                Ok(Message::ThreadMedia { total, videos, rev, first, items, found }) => Ok(Answer {
+                    total: total as usize,
+                    videos: videos as usize,
+                    rev,
+                    first: first as usize,
+                    items,
+                    found: found.map(|found| found as usize),
+                }),
+                Ok(other) => Err(format!("Your server gave an unexpected answer: {other:?}")),
+                Err(error) => Err(error_text(error)),
+            };
+            let _ = inputs.send(Input::ThreadMediaFetched { thread_id, at, result });
+        });
+    }
+
+    /// Keeps the images and videos the server sent and answers those waiting for them. A server
+    /// that can't count them, or none at all, leaves them to what this device has of the thread.
+    fn media_fetched(&mut self, thread_id: &str, at: MediaAt, result: Result<Answer, String>) {
+        let Some(open) = self.open.get(thread_id) else { return };
+        let cwd = open.transcript.cwd().to_string();
+        let (rev, local) = match &result {
+            Ok(_) => (open.rev, None),
+            Err(error) => {
+                tracing::debug!(thread_id, "couldn't fetch the thread's media: {error}");
+                (open.rev, Some(self.local_media(thread_id)))
+            }
+        };
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let list = open.media.get_or_insert_with(MediaList::default);
+        list.fetching = false;
+        let ((reset, start, media), found) = match (result, local) {
+            (Ok(answer), _) => {
+                let found = answer.found;
+                (list.take(answer, &cwd), found)
+            }
+            (Err(_), local) => {
+                let taken = list.take_all(local.unwrap_or_default(), rev);
+                (taken, list.place(&at))
+            }
+        };
+        let (total, videos) = (list.total, list.videos);
+        if list.at.is_none() {
+            list.at = found;
+        }
+        let mut answered = Vec::new();
+        for (id, asked) in std::mem::take(&mut list.waiting) {
+            let place = if asked == at { found } else { list.place(&asked) };
+            if place.is_none() && asked != at {
+                list.next.get_or_insert(asked.clone());
+                list.waiting.push((id, asked));
+                continue;
+            }
+            answered.push((id, json!({ "total": total, "videos": videos, "index": place })));
+        }
+        let next = list.next.take().or_else(|| {
+            let place = list.at?;
+            (list.wants_around(place) && at != MediaAt::Index { index: place as u32 })
+                .then_some(MediaAt::Index { index: place as u32 })
+        });
+        self.emit(Event::ThreadMedia { thread_id: thread_id.to_string(), total, videos, reset, start, media });
+        for (id, reply) in answered {
+            self.reply(id, Ok(reply));
+        }
+        if let Some(next) = next {
+            self.fetch_media(thread_id, next);
+        }
+    }
+
+    /// The thread's images and videos as far as this device has its items, the oldest first.
+    fn local_media(&self, thread_id: &str) -> Vec<Shown> {
+        let Some(open) = self.open.get(thread_id) else { return Vec::new() };
         let mut items = self.cache.items_with_media(thread_id);
         for item in open.transcript.items().iter().filter(|item| !item.media.is_empty()) {
             match items.iter().position(|cached| cached.id == item.id) {
@@ -4429,9 +4521,18 @@ impl Core {
             }
         }
         items.sort_by_key(|item| item.seq);
-        let media = gallery::gallery(&items, open.transcript.cwd());
-        self.open.get_mut(thread_id)?.gallery = Some(media.clone());
-        Some(media)
+        gallery::gallery(&items, open.transcript.cwd())
+    }
+
+    /// Counts the thread's images and videos again and fetches those around the one shown, when
+    /// the items changed them.
+    fn media_changed(&mut self, thread_id: &str, items: &[Item], reset: bool) {
+        let Some(list) = self.open.get(thread_id).and_then(|open| open.media.as_ref()) else { return };
+        if !reset && !items.iter().any(|item| list.outdated_by(item)) {
+            return;
+        }
+        let index = list.at.unwrap_or(usize::MAX).min(u32::MAX as usize) as u32;
+        self.fetch_media(thread_id, MediaAt::Index { index });
     }
 
     fn hide_changes(&mut self, hidden: bool) {
@@ -6935,19 +7036,10 @@ impl Core {
                 self.keep_place(thread_id, agent_id, at);
                 self.reply(id, Ok(json!({})));
             }
-            Command::WatchGallery { thread_id, watch } => {
-                if let Some(open) = self.open.get_mut(&thread_id) {
-                    open.gallery_watched = watch;
-                }
-                if watch {
-                    self.emit_gallery(&thread_id, true);
-                }
+            Command::MediaAround { thread_id, at } => self.media_around(id, &thread_id, at),
+            Command::WantMedia { thread_id, index } => {
+                self.want_media(&thread_id, index);
                 self.reply(id, Ok(json!({})));
-            }
-            Command::ThreadMedia { thread_id } => {
-                let mut media = self.gallery(&thread_id).unwrap_or_default();
-                media.reverse();
-                self.reply(id, Ok(json!({ "media": media })));
             }
             Command::RevealRow { thread_id, item_id, row_id } => {
                 self.reveal_item(&thread_id, &item_id, Some(row_id));
@@ -7496,8 +7588,7 @@ impl Core {
             ui_timers: UiTimers::default(),
             left: None,
             find: None,
-            gallery: None,
-            gallery_watched: false,
+            media: None,
             agents_sent: None,
             agents_due: false,
         };
@@ -7920,7 +8011,7 @@ fn transcript_of(event: &Event) -> Option<&str> {
         | Event::Reveal { thread_id, .. }
         | Event::Live { thread_id, .. }
         | Event::Agents { thread_id, .. }
-        | Event::Gallery { thread_id, .. }
+        | Event::ThreadMedia { thread_id, .. }
         | Event::AgentRows { thread_id, .. }
         | Event::Spans { thread_id, .. }
         | Event::UiPatch { thread_id, .. }

@@ -1440,6 +1440,15 @@ pub enum Request {
         thread_id: String,
         item_id: String,
     },
+    /// How many images and videos the thread's own items show, not counting plain files, and the
+    /// items that show those up to `before` and `after` places on either side of `at`.
+    /// `ThreadMedia` answers.
+    ThreadMedia {
+        thread_id: String,
+        at: MediaAt,
+        before: u32,
+        after: u32,
+    },
     /// Starts a turn, in `thread_id` or in a thread created from `new_thread`. While a turn is
     /// running the message is queued until the turn ends, when it starts the next one. An agent
     /// that is only monitoring gets it right away. With `now`, the turn that runs takes it at once
@@ -2350,6 +2359,16 @@ pub enum PageAt {
     },
     /// The turn the item is in, and those after it.
     Around { item_id: String },
+}
+
+/// Which of a thread's images and videos `ThreadMedia` asks around.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(tag = "at", rename_all = "snake_case")]
+pub enum MediaAt {
+    /// The one at this place, the oldest first; past the last, the last.
+    Index { index: u32 },
+    /// That media of that item.
+    Shown { item: String, media: String },
 }
 
 /// Where a log goes: which log it is, and its last change.
@@ -4727,6 +4746,19 @@ pub enum Message {
     },
     Item {
         item: Item,
+    },
+    /// How many images and videos a thread's own items show and how many of them are videos, at
+    /// revision `rev`, and the items that show those around the one asked for. The first item's
+    /// first is at the place `first`, the oldest first. `found` is the place of the one asked
+    /// for, when the thread shows it.
+    ThreadMedia {
+        total: u32,
+        videos: u32,
+        rev: u64,
+        first: u32,
+        items: Vec<Item>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        found: Option<u32>,
     },
     UiToolResult {
         result: Value,

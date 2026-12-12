@@ -24,46 +24,42 @@ pub struct Shown {
     pub at: f64,
 }
 
-/// The thread's images and videos, the newest first.
+/// The items' images and videos, the oldest first.
 pub fn gallery(items: &[Item], cwd: &str) -> Vec<Shown> {
-    let mut shown: Vec<Shown> = items
-        .iter()
-        .filter(|item| item.parent.is_none() && item.media.iter().any(|media| !media.file))
-        .flat_map(|item| rendered(item, cwd).into_iter().flat_map(move |row| of_row(item, &row)))
-        .collect();
-    shown.reverse();
-    shown
+    items.iter().flat_map(|item| of_item(item, cwd)).collect()
 }
 
-/// Whether the row shows an image or a video the gallery has.
-pub fn shows_media(row: &Row) -> bool {
+/// The item's images and videos that aren't plain files, in its own order, as many as the server
+/// counts it to have, each with the row that shows it. An agent's items have none.
+pub fn of_item(item: &Item, cwd: &str) -> Vec<Shown> {
+    if !has_media(item) {
+        return Vec::new();
+    }
+    let rows = rendered(item, cwd);
+    let row_of = |media: &Media| {
+        let row = rows.iter().find(|row| shows(row, &media.id)).or(rows.first());
+        row.map_or_else(|| item.id.clone(), |row| row.id.clone())
+    };
+    item.media.iter().filter(|media| !media.file).map(|media| shown(item, row_of(media), media)).collect()
+}
+
+/// Whether the item shows an image or a video the gallery has.
+pub fn has_media(item: &Item) -> bool {
+    item.parent.is_none() && item.media.iter().any(|media| !media.file)
+}
+
+fn shows(row: &Row, id: &str) -> bool {
     match &row.kind {
-        RowKind::Media { .. } => true,
-        RowKind::User { attachments, .. } => {
-            attachments.iter().any(|attached| attached.media.is_some() && !attached.file)
-        }
+        RowKind::Media { media, .. } => media == id,
+        RowKind::User { attachments, .. } => attachments.iter().any(|attached| attached.media.as_deref() == Some(id)),
         _ => false,
     }
 }
 
-fn of_row(item: &Item, row: &Row) -> Vec<Shown> {
-    let ids: Vec<&str> = match &row.kind {
-        RowKind::Media { media, .. } => vec![media],
-        RowKind::User { attachments, .. } => attachments
-            .iter()
-            .filter(|attached| !attached.file)
-            .filter_map(|attached| attached.media.as_deref())
-            .collect(),
-        _ => Vec::new(),
-    };
-    let found = |id: &str| item.media.iter().find(|media| media.id == id && !media.file);
-    ids.into_iter().filter_map(found).map(|media| shown(item, row, media)).collect()
-}
-
-fn shown(item: &Item, row: &Row, media: &Media) -> Shown {
+fn shown(item: &Item, row: String, media: &Media) -> Shown {
     Shown {
         media: media.id.clone(),
-        row: row.id.clone(),
+        row,
         item: item.id.clone(),
         name: file_name(&media.src).to_string(),
         video: media.video,
@@ -97,7 +93,7 @@ mod tests {
     }
 
     #[test]
-    fn has_what_was_attached_and_shown_newest_first_but_not_files() {
+    fn has_what_was_attached_and_shown_oldest_first_but_not_files() {
         let items = [
             item(
                 "u",
@@ -120,9 +116,9 @@ mod tests {
 
         let shown = gallery(&items, "/tmp");
 
-        assert_eq!(ids(&shown), [("c.mp4", "r/3"), ("s.png", "r/1"), ("a.png", "u/0")]);
-        assert!(shown[0].video);
-        assert_eq!((shown[2].name.as_str(), shown[2].at), ("a.png", 1.0));
+        assert_eq!(ids(&shown), [("a.png", "u/0"), ("s.png", "r/1"), ("c.mp4", "r/3")]);
+        assert!(shown[2].video);
+        assert_eq!((shown[0].name.as_str(), shown[0].at), ("a.png", 1.0));
     }
 
     #[test]
