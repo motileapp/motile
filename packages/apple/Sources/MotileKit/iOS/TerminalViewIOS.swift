@@ -20,7 +20,8 @@ struct TerminalViewRepresentable: UIViewRepresentable {
     }
 }
 
-/// A view whose taps leave the keyboard up, which the panel's tap that puts it away spares.
+/// A view whose taps leave the keyboard up, which the taps that put it away, the panel's and the
+/// sheets', spare.
 protocol KeepsKeyboard: UIView {}
 
 /// A terminal's history and screen. A scroll view as tall as the lines moves a canvas as large as

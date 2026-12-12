@@ -87,6 +87,7 @@ import app.motile.ui.Answer
 import app.motile.ui.Asking
 import app.motile.ui.ButtonVariant
 import app.motile.ui.Confirmation
+import app.motile.ui.SheetKeyboardTap
 import app.motile.ui.Text
 import app.motile.usage.UsageSheet
 import app.motile.core.BotInfo
@@ -339,25 +340,27 @@ private fun Sheets(store: AppStore) {
     ) {
         CompositionLocalProvider(LocalSurface provides Surface.Background, LocalCloseSheet provides { store.closeSheet() }) {
             EngagedWindow {
-                when (sheet) {
-                    is RootSheet.Commit -> CommitSheet(sheet.project)
-                    RootSheet.AddServer -> ConnectServerView(isFirst = false)
-                    is RootSheet.Panel -> CommandPanel(sheet.page)
-                    RootSheet.Settings -> SettingsSheet()
-                    RootSheet.Usage -> UsageSheet()
-                    RootSheet.ThreadSettings -> CompositionLocalProvider(LocalComposerScope provides store.threadSettingsScope) { ThreadSettingsSheet() }
-                    is RootSheet.Snooze -> CustomSnoozeSheet(sheet.snooze)
-                    is RootSheet.SignIn -> SignInAgainSheet(sheet.request)
-                    is RootSheet.Update -> UpdateByHandSheet(sheet.request)
-                    is RootSheet.ServerStats -> ServerStatsSheet(sheet.server)
-                    is RootSheet.Model -> ModelSheet(sheet.mentioned)
-                    is RootSheet.MoveThread -> MoveThreadSheet(sheet.thread, sheet.to)
-                    RootSheet.NewBot -> NewBotSheet()
-                    is RootSheet.BotSettings -> BotSettingsSheet(sheet.bot)
-                    is RootSheet.NewRoutine -> NewRoutineSheet(sheet.bot)
-                    RootSheet.NewGroup -> NewGroupSheet()
-                    is RootSheet.GroupSettings -> GroupSettingsSheet(sheet.group)
-                    is RootSheet.BotCard -> BotChipSheet(sheet.bot)
+                SheetKeyboardTap {
+                    when (sheet) {
+                        is RootSheet.Commit -> CommitSheet(sheet.project)
+                        RootSheet.AddServer -> ConnectServerView(isFirst = false)
+                        is RootSheet.Panel -> CommandPanel(sheet.page)
+                        RootSheet.Settings -> SettingsSheet()
+                        RootSheet.Usage -> UsageSheet()
+                        RootSheet.ThreadSettings -> CompositionLocalProvider(LocalComposerScope provides store.threadSettingsScope) { ThreadSettingsSheet() }
+                        is RootSheet.Snooze -> CustomSnoozeSheet(sheet.snooze)
+                        is RootSheet.SignIn -> SignInAgainSheet(sheet.request)
+                        is RootSheet.Update -> UpdateByHandSheet(sheet.request)
+                        is RootSheet.ServerStats -> ServerStatsSheet(sheet.server)
+                        is RootSheet.Model -> ModelSheet(sheet.mentioned)
+                        is RootSheet.MoveThread -> MoveThreadSheet(sheet.thread, sheet.to)
+                        RootSheet.NewBot -> NewBotSheet()
+                        is RootSheet.BotSettings -> BotSettingsSheet(sheet.bot)
+                        is RootSheet.NewRoutine -> NewRoutineSheet(sheet.bot)
+                        RootSheet.NewGroup -> NewGroupSheet()
+                        is RootSheet.GroupSettings -> GroupSettingsSheet(sheet.group)
+                        is RootSheet.BotCard -> BotChipSheet(sheet.bot)
+                    }
                 }
             }
         }

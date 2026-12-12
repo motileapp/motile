@@ -47,7 +47,7 @@ echo "✓ Every view that comes and goes is one group"
 # holds the main thread for as long as it draws. URL(filePath:) and appending(path:) tell them apart
 # by the path alone, and (path as NSString) never makes a URL.
 found="$(grep -rnE 'fileURLWithPath|fileURL\(withPath|\.checkFileSystem|appendingPathComponent' --include='*.swift' \
-    .. ../../Tests ../../../../apps/macos ../../../../apps/ios | grep -v '/\.build/' | sed 's|^\.\./||' || true)"
+    .. ../../Tests ../../../../apps/macos ../../../../apps/ios | grep -vE '/\.?build/' | sed 's|^\.\./||' || true)"
 if [ -n "$found" ]; then
     echo "These look on the disk to make a file URL. Use URL(filePath:) and appending(path:), or (path as NSString) for a server's path:"
     printf '%s\n' "$found"

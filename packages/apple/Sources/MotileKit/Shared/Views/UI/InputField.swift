@@ -167,10 +167,13 @@ struct TypingArea: View {
         #if os(macOS)
         TypingAreaMac(press: press)
         #else
-        if let press {
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture(perform: press)
+        ZStack {
+            KeyboardZone()
+            if let press {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: press)
+            }
         }
         #endif
     }

@@ -295,6 +295,7 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.themeBackground.ignoresSafeArea())
+        .background(SheetKeyboardTap())
         .overlay { EscapeKey() }
         .dropdowns()
         .sheet(item: sheet) { sheet in
