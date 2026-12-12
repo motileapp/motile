@@ -369,6 +369,8 @@ final class AppStore {
     @ObservationIgnored var skillPickWaiting: (() -> Void)?
     /// The word whose menu was put away, which stays away until another is typed.
     @ObservationIgnored var skillMenuDismissed: String?
+    /// The text before the cursor the menu was last asked for, while it may be open.
+    @ObservationIgnored var skillMenuTyped: String?
     /// Counts up when a thread or a draft is brought to the front, which puts away a sidebar
     /// that lies over it.
     private(set) var threadsShown = 0
@@ -794,6 +796,9 @@ final class AppStore {
             let serverID = event.string("server_id")
             let projects = event.objects("projects").map { Project(json: $0, serverID: serverID) }
             return { [weak self] in self?.apply(projects: projects, serverID: serverID) }
+        case "skills_changed":
+            let (serverID, projectID) = (event.string("server_id"), event.string("project_id"))
+            return { [weak self] in self?.skillsChanged(serverID: serverID, projectID: projectID) }
         case "server_stats":
             let serverID = event.string("server_id")
             let shown: ServerStats.Shown = event.object("stats").map { .shown(ServerStats(json: $0)) } ?? .unknown

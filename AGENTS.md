@@ -141,7 +141,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   starts, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
   side chats the user starts beside a thread, and `thread_links.rs` what a message that links to a
   thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
-  one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server.
+  one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server. `hub/skill_watch.rs` lists a project's
+  skills again as soon as one is added or changed, for the clients that follow them.
 - `mcp.rs`: the `motile` MCP server the agents call.
 - `links.rs`: dialing the account's other servers. The account's links, on the auth server, say
   which may command which; a link goes one way.

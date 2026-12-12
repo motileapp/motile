@@ -167,6 +167,7 @@ impl Client {
             | Event::AllServers { .. }
             | Event::Preferences { .. }
             | Event::ServerStats { .. }
+            | Event::SkillsChanged { .. }
             | Event::Screen { .. }
             | Event::Terminal { .. }
             | Event::StatsPlaceholders { .. }

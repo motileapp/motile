@@ -117,6 +117,7 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
     val account = composerAccount(scope) ?: return closeSkillMenu()
     skillMenusAsked += 1
     skillMenuAsking = true
+    skillMenuTyped = beforeCursor
     val asked = skillMenusAsked
     val fields = mapOf(
         "server_id" to project.serverID, "project_id" to project.id, "account" to account.id,
@@ -140,8 +141,17 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
     }
 }
 
+/** Asks for the menu again once the skills of its composer's project changed, while a word is typed that it offers them for. */
+fun AppStore.skillsChanged(serverID: String, projectID: String) {
+    val typed = skillMenuTyped ?: return
+    val project = composerProject(skillMenuScope) ?: return
+    if (project.serverID != serverID || project.id != projectID) return
+    readSkillMenu(typed, skillMenuScope)
+}
+
 fun AppStore.closeSkillMenu() {
     skillMenusAsked += 1
+    skillMenuTyped = null
     skillMenu = null
     skillMenuAsking = false
     skillPickWaiting = null

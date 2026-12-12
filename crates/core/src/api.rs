@@ -1246,6 +1246,11 @@ pub enum Event {
         server_id: String,
         projects: Vec<ProjectView>,
     },
+    /// The skills of a project on a server changed: a menu of them that is open asks again.
+    SkillsChanged {
+        server_id: String,
+        project_id: String,
+    },
     /// What a server's machine does while its dropdown is open, the rows saying "Offline" while it
     /// is away, or none when it can't say.
     ServerStats {
