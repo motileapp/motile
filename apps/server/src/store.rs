@@ -60,6 +60,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0043_routines.sql"),
     include_str!("../migrations/0044_pages.sql"),
     include_str!("../migrations/0045_groups.sql"),
+    include_str!("../migrations/0046_items_showing_media.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -220,6 +221,16 @@ pub(crate) fn as_text<T: serde::Serialize>(value: &T) -> String {
 
 pub(crate) fn from_text<T: serde::de::DeserializeOwned>(text: &str) -> Option<T> {
     serde_json::from_value(serde_json::Value::String(text.to_string())).ok()
+}
+
+/// How many images and videos the item shows, not counting plain files, and how many of those are
+/// videos. An agent's items show none of the thread's.
+fn media_counts(item: &Item) -> (u32, u32) {
+    if item.parent.is_some() || !matches!(item.kind, ItemKind::User { .. } | ItemKind::Assistant { .. }) {
+        return (0, 0);
+    }
+    let shown = item.media.iter().filter(|media| !media.file);
+    (shown.clone().count() as u32, shown.filter(|media| media.video).count() as u32)
 }
 
 /// The ids and posters of the files the items in `table` show.
@@ -727,6 +738,17 @@ impl Store {
         buckets.collect()
     }
 
+    /// The thread's own items that show images or videos, in transcript order: each one's id,
+    /// how many it shows and how many of those are videos, plain files not counted.
+    pub fn media_counts(&self, thread_id: &str) -> rusqlite::Result<Vec<(String, u32, u32)>> {
+        let connection = self.reader();
+        let mut statement = connection.prepare(
+            "SELECT id, media_count, video_count FROM items WHERE thread_id = ?1 AND media_count > 0 ORDER BY seq",
+        )?;
+        let rows = statement.query_map(params![thread_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        rows.collect()
+    }
+
     /// The items changed after revision `since`, in transcript order.
     pub fn items_since(&self, thread_id: &str, since: u64) -> rusqlite::Result<Vec<Item>> {
         Ok(self.items_since_at_most(thread_id, since, usize::MAX)?.unwrap_or_default())
@@ -912,14 +934,18 @@ impl Store {
 
     pub fn save_item(&self, thread_id: &str, item: &Item) -> rusqlite::Result<()> {
         self.connection().execute(
-            "INSERT INTO items (thread_id, id, seq, rev, payload) VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(thread_id, id) DO UPDATE SET rev = excluded.rev, payload = excluded.payload",
+            "INSERT INTO items (thread_id, id, seq, rev, payload, media_count, video_count)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(thread_id, id) DO UPDATE SET rev = excluded.rev, payload = excluded.payload,
+             media_count = excluded.media_count, video_count = excluded.video_count",
             params![
                 thread_id,
                 item.id,
                 item.seq as i64,
                 item.rev as i64,
-                serde_json::to_string(item).unwrap_or_default()
+                serde_json::to_string(item).unwrap_or_default(),
+                media_counts(item).0,
+                media_counts(item).1
             ],
         )?;
         Ok(())
@@ -1166,6 +1192,63 @@ fn renumber_agent_accounts(connection: &Connection) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_threads_media_is_counted_by_message_leaving_out_files_tool_calls_and_its_agents() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("motile.db");
+        let media = |id: &str, video: bool, file: bool| serde_json::json!({ "id": id, "src": id, "video": video, "file": file, "size": 1 });
+        let item = |id: &str, seq: u64, media: Vec<serde_json::Value>, parent: Option<&str>| -> Item {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "seq": seq, "rev": seq, "created_at": 0.0, "type": "assistant", "text": "", "media": media, "parent": parent,
+            }))
+            .unwrap()
+        };
+        let tool = |id: &str, seq: u64| -> Item {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "seq": seq, "rev": seq, "created_at": 0.0, "type": "tool", "media": [media("shot.png", false, false)],
+                "call": {"id": id, "name": "screenshot", "input": "{}", "output": null, "status": "succeeded"},
+            }))
+            .unwrap()
+        };
+        {
+            let connection = Connection::open(&path).unwrap();
+            for (index, migration) in MIGRATIONS.iter().take(MIGRATIONS.len() - 1).enumerate() {
+                connection.execute_batch(&format!("{migration} PRAGMA user_version = {};", index + 1)).unwrap();
+            }
+            connection
+                .execute(
+                    "INSERT INTO threads (id, title, title_source, project_id, cwd, agent, access, created_at, updated_at)
+                     VALUES ('t', 'Title', 'user', 'p', '/tmp', 'claude', 'full', 0, 0)",
+                    [],
+                )
+                .unwrap();
+            let before = [
+                item("a", 0, vec![media("a.png", false, false), media("notes.txt", false, true)], None),
+                item("b", 1, vec![], None),
+                item("c", 2, vec![media("c.png", false, false)], Some("agent")),
+                tool("screenshot", 3),
+            ];
+            for item in before {
+                connection
+                    .execute(
+                        "INSERT INTO items (thread_id, id, seq, rev, payload) VALUES ('t', ?1, ?2, ?2, ?3)",
+                        params![item.id, item.seq as i64, serde_json::to_string(&item).unwrap()],
+                    )
+                    .unwrap();
+            }
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.media_counts("t").unwrap(), [("a".to_string(), 1, 0)], "counted when the server updates");
+
+        store
+            .save_item("t", &item("d", 3, vec![media("d.mp4", true, false), media("e.png", false, false)], None))
+            .unwrap();
+        store.save_item("t", &item("a", 0, vec![], None)).unwrap();
+        store.save_item("t", &tool("click", 4)).unwrap();
+
+        assert_eq!(store.media_counts("t").unwrap(), [("d".to_string(), 2, 1)]);
+    }
 
     #[test]
     fn threads_and_usage_from_before_accounts_belong_to_their_agents_default_account() {

@@ -538,8 +538,8 @@ final class AppStore {
     private(set) var transcriptIsEmpty = true
     /// The agents the open thread's agent has started, in the order it started them.
     private(set) var agents: [AgentInfo] = []
-    /// The open thread's images and videos, the newest first, while its Media tab shows them.
-    var gallery: Gallery?
+    /// The images and videos of the threads open, as far as the core has sent them.
+    var threadMedia: [String: ThreadMedia] = [:]
     /// The agents each thread showed last, for the lists kept of threads that aren't open.
     @ObservationIgnored private var lastAgents: [String: [AgentInfo]] = [:]
     /// The drafts whose first message is on its way, until the client has the thread it started.
@@ -968,8 +968,8 @@ final class AppStore {
             return takeFound(event)
         case "reveal":
             return takeReveal(event)
-        case "gallery":
-            return takeGallery(event)
+        case "thread_media":
+            return takeThreadMedia(event)
         case "agents":
             let threadID = event.string("thread_id")
             let agents = event.objects("agents").map { AgentInfo(json: $0) }
@@ -3135,6 +3135,7 @@ final class AppStore {
         if let open = openThreadID {
             transcript.leave { keepPlace($0, threadID: open) }
             core.send("close_thread", ["thread_id": open])
+            threadMedia[open] = nil
             openThreadID = nil
         }
         let left = selectedDraft
@@ -4194,38 +4195,61 @@ final class AppStore {
 
     func view(_ media: [ViewedMedia], at index: Int) {
         guard media.indices.contains(index) else { return }
-        viewerOpening = nil
-        viewing = Viewing(items: media, index: index)
-        opensViewer?()
+        show(Viewing(items: media, index: index))
     }
 
     /// Opens an image or a video the thread shows among all of its images and videos, as its
     /// Media tab has them, or among `media` when it isn't one of them or the core is slow to say.
     func view(_ media: [ViewedMedia], at index: Int, among threadID: String) {
-        guard media.indices.contains(index), let shownIn = media[index].shownIn else { return view(media, at: index) }
+        guard media.indices.contains(index), let shownIn = media[index].shownIn, case .media(let id) = media[index].source else {
+            return view(media, at: index)
+        }
         let opened = media[index]
         let opening = UUID()
         viewerOpening = opening
-        let open: ([ViewedMedia], Int) -> Void = { [weak self] items, at in
+        let at: [String: Any] = ["at": "shown", "item": shownIn.item, "media": id]
+        core.send("media_around", ["thread_id": threadID, "at": at]) { [weak self] result in
             guard let self, self.viewerOpening == opening else { return }
-            self.view(items, at: at)
+            guard case .success(let reply) = result, let place = (reply["index"] as? NSNumber)?.intValue, place < reply.int("total") else {
+                return self.view(media, at: index)
+            }
+            var known = (self.threadMedia[threadID]?.known ?? [:]).mapValues(\.viewed)
+            known[place] = opened
+            self.show(Viewing(threadID: threadID, count: reply.int("total"), index: place, known: known))
         }
-        core.send("thread_media", ["thread_id": threadID], read: { reply in
-            reply.objects("media").enumerated().map { GalleryMedia(json: $1, index: $0).viewed }
-        }) { result in
-            guard case .success(var thread) = result,
-                let found = thread.firstIndex(where: { $0.shownIn == shownIn && $0.source == opened.source })
-            else { return open(media, index) }
-            thread[found] = opened
-            open(thread, found)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.threadMediaWait) { [weak self] in
+            guard let self, self.viewerOpening == opening else { return }
+            self.view(media, at: index)
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.threadMediaWait) { open(media, index) }
+    }
+
+    /// Opens the thread's image or video at the place among all of them.
+    func view(threadMedia threadID: String, at place: Int) {
+        guard let media = threadMedia[threadID], (0..<media.total).contains(place) else { return }
+        show(Viewing(threadID: threadID, count: media.total, index: place, known: media.known.mapValues(\.viewed)))
+        wantMedia(threadID, at: place)
+    }
+
+    private func show(_ shown: Viewing) {
+        viewerOpening = nil
+        viewing = shown
+        opensViewer?()
+    }
+
+    /// Takes what the core sent of the thread the viewer goes through, and closes it once the
+    /// thread shows none.
+    func viewerTake(_ media: [Int: ViewedMedia], count: Int, reset: Bool, of threadID: String) {
+        guard viewing?.threadID == threadID else { return }
+        guard count > 0 else { return closeViewer() }
+        viewing?.take(media, count: count, reset: reset)
     }
 
     /// Shows the image or video before or after the one that is shown, around the ends.
     func viewNext(_ step: Int) {
-        guard let count = viewing?.items.count, count > 1, let index = viewing?.index else { return }
-        viewing?.index = (index + step + count) % count
+        guard let count = viewing?.count, count > 1, let index = viewing?.index else { return }
+        let next = (index + step % count + count) % count
+        viewing?.index = next
+        if let threadID = viewing?.threadID { wantMedia(threadID, at: next) }
     }
 
     func closeViewer() {

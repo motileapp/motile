@@ -2,10 +2,10 @@
 import AVKit
 import SwiftUI
 
-/// The images and videos of a message or of the composer, one at a time over the whole window.
-/// ← and → go through them, and Esc or a click beside the picture closes it. An image zooms
-/// as it does in Preview. Its buttons sit in the window's top bar, and a right click
-/// on it copies or saves it. An image can be marked up, to put in the composer.
+/// The images and videos of the composer, of a message or of the whole thread, one at a time
+/// over the whole window. ← and → go through them, and Esc or a click beside the picture closes
+/// it. An image zooms as it does in Preview. Its buttons sit in the window's top bar, and a right
+/// click on it copies or saves it. An image can be marked up, to put in the composer.
 struct MediaViewer: View {
     private static let playedHere: Set<String> = ["mp4", "mov", "m4v"]
 
@@ -33,7 +33,7 @@ struct MediaViewer: View {
 
     init(viewing: Viewing) {
         self.viewing = viewing
-        guard let shown = Self.decoded(viewing.item) else { return }
+        guard let item = viewing.item, let shown = Self.decoded(item) else { return }
         _loaded = State(initialValue: shown.loaded)
         _checker = State(initialValue: shown.checker)
         _svgSize = State(initialValue: shown.svgSize)
@@ -69,7 +69,7 @@ struct MediaViewer: View {
                 .contentShape(Rectangle())
                 .onTapGesture { if markup == nil { store.closeViewer() } }
             content(item)
-            if viewing.items.count > 1, markup == nil {
+            if viewing.count > 1, markup == nil {
                 HStack {
                     roundButton(.chevronLeft, help: help("Previous", "viewer.previous")) { store.viewNext(-1) }
                     Spacer()
@@ -83,11 +83,13 @@ struct MediaViewer: View {
         .overlay(alignment: .top) {
             ZStack {
                 HStack(spacing: 8) {
-                    Text(item.name)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    if viewing.items.count > 1 {
-                        Text("\(viewing.index + 1) of \(viewing.items.count)")
+                    if let item {
+                        Text(item.name)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    if viewing.count > 1 {
+                        Text("\(viewing.index + 1) of \(viewing.count)")
                             .foregroundStyle(Color.themeMutedForeground)
                     }
                 }
@@ -101,10 +103,11 @@ struct MediaViewer: View {
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 } else {
                     HStack(spacing: 0) {
-                        if file != nil || item.shownIn != nil {
+                        let pill = item.map { file != nil || $0.shownIn != nil } ?? false
+                        if let item, pill {
                             ButtonPill { pillButtons(item) }
                         }
-                        roundButton(.x, help: help("Close", "viewer.close"), margin: .beside(leading: file != nil || item.shownIn != nil ? Self.buttonGap : 0)) {
+                        roundButton(.x, help: help("Close", "viewer.close"), margin: .beside(leading: pill ? Self.buttonGap : 0)) {
                             store.closeViewer()
                         }
                     }
@@ -140,9 +143,9 @@ struct MediaViewer: View {
             endMarkup()
             load(item)
         }
-        .onChange(of: file) { MarkupSession.read(item.video ? nil : file) }
+        .onChange(of: file) { MarkupSession.read(item?.video == false ? file : nil) }
         .onReceive(NotificationCenter.default.publisher(for: .mediaProgress)) { note in
-            guard case .media(let id) = item.source, note.userInfo?["id"] as? String == id else { return }
+            guard case .media(let id) = item?.source, note.userInfo?["id"] as? String == id else { return }
             fraction = note.userInfo?["fraction"] as? Double
         }
         .onAppear {
@@ -201,8 +204,7 @@ struct MediaViewer: View {
     /// Marks up the image shown, or goes on with the marks it was given in the composer, over the
     /// image before them.
     private func startMarkup() {
-        guard case .image(let image, let scale) = loaded, let file else { return }
-        let item = viewing.item
+        guard case .image(let image, let scale) = loaded, let file, let item = viewing.item else { return }
         markupFailed = false
         guard let saved = item.attachment.flatMap({ id in store.attachments.first { $0.id == id }?.markup }) else {
             markup = MarkupSession(source: file, name: item.name, attachment: item.attachment, width: image.width, height: image.height, saved: nil)
@@ -285,21 +287,21 @@ struct MediaViewer: View {
         return context
     }
 
-    @ViewBuilder private func content(_ item: ViewedMedia) -> some View {
+    @ViewBuilder private func content(_ item: ViewedMedia?) -> some View {
         switch loaded {
         case .image(let image, let scale):
             ZoomableImage(
                 image: image,
                 size: svgSize ?? pictureSize ?? CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale),
                 margin: markup == nil ? ZoomingScrollView.viewerMargin : Self.markupMargin,
-                largestFit: Self.largestFit(svgSize, opening: item.drawnSize),
+                largestFit: Self.largestFit(svgSize, opening: item?.drawnSize),
                 menu: menu,
                 clickedBeside: { if markup == nil { store.closeViewer() } },
                 markup: markup,
                 checker: checker,
                 edgeRoom: Self.edgeRoom
             )
-            .id(viewing.index)
+            .id(item?.identity)
             .ignoresSafeArea()
         case .video(let player):
             // The player is only as large as the video, so a click beside it closes the viewer.
@@ -321,9 +323,9 @@ struct MediaViewer: View {
             }
         case nil:
             Group {
-                if failed {
+                if let item, failed {
                     Text(item.video ? "This video couldn't be loaded." : "This image couldn't be loaded.")
-                } else if let fraction {
+                } else if let item, let fraction {
                     Text("Downloading \(item.name) · \(Int(fraction * 100))%").monospacedDigit()
                 } else {
                     Spinner(size: ControlSize.large.symbol)
@@ -393,8 +395,7 @@ struct MediaViewer: View {
 
     /// What a right click on the picture offers, as the corner's buttons do.
     private func menu() -> [MenuAction] {
-        guard let file else { return [] }
-        let item = viewing.item
+        guard let file, let item = viewing.item else { return [] }
         return [
             MenuAction(title: Self.copyTitle(item), symbol: .copy) {
                 MediaFiles.copy(file, video: item.video, named: item.name)
@@ -442,12 +443,12 @@ struct MediaViewer: View {
             guard markable else { return true }
             startMarkup()
         case "viewer.copy":
-            guard let file else { return false }
-            MediaFiles.copy(file, video: viewing.item.video, named: viewing.item.name)
+            guard let file, let item = viewing.item else { return false }
+            MediaFiles.copy(file, video: item.video, named: item.name)
             copies += 1
         case "viewer.save":
-            guard let file else { return false }
-            MediaFiles.save(file, named: viewing.item.name)
+            guard let file, let item = viewing.item else { return false }
+            MediaFiles.save(file, named: item.name)
         case "viewer.close": store.closeViewer()
         case let command? where command.hasPrefix(Self.zoomCommand): return ZoomingScrollView.zoom(command)
         case "viewer.previous": store.viewNext(-1)
@@ -465,10 +466,11 @@ struct MediaViewer: View {
         player.pause()
     }
 
-    private func load(_ item: ViewedMedia) {
+    private func load(_ item: ViewedMedia?) {
         pause()
         (loaded, failed, fraction, playerReady, videoSize, file, checker, svgSize, pictureSize) =
             (nil, false, nil, false, nil, nil, nil, nil, nil)
+        guard let item else { return }
         let scale = Self.scale
         let ready = Self.decoded(item)
         if let ready { (loaded, checker, svgSize, pictureSize) = (ready.loaded, ready.checker, ready.svgSize, ready.pictureSize) }

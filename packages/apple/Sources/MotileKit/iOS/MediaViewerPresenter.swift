@@ -59,7 +59,7 @@ struct MediaViewerPresenter: UIViewControllerRepresentable {
                 return
             }
             guard shown == nil, let window = anchor?.view.window, let presenter = topmost() else { return }
-            let flight = ViewerFlight(item: viewing.item, in: window)
+            let flight = viewing.item.flatMap { ViewerFlight(item: $0, in: window) }
             let controller = ViewerController(store: store, viewing: viewing, flight: flight)
             controller.onClosed = { [weak self] in
                 self?.shown = nil

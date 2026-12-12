@@ -9,7 +9,7 @@ use motile_protocol::gateway_wire::{AccountChange, Capture, McpChange};
 use motile_protocol::voice::{Device, Provider, VoiceModels, VoiceProvider, VoiceWord};
 use motile_protocol::wire::{
     Activity, Agent, Bucket, ClientForm, ClientInfo, ClientKind, ContinueSettings, DiffScope, GitAction, GitStage,
-    LinearStateKind, MergeMethod, NewThread, Project, PullRequestAction, PullRequestEdit, PullRequestSettings,
+    LinearStateKind, MediaAt, MergeMethod, NewThread, Project, PullRequestAction, PullRequestEdit, PullRequestSettings,
     PullRequestState, Request, RestartWhen, RicracStateKind, RunFilter, ServerInfo, ServerMap, Thread,
     WorkflowRunAction, WriterPurpose,
 };
@@ -924,16 +924,18 @@ pub enum Command {
     FindEnd {
         thread_id: String,
     },
-    /// Has the core send the thread's images and videos with `gallery`, and again whenever a new
-    /// one shows, until `watch` is false.
-    WatchGallery {
+    /// Replies with how many images and videos the thread shows, as `{total, videos, index}`, and
+    /// the place of the one at `at` among them, the oldest first, or none when it isn't one. Those
+    /// around it come with `thread_media`, and again whenever the thread's change.
+    MediaAround {
         thread_id: String,
-        watch: bool,
+        at: MediaAt,
     },
-    /// Replies with the thread's images and videos, the oldest first, for the viewer to step
-    /// through.
-    ThreadMedia {
+    /// The viewer or the Media tab shows the image or video at that place: those around it come
+    /// with `thread_media` unless they have.
+    WantMedia {
         thread_id: String,
+        index: usize,
     },
     /// Brings the row of the item into sight, its turn loaded and its fold open, with `reveal`.
     RevealRow {
@@ -1433,9 +1435,14 @@ pub enum Event {
         thread_id: String,
         live: bool,
     },
-    /// The thread's images and videos, the newest first.
-    Gallery {
+    /// How many images and videos the thread shows and how many of them are videos, and some of
+    /// them from the place `start` on, the oldest first. With `reset`, those sent before are gone.
+    ThreadMedia {
         thread_id: String,
+        total: usize,
+        videos: usize,
+        reset: bool,
+        start: usize,
         media: Vec<Shown>,
     },
     /// The agents the thread's agent has started, in the order it started them.

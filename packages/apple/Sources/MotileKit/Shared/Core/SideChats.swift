@@ -105,6 +105,7 @@ extension AppStore {
     func leaveSideChat(_ threadID: String? = nil) {
         guard let sideChat, threadID == nil || threadID == sideChat.threadID else { return }
         if sideChat.opened { core.send("close_thread", ["thread_id": sideChat.threadID]) }
+        threadMedia[sideChat.threadID] = nil
         self.sideChat = nil
     }
 

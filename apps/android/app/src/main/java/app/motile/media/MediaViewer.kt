@@ -277,7 +277,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
     val palette = LocalPalette.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    val pager = rememberPagerState(initialPage = viewing.index) { viewing.items.size }
+    val pager = rememberPagerState(initialPage = viewing.index) { viewing.count }
     val pulled = remember { Animatable(0f) }
     /** The viewer on the screen, in pixels. */
     var area by remember { mutableStateOf(Rect.Zero) }
@@ -313,12 +313,12 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
     val layoutDirection = LocalLayoutDirection.current
     val page = pager.currentPage
     // Shown with the other buttons; marking up starts once the page has its picture.
-    val markable = !item.video && files[page] != null
+    val markable = item?.video == false && files[page] != null
     /** The system's player draws its own controls, so a video keeps the buttons. */
-    val buttonsShown = chrome || item.video || markup != null
+    val buttonsShown = chrome || item?.video == true || markup != null
     /** Hidden with a tap, the buttons slide away; pulled or closing, they only fade. They come in with the black as the picture flies in. */
     val buttonsOpacity by animateFloatAsState(if (pulled.value == 0f && !closingNow) 1f else 0f, tween(250))
-    val lightChrome = !item.video && checkers[page] == Checker.Light
+    val lightChrome = item?.video == false && checkers[page] == Checker.Light
 
     fun endMarkup() {
         markup?.close()
@@ -327,6 +327,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
     }
 
     fun startMarkup() {
+        if (item == null) return
         val file = files[page] ?: return
         val picture = pictures[page] ?: return
         markupFailed = false
@@ -372,7 +373,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
         }
     }
     val shownFile = files[page]
-    LaunchedEffect(shownFile, item.video) { MarkupSession.read(shownFile.takeUnless { item.video }) }
+    LaunchedEffect(shownFile, item?.video) { MarkupSession.read(shownFile.takeUnless { item?.video == true }) }
     SideEffect {
         DemoHooks.markup = { step -> drive(step, markup, ::startMarkup, ::cancelMarkup, ::finishMarkup) }
     }
@@ -384,10 +385,10 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
         if (session.selected != null) session.deselect() else cancelMarkup()
     }
     // The file is fetched with the viewer, not with its page, so that copy and share are there as it opens.
-    LaunchedEffect(pager.currentPage) {
+    LaunchedEffect(pager.currentPage, viewing.known[pager.currentPage]) {
         val shown = pager.currentPage
         if (files[shown] != null) return@LaunchedEffect
-        val file = when (val source = viewing.items[shown].source) {
+        val file = when (val source = viewing.known[shown]?.source ?: return@LaunchedEffect) {
             is ViewedMedia.Source.LocalFile -> source.file
             is ViewedMedia.Source.Media -> store.mediaFile(source.id)
         }
@@ -415,8 +416,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
 
     LaunchedEffect(Unit) {
         val screen = snapshotFlow { area }.first { it.width > 0f }
-        val source = MediaSources.source(item, screen)
-        if (source == null) {
+        val source = item?.let { MediaSources.source(it, screen) }
+        if (item == null || source == null) {
             pagesMade = true
             coroutineScope {
                 launch { black.animateTo(1f, tween(Viewer.FADE_IN)) }
@@ -468,10 +469,10 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
         val screen = area
         val shown = item
         val picture = pictures[pager.currentPage]
-        val source = MediaSources.source(shown, screen)
+        val source = shown?.let { MediaSources.source(it, screen) }
         flight = null
         pages.snapTo(1f)
-        if (source == null || picture == null || shown.video) {
+        if (shown == null || source == null || picture == null || shown.video) {
             val away = if (pulled.value < 0f) -screen.height else screen.height
             coroutineScope {
                 launch { black.animateTo(0f, tween(Viewer.FADE_OUT, easing = LinearEasing)) }
@@ -517,7 +518,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
             .draggable(
                 pull, Orientation.Vertical, enabled = !zoomed && markup == null && pages.value == 1f && !closingNow,
                 onDragStarted = {
-                    pulledFrom = MediaSources.source(item, area)?.key
+                    pulledFrom = item?.let { MediaSources.source(it, area) }?.key
                     pulledFrom?.let { MediaSources.hidden[it] = Unit }
                     launch { boards.animateTo(0f, tween(200)) }
                 },
@@ -544,11 +545,13 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                 translationY = pulled.value
             },
             userScrollEnabled = !zoomed && markup == null,
-            key = { it },
+            key = { place -> "$place ${viewing.known[place]?.sourceKey}" },
         ) { shown ->
             val current = shown == pager.currentPage
+            val media = viewing.known[shown]
+            if (media == null) return@HorizontalPager WaitingPage { chrome = !chrome }
             MediaPage(
-                viewing.items[shown],
+                media,
                 shown = current,
                 markup = markup.takeIf { current },
                 original = original.takeIf { current },
@@ -583,13 +586,13 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Text(item.name, size = TextSize.Sm, weight = FontWeight.SemiBold, color = chromePalette.foreground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                            if (viewing.items.size > 1) {
-                                Text("${viewing.index + 1} of ${viewing.items.size}", size = TextSize.Xs, color = chromePalette.mutedForeground)
+                            item?.let { Text(it.name, size = TextSize.Sm, weight = FontWeight.SemiBold, color = chromePalette.foreground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) }
+                            if (viewing.count > 1) {
+                                Text("${viewing.index + 1} of ${viewing.count}", size = TextSize.Xs, color = chromePalette.mutedForeground)
                             }
                         }
                         GlassButton(Symbol.X, "Close", onClick = { store.closeViewer() }, symbolSize = IconSize.Xl)
-                        item.shownIn?.let { MoreMenu(item, it, Modifier.align(Alignment.CenterEnd)) }
+                        item?.let { shown -> shown.shownIn?.let { MoreMenu(shown, it, Modifier.align(Alignment.CenterEnd)) } }
                     } else {
                         GlassButton(Symbol.X, "Cancel", onClick = { cancelMarkup() }, symbolSize = IconSize.Xl)
                         ActionButton(
@@ -611,6 +614,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                 exit = fadeOut(Viewer.bottomFade) + slideOutVertically(Viewer.slide) { it },
             ) {
                 val shown = file ?: return@AnimatedVisibility
+                val viewed = item ?: return@AnimatedVisibility
                 Row(
                     Modifier
                         .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -621,11 +625,11 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (markable) GlassButton(Symbol.PencilLine, "Mark Up", onClick = { startMarkup() }, symbolSize = IconSize.Xl, bare = true)
-                    GlassButton(if (copied) Symbol.Check else Symbol.Copy, if (item.video) "Copy Video" else "Copy Image", onClick = {
-                        MediaFiles.copy(shown, item.name)
+                    GlassButton(if (copied) Symbol.Check else Symbol.Copy, if (viewed.video) "Copy Video" else "Copy Image", onClick = {
+                        MediaFiles.copy(shown, viewed.name)
                         copied = true
                     }, symbolSize = IconSize.Xl, bare = true)
-                    GlassButton(Symbol.Share, "Share", onClick = { MediaFiles.share(shown, item.name) }, symbolSize = IconSize.Xl, bare = true)
+                    GlassButton(Symbol.Share, "Share", onClick = { MediaFiles.share(shown, viewed.name) }, symbolSize = IconSize.Xl, bare = true)
                 }
             }
             AnimatedVisibility(
@@ -858,6 +862,14 @@ private fun MediaPage(
                 else -> Spinner(ControlSize.Large.symbol, color = OverPicture.mutedForeground)
             }
         }
+    }
+}
+
+/** A place whose image or video is still on its way. */
+@Composable
+private fun WaitingPage(tapped: () -> Unit) {
+    Box(Modifier.fillMaxSize().pointerInput(tapped) { detectTapGestures(onTap = { tapped() }) }, contentAlignment = Alignment.Center) {
+        Spinner(ControlSize.Large.symbol, color = OverPicture.mutedForeground)
     }
 }
 

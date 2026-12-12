@@ -4,9 +4,9 @@ import SwiftUI
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// The images and videos of a message or of the composer, one at a time over the whole screen,
-/// with its name and a close button on glass at the top left and copy and share at the bottom right. A
-/// swipe goes through them, a pinch or a double tap zooms an image, a tap hides or shows the
+/// The images and videos of the composer, of a message or of the whole thread, one at a time
+/// over the whole screen, with its name and a close button on glass at the top left and copy and
+/// share at the bottom right. A swipe goes through them, a pinch or a double tap zooms an image, a tap hides or shows the
 /// buttons, and a pull down closes it. An image can be marked up, to put in the composer: one finger
 /// draws, two move and zoom it.
 struct MediaViewer: View {
@@ -41,15 +41,25 @@ struct MediaViewer: View {
     var body: some View {
         let item = viewing.item
         ZStack {
-            MediaPager(count: viewing.items.count, index: $page, swipes: markup == nil) { position in
+            MediaPager(count: viewing.count, index: $page, swipes: markup == nil) { position in
                 let current = position == page
-                return MediaPage(
-                    item: viewing.items[position], shown: current, zoomed: $zoomed,
-                    file: current ? $shared : .constant(nil), picture: current ? $picture : .constant(nil),
-                    shownChecker: current ? $checker : .constant(nil), room: room,
-                    markup: current ? markup : nil, markupPicture: current ? markupPicture : nil,
-                    controls: current && markup != nil ? Self.markupControls : EdgeInsets(), tapped: toggleChrome
-                )
+                return Group {
+                    if let item = viewing.known[position] {
+                        MediaPage(
+                            item: item, shown: current, zoomed: $zoomed,
+                            file: current ? $shared : .constant(nil), picture: current ? $picture : .constant(nil),
+                            shownChecker: current ? $checker : .constant(nil), room: room,
+                            markup: current ? markup : nil, markupPicture: current ? markupPicture : nil,
+                            controls: current && markup != nil ? Self.markupControls : EdgeInsets(), tapped: toggleChrome
+                        )
+                        .id(item.identity)
+                    } else {
+                        Spinner(size: ControlSize.large.symbol)
+                            .foregroundStyle(Color.themeMutedForegroundOverPicture)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .tappable(toggleChrome)
+                    }
+                }
                 .environment(store)
                 .environment(presentation)
             }
@@ -98,7 +108,7 @@ struct MediaViewer: View {
         }
         .onChange(of: store.markupStep) { follow(store.markupStep) }
         .onChange(of: zoomed || markup != nil, initial: true) { presentation.holds = zoomed || markup != nil }
-        .onChange(of: shared) { MarkupSession.read(viewing.item.video ? nil : shared) }
+        .onChange(of: shared) { MarkupSession.read(viewing.item?.video == false ? shared : nil) }
         .onDisappear {
             markup?.close()
             MarkupSession.read(nil)
@@ -127,14 +137,14 @@ struct MediaViewer: View {
     }
 
     /// The system's player draws its own controls, so a video keeps the buttons.
-    private func buttonsShown(_ item: ViewedMedia) -> Bool { chrome || item.video }
+    private func buttonsShown(_ item: ViewedMedia?) -> Bool { chrome || item?.video == true }
 
     private func toggleChrome() {
         guard markup == nil else { return }
         withAnimation(.easeInOut(duration: 0.3)) { chrome.toggle() }
     }
 
-    private func top(_ item: ViewedMedia) -> some View {
+    private func top(_ item: ViewedMedia?) -> some View {
         ZStack {
             title(item)
                 .padding(.horizontal, GlassButtonStyle.side + 8)
@@ -143,7 +153,7 @@ struct MediaViewer: View {
                 .glassButton(in: Circle())
                 .accessibilityLabel("Close")
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let shownIn = item.shownIn {
+            if let item, let shownIn = item.shownIn {
                 more(item, shownIn: shownIn)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -168,8 +178,8 @@ struct MediaViewer: View {
         .accessibilityLabel("More")
     }
 
-    @ViewBuilder private func bottom(_ item: ViewedMedia) -> some View {
-        if let shared {
+    @ViewBuilder private func bottom(_ item: ViewedMedia?) -> some View {
+        if let shared, let item {
             HStack(spacing: 0) {
                 if picture != nil, !item.video {
                     Button { startMarkup() } label: { Image(.pencilLine, size: .xl) }
@@ -223,8 +233,7 @@ struct MediaViewer: View {
     /// Marks up the image shown, or goes on with the marks it was given in the composer, over the
     /// image before them.
     private func startMarkup() {
-        guard let shared, let picture else { return }
-        let item = viewing.item
+        guard let shared, let picture, let item = viewing.item else { return }
         markupFailed = false
         guard let saved = item.attachment.flatMap({ id in store.attachments.first { $0.id == id }?.markup }) else {
             markup = MarkupSession(source: shared, name: item.name, attachment: item.attachment, width: picture.width, height: picture.height, saved: nil)
@@ -289,14 +298,16 @@ struct MediaViewer: View {
         }
     }
 
-    private func title(_ item: ViewedMedia) -> some View {
+    private func title(_ item: ViewedMedia?) -> some View {
         VStack(spacing: 1) {
-            Text(item.name)
-                .font(.ui(.sm, weight: .semibold))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            if viewing.items.count > 1 {
-                Text("\(viewing.index + 1) of \(viewing.items.count)")
+            if let item {
+                Text(item.name)
+                    .font(.ui(.sm, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if viewing.count > 1 {
+                Text("\(viewing.index + 1) of \(viewing.count)")
                     .font(.ui(.xxs))
                     .foregroundStyle(Color.themeMutedForeground)
             }
@@ -346,11 +357,13 @@ private struct MediaPager<Page: View>: UIViewControllerRepresentable {
 
     func updateUIViewController(_ pager: UIPageViewController, context: Context) {
         let coordinator = context.coordinator
+        let recounted = coordinator.pager.count != count
         coordinator.pager = self
         coordinator.refresh()
         pager.dataSource = swipes && count > 1 ? coordinator : nil
-        guard let shown = pager.viewControllers?.first as? PageController, shown.index != index else { return }
-        pager.setViewControllers([coordinator.controller(at: index)], direction: index > shown.index ? .forward : .reverse, animated: false)
+        // Set again when the count changes, too, for the pages beside to be asked for again.
+        guard let shown = pager.viewControllers?.first as? PageController, shown.index != index || recounted else { return }
+        pager.setViewControllers([coordinator.controller(at: index)], direction: index >= shown.index ? .forward : .reverse, animated: false)
     }
 
     final class PageController: UIHostingController<Page> {

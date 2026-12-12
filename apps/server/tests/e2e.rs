@@ -1048,6 +1048,83 @@ async fn a_long_thread_opens_with_its_last_turns_and_pages_back_within_the_budge
     assert!(items.iter().any(|around| around.id == item.id) && wire_bytes(&items) <= PAGE_BYTES + 64 * 1024);
 }
 
+#[tokio::test]
+async fn a_threads_media_is_counted_whole_and_sent_around_the_one_asked_for() {
+    use motile_protocol::wire::{Media, MediaAt};
+
+    let mut harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "What does the note say?").await;
+    finished_transcript(&connection, &thread_id).await;
+    let store = Store::open(&harness.dir.path().join("motile.sqlite")).unwrap();
+    let kept = store.items_since(&thread_id, 0).unwrap();
+    let first_seq = kept.iter().map(|item| item.seq).max().unwrap() + 1;
+    let media = |name: String, video: bool, file: bool| Media {
+        id: name.clone(),
+        src: format!("/out/{name}"),
+        video,
+        file,
+        size: 1,
+        width: None,
+        height: None,
+        poster: None,
+    };
+    for at in 0..300u64 {
+        let (seq, shot, clip) = (first_seq + at, format!("shot-{at}.png"), format!("clip-{at}.mp4"));
+        let text = format!("![shot](/out/{shot})\n\n![clip](/out/{clip})");
+        let shown =
+            vec![media(shot, false, false), media(clip, true, false), media(format!("notes-{at}.txt"), false, true)];
+        let item = Item {
+            id: format!("shows-{at}"),
+            seq,
+            rev: 10_000 + seq,
+            created_at: 0.0,
+            media: shown,
+            files: Vec::new(),
+            parent: None,
+            ui: Default::default(),
+            actor: Default::default(),
+            kind: ItemKind::Assistant { text },
+        };
+        store.save_item(&thread_id, &item).unwrap();
+    }
+    harness.restart().await;
+    let connection = harness.connect().await;
+
+    let at = MediaAt::Shown { item: "shows-150".into(), media: "clip-150.mp4".into() };
+    let request = Request::ThreadMedia { thread_id: thread_id.clone(), at, before: 20, after: 20 };
+    let Message::ThreadMedia { total, videos, first, items, found, .. } = connection.request(&request).await.unwrap()
+    else {
+        panic!("no media came")
+    };
+    assert_eq!((total, videos, found), (600, 300, Some(301)));
+    assert_eq!(first, 280);
+    let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+    assert_eq!(ids, (140..=160).map(|at| format!("shows-{at}")).collect::<Vec<_>>());
+    let shown = motile_core::gallery::gallery(&items, "/");
+    assert_eq!(shown[(301 - first) as usize].media, "clip-150.mp4");
+
+    let request = Request::ThreadMedia {
+        thread_id: thread_id.clone(),
+        at: MediaAt::Index { index: u32::MAX },
+        before: 20,
+        after: 20,
+    };
+    let Message::ThreadMedia { found, items, .. } = connection.request(&request).await.unwrap() else {
+        panic!("no media")
+    };
+    assert_eq!(found, Some(599));
+    assert_eq!(items.last().map(|item| item.id.as_str()), Some("shows-299"));
+
+    let at = MediaAt::Shown { item: "shows-150".into(), media: "notes-150.txt".into() };
+    let request = Request::ThreadMedia { thread_id, at, before: 20, after: 20 };
+    let Message::ThreadMedia { found, items, .. } = connection.request(&request).await.unwrap() else {
+        panic!("no media")
+    };
+    assert_eq!((found, items.len()), (None, 0), "a plain file isn't among them");
+}
+
 /// The states a new link goes through until it is connected, past the one it starts in. Its path
 /// can show up while it still dials, which says nothing new of its state.
 async fn states_until_connected(events: &mut mpsc::UnboundedReceiver<(String, LinkEvent)>) -> Vec<State> {

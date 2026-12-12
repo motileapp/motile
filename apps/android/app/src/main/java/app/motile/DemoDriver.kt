@@ -523,12 +523,14 @@ object DemoDriver {
                 store.view(shown, 0)
             }
             "gallery" -> {
-                val media = store.gallery?.media ?: return
-                val shown = media.getOrNull(rest.substringAfterLast(' ').toIntOrNull() ?: return) ?: return
+                val threadID = store.transcript.threadID ?: return
+                val media = store.threadMedia[threadID] ?: return
+                val place = media.placeOfCell(rest.substringAfterLast(' ').toIntOrNull() ?: return)
+                val shown = media.known[place] ?: return
                 when (rest.substringBefore(' ')) {
                     "show" -> store.showInChat(shown.shownIn)
                     "add" -> store.addToMessage(shown.media, shown.name)
-                    else -> store.view(media.map { it.viewed }, media.indexOf(shown))
+                    else -> store.viewThreadMedia(threadID, place)
                 }
             }
             "markup" -> DemoHooks.markup?.invoke(rest)

@@ -116,7 +116,7 @@ impl MediaViewer {
     }
 
     fn follow_store(&mut self, cx: &mut Context<Self>) {
-        let item = self.store.read(cx).viewing.as_ref().map(|viewing| viewing.item().clone());
+        let item = self.store.read(cx).viewed();
         if item == self.shown {
             return;
         }
@@ -688,13 +688,15 @@ impl MediaViewer {
         div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(menu)
     }
 
-    fn status(&self, item: &ViewedMedia, progress: Option<f64>, failed: bool, cx: &App) -> Div {
+    /// What shows in place of the image or video before it does. Nothing is known yet of one that
+    /// is still on its way from the server.
+    fn status(&self, item: Option<&ViewedMedia>, progress: Option<f64>, failed: bool, cx: &App) -> Div {
         let c = colors(cx);
-        let words: AnyElement = if failed {
+        let words: AnyElement = if let Some(item) = item.filter(|_| failed) {
             div()
                 .child(if item.video { "This video couldn't be loaded." } else { "This image couldn't be loaded." })
                 .into_any_element()
-        } else if let Some(fraction) = progress {
+        } else if let Some((item, fraction)) = item.zip(progress) {
             div()
                 .font_features(crate::ui::tabular_numbers())
                 .child(format!("Downloading {} · {}%", item.name, (fraction * 100.) as u32))
@@ -719,17 +721,18 @@ impl MediaViewer {
 impl Render for MediaViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = crate::window_frame::content_size(window);
-        let Some(viewing) = self.store.read(cx).viewing.clone() else { return div().into_any_element() };
+        let store = self.store.read(cx);
+        let Some(index) = store.viewing.as_ref().map(|viewing| viewing.index) else { return div().into_any_element() };
+        let (item, count) = (store.viewed(), store.viewing_count());
+        let progress = match item.as_ref().map(|item| &item.source) {
+            Some(MediaSource::Media(id)) => store.media_progress.get(id).copied(),
+            _ => None,
+        };
         self.resume_markup(window, cx);
         let markup = self.markup.clone();
         let marking = markup.is_some();
         let markable = self.markable(cx);
-        let item = viewing.item().clone();
-        let progress = match &item.source {
-            MediaSource::Media(id) => self.store.read(cx).media_progress.get(id).copied(),
-            MediaSource::File(_) => None,
-        };
-        let many = viewing.items.len() > 1;
+        let many = count > 1;
         let full_screen = self.full_screen(cx);
         let c = colors(cx);
 
@@ -738,7 +741,7 @@ impl Render for MediaViewer {
         } else {
             match self.video(viewport, full_screen, cx) {
                 Some(video) => video,
-                None => self.status(&item, progress, self.failed, cx).into_any_element(),
+                None => self.status(item.as_ref(), progress, self.failed, cx).into_any_element(),
             }
         };
 
@@ -755,13 +758,9 @@ impl Render for MediaViewer {
             .text_size(TextSize::Sm)
             .font_weight(FontWeight::MEDIUM)
             .text_color(c.foreground)
-            .child(crate::ui::middle_truncated(item.name.clone()))
+            .when_some(item.as_ref(), |title, item| title.child(crate::ui::middle_truncated(item.name.clone())))
             .when(many, |title| {
-                title.child(div().flex_none().text_color(c.muted_foreground).child(format!(
-                    "{} of {}",
-                    viewing.index + 1,
-                    viewing.items.len()
-                )))
+                title.child(div().flex_none().text_color(c.muted_foreground).child(format!("{} of {count}", index + 1)))
             });
 
         let trailing = CORNER_INSET + crate::window_frame::trailing_room(window, cx);
@@ -770,6 +769,7 @@ impl Render for MediaViewer {
             true => MARKUP_NAME_INSET,
             false => (trailing + buttons).max(crate::window_frame::leading_room(window, cx)) + CORNER_INSET,
         };
+        let pilled = item.as_ref().filter(|item| self.file.is_some() || item.shown_in.is_some());
         let corner = div()
             .absolute()
             .top_0()
@@ -777,11 +777,9 @@ impl Render for MediaViewer {
             .flex()
             .items_center()
             .children(markup.as_ref().map(|markup| self.markup_buttons(markup, cx)))
-            .when(!marking && (self.file.is_some() || item.shown_in.is_some()), |corner| {
-                corner.child(self.pill(&item, markable, cx))
-            })
+            .when_some(pilled.filter(|_| !marking), |corner, item| corner.child(self.pill(item, markable, cx)))
             .when(!marking, |corner| {
-                let after_pill = self.file.is_some() || item.shown_in.is_some();
+                let after_pill = pilled.is_some();
                 corner.child(Self::round_button(
                     "close-viewer",
                     "x",

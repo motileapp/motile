@@ -418,8 +418,8 @@ pub struct Store {
     pub transcript_is_empty: bool,
     /// The agents the open thread's agent has started, in the order it started them.
     pub agents: Vec<AgentView>,
-    /// The open thread's images and videos, while its Media tab shows them.
-    pub gallery: Option<gallery::Gallery>,
+    /// What the core has sent of each thread's images and videos, by the thread's id.
+    pub thread_media: HashMap<String, gallery::ThreadMedia>,
     /// The row Show in Chat looks for, which the thread shows it looks for once that takes a moment.
     pub finding: Option<gallery::Finding>,
     /// The drafts whose first message is on its way, until the client has the thread it started.
@@ -621,7 +621,7 @@ impl Store {
             question_answers: HashMap::new(),
             transcript_is_empty: true,
             agents: Vec::new(),
-            gallery: None,
+            thread_media: HashMap::new(),
             finding: None,
             sending_drafts: HashMap::new(),
             outbox: Vec::new(),
@@ -1071,7 +1071,9 @@ impl Store {
                 self.apply_found(thread_id, query, count, current, rows, cx)
             }
             Event::Reveal { thread_id, row_id, range, lit } => self.apply_reveal(thread_id, row_id, range, lit, cx),
-            Event::Gallery { thread_id, media } => self.apply_gallery(thread_id, media, cx),
+            Event::ThreadMedia { thread_id, total, videos, reset, start, media } => {
+                self.apply_thread_media(thread_id, total, videos, reset, start, media)
+            }
             Event::Backup { backup } => self.backup = Some(backup),
             Event::AllServers { all_servers } => self.all_servers = all_servers,
             Event::ServerLinks { links } => self.server_links = links,

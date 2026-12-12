@@ -17,10 +17,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,11 +36,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
-import app.motile.core.Gallery
 import app.motile.core.GalleryMedia
+import app.motile.core.ThreadMedia
 import app.motile.core.addToMessage
 import app.motile.core.showInChat
-import app.motile.core.watchGallery
+import app.motile.core.wantMedia
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.IconSize
@@ -64,23 +63,19 @@ private const val EMPTY = "The images and videos of the thread show up here."
 
 /**
  * The images and videos of the thread, the newest first, in squares that fill the panel's width.
- * They are watched for while the panel is in view.
+ * They are counted as the panel comes into view, and fetched as their squares do.
  */
 @Composable
 fun MediaSurface(threadID: String?) {
     val store = LocalStore.current
-    val watched = threadID?.takeIf { store.rightPanel.isOpen }
-    DisposableEffect(watched) {
-        if (watched == null) return@DisposableEffect onDispose {}
-        store.watchGallery(watched, true)
-        onDispose { store.watchGallery(watched, false) }
-    }
-    val gallery = store.gallery?.takeIf { it.threadID == threadID }
+    val counted = threadID?.takeIf { store.rightPanel.isOpen }
+    LaunchedEffect(counted) { counted?.let(store::countThreadMedia) }
+    val media = threadID?.let { store.threadMedia[it] }
     when {
         threadID == null -> PanelMessage(EMPTY)
-        gallery == null -> PanelLoading()
-        gallery.media.isEmpty() -> PanelMessage(EMPTY)
-        else -> MediaGrid(gallery)
+        media == null -> PanelLoading()
+        media.total == 0 -> PanelMessage(EMPTY)
+        else -> MediaGrid(threadID, media)
     }
 }
 
@@ -107,12 +102,12 @@ object MediaGrid {
 }
 
 @Composable
-private fun MediaGrid(gallery: Gallery) {
+private fun MediaGrid(threadID: String, media: ThreadMedia) {
     val store = LocalStore.current
     val palette = LocalPalette.current
     Column(Modifier.fillMaxSize()) {
         PanelBar {
-            Text(gallery.summary, Modifier.weight(1f), size = TextSize.Xs, weight = FontWeight.Medium, color = palette.mutedForeground, maxLines = 1)
+            Text(media.summary, Modifier.weight(1f), size = TextSize.Xs, weight = FontWeight.Medium, color = palette.mutedForeground, maxLines = 1)
         }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // Half a gap at the edges, which the squares' own halves make as wide as the gap between them.
@@ -122,8 +117,11 @@ private fun MediaGrid(gallery: Gallery) {
             val side = width / columns
             val padding = PaddingValues(start = edge, end = edge, top = edge, bottom = panelEndRoom)
             LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize(), contentPadding = padding) {
-                itemsIndexed(gallery.media, key = { _, media -> media.id }) { index, media ->
-                    MediaSquare(media, side) { store.view(gallery.media.map { it.viewed }, index) }
+                items(media.total, key = media::placeOfCell) { cell ->
+                    val place = media.placeOfCell(cell)
+                    val shown = media.known[place]
+                    if (shown == null) return@items EmptySquare { store.wantMedia(threadID, place) }
+                    MediaSquare(shown, side) { store.viewThreadMedia(threadID, place) }
                 }
             }
         }
@@ -174,6 +172,13 @@ private fun MediaSquare(media: GalleryMedia, side: Dp, open: () -> Unit) {
             }
         }
     }
+}
+
+/** The square of one whose place the core is still fetching, which it asks for as it shows. */
+@Composable
+private fun EmptySquare(want: () -> Unit) {
+    LaunchedEffect(Unit) { want() }
+    Box(Modifier.aspectRatio(1f).padding(MediaGrid.gap / 2).background(LocalPalette.current.backgroundSecondary))
 }
 
 /** What a video's square shows over its poster, as a reply's video does. */

@@ -1761,17 +1761,37 @@ data class ViewedMedia(
 /** Where in the open thread an image or a video is shown: the row, and that row's item. */
 data class ShownIn(val item: String, val row: String)
 
-/** What the viewer has open: the images and videos of the thread, one message or the composer, and which of them is shown. */
-data class Viewing(val items: List<ViewedMedia>, val index: Int) {
-    val item: ViewedMedia get() = items[index]
+/**
+ * What the viewer has open: the images and videos of the thread, one message or the composer, and
+ * the place shown. Of a thread's, only those `known` yet; a place without one waits for it.
+ */
+data class Viewing(val index: Int, val count: Int, val known: Map<Int, ViewedMedia>, val threadID: String? = null) {
+    constructor(items: List<ViewedMedia>, index: Int) : this(index, items.size, items.withIndex().associate { it.index to it.value })
+
+    val item: ViewedMedia? get() = known[index]
+
+    fun stepped(step: Int): Viewing = copy(index = Math.floorMod(index + step, count))
+
+    /**
+     * With what the thread has now. Each one known before stays as it was while it is still at its
+     * place, and the one shown stays until its place is known again.
+     */
+    fun taking(media: ThreadMedia): Viewing {
+        if (media.total == 0) return this
+        val place = index.coerceAtMost(media.total - 1)
+        val fresh = media.known.mapValues { (at, shown) ->
+            val viewed = shown.viewed
+            known[at]?.takeIf { it.shownIn == viewed.shownIn && it.source == viewed.source } ?: viewed
+        }
+        val shown = item?.takeIf { place == index && place !in fresh }
+        return copy(index = place, count = media.total, known = if (shown == null) fresh else fresh + (place to shown))
+    }
 
     companion object {
-        /** The thread's images and videos, open at the one opened from its row, which keeps what it came with; null when the thread doesn't list it. */
-        fun among(thread: List<ViewedMedia>, opened: ViewedMedia): Viewing? {
-            val shownIn = opened.shownIn ?: return null
-            val found = thread.indexOfFirst { it.shownIn == shownIn && it.source == opened.source }
-            if (found < 0) return null
-            return Viewing(thread.toMutableList().apply { set(found, opened) }, found)
+        /** The thread's images and videos, `total` of them, open at the place, where `opened`, when given, keeps what it came with. */
+        fun ofThread(threadID: String, media: ThreadMedia?, total: Int, place: Int, opened: ViewedMedia?): Viewing {
+            val known = media?.known.orEmpty().mapValues { it.value.viewed }
+            return Viewing(place, total, if (opened == null) known else known + (place to opened), threadID)
         }
     }
 }

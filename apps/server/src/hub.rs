@@ -25,11 +25,11 @@ use motile_protocol::wire::{
     AccountSkills, ActionRecord, Activity, Actor, ActorKind, Agent, AgentAccount, AgentLimits, AgentNotice, AllServers,
     Approval, BackupState, BranchInstructions, CONTINUE_PROMPT, ChangedFile, ContextUsed, ContinueSettings,
     CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage, GitStatus, HandoffEnd, Interruption, Item,
-    ItemKind, Media, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL,
-    PageAt, PointedFile, Preferences, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate,
-    Request, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, SkillMention, Subagent, Thread, ThreadChange,
-    ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, bot_of_project,
-    keep_newer,
+    ItemKind, Media, MediaAt, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage,
+    PLAN_TOOL, PageAt, PointedFile, Preferences, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued,
+    QueuedUpdate, Request, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, SkillMention, Subagent, Thread,
+    ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree,
+    bot_of_project, keep_newer,
 };
 use motile_protocol::{error_text, now};
 use serde_json::Value;
@@ -1910,6 +1910,38 @@ impl Hub {
         })
         .await??;
         Ok(Message::Item { item })
+    }
+
+    /// How many images and videos the thread's own items show and the items that show those
+    /// within `before` and `after` places of `at`, the oldest first.
+    pub async fn thread_media(&self, thread_id: &str, at: MediaAt, before: u32, after: u32) -> anyhow::Result<Message> {
+        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
+        let (store, id) = (self.store.clone(), thread_id.to_string());
+        tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            live.flush(&store)?;
+            let rev = live.stored.thread.rev;
+            let counts = store.media_counts(&id)?;
+            let starts: Vec<u32> =
+                counts.iter().scan(0, |next, (_, count, _)| Some(std::mem::replace(next, *next + count))).collect();
+            let total = counts.iter().map(|(_, count, _)| count).sum::<u32>();
+            let videos = counts.iter().map(|(_, _, videos)| videos).sum::<u32>();
+            let found = match &at {
+                MediaAt::Index { index } => total.checked_sub(1).map(|last| (*index).min(last)),
+                MediaAt::Shown { item, media } => counts.iter().position(|(on, _, _)| on == item).and_then(|at| {
+                    let shown = store.item(&id, item).ok()??;
+                    let place = shown.media.iter().filter(|shown| !shown.file).position(|shown| shown.id == *media)?;
+                    Some(starts[at] + place as u32)
+                }),
+            };
+            let Some(found) = found else {
+                return Ok(Message::ThreadMedia { total, videos, rev, first: 0, items: Vec::new(), found: None });
+            };
+            let (first, within) = history::media_window(&starts, &counts, found, before, after);
+            let items = within.iter().filter_map(|&at| store.item(&id, &counts[at].0).transpose());
+            let items = items.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().map(history::for_client).collect();
+            Ok(Message::ThreadMedia { total, videos, rev, first, items, found: Some(found) })
+        })
+        .await?
     }
 
     /// Starts a turn and returns the thread it runs in.
