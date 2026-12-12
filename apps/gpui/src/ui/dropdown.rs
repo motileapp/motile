@@ -236,6 +236,8 @@ pub struct ChoiceDropdown {
     checks: bool,
     choices: Vec<DropdownChoice>,
     trailing: bool,
+    /// It takes the width it is given, as a form's field does.
+    fills: bool,
     shortcut: Option<&'static str>,
     on_close: Option<Run>,
 }
@@ -265,6 +267,7 @@ impl ChoiceDropdown {
             checks: true,
             choices,
             trailing: false,
+            fills: false,
             shortcut: None,
             on_close: None,
         }
@@ -287,6 +290,7 @@ impl ChoiceDropdown {
             checks: false,
             choices: actions,
             trailing: false,
+            fills: false,
             shortcut: None,
             on_close: None,
         }
@@ -301,6 +305,12 @@ impl ChoiceDropdown {
     /// It lines up with its button's trailing edge.
     pub fn trailing(mut self) -> Self {
         self.trailing = true;
+        self
+    }
+
+    /// It takes the width it is given, as a form's field does; give its button `fills` too.
+    pub fn fills(mut self) -> Self {
+        self.fills = true;
         self
     }
 
@@ -467,6 +477,7 @@ impl RenderOnce for ChoiceDropdown {
         div()
             .relative()
             .flex_shrink_0()
+            .when(self.fills, |div| div.w_full().min_w_0())
             .child(anchor.track())
             .children(self.shortcut.map(|command| crate::keyboard::target_pressing(command, pressed)))
             .child(button)

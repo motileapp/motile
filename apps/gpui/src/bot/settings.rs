@@ -21,7 +21,7 @@ use crate::store::{ModelChoices, Store, model_choices};
 use crate::theme::{ControlSize, Surface, TextSize, colors};
 use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::menu::Anchor;
-use crate::ui::{ActionButton, InputField, Spinner, Switch, TextArea, divider_on, text_area_state};
+use crate::ui::{ActionButton, InputField, Spinner, Switch, TextArea, Variant, divider_on, text_area_state};
 
 const FACE: f32 = 80.;
 /// How wide a row's field is, beside what the row is about.
@@ -425,6 +425,7 @@ impl BotSettingsRoute {
             &self.target(),
             ControlSize::Large,
             Surface::Card,
+            Variant::Outline,
             self.picker.is_some(),
             &self.model_anchor,
             move |_, cx| {
@@ -501,6 +502,6 @@ impl Render for BotSettingsRoute {
                     cx.stop_propagation();
                 }
             }))
-            .children(self.picker.clone().map(|picker| picker::dropped(picker, &self.model_anchor, window)))
+            .children(self.picker.clone().map(|picker| picker::dropped(picker, &self.model_anchor, true, window)))
     }
 }

@@ -65,6 +65,10 @@ struct ModelPickerField: View {
     @Environment(AppStore.self) private var store
     let target: ModelPickerTarget
     var size = ControlSize.regular
+    /// Filled as a form's other fields are, or `outline` in a settings row.
+    var variant = ButtonVariant.secondary
+    /// Its picker lines up with its trailing edge, as where it stands at the end of a settings row.
+    var trailing = false
     @State private var open = false
     @State private var accessOpen = false
 
@@ -86,7 +90,7 @@ struct ModelPickerField: View {
                 guard open else { return nil }
                 let picker = ModelPicker(part: .model, agent: target.model?.agent, target: target, accessOpen: $accessOpen) { open = false }
                     .environment(store)
-                return OpenDropdown.Shown(anchor: anchor, content: AnyView(picker)) {
+                return OpenDropdown.Shown(anchor: anchor, content: AnyView(picker), trailing: trailing) {
                     guard !accessOpen else { return accessOpen = false }
                     open = false
                 } closeAll: {
@@ -95,7 +99,7 @@ struct ModelPickerField: View {
                 }
             }
         }
-        .buttonStyle(ControlButtonStyle(look: ControlLook(variant: .secondary, size: size, selected: open)))
+        .buttonStyle(ControlButtonStyle(look: ControlLook(variant: variant, size: size, selected: open)))
         .disabled(target.choices.isEmpty)
         .accessibilityLabel("Model, effort and access")
     }

@@ -241,7 +241,7 @@ struct BotSettingsView: View {
                         SettingsRow {
                             SettingsLabel("Model", description: (draft?.access ?? bot.access).detail)
                         } trailing: {
-                            ModelPickerField(target: modelTarget, size: .large)
+                            ModelPickerField(target: modelTarget, size: .large, variant: .outline, trailing: true)
                                 .fixedSize()
                         }
                     }

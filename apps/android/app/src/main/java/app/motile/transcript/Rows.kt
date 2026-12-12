@@ -183,7 +183,7 @@ class RowModel(
                 "gap" -> Kind.Gap
                 else -> Kind.Unknown
             }
-            val above = (kind as? Kind.Prose)?.bubble?.let { if (it.first) ChatBubble.speakerGap else ChatBubble.runGap } ?: Typesetter.spaceAbove(json)
+            val above = (kind as? Kind.Prose)?.bubble?.above ?: Typesetter.spaceAbove(json)
             return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above)
         }
 
@@ -764,12 +764,15 @@ class MediaContent(json: JSON) {
 }
 
 /** A chat's reply drawn as a bubble, as the core's `bubble` says. In a group chat the `member`'s name tops the first bubble of its run and its face stands beside the last. */
-class ChatBubble(val member: GroupFace?, val first: Boolean, val last: Boolean) {
+class ChatBubble(val member: GroupFace?, val first: Boolean, val last: Boolean, val underLine: Boolean = false) {
     val showsName: Boolean get() = first && member != null
     val showsFace: Boolean get() = last && member != null
 
+    /** The room above it: a little within a run of one speaker's, more where another speaks, and none under a line, which keeps its own room. */
+    val above: Float get() = if (underLine) 0f else if (first) speakerGap else runGap
+
     companion object {
-        fun of(json: JSON) = ChatBubble(json.obj("member")?.let(GroupFace::of), json.bool("first"), json.bool("last"))
+        fun of(json: JSON) = ChatBubble(json.obj("member")?.let(GroupFace::of), json.bool("first"), json.bool("last"), json.bool("under_line"))
 
         /** The room above a chat's bubble: a little within a run of one speaker's, more where another speaks. */
         val runGap = app.motile.platform.scaled(6f)

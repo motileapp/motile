@@ -1185,12 +1185,13 @@ pub fn placed(picker: Entity<ModelPicker>, button: &Anchor, window: &Window) -> 
 }
 
 /// Lays the picker out as a dropdown from the field it opens from, over the modals too, on a
-/// backdrop that takes the presses around it.
-pub fn dropped(picker: Entity<ModelPicker>, field: &Anchor, window: &Window) -> impl IntoElement {
+/// backdrop that takes the presses around it. A `trailing` one lines up with the field's trailing
+/// edge, as where the field stands at the end of a settings row.
+pub fn dropped(picker: Entity<ModelPicker>, field: &Anchor, trailing: bool, window: &Window) -> impl IntoElement {
     let around = picker.clone();
     let layer =
         backdrop("model-picker-layer", move |_, cx| around.update(cx, |picker, cx| picker.press_around(cx)), window)
-            .child(drop_from(field.bounds(), false, window).child(picker));
+            .child(drop_from(field.bounds(), trailing, window).child(picker));
     deferred(anchored().position(crate::window_frame::content_origin(window)).child(layer))
         .with_priority(crate::ui::menu::PRIORITY)
 }
@@ -1206,23 +1207,25 @@ pub fn field(
     on_click: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Stateful<Div> {
-    field_on(id, target, size, Surface::Background, open, anchor, on_click, cx)
+    field_on(id, target, size, Surface::Background, Variant::Secondary, open, anchor, on_click, cx)
 }
 
-/// A `field` on the given surface, like a settings card.
+/// A `field` on the given surface, like a settings card, filled as a form's other fields are or
+/// `Outline` in a settings row.
 #[allow(clippy::too_many_arguments)]
 pub fn field_on(
     id: impl Into<SharedString>,
     target: &dyn PickerTarget,
     size: ControlSize,
     surface: Surface,
+    variant: Variant,
     open: bool,
     anchor: &Anchor,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Stateful<Div> {
     let c = colors(cx);
-    let mut look = Look::new(Variant::Secondary, size);
+    let mut look = Look::new(variant, size);
     look.selected = open;
     look.surface = surface;
     let symbol = size.symbol();
@@ -1258,6 +1261,7 @@ pub fn field_on(
         .overflow_hidden()
         .rounded(px(look.radius()))
         .bg(look.fill(false, c))
+        .when_some(look.border(c), |field, border| field.border_1().border_color(border))
         .hover(move |field| field.bg(lit))
         .active(move |field| field.bg(lit))
         .text_color(look.foreground(false, c))

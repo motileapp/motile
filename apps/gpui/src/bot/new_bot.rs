@@ -16,7 +16,7 @@ use crate::store::{ModelChoices, Store, model_choices};
 use crate::theme::{self, ControlSize, colors};
 use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::menu::Anchor;
-use crate::ui::{ActionButton, InputField, Select};
+use crate::ui::{ActionButton, InputField};
 
 const FORM_WIDTH: f32 = 400.;
 const FACE: f32 = 96.;
@@ -188,23 +188,22 @@ impl NewBotRoute {
             cx,
         );
         let server = (servers.len() > 1).then(|| {
-            let ids: Vec<String> = servers.iter().map(|server| server.id.clone()).collect();
-            let selected = ids.iter().position(|id| Some(id) == form.server_id.as_ref());
             let handle = self.store.clone();
-            Select::new(
+            super::server_field(
                 "new-bot-server",
-                servers.iter().map(|server| SharedString::from(server.name.clone())).collect(),
-                selected,
+                &servers,
+                form.server_id.as_ref(),
+                ControlSize::Large,
+                form.creating,
+                move |id, _, cx| {
+                    handle.update(cx, |store, cx| {
+                        let Some(form) = store.bots.new_bot.as_mut() else { return };
+                        form.move_to(Some(id));
+                        cx.notify();
+                    })
+                },
+                cx,
             )
-            .size(ControlSize::Large)
-            .disabled(form.creating)
-            .on_select(move |index, _, cx| {
-                handle.update(cx, |store, cx| {
-                    let Some(form) = store.bots.new_bot.as_mut() else { return };
-                    form.move_to(ids.get(index).cloned());
-                    cx.notify();
-                })
-            })
         });
         let target = NewBotTarget { store: self.store.clone() };
         let runs = target.model(cx).is_some();
@@ -308,6 +307,6 @@ impl Render for NewBotRoute {
             ))
             .child(crate::ui::window_drag_strip("new-bot-top-bar", theme::TOP_BAR, &self.moving))
             .child(top_bar)
-            .children(self.picker.clone().map(|picker| picker::dropped(picker, &self.model_anchor, window)))
+            .children(self.picker.clone().map(|picker| picker::dropped(picker, &self.model_anchor, false, window)))
     }
 }

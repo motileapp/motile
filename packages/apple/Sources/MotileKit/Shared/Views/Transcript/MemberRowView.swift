@@ -27,12 +27,19 @@ struct ChatBubble {
     let member: MemberLine?
     let first: Bool
     let last: Bool
+    /// Right under a line across the chat, which keeps its own room.
+    let underLine: Bool
 
     init(json: JSON) {
         member = json.object("member").map(MemberLine.init(json:))
         first = json.bool("first")
         last = json.bool("last")
+        underLine = json.bool("under_line")
     }
+
+    /// The room above it: a little within a run of one speaker's, more where another speaks, and
+    /// none under a line.
+    var above: CGFloat { underLine ? 0 : first ? ProseRowView.speakerGap : ProseRowView.runGap }
 
     /// The room left of a group chat's bubbles, where the faces stand.
     static let facesColumn = faceSide + faceGap

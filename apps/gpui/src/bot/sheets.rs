@@ -8,10 +8,10 @@ use super::routine::{self, NewRoutineSheet};
 use super::{MemberList, form_field, member_picker};
 use crate::store::Store;
 use crate::store::bots::NewGroupForm;
-use crate::theme::TextSize;
+use crate::theme::{ControlSize, TextSize};
 use crate::ui::modal::{Answer, Confirmation, confirmation, modal, presented};
 use crate::ui::reorder::Handlers;
-use crate::ui::{ActionButton, Select, sharing};
+use crate::ui::{ActionButton, sharing};
 
 const NEW_GROUP_WIDTH: f32 = 480.;
 
@@ -96,25 +96,25 @@ impl BotSheets {
             store.bot_servers().into_iter().filter(|server| !store.bots_of_server(&server.id).is_empty()).collect();
         let bots = form.server_id.as_ref().map(|id| store.bots_of_server(id)).unwrap_or_default();
         let server = (servers.len() > 1).then(|| {
-            let ids: Vec<String> = servers.iter().map(|server| server.id.clone()).collect();
-            let selected = ids.iter().position(|id| Some(id) == form.server_id.as_ref());
             let handle = self.store.clone();
-            let select = Select::new(
+            let select = super::server_field(
                 "new-group-server",
-                servers.iter().map(|server| SharedString::from(server.short_name.clone())).collect(),
-                selected,
-            )
-            .on_select(move |index, _, cx| {
-                handle.update(cx, |store, cx| {
-                    let Some(form) = store.bots.new_group.as_mut() else { return };
-                    let picked = ids.get(index).cloned();
-                    if picked != form.server_id {
-                        form.server_id = picked;
-                        form.members.clear();
-                    }
-                    cx.notify();
-                })
-            });
+                &servers,
+                form.server_id.as_ref(),
+                ControlSize::Regular,
+                false,
+                move |picked, _, cx| {
+                    handle.update(cx, |store, cx| {
+                        let Some(form) = store.bots.new_group.as_mut() else { return };
+                        if Some(&picked) != form.server_id.as_ref() {
+                            form.server_id = Some(picked);
+                            form.members.clear();
+                        }
+                        cx.notify();
+                    })
+                },
+                cx,
+            );
             div().pb(px(16.)).child(form_field("Server", None, select, cx))
         });
         let members = if bots.len() < 2 {
