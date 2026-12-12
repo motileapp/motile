@@ -285,8 +285,6 @@ enum Input {
     },
     /// Time to copy the servers' threads between them.
     Relay,
-    /// Time to ask a gateway that seemed behind for its version again.
-    CheckGateway,
     RelayProgress(relay::Progress),
     Relayed(relay::Round),
     /// A server's copy of a removed server's projects and threads.
@@ -822,11 +820,6 @@ struct Gateway {
     sign_in: Option<gateway::SignIn>,
     /// The account the sign-in being started signs in again.
     signing_in_again: Option<String>,
-    /// The release its version was last asked against while no view showed it, and when: the
-    /// version kept of it is from whenever it was last seen, so the client asks it again once a
-    /// newer release is out, and then every while as long as it is behind.
-    checked: Option<(String, Instant)>,
-    recheck: Option<AbortHandle>,
 }
 
 /// The account's bucket, as this device keeps it and gives it to the servers.
@@ -1380,10 +1373,6 @@ impl Core {
                 }
             }
             Input::Relay => self.start_relay(),
-            Input::CheckGateway => {
-                self.gateway.recheck = None;
-                self.sync_gateway();
-            }
             Input::RelayProgress(progress) => self.relay_progress(progress),
             Input::Relayed(round) => self.relayed(round),
             Input::CopiesFetched { origin, projects, threads } => self.copies_fetched(&origin, projects, threads),
@@ -2059,8 +2048,9 @@ impl Core {
         self.me.devices.iter().find(|device| device.kind == DeviceKind::Gateway)
     }
 
-    /// Connects to the account's gateway while a view shows it, and lets go of it otherwise or once
-    /// it is another.
+    /// Connects to the account's gateway while a view shows it or while the version kept of it is
+    /// behind the newest release, so the update the sidebar offers goes as soon as the gateway runs
+    /// it, and lets go of it otherwise or once it is another.
     fn sync_gateway(&mut self) {
         let key = self.gateway_device().map(|device| device.public_key.clone());
         if self.gateway.state.is_none() {
@@ -2070,7 +2060,7 @@ impl Core {
             self.gateway.state = None;
             self.gateway.sign_in = None;
         }
-        let wanted = key.filter(|_| self.gateway.watching || self.gateway_unchecked());
+        let wanted = key.filter(|_| self.gateway.watching || self.gateway_behind());
         let linked = self.gateway.link.as_ref().map(|link| link.key.clone());
         if wanted != linked || self.gateway.link.is_some() && self.endpoint.is_none() {
             if let Some(link) = self.gateway.link.take() {
@@ -2084,12 +2074,15 @@ impl Core {
                 let emit: gateway::Emit = Arc::new(move |event| {
                     let _ = inputs.send(Input::Gateway { key: key.clone(), event });
                 });
-                let link = GatewayLink::connect(endpoint, address, self.away.clone(), emit);
+                let link = GatewayLink::connect(endpoint, address, self.away.clone(), self.gateway.watching, emit);
                 if self.binding.is_some() {
                     link.retire();
                 }
                 self.gateway.link = Some(link);
             }
+        }
+        if let Some(link) = &self.gateway.link {
+            link.set_polling(self.gateway.watching);
         }
         self.emit_gateway();
     }
@@ -2097,32 +2090,6 @@ impl Core {
     fn gateway_behind(&self) -> bool {
         let kept = self.gateway.state.as_ref().map(|(_, state)| state.version.as_str());
         gateway::behind(kept, self.latest_release.as_deref())
-    }
-
-    fn gateway_unchecked(&self) -> bool {
-        let kept = self.gateway.state.as_ref().map(|(_, state)| state.version.as_str());
-        let checked = self.gateway.checked.as_ref().map(|(release, at)| (release.as_str(), at.elapsed()));
-        gateway::unchecked(kept, self.latest_release.as_deref(), checked)
-    }
-
-    /// Ends a look at the gateway's version that no view asked for, once it answered or couldn't be
-    /// reached, and asks again in a while if it is still behind.
-    fn gateway_checked(&mut self) {
-        if self.gateway.watching || self.gateway.link.is_none() {
-            return;
-        }
-        if let Some(latest) = self.latest_release.clone() {
-            self.gateway.checked = Some((latest, Instant::now()));
-        }
-        if self.gateway_behind() && self.gateway.recheck.is_none() {
-            let inputs = self.inputs.clone();
-            let timer = tokio::spawn(async move {
-                tokio::time::sleep(gateway::RECHECK).await;
-                let _ = inputs.send(Input::CheckGateway);
-            });
-            self.gateway.recheck = Some(timer.abort_handle());
-        }
-        self.sync_gateway();
     }
 
     fn emit_gateway(&self) {
@@ -2143,21 +2110,17 @@ impl Core {
             return;
         }
         match event {
-            GatewayEvent::Status(status) => {
-                let unreachable = matches!(status.state, State::Disconnected | State::Refused);
-                self.gateway.status = status;
-                if unreachable && !self.gateway.watching {
-                    return self.gateway_checked();
-                }
-            }
+            GatewayEvent::Status(status) => self.gateway.status = status,
             GatewayEvent::State(state) => {
-                if self.gateway.state.as_ref().is_none_or(|(_, known)| *known != state) {
-                    let kept = (key.to_string(), state);
-                    self.cache.keep("gateway", &kept);
-                    self.gateway.state = Some(kept);
+                if self.gateway.state.as_ref().is_some_and(|(_, known)| *known == state) {
+                    return;
                 }
-                if !self.gateway.watching {
-                    return self.gateway_checked();
+                let kept = (key.to_string(), state);
+                self.cache.keep("gateway", &kept);
+                self.gateway.state = Some(kept);
+                if !self.gateway.watching && !self.gateway_behind() {
+                    // It caught up: the link was only kept for that.
+                    return self.sync_gateway();
                 }
             }
         }
