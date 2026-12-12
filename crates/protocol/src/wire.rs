@@ -488,9 +488,11 @@ pub enum BotShape {
     Square,
     Pill,
     Triangle,
+    Home,
     Hexagon,
     Cloud,
     Drop,
+    Ghost,
     /// What a shape of a newer server is drawn as.
     #[default]
     #[serde(other)]
@@ -498,8 +500,18 @@ pub enum BotShape {
 }
 
 impl BotShape {
-    pub const ALL: [Self; 8] =
-        [Self::Circle, Self::Blob, Self::Square, Self::Pill, Self::Triangle, Self::Hexagon, Self::Cloud, Self::Drop];
+    pub const ALL: [Self; 10] = [
+        Self::Circle,
+        Self::Blob,
+        Self::Square,
+        Self::Pill,
+        Self::Triangle,
+        Self::Home,
+        Self::Hexagon,
+        Self::Cloud,
+        Self::Drop,
+        Self::Ghost,
+    ];
 }
 
 /// Each is a theme token, `bot-<colour>`.
@@ -851,7 +863,8 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// action. 2: compactions. 3: what each agent spent. 4: the account an error has to sign in. 5: the
 /// side chats a message points at. 6: the server of an agent that acts from or runs on another one.
 /// 7: a dialog the server told the agent of. 8: the files of the thread's folder a reply points at.
-pub const ITEMS_FORMAT: u32 = 8;
+/// 9: the home and the ghost shapes of a bot's face.
+pub const ITEMS_FORMAT: u32 = 9;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -4882,7 +4895,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (8, "f5d3b063f6c74322".to_string()),
+            (9, "9e08ad7ccd271438".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

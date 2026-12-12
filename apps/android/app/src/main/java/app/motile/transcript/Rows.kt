@@ -183,7 +183,7 @@ class RowModel(
                 "gap" -> Kind.Gap
                 else -> Kind.Unknown
             }
-            val above = (kind as? Kind.Prose)?.bubble?.let { if (it.first) ChatBubble.speakerGap else ChatBubble.RUN_GAP } ?: Typesetter.spaceAbove(json)
+            val above = (kind as? Kind.Prose)?.bubble?.let { if (it.first) ChatBubble.speakerGap else ChatBubble.runGap } ?: Typesetter.spaceAbove(json)
             return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above)
         }
 
@@ -291,7 +291,7 @@ class MessageText(val text: String, val links: List<TextLink>, val skills: List<
     }.warm()
 }
 
-/** A reply's prose; one `bubbled` in a chat's bubble has its lines and paragraphs as far apart as a message's. */
+/** A reply's prose; one `bubbled` in a chat's bubble has its text in the foreground's colour. */
 class ProseContent(json: JSON, bubbled: Boolean = false) {
     val source = ProseSource(json)
     /** Code inside it still waits for highlighting. */
@@ -771,9 +771,9 @@ class ChatBubble(val member: GroupFace?, val first: Boolean, val last: Boolean) 
     companion object {
         fun of(json: JSON) = ChatBubble(json.obj("member")?.let(GroupFace::of), json.bool("first"), json.bool("last"))
 
-        /** The room above a chat's bubble: little within a run of one speaker's, more where another speaks. */
-        const val RUN_GAP = 3f
-        val speakerGap = app.motile.platform.scaled(10f)
+        /** The room above a chat's bubble: a little within a run of one speaker's, more where another speaks. */
+        val runGap = app.motile.platform.scaled(6f)
+        val speakerGap = app.motile.platform.scaled(18f)
     }
 }
 

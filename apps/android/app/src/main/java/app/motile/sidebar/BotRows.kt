@@ -170,7 +170,7 @@ private fun SlimChatRow(
         }
         if (hovering && asleep) {
             OnRowSurface(Modifier.align(Alignment.CenterEnd).padding(end = sidebarRowInset + ControlSize.insetMargin)) {
-                ActionButton(icon = Symbol.Sun, help = "Wake", size = ControlSize.Inset, onClick = wake)
+                ActionButton(icon = Symbol.Undo2, help = "Wake", size = ControlSize.Inset, onClick = wake)
             }
         }
     }

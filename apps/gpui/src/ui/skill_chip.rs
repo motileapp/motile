@@ -45,7 +45,7 @@ impl Kind {
             Self::File => "file-text",
             Self::Model(_) => SYMBOL,
             Self::Server(icon) => icon,
-            Self::Member => "bot",
+            Self::Member => "bot-face",
         }
     }
 

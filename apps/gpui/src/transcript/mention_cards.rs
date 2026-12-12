@@ -262,15 +262,7 @@ fn member_details(store: &Store, bot: &motile_core::bots::BotView, cx: &App) -> 
     let tint = face_color(bot.color, cx);
     let (state, state_color) = member_state(bot, cx);
     let model = store.label_of_model(bot.bot.model.as_deref(), &bot.bot.agent_account, bot.bot.agent, &bot.server_id);
-    let next = bot
-        .routines
-        .iter()
-        .filter(|routine| routine.next_text.is_some() && routine.routine.next_run_at.is_some())
-        .min_by(|a, b| a.routine.next_run_at.unwrap_or(f64::MAX).total_cmp(&b.routine.next_run_at.unwrap_or(f64::MAX)))
-        .map(|routine| {
-            let when = routine.next_text.as_deref().unwrap_or_default();
-            format!("{} · {}", routine.routine.name, when.strip_prefix("Next: ").unwrap_or(when))
-        });
+    let next = next_routine(bot);
     let fact =
         |label: &'static str, value: String, tone: Hsla| {
             div()
@@ -369,10 +361,22 @@ fn card_action(
 }
 
 /// What the bot does now, in the colour the Mac's card says it in.
+/// The routine the bot runs soonest, and when: "Daily digest · tomorrow at 9:00".
+pub fn next_routine(bot: &motile_core::bots::BotView) -> Option<String> {
+    bot.routines
+        .iter()
+        .filter(|routine| routine.next_text.is_some() && routine.routine.next_run_at.is_some())
+        .min_by(|a, b| a.routine.next_run_at.unwrap_or(f64::MAX).total_cmp(&b.routine.next_run_at.unwrap_or(f64::MAX)))
+        .map(|routine| {
+            let when = routine.next_text.as_deref().unwrap_or_default();
+            format!("{} · {}", routine.routine.name, when.strip_prefix("Next: ").unwrap_or(when))
+        })
+}
+
 fn member_state(bot: &motile_core::bots::BotView, cx: &App) -> (String, Hsla) {
     let c = colors(cx);
     if bot.bot.asleep_at.is_some() {
-        return ("Asleep".to_string(), c.muted_foreground);
+        return ("Resting".to_string(), c.muted_foreground);
     }
     if bot.needs_you {
         return ("Needs you".to_string(), c.warning);

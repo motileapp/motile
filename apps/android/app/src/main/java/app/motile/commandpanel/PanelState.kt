@@ -28,7 +28,6 @@ import app.motile.core.NewBot
 import app.motile.core.botServers
 import app.motile.core.createBot
 import app.motile.core.openNewBot
-import app.motile.core.groupServers
 import app.motile.core.openNewGroup
 import app.motile.core.selectedChat
 import app.motile.core.setMuted
@@ -511,7 +510,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     private val botItems: List<PanelItem>
         get() = (store.activeBots + store.workingBots + store.sleepingBots).map { bot ->
             val state = when {
-                bot.isAsleep -> "asleep"
+                bot.isAsleep -> "resting"
                 bot.needsYou -> "needs you"
                 bot.chat.working -> "working"
                 else -> bot.lastAt?.let { Time.ago(it) } ?: "new"
@@ -524,7 +523,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     private val groupItems: List<PanelItem>
         get() = (store.activeGroups + store.workingGroups + store.sleepingGroups).map { group ->
             val state = when {
-                group.isAsleep -> "asleep"
+                group.isAsleep -> "resting"
                 group.needsYou -> "needs you"
                 group.chat.working -> "working"
                 else -> group.lastAt?.let { Time.ago(it) } ?: "new"
@@ -542,7 +541,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                 val on = if (servers.size > 1) " on ${server.shortName}" else ""
                 PanelItem(
                     "create-bot-${server.id}", if (name.isEmpty()) "Name the bot" else "Create $name$on",
-                    "A face of its own, and its greeting once it is made", PanelIcon.Glyph(Symbol.Bot),
+                    "A face of its own, and its greeting once it is made", PanelIcon.Glyph(Symbol.BotFace),
                 ) { store.createBot(NewBot(name = name, serverID = server.id)) }.apply { off = name.isEmpty() }
             }
             return items + PanelItem("choose-face", "Choose a face…", "Its colour and shape, then its name", PanelIcon.Glyph(Symbol.Palette)) {
@@ -562,7 +561,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             if (bot.chat.busy) {
                 items += PanelItem("stop", "Stop the agent", bot.name, PanelIcon.Glyph(Symbol.CircleStop)) { store.stop() }.apply { keys = store.shortcuts.label("thread.stop") }
             }
-            items += PanelItem("sleep", if (bot.isAsleep) "Wake" else "Sleep", bot.name, PanelIcon.Glyph(if (bot.isAsleep) Symbol.Sun else Symbol.Moon)) {
+            items += PanelItem("sleep", if (bot.isAsleep) "Wake" else "Rest", bot.name, PanelIcon.Glyph(if (bot.isAsleep) Symbol.Sun else Symbol.Moon)) {
                 store.toggleArchived()
             }.apply { keys = store.shortcuts.label("thread.done") }
             items += PanelItem("mute", if (bot.muted) "Unmute" else "Mute", bot.name, PanelIcon.Glyph(if (bot.muted) Symbol.Bell else Symbol.BellOff)) {
@@ -589,7 +588,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             if (group.chat.busy) {
                 items += PanelItem("stop", "Stop the agents", group.title, PanelIcon.Glyph(Symbol.CircleStop)) { store.stop() }.apply { keys = store.shortcuts.label("thread.stop") }
             }
-            items += PanelItem("sleep", if (group.isAsleep) "Wake" else "Sleep", group.title, PanelIcon.Glyph(if (group.isAsleep) Symbol.Sun else Symbol.Moon)) {
+            items += PanelItem("sleep", if (group.isAsleep) "Wake" else "Rest", group.title, PanelIcon.Glyph(if (group.isAsleep) Symbol.Sun else Symbol.Moon)) {
                 store.toggleArchived()
             }.apply { keys = store.shortcuts.label("thread.done") }
             items += PanelItem("mute", if (group.muted) "Unmute" else "Mute", group.title, PanelIcon.Glyph(if (group.muted) Symbol.Bell else Symbol.BellOff)) {
@@ -655,10 +654,10 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                 PanelItem("new-thread", "New thread", "Choose a project to start in", PanelIcon.Glyph(Symbol.SquarePen), keepsOpen = true) {
                     open(PanelPage.Projects)
                 }.keyed("chat.new"),
-                PanelItem("new-bot", "New bot", "A persistent assistant with routines and memory", PanelIcon.Glyph(Symbol.Bot), keepsOpen = true) {
+                PanelItem("new-bot", "New bot", "A persistent assistant with routines and memory", PanelIcon.Glyph(Symbol.BotFace), keepsOpen = true) {
                     open(PanelPage.NewBot)
                 },
-                if (store.groupServers.isEmpty()) null else PanelItem("new-group", "New group chat", "Two or more bots of a server, in one chat", PanelIcon.Glyph(Symbol.Users)) {
+                if (store.botServers.isEmpty()) null else PanelItem("new-group", "New group chat", "Two or more bots of a server, in one chat", PanelIcon.Glyph(Symbol.BotGroup)) {
                     store.openNewGroup()
                 },
                 PanelItem("go-to-thread", "Go to…", goToDetail, PanelIcon.Glyph(Symbol.MessageSquareText), keepsOpen = true) {

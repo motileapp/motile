@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The shapes a bot's face can have, in the New Bot page's order.
 enum BotShape: String, CaseIterable, Identifiable {
-    case circle, blob, square, pill, triangle, hexagon, cloud, drop
+    case circle, blob, square, pill, triangle, home, hexagon, cloud, drop, ghost
 
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
@@ -274,7 +274,7 @@ struct BotInfo: Equatable, Identifiable {
     var waitsFor: Ask? { chat.waitsFor }
 
     /// Where the sidebar lists it, among the threads of its part: by position while awake, by
-    /// when it fell asleep in the Sleeping section.
+    /// when it fell asleep in the Resting section.
     var listedAt: Double {
         switch section {
         case .active: position
@@ -296,6 +296,13 @@ struct NewBot: Equatable {
     var color = BotColor.allCases.randomElement() ?? .blue
     /// The server it is made on, where there is a choice.
     var serverID: String?
+    /// The model it runs, under which account and at which effort, once picked on the page. Until
+    /// then the composer's last choices on its server.
+    var model: String?
+    var agentAccount: String?
+    var effort: String?
+    /// How much it may do without asking.
+    var access = Access.auto
     /// Its server is making it.
     var creating = false
 
@@ -396,22 +403,60 @@ extension AppStore {
         newBot = bot
     }
 
-    /// Makes the bot on its server with the composer's last choices there, and opens it once its
-    /// server has it. Its greeting comes from the server. Without `new`, the New Bot page's.
+    /// Makes the new bot on another server, with that server's models.
+    func setNewBotServer(_ id: String) {
+        guard newBot?.serverID != id else { return }
+        newBot?.serverID = id
+        newBot?.model = nil
+        newBot?.agentAccount = nil
+        newBot?.effort = nil
+    }
+
+    /// The model a new bot runs, its account and its effort: those picked for it, else the
+    /// composer's last on its server, else the server's first.
+    func newBotRuns(_ bot: NewBot, on server: Server) -> (model: ModelInfo?, account: AgentAccount?, effort: String?) {
+        let named = bot.model ?? preferences.string("new.model-\(server.id)")
+        guard let model = server.models.first(where: { $0.named(named) }) ?? server.models.first else { return (nil, nil, nil) }
+        let remembered = server.account(bot.agentAccount ?? preferences.string("new.agentAccount-\(server.id)"), of: model.agent)
+        let account = remembered.flatMap { model.runs(under: $0) ? $0 : nil } ?? server.accounts(of: model.agent).first { model.runs(under: $0) }
+        let effort = model.efforts.isEmpty ? nil : BotSettingsDraft.effort(bot.effort ?? preferences.string("new.effort-\(server.id)") ?? "", of: model)
+        return (model, account, effort)
+    }
+
+    /// What the New Bot page's model picker chooses for: the bot it makes.
+    func newBotPickerTarget(_ bot: NewBot) -> ModelPickerTarget? {
+        guard let server = server(bot.serverID ?? botServers.first?.id) else { return nil }
+        let runs = newBotRuns(bot, on: server)
+        return ModelPickerTarget(
+            choices: botPickerChoices(on: server, agents: Agent.allCases), server: server, model: runs.model, account: runs.account,
+            modelLabel: runs.model.map { server.label(of: $0, account: runs.account?.id) } ?? "No model",
+            proxied: runs.model.map { server.runsThroughGateway(runs.account?.id, of: $0.agent) } ?? false,
+            pinned: runs.model.map { server.runsPinned(runs.account?.id, of: $0.agent) } ?? false,
+            effort: runs.effort, contexts: false, access: bot.access,
+            setModel: { [unowned self] model, account in
+                newBot?.model = model.id
+                newBot?.agentAccount = account.id
+            },
+            setEffort: { [unowned self] in newBot?.effort = $0 },
+            setAccess: { [unowned self] in newBot?.access = $0 }
+        )
+    }
+
+    /// Makes the bot on its server with the model picked for it, and opens it once its server has
+    /// it. Its greeting comes from the server. Without `new`, the New Bot page's.
     func createBot(_ new: NewBot? = nil) {
         let fromPage = new == nil
         guard var bot = new ?? newBot, !bot.creating, !bot.trimmedName.isEmpty, let server = server(bot.serverID ?? botServers.first?.id) else { return }
         bot.creating = true
         if fromPage { newBot = bot }
-        let model = preferences.string("new.model-\(server.id)")
-        let agent = (server.models.first { $0.named(model) } ?? server.models.first)?.agent ?? .claude
+        let runs = newBotRuns(bot, on: server)
         var request: JSON = [
             "id": UUID().uuidString.lowercased(), "name": bot.trimmedName, "face": ["shape": bot.shape.rawValue, "color": bot.color.rawValue],
-            "agent": agent.rawValue, "time_zone": TimeZone.current.identifier,
+            "agent": (runs.model?.agent ?? .claude).rawValue, "access": bot.access.rawValue, "time_zone": TimeZone.current.identifier,
         ]
-        request["model"] = model
-        request["agent_account"] = preferences.string("new.agentAccount-\(server.id)")
-        request["effort"] = preferences.string("new.effort-\(server.id)")
+        request["model"] = runs.model?.id
+        request["agent_account"] = runs.account?.id
+        request["effort"] = runs.effort
         core.send("request", ["server_id": server.id, "request": ["type": "create_bot", "bot": request]]) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -491,13 +536,14 @@ extension AppStore {
 
     func openBotSettings(_ bot: BotInfo) {
         closePanel()
+        closeRoute()
         editingBotID = bot.id
     }
 
     /// What a bot's menu offers, in groups a line divides.
     func botActions(for bot: BotInfo) -> [[RowAction]] {
         guard !bot.deleting else { return [] }
-        let sleep = bot.isAsleep ? RowAction(title: "Wake") { self.wake(bot) } : RowAction(title: "Sleep") { self.sleep(bot, fromSidebar: true) }
+        let sleep = bot.isAsleep ? RowAction(title: "Wake") { self.wake(bot) } : RowAction(title: "Rest") { self.sleep(bot, fromSidebar: true) }
         let mute = RowAction(title: bot.muted ? "Unmute" : "Mute") { self.setMuted(bot, !bot.muted) }
         let settings = RowAction(title: "Settings") { self.openBotSettings(bot) }
         let delete = [RowAction(title: "Delete", destructive: true) { self.deletingBot = bot }]

@@ -5,7 +5,6 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::bots::FaceDrawing;
-use motile_protocol::wire::GitHubState;
 
 use super::rows::thread_status;
 use super::{
@@ -13,11 +12,12 @@ use super::{
     stop_press,
 };
 use crate::models::{ThreadInfo, ago};
-use crate::store::{PanelPage, Store};
+use crate::store::Store;
 use crate::theme::{ControlSize, IconSize, Layer, Surface, TextSize, colors};
 use crate::ui::bot_face::{Mood, face_color, group_faces, moving_face};
+use crate::ui::dropdown::{ChoiceDropdown, DropdownChoice};
 use crate::ui::menu::Menu;
-use crate::ui::{ActionButton, KeyCaps, icons, tooltip};
+use crate::ui::{ActionButton, KeyCaps, dropdown_list, icons, tooltip};
 
 /// The room between a face and the lines beside it.
 const FACE_GAP: f32 = 10.;
@@ -182,13 +182,13 @@ fn act(
     }
 }
 
-/// What a bot's or a group chat's menu offers: sleeping or waking it, muting it and its settings,
+/// What a bot's or a group chat's menu offers: resting or waking it, muting it and its settings,
 /// starting a group chat with a bot whose server has another, then deleting it. A bot being
 /// deleted has none.
 pub fn chat_menu(store: &Entity<Store>, chat_id: &str, cx: &App) -> Option<Menu> {
     let state = store.read(cx);
     let asleep = state.threads.get(chat_id).is_some_and(|chat| chat.asleep.is_some());
-    let sleep = if asleep { "Wake" } else { "Sleep" };
+    let sleep = if asleep { "Wake" } else { "Rest" };
     if let Some(bot) = state.bot_of_chat(chat_id) {
         if bot.deleting {
             return None;
@@ -236,40 +236,32 @@ pub fn chat_menu(store: &Entity<Store>, chat_id: &str, cx: &App) -> Option<Menu>
     Some(menu)
 }
 
-/// What the header's "+" offers: a bot, a group chat where a server has two bots or more, or a
-/// project.
-pub fn new_menu(store: &Entity<Store>, cx: &App) -> Menu {
-    let state = store.read(cx);
-    let (bots, groups) = (!state.bot_servers().is_empty(), !state.group_servers().is_empty());
-    let act = |action: fn(&mut Store)| {
+/// What the header's "+" offers, each with its symbol, as the Mac app's: a project, a bot or a
+/// group chat. A group chat can be begun on any server a bot can be made on: its picker says when
+/// the server needs another bot first.
+pub fn new_dropdown(store: &Entity<Store>, cx: &App) -> ChoiceDropdown {
+    let bots = !store.read(cx).bot_servers().is_empty();
+    let muted = colors(cx).muted_foreground;
+    let action = |title: &'static str, symbol: &'static str, run: fn(&mut Store)| {
         let store = store.clone();
-        move |_: &mut Window, cx: &mut App| {
+        DropdownChoice::action(title, move |_, cx| {
             store.update(cx, |store, cx| {
-                action(store);
+                run(store);
                 cx.notify();
             })
-        }
+        })
+        .picture(icons::symbol(symbol, dropdown_list::SYMBOL).text_color(muted))
     };
-    Menu::new()
-        .item_if(bots, "New Bot", act(|store| store.open_new_bot(String::new())))
-        .when(groups, |menu| menu.item("New Group Chat", act(|store| store.open_new_group(Vec::new()))))
-        .separator()
-        .item("Add a Project", act(Store::add_project))
-        .item("Clone from GitHub", act(Store::clone_from_github))
-}
-
-impl Store {
-    /// Opens the panel on cloning one of the user's repositories, where a single server is
-    /// connected and can; else on the ways to add a project.
-    fn clone_from_github(&mut self) {
-        let PanelPage::Sources(server_id) = self.add_project_page() else { return self.add_project() };
-        let page = match self.github.get(&server_id) {
-            Some(GitHubState::Ready) => PanelPage::Github(server_id),
-            Some(_) => PanelPage::GithubSetup(server_id),
-            None => PanelPage::Sources(server_id),
-        };
-        self.open_panel(page);
-    }
+    ChoiceDropdown::actions(
+        "new-menu",
+        "plus",
+        "New project, bot or group chat",
+        vec![
+            action("Add a Project", "folder-plus", Store::add_project),
+            action("Create a Bot", "bot-face", |store| store.open_new_bot(String::new())).enabled(bots),
+            action("Create a Group Chat", "bot-group", |store| store.open_new_group(Vec::new())).enabled(bots),
+        ],
+    )
 }
 
 impl Sidebar {
@@ -294,8 +286,9 @@ impl Sidebar {
         } else if hovering && !look.deleting && !look.out_of_reach {
             let store = self.store.clone();
             let id = chat.id.clone();
-            let button = ActionButton::new(SharedString::from(format!("sleep-{id}")), "Sleep")
-                .symbol("moon")
+            // It rests as a thread is archived, with the same check.
+            let button = ActionButton::new(SharedString::from(format!("sleep-{id}")), "Rest")
+                .symbol("check")
                 .symbol_size(ControlSize::Small.small_symbol())
                 .ghost()
                 .small()
@@ -391,7 +384,8 @@ impl Sidebar {
         };
         let wake = asleep.filter(|_| hovering).map(|_| {
             let (store, id) = (self.store.clone(), chat.id.clone());
-            let button = ActionButton::icon(SharedString::from(format!("wake-{id}")), "sun", "Wake")
+            // It wakes as a thread is unarchived, with the same arrow back.
+            let button = ActionButton::icon(SharedString::from(format!("wake-{id}")), "undo-2", "Wake")
                 .size(ControlSize::Inset)
                 .row(Some(layer))
                 .on_click(move |_, _, cx| {

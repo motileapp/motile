@@ -37,4 +37,28 @@ struct SheetButton: View {
         }
     }
 }
+
+/// What a sheet that edits something is for, at its bar's end, as the system's own sheets confirm:
+/// a check on the accent's glass, or a spinner while it waits. Goes in a `.confirmationAction`.
+struct SheetConfirmButton: View {
+    let help: String
+    var pending = false
+    let action: () -> Void
+
+    var body: some View {
+        if pending {
+            Spinner(size: .xl)
+        } else {
+            let button = Button(action: action) { Image(.check, size: .lg) }
+                .accessibilityLabel(help)
+                .tint(Color.themePrimary)
+            if #available(iOS 26, *) {
+                button.buttonStyle(.glassProminent)
+            } else {
+                button.buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.circle)
+            }
+        }
+    }
+}
 #endif

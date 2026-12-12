@@ -846,15 +846,10 @@ impl Store {
 
     pub fn set_panel_open(&mut self, open: bool) {
         let opens = open && !self.right_panel.is_open;
-        // The screen shown goes on over the thread.
-        let floats = !open && self.right_panel.is_open && self.panel_tabs().active == Some(PanelTab::Screen);
         self.right_panel.is_open = open;
         self.prefs.set("panel.open", open);
         if !open {
             self.change_tabs(|tabs| tabs.maximized = None);
-        }
-        if floats {
-            self.float_screen();
         }
         if opens {
             self.show_pull_request_if_blank();

@@ -62,9 +62,13 @@ struct RelaySheet: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .bottomButton("Save", pending: saving, action: save)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                SheetConfirmButton(help: "Save", pending: saving, action: save)
+            }
+        }
         #endif
     }
 

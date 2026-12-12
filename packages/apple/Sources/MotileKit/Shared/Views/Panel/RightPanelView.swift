@@ -240,6 +240,8 @@ struct PanelTabStrip: View {
 
     /// A chat's tabs are always the same few, so they all show: with their titles where they fit,
     /// on a phone with each title under its icon, and otherwise as icons that name themselves.
+    /// They can't be closed, so they don't look like the tabs that can: the open one is
+    /// underlined, not lit, and only the pointer lights one.
     private var chatStrip: some View {
         ViewThatFits(in: .horizontal) {
             chatTabs(.full)
@@ -253,10 +255,24 @@ struct PanelTabStrip: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
+    /// The line under a chat's tab that is open.
+    static let underline: CGFloat = 2
+
     private func chatTabs(_ shape: PanelTabChip.Shape) -> some View {
         HStack(spacing: 0) {
             ForEach(tabs.tabs) { tab in
                 PanelTabChip(tab: tab, active: tab == tabs.active, shape: shape)
+                    .frame(maxHeight: .infinity)
+                    .overlay(alignment: .bottom) {
+                        if tab == tabs.active {
+                            Capsule()
+                                .fill(Color.themeForeground)
+                                .frame(height: Self.underline)
+                                .padding(.horizontal, PanelTabChip.margin)
+                                // On the line under the strip, as underlined tabs have it.
+                                .offset(y: 1)
+                        }
+                    }
             }
         }
         // On the Mac each tab is as wide as it needs; on iOS they share the strip.
@@ -346,7 +362,15 @@ struct PanelTabChip: View {
     private static let closeSize = ControlSize.inset.height
     private static let closeMargin = ControlSize.insetMargin
     /// How far above and under the tab a finger still presses it.
-    private static let reach = max(0, (Platform.minimumPress - height) / 2)
+    private var reach: CGFloat { max(0, (Platform.minimumPress - height) / 2) }
+    /// The room a stacked tab keeps from the strip's top and bottom, which it takes the rest of,
+    /// so that its light keeps clear of its icon and title.
+    private static let stackedEdge: CGFloat = 4
+
+    /// A stacked tab is as tall as its strip lets it be; the others are as tall as a control.
+    private var height: CGFloat {
+        shape == .stacked ? PanelTabStrip.height - 2 * Self.stackedEdge : Self.height
+    }
     /// The room on each side that looks empty but is the tab's, so no click falls between tabs.
     static let margin: CGFloat = 1
     /// The light a dragged tab lies on.
@@ -355,6 +379,7 @@ struct PanelTabChip: View {
     var body: some View {
         let panel = store.rightPanel
         let fills = store.selectedChat && Platform.scale > 1
+        let underlined = store.selectedChat
         HStack(spacing: 6) {
             if shape == .stacked {
                 VStack(spacing: 1) {
@@ -380,19 +405,22 @@ struct PanelTabChip: View {
         }
         .padding(.leading, shape == .full ? 9 : 6)
         .padding(.trailing, !store.selectedChat ? Self.closeMargin : shape == .full ? 9 : 6)
-        .frame(height: Self.height)
+        // An icon alone lights as a square, as an icon button does.
+        .frame(width: shape == .icon ? Self.height : nil, height: height)
         .frame(maxWidth: fills ? .infinity : 180, alignment: fills ? .center : .leading)
-        .padding(.vertical, Self.reach)
+        .padding(.vertical, reach)
         .padding(.horizontal, Self.margin)
         .button(
             .highlight(
-                selected: active, lit: hovering,
-                inset: EdgeInsets(top: Self.reach, leading: Self.margin, bottom: Self.reach, trailing: Self.margin), faded: true,
-                small: true)
+                selected: active && !underlined, lit: hovering,
+                inset: EdgeInsets(top: reach, leading: Self.margin, bottom: reach, trailing: Self.margin),
+                faded: !(underlined && active), small: true)
         ) {
             guard reorder?.isMoving != true else { return }
             panel.activate(tab)
         }
+        // What isn't faded, the underlined tab that is open, is in the foreground.
+        .foregroundStyle(Color.themeForeground)
         .overlay(alignment: .trailing) {
             if !store.selectedChat {
                 ActionButton(icon: .x, help: store.shortcuts.help("Close", "rightPanel.close"), size: .inset, symbolSize: ControlSize.inset.smallSymbol) { panel.close(tab) }
@@ -401,7 +429,7 @@ struct PanelTabChip: View {
                     .opacity(hovering || active ? 1 : 0)
             }
         }
-        .padding(.vertical, -Self.reach)
+        .padding(.vertical, -reach)
         .onHover { hovering = $0 }
         .tooltip(tab.path ?? store.title(of: tab))
     }
@@ -410,11 +438,16 @@ struct PanelTabChip: View {
     /// icon is in the tab's colour, muted while the tab isn't shown.
     @ViewBuilder private var icon: some View {
         if store.isUnread(tab) {
-            Image(tab.symbol, size: .sm)
+            Image(tab.symbol, size: iconSize)
                 .foregroundStyle(Color.themeSuccess)
         } else {
-            Image(tab.symbol, size: .sm)
+            Image(tab.symbol, size: iconSize)
         }
+    }
+
+    /// Beside its title as large as the title's words; alone as large as a toolbar button's.
+    private var iconSize: IconSize {
+        shape == .icon ? ControlSize.regular.wordlessSymbol : .sm
     }
 
     static func menu(_ tab: PanelTab, in panel: RightPanel) -> [ReorderMenuItem] {

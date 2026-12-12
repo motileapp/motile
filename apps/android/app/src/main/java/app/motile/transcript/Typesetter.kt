@@ -9,7 +9,10 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.motile.core.ChipKind
 import app.motile.core.JSON
@@ -84,7 +87,9 @@ class TableBlock(
 /** Turns the core's rows into typeset text. Safe to call from any thread. */
 object Typesetter {
     /** What a paragraph, a list, a quote and a table keep from what follows them. */
-    private const val BLOCK_GAP = 12f
+    const val BLOCK_GAP = 12f
+    /** What a heading keeps from what follows it. */
+    const val AFTER_HEADING = 8f
     private const val HEADING_GAP = 14f
     private const val BODY_LINE_SPACING = 7f
     /** The room a prose row has around its text, which is what keeps two rows apart. */
@@ -109,9 +114,6 @@ object Typesetter {
             else -> heading
         }
     }
-
-    /** A message's line height, a chat bubble's. */
-    val messageLineHeight: TextUnit get() = ChatText.pitch.sp
 
     /** A message's text with its links, and its skills' `$name`s and its threads' links as chips that the transcript draws behind their names. A thread's chip opens it. */
     fun message(message: MessageText, color: androidx.compose.ui.graphics.Color, palette: Palette): AnnotatedString {
@@ -264,7 +266,7 @@ object Typesetter {
     }
 
     private fun after(para: Para): Float = when (para.kind) {
-        "heading" -> 8f
+        "heading" -> AFTER_HEADING
         "list_item" -> 6f
         "quote" -> 8f
         "pre" -> 12f
@@ -285,7 +287,7 @@ object Typesetter {
         else -> 0
     }
 
-    /** A reply's paragraphs as blocks, with their runs, links and code coloured; a chat bubble's are as close as a message's, every block a step apart. */
+    /** A reply's paragraphs as blocks, with their runs, links and code coloured; a chat bubble's text is in the foreground's colour instead of the muted one. */
     fun prose(source: ProseSource, palette: Palette, chat: Boolean = false): List<ProseBlock> {
         val text = source.text
         val length = text.length
@@ -353,11 +355,11 @@ object Typesetter {
             if (!valid(chip.start, chip.length)) continue
             styleChip(builder, chip, chip.start, palette)
         }
-        return blocks(source, builder.toAnnotatedString(), chat)
+        return blocks(source, builder.toAnnotatedString())
     }
 
-    private fun blocks(source: ProseSource, whole: AnnotatedString, chat: Boolean): List<ProseBlock> {
-        val lineHeight = if (chat) messageLineHeight else Theme.proseLineHeight
+    private fun blocks(source: ProseSource, whole: AnnotatedString): List<ProseBlock> {
+        val lineHeight = Theme.proseLineHeight
         val text = source.text
         fun piece(start: Int, end: Int): AnnotatedString {
             val from = start.coerceIn(0, text.length)
@@ -377,8 +379,7 @@ object Typesetter {
             }
             val ended = previous?.let(::block).orEmpty()
             val top = when {
-                previous == null -> if (chat) 0f else before(para, true)
-                chat -> ChatText.paragraphGap
+                previous == null -> before(para, true)
                 ended.isNotEmpty() && ended != block(para) && para.kind != "pre" -> BLOCK_GAP + before(para, false)
                 else -> after(previous) + before(para, false)
             }
@@ -443,41 +444,46 @@ object Typesetter {
 }
 
 /**
- * The text of a chat's bubbles, the user's and the bots' alike, spaced by what it measures in ink:
- * lines close together, a paragraph or the name above a step further, and as much room above the
- * first line's capitals as below the last line's baseline. In points, from the fonts' metrics.
+ * The room around a chat bubble's text, the user's and the bots' alike, whose lines are set as a
+ * thread's reply is: as much room above the first line's tallest letters as below the last line's
+ * baseline, and the name above as far from the text as a heading is from its paragraph. It is in
+ * whole pixels, from the fonts' metrics at the screen's density, so that the text sits as exactly
+ * in the middle as the pixels allow.
  */
 object ChatText {
-    /** `tall` is the height of the tallest letters, "l", which stand above the capitals. */
-    private class Metrics(val ascent: Float, val descent: Float, val tall: Float)
+    /** The room above a bubble's text, above its name when it has one, and below its text. */
+    class Room(val top: Dp, val nameTop: Dp, val bottom: Dp)
 
-    /** Read at a large size, where the letters' whole pixels are exact, and scaled to `size`. */
+    /** A font's line above and below its baseline, and its tallest letters, "l", above it, in whole pixels as the text is drawn. */
+    private class Metrics(val ascent: Int, val descent: Int, val tall: Int)
+
     private fun metrics(size: Float, weight: Int): Metrics {
-        val large = 1000f
-        val paint = android.graphics.Paint().apply {
-            textSize = large
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size
             typeface = android.graphics.Typeface.create(null, weight, false)
         }
         val bounds = android.graphics.Rect().also { paint.getTextBounds("l", 0, 1, it) }
-        val scale = size / large
-        return Metrics(-paint.fontMetrics.ascent * scale, paint.fontMetrics.descent * scale, -bounds.top * scale)
+        val line = paint.fontMetricsInt
+        return Metrics(-line.ascent, line.descent, -bounds.top)
     }
 
-    private val body by lazy { metrics(Theme.proseSize.value, 400) }
-    private val name by lazy { metrics(app.motile.theme.TextSize.Sm.fontSize.value, 600) }
-
-    /** From one line's baseline to the next's. */
-    val pitch: Float get() = kotlin.math.round(Theme.proseSize.value * 1.3f)
-    /** What a paragraph, and the name, add to the pitch. */
-    val step: Float get() = app.motile.platform.scaled(5f)
     private val inkPadding: Float get() = app.motile.platform.scaled(13f)
+    private val rooms = java.util.concurrent.ConcurrentHashMap<Pair<Float, Float>, Room>()
 
-    /** Between two paragraphs' text, whose lines' leading is trimmed: their baselines a pitch and a step apart. */
-    val paragraphGap: Float get() = pitch + step - body.ascent - body.descent
-    /** From the bubble's top to its text's, the tallest letters `inkPadding` down, and from its text's bottom to the bubble's. */
-    val top: Float get() = inkPadding - (body.ascent - body.tall)
-    val bottom: Float get() = inkPadding - body.descent
-    /** From the bubble's top to its name's, and from the name's bottom to the text's, a pitch and a step under its baseline. */
-    val nameTop: Float get() = inkPadding - (name.ascent - name.tall)
-    val nameGap: Float get() = pitch + step - body.ascent - name.descent
+    /** The room at `density`, which the tallest letters have `inkPadding` above them and the last baseline below it. */
+    fun room(density: Density): Room = rooms.getOrPut(density.density to density.fontScale) {
+        with(density) {
+            val ink = inkPadding.dp.roundToPx()
+            val body = metrics(Theme.proseSize.toPx(), 400)
+            val name = metrics(app.motile.theme.TextSize.Sm.fontSize.toPx(), 600)
+            Room(
+                top = (ink - (body.ascent - body.tall)).toDp(),
+                nameTop = (ink - (name.ascent - name.tall)).toDp(),
+                bottom = (ink - body.descent).toDp(),
+            )
+        }
+    }
+
+    /** From the name's bottom to the text's. */
+    val nameGap: Float get() = Typesetter.AFTER_HEADING
 }

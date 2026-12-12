@@ -157,7 +157,7 @@ struct MotileApp: App {
                     .shortcut("commandPalette.toggle", in: keys)
             }
             CommandMenu("Thread") {
-                Button(menu.botOpen ? (menu.botAsleep ? "Wake" : "Sleep") : menu.threadArchived ? "Unarchive" : "Archive") { store.toggleArchived() }
+                Button(menu.botOpen ? (menu.botAsleep ? "Wake" : "Rest") : menu.threadArchived ? "Unarchive" : "Archive") { store.toggleArchived() }
                     .shortcut("thread.done", in: keys)
                     .disabled(!menu.threadOpen || menu.removedServer || menu.threadDeleting)
                 if menu.threadSnoozed {
@@ -327,10 +327,8 @@ private struct WindowSheets: ViewModifier {
             .modal(item: $store.movingThread) { MoveThreadSheet(choice: $0) }
             .modal(item: $store.signingInThread) { SignInAgainSheet(request: $0) }
             .modal(item: $store.updatingByHand) { UpdateByHandSheet(request: $0) }
-            .modal(item: editingBot) { BotSettingsView(bot: $0) }
             .modal(item: newRoutineBot) { NewRoutineForm(bot: $0) }
             .modal(isPresented: Binding { store.newGroup != nil } set: { if !$0 { store.newGroup = nil } }) { NewGroupView() }
-            .modal(item: editingGroup) { GroupSettingsView(group: $0) }
             .asking($store.deletingBot) { $0.deletion(store) }
             .asking($store.deletingGroup) { $0.deletion(store) }
             .asking(shownError) { _ in
@@ -342,14 +340,6 @@ private struct WindowSheets: ViewModifier {
 
     private var shownError: Binding<ShownError?> {
         Binding { store.errorMessage.map(ShownError.init) } set: { store.errorMessage = $0?.id }
-    }
-
-    private var editingBot: Binding<BotInfo?> {
-        Binding { store.bot(store.editingBotID) } set: { store.editingBotID = $0?.id }
-    }
-
-    private var editingGroup: Binding<GroupInfo?> {
-        Binding { store.group(store.editingGroupID) } set: { store.editingGroupID = $0?.id }
     }
 
     private var newRoutineBot: Binding<BotInfo?> {
@@ -384,7 +374,6 @@ struct MainView: View {
     /// How far the top bar's content starts from the window's left edge while the sidebar is
     /// hidden: past the window's buttons and the sidebar's.
     private static let pastWindowButtons = 136.0
-    private static let panelButtonsInset = 10.0
     /// How wide the bot's chat may be dragged beside its page.
     private static let chatBesidePage: ClosedRange<Double> = 340...560
 
@@ -396,6 +385,9 @@ struct MainView: View {
     @State private var panelDrag: Double?
     @AppStorage("page.chatWidth") private var chatWidth = 400.0
     @State private var chatDrag: Double?
+
+    /// A bot's or a group chat's settings are open, as a page in place of the chat.
+    private var chatSettingsOpen: Bool { store.bot(store.editingBotID) != nil || store.group(store.editingGroupID) != nil }
 
     var body: some View {
         GeometryReader { window in
@@ -460,12 +452,19 @@ struct MainView: View {
                         .environment(\.panelInView, panelOpen)
                         .putAway(!panelOpen || page != nil)
                     }
-                    .putAway(store.showsUsage || store.newBot != nil)
+                    .putAway(store.showsUsage || store.newBot != nil || chatSettingsOpen)
                     .overlay {
+                        let titleInset = sidebarHidden ? Self.pastWindowButtons : 20
                         if store.showsUsage {
-                            UsageRoute(titleInset: sidebarHidden ? Self.pastWindowButtons : 20)
+                            UsageRoute(titleInset: titleInset)
                         } else if store.newBot != nil {
-                            NewBotRoute(titleInset: sidebarHidden ? Self.pastWindowButtons : 20)
+                            NewBotRoute(titleInset: titleInset)
+                        } else if let bot = store.bot(store.editingBotID) {
+                            BotSettingsView(bot: bot, titleInset: titleInset)
+                                .id(bot.id)
+                        } else if let group = store.group(store.editingGroupID) {
+                            GroupSettingsView(group: group, titleInset: titleInset)
+                                .id(group.id)
                         }
                     }
             }
@@ -474,8 +473,8 @@ struct MainView: View {
                 panelButtons
                     .frame(height: window.safeAreaInsets.top)
                     .offset(y: -window.safeAreaInsets.top)
-                    .padding(.trailing, Self.panelButtonsInset)
-                    .putAway(store.showsUsage || store.newBot != nil || page != nil)
+                    .padding(.trailing, panelButtonsInset)
+                    .putAway(store.showsUsage || store.newBot != nil || chatSettingsOpen || page != nil)
             }
             .toolbar {
                 if store.settings == nil {
@@ -516,6 +515,9 @@ struct MainView: View {
         }
     }
 }
+
+/// How far the right panel's buttons are from the window's right edge.
+let panelButtonsInset: CGFloat = 10
 
 /// The line between the thread and what is beside it. Dragging it makes the sidebar or the side
 /// panel wider or narrower. It is grabbed mostly from the thread's side: the pane's rows light up

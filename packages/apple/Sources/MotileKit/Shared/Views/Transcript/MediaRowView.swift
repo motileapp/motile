@@ -422,8 +422,9 @@ final class MediaRowView: RowView {
     override func layout(width: CGFloat) -> CGFloat {
         guard let content else { return 0 }
         let size = content.box(width: width)
-        box.frame = CGRect(x: 0, y: Self.gap, width: size.width, height: size.height)
-        return size.height + Self.gap * 2
+        let room = margins(above: Self.gap, below: Self.gap)
+        box.frame = CGRect(x: 0, y: room.above, width: size.width, height: size.height)
+        return room.above + size.height + room.below
     }
 }
 

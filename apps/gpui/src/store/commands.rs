@@ -44,7 +44,7 @@ impl Store {
         if self.shows_usage {
             context.push("usagePageOpen");
         }
-        if self.composer_picker.is_some() {
+        if self.composer_picker.is_some() || self.bots.new_bot.as_ref().is_some_and(|form| form.picking) {
             context.push("modelPickerOpen");
         }
         if self.find.shown {
@@ -455,16 +455,26 @@ impl Store {
         true
     }
 
-    /// Whether the settings, the usage or the New Bot page show in place of the thread.
+    /// Whether the settings, the usage, the New Bot page or a chat's settings show in place of the
+    /// thread.
     pub fn route_shown(&self) -> bool {
-        self.settings.section.is_some() || self.shows_usage || self.bots.new_bot.is_some()
+        self.settings.section.is_some() || self.shows_usage || self.bots.new_bot.is_some() || self.chat_settings_shown()
     }
 
-    /// Leaves the settings, the usage or the New Bot page for the threads.
+    /// Whether a bot's or a group chat's settings show, as a page in place of the chat.
+    pub fn chat_settings_shown(&self) -> bool {
+        self.bots.editing.as_ref().is_some_and(|id| self.bot(id).is_some())
+            || self.bots.editing_group.as_ref().is_some_and(|id| self.group(id).is_some())
+    }
+
+    /// Leaves the settings, the usage, the New Bot page or a chat's settings for the threads. A
+    /// chat's settings left so drop what wasn't saved.
     pub fn close_route(&mut self) {
         self.close_settings();
         self.shows_usage = false;
         self.bots.new_bot = None;
+        self.bots.editing = None;
+        self.bots.editing_group = None;
     }
 }
 

@@ -226,9 +226,13 @@ struct NewGroupView: View {
             .environment(\.editMode, .constant(.active))
             .navigationTitle("New Group Chat")
             .navigationBarTitleDisplayMode(.inline)
-            .solidBar()
-            .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
-            .bottomButton("Create Group Chat", pending: new.creating, disabled: new.members.count < 2) { store.createGroup() }
+            .toolbar {
+                GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
+                ToolbarItem(placement: .confirmationAction) {
+                    SheetConfirmButton(help: "Create Group Chat", pending: new.creating) { store.createGroup() }
+                        .disabled(new.members.count < 2)
+                }
+            }
         }
         .presentationDragIndicator(.visible)
     }
@@ -258,11 +262,14 @@ struct GroupSettingsDraft: Equatable {
     }
 }
 
-/// A group chat's settings: its title, its members and whether it alerts. A modal on the Mac, a
-/// sheet on iOS.
+/// A group chat's settings: its title, its members and whether it alerts. A sheet on iOS; on the
+/// Mac, a page in place of the chat.
 struct GroupSettingsView: View {
     @Environment(AppStore.self) private var store
     let group: GroupInfo
+    /// How far the page's title starts from its left edge: past the window's buttons when the
+    /// sidebar is hidden. Only the Mac's page has one.
+    var titleInset: CGFloat = 20
     @State private var draft: GroupSettingsDraft?
     @State private var opened: GroupSettingsDraft?
 
@@ -306,49 +313,50 @@ struct GroupSettingsView: View {
 
     #if os(macOS)
     private var content: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        RoutePage(titleInset: titleInset, back: { store.editingGroupID = nil }) {
             Text("Group Chat Settings")
-                .font(.ui(.lg, weight: .semibold))
-                .padding(.bottom, 16)
+                .font(ControlSize.regular.font)
+        } actions: {
+            ActionButton("Save", variant: .primary) { save() }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(!changed || !enough)
+        } content: {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    FormField("Title", caption: "Left empty, it is the members' names.") { InputField(namesTitle, text: bind(\.title)) }
-                    FormField("Members", caption: Self.membersCaption) {
-                        VStack(spacing: 0) { GroupMemberPicker(bots: bots, picked: bind(\.members)) }
-                    }
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Mute")
-                                .font(.ui(.sm, weight: .medium))
-                            Text(Self.muteCaption)
-                                .font(.ui(.xs))
-                                .foregroundStyle(Color.themeMutedStrongerForeground)
+                VStack(alignment: .leading, spacing: SettingsGroupTitle.groupGap) {
+                    SettingsGroup("group.profile", "Profile") {
+                        SettingsRow {
+                            SettingsLabel("Title", description: "Left empty, it is the members' names.")
+                        } trailing: {
+                            InputField(namesTitle, text: bind(\.title), size: .large)
+                                .frame(width: 300)
                         }
-                        Spacer()
-                        Switch(isOn: bind(\.muted))
                     }
-                    .padding(.horizontal, 4)
+                    SettingsGroup("group.members", "Members", caption: Self.membersCaption) {
+                        GroupMemberPicker(bots: bots, picked: bind(\.members))
+                    }
+                    SettingsGroup("group.notifications", "Notifications") {
+                        SettingsRow(control: Switch.height) {
+                            SettingsLabel("Mute", description: Self.muteCaption)
+                        } trailing: {
+                            Switch(isOn: bind(\.muted))
+                        }
+                    }
+                    SettingsGroup("group.delete", "Delete") {
+                        SettingsRow {
+                            SettingsLabel("Delete \(group.title)", description: "Its chat is deleted. Its bots stay.")
+                        } trailing: {
+                            ActionButton("Delete Group Chat", variant: .danger, size: .large) {
+                                store.editingGroupID = nil
+                                store.deletingGroup = group
+                            }
+                        }
+                    }
                 }
-                .padding(.bottom, 4)
+                .settingsColumn()
+                .padding(.top, settingsPageTop)
+                .padding(.bottom, settingsPageBottom)
             }
-            .frame(maxHeight: 620)
-            .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 0) {
-                ActionButton("Delete Group Chat", variant: .danger) {
-                    store.editingGroupID = nil
-                    store.deletingGroup = group
-                }
-                Spacer()
-                ActionButton("Cancel", variant: .ghost, margin: .sharing(8, at: 0, of: 2)) { store.editingGroupID = nil }
-                    .keyboardShortcut(.cancelAction)
-                ActionButton("Save", variant: .primary, margin: .sharing(8, at: 1, of: 2)) { save() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!changed || !enough)
-            }
-            .padding(.top, 20)
         }
-        .frame(width: 480, alignment: .leading)
-        .padding(20)
     }
     #else
     @State private var deleting: GroupInfo?
@@ -385,9 +393,13 @@ struct GroupSettingsView: View {
             .environment(\.editMode, .constant(.active))
             .navigationTitle("Group Chat Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .solidBar()
-            .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
-            .bottomButton("Save", disabled: !changed || !enough) { save() }
+            .toolbar {
+                GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
+                ToolbarItem(placement: .confirmationAction) {
+                    SheetConfirmButton(help: "Save") { save() }
+                        .disabled(!changed || !enough)
+                }
+            }
         }
         .presentationDragIndicator(.visible)
         .asking($deleting) { $0.deletion(store) }

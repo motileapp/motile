@@ -20,7 +20,7 @@ struct BotFacts {
     }
 
     private static func state(of bot: BotInfo) -> String {
-        if bot.isAsleep { return "Asleep" }
+        if bot.isAsleep { return "Resting" }
         if bot.needsYou { return "Needs you" }
         guard bot.running else { return "Idle" }
         return bot.working.map { "Running \($0)" } ?? "Working"
@@ -33,7 +33,7 @@ struct BotFacts {
     }
 
     /// "Check the deploys · today at 9:00": the routine that runs soonest.
-    private static func nextRoutine(of bot: BotInfo) -> String? {
+    static func nextRoutine(of bot: BotInfo) -> String? {
         let next = bot.routines.filter { $0.nextAt != nil && $0.nextText != nil }.min { $0.nextAt ?? 0 < $1.nextAt ?? 0 }
         guard let next, let text = next.nextText else { return nil }
         let when = text.hasPrefix("Next: ") ? String(text.dropFirst(6)) : text

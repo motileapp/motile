@@ -137,17 +137,39 @@ fun AppStore.createBot() {
     createBot(bot) { made -> newBot = if (made) null else newBot?.copy(creating = false) }
 }
 
-/** Makes the bot on its server with the composer's last choices there, and opens it once its server has it. Its greeting comes from the server. */
+/** Makes the new bot on another server, with that server's models. */
+fun AppStore.setNewBotServer(id: String) {
+    val bot = newBot ?: return
+    if (bot.serverID == id) return
+    newBot = bot.copy(serverID = id, model = null, agentAccount = null, effort = null)
+}
+
+/** The server the New Bot sheet's bot is made on. */
+val AppStore.newBotServer: Server? get() = server(newBot?.serverID ?: botServers.firstOrNull()?.id)
+
+/**
+ * What a new bot runs: the model picked for it, else the composer's last on its server, else the server's first; the
+ * account picked or last chosen when the model runs under it, else the first it runs under; and its effort.
+ */
+fun AppStore.newBotRuns(bot: NewBot, server: Server): BotRuns {
+    val named = bot.model ?: preferences.string(AccountPreferences.newModel(server.id))
+    val model = server.models.firstOrNull { it.named(named) } ?: server.models.firstOrNull() ?: return BotRuns(null, null, null)
+    val remembered = server.account(bot.agentAccount ?: preferences.string(AccountPreferences.newAgentAccount(server.id)), model.agent)
+    val account = remembered?.takeIf { model.runs(it) } ?: server.accounts(model.agent).firstOrNull { model.runs(it) }
+    val effort = if (model.efforts.isEmpty()) null else botEffort(bot.effort ?: preferences.string(AccountPreferences.newEffort(server.id)) ?: "", model)
+    return BotRuns(model, account, effort)
+}
+
+/** Makes the bot on its server with the model picked for it, and opens it once its server has it. Its greeting comes from the server. */
 fun AppStore.createBot(bot: NewBot, done: (Boolean) -> Unit = {}) {
     if (bot.trimmedName.isEmpty()) return done(false)
     val server = server(bot.serverID ?: botServers.firstOrNull()?.id) ?: return done(false)
-    val model = preferences.string(AccountPreferences.newModel(server.id))
-    val agent = (server.models.firstOrNull { it.named(model) } ?: server.models.firstOrNull())?.agent ?: Agent.Claude
+    val runs = newBotRuns(bot, server)
     val request = mapOf(
         "id" to UUID.randomUUID().toString().lowercase(), "name" to bot.trimmedName,
-        "face" to mapOf("shape" to bot.shape.raw, "color" to bot.color.raw), "agent" to agent.raw, "time_zone" to TimeZone.getDefault().id,
-        "model" to model, "agent_account" to preferences.string(AccountPreferences.newAgentAccount(server.id)),
-        "effort" to preferences.string(AccountPreferences.newEffort(server.id)),
+        "face" to mapOf("shape" to bot.shape.raw, "color" to bot.color.raw), "agent" to (runs.model?.agent ?: Agent.Claude).raw,
+        "time_zone" to TimeZone.getDefault().id, "model" to runs.model?.id, "agent_account" to runs.account?.id, "effort" to runs.effort,
+        "access" to bot.access.raw,
     )
     core.send("request", mapOf("server_id" to server.id, "request" to mapOf("type" to "create_bot", "bot" to request))) { result ->
         result.onSuccess { answer ->
@@ -226,7 +248,7 @@ fun AppStore.openBotSettings(bot: BotInfo) {
 /** What a bot's menu offers, in groups a line divides. */
 fun MenuBuilder.botMenu(store: AppStore, bot: BotInfo) {
     if (bot.deleting) return
-    if (bot.isAsleep) item("Wake") { store.wake(bot) } else item("Sleep") { store.sleep(bot, fromSidebar = true) }
+    if (bot.isAsleep) item("Wake") { store.wake(bot) } else item("Rest") { store.sleep(bot, fromSidebar = true) }
     item(if (bot.muted) "Unmute" else "Mute") { store.setMuted(bot, !bot.muted) }
     item("Settings") { store.openBotSettings(bot) }
     if (store.groupableBots(bot.serverID).size >= 2) {
@@ -340,7 +362,7 @@ fun AppStore.openGroupSettings(group: GroupInfo) {
 
 /** What a group chat's menu offers, in groups a line divides. */
 fun MenuBuilder.groupMenu(store: AppStore, group: GroupInfo) {
-    if (group.isAsleep) item("Wake") { store.wake(group) } else item("Sleep") { store.sleep(group, fromSidebar = true) }
+    if (group.isAsleep) item("Wake") { store.wake(group) } else item("Rest") { store.sleep(group, fromSidebar = true) }
     item(if (group.muted) "Unmute" else "Mute") { store.updateGroup(group, mapOf("muted" to !group.muted)) }
     item("Settings") { store.openGroupSettings(group) }
     divider()

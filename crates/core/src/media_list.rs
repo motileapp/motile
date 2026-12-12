@@ -92,6 +92,19 @@ impl MediaList {
         (reset, first, shown)
     }
 
+    /// Those known, as runs of consecutive places: each run's first place and its images and
+    /// videos, the oldest first.
+    pub fn known_runs(&self) -> Vec<(usize, Vec<Shown>)> {
+        let mut runs: Vec<(usize, Vec<Shown>)> = Vec::new();
+        for (&place, shown) in &self.known {
+            match runs.last_mut() {
+                Some((start, run)) if *start + run.len() == place => run.push(shown.clone()),
+                _ => runs.push((place, vec![shown.clone()])),
+            }
+        }
+        runs
+    }
+
     /// Whether the item changed them: it changed after they were counted, and shows some or
     /// showed some.
     pub fn outdated_by(&self, item: &Item) -> bool {
@@ -151,6 +164,24 @@ mod tests {
         let (reset, _, _) = list.take(answer(9, 4, 3, vec![item("c", 9, &["d.png"])]), "/");
         assert!(reset);
         assert_eq!(list.known.keys().copied().collect::<Vec<_>>(), [3]);
+    }
+
+    #[test]
+    fn gives_what_it_knows_in_runs_of_consecutive_places() {
+        let mut list = MediaList::default();
+        assert!(list.known_runs().is_empty());
+        list.take(answer(7, 10, 2, vec![item("a", 3, &["a.png", "b.png"])]), "/");
+        list.take(answer(7, 10, 6, vec![item("b", 4, &["c.png"]), item("c", 5, &["d.png"])]), "/");
+        list.take(answer(7, 10, 4, vec![item("d", 4, &["e.png"])]), "/");
+
+        let runs: Vec<(usize, Vec<String>)> = list
+            .known_runs()
+            .into_iter()
+            .map(|(start, run)| (start, run.into_iter().map(|shown| shown.media).collect()))
+            .collect();
+
+        let names = |names: &[&str]| names.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        assert_eq!(runs, [(2, names(&["a.png", "b.png", "e.png"])), (6, names(&["c.png", "d.png"]))]);
     }
 
     #[test]

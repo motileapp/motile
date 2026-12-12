@@ -1351,7 +1351,7 @@ enum ThreadSection: String {
         case .working: "Working"
         case .snoozed: "Snoozed"
         case .archived: "Archived"
-        case .sleeping: "Sleeping"
+        case .sleeping: "Resting"
         }
     }
 

@@ -1,36 +1,61 @@
 import SwiftUI
 
-/// The face pickers: a row of colours and a row of shapes, the chosen one of each marked. A
+/// The face pickers: a row of colours and a row of shapes, alike buttons that light under the pointer
+/// and when chosen. The room between two is only seen: a press in it lands on one of them. A
 /// phone's narrow screen takes each in two rows.
 struct BotFacePicker: View {
     @Environment(AppStore.self) private var store
     @Binding var shape: BotShape
     @Binding var color: BotColor
 
+    #if os(macOS)
+    private static let gap: CGFloat = 4
+    #else
+    private static let gap: CGFloat = 8
+    #endif
+    /// A colour's circle, as wide as a shape's face looks.
+    private static let swatchSide = (ControlSize.regular.height * 0.6).rounded()
+
     var body: some View {
         VStack(spacing: 12) {
-            row(columns: 5) {
-                ForEach(BotColor.allCases) { option in
-                    Swatch(color: option.color, help: option.title, selected: option == color) { color = option }
-                }
+            row(BotColor.allCases, columns: 5) { option, margin in
+                ActionButton(
+                    "", picture: AnyView(swatch(option.color)), help: option.title, variant: .ghost, size: .large,
+                    selected: option == color, margin: margin
+                ) { color = option }
             }
-            row(columns: 4) {
-                ForEach(BotShape.allCases) { option in
-                    ActionButton(
-                        "", picture: AnyView(BotFace(drawing: store.botFaces[option] ?? FaceDrawing(), color: color, size: .xl)),
-                        help: option.title, variant: .ghost, size: .large, selected: option == shape
-                    ) { shape = option }
-                }
+            row(BotShape.allCases, columns: 5) { option, margin in
+                ActionButton(
+                    "", picture: AnyView(BotFace(drawing: store.botFaces[option] ?? FaceDrawing(), color: color, size: .xl)),
+                    help: option.title, variant: .ghost, size: .large, selected: option == shape, margin: margin
+                ) { shape = option }
             }
         }
         .task { store.loadBotFaces() }
     }
 
-    private func row<Content: View>(columns: Int, @ViewBuilder _ content: () -> Content) -> some View {
+    private func swatch(_ fill: Color) -> some View {
+        Circle()
+            .fill(fill)
+            .overlay(Circle().strokeBorder(Color.themeBorderAccent, lineWidth: 1))
+            .frame(width: Self.swatchSide, height: Self.swatchSide)
+    }
+
+    /// The options in a row, each with its half of the room to its neighbours as its own margin.
+    private func row<Option: Identifiable, Button: View>(
+        _ options: [Option], columns: Int, @ViewBuilder button: @escaping (Option, EdgeInsets) -> Button
+    ) -> some View {
         #if os(macOS)
-        HStack(spacing: 4) { content() }
+        HStack(spacing: 0) {
+            ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
+                button(option, .sharing(Self.gap, at: index, of: options.count))
+            }
+        }
         #else
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(ControlSize.large.height), spacing: 8), count: columns), spacing: 8) { content() }
+        let side = ControlSize.large.height + Self.gap
+        return LazyVGrid(columns: Array(repeating: GridItem(.fixed(side), spacing: 0), count: columns), spacing: 0) {
+            ForEach(options) { option in button(option, .around(Self.gap)) }
+        }
         #endif
     }
 }
@@ -53,8 +78,11 @@ struct NewBotForm: View {
                     let servers = store.botServers
                     if servers.count > 1 {
                         Select(servers.map(\.name), selected: servers.firstIndex { $0.id == new.serverID }, size: .large) { index in
-                            store.newBot?.serverID = servers[index].id
+                            store.setNewBotServer(servers[index].id)
                         }
+                    }
+                    if let target = store.newBotPickerTarget(new) {
+                        ModelPickerField(target: target, size: .large)
                     }
                 }
                 ActionButton("Create Bot", variant: .primary, size: .large, pending: new.creating, fills: true) { store.createBot() }
@@ -133,21 +161,30 @@ struct NewBotSheet: View {
                 } header: {
                     Text("Name")
                 }
-                if servers.count > 1 {
-                    Section {
-                        Picker("Server", selection: Binding { new.serverID ?? servers.first?.id ?? "" } set: { store.newBot?.serverID = $0 }) {
+                Section {
+                    if servers.count > 1 {
+                        Picker("Server", selection: Binding { new.serverID ?? servers.first?.id ?? "" } set: { store.setNewBotServer($0) }) {
                             ForEach(servers) { Text($0.name).tag($0.id) }
                         }
                     }
+                    if let target = store.newBotPickerTarget(new) {
+                        ModelSettingsRows(target: target)
+                    }
+                } header: {
+                    Text("Agent")
                 }
             }
             .scrollDismissesKeyboard(.interactively)
             .disabled(new.creating)
             .navigationTitle("New Bot")
             .navigationBarTitleDisplayMode(.inline)
-            .solidBar()
-            .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
-            .bottomButton("Create Bot", pending: new.creating, disabled: new.trimmedName.isEmpty || servers.isEmpty) { store.createBot() }
+            .toolbar {
+                GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
+                ToolbarItem(placement: .confirmationAction) {
+                    SheetConfirmButton(help: "Create Bot", pending: new.creating) { store.createBot() }
+                        .disabled(new.trimmedName.isEmpty || servers.isEmpty)
+                }
+            }
             .onAppear { nameFocused = true }
         }
         .presentationDetents([.large])

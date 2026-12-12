@@ -341,6 +341,10 @@ enum DemoDriver {
                 guard let bot = store.selectedBot else { return }
                 store.openBotSettings(bot)
             case "routine": store.newRoutineBotID = store.selectedBot?.id
+            case "delete bot":
+                // As Bot Settings' Delete Bot does: it closes the settings and asks.
+                store.editingBotID = nil
+                store.deletingBot = store.selectedBot
             case "update":
                 guard let server = store.servers.first else { return }
                 store.updateFailed(server, .demoUpdateByHand(server))

@@ -165,7 +165,21 @@ struct ThreadScreen: View {
     }
 
     @ViewBuilder private var trailing: some View {
-        if let project = store.gitProject, let control = project.gitControl {
+        if let bot = store.selectedBot, store.shownAgent == nil {
+            Button {
+                store.openBotSettings(bot)
+            } label: {
+                Image(.slidersHorizontal, size: .lg)
+            }
+            .accessibilityLabel("\(bot.name)'s settings")
+        } else if let group = store.selectedGroup {
+            Button {
+                store.openGroupSettings(group)
+            } label: {
+                Image(.slidersHorizontal, size: .lg)
+            }
+            .accessibilityLabel("The group chat's settings")
+        } else if let project = store.gitProject, let control = project.gitControl {
             GitButton(project: project, control: control).glassSymbolFrame()
         } else if let project = store.gitProject, store.canInitializeGit(of: project) {
             InitializeGitButton(project: project).glassSymbolFrame()

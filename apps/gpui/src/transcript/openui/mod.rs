@@ -29,7 +29,7 @@ pub use frames::{Framed, record as record_frames, recorded as recorded_frames};
 pub use web::full_screen as full_screen_page;
 
 use super::model::RowModel;
-use super::rows::{RowContext, error_box, row_key};
+use super::rows::{RowContext, box_margins, box_width, error_box, row_key};
 use super::view::TranscriptView;
 use crate::store::Store;
 use crate::theme::{Surface, TextSize};
@@ -122,8 +122,8 @@ pub fn ui_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut 
     let ui_cx = UiCx {
         row: model.row.id.clone().into(),
         key,
-        column: ctx.width,
-        width: ctx.width,
+        column: box_width(ctx, cx),
+        width: box_width(ctx, cx),
         window_height: f32::from(window.viewport_size().height),
         text_size: crate::theme::PROSE_SIZE,
         surface: Surface::Background,
@@ -138,9 +138,10 @@ pub fn ui_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut 
         let id = format!("{}-errors", model.row.id);
         error_box(&id, &ui.errors.join("\n"), &[], None, None, key, cx)
     });
+    let (above, below) = box_margins(ABOVE, BELOW, ctx, cx);
     div()
-        .pt(px(ABOVE))
-        .pb(px(BELOW))
+        .pt(px(above))
+        .pb(px(below))
         .flex()
         .flex_col()
         .gap(px(ERROR_GAP))

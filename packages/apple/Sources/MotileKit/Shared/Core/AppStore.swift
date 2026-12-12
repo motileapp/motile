@@ -2445,13 +2445,6 @@ final class AppStore {
         openPanel(addProjectPage)
     }
 
-    /// Opens the panel on the server's GitHub repositories, after the servers when there is a choice.
-    func cloneFromGitHub() {
-        guard case .sources(let id) = addProjectPage, startsProjects(server(id)) else { return addProject() }
-        let state = github[id] ?? defaults.string(forKey: "github-\(id)").flatMap(GitHubState.init)
-        openPanel(state == nil || state == .ready ? .github(id) : .githubSetup(id))
-    }
-
     var addProjectPage: PanelPage {
         let connected = servers.filter { $0.state == .connected }
         guard connected.count == 1, let server = connected.first else { return .servers }
@@ -3092,6 +3085,10 @@ final class AppStore {
         guard panel == nil, viewing == nil, expandedPage == nil, !showsBranches else { return nil }
         if dictation.shown { return { [self] in dictation.cancel() } }
         if settings != nil || showsUsage || newBot != nil { return { [self] in closeRoute() } }
+        #if os(macOS)
+        // A chat's settings are a page on the Mac, which Esc leaves as the others.
+        if editingBotID != nil || editingGroupID != nil { return { [self] in closeRoute() } }
+        #endif
         if let code = codeFindWithKeys, code.shown { return { code.close() } }
         if find.active { return { [self] in closeFind() } }
         if shownPage != nil { return { [self] in closePage() } }
@@ -3100,11 +3097,13 @@ final class AppStore {
         return nil
     }
 
-    /// Leaves the settings or the usage for the threads.
+    /// Leaves the settings, the usage, New Bot or a chat's settings for the threads.
     func closeRoute() {
         closeSettings()
         showsUsage = false
         newBot = nil
+        editingBotID = nil
+        editingGroupID = nil
     }
 
     // MARK: Command panel
@@ -3138,6 +3137,11 @@ final class AppStore {
         showsUsage = false
         let reopens = selectedThread != nil && openThreadID == nil
         newBot = nil
+        #if os(macOS)
+        // A chat's settings page goes for the chat picked, as New Bot does.
+        editingBotID = nil
+        editingGroupID = nil
+        #endif
         guard new != selection || reopens else { return }
         closeFind()
         if let open = openThreadID {

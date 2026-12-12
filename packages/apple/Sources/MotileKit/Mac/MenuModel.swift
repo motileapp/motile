@@ -79,7 +79,7 @@ struct MenuState: Equatable {
         canGoBack = store.canGo(back: true)
         canGoForward = store.canGo(back: false)
         hasServers = !store.servers.isEmpty
-        canStartGroup = !store.groupServers.isEmpty
+        canStartGroup = !store.botServers.isEmpty
     }
 }
 

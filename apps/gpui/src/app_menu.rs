@@ -96,8 +96,9 @@ pub fn install(store: &Entity<Store>, cx: &mut App) {
             store.open_new_bot(String::new());
         }
     });
+    // Wherever a bot can be made: the picker says when a server needs another bot first.
     on_store(store, cx, |_: &NewGroupChat, store, _| {
-        if !store.group_servers().is_empty() {
+        if !store.bot_servers().is_empty() {
             store.open_new_group(Vec::new());
         }
     });
@@ -227,7 +228,7 @@ struct State {
     can_go_back: bool,
     can_go_forward: bool,
     has_servers: bool,
-    /// A connected server has two bots or more to make a group chat of.
+    /// A connected server a group chat can be begun on, as a bot can be made on it.
     groups: bool,
     signed_in: bool,
     full_screen: bool,
@@ -277,7 +278,7 @@ fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
         can_go_back: store.can_go(true),
         can_go_forward: store.can_go(false),
         has_servers: store.has_live_servers(),
-        groups: !store.group_servers().is_empty(),
+        groups: !store.bot_servers().is_empty(),
         signed_in: store.account.signed_in,
         full_screen: store.full_screen,
     };
@@ -344,12 +345,12 @@ fn snooze_item(snooze: Option<&SnoozeItem>, read_only: bool) -> MenuItem {
     }
 }
 
-/// What the open thread's done item does: sleeps or wakes a bot or a group chat, archives or
+/// What the open thread's done item does: rests or wakes a bot or a group chat, archives or
 /// unarchives a thread.
 fn done_title(state: &State) -> &'static str {
     match (state.chat, state.thread) {
         (Some(true), _) => "Wake",
-        (Some(false), _) => "Sleep",
+        (Some(false), _) => "Rest",
         (None, Some(true)) => "Unarchive",
         (None, _) => "Archive",
     }

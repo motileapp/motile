@@ -69,6 +69,26 @@ extension AppStore {
         }
     }
 
+    /// The bot's choices by account, as the composer's picker lists them.
+    func botPickerChoices(_ bot: BotInfo) -> [(title: String, name: String?, account: AgentAccount, models: [ModelInfo])] {
+        guard let server = server(bot.serverID) else { return [] }
+        return botPickerChoices(on: server, agents: server.switchesAccounts ? Agent.allCases : [bot.agent])
+    }
+
+    /// The models of the agents' accounts on the server, by account, as the composer's picker lists them.
+    func botPickerChoices(on server: Server, agents: [Agent]) -> [(title: String, name: String?, account: AgentAccount, models: [ModelInfo])] {
+        var choices: [(title: String, name: String?, account: AgentAccount, models: [ModelInfo])] = []
+        for agent in agents {
+            let accounts = server.accounts(of: agent)
+            for account in accounts {
+                let models = server.models.filter { $0.runs(under: account) }
+                guard !models.isEmpty else { continue }
+                choices.append((agent.name, accounts.count > 1 && !account.gateway ? account.name : nil, account, models))
+            }
+        }
+        return choices
+    }
+
     func botModelChoice(_ bot: BotInfo, among choices: [BotModelChoice]) -> BotModelChoice? {
         choices.first { $0.account.id == bot.agentAccount && $0.model.named(bot.model) }
             ?? choices.first { $0.account.id == bot.agentAccount }
@@ -80,16 +100,20 @@ extension BotInfo {
     func deletion(_ store: AppStore) -> Confirmation {
         Confirmation(
             title: "Delete \(name)?", message: "Its chat, its memory and its home folder are deleted. This can’t be undone.",
-            answers: [Answer(title: "Delete", variant: .danger) { store.deleteBot(self) }]
+            answers: [Answer(title: "Delete", variant: .danger) { store.deleteBot(self) }],
+            typed: "I want to delete \(name)"
         )
     }
 }
 
 /// A bot's settings: its face, name and description, its instructions, how its agent runs, and
-/// whether it alerts. A sheet on iOS, a modal on the Mac.
+/// whether it alerts. A sheet on iOS; on the Mac, a page in place of the chat.
 struct BotSettingsView: View {
     @Environment(AppStore.self) private var store
     let bot: BotInfo
+    /// How far the page's title starts from its left edge: past the window's buttons when the
+    /// sidebar is hidden. Only the Mac's page has one.
+    var titleInset: CGFloat = 20
     @State private var draft: BotSettingsDraft?
     @State private var opened: BotSettingsDraft?
     @State private var instructions: Loaded<String> = .loading
@@ -154,81 +178,96 @@ struct BotSettingsView: View {
         }
     }
 
+    /// What the model picker chooses for: the settings being edited, kept until Save.
+    private var modelTarget: ModelPickerTarget {
+        let server = store.server(bot.serverID)
+        let model = picked?.model
+        let account = picked?.account
+        return ModelPickerTarget(
+            choices: store.botPickerChoices(bot), server: server, model: model, account: account,
+            modelLabel: model.map { model in server?.label(of: model, account: account?.id) ?? model.shortName } ?? "No model",
+            proxied: model.map { server?.runsThroughGateway(account?.id, of: $0.agent) ?? false } ?? false,
+            pinned: model.map { server?.runsPinned(account?.id, of: $0.agent) ?? false } ?? false,
+            effort: efforts.isEmpty ? nil : draft?.effort, contexts: false, access: draft?.access ?? bot.access,
+            setModel: { model, account in pickChoice.wrappedValue = BotModelChoice(model: model, account: account, label: "").id },
+            setEffort: { draft?.effort = $0 },
+            setAccess: { draft?.access = $0 }
+        )
+    }
+
     private var instructionsPlaceholder: String { "Who \(bot.name) is and how it works" }
 
     #if os(macOS)
-    private static let width: CGFloat = 520
+    /// How wide a row's field is, beside what the row is about.
+    private static let fieldWidth: CGFloat = 300
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        RoutePage(titleInset: titleInset, back: { store.editingBotID = nil }) {
             Text("\(bot.name) Settings")
-                .font(.ui(.lg, weight: .semibold))
-                .padding(.bottom, 16)
+                .font(ControlSize.regular.font)
+        } actions: {
+            ActionButton("Save", variant: .primary, pending: saving) { save() }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(!changed)
+        } content: {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    VStack(spacing: 16) {
-                        BotFace(drawing: store.botFaces[bind(\.shape).wrappedValue] ?? bot.drawing, color: bind(\.color).wrappedValue, side: 64)
+                VStack(alignment: .leading, spacing: SettingsGroupTitle.groupGap) {
+                    VStack(spacing: 20) {
+                        BotFace(drawing: store.botFaces[bind(\.shape).wrappedValue] ?? bot.drawing, color: bind(\.color).wrappedValue, side: scaled(80))
+                            .animation(.snappy, value: bind(\.shape).wrappedValue)
                         BotFacePicker(shape: bind(\.shape), color: bind(\.color))
                     }
                     .frame(maxWidth: .infinity)
-                    FormField("Name") { InputField("Name", text: bind(\.name)) }
-                    FormField("Description", caption: "What it is for, in a line. It shows under its name.") {
-                        InputField("What it is for", text: bind(\.description))
+                    .padding(.vertical, 8)
+                    SettingsGroup("bot.profile", "Profile") {
+                        SettingsRow {
+                            SettingsLabel("Name")
+                        } trailing: {
+                            InputField("Name", text: bind(\.name), size: .large)
+                                .frame(width: Self.fieldWidth)
+                        }
+                        ThemeDivider()
+                        SettingsRow {
+                            SettingsLabel("Description", description: "What it is for, in a line. It shows under its name.")
+                        } trailing: {
+                            InputField("What it is for", text: bind(\.description), size: .large)
+                                .frame(width: Self.fieldWidth)
+                        }
                     }
-                    FormField("Instructions", caption: "AGENTS.md in its home folder, which it reads before every turn.") {
+                    SettingsGroup("bot.instructions", "Instructions", caption: "AGENTS.md in its home folder, which it reads before every turn.", carded: false) {
                         instructionsField
                     }
-                    HStack(alignment: .top, spacing: 12) {
-                        FormField("Model") {
-                            Select(choices.map(\.label), selected: choices.firstIndex { $0.id == draft?.choice }) { pickChoice.wrappedValue = choices[$0].id }
+                    SettingsGroup("bot.agent", "Agent") {
+                        SettingsRow {
+                            SettingsLabel("Model", description: (draft?.access ?? bot.access).detail)
+                        } trailing: {
+                            ModelPickerField(target: modelTarget, size: .large)
+                                .fixedSize()
                         }
-                        if !efforts.isEmpty {
-                            FormField("Reasoning") {
-                                Select(efforts.map(ComposerView.effortLabel), selected: efforts.firstIndex(of: draft?.effort ?? "")) {
-                                    draft?.effort = efforts[$0]
-                                }
+                    }
+                    SettingsGroup("bot.notifications", "Notifications") {
+                        SettingsRow(control: Switch.height) {
+                            SettingsLabel("Mute", description: "No alerts or notifications from it. It still works and shows what it says.")
+                        } trailing: {
+                            Switch(isOn: bind(\.muted))
+                        }
+                    }
+                    SettingsGroup("bot.delete", "Delete") {
+                        SettingsRow {
+                            SettingsLabel("Delete \(bot.name)", description: "Its chat, its memory and its home folder are deleted. This can’t be undone.")
+                        } trailing: {
+                            ActionButton("Delete Bot", variant: .danger, size: .large) {
+                                store.editingBotID = nil
+                                store.deletingBot = bot
                             }
-                            .frame(width: 140)
                         }
                     }
-                    FormField("Access", caption: draft?.access.detail) {
-                        Select(Access.allCases.map(\.label), selected: Access.allCases.firstIndex(of: draft?.access ?? bot.access)) {
-                            draft?.access = Access.allCases[$0]
-                        }
-                    }
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Mute")
-                                .font(.ui(.sm, weight: .medium))
-                            Text("No alerts or notifications from it. It still works and shows what it says.")
-                                .font(.ui(.xs))
-                                .foregroundStyle(Color.themeMutedStrongerForeground)
-                        }
-                        Spacer()
-                        Switch(isOn: bind(\.muted))
-                    }
-                    .padding(.horizontal, 4)
                 }
-                .padding(.bottom, 4)
+                .settingsColumn()
+                .padding(.top, settingsPageTop)
+                .padding(.bottom, settingsPageBottom)
             }
-            .frame(maxHeight: 720)
-            .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 0) {
-                ActionButton("Delete Bot", variant: .danger) {
-                    store.editingBotID = nil
-                    store.deletingBot = bot
-                }
-                Spacer()
-                ActionButton("Cancel", variant: .ghost, margin: .sharing(8, at: 0, of: 2)) { store.editingBotID = nil }
-                    .keyboardShortcut(.cancelAction)
-                ActionButton("Save", variant: .primary, pending: saving, margin: .sharing(8, at: 1, of: 2)) { save() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!changed)
-            }
-            .padding(.top, 20)
         }
-        .frame(width: Self.width, alignment: .leading)
-        .padding(20)
     }
 
     @ViewBuilder private var instructionsField: some View {
@@ -241,7 +280,7 @@ struct BotSettingsView: View {
                 .font(.ui(.xs))
                 .foregroundStyle(Color.themeDestructive)
         case .ready:
-            TextArea(instructionsPlaceholder, text: $editedInstructions, monospaced: true, lines: 4, maxLines: 10)
+            TextArea(instructionsPlaceholder, text: $editedInstructions, size: .large, monospaced: true, lines: 8, maxLines: 24)
         }
     }
     #else
@@ -282,41 +321,7 @@ struct BotSettingsView: View {
                     Text("AGENTS.md in its home folder, which it reads before every turn.")
                 }
                 Section {
-                    NavigationLink {
-                        ChoiceList(title: "Model", options: choices.map(\.id), chosen: draft?.choice ?? "") { id in
-                            choices.first { $0.id == id }?.label ?? id
-                        } choose: { pickChoice.wrappedValue = $0 }
-                        .glassBackButton()
-                    } label: {
-                        HStack(spacing: 16) {
-                            Text("Model")
-                            Spacer(minLength: 0)
-                            Text(picked?.label ?? "")
-                                .foregroundStyle(Color.themeMutedForeground)
-                                .lineLimit(1)
-                        }
-                    }
-                    if !efforts.isEmpty {
-                        NavigationLink {
-                            ChoiceList(
-                                title: "Reasoning", options: efforts, chosen: draft?.effort ?? "", label: ComposerView.effortLabel,
-                                symbol: ComposerView.effortSymbol
-                            ) { draft?.effort = $0 }
-                            .glassBackButton()
-                        } label: {
-                            let effort = draft?.effort ?? ""
-                            LabeledContent("Reasoning") { SymbolValue(ComposerView.effortLabel(effort), symbol: ComposerView.effortSymbol(effort)) }
-                        }
-                    }
-                    NavigationLink {
-                        ChoiceList(title: "Access", options: Access.allCases, chosen: draft?.access ?? bot.access, label: \.label, symbol: \.symbol) {
-                            draft?.access = $0
-                        }
-                        .glassBackButton()
-                    } label: {
-                        let access = draft?.access ?? bot.access
-                        LabeledContent("Access") { SymbolValue(access.label, symbol: access.symbol) }
-                    }
+                    ModelSettingsRows(target: modelTarget)
                 } header: {
                     Text("Agent")
                 }
@@ -334,9 +339,13 @@ struct BotSettingsView: View {
             }
             .navigationTitle("Bot Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .solidBar()
-            .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
-            .bottomButton("Save", pending: saving, disabled: !changed) { save() }
+            .toolbar {
+                GlassToolbarItem(placement: .cancellationAction) { SheetCloseButton() }
+                ToolbarItem(placement: .confirmationAction) {
+                    SheetConfirmButton(help: "Save", pending: saving) { save() }
+                        .disabled(!changed)
+                }
+            }
         }
         .presentationDragIndicator(.visible)
         .asking($deleting) { $0.deletion(store) }
@@ -353,7 +362,6 @@ struct BotSettingsView: View {
         .background(Color.themeBackground.ignoresSafeArea())
         .navigationTitle("Instructions")
         .navigationBarTitleDisplayMode(.inline)
-        .solidBar()
         .glassBackButton()
     }
     #endif

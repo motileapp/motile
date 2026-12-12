@@ -541,7 +541,7 @@ struct CommandPanel: View {
             let on = servers.count > 1 ? " on \(server.shortName)" : ""
             var item = PanelItem(
                 id: "create-bot-\(server.id)", title: name.isEmpty ? "Name the bot" : "Create \(name)\(on)",
-                detail: "A face of its own, and its greeting once it is made", icon: .symbol(.bot)
+                detail: "A face of its own, and its greeting once it is made", icon: .symbol(.botFace)
             ) {
                 store.createBot(NewBot(name: name, serverID: server.id))
             }
@@ -680,7 +680,7 @@ struct CommandPanel: View {
     /// The bots, awake first, each with what it said last.
     private var botItems: [PanelItem] {
         (store.activeBots + store.workingBots + store.sleepingBots).map { bot in
-            let state = bot.isAsleep ? "asleep" : bot.needsYou ? "needs you" : bot.chat.working ? "working" : bot.lastAt.map { Time.ago($0) } ?? "new"
+            let state = bot.isAsleep ? "resting" : bot.needsYou ? "needs you" : bot.chat.working ? "working" : bot.lastAt.map { Time.ago($0) } ?? "new"
             let said = bot.preview.isEmpty ? "Bot" : bot.preview
             var item = PanelItem(id: "bot-\(bot.id)", title: bot.name, detail: "\(said) · \(state)", icon: .bot(bot)) {
                 store.reveal(bot.chatID)
@@ -693,7 +693,7 @@ struct CommandPanel: View {
     /// The group chats, awake first, each with who said what last.
     private var groupItems: [PanelItem] {
         (store.activeGroups + store.workingGroups + store.sleepingGroups).map { group in
-            let state = group.isAsleep ? "asleep" : group.needsYou ? "needs you" : group.chat.working ? "working" : group.lastAt.map { Time.ago($0) } ?? "new"
+            let state = group.isAsleep ? "resting" : group.needsYou ? "needs you" : group.chat.working ? "working" : group.lastAt.map { Time.ago($0) } ?? "new"
             let said = group.preview.isEmpty ? group.subtitle : group.preview
             var item = PanelItem(id: "group-\(group.id)", title: group.title, detail: "\(said) · \(state)", icon: .group(group)) {
                 store.reveal(group.chatID)
@@ -757,7 +757,7 @@ struct CommandPanel: View {
             stop.keys = store.shortcuts.label("thread.stop")
             items.append(stop)
         }
-        var sleep = PanelItem(id: "sleep", title: bot.isAsleep ? "Wake" : "Sleep", detail: bot.name, icon: .symbol(bot.isAsleep ? .sun : .moon)) {
+        var sleep = PanelItem(id: "sleep", title: bot.isAsleep ? "Wake" : "Rest", detail: bot.name, icon: .symbol(bot.isAsleep ? .sun : .moon)) {
             store.toggleArchived()
         }
         sleep.keys = store.shortcuts.label("thread.done")
@@ -796,7 +796,7 @@ struct CommandPanel: View {
             stop.keys = store.shortcuts.label("thread.stop")
             items.append(stop)
         }
-        var sleep = PanelItem(id: "sleep", title: group.isAsleep ? "Wake" : "Sleep", detail: group.title, icon: .symbol(group.isAsleep ? .sun : .moon)) {
+        var sleep = PanelItem(id: "sleep", title: group.isAsleep ? "Wake" : "Rest", detail: group.title, icon: .symbol(group.isAsleep ? .sun : .moon)) {
             store.toggleArchived()
         }
         sleep.keys = store.shortcuts.label("thread.done")
@@ -879,8 +879,9 @@ struct CommandPanel: View {
             item.keys = store.shortcuts.label(command)
             return item
         }
-        let group = store.groupServers.isEmpty ? [] : [
-            PanelItem(id: "new-group", title: "New group chat", detail: "Two or more bots of a server, in one chat", icon: .symbol(.users)) {
+        // Offered as soon as there are bots: the picker says when a server needs another first.
+        let group = store.botServers.isEmpty ? [] : [
+            PanelItem(id: "new-group", title: "New group chat", detail: "Two or more bots of a server, in one chat", icon: .symbol(.botGroup)) {
                 store.openNewGroup()
             }
         ]
@@ -888,7 +889,7 @@ struct CommandPanel: View {
             keyed(PanelItem(id: "new-thread", title: "New thread", detail: "Choose a project to start in", icon: .symbol(.squarePen), keepsOpen: true) {
                 open(.projects)
             }, "chat.new"),
-            PanelItem(id: "new-bot", title: "New bot", detail: "A persistent assistant with routines and memory", icon: .symbol(.bot), keepsOpen: true) {
+            PanelItem(id: "new-bot", title: "New bot", detail: "A persistent assistant with routines and memory", icon: .symbol(.botFace), keepsOpen: true) {
                 open(.newBot)
             },
         ] + group + [

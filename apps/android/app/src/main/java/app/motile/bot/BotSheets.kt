@@ -17,10 +17,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.Access
-import app.motile.core.Agent
 import app.motile.core.AgentAccount
 import app.motile.core.AppStore
 import app.motile.core.BotColor
@@ -29,6 +29,22 @@ import app.motile.core.BotShape
 import app.motile.core.Loaded
 import app.motile.core.ModelInfo
 import app.motile.core.botServers
+import app.motile.core.BotRuns
+import app.motile.core.botEffort
+import app.motile.core.newBotRuns
+import app.motile.core.newBotServer
+import app.motile.core.setNewBotServer
+import app.motile.core.Server
+import app.motile.thread.ModelPage
+import app.motile.thread.ModelPicker
+import app.motile.thread.ModelSettings
+import app.motile.composer.FirstThatFits
+import app.motile.ui.AgentIcon
+import app.motile.ui.Icon
+import app.motile.platform.Symbol
+import app.motile.theme.LocalForeground
+import app.motile.theme.iconSize
+import androidx.compose.foundation.layout.RowScope
 import app.motile.core.createBot
 import app.motile.core.createRoutine
 import app.motile.core.loadBotFaces
@@ -58,7 +74,8 @@ import app.motile.ui.ButtonVariant
 import app.motile.ui.LocalEnabled
 import app.motile.ui.Segmented
 import app.motile.ui.Spinner
-import app.motile.ui.Swatch
+import app.motile.ui.SwatchDot
+import androidx.compose.foundation.layout.PaddingValues
 import app.motile.ui.TimeField
 import java.time.LocalTime
 import androidx.activity.compose.BackHandler
@@ -75,41 +92,69 @@ import app.motile.theme.Surface
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 
-/** The face pickers: the colours and the shapes, the chosen one of each marked, each in two rows on a phone's narrow screen. */
+/** The face pickers: the colours and the shapes, alike buttons that light when pressed and when chosen, each in two rows on a phone's narrow screen. */
 @Composable
 fun BotFacePicker(shape: BotShape, color: BotColor, onShape: (BotShape) -> Unit, onColor: (BotColor) -> Unit) {
     val store = LocalStore.current
     val palette = LocalPalette.current
     LaunchedEffect(Unit) { store.loadBotFaces() }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (row in BotColor.entries.chunked(5)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in row) Swatch(option.color(palette), option.title, selected = option == color, size = ControlSize.Large) { onColor(option) }
-            }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        FaceButtons(BotColor.entries, columns = 5, after = 12.dp) { option, margin ->
+            ActionButton(
+                picture = { SwatchDot(option.color(palette), swatchSide) }, help = option.title, variant = ButtonVariant.Ghost,
+                size = ControlSize.Large, selected = option == color, margin = margin,
+            ) { onColor(option) }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (row in BotShape.entries.chunked(4)) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in row) {
-                    val drawing = store.botFaces[option] ?: return@Row
-                    ActionButton(
-                        picture = { BotFace(drawing, color, IconSize.Xl) }, help = option.title, variant = ButtonVariant.Ghost,
-                        size = ControlSize.Large, selected = option == shape,
-                    ) { onShape(option) }
+        FaceButtons(BotShape.entries, columns = 5) { option, margin ->
+            val drawing = store.botFaces[option] ?: return@FaceButtons
+            ActionButton(
+                picture = { BotFace(drawing, color, IconSize.Xl) }, help = option.title, variant = ButtonVariant.Ghost,
+                size = ControlSize.Large, selected = option == shape, margin = margin,
+            ) { onShape(option) }
+        }
+    }
+}
+
+/** Between two of the face picker's buttons, only seen: each takes the gap after it and the one under it as its own. */
+private val faceGap = 8.dp
+
+/** A colour's dot, as wide as a shape's face looks. */
+private val swatchSide = ControlSize.Regular.height * 0.6f
+
+/**
+ * The options in rows of `columns`, each button given the gaps after it and under it as its margin, so that a press
+ * between two lands on one. The last row takes the gap `after` it, to what comes under them.
+ */
+@Composable
+private fun <T> FaceButtons(options: List<T>, columns: Int, after: Dp = 0.dp, button: @Composable (T, PaddingValues) -> Unit) {
+    val rows = options.chunked(columns)
+    Column {
+        rows.forEachIndexed { line, row ->
+            Row {
+                row.forEachIndexed { index, option ->
+                    button(option, PaddingValues(end = if (index < row.lastIndex) faceGap else 0.dp, bottom = if (line < rows.lastIndex) faceGap else after))
                 }
             }
         }
     }
 }
 
-/** The New Bot sheet: the face large, its pickers, its name and its server, and the button that makes it under them. */
+/** The New Bot sheet: the face large, its pickers, its name, its server and what its agent runs, and the button that makes it under them. */
 @Composable
 fun NewBotSheet() {
     val store = LocalStore.current
     val new = store.newBot ?: return
     val servers = store.botServers
-    SettingsScreen("New Bot") {
-        Column(Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalEnabled provides !new.creating) {
+    val settings = remember(store) { NewBotModelSettings(store) }
+    var pickingModel by remember { mutableStateOf(false) }
+    var modelPage by remember { mutableStateOf<ModelPage?>(null) }
+    BackHandler(enabled = pickingModel) { pickingModel = false }
+    Column(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalEnabled provides !new.creating) {
+            if (pickingModel) {
+                ModelPicker(settings, "Model", modelPage, { modelPage = it }, Modifier.weight(1f), back = { pickingModel = false })
+            } else {
+                SettingsBar("New Bot")
                 SettingsList(Modifier.weight(1f), fadesEdges = true) {
                     group(bare = true) {
                         row {
@@ -121,35 +166,57 @@ fun NewBotSheet() {
                     group(header = "Name") {
                         row { SettingsField("Name", new.name, { store.newBot = store.newBot?.copy(name = it) }) }
                     }
-                    if (servers.size > 1) {
-                        group {
-                            row {
-                                SettingsPicker("Server", servers.map { it.name to it.id }, new.serverID ?: "") { id ->
-                                    store.newBot = store.newBot?.copy(serverID = id)
-                                }
-                            }
+                    group(header = "Agent") {
+                        if (servers.size > 1) {
+                            row { SettingsPicker("Server", servers.map { it.name to it.id }, new.serverID ?: "") { store.setNewBotServer(it) } }
+                        }
+                        row {
+                            SettingsLink({
+                                modelPage = null
+                                pickingModel = true
+                            }) { ModelSummary(settings) }
                         }
                     }
                 }
             }
-            SettingsBottomButton("Create Bot", pending = new.creating, disabled = new.trimmedName.isEmpty() || servers.isEmpty()) { store.createBot() }
         }
+        SettingsBottomButton("Create Bot", pending = new.creating, disabled = new.trimmedName.isEmpty() || servers.isEmpty()) { store.createBot() }
+    }
+}
+
+/** The New Bot sheet's bot, as the model picker reads and changes it, on every model of its server. */
+private class NewBotModelSettings(private val store: AppStore) : ModelSettings {
+    private val runs: BotRuns?
+        get() {
+            val bot = store.newBot ?: return null
+            return store.newBotServer?.let { store.newBotRuns(bot, it) }
+        }
+    override val server: Server? get() = store.newBotServer
+    override val choices: List<AppStore.ModelChoice> get() = server?.let { store.modelChoices(it, it.models) }.orEmpty()
+    override val model: ModelInfo? get() = runs?.model
+    override val account: AgentAccount? get() = runs?.account
+    override val effort: String? get() = runs?.effort
+    override val access: Access get() = store.newBot?.access ?: Access.Auto
+
+    override fun setModel(model: ModelInfo, account: AgentAccount) {
+        store.newBot = store.newBot?.copy(model = model.id, agentAccount = account.id)
+    }
+    override fun setEffort(effort: String) {
+        store.newBot = store.newBot?.copy(effort = effort)
+    }
+    override fun setAccess(access: Access) {
+        store.newBot = store.newBot?.copy(access = access)
     }
 }
 
 /** The face large over its pickers, at the top of the New Bot sheet and of a bot's settings. */
 @Composable
-private fun BotFaceHeader(shape: BotShape, color: BotColor, side: androidx.compose.ui.unit.Dp, onShape: (BotShape) -> Unit, onColor: (BotColor) -> Unit) {
+private fun BotFaceHeader(shape: BotShape, color: BotColor, side: Dp, onShape: (BotShape) -> Unit, onColor: (BotColor) -> Unit) {
     val store = LocalStore.current
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         store.botFaces[shape]?.let { BotFace(it, color, side) }
         BotFacePicker(shape, color, onShape, onColor)
     }
-}
-
-/** A model a bot can run, under one of its server's accounts. */
-class BotModelChoice(val model: ModelInfo, val account: AgentAccount, val label: String) {
-    val id: String get() = "${account.id}/${model.id}"
 }
 
 /** What the settings change of a bot, kept until they are saved. */
@@ -158,23 +225,23 @@ data class BotSettingsDraft(
     val description: String,
     val shape: BotShape,
     val color: BotColor,
-    val choice: String?,
+    /** The model's id and its account's, as the bot's server lists them. */
+    val model: String?,
+    val account: String?,
     val effort: String,
     val access: Access,
     val muted: Boolean,
 ) {
     /** What `update_bot` is sent: only what changed since the settings opened. */
-    fun change(old: BotSettingsDraft, choices: List<BotModelChoice>): Map<String, Any?> = buildMap {
+    fun change(old: BotSettingsDraft): Map<String, Any?> = buildMap {
         val name = name.trim()
         if (name.isNotEmpty() && name != old.name) put("name", name)
         val description = description.trim()
         if (description != old.description) put("description", description)
         if (shape != old.shape || color != old.color) put("face", mapOf("shape" to shape.raw, "color" to color.raw))
-        if (choice != old.choice) {
-            choices.firstOrNull { it.id == choice }?.let { picked ->
-                put("model", picked.model.id)
-                put("agent_account", picked.account.id)
-            }
+        if ((model != old.model || account != old.account) && model != null && account != null) {
+            put("model", model)
+            put("agent_account", account)
         }
         if (effort != old.effort) put("effort", effort)
         if (access != old.access) put("access", access.raw)
@@ -183,32 +250,84 @@ data class BotSettingsDraft(
 
     companion object {
         /** The bot's settings, its effort the one its model runs at when it has none of its own. */
-        fun of(bot: BotInfo, choice: BotModelChoice?) = BotSettingsDraft(
-            bot.name, bot.description, bot.shape, bot.color, choice?.id, effort(bot.chat.effort ?: "", choice?.model), bot.chat.access, bot.muted,
+        fun of(bot: BotInfo, model: ModelInfo?, account: AgentAccount?) = BotSettingsDraft(
+            bot.name, bot.description, bot.shape, bot.color, model?.id, account?.id, botEffort(bot.chat.effort ?: "", model), bot.chat.access, bot.muted,
         )
-
-        fun effort(effort: String, model: ModelInfo?): String {
-            if (model == null || effort in model.effortChoices) return effort
-            return model.defaultEffort ?: model.effortChoices.firstOrNull() ?: ""
-        }
     }
 }
 
-/** The models a bot can run on its server, each with its account. */
-fun AppStore.botModelChoices(bot: BotInfo): List<BotModelChoice> {
+/** The models a bot can run on its server, by account. A server from before accounts keeps it on its agent's. */
+fun AppStore.botModelChoices(bot: BotInfo): List<AppStore.ModelChoice> {
     val server = server(bot.serverID) ?: return emptyList()
-    val agents = if (server.switchesAccounts) Agent.entries else listOf(bot.chat.agent)
-    return agents.flatMap { agent ->
-        server.accounts(agent).flatMap { account ->
-            server.models.filter { it.runs(account) }.map { BotModelChoice(it, account, "${agent.title} · ${server.label(it, account.id)}") }
-        }
-    }
+    val models = if (server.switchesAccounts) server.models else server.models.filter { it.agent == bot.chat.agent }
+    return modelChoices(server, models)
 }
 
-fun botModelChoice(bot: BotInfo, choices: List<BotModelChoice>): BotModelChoice? =
-    choices.firstOrNull { it.account.id == bot.chat.agentAccount && it.model.named(bot.chat.model) }
-        ?: choices.firstOrNull { it.account.id == bot.chat.agentAccount }
-        ?: choices.firstOrNull()
+/** The model the bot runs and its account, as `choices` list them: its account's of its name, else its account's first, else the first. */
+fun botModel(bot: BotInfo, choices: List<AppStore.ModelChoice>): Pair<ModelInfo, AgentAccount>? {
+    val offered = choices.flatMap { choice -> choice.models.map { it to choice.account } }
+    return offered.firstOrNull { it.second.id == bot.chat.agentAccount && it.first.named(bot.chat.model) }
+        ?: offered.firstOrNull { it.second.id == bot.chat.agentAccount }
+        ?: offered.firstOrNull()
+}
+
+/** The bot settings' draft, as the model picker reads and changes it through `update`, on its server's models and with no context window. */
+private class BotModelSettings(
+    override val server: Server?,
+    override val choices: List<AppStore.ModelChoice>,
+    draft: BotSettingsDraft,
+    private val update: ((BotSettingsDraft) -> BotSettingsDraft) -> Unit,
+) : ModelSettings {
+    private val picked = choices.firstOrNull { it.account.id == draft.account }?.let { choice ->
+        choice.models.firstOrNull { it.id == draft.model }?.let { it to choice.account }
+    }
+    override val model: ModelInfo? get() = picked?.first
+    override val account: AgentAccount? get() = picked?.second
+    override val effort: String? = picked?.first?.takeIf { it.efforts.isNotEmpty() }?.let { draft.effort }
+    override val access: Access = draft.access
+
+    override fun setModel(model: ModelInfo, account: AgentAccount) =
+        update { it.copy(model = model.id, account = account.id, effort = botEffort(it.effort, model)) }
+    override fun setEffort(effort: String) = update { it.copy(effort = effort) }
+    override fun setAccess(access: Access) = update { it.copy(access = access) }
+}
+
+/**
+ * The bot's model after its agent's logo, then its effort's and its access's symbols with their names, as the
+ * composer's settings button shows them. Where there is no room, the model's account goes, then the names give way to the symbols alone.
+ */
+@Composable
+private fun RowScope.ModelSummary(settings: ModelSettings) {
+    val palette = LocalPalette.current
+    val model = settings.model
+    val label = model?.let { settings.server?.label(it, settings.account?.id) ?: it.shortName } ?: "No model"
+    val short = model?.shortName ?: label
+    val effort = settings.effort
+    val access = settings.access
+    @Composable
+    fun line(label: String, named: Boolean) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f, fill = false), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                model?.let { AgentIcon(it.agent) }
+                RowText(label, maxLines = 1)
+            }
+            CompositionLocalProvider(LocalForeground provides palette.mutedForeground) {
+                effort?.let { SymbolLabel(effortSymbol(it), effortLabel(it).takeIf { named }) }
+                SymbolLabel(access.symbol, access.label.takeIf { named })
+            }
+        }
+    }
+    FirstThatFits(Modifier.weight(1f), { line(label, named = true) }, { line(short, named = true) }, { line(short, named = false) })
+}
+
+/** A symbol with its name after it, where there is one. */
+@Composable
+private fun SymbolLabel(symbol: Symbol, title: String?) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(symbol, iconSize(text = TextSize.Md))
+        title?.let { RowText(it, maxLines = 1) }
+    }
+}
 
 /** A bot's settings: its face, name and description, its instructions, how its agent runs, and whether it alerts. */
 @Composable
@@ -216,8 +335,11 @@ fun BotSettingsSheet(bot: BotInfo) {
     val store = LocalStore.current
     val palette = LocalPalette.current
     val choices = remember(bot.serverID, store.servers) { store.botModelChoices(bot) }
-    val opened = remember(bot.id) { BotSettingsDraft.of(bot, botModelChoice(bot, choices)) }
+    val opened = remember(bot.id) { botModel(bot, choices).let { BotSettingsDraft.of(bot, it?.first, it?.second) } }
     var draft by remember(bot.id) { mutableStateOf(opened) }
+    var pickingModel by remember(bot.id) { mutableStateOf(false) }
+    var modelPage by remember(bot.id) { mutableStateOf<ModelPage?>(null) }
+    val modelSettings = BotModelSettings(store.server(bot.serverID), choices, draft) { change -> draft = change(draft) }
     var instructions by remember(bot.id) { mutableStateOf<Loaded<String>>(Loaded.Loading) }
     var edited by remember(bot.id) { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
@@ -229,13 +351,11 @@ fun BotSettingsSheet(bot: BotInfo) {
             edited = result.getOrNull() ?: ""
         }
     }
-    val picked = choices.firstOrNull { it.id == draft.choice }
-    val efforts = picked?.model?.effortChoices.orEmpty()
     val instructionsChanged = instructions.value?.let { it != edited } ?: false
-    val changed = draft.change(opened, choices).isNotEmpty() || instructionsChanged
+    val changed = draft.change(opened).isNotEmpty() || instructionsChanged
     fun save() {
         if (draft.name.isBlank()) return
-        val change = draft.change(opened, choices)
+        val change = draft.change(opened)
         if (change.isNotEmpty()) store.updateBot(bot, change)
         if (!instructionsChanged) {
             store.editingBotID = null
@@ -248,8 +368,13 @@ fun BotSettingsSheet(bot: BotInfo) {
         }
     }
     BackHandler(enabled = editingInstructions) { editingInstructions = false }
+    BackHandler(enabled = pickingModel) { pickingModel = false }
     Column(Modifier.fillMaxSize()) {
-        if (editingInstructions) {
+        if (pickingModel) {
+            CompositionLocalProvider(LocalEnabled provides !saving) {
+                ModelPicker(modelSettings, "Model", modelPage, { modelPage = it }, Modifier.weight(1f), back = { pickingModel = false })
+            }
+        } else if (editingInstructions) {
             CompositionLocalProvider(LocalBarBack provides { editingInstructions = false }) { SettingsBar("Instructions") }
             CompositionLocalProvider(LocalEnabled provides !saving) {
                 InstructionsEditor(instructions, edited, "Who ${bot.name} is and how it works", Modifier.weight(1f)) { edited = it }
@@ -275,14 +400,11 @@ fun BotSettingsSheet(bot: BotInfo) {
                     }
                     group(header = "Agent") {
                         row {
-                            SettingsPicker("Model", choices.map { it.label to it.id }, draft.choice ?: "") { id ->
-                                draft = draft.copy(choice = id, effort = BotSettingsDraft.effort(draft.effort, choices.firstOrNull { it.id == id }?.model))
-                            }
+                            SettingsLink({
+                                modelPage = null
+                                pickingModel = true
+                            }) { ModelSummary(modelSettings) }
                         }
-                        if (efforts.isNotEmpty()) {
-                            row { SettingsPicker("Reasoning", efforts.map { effortLabel(it) to it }, draft.effort, ::effortSymbol) { draft = draft.copy(effort = it) } }
-                        }
-                        row { SettingsPicker("Access", Access.entries.map { it.label to it }, draft.access, { it.symbol }) { draft = draft.copy(access = it) } }
                     }
                     group(footer = "No alerts or notifications from it. It still works and shows what it says.") {
                         row { SettingsToggle("Mute", draft.muted) { draft = draft.copy(muted = it) } }

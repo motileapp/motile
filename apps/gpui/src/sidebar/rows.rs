@@ -247,7 +247,7 @@ impl Sidebar {
             Some(content) => content,
             None => self.thread_row_content(thread, selected, hovering, jump, cx),
         };
-        let carded = (!thread.is_chat()).then(|| thread.id.clone());
+        let carded = Some(thread.id.clone());
         let margin = row_margin();
         let (id, menu_id) = (thread.id.clone(), thread.id.clone());
         let row = div()
@@ -468,7 +468,7 @@ impl Sidebar {
             Some(content) => content,
             None => self.slim_row_content(thread, selected, hovering, cx),
         };
-        let carded = (!thread.is_chat()).then(|| thread.id.clone());
+        let carded = Some(thread.id.clone());
         let (menu_id, id) = (thread.id.clone(), thread.id.clone());
         let margin = row_margin();
         let row = div()

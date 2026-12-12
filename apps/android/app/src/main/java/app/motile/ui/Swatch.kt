@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
@@ -35,11 +36,17 @@ fun Swatch(color: Color, help: String, selected: Boolean = false, size: ControlS
             },
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(size.height * 0.6f)
-                .background(color, CircleShape)
-                .border(1.dp, palette.borderAccent, CircleShape),
-        )
+        SwatchDot(color, size.height * 0.6f)
     }
+}
+
+/** A colour's dot, `side` wide, edged in the border's colour so that a dark one still shows on the page. */
+@Composable
+fun SwatchDot(color: Color, side: Dp) {
+    Box(
+        Modifier
+            .size(side)
+            .background(color, CircleShape)
+            .border(1.dp, LocalPalette.current.borderAccent, CircleShape),
+    )
 }

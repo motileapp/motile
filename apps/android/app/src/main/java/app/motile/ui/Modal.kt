@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,15 +31,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
+import app.motile.theme.Palette
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import app.motile.core.EngagedWindow
+import app.motile.theme.ControlSize
 import app.motile.theme.LocalForeground
 import app.motile.theme.LocalPalette
 import app.motile.theme.LocalRow
@@ -78,7 +93,12 @@ data class Confirmation(
     val answers: List<Answer> = emptyList(),
     /** What the button that lets it go says. */
     val dismissal: String = "Cancel",
-)
+    /** Words the user types before the last answer can be picked, for what can't be undone and would cost too much to do by mistake. */
+    val typed: String? = null,
+) {
+    /** Whether `text` is the words to type, as they were meant, whatever their case and the spaces around them. */
+    fun matches(text: String): Boolean = typed == null || text.trim().equals(typed, ignoreCase = true)
+}
 
 data class Answer(val title: String, val variant: ButtonVariant = ButtonVariant.Primary, val action: () -> Unit)
 
@@ -135,11 +155,62 @@ fun SheetSurface(close: CloseModal, content: @Composable () -> Unit) {
     )
 }
 
-/** Asks before something happens, while `item` is set: a card over the window with the answers under what it asks. */
+/**
+ * Asks before something happens, while `item` is set: a card over the window with the answers under what it asks, or, when it has
+ * words to type, a sheet from the bottom with a field for them, which the last answer waits for.
+ */
 @Composable
 fun <T : Any> Asking(item: T?, onDismiss: () -> Unit, confirmation: (T) -> Confirmation) {
     if (item == null) return
-    ConfirmationDialog(confirmation(item), onDismiss)
+    val asked = confirmation(item)
+    if (asked.typed != null) {
+        Modal(asked, onDismiss) { TypedConfirmationSheet(it, it.typed ?: return@Modal) }
+    } else {
+        ConfirmationDialog(asked, onDismiss)
+    }
+}
+
+/** What asks for the words to type: the words in the destructive colour, bold, between muted quotes and words, as one text that wraps as one. */
+private fun typingPrompt(typed: String, palette: Palette): AnnotatedString = buildAnnotatedString {
+    append("Type “")
+    withStyle(SpanStyle(color = palette.destructive, fontWeight = FontWeight.SemiBold)) { append(typed) }
+    append("” to confirm.")
+}
+
+/** A confirmation that waits for the words to be typed, as a short sheet above the keyboard: it closes, then does what was picked. */
+@Composable
+private fun TypedConfirmationSheet(confirmation: Confirmation, typed: String) {
+    val palette = LocalPalette.current
+    val close = LocalCloseModal.current
+    val last = confirmation.answers.lastOrNull()
+    var text by remember(typed) { mutableStateOf("") }
+    val matches = confirmation.matches(text)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    val answer = { chosen: Answer ->
+        close()
+        chosen.action()
+    }
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
+        SheetBar(confirmation.title)
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp)) {
+            if (confirmation.message.isNotEmpty()) Text(confirmation.message, size = TextSize.Sm, color = palette.mutedForeground)
+            Text(typingPrompt(typed, palette), Modifier.padding(top = 12.dp), size = TextSize.Sm, color = palette.mutedForeground)
+            InputField(
+                typed, text, { text = it }, Modifier.fillMaxWidth().padding(top = 10.dp), size = ControlSize.Large, focusRequester = focus,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+                onSubmit = { last?.let(answer) }, ready = matches,
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.End) {
+                ActionButton(confirmation.dismissal, variant = ButtonVariant.Ghost, size = ControlSize.Large) { close() }
+                for (each in confirmation.answers) {
+                    ActionButton(
+                        each.title, variant = each.variant, size = ControlSize.Large, margin = beside(start = 8.dp), disabled = each === last && !matches,
+                    ) { answer(each) }
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -175,9 +246,9 @@ fun ConfirmationDialog(confirmation: Confirmation, onDismiss: () -> Unit) {
                 val margin = PaddingValues(start = gap, bottom = gap)
                 FlowRow(Modifier.fillMaxWidth().padding(top = 22.dp).reaching(start = gap, bottom = gap), horizontalArrangement = Arrangement.End) {
                     val dismissal = if (confirmation.answers.isEmpty()) ButtonVariant.Primary else ButtonVariant.Ghost
-                    ActionButton(confirmation.dismissal, variant = dismissal, size = app.motile.theme.ControlSize.Large, margin = margin, onClick = onDismiss)
+                    ActionButton(confirmation.dismissal, variant = dismissal, size = ControlSize.Large, margin = margin, onClick = onDismiss)
                     for (each in confirmation.answers) {
-                        ActionButton(each.title, variant = each.variant, size = app.motile.theme.ControlSize.Large, margin = margin) { answer(each) }
+                        ActionButton(each.title, variant = each.variant, size = ControlSize.Large, margin = margin) { answer(each) }
                     }
                 }
             }

@@ -7,7 +7,7 @@ mod account_sheet;
 mod agent_gateway;
 mod backup_sheet;
 mod keybindings;
-mod layout;
+pub mod layout;
 pub mod links;
 mod mcp_gateway;
 mod page;

@@ -5,7 +5,9 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::bot::group_settings::GroupSettingsRoute;
 use crate::bot::new_bot::NewBotRoute;
+use crate::bot::settings::BotSettingsRoute;
 use crate::panel::state::PanelTab;
 use crate::panel::state::WIDTHS as PANEL_WIDTHS;
 use crate::panel::view::RightPanelView;
@@ -43,7 +45,8 @@ pub fn shown_sidebar_width(store: &Store, window_width: f32) -> f32 {
 const THREAD_BESIDE_PANEL: f32 = 400.;
 /// How far the top bar's content starts past the sidebar's button while the sidebar is hidden.
 const PAST_SIDEBAR_BUTTON: f32 = 46.;
-const PANEL_BUTTONS_INSET: f32 = 10.;
+/// How far the right panel's buttons keep from the window's end, past its own controls.
+pub const PANEL_BUTTONS_INSET: f32 = 10.;
 /// How wide the bot's chat may be dragged beside its page.
 const CHAT_BESIDE_PAGE: (f32, f32) = (340., 560.);
 
@@ -67,6 +70,9 @@ pub struct MainView {
     /// What the agents spent, in place of the thread and the right panel while it is open.
     usage: Option<Entity<UsageRoute>>,
     new_bot: Option<Entity<NewBotRoute>>,
+    /// A bot's or a group chat's settings, in place of its chat and the right panel while open.
+    bot_settings: Option<Entity<BotSettingsRoute>>,
+    group_settings: Option<Entity<GroupSettingsRoute>>,
     /// The sidebar is put away for the right panel, which would otherwise lie over the thread.
     sidebar_collapsed: bool,
     /// A bot's open page, in the main area with the bot's chat beside it.
@@ -79,8 +85,28 @@ pub struct MainView {
     _subscriptions: Vec<Subscription>,
 }
 
+impl MainView {
+    /// Makes the page of the bot's or group chat's settings the store opened, afresh for another
+    /// one, and drops it once they are left.
+    fn follow_chat_settings(&mut self, shown: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let bot = store.bots.editing.as_ref().and_then(|id| store.bot(id)).filter(|_| shown).cloned();
+        let group = store.bots.editing_group.as_ref().and_then(|id| store.group(id)).filter(|_| shown).cloned();
+        let open = self.bot_settings.as_ref().map(|page| page.read(cx).bot_id.clone());
+        if bot.as_ref().map(|view| &view.bot.id) != open.as_ref() {
+            let store = self.store.clone();
+            self.bot_settings = bot.map(|view| cx.new(|cx| BotSettingsRoute::new(store, &view, window, cx)));
+        }
+        let open = self.group_settings.as_ref().map(|page| page.read(cx).group_id.clone());
+        if group.as_ref().map(|view| &view.group.id) != open.as_ref() {
+            let store = self.store.clone();
+            self.group_settings = group.map(|view| cx.new(|cx| GroupSettingsRoute::new(store, &view, window, cx)));
+        }
+    }
+}
+
 /// A button in the window's top bar. The buttons touch: the space seen between them is theirs.
-fn toolbar_button(id: &'static str, symbol: &'static str, help: impl Into<SharedString>) -> ActionButton {
+pub fn toolbar_button(id: &'static str, symbol: &'static str, help: impl Into<SharedString>) -> ActionButton {
     ActionButton::icon(id, symbol, help).margin(even(TOOLBAR_MARGIN))
 }
 
@@ -101,6 +127,8 @@ impl MainView {
             bot_sheets,
             usage: None,
             new_bot: None,
+            bot_settings: None,
+            group_settings: None,
             sidebar_collapsed: false,
             page: None,
             resizing: None,
@@ -273,7 +301,10 @@ impl Render for MainView {
             rest
         };
         let shows_new_bot = self.store.read(cx).bots.new_bot.is_some();
-        let shows_usage = self.store.read(cx).shows_usage || shows_new_bot;
+        // A chat's settings show unless the usage or New Bot is over them, as the Mac app has it.
+        let shows_chat_settings =
+            self.store.read(cx).chat_settings_shown() && !shows_new_bot && !self.store.read(cx).shows_usage;
+        let shows_usage = self.store.read(cx).shows_usage || shows_new_bot || shows_chat_settings;
         let covered = if maximized || shows_usage {
             f32::INFINITY
         } else if panel_open && !beside {
@@ -325,6 +356,20 @@ impl Render for MainView {
         }
         if let Some(new_bot) = &self.new_bot {
             new_bot.update(cx, |new_bot, _| new_bot.title_inset = if hidden { past_window_buttons } else { 20. });
+        }
+        self.follow_chat_settings(shows_chat_settings, window, cx);
+        let title_inset = if hidden { past_window_buttons } else { 20. };
+        if let Some(page) = &self.bot_settings {
+            page.update(cx, |page, _| {
+                page.frame.title_inset = title_inset;
+                page.frame.trailing_room = trailing_room;
+            });
+        }
+        if let Some(page) = &self.group_settings {
+            page.update(cx, |page, _| {
+                page.frame.title_inset = title_inset;
+                page.frame.trailing_room = trailing_room;
+            });
         }
         if !self.store.read(cx).shows_usage {
             self.usage = None;
@@ -380,6 +425,8 @@ impl Render for MainView {
                         .child(div().w(px(shown_panel)).h_full().child(panel.clone())),
                 )
             })
+            .when_some(self.bot_settings.clone(), |area, page| area.child(div().absolute().inset_0().child(page)))
+            .when_some(self.group_settings.clone(), |area, page| area.child(div().absolute().inset_0().child(page)))
             .when_some(self.usage.clone(), |area, usage| area.child(div().absolute().inset_0().child(usage)))
             .when_some(self.new_bot.clone(), |area, new_bot| area.child(div().absolute().inset_0().child(new_bot)));
 

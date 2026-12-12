@@ -42,7 +42,7 @@ use crate::store::{ComposerScope, ListedDraft, SearchResult, Store, UndoNotice, 
 use crate::theme::{self, ControlSize, Layer, colors};
 use crate::thread::prompts::ThreadPrompts;
 use crate::ui::menu::Menu;
-use crate::ui::{ActionButton, ActionMenu, InputField, InputVariant, Reorder, divider, edges};
+use crate::ui::{ActionButton, InputField, InputVariant, Reorder, divider, edges};
 
 /// The space between the rows' highlights, and around each one: it looks empty but is the row's.
 const ROW_GAP: f32 = 2.;
@@ -501,8 +501,8 @@ impl Sidebar {
         .into_any_element()
     }
 
-    /// Follows the pointer onto a row and off it: the row shows its buttons, and a thread's row
-    /// brings up its card.
+    /// Follows the pointer onto a row and off it: the row shows its buttons, and a thread's, a
+    /// bot's or a group chat's row brings up its card.
     fn row_hover(
         &self,
         key: String,
@@ -562,7 +562,7 @@ impl Sidebar {
             shortcuts.help("New thread", "chat.new"),
             shortcuts.shift_click()
         );
-        let (new_menu, new_thread) = (self.store.clone(), self.store.clone());
+        let new_thread = self.store.clone();
         div()
             .px(px(ROW_INSET))
             .pt(px(2.))
@@ -576,25 +576,20 @@ impl Sidebar {
                     .min_w_0()
                     .child(InputField::new(&self.search).icon("search").variant(InputVariant::Filled).clearable(true)),
             )
-            .child(
-                div()
-                    .flex()
-                    .child(ActionMenu::icon("new-menu", "plus", "New bot or project", move |_, cx| {
-                        bots::new_menu(&new_menu, cx)
-                    }))
-                    .child(ActionButton::icon("new-thread", "square-pen", help).on_click(move |event, _, cx| {
-                        let shift = event.modifiers().shift;
-                        new_thread.update(cx, |store, cx| {
-                            if shift {
-                                let project = store.composer_project(&ComposerScope::Main).map(|project| project.id);
-                                store.start_new_thread(project, cx);
-                            } else {
-                                store.new_thread(cx);
-                            }
-                            cx.notify();
-                        })
-                    })),
-            )
+            .child(div().flex().child(bots::new_dropdown(&self.store, cx)).child(
+                ActionButton::icon("new-thread", "square-pen", help).on_click(move |event, _, cx| {
+                    let shift = event.modifiers().shift;
+                    new_thread.update(cx, |store, cx| {
+                        if shift {
+                            let project = store.composer_project(&ComposerScope::Main).map(|project| project.id);
+                            store.start_new_thread(project, cx);
+                        } else {
+                            store.new_thread(cx);
+                        }
+                        cx.notify();
+                    })
+                }),
+            ))
     }
 
     fn item_height(item: Item, drafts: usize) -> f32 {

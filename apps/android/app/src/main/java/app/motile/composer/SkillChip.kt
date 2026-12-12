@@ -93,7 +93,7 @@ object SkillChip {
         ChipKind.File -> Symbol.FileText
         ChipKind.Model -> symbol
         ChipKind.Server -> Symbol.Server
-        ChipKind.Member -> Symbol.Bot
+        ChipKind.Member -> Symbol.BotFace
     }
 
     /** A chip's colour: a member's is its bot's. */

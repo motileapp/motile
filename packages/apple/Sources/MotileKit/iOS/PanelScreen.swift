@@ -21,6 +21,8 @@ struct PanelScreen: View {
                 }
             }
             .frame(height: PanelTabStrip.height)
+            // A chat's open tab is underlined on the line under the strip.
+            .zIndex(1)
             PanelLine()
             PanelContent(active: tabs.active)
         }

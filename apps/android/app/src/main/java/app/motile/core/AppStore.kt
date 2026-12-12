@@ -1773,15 +1773,6 @@ class AppStore(private val context: Context) {
         return (server.models.firstOrNull { it.named(draft.model) } ?: server.models.firstOrNull())?.agent
     }
 
-    /** The accounts the composer offers the models of, each agent's that a new thread would start on first. */
-    fun composerAccounts(scope: ComposerScope): List<AgentAccount> {
-        val server = composerServer(scope)
-        val agents = composerModels(scope).map { it.agent }.toSet()
-        val order = server?.accountsByRoom ?: emptyList()
-        val place = { account: AgentAccount -> order.indexOf(account.id).takeIf { it >= 0 } ?: order.size }
-        return Agent.entries.filter { it in agents }.flatMap { agent -> (server?.accounts(agent) ?: emptyList()).sortedBy(place) }
-    }
-
     /** The account of the composer's model's agent the thread works with. */
     val composerAccount: AgentAccount? get() = composerAccount(ComposerScope.Main)
 
@@ -1832,15 +1823,20 @@ class AppStore(private val context: Context) {
     /** One account with its agent's models, as the composer's model menu lists them. */
     data class ModelChoice(val title: String, val name: String?, val account: AgentAccount, val models: List<ModelInfo>)
 
+    /** What the composer's model menu lists. */
+    fun composerChoices(scope: ComposerScope): List<ModelChoice> = modelChoices(composerServer(scope), composerModels(scope))
+
     /**
-     * What the composer's model menu lists: each account with its agent's models, titled with its
-     * agent's name, and named when its agent has more than one. The Gateway account goes unnamed,
-     * as the gateway's symbol follows its title.
+     * What a model menu lists: each of the server's accounts of the agents of `models` with its models, each agent's
+     * that a new thread would start on first, titled with its agent's name, and named when its agent has more than
+     * one. The Gateway account goes unnamed, as the gateway's symbol follows its title.
      */
-    fun composerChoices(scope: ComposerScope): List<ModelChoice> {
-        val server = composerServer(scope)
-        val models = composerModels(scope)
-        return composerAccounts(scope).map { account ->
+    fun modelChoices(server: Server?, models: List<ModelInfo>): List<ModelChoice> {
+        val agents = models.map { it.agent }.toSet()
+        val order = server?.accountsByRoom ?: emptyList()
+        val place = { account: AgentAccount -> order.indexOf(account.id).takeIf { it >= 0 } ?: order.size }
+        val accounts = Agent.entries.filter { it in agents }.flatMap { agent -> (server?.accounts(agent) ?: emptyList()).sortedBy(place) }
+        return accounts.map { account ->
             val several = (server?.accounts(account.agent)?.size ?: 0) > 1
             val name = account.name.takeIf { several && !account.gateway }
             ModelChoice(account.agent.title, name, account, models.filter { it.runs(account) })
@@ -2488,13 +2484,6 @@ class AppStore(private val context: Context) {
 
     /** Opens the panel on the ways to add a project, after the servers when there is a choice. */
     fun addProject() = openPanel(addProjectPage)
-
-    /** Opens the panel on the server's GitHub repositories, after the servers when there is a choice. */
-    fun cloneFromGitHub() {
-        val id = (addProjectPage as? PanelPage.Sources)?.serverID?.takeIf { startsProjects(server(it)) } ?: return addProject()
-        val state = github[id] ?: GitHubState.of(Preferences.string("github-$id"))
-        openPanel(if (state == null || state == GitHubState.Ready) PanelPage.GitHub(id) else PanelPage.GitHubSetup(id))
-    }
 
     val addProjectPage: PanelPage
         get() {

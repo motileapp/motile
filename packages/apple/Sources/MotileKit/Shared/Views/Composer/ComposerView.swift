@@ -42,9 +42,8 @@ struct ComposerView: View {
             box
                 .zIndex(1)
             #if os(macOS)
-            if scope == .main, let bot = store.selectedBot {
-                BotContextStrip(bot: bot)
-            } else if scope == .main, let project = store.composerProject {
+            // A bot's or a group's chat has no strip: where it runs is its settings'.
+            if scope == .main, !store.selectedChat, let project = store.composerProject {
                 ContextStrip(project: project, server: store.server(project.serverID))
             }
             #endif
@@ -65,7 +64,7 @@ struct ComposerView: View {
             room = top
         }
         .composerOutlineShadow()
-        .frame(maxWidth: scope == .main && store.selectedChat ? Theme.chatComposerWidth : Theme.composerWidth)
+        .frame(maxWidth: Theme.composerWidth)
         .task(id: store.draftWorktreeKey) { if scope == .main { store.readWorktreeStart(fetch: true) } }
         .task(id: store.composerSkillsKey(scope)) { store.prefetchSkills() }
         .onChange(of: store.composerKey(scope)) { store.closeSkillMenu() }
@@ -396,8 +395,8 @@ struct ComposerView: View {
                 HStack(spacing: 0) {
                     typingArea
                         .frame(minWidth: 10, maxWidth: .infinity, maxHeight: .infinity)
-                    // A group chat's members answer each with its own model.
-                    if scope != .main || store.selectedGroup == nil {
+                    // A bot runs the model its settings give it, and a group chat's members each their own.
+                    if scope != .main || !store.selectedChat {
                         ComposerSettings(fit: fit)
                     }
                 }

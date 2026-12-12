@@ -85,7 +85,7 @@ impl Shelf {
     fn title(self) -> &'static str {
         match self {
             Shelf::Working => section_label(Section::Working).0,
-            Shelf::Sleeping => "Sleeping",
+            Shelf::Sleeping => "Resting",
             Shelf::Snoozed => section_label(Section::Snoozed).0,
             Shelf::Archived | Shelf::Servers => section_label(Section::Archived).0,
         }

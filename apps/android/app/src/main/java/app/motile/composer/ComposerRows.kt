@@ -43,6 +43,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import app.motile.core.AppStore
 import app.motile.core.ComposerScope
+import app.motile.core.selectedChat
 
 private val sideInset = 14.dp
 private val topInset = 4.dp
@@ -102,7 +103,7 @@ fun ComposerTouchControls(compactness: Float) {
 private fun Settings(compactness: Float) {
     val store = LocalStore.current
     val scope = LocalComposerScope.current
-    if (store.answersEachWithItsModel(scope)) return
+    if (store.runsItsOwnModel(scope)) return
     val label = store.composerModelLabel(scope)
     val short = store.composerModel(scope)?.shortName ?: label
     FirstThatFits(
@@ -118,7 +119,7 @@ private fun Settings(compactness: Float) {
 @Composable
 private fun SettingsRoom() {
     val store = LocalStore.current
-    if (store.answersEachWithItsModel(LocalComposerScope.current)) return
+    if (store.runsItsOwnModel(LocalComposerScope.current)) return
     SettingsButton(store.composerModelLabel(LocalComposerScope.current), effortShown = true, server = true, compactness = 1f)
 }
 
@@ -179,5 +180,5 @@ fun ContextRing(usedPercent: Double, color: Color, size: IconSize) {
 /** Between the context ring's two arcs, from one round end to the other. */
 private val RingSplit = 1.dp
 
-/** A group chat's members answer each with its own model, so its composer has no settings. */
-private fun AppStore.answersEachWithItsModel(scope: ComposerScope): Boolean = scope == ComposerScope.Main && selectedGroup != null
+/** A bot runs the model its settings give it, and a group chat's members each their own, so their composer has no settings. */
+private fun AppStore.runsItsOwnModel(scope: ComposerScope): Boolean = scope == ComposerScope.Main && selectedChat

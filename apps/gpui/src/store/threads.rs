@@ -100,6 +100,9 @@ impl Store {
         self.last_selection = None;
         self.shows_usage = false;
         self.bots.new_bot = None;
+        // A chat's settings page goes for the chat picked, as New Bot does.
+        self.bots.editing = None;
+        self.bots.editing_group = None;
         let reopens = self.selected_thread().is_some() && self.open_thread_id.is_none();
         if new == self.selection && !reopens {
             return;

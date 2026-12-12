@@ -1,5 +1,5 @@
-//! A group chat's settings: its title, its members and whether it alerts. The Mac app's
-//! `GroupSettingsView`.
+//! A group chat's settings, a page in place of its chat: its title, its members and whether it
+//! alerts. The Mac app's `GroupSettingsView`.
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
@@ -7,15 +7,15 @@ use gpui_kit::*;
 use motile_core::bots::groups::GroupView;
 use motile_protocol::wire::GroupChange;
 
-use super::{FIELD_GAP, MemberList, form_field, member_picker, switch_row};
+use super::settings::FIELD_WIDTH;
+use super::{MemberList, PageFrame, member_picker};
+use crate::settings::layout::{self, Cut};
 use crate::store::Store;
-use crate::theme::TextSize;
+use crate::theme::{ControlSize, Surface};
 use crate::ui::reorder::Handlers;
-use crate::ui::{ActionButton, InputField, sharing};
+use crate::ui::{ActionButton, InputField, Switch};
 
-pub const WIDTH: f32 = 520.;
-
-const MEMBER_ORDER: Handlers<GroupSettingsSheet, String> = Handlers {
+const MEMBER_ORDER: Handlers<GroupSettingsRoute, String> = Handlers {
     reorder: |this| &mut this.members.reorder,
     moved: |this, bot_id, to, cx| {
         this.members.moved(bot_id, to);
@@ -27,10 +27,12 @@ const MEMBER_ORDER: Handlers<GroupSettingsSheet, String> = Handlers {
     }),
 };
 
-pub struct GroupSettingsSheet {
+pub struct GroupSettingsRoute {
     store: Entity<Store>,
     pub group_id: String,
     server_id: String,
+    /// What the group chat is called, for the row that deletes it.
+    group_title: String,
     title: Entity<InputState>,
     /// What the title shows while empty: the members' names in their order.
     placeholder: String,
@@ -39,10 +41,11 @@ pub struct GroupSettingsSheet {
     opened_members: Vec<String>,
     muted: bool,
     opened_muted: bool,
+    pub frame: PageFrame,
+    focus: FocusHandle,
     _subscription: Subscription,
 }
 
-/// The members' names as a list: "Scout and Ledger", "Scout, Ledger and Nap".
 /// The members' names as a list, as the server titles a group chat: "Scout & Ledger", "Scout,
 /// Ledger & Nap".
 pub fn names(names: &[String]) -> String {
@@ -53,14 +56,16 @@ pub fn names(names: &[String]) -> String {
     }
 }
 
-impl GroupSettingsSheet {
+impl GroupSettingsRoute {
     pub fn new(store: Entity<Store>, view: &GroupView, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let group = &view.group;
         let opened_title = if group.titled { group.title.clone() } else { String::new() };
         let placeholder = names(&view.faces.iter().map(|face| face.name.clone()).collect::<Vec<_>>());
         let title = cx
             .new(|cx| InputState::new(window, cx).placeholder(placeholder.clone()).default_value(opened_title.clone()));
-        title.update(cx, |title, cx| title.focus(window, cx));
+        // The page has the keys, for ⌘S, until a field is clicked.
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
         let subscription = cx.subscribe_in(&title, window, |this, _, event: &InputEvent, _, cx| match event {
             InputEvent::PressEnter { .. } => this.save(cx),
             InputEvent::Change => cx.notify(),
@@ -70,6 +75,7 @@ impl GroupSettingsSheet {
             store,
             group_id: group.id.clone(),
             server_id: view.server_id.clone(),
+            group_title: group.title.clone(),
             title,
             placeholder,
             opened_title,
@@ -77,6 +83,8 @@ impl GroupSettingsSheet {
             opened_members: group.members.clone(),
             muted: group.muted,
             opened_muted: group.muted,
+            frame: PageFrame::new(),
+            focus,
             _subscription: subscription,
         }
     }
@@ -98,33 +106,71 @@ impl GroupSettingsSheet {
         change
     }
 
+    /// Whether Save saves: something changed, and two bots or more are members.
+    fn ready(&self, cx: &App) -> bool {
+        self.members.picked.len() >= 2 && self.change(cx) != GroupChange::default()
+    }
+
+    /// Saves what changed and leaves the page.
     fn save(&mut self, cx: &mut Context<Self>) {
-        if self.members.picked.len() < 2 {
+        if !self.ready(cx) {
             return;
         }
         let (change, group_id) = (self.change(cx), self.group_id.clone());
         self.store.update(cx, |store, cx| {
-            if change != GroupChange::default() {
-                store.update_group(&group_id, change);
-            }
+            store.update_group(&group_id, change);
             store.bots.editing_group = None;
             cx.notify();
         });
     }
 
-    fn close(&self, cx: &mut App) {
-        self.store.update(cx, |store, cx| {
-            store.bots.editing_group = None;
-            cx.notify();
+    fn profile(&self, cx: &Context<Self>) -> AnyElement {
+        let field = div()
+            .w(px(FIELD_WIDTH))
+            .child(InputField::new(&self.title).size(ControlSize::Large).surface(Surface::Card));
+        let caption = "Left empty, it is the members' names.";
+        let label = layout::label("Title", Some(caption.into()), None, Cut::Wraps, cx);
+        let rows = vec![layout::row(vec![label], vec![field.into_any_element()]).into_any_element()];
+        layout::group("group.profile", "Profile", None, true, rows, cx)
+    }
+
+    fn notifications(&self, cx: &Context<Self>) -> AnyElement {
+        let page = cx.weak_entity();
+        let switch = Switch::new("group-muted", self.muted).on_change(move |muted, _, cx| {
+            let _ = page.update(cx, |page, cx| {
+                page.muted = muted;
+                cx.notify();
+            });
         });
+        let caption = "No alerts or notifications from it. Its bots still answer in it.";
+        let label = layout::label("Mute", Some(caption.into()), None, Cut::Wraps, cx);
+        let rows = vec![layout::switch_row(vec![label], switch).into_any_element()];
+        layout::group("group.notifications", "Notifications", None, true, rows, cx)
+    }
+
+    /// Deleting the group chat, which leaves the page for the question whether to.
+    fn delete(&self, cx: &Context<Self>) -> AnyElement {
+        let (store, group_id) = (self.store.clone(), self.group_id.clone());
+        let button =
+            ActionButton::new("group-delete", "Delete Group Chat").danger().large().on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.bots.editing_group = None;
+                    store.bots.deleting_group = Some(group_id.clone());
+                    cx.notify();
+                })
+            });
+        let caption = "Its chat is deleted. Its bots stay.";
+        let label = layout::label(format!("Delete {}", self.group_title), Some(caption.into()), None, Cut::Wraps, cx);
+        let rows = vec![layout::row(vec![label], vec![button.into_any_element()]).into_any_element()];
+        layout::group("group.delete", "Delete", None, true, rows, cx)
     }
 }
 
-impl Render for GroupSettingsSheet {
+impl Render for GroupSettingsRoute {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let store = self.store.clone();
         let bots = store.read(cx).bots_of_server(&self.server_id);
-        let (view, mute) = (cx.weak_entity(), cx.weak_entity());
+        let view = cx.weak_entity();
         let members = member_picker("group-member", &bots, &mut self.members, view, MEMBER_ORDER, window, cx);
         let named: Vec<String> = self
             .members
@@ -137,86 +183,30 @@ impl Render for GroupSettingsSheet {
             self.placeholder = placeholder.clone();
             self.title.update(cx, |title, cx| title.set_placeholder(placeholder, window, cx));
         }
-        let mute = switch_row(
-            "group-muted",
-            "Mute",
-            "No alerts or notifications from it. Its bots still answer in it.",
-            self.muted,
-            move |muted, _, cx| {
-                let _ = mute.update(cx, |sheet, cx| {
-                    sheet.muted = muted;
-                    cx.notify();
-                });
+        let caption = "Two bots or more of its server. Drag to reorder, or @mention who should answer.";
+        // The rows' lights stand as far in from the card's sides as a row's words.
+        let members = div().p(px(4.)).child(members).into_any_element();
+        let groups = vec![
+            self.profile(cx),
+            layout::group("group.members", "Members", Some(caption), true, vec![members], cx),
+            self.notifications(cx),
+            self.delete(cx),
+        ];
+        let page = cx.weak_entity();
+        let save = ActionButton::new("group-settings-save", "Save").primary().disabled(!self.ready(cx)).on_click(
+            move |_, _, cx| {
+                let _ = page.update(cx, |page, cx| page.save(cx));
             },
-            cx,
         );
-        let fields = div()
-            .id("group-settings-fields")
-            .max_h(px(560.))
-            .overflow_y_scroll()
-            .pb(px(4.))
-            .flex()
-            .flex_col()
-            .gap(px(FIELD_GAP))
-            .child(form_field(
-                "Title",
-                Some("Left empty, it is the members' names.".into()),
-                InputField::new(&self.title),
-                cx,
-            ))
-            .child(form_field(
-                "Members",
-                Some("Two bots or more of its server. Drag to reorder, or @mention who should answer.".into()),
-                members,
-                cx,
-            ))
-            .child(mute);
-        let (store, group_id) = (self.store.clone(), self.group_id.clone());
-        let (cancel, save) = (cx.weak_entity(), cx.weak_entity());
-        let ready = self.members.picked.len() >= 2 && self.change(cx) != GroupChange::default();
-        div()
-            .p(px(20.))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .pb(px(16.))
-                    .text_size(TextSize::Lg)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Group Chat Settings"),
-            )
-            .child(fields)
-            .child(
-                div()
-                    .pt(px(20.))
-                    .flex()
-                    .items_center()
-                    .child(ActionButton::new("group-delete", "Delete Group Chat").danger().on_click(move |_, _, cx| {
-                        store.update(cx, |store, cx| {
-                            store.bots.editing_group = None;
-                            store.bots.deleting_group = Some(group_id.clone());
-                            cx.notify();
-                        })
-                    }))
-                    .child(div().flex_1())
-                    .child(
-                        ActionButton::new("group-settings-cancel", "Cancel")
-                            .ghost()
-                            .margin(sharing(8., 0, 2))
-                            .on_click(move |_, _, cx| {
-                                let _ = cancel.update(cx, |sheet, cx| sheet.close(cx));
-                            }),
-                    )
-                    .child(
-                        ActionButton::new("group-settings-save", "Save")
-                            .primary()
-                            .disabled(!ready)
-                            .margin(sharing(8., 1, 2))
-                            .on_click(move |_, _, cx| {
-                                let _ = save.update(cx, |sheet, cx| sheet.save(cx));
-                            }),
-                    ),
-            )
+        self.frame
+            .render("group-settings", "Group Chat Settings".into(), save, groups, &self.store, cx)
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if super::is_save(event) {
+                    this.save(cx);
+                    cx.stop_propagation();
+                }
+            }))
     }
 }
 

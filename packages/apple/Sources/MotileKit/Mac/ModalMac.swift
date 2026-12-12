@@ -19,15 +19,29 @@ import SwiftUI
     var isEmpty: Bool { stack.isEmpty }
 
     fileprivate func show(_ shown: Shown) {
-        withAnimation(ModalLayer.animation) {
-            guard let index = stack.firstIndex(where: { $0.id == shown.id }) else { return stack.append(shown) }
-            stack[index] = shown
+        guard let index = stack.firstIndex(where: { $0.id == shown.id }) else {
+            Self.crossFade()
+            return stack.append(shown)
         }
+        stack[index] = shown
     }
 
     fileprivate func remove(_ id: UUID) {
         guard stack.contains(where: { $0.id == id }) else { return }
-        withAnimation(ModalLayer.animation) { stack.removeAll { $0.id == id } }
+        Self.crossFade()
+        stack.removeAll { $0.id == id }
+    }
+
+    /// Fades the window into what it shows next as one picture. A modal's fields are AppKit's
+    /// views, which a SwiftUI transition doesn't fade: they showed at once, over a card still
+    /// see-through, and a text view's box blurred in before the card.
+    private static func crossFade() {
+        guard let layer = (NSApp.mainWindow ?? NSApp.keyWindow)?.contentView?.layer else { return }
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = ModalLayer.fadeDuration
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(fade, forKey: "modal")
     }
 
     func close(_ id: UUID) {
@@ -62,7 +76,7 @@ struct ModalPresenter<Item: Identifiable, ModalContent: View>: ViewModifier {
 /// The open modals over the window, the top one on the scrim. Esc or a click on the scrim closes
 /// it. While one is open the window's own views lose the keys, and get them back after.
 struct ModalLayer: View {
-    static let animation = Animation.easeOut(duration: 0.18)
+    static let fadeDuration: CFTimeInterval = 0.18
 
     private let modals = Modals.shared
     @State private var keys: Any?
@@ -75,7 +89,6 @@ struct ModalLayer: View {
                 Color.themeScrim
                     .ignoresSafeArea()
                     .onTapGesture { modals.closeTop() }
-                    .appearing()
                     .zIndex(Double(stack.count * 2 - 2))
             }
             ForEach(Array(stack.enumerated()), id: \.element.id) { index, shown in
@@ -83,6 +96,8 @@ struct ModalLayer: View {
                     .zIndex(Double(index * 2 + 1))
             }
         }
+        // A dropdown opened in a modal shows over it, as the window's own over the window.
+        .dropdowns()
         .onChange(of: stack.isEmpty) { _, empty in empty ? stopTakingKeys() : takeKeys() }
     }
 
@@ -92,7 +107,8 @@ struct ModalLayer: View {
         focusedBefore = window?.firstResponder
         window?.makeFirstResponder(nil)
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.keyCode == 53 else { return event }
+            // A dropdown open in the modal closes first: its own monitor takes this Esc.
+            guard event.keyCode == 53, DropdownKeyCatcher.Catcher.open == 0 else { return event }
             Modals.shared.closeTop()
             return nil
         }
@@ -126,7 +142,6 @@ private struct ModalCard: View {
             .disabled(!top)
             .padding(32)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .appearing(.opacity.combined(with: .offset(y: 8)))
             .onAppear { ReachedFields.focusFirst() }
     }
 }
@@ -182,57 +197,4 @@ enum ReachedFields {
     }
 }
 
-/// A confirmation as a modal: its title and message, the button that lets it go, then its answers.
-struct ConfirmationView: View {
-    /// How wide its text is at least. Its buttons widen it when they need more.
-    private static let textWidth: CGFloat = 360
-
-    @Environment(\.closeModal) private var close
-    let confirmation: Confirmation
-    @State private var buttonsWidth: CGFloat = 0
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(confirmation.title)
-                .font(.ui(.lg, weight: .semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            if !confirmation.message.isEmpty {
-                Text(confirmation.message)
-                    .font(.ui(.sm))
-                    .foregroundStyle(Color.themeMutedForeground)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
-            }
-            buttons
-                .fixedSize()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { buttonsWidth = $0 }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.top, 22)
-        }
-        .frame(width: max(Self.textWidth, buttonsWidth), alignment: .leading)
-        .padding(20)
-    }
-
-    private var buttons: some View {
-        let count = confirmation.answers.count + 1
-        return HStack(spacing: 0) {
-            ActionButton(
-                confirmation.dismissal, variant: confirmation.answers.isEmpty ? .primary : .ghost, margin: .sharing(8, at: 0, of: count)
-            ) { close() }
-            .keyboardShortcut(confirmation.answers.isEmpty ? .defaultAction : .cancelAction)
-            ForEach(Array(confirmation.answers.enumerated()), id: \.offset) { index, answer in
-                let button = ActionButton(answer.title, variant: answer.variant, margin: .sharing(8, at: index + 1, of: count)) {
-                    close()
-                    answer.action()
-                }
-                if index == confirmation.answers.count - 1 {
-                    button.keyboardShortcut(.defaultAction)
-                } else {
-                    button
-                }
-            }
-        }
-    }
-}
 #endif

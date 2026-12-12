@@ -52,10 +52,14 @@ const QUEUED_RADIUS: f32 = Radius::XL;
 /// A group chat member's face beside the last bubble of its run.
 const CHAT_FACE: f32 = 26.;
 const CHAT_FACE_GAP: f32 = 6.;
-/// The room between a chat's bubbles of one speaker, and above another speaker's.
-const CHAT_BUBBLE_GAP: f32 = 3.;
-const CHAT_RUN_GAP: f32 = 10.;
-/// How far a chat's fold's words are under the bubble of its answer.
+/// The room between what one speaker of a chat says in a run, its bubbles, code, cards, pictures
+/// and programs alike, and above where another speaker starts.
+const CHAT_RUN_GAP: f32 = 6.;
+const CHAT_SPEAKER_GAP: f32 = 18.;
+/// What a bot's bubble, and a box of code or a program in a chat, leave of the column beside them,
+/// so that a long reply still reads as one side's.
+const CHAT_BESIDE: f32 = 48.;
+/// The room between the bubble of a chat's answer and the light of its fold under it.
 const CHAT_FOLD_GAP: f32 = 4.;
 const CODE_HEADER: f32 = META_HEIGHT + 8.;
 const CODE_BOTTOM: f32 = 12.;
@@ -131,12 +135,6 @@ pub fn trim(size: TextSize, line: f32) -> f32 {
 pub fn text_box(size: TextSize, line: f32) -> Div {
     let trim = trim(size, line);
     div().text_size(size).line_height(px(line)).mt(px(-trim)).mb(px(-trim))
-}
-
-/// A box of text `size` big on lines `line` tall, as a bubble's is: untrimmed, so that it stays
-/// on whole pixels.
-fn lines(size: TextSize, line: f32) -> Div {
-    div().text_size(size).line_height(px(line))
 }
 
 pub fn font(family: &str, weight: FontWeight, italic: bool) -> Font {
@@ -313,14 +311,15 @@ const PLAIN_PARAGRAPH_GAP: f32 = 6.;
 enum Breaks {
     /// The room under each line, as the Mac keeps after a paragraph, and blank lines as lines.
     Lines(f32),
-    /// A bubble's: a newline only breaks the line, and blank lines take no room but one step.
+    /// A bubble's, set as a reply's paragraphs are: a newline only breaks the line, and blank
+    /// lines end a paragraph, which keeps a reply's paragraph's room under it.
     Bubble,
 }
 
 /// Plain text, selectable, with its web addresses clickable and the names of its skills on chips,
 /// its lines apart as `breaks` says. Each line is text of its own, and the blank lines after it go
 /// with it, so that a copied selection has them. `sent` says where its bytes are in the text its
-/// row was searched in.
+/// row was searched in. A bubble's paragraphs are each a box of text as a reply's are.
 #[allow(clippy::too_many_arguments)]
 fn plain(
     id: &str,
@@ -341,7 +340,7 @@ fn plain(
     }
     let parts = plain_parts(text);
     let count = parts.len();
-    column.children(parts.into_iter().enumerate().map(|(index, part)| {
+    let lines = parts.into_iter().enumerate().map(|(index, part)| {
         let shift = |range: &Range<usize>| {
             let start = range.start.max(part.start) - part.start;
             let end = range.end.min(part.end) - part.start;
@@ -381,16 +380,27 @@ fn plain(
             }
             None => text,
         };
-        let blank = (newlines - 1) as f32 * MESSAGE_LINE;
         let under = match breaks {
             Breaks::Lines(_) if last => 0.,
             Breaks::Lines(gap) => gap * newlines as f32,
-            Breaks::Bubble if last => -blank,
-            Breaks::Bubble if newlines > 1 => CHAT_STEP - blank,
-            Breaks::Bubble => 0.,
+            Breaks::Bubble => -((newlines - 1) as f32) * ProseSet::REPLY.line,
         };
-        div().mb(px(under)).child(text)
-    }))
+        (div().mb(px(under)).child(text), newlines > 1 || last, last)
+    });
+    if let Breaks::Lines(_) = breaks {
+        return column.children(lines.map(|(line, _, _)| line));
+    }
+    let set = ProseSet::REPLY;
+    let mut paragraph = Vec::new();
+    let mut column = column;
+    for (line, ends, last) in lines {
+        paragraph.push(line);
+        if ends {
+            let text = text_box(theme::PROSE_SIZE, set.line).flex().flex_col().children(std::mem::take(&mut paragraph));
+            column = column.child(div().when(!last, |paragraph| paragraph.pb(px(set.paragraph))).child(text));
+        }
+    }
+    column
 }
 
 /// The runs with the names on chips in their chips' colours, a member's in its bot's.
@@ -743,13 +753,25 @@ fn bubble_of(model: &RowModel) -> Option<&Bubble> {
 /// The room a chat's reply keeps above its bubble: a little within a run of one speaker's, more
 /// where another speaker's run starts.
 fn bubble_above(bubble: &Bubble) -> f32 {
-    if bubble.first { CHAT_RUN_GAP } else { CHAT_BUBBLE_GAP }
+    if bubble.first { CHAT_SPEAKER_GAP } else { CHAT_RUN_GAP }
 }
 
 /// Whether the rows are a bot's or a group chat's, which read as a messenger's.
 fn is_chat(ctx: &RowContext, cx: &App) -> bool {
     let Some(chat_id) = ctx.thread_id.as_deref() else { return false };
     ctx.store.read(cx).threads.get(chat_id).is_some_and(|thread| thread.is_chat())
+}
+
+/// The room a card, a box of code, a picture or a program keeps above and below it: its own in a
+/// thread, and in a chat a bubble's within a run, so that what a bot says in a run stands as far
+/// apart as its bubbles.
+pub fn box_margins(above: f32, below: f32, ctx: &RowContext, cx: &App) -> (f32, f32) {
+    if is_chat(ctx, cx) { (CHAT_RUN_GAP, 0.) } else { (above, below) }
+}
+
+/// How wide a box that would take the column is: in a chat as wide as the widest bubble.
+pub fn box_width(ctx: &RowContext, cx: &App) -> f32 {
+    if is_chat(ctx, cx) { (ctx.width - CHAT_BESIDE).max(0.) } else { ctx.width }
 }
 
 /// The room a group chat's rows keep at their left for the members' faces beside their bubbles.
@@ -761,7 +783,7 @@ fn chat_face_room(ctx: &RowContext, cx: &App) -> f32 {
     CHAT_FACE + CHAT_FACE_GAP
 }
 
-/// A chat's reply as a bubble on the left, outlined, as wide as its text up to a message's widest.
+/// A chat's reply as a bubble on the left, outlined, as wide as its text up to nearly the column.
 /// In a group chat the member's name in its colour tops the first bubble of a run, and its face
 /// sits beside the last.
 fn chat_bubble(bubble: &Bubble, content: impl IntoElement, ctx: &RowContext, cx: &App) -> AnyElement {
@@ -785,7 +807,7 @@ fn chat_bubble(bubble: &Bubble, content: impl IntoElement, ctx: &RowContext, cx:
             .text_color(crate::ui::bot_face::face_color(&member.color, cx))
             .child(member.name.clone())
     });
-    let widest = bubble_widest(ctx.width - room, MessageAvatar::None);
+    let widest = (ctx.width - room - CHAT_BESIDE).max(0.);
     div()
         .pt(px(bubble_above(bubble)))
         .flex()
@@ -810,15 +832,13 @@ fn chat_bubble(bubble: &Bubble, content: impl IntoElement, ctx: &RowContext, cx:
         .into_any_element()
 }
 
-/// How a reply's text is set: the lines of its paragraphs, the room under a paragraph, a list's
-/// item and a quote, and whether a paragraph keeps more room where a list, a quote or a table
-/// ended.
+/// How a reply's text is set, and the text of every chat bubble alike: the lines of its
+/// paragraphs, and the room under a paragraph, a list's item and a quote.
 struct ProseSet {
     line: f32,
     paragraph: f32,
     item: f32,
     quote: f32,
-    block_gaps: bool,
 }
 
 impl ProseSet {
@@ -827,16 +847,18 @@ impl ProseSet {
         paragraph: prose::BLOCK_GAP + prose::LINE_SPACING,
         item: 6. + prose::LINE_SPACING,
         quote: 8. + prose::LINE_SPACING,
-        block_gaps: true,
     };
-    /// A chat's bubble, set as the user's messages are: a step between any two paragraphs.
-    const CHAT: Self =
-        Self { line: MESSAGE_LINE, paragraph: CHAT_STEP, item: CHAT_STEP, quote: CHAT_STEP, block_gaps: false };
+
+    /// How far a paragraph's box is pulled in at its top and at its bottom, as layout rounds it
+    /// to whole pixels.
+    fn trim(&self) -> f32 {
+        trim(theme::PROSE_SIZE, self.line).round()
+    }
 }
 
 /// Prose's blocks as a column, its code boxes with the copy buttons `copy` makes, its words quoted
-/// with `quote` where they can be, on `surface`. A `chat`'s, in a bubble, has its lines as close
-/// as the user's messages.
+/// with `quote` where they can be, on `surface`. A `chat`'s, in a bubble, is in the text's colour
+/// and as wide as its widest line.
 #[allow(clippy::too_many_arguments)]
 pub fn prose_blocks(
     row_id: &str,
@@ -850,7 +872,7 @@ pub fn prose_blocks(
     cx: &App,
 ) -> Div {
     let c = colors(cx);
-    let set = if chat { ProseSet::CHAT } else { ProseSet::REPLY };
+    let set = ProseSet::REPLY;
     let body = if chat { c.foreground } else { c.muted_foreground };
     let count = prepared.blocks.len();
     let mut column = div().flex().flex_col();
@@ -878,8 +900,7 @@ pub fn prose_blocks(
                 let heading = matches!(para.style, ParaStyle::Heading(_));
                 let look = ParaLook { size, weight, color, heading, key, quote: quote.clone(), fitted: chat };
                 let text = paragraph(id, para, look, marks, cx);
-                let body = if chat { lines(size, line) } else { text_box(size, line) };
-                let body = body.text_color(color).child(text);
+                let body = text_box(size, line).text_color(color).child(text);
                 let element = match &para.style {
                     ParaStyle::ListItem { depth, marker, quote } => {
                         let quote_indent = *quote as f32 * 14.;
@@ -912,7 +933,7 @@ pub fn prose_blocks(
                     _ => body.into_any_element(),
                 };
                 div()
-                    .pt(px(before + if set.block_gaps { para.extra_above } else { 0. }))
+                    .pt(px(before + para.extra_above))
                     .when(!last, |paragraph| paragraph.pb(px(after)))
                     .child(element)
                     .into_any_element()
@@ -1079,12 +1100,6 @@ const CUT_LINES: f32 = 9.;
 const CUT_PAST_LINES: f32 = 10.;
 /// The cut text fades out over its last two and a half lines, so that it plainly goes on.
 const CUT_FADE_LINES: f32 = 2.5;
-/// The lines of a chat's bubbles, the user's and a bot's alike: closer than a reply's, 1.3 of
-/// the text's size, so that a paragraph's lines stand together.
-const MESSAGE_LINE: f32 = 18.;
-/// What a bubble's paragraph, and the bot's name above its text, keep from the next line beyond
-/// the room between two lines.
-const CHAT_STEP: f32 = 5.;
 /// How far a bubble's ink is from its top and bottom: its tallest letters' tops and its last
 /// baseline.
 const CHAT_INK_PADDING: f32 = 13.;
@@ -1096,10 +1111,10 @@ const TALLEST_OVER_CAPS: f32 = 720. / 700.;
 /// A bot's bubble is outlined inside its bounds.
 const BUBBLE_BORDER: f32 = 1.;
 
-/// Where a bubble's text sits, as the Mac's `ChatText` has it: its tallest letters'
-/// `CHAT_INK_PADDING` under the bubble's top or a bot's name's, its last baseline as far above its
-/// bottom, and the name one line and a step above its first line. Layout rounds every length to
-/// whole pixels and glyphs land on whole pixels, so each is reckoned in them.
+/// Where a bubble's text sits, as the Mac's `ChatText` has it: its tallest letters at most
+/// `CHAT_INK_PADDING` under the bubble's top or a bot's name's, its last baseline that far above its
+/// bottom, and the name's baseline one of the text's lines above the text's first. Layout rounds
+/// every length to whole pixels and glyphs land on whole pixels, so each is reckoned in them.
 struct ChatText {
     top: f32,
     bottom: f32,
@@ -1118,13 +1133,20 @@ impl ChatText {
             let descent = f32::from(text_system.descent(id, size)).abs();
             ((line - ascent - descent) / 2. + ascent, f32::from(text_system.cap_height(id, size)) * TALLEST_OVER_CAPS)
         };
-        let (baseline, tallest) = metrics(theme::PROSE_SIZE, FontWeight::NORMAL, MESSAGE_LINE);
+        // The text's boxes are trimmed at their tops and bottoms, so its first and last lines stand
+        // only as tall as the trim leaves them.
+        let line = ProseSet::REPLY.line;
+        let edge = line - 2. * ProseSet::REPLY.trim();
+        let (baseline, tallest) = metrics(theme::PROSE_SIZE, FontWeight::NORMAL, edge);
         let (name_baseline, name_tallest) = metrics(NAME_SIZE, FontWeight::SEMIBOLD, NAME_LINE);
-        // The baseline goes on the first whole pixel that keeps the padding over the tallest letters.
-        let top = ((CHAT_INK_PADDING + tallest).ceil() - baseline).round();
-        let bottom = CHAT_INK_PADDING - (MESSAGE_LINE - ((top + baseline).round() - top));
+        // The baseline goes on the last whole pixel that keeps the tallest letters within the
+        // padding of the top, so that a line that can't sit right in the middle sits a little
+        // high, which the eye takes for the middle, and not low.
+        let top = ((CHAT_INK_PADDING + tallest).floor() - baseline).round();
+        let bottom = CHAT_INK_PADDING - (edge - ((top + baseline).round() - top));
+        // The name's goes on the first whole pixel that keeps the padding over its tallest letters.
         let name_top = ((CHAT_INK_PADDING + name_tallest).ceil() - name_baseline).round();
-        let text_top = ((name_top + name_baseline).round() + MESSAGE_LINE + CHAT_STEP - baseline).round();
+        let text_top = ((name_top + name_baseline).round() + line - baseline).round();
         Self { top, bottom, name_top, name_gap: text_top - name_top - NAME_LINE }
     }
 }
@@ -1175,7 +1197,7 @@ fn bubble_content(
         })
         .when(!text.is_empty(), |bubble| {
             let id = format!("{}-text", model.row.id);
-            let body = lines(theme::PROSE_SIZE, MESSAGE_LINE).text_color(color).child(plain(
+            let body = div().text_color(color).child(plain(
                 &id,
                 &shown.text,
                 &shown.links,
@@ -1220,7 +1242,7 @@ fn message_avatar(
 
 /// What covers the end of a cut message: the bubble's colour, coming in to its bottom.
 fn cut_fade(under: Hsla) -> Div {
-    div().absolute().left_0().right_0().bottom_0().h(px(CUT_FADE_LINES * MESSAGE_LINE)).bg(linear_gradient(
+    div().absolute().left_0().right_0().bottom_0().h(px(CUT_FADE_LINES * ProseSet::REPLY.line)).bg(linear_gradient(
         180.,
         linear_color_stop(under.opacity(0.), 0.),
         linear_color_stop(under, 1.),
@@ -1232,21 +1254,22 @@ fn cut_fade(under: Hsla) -> Div {
 fn cut_height(text: &str, width: f32, window: &Window) -> Option<f32> {
     let mut wrapper =
         window.text_system().line_wrapper(font(theme::UI_FONT, FontWeight::NORMAL, false), theme::PROSE_SIZE.into());
-    let (mut lines, mut top, mut cut) = (0., 0., None);
+    let set = ProseSet::REPLY;
+    let (mut lines, mut top, mut cut) = (0., -set.trim(), None);
     for part in plain_parts(text) {
         let words = &text[part];
         let line = words.trim_end_matches('\n');
-        let step = if words.len() > line.len() + 1 { CHAT_STEP } else { 0. };
+        let step = if words.len() > line.len() { set.paragraph - 2. * set.trim() } else { 0. };
         let fragments = [LineFragment::text(line)];
         let count = (1 + wrapper.wrap_line(&fragments, px(width), IndentAdjustment::NoIndent).count()) as f32;
         if cut.is_none() && lines + count >= CUT_LINES {
-            cut = Some(top + (CUT_LINES - lines) * MESSAGE_LINE);
+            cut = Some(top + (CUT_LINES - lines) * set.line);
         }
         lines += count;
         if lines > CUT_PAST_LINES {
             return cut;
         }
-        top += count * MESSAGE_LINE + step;
+        top += count * set.line + step;
     }
     None
 }
@@ -1301,7 +1324,7 @@ fn user_row(
     };
     let chat = is_chat(ctx, cx);
     div()
-        .pt(px(if chat { CHAT_RUN_GAP } else { 14. }))
+        .pt(px(if chat { CHAT_SPEAKER_GAP } else { 14. }))
         .pb(px(if chat { 0. } else { 25. }))
         .flex()
         .flex_col()
@@ -1460,7 +1483,7 @@ fn queued_row(
 /// A code block of a reply.
 /// The room a row keeps above and below what it shows, apart from other rows: a prose row's around
 /// its text, a code row's around its box.
-pub fn content_insets(model: &RowModel) -> (f32, f32) {
+pub fn content_insets(model: &RowModel, ctx: &RowContext, cx: &App) -> (f32, f32) {
     if let Some(bubble) = bubble_of(model) {
         return (bubble_above(bubble), 0.);
     }
@@ -1470,7 +1493,7 @@ pub fn content_insets(model: &RowModel) -> (f32, f32) {
                 model.prose.as_ref().is_some_and(|prose| matches!(prose.blocks.last(), Some(ProseBlock::Code(_))));
             (PROSE_ABOVE + model.above(), PROSE_GAP + if ends_in_code { CODE_BELOW } else { 0. })
         }
-        RowKind::Code { .. } => (CODE_ROW_ABOVE, CODE_ROW_BELOW),
+        RowKind::Code { .. } => box_margins(CODE_ROW_ABOVE, CODE_ROW_BELOW, ctx, cx),
         _ => (0., 0.),
     }
 }
@@ -1484,9 +1507,11 @@ fn code_row(model: &RowModel, language: &str, code: &str, ctx: &RowContext, cx: 
         source: 0,
     };
     let key = row_key(&model.row.id);
+    let (above, below) = box_margins(CODE_ROW_ABOVE, CODE_ROW_BELOW, ctx, cx);
     div()
-        .pt(px(CODE_ROW_ABOVE))
-        .pb(px(CODE_ROW_BELOW))
+        .pt(px(above))
+        .pb(px(below))
+        .max_w(px(box_width(ctx, cx)))
         .child(
             code_box(
                 &model.row.id,
@@ -1765,7 +1790,7 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         .flex_none()
         .max_w_full()
         .ml(px(inset - bleed))
-        .mt(px(if chat_fold { CHAT_FOLD_GAP - bleed } else { 1. + above }))
+        .mt(px(if chat_fold { CHAT_FOLD_GAP } else { 1. + above }))
         .mb(px(1.))
         .h(px(TOOL_ROW_HEIGHT - 2.))
         .pl(px(bleed))

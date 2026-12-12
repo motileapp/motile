@@ -38,6 +38,12 @@ struct ChatBubble {
     static let facesColumn = faceSide + faceGap
     static let faceSide = scaled(26)
     static let faceGap = scaled(6)
+    /// What a bubble leaves of the column beside it, so that a long reply still reads as one side's.
+    #if os(iOS)
+    static let besides: CGFloat = 0
+    #else
+    static let besides: CGFloat = 48
+    #endif
 
     static let nameFont = PlatformFont.ui(.sm, weight: .semibold)
     static let nameHeight = ceil(nameFont.ascender - nameFont.descender + nameFont.leading)
@@ -45,14 +51,14 @@ struct ChatBubble {
     static let nameBaseline = nameFont.ascender.rounded()
     /// The name's letters are as far from the bubble's top as the text's would be.
     static let nameTop = ChatText.onPixels(ChatText.inkPadding - (nameBaseline - ChatText.inkHeight(nameFont)), .up)
-    /// The name's baseline is a line and a step above the text's first.
-    private static let nameToText = nameBaseline + ChatText.belowBaseline + ChatText.step
+    /// The name's baseline is a line above the text's first.
+    private static let nameToText = nameBaseline + ChatText.belowBaseline
 
     var showsName: Bool { first && member != nil }
     var showsFace: Bool { last && member != nil }
 
-    /// Where the bubble's text and its member's name go in a column `width` wide: the bubble is
-    /// as wide as the user's would be at most, and hugs shorter text.
+    /// Where the bubble's text and its member's name go in a column `width` wide: the bubble takes
+    /// the whole column on a phone and nearly all of it on a computer, and hugs shorter text.
     struct Fit {
         let innerWidth: CGFloat
         /// What the text is laid out in: as wide as the bubble, or the little wider its last
@@ -62,7 +68,7 @@ struct ChatBubble {
         let height: CGFloat
 
         init(_ bubble: ChatBubble, text: NSAttributedString, width: CGFloat, textHeight: (CGFloat) -> CGFloat) {
-            let widest = max(0, min(max(120, width * 0.8), width) - BubbleFit.padding * 2)
+            let widest = max(0, width - ChatBubble.besides - BubbleFit.padding * 2)
             let name = bubble.showsName ? NSAttributedString(string: bubble.member?.name ?? "", attributes: [.font: ChatBubble.nameFont]).size().width : 0
             let measured = TextMeasure.widths(of: text, wrappingAt: widest)
             innerWidth = min(widest, max(measured.ink, ceil(name), 12))

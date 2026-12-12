@@ -118,7 +118,6 @@ import app.motile.core.wake
 import app.motile.core.botMenu
 import app.motile.core.groupMenu
 import app.motile.core.botServers
-import app.motile.core.groupServers
 import app.motile.core.openNewBot
 import app.motile.core.openNewGroup
 
@@ -338,11 +337,11 @@ fun SidebarScreen(underThread: Boolean) {
         }
     }
 
-    /** A bot or a group chat is put to sleep as a thread is archived, and woken as one is brought back. */
+    /** A bot or a group chat is put to rest as a thread is archived, with the same check, and woken as one is brought back. */
     fun chatSwipeActions(asleep: Boolean, unreachable: Boolean, sleep: () -> Unit, wake: () -> Unit): List<SwipeAction> = when {
         unreachable -> emptyList()
-        asleep -> listOf(SwipeAction(Symbol.Sun, "Wake", palette.mutedForeground, perform = wake))
-        else -> listOf(SwipeAction(Symbol.Moon, "Sleep", palette.success, leaves = true, perform = sleep))
+        asleep -> listOf(SwipeAction(Symbol.Undo2, "Wake", palette.mutedForeground, perform = wake))
+        else -> listOf(SwipeAction(Symbol.Check, "Rest", palette.success, leaves = true, perform = sleep))
     }
 
     fun swipeActions(bot: BotInfo) = chatSwipeActions(bot.isAsleep, bot.deleting || bot.outOfReach, { store.sleep(bot, fromSidebar = true) }, { store.wake(bot) })
@@ -468,7 +467,7 @@ fun SidebarScreen(underThread: Boolean) {
                             }
                             WithMenu(menu) { modifier, openMenu ->
                                 SearchResultRow(
-                                    result, highlighted = keyboardWithKeys && result.id == highlightedID, modifier = modifier.peeks(thread?.id, peek),
+                                    result, highlighted = keyboardWithKeys && result.id == highlightedID, modifier = modifier.peeks(null as Peeked?, peek),
                                     jump = places[result.id]?.let(store::jumpHint), onLongClick = openMenu, open = ::openSearchResult,
                                 )
                             }
@@ -510,7 +509,7 @@ fun SidebarScreen(underThread: Boolean) {
                             RowSwipe(swipeActions(bot), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
                                 MovableChatRow(bot.chat, item.id, !searching && store.moves(bot.chat), reorder, moving(bot.chat), { botMenu(store, bot) }) { modifier, content, onLongClick ->
                                     BotRow(
-                                        bot, store.selection == Selection.Thread(bot.chatID), modifier, places[bot.chatID]?.let(store::jumpHint), lift,
+                                        bot, store.selection == Selection.Thread(bot.chatID), modifier.peeks(Peeked.Bot(bot.id), peek), places[bot.chatID]?.let(store::jumpHint), lift,
                                         onLongClick, content, ::open,
                                     )
                                 }
@@ -521,7 +520,7 @@ fun SidebarScreen(underThread: Boolean) {
                             RowSwipe(swipeActions(bot), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
                                 MovableChatRow(bot.chat, item.id, !searching && store.moves(bot.chat), reorder, moving(bot.chat), { botMenu(store, bot) }) { modifier, content, onLongClick ->
                                     SlimBotRow(
-                                        bot, store.selection == Selection.Thread(bot.chatID), modifier.fillMaxWidth().height(lineHeight), lift, onLongClick,
+                                        bot, store.selection == Selection.Thread(bot.chatID), modifier.fillMaxWidth().height(lineHeight).peeks(Peeked.Bot(bot.id), peek), lift, onLongClick,
                                         content, ::open,
                                     )
                                 }
@@ -532,7 +531,7 @@ fun SidebarScreen(underThread: Boolean) {
                             RowSwipe(swipeActions(group), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
                                 MovableChatRow(group.chat, item.id, !searching && store.moves(group.chat), reorder, moving(group.chat), { groupMenu(store, group) }) { modifier, content, onLongClick ->
                                     GroupRow(
-                                        group, store.selection == Selection.Thread(group.chatID), modifier, places[group.chatID]?.let(store::jumpHint), lift,
+                                        group, store.selection == Selection.Thread(group.chatID), modifier.peeks(Peeked.Group(group.id), peek), places[group.chatID]?.let(store::jumpHint), lift,
                                         onLongClick, content, ::open,
                                     )
                                 }
@@ -543,7 +542,7 @@ fun SidebarScreen(underThread: Boolean) {
                             RowSwipe(swipeActions(group), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
                                 MovableChatRow(group.chat, item.id, !searching && store.moves(group.chat), reorder, moving(group.chat), { groupMenu(store, group) }) { modifier, content, onLongClick ->
                                     SlimGroupRow(
-                                        group, store.selection == Selection.Thread(group.chatID), modifier.fillMaxWidth().height(lineHeight), lift, onLongClick,
+                                        group, store.selection == Selection.Thread(group.chatID), modifier.fillMaxWidth().height(lineHeight).peeks(Peeked.Group(group.id), peek), lift, onLongClick,
                                         content, ::open,
                                     )
                                 }
@@ -691,13 +690,11 @@ private fun Header(store: AppStore) {
     }
 }
 
-/** What the sidebar's plus makes: a bot, a group chat, or a project. */
+/** What the sidebar's plus makes: a project, a bot or a group chat. */
 private fun MenuBuilder.newMenu(store: AppStore) {
-    item("New Bot", Symbol.Bot, disabled = store.botServers.isEmpty()) { store.openNewBot() }
-    if (store.groupServers.isNotEmpty()) item("New Group Chat", Symbol.Users) { store.openNewGroup() }
-    divider()
     item("Add a Project", Symbol.FolderPlus, disabled = store.servers.isEmpty()) { store.addProject() }
-    item("Clone from GitHub", Symbol.GitHub, disabled = store.servers.isEmpty()) { store.cloneFromGitHub() }
+    item("Create a Bot", Symbol.BotFace, disabled = store.botServers.isEmpty()) { store.openNewBot() }
+    item("Create a Group Chat", Symbol.BotGroup, disabled = store.botServers.isEmpty()) { store.openNewGroup() }
 }
 
 /** A bot's or a group chat's row, with its menu where it is held, and lifted by a hold to be moved among the others of its list. */

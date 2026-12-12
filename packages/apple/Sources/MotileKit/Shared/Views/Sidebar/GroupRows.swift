@@ -62,7 +62,7 @@ struct GroupRow: View, Equatable {
                 .foregroundStyle(Color.themeForeground)
                 .padding(.trailing, ThreadRow.lineInset - ThreadRow.sidePadding)
         } else if hovering && !group.outOfReach {
-            ActionButton("Sleep", icon: .moon, variant: .ghost, size: .small, symbolSize: ControlSize.small.smallSymbol) {
+            ActionButton("Rest", icon: .check, variant: .ghost, size: .small, symbolSize: ControlSize.small.smallSymbol) {
                 store.sleep(group, fromSidebar: true)
             }
             .fixedSize()
@@ -117,7 +117,7 @@ struct SlimGroupRow: View, Equatable {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .overlay(alignment: .trailing) {
             if group.isAsleep {
-                ActionButton(icon: .sun, help: "Wake", size: .inset) { store.wake(group) }
+                ActionButton(icon: .undo2, help: "Wake", size: .inset) { store.wake(group) }
                     .padding(.trailing, ControlSize.insetMargin)
                     .opacity(hovering ? 1 : 0)
                     .allowsHitTesting(hovering)

@@ -24,6 +24,9 @@ enum class Symbol(val character: String?) {
     Blocks("\uE4FA"),
     BookMarked("\uE3F1"),
     Bot("\uE1BB"),
+    /** A bot, as its round face, and bots together, as two of them, which Lucide doesn't have: drawn in `Icon.kt`. Agents keep `Bot`. */
+    BotFace(null),
+    BotGroup(null),
     BotMessageSquare("\uE5CE"),
     Box("\uE061"),
     Braces("\uE36A"),

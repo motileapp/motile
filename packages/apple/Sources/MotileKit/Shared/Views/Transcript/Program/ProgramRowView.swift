@@ -61,12 +61,14 @@ final class ProgramRowView: RowView, ProgramHost {
         return ErrorBox.message(content.errors.joined(separator: "\n"))
     }
 
-    override func layout(width: CGFloat) -> CGFloat {
+    override func layout(width column: CGFloat) -> CGFloat {
         guard let content else { return 0 }
+        let width = boxWidth(column)
         #if os(macOS)
         defer { keepSelection() }
         #endif
-        var y = Self.above
+        let room = margins(above: Self.above, below: Self.below)
+        var y = room.above
         if let box = content.box(width: width) {
             let view = root.flatMap { ProgramViews.fits($0, box.node) ? $0 : nil } ?? {
                 root?.removeFromSuperview()
@@ -90,12 +92,12 @@ final class ProgramRowView: RowView, ProgramHost {
         }
         guard let message = Self.errorMessage(content) else {
             errors.isHidden = true
-            return y > Self.above ? y + Self.below : 0
+            return y > room.above ? y + room.below : 0
         }
-        if y > Self.above { y += Self.errorGap }
+        if y > room.above { y += Self.errorGap }
         errors.text.content = message
         errors.isHidden = false
-        return y + errors.layout(y: y, width: width) + Self.below
+        return y + errors.layout(y: y, width: width) + room.below
     }
 
     // MARK: ProgramHost

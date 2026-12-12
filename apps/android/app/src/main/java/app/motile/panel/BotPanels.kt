@@ -1,6 +1,11 @@
 package app.motile.panel
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -64,36 +69,50 @@ import app.motile.ui.TextArea
 import app.motile.ui.beside
 import app.motile.core.JSON
 
-/** A chat's tabs, always the same few, sharing the strip: with their titles beside their icons where they fit, else under them. */
+/**
+ * A chat's tabs, always the same few, sharing the strip: with their titles beside their icons where they fit, else under them. They
+ * can't be closed, so they don't look like the tabs that can: the open one is in the foreground and underlined on the line under the
+ * strip, not lit, and only a press or the pointer lights one.
+ */
 @Composable
 fun ChatTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
     val panel = LocalStore.current.rightPanel
+    val palette = LocalPalette.current
     BoxWithConstraints(modifier.fillMaxHeight().padding(horizontal = PanelTabStrip.edge - PanelTabChip.margin), contentAlignment = Alignment.CenterStart) {
         val stacked = maxWidth / tabs.tabs.size.coerceAtLeast(1) < ChatTab.besideWidth
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
             for (tab in tabs.tabs) {
                 val active = tab == tabs.active
-                HighlightButton(
-                    onClick = { panel.activate(tab) }, modifier = Modifier.weight(1f).semantics { contentDescription = tab.title },
-                    selected = active, faded = true, small = true, inset = PaddingValues(horizontal = PanelTabChip.margin),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (stacked) {
-                        Column(
-                            Modifier.padding(horizontal = PanelTabChip.margin).heightIn(min = ControlSize.Regular.height).padding(vertical = 2.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(tab.symbol, IconSize.Sm)
-                            Text(tab.title, size = TextSize.Xxs, weight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    HighlightButton(
+                        onClick = { panel.activate(tab) }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = tab.title },
+                        faded = !active, small = true, inset = PaddingValues(horizontal = PanelTabChip.margin),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (stacked) {
+                            Column(
+                                Modifier.padding(horizontal = PanelTabChip.margin).height(ChatTab.stackedHeight),
+                                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                            ) {
+                                Icon(tab.symbol, IconSize.Sm)
+                                Text(tab.title, size = TextSize.Xxs, weight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        } else {
+                            Row(
+                                Modifier.padding(horizontal = 9.dp).heightIn(min = ControlSize.Regular.height),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(tab.symbol, IconSize.Sm)
+                                Text(tab.title, size = TextSize.Xs, weight = FontWeight.Medium, maxLines = 1)
+                            }
                         }
-                    } else {
-                        Row(
-                            Modifier.padding(horizontal = 9.dp).heightIn(min = ControlSize.Regular.height),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(tab.symbol, IconSize.Sm)
-                            Text(tab.title, size = TextSize.Xs, weight = FontWeight.Medium, maxLines = 1)
-                        }
+                    }
+                    if (active) {
+                        // On the line under the strip, as underlined tabs have it.
+                        Box(
+                            Modifier.align(Alignment.BottomCenter).offset(y = PanelLine.thickness).fillMaxWidth().padding(horizontal = PanelTabChip.margin)
+                                .height(ChatTab.underline).background(palette.foreground, CircleShape),
+                        )
                     }
                 }
             }
@@ -104,6 +123,11 @@ fun ChatTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
 private object ChatTab {
     /** The width a tab needs for its title beside its icon. */
     val besideWidth = 96.dp
+    /** The line under the tab that is open. */
+    val underline = 2.dp
+    /** A tab with its title under its icon is as tall as the strip, short of this above and below, its icon and title in its middle. */
+    private val stackedInset = 4.dp
+    val stackedHeight get() = PanelTabStrip.height - stackedInset * 2
 }
 
 /** A bot's routines: what each does by itself and when, switched on or off, and the way to a new one. */
