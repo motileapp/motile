@@ -289,7 +289,7 @@ enum DemoDriver {
             for view in views(RowTextView.self) {
                 let text = view.content
                 var tapped: FileLink?
-                text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, stop in
+                text.enumerateAttribute(.motileChipLink, in: NSRange(location: 0, length: text.length)) { value, range, stop in
                     guard let url = value as? URL, let file = FileLink(url: url), (text.string as NSString).substring(with: range).contains(rest) else { return }
                     tapped = file
                     stop.pointee = true

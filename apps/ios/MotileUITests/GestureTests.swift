@@ -1003,9 +1003,9 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
     }
 
-    /// A tap on a file's chip in a reply shows the file in the panel, and so does Open in the menu a
-    /// hold brings up. A swipe across the reply after the menu still shows the sidebar.
-    func testAFilesChipOpensFromATapAndItsMenuAndTheSidebarStillSwipesIn() {
+    /// A tap on a file's chip in a reply shows the file in the panel, and a hold selects it as the
+    /// words around it. A swipe across the reply after still shows the sidebar.
+    func testAFilesChipOpensFromATapAndAHoldSelectsItAndTheSidebarStillSwipesIn() {
         addTeardownBlock { [self] in deleteThread("Split Out the Greeting") }
         app.buttons["Threads"].tap()
         XCTAssertTrue(shown(newThread))
@@ -1020,16 +1020,11 @@ final class GestureTests: XCTestCase {
         back.tap()
         XCTAssertTrue(back.waitForNonExistence(timeout: 3))
         chip.press(forDuration: 1.2)
-        let open = app.buttons["Open"].firstMatch
-        XCTAssertTrue(shown(open))
-        open.tap()
-        XCTAssertTrue(shown(back))
-        back.tap()
-        XCTAssertTrue(back.waitForNonExistence(timeout: 3))
-        chip.press(forDuration: 1.2)
-        XCTAssertTrue(shown(open))
+        let copy = app.menuItems["Copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        XCTAssertFalse(back.exists)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.6)).tap()
-        XCTAssertTrue(open.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 3))
         let start = chip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 250, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertTrue(shown(newThread))

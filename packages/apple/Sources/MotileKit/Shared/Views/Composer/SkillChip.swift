@@ -278,9 +278,12 @@ enum SkillChip {
         attributes[.motileFile] = span.file?.path
         attributes[.motileQuoteLink] = span.quote?.written
         attributes[.motileMention] = span.mention?.address
-        attributes[.link] = span.thread.flatMap(URL.init(string:)) ?? span.quote?.url ?? span.file?.url ?? span.mention?.url
+        let url = span.thread.flatMap(URL.init(string:)) ?? span.quote?.url ?? span.file?.url ?? span.mention?.url
         #if os(macOS)
+        attributes[.link] = url
         attributes[.toolTip] = span.file?.summary
+        #else
+        attributes[.motileChipLink] = url
         #endif
         return attributes
     }
@@ -316,6 +319,9 @@ extension NSAttributedString.Key {
     static let motileQuoteLink = NSAttributedString.Key("motile.quoteLink")
     /// A model's or a server's chip in a message, by the address that opens its card.
     static let motileMention = NSAttributedString.Key("motile.mention")
+    /// What a chip opens, on iOS, where a `.link` would have UIKit light the chip a third of a
+    /// second after the tap that opened it, and offer a menu for links that leave the app.
+    static let motileChipLink = NSAttributedString.Key("motile.chipLink")
 }
 
 extension NSString {
