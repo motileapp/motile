@@ -309,7 +309,7 @@ struct SettingsPage: View {
         guard on else { return setNotificationMode(.off) }
         Task {
             guard await push.requestPermission() else { return }
-            setNotificationMode(.notifications)
+            setNotificationMode(.notificationsAndSound)
         }
     }
 
