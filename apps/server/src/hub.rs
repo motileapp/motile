@@ -231,6 +231,9 @@ pub struct Hub {
     pull_request_settings: std::sync::Mutex<PullRequestSettings>,
     /// Wakes the task that cleans up the worktrees of archived threads whose pull requests merged.
     merged_cleanups: tokio::sync::Notify,
+    /// The archived threads with a worktree and no pull request whose branch's was looked up, by
+    /// id, with when they were archived then.
+    pull_requests_looked_up: std::sync::Mutex<HashMap<String, u64>>,
     continue_settings: std::sync::Mutex<ContinueSettings>,
     /// The threads whose agents the last restart cut off that go on once the server serves.
     to_continue: std::sync::Mutex<Vec<String>>,
@@ -694,6 +697,7 @@ impl Hub {
                 pull_default_branch: store.setting(PULL_DEFAULT_BRANCH).is_none_or(|value| value == "true"),
             }),
             merged_cleanups: tokio::sync::Notify::new(),
+            pull_requests_looked_up: std::sync::Mutex::default(),
             continue_settings: std::sync::Mutex::new(continue_settings),
             to_continue: std::sync::Mutex::new(to_continue),
             closing: AtomicBool::new(false),
@@ -4290,9 +4294,12 @@ impl Hub {
         if live.stored.thread.pull_request.as_ref() == Some(&pull_request) {
             return;
         }
+        let first = live.stored.thread.pull_request.is_none();
         let was_open = live.stored.thread.pull_request.as_ref().is_some_and(PullRequest::is_open);
         let ended = was_open && !pull_request.is_open();
-        let merged = ended && pull_request.merged;
+        // One its agent opened and merged before the thread was given it merged all the same, but
+        // isn't taken for the thread's end: that agent may still be at work after it.
+        let merged = (ended || first) && pull_request.merged;
         live.stored.thread.pull_request = Some(pull_request);
         let settings = self.pull_request_settings();
         let thread = &mut live.stored.thread;
@@ -4380,6 +4387,7 @@ impl Hub {
         if cleanup == WorktreeCleanup::Off {
             return;
         }
+        self.look_up_pull_requests_of_archived().await;
         let due =
             self.each_thread(|live| merged_cleanup_due(live, cleanup).then(|| live.stored.thread.id.clone())).await;
         for thread_id in due {
@@ -4396,6 +4404,39 @@ impl Hub {
                 WorktreeCleanup::Off => {}
             }
         }
+    }
+
+    /// Asks GitHub for the branch's pull request in the worktree of each archived thread that has
+    /// none, once each time it is archived: one its agent opened itself, as with `gh pr create`,
+    /// after its folder was last read, which no read of that folder sees again. Following it, the
+    /// thread is given it, and cleaned up as any other once it merged.
+    async fn look_up_pull_requests_of_archived(&self) {
+        let unknown = self
+            .each_thread(|live| {
+                let thread = &live.stored.thread;
+                let unknown = live.stored.worktree.is_some() && thread.pull_request.is_none() && !thread.running;
+                let archived_at = thread.archived_at.filter(|_| unknown)?;
+                Some((thread.id.clone(), archived_at.to_bits(), thread.cwd.clone()))
+            })
+            .await;
+        for (thread_id, archived_at, path) in unknown {
+            let looked_up = self.lock_pull_requests_looked_up().insert(thread_id, archived_at);
+            if looked_up == Some(archived_at) || !Path::new(&path).is_dir() {
+                continue;
+            }
+            let Some((status, _, _)) = git::status(&path, &self.environment).await else { continue };
+            let pushed = status.upstream || status.ahead == 0;
+            if !status.pull_requests || status.branch.is_none() || status.default || !pushed {
+                continue;
+            }
+            if let Some(found) = git::pull_request(&path, &self.environment).await {
+                self.follow_pull_request_of(&path, &found).await;
+            }
+        }
+    }
+
+    fn lock_pull_requests_looked_up(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
+        self.pull_requests_looked_up.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Deletes the build output and installed dependencies in the worktree of a thread whose pull
@@ -4434,27 +4475,44 @@ impl Hub {
 
     /// Keeps what GitHub now says of a pull request on the threads in that folder that opened it.
     async fn keep_pull_request_of(&self, folder: &str, found: &PullRequest) {
-        self.set_pull_request_where(folder, found, |own, _| own.number == found.number).await;
+        self.set_pull_request_where(folder, found, false, |own, _| own.number == found.number).await;
     }
 
-    /// The branch's pull request: kept on the threads in that folder that opened it, and given to
-    /// those still at work whose own is merged or closed, which went on in the branch.
+    /// The branch's pull request: kept on the threads in that folder that opened it, given to those
+    /// still at work whose own is merged or closed, which went on in the branch, and to the thread
+    /// whose worktree the folder is while it has none, as its agent opened it itself.
     async fn follow_pull_request_of(&self, folder: &str, found: &PullRequest) {
         let follows = |own: &PullRequest, thread: &Thread| {
             own.number == found.number || (!own.is_open() && thread.archived_at.is_none())
         };
-        self.set_pull_request_where(folder, found, follows).await;
+        self.set_pull_request_where(folder, found, true, follows).await;
     }
 
+    /// Gives the pull request to the threads in the folder whose own is `wanted`. With `to_owner`
+    /// the thread that made the folder as its worktree takes it too while it has none. Other
+    /// threads at work there without one, such as those its agent started to review its work,
+    /// didn't make the branch, so they don't.
     async fn set_pull_request_where(
         &self,
         folder: &str,
         found: &PullRequest,
+        to_owner: bool,
         wanted: impl Fn(&PullRequest, &Thread) -> bool,
     ) {
+        let owners: HashSet<String> = match to_owner {
+            true => {
+                self.lock_worktrees().iter().filter(|(_, own)| own.path == folder).map(|(id, _)| id.clone()).collect()
+            }
+            false => HashSet::new(),
+        };
         let chosen = |thread: &Thread| {
-            let own = thread.pull_request.as_ref().filter(|_| thread.cwd == folder);
-            own.is_some_and(|own| wanted(own, thread))
+            if thread.cwd != folder {
+                return false;
+            }
+            match &thread.pull_request {
+                Some(own) => wanted(own, thread),
+                None => owners.contains(&thread.id),
+            }
         };
         // Picked from what was announced, as this runs with every read of the folder and a busy
         // thread would hold it up, then made sure of under each one's lock.

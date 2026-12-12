@@ -4425,6 +4425,97 @@ async fn a_merged_worktree_loses_only_its_build_folders_and_is_set_up_again() {
     assert_eq!(setups(), 1);
 }
 
+#[tokio::test]
+async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_merged() {
+    let mut harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let (project, bin) = project_with_a_branch(&harness, &connection).await;
+    let repository = harness.dir.path().join("repository");
+    git(&repository, &["switch", "-q", "main"]);
+    std::fs::write(repository.join(".gitignore"), "target/\n").unwrap();
+    git(&repository, &["add", "."]);
+    git(&repository, &["commit", "-q", "-m", "Ignore what is built"]);
+    git(&repository, &["push", "-q"]);
+    let settings = Request::SetPullRequestSettings {
+        done_on_merge: Some(true),
+        remove_merged_worktrees: None,
+        clean_merged_worktrees: Some(WorktreeCleanup::BuildFiles),
+        pull_default_branch: None,
+    };
+    assert_eq!(connection.request(&settings).await.unwrap(), Message::Ok);
+    let new_thread = NewThread {
+        id: None,
+        project_id: project.id.clone(),
+        agent: Agent::Claude,
+        agent_account: None,
+        model: None,
+        effort: None,
+        access: AgentAccess::Full,
+        worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
+        from: None,
+        side_chat_of: None,
+    };
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    // The agent commits on a branch of its own in its worktree, pushes and opens the pull request
+    // with `gh`, as the land skill does, without the git button.
+    let gh = |folder: &Path, arguments: &[&str]| {
+        let done = std::process::Command::new(bin.join("gh")).args(arguments).current_dir(folder).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    };
+    let worked = async |branch: &str| {
+        let thread_id = send(&connection, None, Some(new_thread.clone()), "Greet by name").await;
+        finished_transcript(&connection, &thread_id).await;
+        let worktree = PathBuf::from(thread_now(&connection, &thread_id).await.cwd);
+        git(&worktree, &["switch", "-q", "-c", branch]);
+        std::fs::write(worktree.join("greet.py"), format!("print('hello {branch}')\n")).unwrap();
+        git(&worktree, &["commit", "-q", "-am", branch]);
+        git(&worktree, &["push", "-q", "-u", "origin", branch]);
+        std::fs::create_dir_all(worktree.join("target/debug")).unwrap();
+        std::fs::write(worktree.join("target/debug/app"), "built").unwrap();
+        (thread_id, worktree)
+    };
+
+    // Archived while its pull request is open, the thread is given it, and not the side chat
+    // working in the same folder, which didn't open it.
+    let (thread_id, worktree) = worked("greet-by-name").await;
+    let side_chat = NewThread { worktree: None, side_chat_of: Some(thread_id.clone()), ..new_thread.clone() };
+    let side_chat = send(&connection, None, Some(side_chat), "Review the greeting").await;
+    finished_transcript(&connection, &side_chat).await;
+    assert_eq!(thread_now(&connection, &side_chat).await.cwd, worktree.to_string_lossy());
+    gh(&worktree, &["pr", "create", "--title", "Greet by name", "--body", "By name"]);
+    archive(&connection, &thread_id).await;
+    let given = thread_where(&mut list, |thread| thread.pull_request.is_some()).await;
+    assert_eq!(
+        (given.id.as_str(), given.pull_request.map(|found| (found.number, found.merged))),
+        (&*thread_id, Some((7, false)))
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(worktree.join("target").is_dir(), "an open pull request's worktree was cleaned up");
+
+    // Once it merges, its build files are cleared.
+    gh(&worktree, &["pr", "merge", "7", "--squash"]);
+    assert!(eventually(|| !worktree.join("target").exists()).await, "the build files are still there");
+    assert!(thread_now(&connection, &thread_id).await.pull_request.is_some_and(|found| found.merged));
+    assert_eq!(thread_now(&connection, &side_chat).await.pull_request, None);
+
+    // A thread archived before its agent's pull request was looked up, which merged since, is
+    // cleaned up once the server starts again.
+    let (thread_id, worktree) = worked("greet-loudly").await;
+    archive(&connection, &thread_id).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    gh(&worktree, &["pr", "create", "--title", "Greet loudly", "--body", "Loudly"]);
+    gh(&worktree, &["pr", "merge", "8", "--squash"]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(thread_now(&connection, &thread_id).await.pull_request, None);
+    assert!(worktree.join("target").is_dir());
+    harness.restart().await;
+    let connection = harness.connect().await;
+    assert!(eventually(|| !worktree.join("target").exists()).await, "the build files are still there");
+    let merged = thread_now(&connection, &thread_id).await.pull_request;
+    assert_eq!(merged.map(|found| (found.number, found.merged)), Some((8, true)));
+}
+
 async fn archive(connection: &Connection, thread_id: &str) {
     let change = ThreadChange { archived: Some(true), ..Default::default() };
     let update = Request::Update { thread_id: thread_id.to_string(), change };
