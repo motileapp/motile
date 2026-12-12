@@ -479,7 +479,7 @@ impl LinksCanvas {
         let exit_size = ControlSize::Large;
         let inset = (theme::TOP_BAR - exit_size.height()) / 2.;
         let trailing = inset + crate::window_frame::trailing_room(window, cx);
-        let exit = ActionButton::new("links-exit-full-screen", "Exit full screen")
+        let exit = ActionButton::new("links-exit-full-screen", "Exit Full Screen")
             .symbol("shrink")
             .symbol_size(exit_size.small_symbol())
             .size(exit_size)

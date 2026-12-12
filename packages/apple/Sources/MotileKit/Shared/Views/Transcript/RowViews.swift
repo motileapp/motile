@@ -1457,7 +1457,7 @@ final class ChangesRowView: RowView {
         addSubview(surface)
         surface.addSubview(list)
         openButton = RowButton(
-            title: "Open diff",
+            title: "Open Diff",
             tooltip: "Show what this turn changed",
             radius: Self.radius - Self.buttonMargin,
             hover: Theme.backgroundSecondaryAccent,
@@ -1916,7 +1916,7 @@ final class LineageView: FlippedView {
     private static let lineGap = ControlSize.regular.padding
     /// The arrow's square leaves room around its ink, so it needs little more from the words.
     private static let arrowGap: CGFloat = 4
-    private static let label = "Go back to parent thread"
+    private static let label = "Go Back to Parent Thread"
 
     private let leading = SurfaceView()
     private let trailing = SurfaceView()

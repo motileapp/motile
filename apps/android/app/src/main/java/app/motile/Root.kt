@@ -286,11 +286,11 @@ fun Root(store: AppStore) {
             )
         }
         Asking(store.uiConfirm, onDismiss = { store.dismissUiConfirm() }) { asked ->
-            Confirmation("Run this command?", asked.command, listOf(Answer("Run") { store.allowUiConfirm(asked) }), dismissal = "Don't Run")
+            Confirmation("Run This Command?", asked.command, listOf(Answer("Run") { store.allowUiConfirm(asked) }), dismissal = "Don't Run")
         }
         Asking(store.terminals.closing, onDismiss = { store.terminals.closing = null }) { closing ->
             Confirmation(
-                "Close the terminal?", "“${closing.program}” is still running in it.",
+                "Close the Terminal?", "“${closing.program}” is still running in it.",
                 listOf(Answer("Close", ButtonVariant.Danger) { store.terminals.closeAnyway(closing) }),
             )
         }
@@ -303,8 +303,9 @@ fun Root(store: AppStore) {
         }
         Asking(store.deletingGroup, onDismiss = { store.deletingGroup = null }) { group ->
             Confirmation(
-                "Delete ${group.title}?", "Its chat is deleted. Its bots stay.",
+                "Delete ${group.title}?", "Its chat is deleted. Its bots stay. This can’t be undone.",
                 listOf(Answer("Delete", ButtonVariant.Danger) { store.deleteGroup(group) }),
+                typed = "I want to delete ${group.title}",
             )
         }
         Asking(store.stopping, onDismiss = { store.stopping = null }) { stopping ->

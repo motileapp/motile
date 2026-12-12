@@ -64,7 +64,7 @@ struct SnoozeItems: View {
             Button(preset.title) { store.snooze(threadIDs, until: preset.until, fromSidebar: fromSidebar) }
         }
         Divider()
-        Button("Custom…") { store.customSnooze = CustomSnooze(threadIDs: threadIDs, fromSidebar: fromSidebar) }
+        Button("Custom") { store.customSnooze = CustomSnooze(threadIDs: threadIDs, fromSidebar: fromSidebar) }
     }
 }
 

@@ -358,7 +358,7 @@ impl RicracView {
                     let _ = this.update(cx, |this, cx| this.refresh(cx));
                 }
             });
-        let file = ActionButton::icon("ricrac-new", "plus", "New Issue").on_click({
+        let file = ActionButton::icon("ricrac-new", "plus", "New issue").on_click({
             let (target, workspace, team) = (target.clone(), choice.workspace.clone(), choice.team.clone());
             move |_, window, cx| {
                 let Some(workspace) = workspace.clone() else { return };

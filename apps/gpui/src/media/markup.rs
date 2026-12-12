@@ -51,7 +51,7 @@ impl MarkupTool {
             MarkupTool::Pen => "Pen",
             MarkupTool::Arrow => "Arrow",
             MarkupTool::Box => "Box",
-            MarkupTool::Pin => "Pin a Note",
+            MarkupTool::Pin => "Pin a note",
         }
     }
 

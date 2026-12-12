@@ -239,7 +239,7 @@ final class GestureTests: XCTestCase {
         let issue = app.buttons["ENG-1 Greet by name"]
         if !issue.waitForExistence(timeout: 3) { app.buttons["Linear"].firstMatch.tap() }
         XCTAssertTrue(issue.waitForExistence(timeout: 10))
-        app.buttons["New Issue"].tap()
+        app.buttons["New issue"].tap()
         let title = app.textFields["Title"]
         XCTAssertTrue(title.waitForExistence(timeout: 3))
         title.tap()
@@ -384,8 +384,8 @@ final class GestureTests: XCTestCase {
         let rename = app.buttons["Rename"]
         XCTAssertTrue(shown(rename))
         rename.tap()
-        XCTAssertTrue(app.alerts["Rename thread"].waitForExistence(timeout: 3))
-        app.alerts["Rename thread"].buttons["Cancel"].tap()
+        XCTAssertTrue(app.alerts["Rename Thread"].waitForExistence(timeout: 3))
+        app.alerts["Rename Thread"].buttons["Cancel"].tap()
         XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 3))
     }
 
@@ -397,7 +397,7 @@ final class GestureTests: XCTestCase {
         composer.tap()
         composer.typeText("Why a token bucket?")
         app.buttons["Send"].press(forDuration: 1.2)
-        let sideChat = app.buttons["Send as side chat"]
+        let sideChat = app.buttons["Send as Side Chat"]
         XCTAssertTrue(shown(sideChat))
         sideChat.tap()
         XCTAssertTrue(shown(app.buttons["Open as a thread"]))
@@ -477,8 +477,8 @@ final class GestureTests: XCTestCase {
         app.buttons["Account"].tap()
         app.buttons["Usage"].tap()
         app.buttons["Activity"].tap()
-        let heading = app.staticTexts["Over time"]
-        let below = app.staticTexts["When you work"]
+        let heading = app.staticTexts["Over Time"]
+        let below = app.staticTexts["When You Work"]
         XCTAssertTrue(shown(heading))
         XCTAssertTrue(below.waitForExistence(timeout: 10))
         let pointedDay = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*[ ,][^·]+$")).firstMatch
@@ -511,8 +511,8 @@ final class GestureTests: XCTestCase {
         app.buttons["Account"].tap()
         app.buttons["Usage"].tap()
         app.buttons["Activity"].tap()
-        let heading = app.staticTexts["Over time"]
-        let below = app.staticTexts["When you work"]
+        let heading = app.staticTexts["Over Time"]
+        let below = app.staticTexts["When You Work"]
         XCTAssertTrue(shown(heading))
         XCTAssertTrue(below.waitForExistence(timeout: 10))
         let pointedDay = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*[ ,][^·]+$")).firstMatch
@@ -584,9 +584,9 @@ final class GestureTests: XCTestCase {
         app.buttons["Commands"].tap()
         let title = app.navigationBars["Commands"]
         XCTAssertTrue(shown(title))
-        tapRow("Add a project")
+        tapRow("Add a Project")
         XCTAssertTrue(shown(app.navigationBars["Add a Project"]))
-        tapRow("New project")
+        tapRow("New Project")
         XCTAssertTrue(shown(app.navigationBars["New Project"]))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
         app.navigationBars["New Project"].buttons.firstMatch.tap()
@@ -600,7 +600,7 @@ final class GestureTests: XCTestCase {
 
     /// Commands find only in a thread open on the main screen, which it names, and put the sidebar away to show it.
     func testCommandsFindInTheOpenThreadOnly() {
-        let find = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search in thread")).firstMatch
+        let find = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search in Thread")).firstMatch
         openSidebar()
         newThread.tap()
         openSidebar()
@@ -624,7 +624,7 @@ final class GestureTests: XCTestCase {
         next.tap()
     }
 
-    /// The thread's title opens its menu, whose Search in thread opens the search bar on it.
+    /// The thread's title opens its menu, whose Search in Thread opens the search bar on it.
     func testTheTitleOpensTheThreadsMenu() {
         openSidebar()
         guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }
@@ -633,7 +633,7 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(shown(menu))
         menu.tap()
         XCTAssertTrue(shown(app.buttons["Rename"]))
-        app.buttons["Search in thread"].tap()
+        app.buttons["Search in Thread"].tap()
         XCTAssertTrue(shown(app.textFields["Search in thread"]))
     }
 

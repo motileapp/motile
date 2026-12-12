@@ -190,7 +190,7 @@ export function Composer({
                   )
                 }
               >
-                {thread.approval ? "Supervised" : "Full access"}
+                {thread.approval ? "Supervised" : "Full Access"}
               </Setting>
             </span>
           )}
@@ -241,7 +241,7 @@ export function Composer({
             ) : (
               <FolderIcon className="size-3.5" />
             )}
-            {thread.worktree ? "Worktree" : "Local checkout"}
+            {thread.worktree ? "Worktree" : "Local Checkout"}
           </span>
           <span className="ml-2.5 h-3 w-px bg-border-composer-stronger" />
           <span className="mr-[2px] flex items-center">

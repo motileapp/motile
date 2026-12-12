@@ -33,6 +33,6 @@ class ShortcutsTest {
     fun aKeyTakenByALaterRuleIsNotTheEarliersWhereItHolds() {
         assertEquals(emptyList<ShortcutRule>(), shortcuts.effective("commandPalette.toggle", setOf("turnRunning")))
         assertEquals("Ctrl+K", shortcuts.label("commandPalette.toggle"))
-        assertEquals("New thread (Ctrl+N)", shortcuts.help("New thread", "chat.new"))
+        assertEquals("New Thread (Ctrl+N)", shortcuts.help("New Thread", "chat.new"))
     }
 }

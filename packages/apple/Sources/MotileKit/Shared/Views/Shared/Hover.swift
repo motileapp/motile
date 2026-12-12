@@ -139,10 +139,17 @@ extension ButtonStyle where Self == HighlightButtonStyle {
 
 extension View {
     /// Lights and unlights at once as it is pressed or selected, where iOS would fade what a tap
-    /// changes into the button's next look.
+    /// changes into the button's next look, and where a scroll view would light it only as the
+    /// finger lifts.
     func lightsAtOnce(_ configuration: ButtonStyleConfiguration, selected: Bool = false) -> some View {
+        #if os(iOS)
         animation(nil, value: configuration.isPressed)
             .animation(nil, value: selected)
+            .background(ImmediateTouches())
+        #else
+        animation(nil, value: configuration.isPressed)
+            .animation(nil, value: selected)
+        #endif
     }
 
     /// Makes the view a button, with that light unless it has another style.
@@ -156,3 +163,21 @@ extension View {
 func pressable(_ height: CGFloat) -> CGFloat {
     max(scaled(height), Platform.minimumPress)
 }
+
+#if os(iOS)
+/// Has the scroll view it lies in pass a touch on at once.
+private struct ImmediateTouches: UIViewRepresentable {
+    func makeUIView(context: Context) -> Finder { Finder() }
+
+    func updateUIView(_ view: Finder, context: Context) {}
+
+    final class Finder: UIView {
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            isUserInteractionEnabled = false
+            let scroll = sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? UIScrollView }.first
+            scroll?.delaysContentTouches = false
+        }
+    }
+}
+#endif

@@ -475,7 +475,7 @@ fn settings_of(parent: &ThreadInfo, thread_id: &str) -> ThreadInfo {
     let parent_link = ThreadParent { thread_id: parent.id.clone(), server: None, tool_id: None, side: true };
     let thread = Thread {
         id: thread_id.to_string(),
-        title: "Side chat".into(),
+        title: "Side Chat".into(),
         parent: Some(parent_link),
         running: false,
         monitoring: false,

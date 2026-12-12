@@ -23,7 +23,7 @@ struct ScreenFullScreenOverlay: View {
             }
             .overlay(alignment: .topTrailing) {
                 ActionButton(
-                    "Exit full screen", icon: .shrink, help: "Exit full screen (Esc)", variant: .outline, size: ProgramWeb.exitSize,
+                    "Exit Full Screen", icon: .shrink, help: "Exit full screen (Esc)", variant: .outline, size: ProgramWeb.exitSize,
                     symbolSize: ProgramWeb.exitSymbol, round: true
                 ) { store.screen.fullScreen = nil }
                 .padding(.trailing, (bar - ProgramWeb.exitSize.height) / 2)

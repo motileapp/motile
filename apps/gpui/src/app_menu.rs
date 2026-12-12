@@ -338,7 +338,7 @@ fn snooze_item(snooze: Option<&SnoozeItem>, read_only: bool) -> MenuItem {
                     .iter()
                     .enumerate()
                     .map(|(index, title)| MenuItem::action(title.clone(), SnoozeOpenThread(index)))
-                    .chain([MenuItem::separator(), MenuItem::action("Custom…", CustomSnoozeOpenThread)]),
+                    .chain([MenuItem::separator(), MenuItem::action("Custom", CustomSnoozeOpenThread)]),
             ),
         ),
         None => MenuItem::action("Snooze", WakeOpenThread).disabled(true),

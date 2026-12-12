@@ -133,7 +133,7 @@ private struct NoRepositoryMessage: View {
                 .foregroundStyle(Color.themeMutedForeground)
                 .multilineTextAlignment(.center)
             if let project = store.project(projectID), store.canInitializeGit(of: project) {
-                ActionButton("Initialize git", icon: .gitBranch, pending: store.initializingGit.contains(project.id)) {
+                ActionButton("Initialize Git", icon: .gitBranch, pending: store.initializingGit.contains(project.id)) {
                     store.initializeGit(in: project)
                 }
             }
@@ -824,10 +824,10 @@ struct DiffSurface: View {
     private func scopeMenu(_ scope: DiffScope) -> some View {
         let panel = store.rightPanel
         return ActionMenu(title(of: scope)) {
-            Toggle("Uncommitted changes", isOn: chosen(.uncommitted, scope))
-            Toggle("Branch changes", isOn: chosen(.branch, scope))
+            Toggle("Uncommitted Changes", isOn: chosen(.uncommitted, scope))
+            Toggle("Branch Changes", isOn: chosen(.branch, scope))
             if let number = pullRequestNumber(scope), store.pullRequestsUnavailable == nil {
-                Toggle("Pull request #\(number)", isOn: chosen(.pullRequest(number), scope))
+                Toggle("Pull Request #\(number)", isOn: chosen(.pullRequest(number), scope))
                 if let page = store.rightPanel.pullRequest.value, page.number == number {
                     let commits = page.activity.flatMap(\.commits).filter { !$0.sha.isEmpty }
                     if commits.count > 1 || scope == .commit(commits.first?.sha ?? "") {

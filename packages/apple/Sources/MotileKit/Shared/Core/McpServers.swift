@@ -86,8 +86,8 @@ enum McpToolPermission: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .allow: "Always allow"
-        case .ask: "Needs approval"
+        case .allow: "Always Allow"
+        case .ask: "Needs Approval"
         case .block: "Blocked"
         }
     }

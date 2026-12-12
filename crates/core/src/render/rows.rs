@@ -593,12 +593,12 @@ impl AskCard {
                 let choices = vec![
                     LinkChoice {
                         direction: BOTH_WAYS,
-                        label: "Both ways".to_string(),
+                        label: "Both Ways".to_string(),
                         detail: "Each controls the other".to_string(),
                     },
                     LinkChoice {
                         direction: ONE_WAY,
-                        label: "One way".to_string(),
+                        label: "One Way".to_string(),
                         detail: format!("Only {from_name} controls {to_name}"),
                     },
                 ];
@@ -4641,8 +4641,8 @@ mod tests {
         assert_eq!(
             card["choices"],
             serde_json::json!([
-                {"direction": "both", "label": "Both ways", "detail": "Each controls the other"},
-                {"direction": "one_way", "label": "One way", "detail": "Only studio controls workshop"},
+                {"direction": "both", "label": "Both Ways", "detail": "Each controls the other"},
+                {"direction": "one_way", "label": "One Way", "detail": "Only studio controls workshop"},
             ])
         );
 

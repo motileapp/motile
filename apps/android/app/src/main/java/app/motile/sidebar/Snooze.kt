@@ -77,7 +77,7 @@ object Snooze {
 fun MenuBuilder.snoozeItems(store: AppStore, threadIDs: List<String>, fromSidebar: Boolean) {
     for (preset in Snooze.presets) item(preset.title) { store.snooze(threadIDs, preset.until, fromSidebar) }
     divider()
-    item("Custom…") { store.customSnooze = CustomSnooze(threadIDs, fromSidebar) }
+    item("Custom") { store.customSnooze = CustomSnooze(threadIDs, fromSidebar) }
 }
 
 /** Snoozes threads until a day and a time the user picks. */

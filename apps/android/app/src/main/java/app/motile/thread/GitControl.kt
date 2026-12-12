@@ -107,7 +107,7 @@ private fun AppStore.runQuick(project: Project) {
 fun InitializeGitButton(project: Project, modifier: Modifier = Modifier) {
     val store = LocalStore.current
     val pending = project.id in store.initializingGit
-    BarMenu(modifier, items = { item("Initialize git", Symbol.GitBranch, disabled = pending) { store.initializeGit(project) } }) {
+    BarMenu(modifier, items = { item("Initialize Git", Symbol.GitBranch, disabled = pending) { store.initializeGit(project) } }) {
         if (pending) Spinner(barSymbol) else Icon(Symbol.GitBranch, barSymbol)
     }
 }

@@ -113,7 +113,7 @@ pub fn initialize_git_button(store: &Entity<Store>, project: &Project, cx: &App)
     let pending = store.read(cx).initializing_git.contains(&project.id);
     let (store, project) = (store.clone(), project.clone());
     div().mx(px(6.)).flex_shrink_0().child(
-        ActionButton::new("initialize-git", "Initialize git")
+        ActionButton::new("initialize-git", "Initialize Git")
             .symbol("git-branch")
             .help(format!("Make {} a git repository", project.name))
             .ghost()

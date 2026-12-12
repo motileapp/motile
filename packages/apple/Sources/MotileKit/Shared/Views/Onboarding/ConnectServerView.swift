@@ -23,7 +23,7 @@ struct ConnectServerView: View {
                 .frame(width: 56, height: 56)
                 .background(Color.themePrimary.wash(), in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
                 .padding(.top, centred ? 0 : 32)
-            Text(isFirst ? "Connect your first server" : "Run this on your server")
+            Text(isFirst ? "Connect Your First Server" : "Run This on Your Server")
                 .font(.ui(.xxl, weight: .semibold))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
@@ -51,7 +51,7 @@ struct ConnectServerView: View {
                 lift
                 HStack(spacing: 0) {
                     Text("Signed in as \(store.account.email)")
-                    ActionButton("Sign out", variant: .link, size: .small) { store.signOut() }
+                    ActionButton("Sign Out", variant: .link, size: .small) { store.signOut() }
                 }
                 .font(.ui(.xs))
                 .foregroundStyle(Color.themeMutedStrongerForeground)

@@ -548,7 +548,7 @@ extension AppStore {
         let settings = RowAction(title: "Settings") { self.openBotSettings(bot) }
         let delete = [RowAction(title: "Delete", destructive: true) { self.deletingBot = bot }]
         guard groupableBots(on: bot.serverID).count >= 2 else { return [[sleep, mute, settings], delete] }
-        let group = RowAction(title: "New Group Chat…") { self.openNewGroup(with: bot) }
+        let group = RowAction(title: "New Group Chat") { self.openNewGroup(with: bot) }
         return [[sleep, mute, settings], [group], delete]
     }
 }

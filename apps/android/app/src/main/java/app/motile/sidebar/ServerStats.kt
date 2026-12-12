@@ -79,8 +79,8 @@ private fun UpdateButton(server: Server, step: ServerUpdateStep) {
             "Update", help = "Agents are working on ${server.shortName}. Update it once they finish, or now: they stop and continue once it is back.",
             variant = ButtonVariant.Secondary, size = ControlSize.Regular, round = true,
         ) {
-            item("Update when agents finish") { store.update(server, RestartWhen.Idle) }
-            item("Update now and auto-resume agents") { store.update(server, RestartWhen.Now) }
+            item("Update When Agents Finish") { store.update(server, RestartWhen.Idle) }
+            item("Update Now and Auto-Resume Agents") { store.update(server, RestartWhen.Now) }
         }
         ServerUpdateStep.Waiting -> ActionButton(
             "Restart Now", help = "Stop the agents on ${server.shortName} and restart it. Their threads continue once it is back.",

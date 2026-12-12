@@ -621,7 +621,7 @@ impl MediaViewer {
                 pill.child(Self::pill_button(
                     "mark-up",
                     "pencil.line",
-                    self.help("Mark Up", "viewer.markUp", cx),
+                    self.help("Mark up", "viewer.markUp", cx),
                     pill_button_margin(true, false),
                     cx.listener(|this, _, window, cx| this.start_markup(window, cx)),
                 ))
@@ -1092,14 +1092,14 @@ impl MediaViewer {
                 InputField::new(&self.note).variant(InputVariant::Bare).size(BAR_SIZE).surface(Surface::Popover),
             ))
             .child(
-                ActionButton::icon("remove-pin", "trash-2", "Remove Pin")
+                ActionButton::icon("remove-pin", "trash-2", "Remove pin")
                     .size(BAR_SIZE)
                     .round(true)
                     .surface(Surface::Popover)
                     .on_click(cx.listener(|this, _, _, cx| this.change_markup(cx, MarkupSession::remove_selected))),
             )
             .child(
-                ActionButton::icon("keep-note", "check", "Keep Note (Return)")
+                ActionButton::icon("keep-note", "check", "Keep note (Return)")
                     .primary()
                     .size(BAR_SIZE)
                     .round(true)
@@ -1110,7 +1110,7 @@ impl MediaViewer {
     fn discard_alert(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (_, leaving) = presented("discard-marks", self.discarding.then_some(()), window, cx)?;
         let (keep, discard) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let asked = Confirmation::new("Discard your marks?").message("The image stays as it was.").answer(
+        let asked = Confirmation::new("Discard Your Marks?").message("The image stays as it was.").answer(
             Answer::new("Discard", move |_, cx| {
                 let _ = discard.update(cx, |viewer, cx| viewer.end_markup(cx));
             })

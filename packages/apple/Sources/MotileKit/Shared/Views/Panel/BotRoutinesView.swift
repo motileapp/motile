@@ -104,7 +104,7 @@ struct NewRoutineForm: View {
     @State private var creating = false
 
     private static let days = [("mon", "Mon"), ("tue", "Tue"), ("wed", "Wed"), ("thu", "Thu"), ("fri", "Fri"), ("sat", "Sat"), ("sun", "Sun")]
-    private static let intervals = [(15, "Every 15 min"), (30, "Every 30 min"), (60, "Every hour"), (120, "Every 2 hours"), (360, "Every 6 hours"), (720, "Every 12 hours")]
+    private static let intervals = [(15, "Every 15 Min"), (30, "Every 30 Min"), (60, "Every Hour"), (120, "Every 2 Hours"), (360, "Every 6 Hours"), (720, "Every 12 Hours")]
 
     var body: some View {
         #if os(macOS)
@@ -158,7 +158,7 @@ struct NewRoutineForm: View {
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
                 ToolbarItem(placement: .confirmationAction) {
-                    SheetConfirmButton(help: "Create Routine", pending: creating) { submit() }
+                    SheetConfirmButton(help: "Create routine", pending: creating) { submit() }
                         .disabled(!complete)
                 }
             }

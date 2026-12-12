@@ -26,7 +26,7 @@ pub fn cover(
     let area = crate::window_frame::content_bounds(window);
     let trailing = EXIT_INSET + crate::window_frame::trailing_room(window, app);
     let store = store.clone();
-    let exit = ActionButton::new("exit-screen-full-screen", "Exit full screen")
+    let exit = ActionButton::new("exit-screen-full-screen", "Exit Full Screen")
         .symbol("shrink")
         .symbol_size(EXIT.small_symbol())
         .size(EXIT)

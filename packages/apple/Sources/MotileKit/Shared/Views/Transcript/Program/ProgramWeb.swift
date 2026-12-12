@@ -12,7 +12,7 @@ enum ProgramWeb {
     static let spinnerGap: CGFloat = 8
     static let waiting = "Preparing the interactive view"
     /// The chip under a page that opens it over the window.
-    static let fullScreen = "Full screen"
+    static let fullScreen = "Full Screen"
     static let chipSize = ControlSize.small
     static let chipSymbol = ControlSize.small.smallSymbol
     /// Over the window, where it is the one control, it is larger.

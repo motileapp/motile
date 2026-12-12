@@ -102,7 +102,8 @@ pub fn face_picker(
             .picture(picture)
             .symbol_size(IconSize::Xl)
             .help(help)
-            .ghost()
+            // The chosen one fills a step above the light the others have under the pointer.
+            .variant(if selected { Variant::Secondary } else { Variant::Ghost })
             .large()
             .selected(selected)
             .margin(margin)

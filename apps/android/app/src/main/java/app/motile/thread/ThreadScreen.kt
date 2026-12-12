@@ -367,7 +367,7 @@ private fun Title(modifier: Modifier) {
     val store = LocalStore.current
     Column(modifier, verticalArrangement = Arrangement.spacedBy(1.dp)) {
         store.composerProjectLine?.let { parts -> ProjectLine(store.composerProject, parts, size = TextSize.Xs) }
-        Text(store.shownAgent?.title ?: store.selectedThread?.title ?: "New thread", style = system(TextSize.Lg, FontWeight.SemiBold), maxLines = 1)
+        Text(store.shownAgent?.title ?: store.selectedThread?.title ?: "New Thread", style = system(TextSize.Lg, FontWeight.SemiBold), maxLines = 1)
     }
 }
 

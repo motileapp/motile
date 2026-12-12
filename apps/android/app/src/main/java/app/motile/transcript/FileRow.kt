@@ -112,7 +112,7 @@ fun FileCard(file: SentFile, modifier: Modifier = Modifier, kept: Boolean = true
                     .background(if (cardLit || tileLit) palette.backgroundSecondaryAccentStronger else palette.backgroundSecondaryAccent, tileShape)
                     .then(
                         if (fetching) {
-                            Modifier.pressesAtOnce(tile).clickable(tile, null, role = Role.Button, onClickLabel = "Cancel Download") { FileDownloads.cancel(file.id, store) }
+                            Modifier.pressesAtOnce(tile).clickable(tile, null, role = Role.Button, onClickLabel = "Cancel download") { FileDownloads.cancel(file.id, store) }
                         } else {
                             Modifier
                         },

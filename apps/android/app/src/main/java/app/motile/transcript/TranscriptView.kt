@@ -915,7 +915,7 @@ private fun StartedByLine(open: () -> Unit) {
         ) {
             // The arrow's square leaves room around its ink, so it needs little more from the words.
             Icon(Symbol.CornerLeftUp, size.symbol, Modifier.padding(end = 4.dp), color = palette.foreground)
-            Text("Go back to parent thread", style = size.font, color = palette.foreground, maxLines = 1)
+            Text("Go Back to Parent Thread", style = size.font, color = palette.foreground, maxLines = 1)
         }
         Box(Modifier.weight(1f).height(1.dp).background(palette.border))
     }

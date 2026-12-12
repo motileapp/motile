@@ -257,24 +257,24 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             PanelPage.Threads -> listOf(PanelSection("Chats and Threads", botItems + groupItems + threadItems))
             // The sheet hides the thread, so its actions stay on the thread's screen. Searching from here looks through everything.
             PanelPage.Commands -> buildList {
-                add(PanelSection("This bot", botCommands))
-                add(PanelSection("This group", groupCommands))
+                add(PanelSection("This Bot", botCommands))
+                add(PanelSection("This Group", groupCommands))
                 add(PanelSection("Commands", commands))
                 if (query.isEmpty()) return@buildList
                 add(PanelSection("Bots", botItems))
                 add(PanelSection("Group Chats", groupItems))
                 add(PanelSection("Threads", threadItems))
-                add(PanelSection("Start a thread in", projectItems { store.startNewThread(it) }))
+                add(PanelSection("Start a Thread In", projectItems { store.startNewThread(it) }))
                 add(PanelSection("Without a Project", noProjectItems { store.startNewThread(it) }))
             }
             PanelPage.Servers -> listOf(PanelSection("Servers", serverItems))
             is PanelPage.Sources -> {
-                val title = if (store.servers.size > 1) "Add a project on ${serverName(page.serverID)}" else "Add a project"
+                val title = if (store.servers.size > 1) "Add a Project on ${serverName(page.serverID)}" else "Add a Project"
                 listOf(PanelSection(title, sourceItems(page.serverID)))
             }
             is PanelPage.NewProject -> {
                 narrows = false
-                listOfNotNull(PanelSection("New project", listOf(newProject(page.serverID))), takenSection(page.serverID))
+                listOfNotNull(PanelSection("New Project", listOf(newProject(page.serverID))), takenSection(page.serverID))
             }
             is PanelPage.GitHub -> {
                 narrows = false
@@ -292,7 +292,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             }
             PanelPage.NewBot -> {
                 narrows = false
-                listOf(PanelSection("New bot", newBotItems))
+                listOf(PanelSection("New Bot", newBotItems))
             }
             is PanelPage.Icon -> {
                 narrows = false
@@ -343,7 +343,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     private fun noProjectItems(pick: (Project) -> Unit): List<PanelItem> {
         val project = store.preferredCopy(Project.NO_PROJECT_KEY) ?: return emptyList()
         val servers = serverNames(project)
-        val item = PanelItem("project-${project.key}", "New thread", servers, PanelIcon.Project(project)) { pick(project) }.apply {
+        val item = PanelItem("project-${project.key}", "New Thread", servers, PanelIcon.Project(project)) { pick(project) }.apply {
             detailParts = if (servers.isEmpty()) emptyList() else listOf(servers)
             oneLine = true
         }
@@ -351,7 +351,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     }
 
     private val addProject: PanelItem
-        get() = PanelItem("add-project", "Add a project", "A new one, one of your GitHub's or a folder", PanelIcon.Glyph(Symbol.FolderPlus), keepsOpen = true) {
+        get() = PanelItem("add-project", "Add a Project", "A new one, one of your GitHub's or a folder", PanelIcon.Glyph(Symbol.FolderPlus), keepsOpen = true) {
             open(store.addProjectPage)
         }
 
@@ -376,11 +376,11 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
 
     /** GitHub comes last while it still needs setting up on the server. */
     private fun sourceItems(id: String): List<PanelItem> {
-        val folder = PanelItem("source-folder", "Local folder", "Browse the folders on ${serverName(id)}", PanelIcon.Glyph(Symbol.Folder), keepsOpen = true) {
+        val folder = PanelItem("source-folder", "Local Folder", "Browse the folders on ${serverName(id)}", PanelIcon.Glyph(Symbol.Folder), keepsOpen = true) {
             open(PanelPage.Folder(id))
         }
         if (!store.startsProjects(store.server(id))) return listOf(folder)
-        val new = PanelItem("source-new", "New project", "Start a new Git repository from a name", PanelIcon.Glyph(Symbol.SquarePlus), keepsOpen = true) {
+        val new = PanelItem("source-new", "New Project", "Start a new Git repository from a name", PanelIcon.Glyph(Symbol.SquarePlus), keepsOpen = true) {
             open(PanelPage.NewProject(id))
         }
         val state = store.github[id] ?: return listOf(new, PanelItem.placeholder(0, lines = 2), folder)
@@ -395,7 +395,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
 
     private fun newProject(id: String): PanelItem {
         val name = query.trim()
-        val title = if (name.isEmpty()) "Name the project" else "Create $name"
+        val title = if (name.isEmpty()) "Name the Project" else "Create $name"
         val folder = store.server(id)?.shownProjectsFolder ?: "~/projects"
         return PanelItem("create", title, "A new Git repository in $folder on ${serverName(id)}", PanelIcon.Glyph(Symbol.SquarePlus), keepsOpen = true) {
             store.newProject(name, id)
@@ -448,7 +448,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
 
     private fun setupItems(id: String): List<PanelItem> {
         val name = serverName(id)
-        val check = PanelItem("check-github", "Check again", "Once that is done", PanelIcon.Glyph(Symbol.RotateCw), keepsOpen = true) {
+        val check = PanelItem("check-github", "Check Again", "Once that is done", PanelIcon.Glyph(Symbol.RotateCw), keepsOpen = true) {
             store.readGitHub(id)
         }
         if (store.github[id] == GitHubState.Missing) {
@@ -472,7 +472,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         val projects = store.projects.filter { it.serverID == id }.map { it.path }.toSet()
         val items = mutableListOf<PanelItem>()
         if (query.endsWith("/") || query == "~") {
-            items.add(PanelItem("add-here", "Add this folder", listing.typed, PanelIcon.Glyph(Symbol.FolderPlus)) { store.addProject(id, listing.path) })
+            items.add(PanelItem("add-here", "Add This Folder", listing.typed, PanelIcon.Glyph(Symbol.FolderPlus)) { store.addProject(id, listing.path) })
             listing.parent?.let { parent -> items.add(PanelItem("parent", "..", "", PanelIcon.Glyph(Symbol.CornerLeftUp), keepsOpen = true) { type(parent) }) }
         }
         items += listing.folders.map { folder ->
@@ -489,7 +489,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         val images = images ?: return if (browseError == null) (0 until 8).map { PanelItem.placeholder(it, lines = 2) } else emptyList()
         val items = mutableListOf<PanelItem>()
         if (query.isEmpty()) {
-            items.add(PanelItem("folder-icon", "Use the icon in its folder", project.path, PanelIcon.Glyph(Symbol.Undo2)) { store.setIcon(project, null) })
+            items.add(PanelItem("folder-icon", "Use the Icon in Its Folder", project.path, PanelIcon.Glyph(Symbol.Undo2)) { store.setIcon(project, null) })
         }
         items += images.map { image ->
             val folder = if (image.folder.isEmpty()) project.name else "${project.name}/${image.folder}"
@@ -540,18 +540,18 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             val items = servers.map { server ->
                 val on = if (servers.size > 1) " on ${server.shortName}" else ""
                 PanelItem(
-                    "create-bot-${server.id}", if (name.isEmpty()) "Name the bot" else "Create $name$on",
+                    "create-bot-${server.id}", if (name.isEmpty()) "Name the Bot" else "Create $name$on",
                     "A face of its own, and its greeting once it is made", PanelIcon.Glyph(Symbol.BotFace),
                 ) { store.createBot(NewBot(name = name, serverID = server.id)) }.apply { off = name.isEmpty() }
             }
-            return items + PanelItem("choose-face", "Choose a face…", "Its colour and shape, then its name", PanelIcon.Glyph(Symbol.Palette)) {
+            return items + PanelItem("choose-face", "Choose a Face", "Its colour and shape, then its name", PanelIcon.Glyph(Symbol.Palette)) {
                 store.openNewBot(name)
             }
         }
 
     /** Finding in the open chat, named in its detail. */
     private fun chatFind(title: String): List<PanelItem> =
-        listOf(PanelItem("find", "Search in chat", title, PanelIcon.Glyph(Symbol.Search)) { store.openFind() }.apply { keys = store.shortcuts.label("find.open") })
+        listOf(PanelItem("find", "Search in Chat", title, PanelIcon.Glyph(Symbol.Search)) { store.openFind() }.apply { keys = store.shortcuts.label("find.open") })
 
     /** What can be done with the open bot: what its menu offers, and its panel's tabs. */
     private val botCommands: List<PanelItem>
@@ -559,7 +559,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             val bot = store.selectedBot?.takeIf { !it.deleting && store.shownAgent == null } ?: return emptyList()
             val items = chatFind(bot.name).toMutableList()
             if (bot.chat.busy) {
-                items += PanelItem("stop", "Stop the agent", bot.name, PanelIcon.Glyph(Symbol.CircleStop)) { store.stop() }.apply { keys = store.shortcuts.label("thread.stop") }
+                items += PanelItem("stop", "Stop the Agent", bot.name, PanelIcon.Glyph(Symbol.CircleStop)) { store.stop() }.apply { keys = store.shortcuts.label("thread.stop") }
             }
             items += PanelItem("sleep", if (bot.isAsleep) "Wake" else "Rest", bot.name, PanelIcon.Glyph(if (bot.isAsleep) Symbol.Sun else Symbol.Moon)) {
                 store.toggleArchived()
@@ -586,7 +586,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             val group = store.selectedGroup?.takeIf { store.shownAgent == null } ?: return emptyList()
             val items = chatFind(group.title).toMutableList()
             if (group.chat.busy) {
-                items += PanelItem("stop", "Stop the agents", group.title, PanelIcon.Glyph(Symbol.CircleStop)) { store.stop() }.apply { keys = store.shortcuts.label("thread.stop") }
+                items += PanelItem("stop", "Stop the Agents", group.title, PanelIcon.Glyph(Symbol.CircleStop)) { store.stop() }.apply { keys = store.shortcuts.label("thread.stop") }
             }
             items += PanelItem("sleep", if (group.isAsleep) "Wake" else "Rest", group.title, PanelIcon.Glyph(if (group.isAsleep) Symbol.Sun else Symbol.Moon)) {
                 store.toggleArchived()
@@ -640,8 +640,8 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                 return@flatMap listOf(PanelItem("update-${server.id}", "Update ${server.shortName}", detail, symbol) { store.update(server) })
             }
             listOf(
-                PanelItem("update-${server.id}", "Update ${server.shortName} when agents finish", detail, symbol) { store.update(server, RestartWhen.Idle) },
-                PanelItem("update-now-${server.id}", "Update ${server.shortName} now", "Its agents stop and continue once it is back", symbol) {
+                PanelItem("update-${server.id}", "Update ${server.shortName} When Agents Finish", detail, symbol) { store.update(server, RestartWhen.Idle) },
+                PanelItem("update-now-${server.id}", "Update ${server.shortName} Now", "Its agents stop and continue once it is back", symbol) {
                     store.update(server, RestartWhen.Now)
                 },
             )
@@ -651,20 +651,20 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         get() {
             fun PanelItem.keyed(command: String) = apply { keys = store.shortcuts.label(command) }
             val always = listOfNotNull(
-                PanelItem("new-thread", "New thread", "Choose a project to start in", PanelIcon.Glyph(Symbol.SquarePen), keepsOpen = true) {
+                PanelItem("new-thread", "New Thread", "Choose a project to start in", PanelIcon.Glyph(Symbol.SquarePen), keepsOpen = true) {
                     open(PanelPage.Projects)
                 }.keyed("chat.new"),
-                PanelItem("new-bot", "New bot", "A persistent assistant with routines and memory", PanelIcon.Glyph(Symbol.BotFace), keepsOpen = true) {
+                PanelItem("new-bot", "New Bot", "A persistent assistant with routines and memory", PanelIcon.Glyph(Symbol.BotFace), keepsOpen = true) {
                     open(PanelPage.NewBot)
                 },
-                if (store.botServers.isEmpty()) null else PanelItem("new-group", "New group chat", "Two or more bots of a server, in one chat", PanelIcon.Glyph(Symbol.BotGroup)) {
+                if (store.botServers.isEmpty()) null else PanelItem("new-group", "New Group Chat", "Two or more bots of a server, in one chat", PanelIcon.Glyph(Symbol.BotGroup)) {
                     store.openNewGroup()
                 },
-                PanelItem("go-to-thread", "Go to…", goToDetail, PanelIcon.Glyph(Symbol.MessageSquareText), keepsOpen = true) {
+                PanelItem("go-to-thread", "Go To", goToDetail, PanelIcon.Glyph(Symbol.MessageSquareText), keepsOpen = true) {
                     open(PanelPage.Threads)
                 }.keyed("threadPicker.toggle"),
                 addProject,
-                PanelItem("add-server", "Add a server", "A machine that runs your agents", PanelIcon.Glyph(Symbol.Server)) {
+                PanelItem("add-server", "Add a Server", "A machine that runs your agents", PanelIcon.Glyph(Symbol.Server)) {
                     store.showsAddServer = true
                 },
             )
@@ -677,7 +677,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             // Finding in the thread the main screen shows, named in its detail. An agent shown in its place has none.
             val thread = store.selectedThread
             val find = if (thread == null || store.shownAgent != null || store.selectedChat) emptyList() else listOf(
-                PanelItem("find", "Search in thread", thread.title, PanelIcon.Glyph(Symbol.Search)) { store.openFind() }.keyed("find.open"),
+                PanelItem("find", "Search in Thread", thread.title, PanelIcon.Glyph(Symbol.Search)) { store.openFind() }.keyed("find.open"),
             ) + moveItems(thread) + projectItems(thread)
             return find + serverUpdates + always + settings + usage
         }
@@ -698,13 +698,13 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         if (thread.unfinished || !store.movesBetweenProjects(thread)) return emptyList()
         val project = store.project(thread.projectID) ?: return emptyList()
         if (!project.noProject) {
-            return listOf(PanelItem("no-project", "Continue without project", thread.title, PanelIcon.Glyph(Symbol.Folder)) { store.continueWithoutProject(thread) })
+            return listOf(PanelItem("no-project", "Continue Without Project", thread.title, PanelIcon.Glyph(Symbol.Folder)) { store.continueWithoutProject(thread) })
         }
         val turn = if (!store.turnsIntoProject(thread)) emptyList() else listOf(
-            PanelItem("turn-into-project", "Turn into project", thread.title, PanelIcon.Glyph(Symbol.FolderPlus)) { store.turnIntoProject(thread) },
+            PanelItem("turn-into-project", "Turn into Project", thread.title, PanelIcon.Glyph(Symbol.FolderPlus)) { store.turnIntoProject(thread) },
         )
         return turn + store.projectTargets(thread).map { target ->
-            PanelItem("move-project-${target.id}", "Move to project ${target.name}", thread.title, PanelIcon.Glyph(Symbol.Folder)) { store.moveToProject(thread, target) }
+            PanelItem("move-project-${target.id}", "Move to Project ${target.name}", thread.title, PanelIcon.Glyph(Symbol.Folder)) { store.moveToProject(thread, target) }
         }
     }
 

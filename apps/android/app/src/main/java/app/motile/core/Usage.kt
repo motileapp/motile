@@ -133,9 +133,9 @@ class UsageModel {
         servers = picked
     }
 
-    /** "All Servers", the one server's name, or how many. */
+    /** "All servers", the one server's name, or how many. */
     fun serversLabel(all: List<Server>): String {
-        val chosen = picked(all) ?: return "All Servers"
+        val chosen = picked(all) ?: return "All servers"
         val named = all.filter { it.id in chosen }
         return if (named.size == 1) named[0].shortName else "${named.size} servers"
     }

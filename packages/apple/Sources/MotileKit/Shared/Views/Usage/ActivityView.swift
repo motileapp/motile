@@ -14,8 +14,8 @@ struct ActivityView: View {
             switch self {
             case .messages: "Messages"
             case .turns: "Turns"
-            case .engaged: "Your time"
-            case .time: "Agent time"
+            case .engaged: "Your Time"
+            case .time: "Agent Time"
             }
         }
     }
@@ -48,7 +48,7 @@ struct ActivityView: View {
 
         var id: Self { self }
 
-        var label: String { self == .time ? "Time spent" : "Messages sent" }
+        var label: String { self == .time ? "Time Spent" : "Messages Sent" }
     }
 
     /// Narrower than this, the tiles go two to a row and the turns' cards under each other.
@@ -161,7 +161,7 @@ struct ActivityView: View {
 
     private var overTime: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ActivityHeading(title: "Over time", stacked: true) {
+            ActivityHeading(title: "Over Time", stacked: true) {
                 Segmented(Measure.allCases.map { ($0.label, $0) }, selection: $measure, fills: !beside)
             }
             if report.loading {
@@ -299,7 +299,7 @@ struct ActivityView: View {
     private var hours: some View {
         VStack(alignment: .leading, spacing: 12) {
             ActivityHeading(
-                title: "When you work", detail: hourMeasure == .time ? report.busiestTime : report.busiestMessages,
+                title: "When You Work", detail: hourMeasure == .time ? report.busiestTime : report.busiestMessages,
                 loading: report.loading, stacked: true
             ) {
                 Segmented(HourMeasure.allCases.map { ($0.label, $0) }, selection: $hourMeasure, fills: !beside)
@@ -339,7 +339,7 @@ struct ActivityView: View {
 
     private var outcomes: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("How they ended")
+            Text("How They Ended")
                 .font(.ui(.sm, weight: .medium))
                 .foregroundStyle(Color.themeForeground)
                 .padding(.horizontal, 14)
@@ -410,7 +410,7 @@ struct ActivityView: View {
                     featureColumn(report.features)
                 }
             case .agents:
-                ActivityFeatureCard(title: "Motile tools", count: report.agentFeatures.reduce(0) { $0 + $1.count }, features: report.agentFeatures, maxHeight: listHeight)
+                ActivityFeatureCard(title: "Motile Tools", count: report.agentFeatures.reduce(0) { $0 + $1.count }, features: report.agentFeatures, maxHeight: listHeight)
             }
         }
     }

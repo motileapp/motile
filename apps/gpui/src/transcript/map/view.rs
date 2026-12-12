@@ -636,11 +636,11 @@ impl MapView {
             let categories = self.node.categories.clone();
             let chosen = self.node.filter.clone();
             let on_filter = self.on_filter.clone();
-            let title = chosen.clone().unwrap_or_else(|| "All places".to_owned());
+            let title = chosen.clone().unwrap_or_else(|| "All Places".to_owned());
             ActionMenu::new(("map-filter", self.id), title, move |_, _| {
                 let mut menu = Menu::new();
                 let all = on_filter.clone();
-                menu = menu.choice(chosen.is_none(), "All places", None, None, move |window, cx| all(None, window, cx));
+                menu = menu.choice(chosen.is_none(), "All Places", None, None, move |window, cx| all(None, window, cx));
                 for category in &categories {
                     let pick = on_filter.clone();
                     let named = category.clone();

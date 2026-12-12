@@ -56,7 +56,7 @@ extension Server {
         case .disconnected: return "Offline"
         case .refused: return "Refused"
         case .off: return offLabel
-        case .clientOutdated: return "App Outdated"
+        case .clientOutdated: return "App outdated"
         case .serverOutdated: return "Outdated"
         }
     }
@@ -114,7 +114,7 @@ extension WriterPurpose {
     var title: String {
         switch self {
         case .text: "Model"
-        case .dictation: "Dictation cleanup"
+        case .dictation: "Dictation Cleanup"
         }
     }
 

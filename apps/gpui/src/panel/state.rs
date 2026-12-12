@@ -1275,9 +1275,9 @@ impl Store {
     /// What the diff's menu and a change's tab call the turn.
     pub fn turn_name(&self, id: &str) -> String {
         let turns = &self.right_panel.turns;
-        let Some(turn) = turns.iter().find(|turn| turn.id == id) else { return "Earlier turn".into() };
+        let Some(turn) = turns.iter().find(|turn| turn.id == id) else { return "Earlier Turn".into() };
         if Some(&turn.id) == turns.last().map(|last| &last.id) {
-            return "Latest turn".into();
+            return "Latest Turn".into();
         }
         format!("Turn at {}", crate::format::stamp(turn.at))
     }

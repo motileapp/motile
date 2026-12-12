@@ -12,9 +12,9 @@ extension AppStore {
     /// an agent is shown in its place.
     func titleActions(rename: @escaping (ThreadInfo) -> Void, delete: @escaping (ThreadInfo) -> Void) -> [[RowAction]] {
         guard let thread = selectedThread, shownAgent == nil else { return [] }
-        if let bot = selectedBot { return [[RowAction(title: "Search in chat") { self.openFind() }]] + botActions(for: bot) }
-        if let group = selectedGroup { return [[RowAction(title: "Search in chat") { self.openFind() }]] + groupActions(for: group) }
-        let find = RowAction(title: "Search in thread") { self.openFind() }
+        if let bot = selectedBot { return [[RowAction(title: "Search in Chat") { self.openFind() }]] + botActions(for: bot) }
+        if let group = selectedGroup { return [[RowAction(title: "Search in Chat") { self.openFind() }]] + groupActions(for: group) }
+        let find = RowAction(title: "Search in Thread") { self.openFind() }
         return [[find]] + rowActions(for: thread, rename: rename, delete: delete)
     }
 }
@@ -47,7 +47,7 @@ private struct ThreadPrompts: ViewModifier {
                 guard let thread = renaming else { return }
                 newTitle = thread.title
             }
-            .alert("Rename thread", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            .alert("Rename Thread", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Title", text: $newTitle)
                     .onReturn(submitting: canRename, rename)
                 Button("Rename", action: rename)

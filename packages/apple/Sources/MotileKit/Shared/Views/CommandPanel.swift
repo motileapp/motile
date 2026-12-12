@@ -372,8 +372,8 @@ struct CommandPanel: View {
             // On iOS the sheet hides the thread, so its actions stay on the thread's screen, all but finding in it.
             if Platform.name == "macos" {
                 sections = [
-                    PanelSection(title: "This bot", items: botCommands), PanelSection(title: "This group", items: groupCommands),
-                    PanelSection(title: "This thread", items: threadCommands),
+                    PanelSection(title: "This Bot", items: botCommands), PanelSection(title: "This Group", items: groupCommands),
+                    PanelSection(title: "This Thread", items: threadCommands),
                     PanelSection(title: "Commands", items: commands),
                 ]
             } else {
@@ -384,15 +384,15 @@ struct CommandPanel: View {
                 sections.append(PanelSection(title: "Bots", items: botItems))
                 sections.append(PanelSection(title: "Group Chats", items: groupItems))
                 sections.append(PanelSection(title: "Threads", items: threadItems))
-                sections.append(PanelSection(title: "Start a thread in", items: projectItems(shortcuts: false) { store.startNewThread(in: $0) }))
+                sections.append(PanelSection(title: "Start a Thread In", items: projectItems(shortcuts: false) { store.startNewThread(in: $0) }))
                 sections.append(PanelSection(title: "Without a Project", items: noProjectItems { store.startNewThread(in: $0) }))
             }
         case .servers: sections = [PanelSection(title: "Servers", items: serverItems)]
         case .sources(let id):
-            let title = store.servers.count > 1 ? "Add a project on \(serverName(id))" : "Add a project"
+            let title = store.servers.count > 1 ? "Add a Project on \(serverName(id))" : "Add a Project"
             sections = [PanelSection(title: title, items: sourceItems(id))]
         case .newProject(let id):
-            sections = [PanelSection(title: "New project", items: newProjectItems(on: id))]
+            sections = [PanelSection(title: "New Project", items: newProjectItems(on: id))]
             narrows = false
         case .github(let id):
             sections = [PanelSection(title: "Your GitHub", items: repoItems(id))]
@@ -408,7 +408,7 @@ struct CommandPanel: View {
             sections = [PanelSection(title: "Icon for \(store.project(id)?.name ?? "the project")", items: iconItems(id))]
             narrows = false
         case .newBot:
-            sections = [PanelSection(title: "New bot", items: newBotItems)]
+            sections = [PanelSection(title: "New Bot", items: newBotItems)]
             narrows = false
         }
         var index = 0
@@ -466,7 +466,7 @@ struct CommandPanel: View {
     private func noProjectItems(pick: @escaping (Project) -> Void) -> [PanelItem] {
         guard let project = store.preferredCopy(of: Project.noProjectKey) else { return [] }
         let servers = serverNames(project)
-        var item = PanelItem(id: "project-\(project.key)", title: "New thread", detail: servers, icon: .project(project)) { pick(project) }
+        var item = PanelItem(id: "project-\(project.key)", title: "New Thread", detail: servers, icon: .project(project)) { pick(project) }
         item.detailParts = servers.isEmpty ? [] : [servers]
         item.oneLine = true
         return [item]
@@ -478,7 +478,7 @@ struct CommandPanel: View {
     }
 
     private var addProject: PanelItem {
-        PanelItem(id: "add-project", title: "Add a project", detail: "A new one, one of your GitHub's or a folder", icon: .symbol(.folderPlus), keepsOpen: true) {
+        PanelItem(id: "add-project", title: "Add a Project", detail: "A new one, one of your GitHub's or a folder", icon: .symbol(.folderPlus), keepsOpen: true) {
             open(store.addProjectPage)
         }
     }
@@ -501,11 +501,11 @@ struct CommandPanel: View {
 
     /// GitHub comes last while it still needs setting up on the server.
     private func sourceItems(_ id: String) -> [PanelItem] {
-        let folder = PanelItem(id: "source-folder", title: "Local folder", detail: "Browse the folders on \(serverName(id))", icon: .symbol(.folder), keepsOpen: true) {
+        let folder = PanelItem(id: "source-folder", title: "Local Folder", detail: "Browse the folders on \(serverName(id))", icon: .symbol(.folder), keepsOpen: true) {
             open(.folder(id))
         }
         guard store.startsProjects(store.server(id)) else { return [folder] }
-        let new = PanelItem(id: "source-new", title: "New project", detail: "Start a new Git repository from a name", icon: .symbol(.squarePlus), keepsOpen: true) {
+        let new = PanelItem(id: "source-new", title: "New Project", detail: "Start a new Git repository from a name", icon: .symbol(.squarePlus), keepsOpen: true) {
             open(.newProject(id))
         }
         guard let state = store.github[id] else { return [new, .placeholder(0, lines: 2), folder] }
@@ -525,7 +525,7 @@ struct CommandPanel: View {
 
     private func newProject(named name: String, on id: String) -> PanelItem {
         let folder = store.server(id)?.projectsFolderShown ?? "~/projects"
-        var item = PanelItem(id: "create", title: name.isEmpty ? "Name the project" : "Create \(name)", detail: "A new Git repository in \(folder) on \(serverName(id))", icon: .symbol(.squarePlus), keepsOpen: true) {
+        var item = PanelItem(id: "create", title: name.isEmpty ? "Name the Project" : "Create \(name)", detail: "A new Git repository in \(folder) on \(serverName(id))", icon: .symbol(.squarePlus), keepsOpen: true) {
             store.newProject(named: name, on: id)
         }
         item.off = name.isEmpty
@@ -540,7 +540,7 @@ struct CommandPanel: View {
         var items = servers.map { server in
             let on = servers.count > 1 ? " on \(server.shortName)" : ""
             var item = PanelItem(
-                id: "create-bot-\(server.id)", title: name.isEmpty ? "Name the bot" : "Create \(name)\(on)",
+                id: "create-bot-\(server.id)", title: name.isEmpty ? "Name the Bot" : "Create \(name)\(on)",
                 detail: "A face of its own, and its greeting once it is made", icon: .symbol(.botFace)
             ) {
                 store.createBot(NewBot(name: name, serverID: server.id))
@@ -548,7 +548,7 @@ struct CommandPanel: View {
             item.off = name.isEmpty
             return item
         }
-        items.append(PanelItem(id: "choose-face", title: "Choose a face…", detail: "Its colour and shape, then its name", icon: .symbol(.palette)) {
+        items.append(PanelItem(id: "choose-face", title: "Choose a Face", detail: "Its colour and shape, then its name", icon: .symbol(.palette)) {
             store.openNewBot(named: name)
         })
         return items
@@ -601,7 +601,7 @@ struct CommandPanel: View {
 
     private func setupItems(_ id: String) -> [PanelItem] {
         let name = serverName(id)
-        let check = PanelItem(id: "check-github", title: "Check again", detail: "Once that is done", icon: .symbol(.rotateCw), keepsOpen: true) {
+        let check = PanelItem(id: "check-github", title: "Check Again", detail: "Once that is done", icon: .symbol(.rotateCw), keepsOpen: true) {
             store.readGitHub(id)
         }
         guard store.github[id] != .missing else {
@@ -626,7 +626,7 @@ struct CommandPanel: View {
         let projects = Set(store.projects.filter { $0.serverID == id }.map(\.path))
         var items: [PanelItem] = []
         if query.hasSuffix("/") || query == "~" {
-            items.append(PanelItem(id: "add-here", title: "Add this folder", detail: listing.typed, icon: .symbol(.folderPlus)) {
+            items.append(PanelItem(id: "add-here", title: "Add This Folder", detail: listing.typed, icon: .symbol(.folderPlus)) {
                 store.addProject(serverID: id, path: listing.path)
             })
             if let parent = listing.parent {
@@ -654,7 +654,7 @@ struct CommandPanel: View {
         }
         var items: [PanelItem] = []
         if query.isEmpty {
-            items.append(PanelItem(id: "folder-icon", title: "Use the icon in its folder", detail: project.path, icon: .symbol(.undo2)) {
+            items.append(PanelItem(id: "folder-icon", title: "Use the Icon in Its Folder", detail: project.path, icon: .symbol(.undo2)) {
                 store.setIcon(of: project, to: nil)
             })
         }
@@ -721,7 +721,7 @@ struct CommandPanel: View {
     /// Finding in the thread the main screen shows, named in its detail. An agent shown in its place has none.
     private var findItem: PanelItem? {
         guard let thread = store.selectedThread, store.shownAgent == nil else { return nil }
-        let title = store.selectedChat ? "Search in chat" : "Search in thread"
+        let title = store.selectedChat ? "Search in Chat" : "Search in Thread"
         var find = PanelItem(id: "find", title: title, detail: thread.title, icon: .symbol(.search)) { store.openFind() }
         find.keys = store.shortcuts.label("find.open")
         return find
@@ -731,18 +731,18 @@ struct CommandPanel: View {
     private func projectCommands(for thread: ThreadInfo) -> [PanelItem] {
         guard !thread.unfinished, store.movesBetweenProjects(thread), let project = store.project(thread.projectID) else { return [] }
         guard project.noProject else {
-            return [PanelItem(id: "no-project", title: "Continue without project", detail: thread.title, icon: .symbol(.folder)) {
+            return [PanelItem(id: "no-project", title: "Continue Without Project", detail: thread.title, icon: .symbol(.folder)) {
                 store.continueWithoutProject(thread)
             }]
         }
         var items: [PanelItem] = []
         if store.turnsIntoProject(thread) {
-            items.append(PanelItem(id: "turn-into-project", title: "Turn into project", detail: thread.title, icon: .symbol(.folderPlus)) {
+            items.append(PanelItem(id: "turn-into-project", title: "Turn into Project", detail: thread.title, icon: .symbol(.folderPlus)) {
                 store.turnIntoProject(thread)
             })
         }
         return items + store.projectTargets(for: thread).map { target in
-            PanelItem(id: "move-project-\(target.id)", title: "Move to project \(target.name)", detail: thread.title, icon: .symbol(.folder)) {
+            PanelItem(id: "move-project-\(target.id)", title: "Move to Project \(target.name)", detail: thread.title, icon: .symbol(.folder)) {
                 store.moveToProject(thread, project: target)
             }
         }
@@ -753,7 +753,7 @@ struct CommandPanel: View {
         guard let bot = store.selectedBot, !bot.deleting, store.shownAgent == nil else { return [] }
         var items = findItem.map { [$0] } ?? []
         if bot.chat.busy {
-            var stop = PanelItem(id: "stop", title: "Stop the agent", detail: bot.name, icon: .symbol(.circleStop)) { store.stop() }
+            var stop = PanelItem(id: "stop", title: "Stop the Agent", detail: bot.name, icon: .symbol(.circleStop)) { store.stop() }
             stop.keys = store.shortcuts.label("thread.stop")
             items.append(stop)
         }
@@ -774,7 +774,7 @@ struct CommandPanel: View {
             }
         }
         if store.openPage?.botID == bot.id {
-            items.append(PanelItem(id: "close-page", title: "Close the page", detail: store.openPage?.page?.title ?? "", icon: .symbol(.x)) {
+            items.append(PanelItem(id: "close-page", title: "Close the Page", detail: store.openPage?.page?.title ?? "", icon: .symbol(.x)) {
                 store.closePage()
             })
         }
@@ -792,7 +792,7 @@ struct CommandPanel: View {
         guard let group = store.selectedGroup, store.shownAgent == nil else { return [] }
         var items = findItem.map { [$0] } ?? []
         if group.chat.busy {
-            var stop = PanelItem(id: "stop", title: "Stop the agents", detail: group.title, icon: .symbol(.circleStop)) { store.stop() }
+            var stop = PanelItem(id: "stop", title: "Stop the Agents", detail: group.title, icon: .symbol(.circleStop)) { store.stop() }
             stop.keys = store.shortcuts.label("thread.stop")
             items.append(stop)
         }
@@ -821,12 +821,12 @@ struct CommandPanel: View {
         guard let thread = store.selectedThread, !store.selectedChat, !store.onRemovedServer(thread), !thread.deleting else { return [] }
         var items = findItem.map { [$0] } ?? []
         if store.startsSideChats {
-            items.append(PanelItem(id: "side-chat", title: "New side chat", detail: thread.title, icon: .symbol(.messagesSquare)) {
+            items.append(PanelItem(id: "side-chat", title: "New Side Chat", detail: thread.title, icon: .symbol(.messagesSquare)) {
                 store.startSideChat()
             })
         }
         if thread.busy {
-            var stop = PanelItem(id: "stop", title: "Stop the agent", detail: thread.title, icon: .symbol(.circleStop)) { store.stop() }
+            var stop = PanelItem(id: "stop", title: "Stop the Agent", detail: thread.title, icon: .symbol(.circleStop)) { store.stop() }
             stop.keys = store.shortcuts.label("thread.stop")
             items.append(stop)
         } else {
@@ -839,7 +839,7 @@ struct CommandPanel: View {
             }
             items += projectCommands(for: thread)
             if thread.interruption != nil {
-                items.append(PanelItem(id: "continue", title: "Continue the agent", detail: thread.title, icon: .symbol(.play)) { store.continueThread() })
+                items.append(PanelItem(id: "continue", title: "Continue the Agent", detail: thread.title, icon: .symbol(.play)) { store.continueThread() })
             }
             let archived = thread.isArchived
             guard archived || !thread.waitsOnAgents else { return items }
@@ -863,10 +863,10 @@ struct CommandPanel: View {
                 return [PanelItem(id: "update-\(server.id)", title: "Update \(server.shortName)", detail: detail, icon: .symbol(.circleArrowDown)) { store.update(server) }]
             }
             return [
-                PanelItem(id: "update-\(server.id)", title: "Update \(server.shortName) when agents finish", detail: detail, icon: .symbol(.circleArrowDown)) {
+                PanelItem(id: "update-\(server.id)", title: "Update \(server.shortName) When Agents Finish", detail: detail, icon: .symbol(.circleArrowDown)) {
                     store.update(server, when: .idle)
                 },
-                PanelItem(id: "update-now-\(server.id)", title: "Update \(server.shortName) now", detail: "Its agents stop and continue once it is back", icon: .symbol(.circleArrowDown)) {
+                PanelItem(id: "update-now-\(server.id)", title: "Update \(server.shortName) Now", detail: "Its agents stop and continue once it is back", icon: .symbol(.circleArrowDown)) {
                     store.update(server, when: .now)
                 },
             ]
@@ -881,23 +881,23 @@ struct CommandPanel: View {
         }
         // Offered as soon as there are bots: the picker says when a server needs another first.
         let group = store.botServers.isEmpty ? [] : [
-            PanelItem(id: "new-group", title: "New group chat", detail: "Two or more bots of a server, in one chat", icon: .symbol(.botGroup)) {
+            PanelItem(id: "new-group", title: "New Group Chat", detail: "Two or more bots of a server, in one chat", icon: .symbol(.botGroup)) {
                 store.openNewGroup()
             }
         ]
         let always: [PanelItem] = [
-            keyed(PanelItem(id: "new-thread", title: "New thread", detail: "Choose a project to start in", icon: .symbol(.squarePen), keepsOpen: true) {
+            keyed(PanelItem(id: "new-thread", title: "New Thread", detail: "Choose a project to start in", icon: .symbol(.squarePen), keepsOpen: true) {
                 open(.projects)
             }, "chat.new"),
-            PanelItem(id: "new-bot", title: "New bot", detail: "A persistent assistant with routines and memory", icon: .symbol(.botFace), keepsOpen: true) {
+            PanelItem(id: "new-bot", title: "New Bot", detail: "A persistent assistant with routines and memory", icon: .symbol(.botFace), keepsOpen: true) {
                 open(.newBot)
             },
         ] + group + [
-            keyed(PanelItem(id: "go-to-thread", title: "Go to…", detail: goToDetail, icon: .symbol(.messageSquareText), keepsOpen: true) {
+            keyed(PanelItem(id: "go-to-thread", title: "Go To", detail: goToDetail, icon: .symbol(.messageSquareText), keepsOpen: true) {
                 open(.threads)
             }, "threadPicker.toggle"),
             addProject,
-            PanelItem(id: "add-server", title: "Add a server", detail: "A machine that runs your agents", icon: .symbol(.server)) {
+            PanelItem(id: "add-server", title: "Add a Server", detail: "A machine that runs your agents", icon: .symbol(.server)) {
                 store.showsAddServer = true
             },
         ]
@@ -923,7 +923,7 @@ struct CommandPanel: View {
     private var appUpdate: [PanelItem] {
         #if os(macOS)
         [
-            PanelItem(id: "check-updates", title: "Check for updates", detail: "Motile \(store.updater.current)", icon: .symbol(.refreshCw)) {
+            PanelItem(id: "check-updates", title: "Check for Updates", detail: "Motile \(store.updater.current)", icon: .symbol(.refreshCw)) {
                 store.updater.check(asked: true)
             }
         ]

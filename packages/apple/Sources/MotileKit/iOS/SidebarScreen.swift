@@ -489,7 +489,6 @@ private struct ServerLines: View {
                 }
             }
             .scrollTargetLayout()
-            .background(ImmediateTouches())
         }
         .scrollDisabled(reorder.dragged != nil)
         .scrollTargetBehavior(.viewAligned)
@@ -503,23 +502,6 @@ private struct ServerLines: View {
             .padding(.leading, sidebarEdge)
             .padding(.trailing, sidebarEdge - serverButtonOutset)
             .frame(height: Self.lineHeight)
-    }
-}
-
-/// Has the scroll view it lies in pass a touch on at once, as the sidebar's list does, so that a
-/// server's line lights the moment a finger lands on it rather than as the finger lifts.
-private struct ImmediateTouches: UIViewRepresentable {
-    func makeUIView(context: Context) -> Finder { Finder() }
-
-    func updateUIView(_ view: Finder, context: Context) {}
-
-    final class Finder: UIView {
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            isUserInteractionEnabled = false
-            let scroll = sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? UIScrollView }.first
-            scroll?.delaysContentTouches = false
-        }
     }
 }
 

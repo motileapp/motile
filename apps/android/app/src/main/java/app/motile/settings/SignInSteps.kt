@@ -114,7 +114,7 @@ fun SettingsGroups.signInGroups(signIn: AccountSignIn, agent: Agent, start: () -
     if (step !is AccountSignIn.Step.Waiting) {
         val error = signIn.error
         if (error != null) {
-            group(failure = error) { row { SettingsPressRow(start) { SettingsActionLabel("Try again", Symbol.RotateCw) } } }
+            group(failure = error) { row { SettingsPressRow(start) { SettingsActionLabel("Try Again", Symbol.RotateCw) } } }
             return
         }
         group {
@@ -129,7 +129,7 @@ fun SettingsGroups.signInGroups(signIn: AccountSignIn, agent: Agent, start: () -
         return
     }
     group(header = "1. Sign in on the page", footer = "Opens ${AccountSignIn.page(agent)}. Copy the link to sign in on another device.") {
-        row { SettingsPressRow({ Platform.open(step.url) }) { SettingsActionLabel("Open the page", Symbol.SquareArrowOutUpRight) } }
+        row { SettingsPressRow({ Platform.open(step.url) }) { SettingsActionLabel("Open the Page", Symbol.SquareArrowOutUpRight) } }
         row { CopyLinkRow(step.url) }
     }
     val deviceCode = step.deviceCode
@@ -162,7 +162,7 @@ private fun CopyLinkRow(url: String) {
         copied = true
         copies += 1
     }) {
-        SettingsActionLabel(if (copied) "Copied" else "Copy the link", if (copied) Symbol.Check else Symbol.Copy)
+        SettingsActionLabel(if (copied) "Copied" else "Copy the Link", if (copied) Symbol.Check else Symbol.Copy)
     }
 }
 

@@ -831,7 +831,7 @@ enum class GitStage(val raw: String) {
             PullRequest -> "Creating PR"
             Pull -> "Pulling"
             Merge -> "Merging PR"
-            AutoMerge -> "Setting Auto-merge"
+            AutoMerge -> "Setting Auto-Merge"
             UpdateBranch -> "Updating Branch"
             Close -> "Closing PR"
             Reopen -> "Reopening PR"
@@ -1009,9 +1009,9 @@ enum class Access(val raw: String) {
     val label: String
         get() = when (this) {
             Supervised -> "Supervised"
-            AcceptEdits -> "Auto-accept edits"
+            AcceptEdits -> "Auto-Accept Edits"
             Auto -> "Auto"
-            Full -> "Full access"
+            Full -> "Full Access"
         }
 
     val detail: String
@@ -2417,8 +2417,8 @@ data class ServerStats(
 /** What becomes of a thread's worktree once its pull request merges. */
 enum class WorktreeCleanup(val wire: String, val title: String) {
     Off("off", "Off"),
-    BuildFiles("build_files", "Build files only"),
-    Delete("delete", "Whole worktree");
+    BuildFiles("build_files", "Build Files Only"),
+    Delete("delete", "Whole Worktree");
 
     companion object {
         fun of(wire: String?): WorktreeCleanup = entries.firstOrNull { it.wire == wire } ?: Off

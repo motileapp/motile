@@ -109,7 +109,7 @@ private struct ParentRow: View {
             HStack(spacing: 6) {
                 Image(.cornerLeftUp, size: .md)
                     .foregroundStyle(Color.themeForeground)
-                Text("Go back to parent thread")
+                Text("Go Back to Parent Thread")
                     .font(.ui(.sm, weight: .medium))
                     .foregroundStyle(Color.themeForeground)
                     .lineLimit(1)
@@ -134,7 +134,7 @@ private struct EndedHeader: View {
         let failed = agents.count { $0.status == .failed }
         Button(action: toggle) {
             HStack(spacing: 8) {
-                Text("Previous agents")
+                Text("Previous Agents")
                     .font(.ui(.xs, weight: .semibold))
                     .foregroundStyle(Color.themeForeground)
                 Text("\(agents.count)")

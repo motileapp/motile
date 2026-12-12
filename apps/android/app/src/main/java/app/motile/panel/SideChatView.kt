@@ -97,12 +97,12 @@ private fun SideChatBar(id: String, parent: ThreadInfo, thread: ThreadInfo?) {
     val panel = store.rightPanel
     PanelBar(leadsWithButton = thread != null) {
         if (thread != null) ActionButton(icon = Symbol.ArrowLeft, help = "All side chats") { store.sideChats.showAll(id) }
-        val title = if (thread == null) "New side chat" else store.sideChats.title(id)
+        val title = if (thread == null) "New Side Chat" else store.sideChats.title(id)
         Text(title, Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = LocalPalette.current.foreground, maxLines = 1)
         if (thread == null) return@PanelBar
         Row(verticalAlignment = Alignment.CenterVertically) {
             ActionButton(
-                "Add to chat", Symbol.SquarePlus, help = "Point the thread's next message at this side chat", variant = ButtonVariant.Ghost,
+                "Add to Chat", Symbol.SquarePlus, help = "Point the thread's next message at this side chat", variant = ButtonVariant.Ghost,
                 margin = beside(end = panelBarGap),
             ) {
                 store.sideChats.addToChat(id, parent.id) {
@@ -133,7 +133,7 @@ private fun PreviousSideChats(sideChats: List<ThreadInfo>, draft: String, bottom
     ) {
         item(key = "header") {
             Text(
-                "Previous side chats", Modifier.fillMaxWidth().padding(panelRowMargin).height(sideChatRowHeight).padding(horizontal = 10.dp).wrapContentHeight(),
+                "Previous Side Chats", Modifier.fillMaxWidth().padding(panelRowMargin).height(sideChatRowHeight).padding(horizontal = 10.dp).wrapContentHeight(),
                 size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground, maxLines = 1,
             )
         }

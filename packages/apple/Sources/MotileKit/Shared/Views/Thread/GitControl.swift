@@ -178,7 +178,7 @@ struct InitializeGitButton: View {
     var body: some View {
         let pending = store.initializingGit.contains(project.id)
         #if os(macOS)
-        ActionButton("Initialize git", icon: .gitBranch, help: "Make \(project.name) a git repository", variant: .ghost, pending: pending) {
+        ActionButton("Initialize Git", icon: .gitBranch, help: "Make \(project.name) a git repository", variant: .ghost, pending: pending) {
             store.initializeGit(in: project)
         }
         .padding(.horizontal, 6)
@@ -187,7 +187,7 @@ struct InitializeGitButton: View {
             Button {
                 store.initializeGit(in: project)
             } label: {
-                Label("Initialize git", symbol: .gitBranch, size: .lg)
+                Label("Initialize Git", symbol: .gitBranch, size: .lg)
             }
             .disabled(pending)
         } label: {

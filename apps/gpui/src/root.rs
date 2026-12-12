@@ -419,7 +419,7 @@ impl Render for Root {
             })
             .when_some(closing_terminal, |root, (closing, leaving)| {
                 let (closes, cancels) = (self.store.clone(), self.store.clone());
-                let shown = Confirmation::new("Close the terminal?")
+                let shown = Confirmation::new("Close the Terminal?")
                     .message(format!("“{}” is still running in it.", closing.program))
                     .answer(
                         Answer::new("Close", move |_, cx| {
@@ -440,7 +440,7 @@ impl Render for Root {
             })
             .when_some(ui_confirm, |root, (asked, leaving)| {
                 let (allows, refuses) = (self.store.clone(), self.store.clone());
-                let shown = Confirmation::new("Run this command?")
+                let shown = Confirmation::new("Run This Command?")
                     .message(asked.command)
                     .dismissal("Don't Run")
                     .answer(Answer::new("Run", move |_, cx| {

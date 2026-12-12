@@ -179,7 +179,7 @@ private fun Actions(toast: Toast, incompatible: Server?) {
     val actions = buildList<Triple<String, Boolean, () -> Unit>> {
         if (url != null) add(Triple("View PR", next == null) { store.showPullRequest(url) })
         if (next != null) add(Triple(next, true) { store.runNextGit() })
-        if (toast.projectID != null) add(Triple("Open project", true) { store.openToastProject() })
+        if (toast.projectID != null) add(Triple("Open Project", true) { store.openToastProject() })
         toast.cloneAgain?.let { add(Triple("Clone as ${it.folder}", true) { store.cloneAgain() }) }
         if (incompatible != null) {
             val app = incompatible.state == Server.State.ClientOutdated

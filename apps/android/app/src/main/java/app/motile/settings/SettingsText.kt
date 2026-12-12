@@ -54,7 +54,7 @@ val Server.statusLabel: String
             Server.State.Disconnected -> "Offline"
             Server.State.Refused -> "Refused"
             Server.State.Off -> offLabel
-            Server.State.ClientOutdated -> "App Outdated"
+            Server.State.ClientOutdated -> "App outdated"
             Server.State.ServerOutdated -> "Outdated"
         }
     }
@@ -106,7 +106,7 @@ fun writerEffortLabel(effort: String): String = if (effort.isEmpty()) "Automatic
 val WriterPurpose.title: String
     get() = when (this) {
         WriterPurpose.Text -> "Model"
-        WriterPurpose.Dictation -> "Dictation cleanup"
+        WriterPurpose.Dictation -> "Dictation Cleanup"
     }
 
 val WriterPurpose.caption: String

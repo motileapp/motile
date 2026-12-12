@@ -159,7 +159,7 @@ impl GroupSettingsRoute {
                     cx.notify();
                 })
             });
-        let caption = "Its chat is deleted. Its bots stay.";
+        let caption = "Its chat is deleted. Its bots stay. This can’t be undone.";
         let label = layout::label(format!("Delete {}", self.group_title), Some(caption.into()), None, Cut::Wraps, cx);
         let rows = vec![layout::row(vec![label], vec![button.into_any_element()]).into_any_element()];
         layout::group("group.delete", "Delete", None, true, rows, cx)

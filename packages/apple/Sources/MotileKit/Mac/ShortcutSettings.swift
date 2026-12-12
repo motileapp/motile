@@ -21,7 +21,7 @@ struct ShortcutSettings: View {
                     issues(shortcuts.issues)
                 }
                 if let adding {
-                    SettingsGroup("new-shortcut", "New shortcut") {
+                    SettingsGroup("new-shortcut", "New Shortcut") {
                         NewShortcutRow(command: adding) { self.adding = nil }
                             .id(adding ?? "")
                     }
@@ -275,7 +275,7 @@ private struct NewShortcutRow: View {
         } controls: { half in
             ConflictMark(conflicts: check.conflicts)
             HStack(spacing: 0) {
-                ShortcutField(check.caps, placeholder: "Record Keys", margin: .beside(trailing: half)) { key = $0 }
+                ShortcutField(check.caps, placeholder: "Record keys", margin: .beside(trailing: half)) { key = $0 }
                 ActionButton("Add", variant: .primary, size: .large, margin: .beside(leading: half, trailing: half)) {
                     guard let command else { return }
                     store.setShortcut(command, key: key, when: when)

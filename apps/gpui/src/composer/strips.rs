@@ -928,7 +928,7 @@ pub fn context_strip(
     } else if has_thread && project.branch.is_some() {
         Some(Workspace::Told(Working {
             id: "checkout",
-            title: "Local checkout",
+            title: "Local Checkout",
             symbol: "folder",
             help: "The thread works in the project's folder".into(),
         }))
@@ -938,7 +938,7 @@ pub fn context_strip(
         let branch = project.branch.clone().unwrap_or_default();
         Some(Workspace::Told(Working {
             id: "checkout",
-            title: "Current checkout",
+            title: "Current Checkout",
             symbol: "folder",
             help: format!("A worktree can start once {branch} has a commit"),
         }))
@@ -950,7 +950,7 @@ pub fn context_strip(
         let symbol = if in_worktree { "folder-git-2" } else { "folder" };
         let help = workspace_help.clone();
         let choices = vec![
-            DropdownChoice::new("Current checkout", !in_worktree, move |_, cx| {
+            DropdownChoice::new("Current Checkout", !in_worktree, move |_, cx| {
                 current.update(cx, |store, cx| {
                     store.set_draft_worktree(false, cx);
                     cx.notify();
@@ -958,7 +958,7 @@ pub fn context_strip(
             })
             .detail("In the project's folder")
             .symbol("folder"),
-            DropdownChoice::new("New worktree", in_worktree, move |_, cx| {
+            DropdownChoice::new("New Worktree", in_worktree, move |_, cx| {
                 new.update(cx, |store, cx| {
                     store.set_draft_worktree(true, cx);
                     cx.notify();
@@ -1039,8 +1039,8 @@ pub fn context_strip(
             Workspace::Chosen => {
                 let title = match (labeled, in_worktree) {
                     (false, _) => "",
-                    (true, true) => "New worktree",
-                    (true, false) => "Current checkout",
+                    (true, true) => "New Worktree",
+                    (true, false) => "Current Checkout",
                 };
                 Words::of_control(title, workspace_menu(title.into()).natural_width(window, cx), window).fixed()
             }
@@ -1430,7 +1430,7 @@ impl BranchPicker {
             }
             Choice::Create(name) => row
                 .child(mark("plus"))
-                .child(crate::ui::middle_truncated(format!("Create branch “{name}”")).relative())
+                .child(crate::ui::middle_truncated(format!("Create Branch “{name}”")).relative())
                 .child(div().flex_1().min_w(px(8.))),
         }
     }

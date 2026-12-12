@@ -172,8 +172,8 @@ struct ServerUpdateStatus<Otherwise: View>: View {
                 "Update", help: "Agents are working on \(server.shortName). Update it once they finish, or now: they stop and continue once it is back.",
                 variant: variant, size: size, margin: margin
             ) {
-                Button("Update when agents finish") { store.update(server, when: .idle) }
-                Button("Update now and auto-resume agents") { store.update(server, when: .now) }
+                Button("Update When Agents Finish") { store.update(server, when: .idle) }
+                Button("Update Now and Auto-Resume Agents") { store.update(server, when: .now) }
             }
         } else if store.isOutdated(server) {
             ActionButton("Update", help: updateHelp, variant: variant, size: size, margin: margin) {

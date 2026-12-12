@@ -126,7 +126,7 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: Shown
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(shown.why, style = Theme.smallFont, color = palette.mutedForeground, align = TextAlign.Center, maxLines = 1)
-                        if (store.fetchesAgain) RowButton("Try again", "Load the image again", bordered = true) { attempt += 1 }
+                        if (store.fetchesAgain) RowButton("Try Again", "Load the image again", bordered = true) { attempt += 1 }
                     }
                     MediaState.Shown -> Unit
                 }

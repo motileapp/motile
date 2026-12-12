@@ -98,8 +98,8 @@ struct VoiceSettingsPage: View {
                     if dictation.translates {
                         toggle("Translate to English", "translate", settings.translate)
                     }
-                    toggle("Skip Silence", "skip_silence", settings.skipSilence)
-                    toggle("Remove Fillers", "remove_fillers", settings.removeFillers)
+                    toggle("Skip silence", "skip_silence", settings.skipSilence)
+                    toggle("Remove fillers", "remove_fillers", settings.removeFillers)
                 } header: {
                     SettingsHeader("Recognition")
                 } footer: {
@@ -109,7 +109,7 @@ struct VoiceSettingsPage: View {
                 .settingsTarget("voice-recognition")
 
                 Section {
-                    toggle("Clean Up Transcripts", "cleanup", settings.cleanup)
+                    toggle("Clean up transcripts", "cleanup", settings.cleanup)
                     if settings.cleanup {
                         TextField("Correction cue, as in “scratch that”", text: $cue)
                             .onSubmit { store.setVoice(["correction_cue": cue]) }
@@ -222,7 +222,7 @@ struct VoiceSettingsPage: View {
         let test = dictation.microphoneTest
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Test Microphone")
+                Text("Test microphone")
                     .foregroundStyle(Color.themeForeground)
                 Spacer()
                 switch test.phase {
@@ -255,7 +255,7 @@ struct VoiceSettingsPage: View {
     private func modelTest(_ dictation: DictationModel) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Test Transcription")
+                Text("Test transcription")
                     .foregroundStyle(Color.themeForeground)
                 Spacer()
                 switch dictation.modelTest {
@@ -312,10 +312,10 @@ private struct VoiceModelsPage: View {
                 Picker("Device", selection: Binding { models.device } set: { set(["device": $0.rawValue]) }) {
                     ForEach(VoiceModels.Device.allCases) { Text($0.label).tag($0) }
                 }
-                Picker("Unload When Idle For", selection: Binding { models.idleUnloadSecs } set: { set(["idle_unload_secs": $0]) }) {
+                Picker("Unload when idle for", selection: Binding { models.idleUnloadSecs } set: { set(["idle_unload_secs": $0]) }) {
                     ForEach(VoiceText.idleUnloads, id: \.seconds) { Text($0.label).tag($0.seconds) }
                 }
-                Toggle("Streaming Transcription", isOn: Binding { models.streaming } set: { set(["streaming": $0]) })
+                Toggle("Streaming transcription", isOn: Binding { models.streaming } set: { set(["streaming": $0]) })
                 Button("Unload Now") {
                     if machine.id == nil { store.dictation.unloadWhisper() }
                     store.voiceModelCommand("voice_model_unload", machine: machine.id)
@@ -353,7 +353,7 @@ private struct VoiceModelsPage: View {
                 ActionButton(icon: .x, help: "Cancel the download") { command("voice_model_cancel", model) }
             case .ready:
                 if model.selected {
-                    Chip("In Use", icon: .check, muted: true)
+                    Chip("In use", icon: .check, muted: true)
                 } else {
                     ActionButton("Use", variant: .outline) { command("voice_model_use", model) }
                 }

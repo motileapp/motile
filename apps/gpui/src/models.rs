@@ -536,7 +536,7 @@ impl Server {
             State::Disconnected => "Offline".into(),
             State::Refused => "Refused".into(),
             State::Off => self.off_label(),
-            State::ClientOutdated => "App Outdated".into(),
+            State::ClientOutdated => "App outdated".into(),
             State::ServerOutdated => "Outdated".into(),
         }
     }
@@ -1169,9 +1169,9 @@ pub fn shortened(path: &str, home: &str) -> String {
 pub fn access_label(access: Access) -> &'static str {
     match access {
         Access::Supervised => "Supervised",
-        Access::AcceptEdits => "Auto-accept edits",
+        Access::AcceptEdits => "Auto-Accept Edits",
         Access::Auto => "Auto",
-        Access::Full => "Full access",
+        Access::Full => "Full Access",
     }
 }
 

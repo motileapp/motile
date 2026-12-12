@@ -208,7 +208,8 @@ impl Render for BotSheets {
             .when_some(deleting_group, |sheets, (group, leaving)| {
                 let (store, close) = (self.store.clone(), self.closing(|store| store.bots.deleting_group = None));
                 let asked = Confirmation::new(format!("Delete {}?", group.title))
-                    .message("Its chat is deleted. Its bots stay.")
+                    .message("Its chat is deleted. Its bots stay. This can’t be undone.")
+                    .typed(format!("I want to delete {}", group.title))
                     .answer(
                         Answer::new("Delete", move |_, cx| {
                             store.update(cx, |store, cx| store.delete_group(&group.id, cx))

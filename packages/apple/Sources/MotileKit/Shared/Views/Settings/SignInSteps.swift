@@ -124,7 +124,7 @@ struct SignInPage: View {
             SignInSections(signIn: signIn, agent: agent, start: start, finish: finish)
         }
         .scrollDismissesKeyboard(.interactively)
-        .bottomButton("Sign in", pending: signIn.finishing, disabled: !signIn.canFinish || !canFinish, shown: signIn.pastesCode, action: finish)
+        .bottomButton("Sign In", pending: signIn.finishing, disabled: !signIn.canFinish || !canFinish, shown: signIn.pastesCode, action: finish)
         .navigationTitle("Sign In to \(agent.name)")
         .navigationBarTitleDisplayMode(.inline)
         .glassBackButton()
@@ -163,7 +163,7 @@ struct SignInSections: View {
             if let error = signIn.error {
                 Section {
                     Button(action: start) {
-                        SettingsActionLabel("Try again", symbol: .rotateCw)
+                        SettingsActionLabel("Try Again", symbol: .rotateCw)
                     }
                 } footer: {
                     Text(error)
@@ -184,14 +184,14 @@ struct SignInSections: View {
     private func page(_ url: URL) -> some View {
         Section {
             Link(destination: url) {
-                SettingsActionLabel("Open the page", symbol: .squareArrowOutUpRight)
+                SettingsActionLabel("Open the Page", symbol: .squareArrowOutUpRight)
             }
             Button {
                 Platform.copy(url.absoluteString)
                 copied = true
                 copies += 1
             } label: {
-                SettingsActionLabel(copied ? "Copied" : "Copy the link", symbol: copied ? .check : .copy)
+                SettingsActionLabel(copied ? "Copied" : "Copy the Link", symbol: copied ? .check : .copy)
             }
             .task(id: copies) {
                 guard copied, (try? await Task.sleep(for: .seconds(1.2))) != nil else { return }

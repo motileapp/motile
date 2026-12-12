@@ -47,7 +47,7 @@ struct ScreenFullScreenCover: View {
                     round: true, margin: shows ? after : EdgeInsets(), action: exit)
             } else {
                 ActionButton(
-                    "Exit full screen", icon: .shrink, variant: .outline, size: Self.size, symbolSize: Self.size.smallSymbol, round: true,
+                    "Exit Full Screen", icon: .shrink, variant: .outline, size: Self.size, symbolSize: Self.size.smallSymbol, round: true,
                     margin: shows ? after : EdgeInsets(), action: exit)
             }
         }

@@ -48,7 +48,7 @@ final class MapView: FlippedView {
     private let placeholder = SurfaceView()
     let stage = MapStage()
     private let still = MapStillView()
-    private let filter = MapView.button("All places")
+    private let filter = MapView.button("All Places")
     private let recenter = MapView.button(symbol: .locateFixed, help: "Show every place")
     private let info = MapView.button(symbol: .info, help: "About this map")
     private let expand = MapView.button("Expand", symbol: .maximize2)
@@ -206,7 +206,7 @@ final class MapView: FlippedView {
     private func refresh() {
         let categories = node?.categories ?? []
         filter.isHidden = categories.count < 2
-        filter.title = node?.filter ?? "All places"
+        filter.title = node?.filter ?? "All Places"
         info.selected = infoOpen
         note.text = node?.note ?? ""
         note.isHidden = !infoOpen
@@ -221,7 +221,7 @@ final class MapView: FlippedView {
 
     private func offerFilter() {
         guard let node else { return }
-        let every = Choice("All places", chosen: node.filter == nil) { [weak self] in self?.onFilter(nil) }
+        let every = Choice("All Places", chosen: node.filter == nil) { [weak self] in self?.onFilter(nil) }
         let categories = node.categories.map { category in
             Choice(category, chosen: node.filter == category) { [weak self] in self?.onFilter(category) }
         }

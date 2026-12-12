@@ -29,7 +29,7 @@ struct ScreenSurface: View {
             PanelBar {
                 Image(.monitor, size: .sm)
                     .foregroundStyle(Color.themeMutedForeground)
-                Text(target.botScreen != nil ? "\(target.name)'s screen" : server?.shortName ?? "Server")
+                Text(target.botScreen != nil ? "\(target.name)'s Screen" : server?.shortName ?? "Server")
                     .font(.ui(.xs, weight: .medium))
                     .foregroundStyle(Color.themeForeground)
                     .lineLimit(1)
@@ -148,7 +148,7 @@ private struct ScreenSetupMessage: View {
                     .frame(maxWidth: 520)
             }
             if setup.turnsOn {
-                ActionButton("Turn on computer use", icon: .monitor, variant: .primary) { store.setComputerUse(true, on: server) }
+                ActionButton("Turn On Computer Use", icon: .monitor, variant: .primary) { store.setComputerUse(true, on: server) }
             } else if let opens = setup.opens {
                 ActionButton(opens.label, icon: .settings, variant: .primary) { store.openPrivacySettings(opens, on: server) }
             } else if setup.starting {
@@ -297,7 +297,7 @@ struct ScreenStage: View {
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedForeground)
                     .multilineTextAlignment(.center)
-                ActionButton("Try again", icon: .rotateCw) { store.screen.retry(screenID) }
+                ActionButton("Try Again", icon: .rotateCw) { store.screen.retry(screenID) }
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

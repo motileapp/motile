@@ -565,7 +565,7 @@ fun NewThreadRow(modifier: Modifier = Modifier) {
     HighlightButton(onClick = { store.newThread() }, modifier = modifier, radius = Radius.md, inset = rowMargin, faded = true, opaque = true, contentAlignment = Alignment.CenterStart) {
         Row(Modifier.fillMaxWidth().padding(rowMargin).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Symbol.Plus, iconSize(text = TextSize.Sm))
-            Text("Create a thread", Modifier.padding(start = 7.dp), size = TextSize.Sm, maxLines = 1)
+            Text("Create a Thread", Modifier.padding(start = 7.dp), size = TextSize.Sm, maxLines = 1)
         }
     }
 }

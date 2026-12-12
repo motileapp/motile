@@ -41,8 +41,8 @@ const SMALL_TILE: f32 = 16.;
 const ACTIVITY_HEIGHT: f32 = 420.;
 /// What agents may do with a tool, as its dropdown and its row name it.
 const PERMISSIONS: [(ToolPermission, &str, &str); 3] = [
-    (ToolPermission::Allow, "Always allow", "circle-check"),
-    (ToolPermission::Ask, "Needs approval", "hand"),
+    (ToolPermission::Allow, "Always Allow", "circle-check"),
+    (ToolPermission::Ask, "Needs Approval", "hand"),
     (ToolPermission::Block, "Blocked", "ban"),
 ];
 /// How far a modal stands from the window's edges.
@@ -1253,7 +1253,7 @@ impl AddSheet {
                     ))
                 },
             );
-            body.push(field_label("Tool permissions", cx).into_any_element());
+            body.push(field_label("Tool Permissions", cx).into_any_element());
             body.push(groups.into_any_element());
         }
         body

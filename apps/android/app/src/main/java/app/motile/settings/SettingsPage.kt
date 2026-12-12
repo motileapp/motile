@@ -235,8 +235,8 @@ private fun SettingsGroups.computerUse(store: AppStore) {
     val caption = "Agents can see and use the apps on the server's screen."
     val all = allServers(store, AllServers::computerUse) { copy(computerUse = it) }
     val locked = all?.on == true
-    group("computer-use", header = "Computer use", footer = caption) {
-        if (all != null) row { SettingsToggle("All Servers", all.on) { all.set(it) } }
+    group("computer-use", header = "Computer Use", footer = caption) {
+        if (all != null) row { SettingsToggle("All servers", all.on) { all.set(it) } }
         for (server in servers) {
             val computerUse = server.computerUse ?: continue
             val problem = computerUse.problem
@@ -425,7 +425,7 @@ private fun SettingsGroups.textGeneration(store: AppStore, navigator: SettingsNa
     val naming = servers.filter { it.protocolVersion >= 6 }
     if (naming.isEmpty()) return
     group(
-        "branch-names", header = if (naming.size > 1) "Branch names" else null,
+        "branch-names", header = if (naming.size > 1) "Branch Names" else null,
         footer = "How the writer is told to name the branches it makes.",
     ) {
         for (server in naming) row {
@@ -483,7 +483,7 @@ private fun SettingsGroups.pullRequests(store: AppStore) {
     val servers = store.servers.filter { it.state == Server.State.Connected && it.protocolVersion >= 9 }
     if (servers.isEmpty()) return note("What your servers do once a thread's pull request merges is set on each of them, once one is connected.")
     val merged = "Archive the thread after merge or close"
-    val worktrees = "Clean up worktree after merge"
+    val worktrees = "Clean Up Worktree After Merge"
     val pull = "Automatically pull"
     val only = servers.singleOrNull()
     if (only != null) {
@@ -517,7 +517,7 @@ private fun SettingsGroups.cleansMergedWorktrees(store: AppStore, servers: List<
 }
 
 private fun SettingsGroups.integrations(store: AppStore) {
-    group(header = "Issue trackers", footer = "Each one that is on has a tab in the right panel.") {
+    group(header = "Issue Trackers", footer = "Each one that is on has a tab in the right panel.") {
         for (integration in Integration.entries) row("integration-${integration.raw}") {
             SettingsRow {
                 SettingsItem(integration.title, integration.summary, lines = Int.MAX_VALUE) { IntegrationLogo(integration) }
@@ -547,7 +547,7 @@ private fun SettingsGroups.toggles(
 ) {
     group(id, header = if (servers.size > 1 || all != null) title else null, footer = caption) {
         if (all != null) {
-            row { SettingsToggle("All Servers", all.on) { all.set(it) } }
+            row { SettingsToggle("All servers", all.on) { all.set(it) } }
             for (server in servers) row { SettingsToggle(server.name, all.on || isOn(server), enabled = !all.on) { set(server, it) } }
             return@group
         }

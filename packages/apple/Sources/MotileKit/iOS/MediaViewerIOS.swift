@@ -92,7 +92,7 @@ struct MediaViewer: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: markup == nil)
-        .alert("Discard your marks?", isPresented: $discarding) {
+        .alert("Discard Your Marks?", isPresented: $discarding) {
             Button("Discard", role: .destructive) { endMarkup() }
             Button("Cancel", role: .cancel) {}
         } message: {

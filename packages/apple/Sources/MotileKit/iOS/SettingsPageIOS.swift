@@ -351,7 +351,7 @@ struct SettingsPage: View {
         let updating = store.servers.filter { $0.state == .connected && $0.autoUpdate != nil }
         if !updating.isEmpty {
             SettingsToggles(
-                "Update automatically", servers: updating, all: allServers(\.autoUpdate), caption: Server.autoUpdateCaption
+                "Update Automatically", toggle: "Update automatically", servers: updating, all: allServers(\.autoUpdate), caption: Server.autoUpdateCaption
             ) { server in
                 Binding { server.autoUpdate == true } set: { store.setAutoUpdate($0, on: server) }
             }
@@ -360,7 +360,7 @@ struct SettingsPage: View {
         let continuing = store.servers.filter { $0.state == .connected && store.canChooseRestart($0) }
         if !continuing.isEmpty {
             SettingsToggles(
-                "Continue after usage limits", servers: continuing, all: allServers(\.continueAfterLimits),
+                "Continue After Usage Limits", toggle: "Continue after usage limits", servers: continuing, all: allServers(\.continueAfterLimits),
                 caption: "A thread whose agent reached its usage limit goes on once the limit resets."
             ) { server in
                 Binding { server.continueAfterLimits } set: {
@@ -369,7 +369,7 @@ struct SettingsPage: View {
             }
             .settingsTarget("continue-limits")
             SettingsToggles(
-                "Continue after restarts", servers: continuing, all: allServers(\.continueAfterRestarts),
+                "Continue After Restarts", toggle: "Continue after restarts", servers: continuing, all: allServers(\.continueAfterRestarts),
                 caption: "When your server comes back from a restart, agents that were working carry on."
             ) { server in
                 Binding { server.continueAfterRestarts } set: {
@@ -383,7 +383,7 @@ struct SettingsPage: View {
             Section {
                 let all = store.allServers.computerUse
                 if let everyServer = allServers(\.computerUse) {
-                    Toggle("All Servers", isOn: everyServer)
+                    Toggle("All servers", isOn: everyServer)
                 }
                 ForEach(computerUse) { server in
                     Toggle(isOn: Binding { all || server.computerUse?.enabled == true } set: { store.setComputerUse($0, on: server) }) {
@@ -404,7 +404,7 @@ struct SettingsPage: View {
                     }
                 }
             } header: {
-                SettingsHeader("Computer use")
+                SettingsHeader("Computer Use")
             } footer: {
                 Text("Agents can see and use the apps on the server's screen.")
                     .foregroundStyle(Color.themeMutedForeground)
@@ -489,7 +489,7 @@ struct SettingsPage: View {
             NavigationLink {
                 BackupSheet(bucket: store.backup.bucket).glassBackButton()
             } label: {
-                SettingsItem("S3 Bucket", description: on ? store.backup.description : "Not set up", truncates: .middle) {
+                SettingsItem("S3 bucket", description: on ? store.backup.description : "Not set up", truncates: .middle) {
                     SettingsTile(symbol: .cloudUpload)
                 }
             }
@@ -660,7 +660,7 @@ struct SettingsPage: View {
                         }
                     }
                 } header: {
-                    if naming.count > 1 { SettingsHeader("Branch names") }
+                    if naming.count > 1 { SettingsHeader("Branch Names") }
                 } footer: {
                     Text("How the writer is told to name the branches it makes.")
                         .foregroundStyle(Color.themeMutedForeground)
@@ -709,7 +709,7 @@ struct SettingsPage: View {
                 .settingsItem("integration-\(integration.rawValue)")
             }
         } header: {
-            SettingsHeader("Issue trackers")
+            SettingsHeader("Issue Trackers")
         } footer: {
             Text("Each one that is on has a tab in the right panel.").foregroundStyle(Color.themeMutedForeground)
         }
@@ -737,7 +737,7 @@ struct SettingsPage: View {
                     }
                 }
             } header: {
-                SettingsHeader("Clean up worktree after merge")
+                SettingsHeader("Clean Up Worktree After Merge")
             }
             .settingsTarget("worktrees")
             let pullsDefaultBranch = { (server: Server) in
@@ -759,11 +759,11 @@ struct SettingsPage: View {
                     }
                 }
             } else {
-                SettingsToggles("Archive the thread after merge or close", servers: servers, isOn: doneOnMerge)
+                SettingsToggles("Archive the Thread After Merge or Close", toggle: "Archive the thread after merge or close", servers: servers, isOn: doneOnMerge)
                     .settingsTarget("merged")
                 cleansMergedWorktrees
                 if !pulling.isEmpty {
-                    SettingsToggles("Automatically pull", servers: pulling, caption: pullDefaultBranchCaption, isOn: pullsDefaultBranch)
+                    SettingsToggles("Automatically Pull", toggle: "Automatically pull", servers: pulling, caption: pullDefaultBranchCaption, isOn: pullsDefaultBranch)
                         .settingsTarget("pull")
                 }
             }
@@ -1208,9 +1208,10 @@ extension SettingsItem where Footer == EmptyView {
 }
 
 /// A setting each server has: a switch alone when there is one server, a switch for each under
-/// the setting's name when there are more.
+/// the setting's name when there are more. The name heads the group, `toggle` labels the switch alone.
 private struct SettingsToggles: View {
     let title: String
+    let toggle: String
     let servers: [Server]
     /// Turns it on for every server, those linked later too; nil while no server can keep it.
     var all: Binding<Bool>?
@@ -1218,10 +1219,11 @@ private struct SettingsToggles: View {
     let isOn: (Server) -> Binding<Bool>
 
     init(
-        _ title: String, servers: [Server], all: Binding<Bool>? = nil, caption: String? = nil,
+        _ title: String, toggle: String, servers: [Server], all: Binding<Bool>? = nil, caption: String? = nil,
         isOn: @escaping (Server) -> Binding<Bool>
     ) {
         self.title = title
+        self.toggle = toggle
         self.servers = servers
         self.all = all
         self.caption = caption
@@ -1231,13 +1233,13 @@ private struct SettingsToggles: View {
     var body: some View {
         Section {
             if let all {
-                Toggle("All Servers", isOn: all)
+                Toggle("All servers", isOn: all)
                 ForEach(servers) { server in
                     Toggle(server.name, isOn: all.wrappedValue ? .constant(true) : isOn(server))
                         .disabled(all.wrappedValue)
                 }
             } else if servers.count == 1, let server = servers.first {
-                Toggle(isOn: isOn(server)) { SettingsItemTitle(title, standsForGroup: true) }
+                Toggle(isOn: isOn(server)) { SettingsItemTitle(toggle, standsForGroup: true) }
             } else {
                 ForEach(servers) { server in
                     Toggle(server.name, isOn: isOn(server))

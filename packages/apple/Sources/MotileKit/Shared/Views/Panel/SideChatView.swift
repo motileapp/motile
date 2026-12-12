@@ -51,14 +51,14 @@ private struct SideChatBar: View {
             if started {
                 ActionButton(icon: .arrowLeft, help: "All side chats") { store.showSideChats(from: threadID) }
             }
-            Text(started ? store.title(of: .sideChat(threadID)) : "New side chat")
+            Text(started ? store.title(of: .sideChat(threadID)) : "New Side Chat")
                 .font(.ui(.sm, weight: .medium))
                 .foregroundStyle(Color.themeForeground)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
             if started {
-                ActionButton("Add to chat", icon: .squarePlus, help: "Point the thread's next message at this side chat", variant: .ghost) {
+                ActionButton("Add to Chat", icon: .squarePlus, help: "Point the thread's next message at this side chat", variant: .ghost) {
                     store.addToChat(threadID)
                 }
                 ActionButton(icon: .squareArrowOutUpRight, help: "Open as a thread") { store.openSideChatAsThread(threadID) }
@@ -105,7 +105,7 @@ private struct SideChatList: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-                Text("Previous side chats")
+                Text("Previous Side Chats")
                     .font(.ui(.xs, weight: .medium))
                     .foregroundStyle(Color.themeMutedForeground)
                     .padding(.horizontal, 10)

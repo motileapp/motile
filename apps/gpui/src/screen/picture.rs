@@ -382,7 +382,7 @@ impl ScreenPicture {
                         .child(
                             div().text_size(TextSize::Xs).text_color(c.muted_foreground).text_center().child(message),
                         )
-                        .child(ActionButton::new("screen-retry", "Try again").symbol("rotate-cw").on_click(
+                        .child(ActionButton::new("screen-retry", "Try Again").symbol("rotate-cw").on_click(
                             move |_, _, cx| {
                                 store.update(cx, |store, cx| {
                                     store.retry_screen(&server_id, cx);
@@ -422,7 +422,7 @@ impl ScreenPicture {
             })
             .when(setup.turns_on, |message| {
                 message.child(
-                    ActionButton::new("screen-turn-on", "Turn on computer use")
+                    ActionButton::new("screen-turn-on", "Turn On Computer Use")
                         .symbol("monitor")
                         .variant(Variant::Primary)
                         .on_click(move |_, _, cx| {

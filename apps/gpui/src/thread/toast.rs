@@ -267,7 +267,7 @@ pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoEl
                             })
                             .when(opens_project, |row| {
                                 row.child(
-                                    ActionButton::new("toast-project", "Open project")
+                                    ActionButton::new("toast-project", "Open Project")
                                         .primary()
                                         .surface(Surface::Popover)
                                         .margin(sharing(BUTTON_GAP, project_index, count))

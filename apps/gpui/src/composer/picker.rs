@@ -752,7 +752,7 @@ impl ModelPicker {
                 if index > 0 {
                     children.push(section_divider(cx).into_any_element());
                 }
-                children.push(section_title("Context window", None, cx).into_any_element());
+                children.push(section_title("Context Window", None, cx).into_any_element());
             }
             children.push(self.setting_row(setting, index, model.as_ref(), cx).into_any_element());
         }

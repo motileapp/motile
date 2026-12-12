@@ -14,12 +14,12 @@ use crate::ui::{ActionButton, InputField, Segmented, Select, TextArea, sharing, 
 pub const WIDTH: f32 = 480.;
 const WHEN: [&str; 4] = ["Every Day", "Weekly", "Repeating", "Watch"];
 const INTERVALS: [(u32, &str); 6] = [
-    (15, "Every 15 min"),
-    (30, "Every 30 min"),
-    (60, "Every hour"),
-    (120, "Every 2 hours"),
-    (360, "Every 6 hours"),
-    (720, "Every 12 hours"),
+    (15, "Every 15 Min"),
+    (30, "Every 30 Min"),
+    (60, "Every Hour"),
+    (120, "Every 2 Hours"),
+    (360, "Every 6 Hours"),
+    (720, "Every 12 Hours"),
 ];
 
 pub struct NewRoutineSheet {

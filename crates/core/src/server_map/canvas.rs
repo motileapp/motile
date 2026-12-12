@@ -2155,7 +2155,7 @@ impl Canvas {
             Hit::Card(id) | Hit::Handle { card: id } => self.card_menu(id),
             Hit::Link((a, b)) | Hit::End { dir: (a, b), .. } => self.link_menu(a, b),
             Hit::Background => vec![
-                MenuItem::new("Connect all", Command::LinkAll).with("link"),
+                MenuItem::new("Connect All", Command::LinkAll).with("link"),
                 MenuItem::new("Arrange", Command::Arrange).with("layout-grid"),
                 MenuItem::new("Fit", Command::Fit).with("maximize"),
             ],
@@ -2186,10 +2186,10 @@ impl Canvas {
         vec![
             MenuItem {
                 disabled: !linkable || others.is_empty(),
-                ..MenuItem::new("Connect to all", Command::LinkToAll { server: id.to_owned() }).with("link")
+                ..MenuItem::new("Connect to All", Command::LinkToAll { server: id.to_owned() }).with("link")
             },
             MenuItem {
-                title: "Connect to".to_owned(),
+                title: "Connect To".to_owned(),
                 symbol: Some("link-2"),
                 disabled: !linkable || others.is_empty(),
                 children: others,
@@ -2198,10 +2198,10 @@ impl Canvas {
             MenuItem {
                 disabled: !linked,
                 destructive: true,
-                ..MenuItem::new("Disconnect all", Command::UnlinkServer { server: id.to_owned() }).with("unlink")
+                ..MenuItem::new("Disconnect All", Command::UnlinkServer { server: id.to_owned() }).with("unlink")
             },
             MenuItem::separator(),
-            MenuItem::new("Server settings", Command::ServerSettings { server: id.to_owned() }).with("settings"),
+            MenuItem::new("Server Settings", Command::ServerSettings { server: id.to_owned() }).with("settings"),
         ]
     }
 
@@ -2503,7 +2503,7 @@ impl Canvas {
                     .collect();
                 if self.links.iter().any(|(from, to)| from == id || to == id) {
                     actions.push(Action {
-                        title: "Disconnect all".to_owned(),
+                        title: "Disconnect All".to_owned(),
                         command: Command::UnlinkServer { server: id.clone() },
                     });
                 }
@@ -2521,7 +2521,7 @@ impl Canvas {
             let (a, b) = self.ordered(&from, &to);
             let other_way = match self.has(&to, &from) {
                 true => Action {
-                    title: "Make one way".to_owned(),
+                    title: "Make One Way".to_owned(),
                     command: Command::SetDirection {
                         a: a.clone(),
                         b: b.clone(),
@@ -2529,7 +2529,7 @@ impl Canvas {
                     },
                 },
                 false => Action {
-                    title: "Make two ways".to_owned(),
+                    title: "Make Two Ways".to_owned(),
                     command: Command::SetDirection { a: a.clone(), b: b.clone(), direction: Direction::Both },
                 },
             };

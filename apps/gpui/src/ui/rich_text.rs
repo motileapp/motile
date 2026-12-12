@@ -818,7 +818,7 @@ fn text_menu(selected: String, on_quote: Option<Quoting>) -> crate::ui::menu::Me
         }
         None => crate::ui::menu::Menu::new(),
     };
-    menu.symbol_item("Search With Google", "search", move |_, cx| cx.open_url(&query)).separator().symbol_item(
+    menu.symbol_item("Search with Google", "search", move |_, cx| cx.open_url(&query)).separator().symbol_item(
         "Copy",
         "copy",
         move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(selected.clone())),

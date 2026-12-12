@@ -1286,7 +1286,7 @@ fn more_button(model: &RowModel, ctx: &RowContext) -> Div {
     let open = ctx.expanded.contains(&model.row.id);
     let view = ctx.view.clone();
     let row_id = model.row.id.clone();
-    let title = if open { "Show less" } else { "Show more" };
+    let title = if open { "Show Less" } else { "Show More" };
     let button = ActionButton::new(ElementId::Name(format!("{row_id}-more").into()), title)
         .ghost()
         .prose()
@@ -2259,7 +2259,7 @@ fn changes_row(
                         .child(
                             RowButton::new(
                                 SharedString::from(format!("open-diff-{row_id}")),
-                                "Open diff",
+                                "Open Diff",
                                 "Show what this turn changed",
                             )
                             .radius(Radius::LG - button_margin)
@@ -2478,7 +2478,7 @@ pub fn started_by(end: bool, parent: &str, ctx: &RowContext, cx: &App) -> AnyEle
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c.foreground)
                 .truncate()
-                .child("Go back to parent thread"),
+                .child("Go Back to Parent Thread"),
         )
         .on_click(move |_, _, cx| {
             store.update(cx, |store, cx| store.open_started_thread(&id, cx));
