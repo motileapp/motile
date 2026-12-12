@@ -92,25 +92,25 @@ import app.motile.theme.Surface
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 
-/** The face pickers: the colours and the shapes, alike buttons that light when pressed and when chosen, each in two rows on a phone's narrow screen. */
+/** The face pickers: the shapes and the colours, alike buttons that light when pressed and when chosen, each in two rows on a phone's narrow screen. */
 @Composable
 fun BotFacePicker(shape: BotShape, color: BotColor, onShape: (BotShape) -> Unit, onColor: (BotColor) -> Unit) {
     val store = LocalStore.current
     val palette = LocalPalette.current
     LaunchedEffect(Unit) { store.loadBotFaces() }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        FaceButtons(BotColor.entries, columns = 5, after = 12.dp) { option, margin ->
-            ActionButton(
-                picture = { SwatchDot(option.color(palette), swatchSide) }, help = option.title, variant = faceVariant(option == color),
-                size = ControlSize.Large, selected = option == color, margin = margin,
-            ) { onColor(option) }
-        }
-        FaceButtons(BotShape.entries, columns = 5) { option, margin ->
+        FaceButtons(BotShape.entries, columns = 5, after = 12.dp) { option, margin ->
             val drawing = store.botFaces[option] ?: return@FaceButtons
             ActionButton(
                 picture = { BotFace(drawing, color, IconSize.Xl) }, help = option.title, variant = faceVariant(option == shape),
                 size = ControlSize.Large, selected = option == shape, margin = margin,
             ) { onShape(option) }
+        }
+        FaceButtons(BotColor.entries, columns = 5) { option, margin ->
+            ActionButton(
+                picture = { SwatchDot(option.color(palette), swatchSide) }, help = option.title, variant = faceVariant(option == color),
+                size = ControlSize.Large, selected = option == color, margin = margin,
+            ) { onColor(option) }
         }
     }
 }
