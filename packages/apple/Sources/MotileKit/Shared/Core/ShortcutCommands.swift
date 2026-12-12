@@ -279,7 +279,7 @@ extension AppStore {
     func openShortcutsFile() {
         core.send("keybindings_file") { [weak self] result in
             switch result {
-            case .success(let value): Platform.open(URL(fileURLWithPath: value.string("path")))
+            case .success(let value): Platform.open(URL(filePath: value.string("path")))
             case .failure(let error): self?.errorMessage = error.message
             }
         }

@@ -8,9 +8,9 @@ import XCTest
 /// build/frames/<mac|ios>/<program>-<width>.json for `scripts/compare-frames.sh`.
 final class ProgramFramesTests: XCTestCase {
     #if os(macOS)
-    private static let output = Fixtures.repository.appendingPathComponent("build/frames/mac")
+    private static let output = Fixtures.repository.appending(path: "build/frames/mac")
     #else
-    private static let output = Fixtures.repository.appendingPathComponent("build/frames/ios")
+    private static let output = Fixtures.repository.appending(path: "build/frames/ios")
     #endif
 
     func testEveryNodeOfTheCorpusHasAFrameAtBothWidths() throws {
@@ -18,7 +18,7 @@ final class ProgramFramesTests: XCTestCase {
         for (name, tree) in try Fixtures.programs() {
             for width: CGFloat in [390, 720] {
                 let frames = ProgramFrames.frames(tree: tree, width: width)
-                let dump = Self.output.appendingPathComponent("\(name.dropLast(5))-\(Int(width)).json")
+                let dump = Self.output.appending(path: "\(name.dropLast(5))-\(Int(width)).json")
                 try ProgramFrames.json(tree: tree, width: width).write(to: dump, atomically: true, encoding: .utf8)
                 XCTAssertEqual(frames[""]?[2], Double(width), "\(name) at \(width) fills the column")
                 for id in Self.shownIDs(tree) {

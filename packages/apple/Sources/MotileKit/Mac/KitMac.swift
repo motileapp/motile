@@ -1084,11 +1084,11 @@ enum MediaFiles {
     private static func freeName(for name: String, in folder: URL) -> URL {
         let stem = (name as NSString).deletingPathExtension
         let suffix = (name as NSString).pathExtension
-        var candidate = folder.appendingPathComponent(name)
+        var candidate = folder.appending(path: name)
         var number = 2
         while FileManager.default.fileExists(atPath: candidate.path) {
             let numbered = suffix.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(suffix)"
-            candidate = folder.appendingPathComponent(numbered)
+            candidate = folder.appending(path: numbered)
             number += 1
         }
         return candidate

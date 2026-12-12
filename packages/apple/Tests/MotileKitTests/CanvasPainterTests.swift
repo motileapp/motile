@@ -29,7 +29,7 @@ final class CanvasPainterTests: XCTestCase {
     private static let allowed = 0.01
 
     func testScenesArePaintedAsTheReferenceDoes() throws {
-        let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: Fixtures.references.appendingPathComponent("cases.json")))
+        let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: Fixtures.references.appending(path: "cases.json")))
         XCTAssertFalse(cases.isEmpty)
         try FileManager.default.createDirectory(at: Fixtures.output, withIntermediateDirectories: true)
         var worst: [String: (name: String, share: Double)] = [:]
@@ -39,8 +39,8 @@ final class CanvasPainterTests: XCTestCase {
                 let name = "\(test.name)-\(theme)"
                 let picture = Self.render(scene, dark: dark, scale: test.scale, hover: test.hover)
                 let image = Self.platformImage(picture)
-                try Self.diffing.toData(image).write(to: Fixtures.output.appendingPathComponent("\(name).png"))
-                let reference = try XCTUnwrap(Self.load(Fixtures.references.appendingPathComponent("\(name).png")), name)
+                try Self.diffing.toData(image).write(to: Fixtures.output.appending(path: "\(name).png"))
+                let reference = try XCTUnwrap(Self.load(Fixtures.references.appending(path: "\(name).png")), name)
                 XCTAssertEqual([reference.width, reference.height], [picture.width, picture.height], name)
                 let share = Self.differing(picture, reference, masks: test.masks, scale: test.scale)
                 print(String(format: "canvas %@: %.3f%% differs", name, share * 100))
@@ -128,25 +128,25 @@ final class CanvasPainterTests: XCTestCase {
 }
 
 enum Fixtures {
-    static let repository = URL(fileURLWithPath: #filePath)
+    static let repository = URL(filePath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent()
-    static let references = repository.appendingPathComponent("crates/core/fixtures/canvas/reference")
-    static let output = repository.appendingPathComponent("build/canvas/apple")
+    static let references = repository.appending(path: "crates/core/fixtures/canvas/reference")
+    static let output = repository.appending(path: "build/canvas/apple")
 
-    static let trees = repository.appendingPathComponent("crates/core/fixtures/openui")
+    static let trees = repository.appending(path: "crates/core/fixtures/openui")
 
     /// The golden trees of the corpus, by their file's name.
     static func programs() throws -> [(String, JSON)] {
         let names = try FileManager.default.contentsOfDirectory(atPath: trees.path).filter { $0.hasSuffix(".json") }.sorted()
         return try names.map { name in
-            let data = try Data(contentsOf: trees.appendingPathComponent(name))
+            let data = try Data(contentsOf: trees.appending(path: name))
             return (name, try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? JSON))
         }
     }
 
     static func scene(_ name: String) -> CanvasScene? {
-        guard let data = try? Data(contentsOf: references.appendingPathComponent("\(name).json")) else { return nil }
+        guard let data = try? Data(contentsOf: references.appending(path: "\(name).json")) else { return nil }
         return CanvasLayout.decode(data)
     }
 }

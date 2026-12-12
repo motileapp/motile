@@ -164,8 +164,8 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
             return
         }
         // The file is gone once this returns, so it is moved first.
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("motile-update-\(UUID().uuidString)")
-        let archive = folder.appendingPathComponent("Motile.zip")
+        let folder = FileManager.default.temporaryDirectory.appending(path: "motile-update-\(UUID().uuidString)")
+        let archive = folder.appending(path: "Motile.zip")
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try FileManager.default.moveItem(at: location, to: archive)
@@ -195,11 +195,11 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
 
     private static func replaceThisApp(with archive: URL, in folder: URL) throws {
         let unpack = Process()
-        unpack.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        unpack.executableURL = URL(filePath: "/usr/bin/ditto")
         unpack.arguments = ["-x", "-k", archive.path, folder.path]
         try unpack.run()
         unpack.waitUntilExit()
-        let newApp = folder.appendingPathComponent("Motile.app")
+        let newApp = folder.appending(path: "Motile.app")
         guard unpack.terminationStatus == 0, FileManager.default.fileExists(atPath: newApp.path) else {
             throw Failure(message: "The download isn’t a copy of Motile.")
         }
@@ -256,7 +256,7 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
     /// Starts the installed version once this one has quit.
     func relaunch() {
         let waitThenOpen = Process()
-        waitThenOpen.executableURL = URL(fileURLWithPath: "/bin/sh")
+        waitThenOpen.executableURL = URL(filePath: "/bin/sh")
         let script = "while kill -0 \(ProcessInfo.processInfo.processIdentifier) 2>/dev/null; do sleep 0.1; done; /usr/bin/open \"$0\""
         waitThenOpen.arguments = ["-c", script, Bundle.main.bundlePath]
         try? waitThenOpen.run()

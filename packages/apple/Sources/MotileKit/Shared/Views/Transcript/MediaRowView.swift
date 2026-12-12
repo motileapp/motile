@@ -328,7 +328,7 @@ enum Pictures {
 
     /// Writes the image as a JPEG to a file that goes when the Mac clears its temporary files.
     static func writeJPEG(_ image: CGImage) -> URL? {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("motile-poster-\(UUID().uuidString).jpg")
+        let file = FileManager.default.temporaryDirectory.appending(path: "motile-poster-\(UUID().uuidString).jpg")
         guard let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         return CGImageDestinationFinalize(destination) ? file : nil
@@ -387,8 +387,8 @@ extension MediaFiles {
 
     /// A copy of the file under its name, in a temporary folder, for what takes it to know it by it.
     static func namedCopy(of file: URL, name: String) -> URL {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("motile-shared", isDirectory: true)
-        let copy = folder.appendingPathComponent(name.isEmpty ? file.lastPathComponent : name)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "motile-shared", directoryHint: .isDirectory)
+        let copy = folder.appending(path: name.isEmpty ? file.lastPathComponent : name)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: copy)
         return (try? FileManager.default.copyItem(at: file, to: copy)) == nil ? file : copy

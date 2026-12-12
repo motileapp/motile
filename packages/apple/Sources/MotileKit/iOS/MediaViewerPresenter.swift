@@ -78,7 +78,7 @@ struct MediaViewerPresenter: UIViewControllerRepresentable {
             spare.frame = window.bounds.offsetBy(dx: window.bounds.width * 2, dy: 0)
             spare.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.normal.rawValue - 1)
             spare.isUserInteractionEnabled = false
-            let nothing = ViewedMedia(name: "", video: false, source: .file(URL(fileURLWithPath: "/dev/null")))
+            let nothing = ViewedMedia(name: "", video: false, source: .file(URL(filePath: "/dev/null")))
             spare.rootViewController = ViewerController(store: store, viewing: Viewing(items: [nothing], index: 0), flight: nil)
             spare.isHidden = false
             spare.layoutIfNeeded()

@@ -168,7 +168,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .sideChat: "Side Chat"
         case .terminal: "Terminal"
         case .blank: "New Tab"
-        case .file(let path), .change(_, let path): URL(fileURLWithPath: path).lastPathComponent
+        case .file(let path), .change(_, let path): (path as NSString).lastPathComponent
         }
     }
 
@@ -928,7 +928,7 @@ final class RightPanel {
         }
         store?.core.send("file", command) { [weak self] result in
             guard case .success(let answer) = result, !answer.string("file").isEmpty else { return shown(nil) }
-            let url = URL(fileURLWithPath: answer.string("file"))
+            let url = URL(filePath: answer.string("file"))
             self?.mediaFiles[media.blob] = url
             if media.video {
                 Pictures.firstFrame(url, id: media.id, maxPixels: CodeSheet.mediaPixels, done: shown)
@@ -987,10 +987,10 @@ final class RightPanel {
             if spans.count == file.lines.count { file.spans = spans }
             return .text(CodeDocument(id: id, files: [file], truncated: false, headed: false), truncated: answer.bool("truncated"))
         case "image":
-            let image = (try? Data(contentsOf: URL(fileURLWithPath: answer.string("file")))).flatMap(PlatformImage.decoded)
+            let image = (try? Data(contentsOf: URL(filePath: answer.string("file")))).flatMap(PlatformImage.decoded)
             return image.map { .image($0) } ?? .binary(size: answer.int("size"))
         case "video":
-            return .video(URL(fileURLWithPath: answer.string("file")))
+            return .video(URL(filePath: answer.string("file")))
         default:
             return .binary(size: answer.int("size"))
         }

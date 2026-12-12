@@ -162,8 +162,8 @@ extension AppStore {
     /// are both attached.
     private static func attachableCopy(of file: URL, name: String) -> URL {
         let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("motile-attachments/gallery/\(UUID().uuidString)", isDirectory: true)
-        let copy = folder.appendingPathComponent(name.isEmpty ? file.lastPathComponent : name)
+            .appending(path: "motile-attachments/gallery/\(UUID().uuidString)", directoryHint: .isDirectory)
+        let copy = folder.appending(path: name.isEmpty ? file.lastPathComponent : name)
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
             (try? FileManager.default.copyItem(at: file, to: copy)) != nil
         else { return file }

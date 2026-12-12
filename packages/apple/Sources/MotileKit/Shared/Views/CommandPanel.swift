@@ -709,7 +709,7 @@ struct CommandPanel: View {
         let started = store.startedThreads.values.filter { !$0.isSideChat }.sorted { $0.updatedAt > $1.updatedAt }
         return (store.allThreads + started).map { thread in
             let project = store.project(thread.projectID)
-            let name = project?.name ?? URL(fileURLWithPath: thread.cwd).lastPathComponent
+            let name = project?.name ?? (thread.cwd as NSString).lastPathComponent
             let from = thread.parentID.flatMap { store.anyThread($0)?.title }.map { " · from \($0)" } ?? ""
             let state = thread.isArchived ? "archived" : thread.section == .snoozed ? "snoozed" : thread.outOfReach && thread.unfinished ? "off" : thread.waitsFor?.phrase ?? (thread.working ? "working" : thread.monitoring ? "monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt))
             return PanelItem(id: "thread-\(thread.id)", title: thread.title, detail: "\(name)\(from) · \(state)", icon: .project(project)) {

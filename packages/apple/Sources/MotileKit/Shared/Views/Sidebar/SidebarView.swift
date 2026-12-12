@@ -614,7 +614,7 @@ struct ThreadRow: View, Equatable {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 ProjectIcon(project: project, size: .sm)
-                Text(project?.name ?? URL(fileURLWithPath: thread.cwd).lastPathComponent)
+                Text(project?.name ?? (thread.cwd as NSString).lastPathComponent)
                     .font(.ui(.xs, weight: .medium))
                     .lineLimit(1)
                     .layoutPriority(1)

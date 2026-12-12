@@ -198,7 +198,7 @@ enum FileDownloads {
     /// folder, which moves on iOS when the client is updated.
     private static func downloaded(_ id: String) -> URL? {
         guard let path = (UserDefaults.standard.dictionary(forKey: key) as? [String: String])?[id] else { return nil }
-        let file = URL(fileURLWithPath: path.hasPrefix("/") ? path : NSHomeDirectory() + "/" + path)
+        let file = URL(filePath: path.hasPrefix("/") ? path : NSHomeDirectory() + "/" + path)
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 

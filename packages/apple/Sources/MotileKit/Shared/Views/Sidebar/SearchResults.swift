@@ -286,7 +286,7 @@ struct SearchResultRow: View {
             Text(bot.preview.isEmpty ? "Bot" : bot.preview)
                 .foregroundStyle(Color.themeMutedStrongerForeground)
         } else {
-            Text(project?.name ?? result.thread.map { URL(fileURLWithPath: $0.cwd).lastPathComponent } ?? "No project")
+            Text(project?.name ?? result.thread.map { ($0.cwd as NSString).lastPathComponent } ?? "No project")
                 .foregroundStyle(Color.themeMutedStrongerForeground)
         }
     }
